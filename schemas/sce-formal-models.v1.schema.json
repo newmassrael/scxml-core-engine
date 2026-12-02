@@ -102,12 +102,45 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "type": "string",
-            "pattern": "\\.cfg$"
+            "$ref": "#/definitions/symbolic"
           },
           "description": "The holding runs, each by its configuration, whose invariants Apalache checks too at the same parameters, over every execution of at most as many steps as the run records distinct states, less one, which reaches every state TLC reached (docs/adr/0156, D17)."
         }
       }
+    },
+    "symbolic": {
+      "description": "A symbolic run: the configuration of a holding run, whose module Apalache checks under it; or the run by its configuration, and the module and the configuration Apalache reads in its place, a document's flat module at the run's constants and checking only invariants the run checks (docs/adr/0156, D17).",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "\\.cfg$"
+        },
+        {
+          "type": "object",
+          "required": [
+            "run",
+            "module",
+            "config"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "run": {
+              "type": "string",
+              "pattern": "\\.cfg$",
+              "description": "The configuration of the holding run whose count of distinct states bounds the executions."
+            },
+            "module": {
+              "$ref": "#/definitions/name",
+              "description": "The module Apalache checks."
+            },
+            "config": {
+              "type": "string",
+              "pattern": "\\.cfg$",
+              "description": "The configuration Apalache reads the constants and the invariants from."
+            }
+          }
+        }
+      ]
     },
     "inductive": {
       "type": "object",

@@ -140,9 +140,10 @@ pub struct Model {
     pub theorems: Vec<Theorem>,
     /// The holding runs whose invariants Apalache checks too, each by its
     /// configuration, over as many steps as the run records distinct states,
-    /// less one (docs/adr/0156, D17; [`symbolic`]).
+    /// less one, of the model's module or of the module and the configuration
+    /// named in its place (docs/adr/0156, D17; [`symbolic`]).
     #[serde(default)]
-    pub symbolic: Vec<String>,
+    pub symbolic: Vec<symbolic::Symbolic>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -548,11 +549,13 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         ));
     }
     let mut configs: Vec<String> = Vec::new();
-    let mut inductive_configs: BTreeSet<String> = BTreeSet::new();
+    // The configurations an inductive or a symbolic run names, beside the
+    // runs of TLC's: each declared by being named.
+    let mut named_configs: BTreeSet<String> = BTreeSet::new();
     let modules: Vec<&str> = manifest
         .models
         .iter()
-        .map(|model| model.module.as_str())
+        .flat_map(|model| std::iter::once(model.module.as_str()).chain(symbolic::modules(model)))
         .collect();
     problems.extend(super::semantics_problems(formal));
     let mut on_disk_modules: Vec<PathBuf> = files_with(formal, "tla");
@@ -598,7 +601,8 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         problems.extend(inductive::declared(model, formal));
         problems.extend(symbolic::declared(model, formal));
         let module_text = super::outside::module_text(formal, name);
-        inductive_configs.extend(inductive::configs(model).map(str::to_string));
+        named_configs.extend(inductive::configs(model).map(str::to_string));
+        named_configs.extend(symbolic::configs(model).map(str::to_string));
         if model.promise.is_some() != model.refines.is_some() {
             problems.push(format!(
                 "{name}: a promise and what it refines are declared together"
@@ -808,7 +812,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
     }
     let declared_configs: BTreeSet<&str> = configs
         .iter()
-        .chain(&inductive_configs)
+        .chain(&named_configs)
         .map(String::as_str)
         .collect();
     let on_disk_configs: BTreeSet<String> = files_with(formal, "cfg")
@@ -1015,8 +1019,8 @@ pub fn shard_runs(manifest: &Manifest, count: usize) -> Result<Vec<Vec<(String, 
                 units.push((weight, key, (model.module.clone(), unit)));
             }
         }
-        for config in &model.symbolic {
-            let unit = symbolic::unit_name(config);
+        for symbolic_run in &model.symbolic {
+            let unit = symbolic_run.unit();
             let key = format!("{}/{}", model.module, unit);
             units.push((1, key, (model.module.clone(), unit)));
         }
@@ -1357,22 +1361,26 @@ pub fn check(
                 }
             }
         }
-        for config in &model.symbolic {
-            let unit = symbolic::unit_name(config);
+        for symbolic_run in &model.symbolic {
+            let unit = symbolic_run.unit();
             if mine
                 .as_ref()
                 .is_some_and(|part| !part.contains(&(model.module.clone(), unit.clone())))
             {
                 continue;
             }
-            let Some(run) = model.runs.iter().find(|run| &run.config == config) else {
+            let Some(run) = model
+                .runs
+                .iter()
+                .find(|run| run.config == symbolic_run.run())
+            else {
                 continue;
             };
             judged_runs += 1;
             // A count this judgement recorded is the one the run now has.
             let states = recorded
                 .iter()
-                .find(|(recorded_config, _)| recorded_config == config)
+                .find(|(recorded_config, _)| recorded_config == symbolic_run.run())
                 .map(|(_, count)| *count)
                 .or_else(|| run.recorded_states());
             let Some(length) = states.and_then(symbolic::length_of) else {
@@ -1382,7 +1390,8 @@ pub fn check(
                 continue;
             };
             let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-            match symbolic::check_run(&tool, &java_home, formal, model, run, length)? {
+            match symbolic::check_run(&tool, &java_home, formal, model, symbolic_run, run, length)?
+            {
                 None => (report.out)(&format!(
                     "ok   {unit}: holds within {length} steps, as TLC finds"
                 )),
@@ -1797,6 +1806,28 @@ mod tests {
         assert_eq!(f.declared(&manifest), Vec::<String>::new());
     }
 
+    /// A module and a configuration a symbolic run names in place of a run's
+    /// are declared by being named (docs/adr/0156, D17). Turns red if either
+    /// is found undeclared once named, or passes unnamed.
+    #[test]
+    fn a_module_and_a_configuration_a_symbolic_run_names_are_declared() {
+        let f = Fixture::new();
+        f.put("MFlat.tla", "");
+        f.write("MFlat.cfg", &[("Part", "TRUE")]);
+        let mut manifest = f.manifest();
+        assert!(f.finds(
+            &manifest,
+            "MFlat.cfg: a configuration the manifest does not declare"
+        ));
+        assert!(f.finds(
+            &manifest,
+            "MFlat.tla: a module the manifest does not declare"
+        ));
+        manifest["models"][0]["symbolic"] =
+            json!([{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]);
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+    }
+
     #[test]
     fn an_abstract_module_with_an_inductive_invariant_is_found() {
         let f = Fixture::new();
@@ -2199,7 +2230,7 @@ mod tests {
              "inductive": [{"invariant": "Ind", "implies": ["Safe"], "runs": [
                 {"config": "B.cfg", "expect": "holds"},
                 {"config": "B_without.cfg", "expect": "violates", "obligation": "step"}]}],
-             "symbolic": ["B.cfg"]},
+             "symbolic": ["B.cfg", {"run": "B_live.cfg", "module": "BFlat", "config": "BFlat.cfg"}]},
         ]}))
         .expect("a manifest");
         let mut every: Vec<(String, String)> = manifest
@@ -2219,12 +2250,12 @@ mod tests {
             .chain(manifest.models.iter().flat_map(|m| {
                 m.symbolic
                     .iter()
-                    .map(|config| (m.module.clone(), symbolic::unit_name(config)))
+                    .map(|symbolic_run| (m.module.clone(), symbolic_run.unit()))
             }))
             .collect();
         assert_eq!(
             every.len(),
-            8,
+            9,
             "a run of TLC and each run of Apalache at one configuration are units of their own"
         );
         every.sort();

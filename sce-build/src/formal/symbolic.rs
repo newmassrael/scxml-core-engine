@@ -19,17 +19,110 @@
 //!
 //! The bound is the count the holding run records, so it moves with it
 //! (`--record`), and a symbolic run is a unit of its own in the shards.
+//!
+//! A symbolic run may name the module and the configuration Apalache reads in
+//! place of the run's: a document's flat module, Appendix D evaluated over the
+//! document's tables ahead of the checker, which the run's module extends and
+//! checks step by step against Appendix D (`Refines`, docs/adr/0156, D17).
+//! The run's module declares no variable of its own, so the two have the same
+//! states, and the run's count bounds the flat module's executions as it
+//! bounds its own. The configuration gives the run's constants, and checks
+//! only invariants the run checks, so Apalache is asked what TLC found
+//! holding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::apalache;
 use super::models::{self, Model, RunDecl};
 use super::FormalError;
 
-/// The unit a symbolic run is in the shards and in the report.
+/// The keys of a symbolic run that names what Apalache reads.
+const OVER_KEYS: &[&str] = &["run", "module", "config"];
+
+/// One symbolic run of a model, as `schemas/sce-formal-models.v1.schema.json`
+/// describes it: the holding run of TLC it is of, by that run's
+/// configuration, and what Apalache reads for it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Symbolic {
+    /// The run's configuration: Apalache reads the model's module under it.
+    Run(String),
+    /// The run, and the module and the configuration Apalache reads in its
+    /// place.
+    Over(Over),
+}
+
+/// A symbolic run that names the module and the configuration Apalache
+/// reads: a document's flat module and a configuration of it at the run's
+/// parameters.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Over {
+    /// The configuration of the holding run whose count bounds the
+    /// executions.
+    pub run: String,
+    /// The module Apalache checks.
+    pub module: String,
+    /// The configuration Apalache reads its constants and invariants from.
+    pub config: String,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+impl Symbolic {
+    /// The configuration of the holding run it is of.
+    pub fn run(&self) -> &str {
+        match self {
+            Symbolic::Run(config) => config,
+            Symbolic::Over(over) => &over.run,
+        }
+    }
+
+    /// The configuration Apalache reads.
+    pub fn config(&self) -> &str {
+        match self {
+            Symbolic::Run(config) => config,
+            Symbolic::Over(over) => &over.config,
+        }
+    }
+
+    /// The module Apalache checks: `model`'s own, or the one named.
+    pub fn module<'a>(&'a self, model: &'a Model) -> &'a str {
+        match self {
+            Symbolic::Run(_) => &model.module,
+            Symbolic::Over(over) => &over.module,
+        }
+    }
+
+    /// The unit it is in the shards and in the report.
+    pub fn unit(&self) -> String {
+        unit_name(self.config())
+    }
+}
+
+/// The unit a symbolic run under `config` is in the shards and in the report.
 pub fn unit_name(config: &str) -> String {
     format!("{config} [symbolic]")
+}
+
+/// The configurations the symbolic runs of `model` name in place of a run's:
+/// declared by being named, as a TLC run's are.
+pub fn configs(model: &Model) -> impl Iterator<Item = &str> {
+    model.symbolic.iter().filter_map(|symbolic| match symbolic {
+        Symbolic::Run(_) => None,
+        Symbolic::Over(over) => Some(over.config.as_str()),
+    })
+}
+
+/// The modules the symbolic runs of `model` name: declared by being named.
+pub fn modules(model: &Model) -> impl Iterator<Item = &str> {
+    model.symbolic.iter().filter_map(|symbolic| match symbolic {
+        Symbolic::Run(_) => None,
+        Symbolic::Over(over) => Some(over.module.as_str()),
+    })
 }
 
 /// The steps Apalache explores for `run`: its recorded distinct states, less
@@ -47,7 +140,10 @@ pub fn length_of(states: u64) -> Option<u32> {
 /// What is wrong with the symbolic runs `model` declares, each as one line:
 /// one that names no holding run of the model that records its states, one
 /// whose configuration checks no invariant, one declared twice, and any of an
-/// abstract module, which has no step of its own.
+/// abstract module, which has no step of its own; and of one that names what
+/// Apalache reads, a key it does not know, a configuration that is not
+/// there, one that gives other constants than the run's, and an invariant
+/// the run does not check.
 pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     let name = &model.module;
@@ -57,12 +153,25 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
         ));
     }
     let mut seen = BTreeSet::new();
-    for config in &model.symbolic {
-        let unit = unit_name(config);
-        if !seen.insert(config.as_str()) {
+    for symbolic in &model.symbolic {
+        let unit = symbolic.unit();
+        let config = symbolic.config();
+        if !seen.insert(config) {
             problems.push(format!("{name}: {unit}: declared twice"));
         }
-        let Some(run) = model.runs.iter().find(|run| &run.config == config) else {
+        if let Symbolic::Over(over) = symbolic {
+            let unknown = models::unknown_keys(&over.other, OVER_KEYS);
+            if !unknown.is_empty() {
+                problems.push(format!(
+                    "{name}: {unit}: unknown keys {}",
+                    models::listed(&unknown.into_iter().collect())
+                ));
+            }
+            if !formal.join(config).is_file() {
+                problems.push(format!("{name}: {unit}: declared, and no such file"));
+            }
+        }
+        let Some(run) = model.runs.iter().find(|run| run.config == symbolic.run()) else {
             problems.push(format!(
                 "{name}: {unit}: no run of the model has that configuration"
             ));
@@ -82,9 +191,39 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
             ));
         }
         let path = formal.join(config);
-        if path.is_file() && models::invariants_of(&models::read(&path)).is_empty() {
+        if !path.is_file() {
+            continue;
+        }
+        let read = models::read(&path);
+        let invariants = models::invariants_of(&read);
+        if invariants.is_empty() {
             problems.push(format!(
                 "{name}: {unit}: the configuration checks no invariant for Apalache to agree on"
+            ));
+        }
+        let run_path = formal.join(&run.config);
+        if config == run.config || !run_path.is_file() {
+            continue;
+        }
+        let run_read = models::read(&run_path);
+        if models::constants_config(&read) != models::constants_config(&run_read) {
+            problems.push(format!(
+                "{name}: {unit}: the configuration gives other constants than {}, whose count \
+                 bounds the executions",
+                run.config
+            ));
+        }
+        let checked = models::invariants_of(&run_read);
+        let unchecked: Vec<&str> = invariants
+            .difference(&checked)
+            .map(String::as_str)
+            .collect();
+        if !unchecked.is_empty() {
+            problems.push(format!(
+                "{name}: {unit}: {} checks no {}, so Apalache would be asked what TLC never found \
+                 holding",
+                run.config,
+                unchecked.join(", ")
             ));
         }
     }
@@ -104,19 +243,22 @@ pub struct Asked {
     pub invariants: Vec<String>,
 }
 
-/// What Apalache is asked of `run` of `model` in the directory `formal`: the
-/// module TLC checks for it, with the module that states the events from
-/// outside the run states where it states any (`super::outside`), the
-/// constants of its configuration and its invariants.
-pub fn asked(formal: &Path, model: &Model, run: &RunDecl) -> Asked {
-    let read_config = models::read(&formal.join(&run.config));
+/// What Apalache is asked of `symbolic`, of `run` of `model`, in the
+/// directory `formal`: the module it names, with the module that states the
+/// events from outside the run states where it states any
+/// (`super::outside`), the constants of its configuration and its
+/// invariants.
+pub fn asked(formal: &Path, model: &Model, symbolic: &Symbolic, run: &RunDecl) -> Asked {
+    let config = symbolic.config();
+    let checked = symbolic.module(model);
+    let read_config = models::read(&formal.join(config));
     let staged = run
         .outside
         .as_deref()
-        .map(|outside| super::outside::stage(&model.module, &run.config, &read_config, outside));
+        .map(|outside| super::outside::stage(checked, config, &read_config, outside));
     let (module, extra, config_text) = match staged {
         Some(staged) => (staged.module, vec![staged.file], staged.config),
-        None => (model.module.clone(), Vec::new(), read_config),
+        None => (checked.to_string(), Vec::new(), read_config),
     };
     Asked {
         module,
@@ -126,34 +268,37 @@ pub fn asked(formal: &Path, model: &Model, run: &RunDecl) -> Asked {
     }
 }
 
-/// What is wrong with Apalache's answer to the symbolic run of `run`, or None
-/// where it holds, as TLC found.
-pub fn judged(run: &RunDecl, status: i32) -> Option<String> {
+/// What is wrong with Apalache's answer to `symbolic`, or None where it
+/// holds, as TLC found.
+pub fn judged(symbolic: &Symbolic, status: i32) -> Option<String> {
+    let run = symbolic.run();
+    let config = symbolic.config();
     match status {
         apalache::HOLDS => None,
         apalache::VIOLATED => Some(format!(
-            "TLC finds every invariant of {} holding and Apalache finds one violated",
-            run.config
+            "TLC finds every invariant of {run} holding and Apalache finds one of {config} \
+             violated"
         )),
         other => Some(format!(
-            "TLC finds every invariant of {} holding and Apalache did not judge (status {other})",
-            run.config
+            "TLC finds every invariant of {run} holding and Apalache did not judge {config} \
+             (status {other})"
         )),
     }
 }
 
-/// Run Apalache on the symbolic run of `run` of `model`, for `length`
-/// steps, the configurations and modules in `formal`. None where it agrees
-/// with TLC; otherwise what is wrong and what Apalache printed.
+/// Run Apalache on `symbolic`, of `run` of `model`, for `length` steps,
+/// the configurations and modules in `formal`. None where it agrees with
+/// TLC; otherwise what is wrong and what Apalache printed.
 pub fn check_run(
     tool: &Path,
     java_home: &Path,
     formal: &Path,
     model: &Model,
+    symbolic: &Symbolic,
     run: &RunDecl,
     length: u32,
 ) -> Result<Option<(String, String)>, FormalError> {
-    let asked = asked(formal, model, run);
+    let asked = asked(formal, model, symbolic, run);
     let answer = apalache::run(&apalache::Run {
         tool,
         java_home,
@@ -166,7 +311,7 @@ pub fn check_run(
         invariants: &asked.invariants,
         length,
     })?;
-    Ok(judged(run, answer.status).map(|why| (why, answer.output)))
+    Ok(judged(symbolic, answer.status).map(|why| (why, answer.output)))
 }
 
 #[cfg(test)]
@@ -241,16 +386,21 @@ mod tests {
             "SPECIFICATION Spec\nCONSTANTS\n    Part = TRUE\nINVARIANTS\n    Safe\n    Legal\nPROPERTIES\n    Ends\n",
         )
         .expect("written");
+        std::fs::write(
+            dir.path().join("MFlat.cfg"),
+            "SPECIFICATION Spec\nCONSTANTS\n    Part = TRUE\nINVARIANTS\n    Safe\n",
+        )
+        .expect("written");
         let m = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
             {"config": "M.cfg", "expect": "holds", "states": 7}]}));
-        let plain = asked(dir.path(), &m, &m.runs[0]);
+        let plain = asked(dir.path(), &m, &m.symbolic[0], &m.runs[0]);
         assert_eq!(plain.module, "M");
         assert!(plain.extra.is_empty());
         assert_eq!(plain.constants, "CONSTANTS\nPart = TRUE\n");
         assert_eq!(plain.invariants, ["Legal", "Safe"]);
         let staged = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
             {"config": "M.cfg", "expect": "holds", "states": 7, "outside": ["go"]}]}));
-        let outside = asked(dir.path(), &staged, &staged.runs[0]);
+        let outside = asked(dir.path(), &staged, &staged.symbolic[0], &staged.runs[0]);
         assert_eq!(outside.module, "M_Outside");
         assert_eq!(outside.extra.len(), 1);
         assert!(
@@ -258,19 +408,101 @@ mod tests {
             "{}",
             outside.constants
         );
+        let over = model(json!({"module": "M",
+            "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}],
+            "runs": [{"config": "M.cfg", "expect": "holds", "states": 7, "outside": ["go"]}]}));
+        let flat = asked(dir.path(), &over, &over.symbolic[0], &over.runs[0]);
+        assert_eq!(flat.module, "MFlat_Outside");
+        assert!(
+            flat.extra[0].1.contains("\nEXTENDS MFlat\n"),
+            "{}",
+            flat.extra[0].1
+        );
+        assert_eq!(flat.invariants, ["Safe"]);
+    }
+
+    /// A symbolic run is the name of a run's configuration, or names the run
+    /// and the module and the configuration Apalache reads in its place.
+    /// Turns red if either form is read otherwise, or an object that names
+    /// no run is read at all.
+    #[test]
+    fn a_symbolic_run_names_a_run_and_what_apalache_reads() {
+        let m = model(json!({"module": "M", "symbolic": [
+            "M.cfg", {"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
+        let (plain, over) = (&m.symbolic[0], &m.symbolic[1]);
+        assert_eq!(
+            (plain.run(), plain.config(), plain.module(&m)),
+            ("M.cfg", "M.cfg", "M")
+        );
+        assert_eq!(
+            (over.run(), over.config(), over.module(&m)),
+            ("M.cfg", "MFlat.cfg", "MFlat")
+        );
+        assert_eq!(over.unit(), "MFlat.cfg [symbolic]");
+        assert_eq!(configs(&m).collect::<Vec<_>>(), ["MFlat.cfg"]);
+        assert_eq!(modules(&m).collect::<Vec<_>>(), ["MFlat"]);
+        assert!(serde_json::from_value::<Model>(
+            json!({"module": "M", "symbolic": [{"module": "MFlat", "config": "MFlat.cfg"}]})
+        )
+        .is_err());
+    }
+
+    /// A symbolic run over another module is asked at the run's parameters
+    /// and of the invariants the run checks. Turns red if a configuration
+    /// that gives other constants, checks an invariant the run does not, is
+    /// not there, or carries a key the judge does not know passes; or the
+    /// flat module's own configuration does not.
+    #[test]
+    fn a_symbolic_run_over_another_module_is_asked_what_the_run_found() {
+        let dir = crate::formal::WorkDir::new("test-symbolic-over").expect("a working directory");
+        let put = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(name), text).expect("written");
+        };
+        put(
+            "M.cfg",
+            "SPECIFICATION Spec\nCONSTANTS\n    Part = TRUE\nINVARIANTS\n    Safe\n    Legal\nPROPERTIES\n    Refines\n",
+        );
+        put(
+            "MFlat.cfg",
+            "\\* the flat module at the run's parameters\nCONSTANTS\n    Part = TRUE\nINVARIANTS\n    Legal\n",
+        );
+        put(
+            "MOther.cfg",
+            "CONSTANTS\n    Part = FALSE\nINVARIANTS\n    Legal\n    Fresh\n",
+        );
+        let runs = json!([{"config": "M.cfg", "expect": "holds", "states": 7}]);
+        let whole = model(json!({"module": "M", "runs": runs,
+            "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
+        assert_eq!(declared(&whole, dir.path()), Vec::<String>::new());
+        let wrong = model(json!({"module": "M", "runs": runs, "symbolic": [
+            {"run": "M.cfg", "module": "MFlat", "config": "MOther.cfg"},
+            {"run": "M.cfg", "module": "MFlat", "config": "Absent.cfg", "note": "x"}]}));
+        let problems = declared(&wrong, dir.path());
+        for expected in [
+            "M: MOther.cfg [symbolic]: the configuration gives other constants than M.cfg",
+            "M: MOther.cfg [symbolic]: M.cfg checks no Fresh, so Apalache would be asked",
+            "M: Absent.cfg [symbolic]: unknown keys",
+            "M: Absent.cfg [symbolic]: declared, and no such file",
+        ] {
+            assert!(
+                problems.iter().any(|problem| problem.starts_with(expected)),
+                "missing {expected:?} in {problems:#?}"
+            );
+        }
+        assert_eq!(problems.len(), 4, "{problems:#?}");
     }
 
     /// Turns red if Apalache's finding a violation, or not judging, passes as
     /// its agreeing with TLC.
     #[test]
     fn apalache_agrees_only_by_finding_every_invariant_holding() {
-        let m = model(json!({"module": "M", "runs": [
+        let m = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
             {"config": "M.cfg", "expect": "holds", "states": 7}]}));
-        assert_eq!(judged(&m.runs[0], apalache::HOLDS), None);
-        assert!(judged(&m.runs[0], apalache::VIOLATED)
+        assert_eq!(judged(&m.symbolic[0], apalache::HOLDS), None);
+        assert!(judged(&m.symbolic[0], apalache::VIOLATED)
             .expect("refused")
-            .contains("Apalache finds one violated"));
-        assert!(judged(&m.runs[0], 120)
+            .contains("Apalache finds one of M.cfg violated"));
+        assert!(judged(&m.symbolic[0], 120)
             .expect("no verdict")
             .contains("status 120"));
     }
