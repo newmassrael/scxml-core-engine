@@ -101,7 +101,11 @@ impl Digests {
                 &documents.machine.text,
                 documents.exploration.model.features.as_deref(),
             ),
-            properties: verdicts::properties_digest(&documents.properties.text, &observers, &promise),
+            properties: verdicts::properties_digest(
+                &documents.properties.text,
+                &observers,
+                &promise,
+            ),
             exploration: verdicts::digest(&[documents.exploration.text.as_bytes()]),
         }
     }
