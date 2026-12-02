@@ -67,7 +67,9 @@
 //!   every post taken before it (ADR 0084, D2 as amended at step 9);
 //! - an own event enters once, and a session ends once;
 //! - once every operation is placed, no session holds anything, so a history
-//!   is that of a whole run, whose every taken input has entered.
+//!   is that of a whole run, whose every taken input has entered; a run cut
+//!   short ([`Ending::CutShort`], [`check_ending`]) is judged as the start
+//!   of a run, and may end holding inputs it took.
 //!
 //! The history is linearizable when its operations can be put in one sequence
 //! that keeps every operation that returned before another was invoked ahead
@@ -313,8 +315,28 @@ impl History {
     }
 }
 
-/// Judge `history`.
+/// How the run a history records ended, which decides what its sessions may
+/// still hold once every operation is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// The run ended whole: every input a post took has entered its session's
+    /// queue. A runtime's inbox conformance test records such a run.
+    Whole,
+    /// The run was cut short, at a bound or where a script ran out, and an
+    /// input a post took may not have entered yet. The history is judged as
+    /// what it is, the start of a run of the object: its operations in one
+    /// sequence that keeps their real-time order and is a run of that object,
+    /// whatever the sessions hold at its end.
+    CutShort,
+}
+
+/// Judge `history`, the history of a whole run.
 pub fn check(history: &History) -> Verdict {
+    check_ending(history, Ending::Whole)
+}
+
+/// Judge `history`, the history of a run that ended as `ending` says.
+pub fn check_ending(history: &History, ending: Ending) -> Verdict {
     let (participants, names) = history.steps();
     let known: Vec<bool> = names
         .iter()
@@ -338,16 +360,16 @@ pub fn check(history: &History) -> Verdict {
     }];
 
     while let Some(frame) = stack.last_mut() {
-        // Every operation placed and nothing left waiting: a taken input that
-        // never entered leaves this a dead end, which the loop below finds
-        // with no operation left to place.
+        // Every operation placed and, of a whole run, nothing left waiting: a
+        // taken input that never entered leaves this a dead end, which the
+        // loop below finds with no operation left to place.
         if frame
             .state
             .frontier
             .iter()
             .zip(&participants)
             .all(|(placed, ops)| *placed == ops.len())
-            && frame.state.waiting.iter().all(VecDeque::is_empty)
+            && (ending == Ending::CutShort || frame.state.waiting.iter().all(VecDeque::is_empty))
         {
             return Verdict::Linearizable;
         }
