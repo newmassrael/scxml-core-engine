@@ -1654,21 +1654,42 @@ mod tests {
 
     #[test]
     fn a_send_to_an_invocation_is_of_the_class_only_at_once_and_bare() {
-        for send in [
-            r##"<send event="ping" target="#_job" delay="10ms"/>"##,
-            r##"<send event="ping" target="#_job"><param name="n" expr="1"/></send>"##,
-            r##"<send event="ping" target="#_nobody"/>"##,
-        ] {
-            let model =
-                model_of(&INVOKING.replace(r##"<send event="ping" target="#_job"/>"##, send));
+        let outside = |model: &SCXMLModel, what: &str| {
             assert_eq!(
-                plan_of(&model).expect_err("outside the class"),
+                plan_of(model).expect_err("outside the class"),
                 OutsideClass::Content {
                     state: "busy".to_string()
                 },
-                "{send}"
+                "{what}"
+            );
+        };
+        for send in [
+            r##"<send event="ping" target="#_job" delay="10ms"/>"##,
+            r##"<send event="ping" target="#_nobody"/>"##,
+        ] {
+            outside(
+                &model_of(&INVOKING.replace(r##"<send event="ping" target="#_job"/>"##, send)),
+                send,
             );
         }
+        // A send that carries data: the null data model admits no `<param>`, so
+        // the argument is the one the static lowering would have left on it.
+        let mut carrying = model_of(INVOKING);
+        for send in carrying
+            .states
+            .values_mut()
+            .flat_map(|state| state.transitions.iter_mut())
+            .flat_map(|transition| transition.actions.iter_mut())
+            .filter(|action| action.action_type == "send")
+        {
+            send.params.push(crate::model::Param {
+                name: "n".to_string(),
+                expr: "1".to_string(),
+                native_seed: "1".to_string(),
+                ..crate::model::Param::default()
+            });
+        }
+        outside(&carrying, "a send to #_job carrying n");
     }
 
     #[test]
