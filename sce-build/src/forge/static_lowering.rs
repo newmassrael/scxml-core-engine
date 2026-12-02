@@ -1979,6 +1979,18 @@ pub struct MapLoop {
     pub entry: MapEntry,
 }
 
+/// How a target walks a list variable where it stands
+/// ([`StaticTarget::foreach_in_place`]): the head that opens the loop, the
+/// statements that open each turn of it and bind its variables, and the head
+/// of the statement that runs a body that ends its block on every path for the
+/// first element alone, which the same statements open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListLoop {
+    pub head: String,
+    pub prologue: String,
+    pub first: String,
+}
+
 /// The value of a map whose saved form a target declares
 /// ([`StaticTarget::map_saved_def`], docs/adr/0108, D8 and D12): the type the
 /// machine holds it in and the type the document writes it as, the type each
@@ -3784,6 +3796,19 @@ pub trait StaticTarget {
     /// [`Self::foreach_loop`] gives. `None` for a target whose templates keep
     /// the loop for such a body.
     fn foreach_first(&self, _list: &str, _item: &str, _index: Option<&str>) -> Option<String> {
+        None
+    }
+    /// The loop a `<foreach>` over the list variable at `list` lowers to when
+    /// no statement of its body, at any depth, writes any part of the list
+    /// ([`Writes::reaches`]): the body cannot change it, so the list as it was
+    /// when the loop began (§scxml-4.6) is the list as it stands, and the loop
+    /// walks it there and makes no copy of it, as a loop over a map nothing in
+    /// its body writes does (docs/adr/0108, D6 item 3). A copy is a whole list
+    /// at its bound, held in the frame of the block that walks it. `item` and
+    /// `index` come as [`Self::foreach_loop`] is handed them. `None` for a
+    /// target that walks a copy either way, which [`Self::foreach_loop`] and
+    /// [`Self::foreach_first`] give.
+    fn foreach_in_place(&self, _list: &str, _item: &str, _index: Option<&str>) -> Option<ListLoop> {
         None
     }
     /// Raise `error.execution` with `message` (§scxml-3.12.2), for `reason`, a
@@ -7717,9 +7742,11 @@ impl StaticTarget for RustTarget {
         )
     }
     // The loop owns a copy of the list: a body may append to the list it
-    // walks, which a borrow of it would not allow. The elements are
-    // fixed-width numbers and bools, so the copy is cheap and each element is
-    // taken by value. A loop variable the body does not read is not a warning.
+    // walks, which a borrow of it would not allow. A list variable the body
+    // writes no part of is walked where it stands
+    // ([`Self::foreach_in_place`]). The elements are fixed-width numbers and
+    // bools, so the copy is cheap and each element is taken by value. A loop
+    // variable the body does not read is not a warning.
     fn foreach_loop(
         &self,
         list: &str,
@@ -7750,6 +7777,27 @@ impl StaticTarget for RustTarget {
                 "if let Some(({}, {item})) = {list}.clone().into_iter().enumerate().next()",
                 Self::loop_position(index)
             ),
+        })
+    }
+    // A list the body writes no part of is walked where the machine holds it:
+    // each turn reads its element at its position and binds a clone of it, so
+    // no turn holds a borrow of the list and a body may take the machine whole.
+    // The positions are counted once, before the first turn, as nothing the
+    // body does adds an element or takes one away. The first element alone is
+    // bound by the same prologue, under a head that runs nothing for an empty
+    // list.
+    fn foreach_in_place(&self, list: &str, item: &str, index: Option<&str>) -> Option<ListLoop> {
+        let position = Self::loop_position(index.unwrap_or(item));
+        let bound = match index {
+            None => format!("let _ = &{item};"),
+            Some(index) => {
+                format!("let {index} = {position} as u32; let _ = (&{item}, &{index});")
+            }
+        };
+        Some(ListLoop {
+            head: format!("for {position} in 0..{list}.len()"),
+            prologue: format!("let {item} = {list}[{position}].clone(); {bound}"),
+            first: format!("if let Some({position}) = (0..{list}.len()).next()"),
         })
     }
     fn raise_execution_error(&self, machine: &str, reason: &str, message: &str) -> String {
@@ -28584,13 +28632,30 @@ fn lower_action(
             inner.proven = crate::forge::narrowing::loop_entry(&ctx.proven, &action.actions);
             let name = walked.name.as_str();
             let (item_ty, list_ty) = (&walked.item_ty, &walked.list_ty);
+            // A list variable no statement of the body writes is walked where it
+            // stands, by a target that walks one so, and a copy of it is made only
+            // where the body may change it (§scxml-4.6).
+            let in_place = if nested.is_none()
+                && matches!(walked.element, WalkedElement::Variable(_))
+                && !Writes::of_block(&action.actions).reaches(&list)
+            {
+                target.foreach_in_place(name, &item_local, index_local.as_deref())
+            } else {
+                None
+            };
             // The loops that hold this one, and the copy it walks at that depth.
             let depth = rewrites.loop_depth.get();
-            rewrites
-                .loop_lists
-                .borrow_mut()
-                .insert((depth, list_ty.clone()));
-            if let Some((head, prologue)) = target.foreach_loop_typed(
+            if in_place.is_none() {
+                rewrites
+                    .loop_lists
+                    .borrow_mut()
+                    .insert((depth, list_ty.clone()));
+            }
+            if let Some(walk) = in_place {
+                action.native_loop = walk.head;
+                action.native_loop_prologue = walk.prologue;
+                action.native_loop_first = walk.first;
+            } else if let Some((head, prologue)) = target.foreach_loop_typed(
                 name,
                 &item_local,
                 index_local.as_deref(),
@@ -33111,9 +33176,12 @@ mod tests {
         );
     }
 
-    /// A Rust `<foreach>` is lowered to its loop and, beside it, to the head
-    /// that runs its body for the first element only: the same copy of the
-    /// list, bound by the same patterns, so the one prologue opens both.
+    /// A Rust `<foreach>` over a list its body does not write walks the list
+    /// where it stands, each element read at its position, and is given beside
+    /// its loop the head that runs its body for the first element only, which
+    /// binds the same position, so the one prologue opens both. A body that
+    /// appends to the list it walks walks a copy, the list as the loop began
+    /// (§scxml-4.6), and its first element is the first of the same copy.
     #[test]
     fn a_rust_foreach_is_given_the_head_of_its_first_element() {
         let document = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -33130,6 +33198,14 @@ mod tests {
       <foreach array="picked" item="v" index="i">
         <assign location="total" expr="total + i"/>
       </foreach>
+      <foreach array="picked" item="v">
+        <sce:append target="picked" expr="v"/>
+      </foreach>
+      <foreach array="picked" item="v" index="i">
+        <if cond="i == 0">
+          <sce:append target="picked" expr="v"/>
+        </if>
+      </foreach>
     </onentry>
   </state>
 </scxml>"#;
@@ -33138,32 +33214,68 @@ mod tests {
             .expect("parses");
         crate::analyzer::analyze(&mut model, "m.scxml");
         lower_rust(&mut model, "M").expect("lowers");
-        let heads: Vec<(String, String)> = model.states["s"].on_entry_blocks[0]
+        let heads: Vec<(String, String, String)> = model.states["s"].on_entry_blocks[0]
             .iter()
-            .map(|action| (action.native_loop.clone(), action.native_loop_first.clone()))
+            .map(|action| {
+                (
+                    action.native_loop.clone(),
+                    action.native_loop_prologue.clone(),
+                    action.native_loop_first.clone(),
+                )
+            })
             .collect();
-        assert_eq!(heads.len(), 2, "{heads:?}");
+        assert_eq!(heads.len(), 4, "{heads:?}");
 
-        let (walk, first) = &heads[0];
+        for (walk, prologue, first) in &heads[..2] {
+            let (position, range) = walk
+                .strip_prefix("for ")
+                .and_then(|rest| rest.split_once(" in "))
+                .unwrap_or_else(|| panic!("a loop head: {walk}"));
+            assert!(
+                position.starts_with("sce_position_of_") && range.starts_with("0.."),
+                "the loop walks the positions of the list itself: {walk}"
+            );
+            assert!(!walk.contains(".clone()"), "no copy of the list: {walk}");
+            assert!(
+                prologue.starts_with(&format!("let v = self.picked[{position}].clone();")),
+                "each turn binds the element at its position: {prologue}"
+            );
+            assert_eq!(
+                first,
+                &format!("if let Some({position}) = ({range}).next()"),
+                "the first position of the same walk, by the same name"
+            );
+        }
+        assert!(
+            heads[1].1.contains("let i = sce_position_of_i as u32;"),
+            "the index is the position: {}",
+            heads[1].1
+        );
+
+        let (walk, _, first) = &heads[2];
         let (pattern, copy) = walk
             .strip_prefix("for ")
             .and_then(|rest| rest.split_once(" in "))
             .unwrap_or_else(|| panic!("a loop head: {walk}"));
-        assert!(copy.ends_with(".clone()"), "the loop walks a copy: {walk}");
+        assert!(
+            copy.ends_with(".clone()"),
+            "a body that appends to the list walks a copy: {walk}"
+        );
         assert_eq!(
             first,
             &format!("if let Some({pattern}) = {copy}.into_iter().next()"),
             "the first element of the same copy, by the same pattern"
         );
 
-        let (walk, first) = &heads[1];
+        let (walk, _, first) = &heads[3];
         let (pattern, elements) = walk
             .strip_prefix("for ")
             .and_then(|rest| rest.split_once(" in "))
             .unwrap_or_else(|| panic!("a loop head: {walk}"));
         assert!(
-            pattern.starts_with("(sce_position_of_") && elements.ends_with(".enumerate()"),
-            "the indexed loop binds the position: {walk}"
+            pattern.starts_with("(sce_position_of_")
+                && elements.ends_with(".clone().into_iter().enumerate()"),
+            "an indexed loop whose body appends at any depth walks a copy: {walk}"
         );
         assert_eq!(
             first,
