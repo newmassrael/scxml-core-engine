@@ -4,6 +4,7 @@
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
 {%- import '_macros/forge_rust_flag_accessors.jinja2' as flags %}
 {%- import '_macros/forge_rust_storage.jinja2' as storage %}
+{%- import '_macros/forge_rust_table.jinja2' as layout_table %}
 {#- A codec that dispatches to a body or holds a bounded list / embedded body
     reads into its destination (`read_into` is the body, `read` wraps it); any
     other shape is built as a value (`read` is the body, `read_into` stores
@@ -235,7 +236,7 @@ impl{{ variant_lifetime }} Default for {{ struct_name }}Variant{{ variant_lifeti
 {% for stmt in owned_imports %}
 {{ stmt }}
 {% endfor %}
-{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound) }}
+{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated) }}
 {% for field in fields %}
 {% if field.rs_owned_alias is defined %}
 {{ field.rs_owned_alias }}
@@ -398,6 +399,18 @@ impl{{ struct_lifetime }} Default for {{ struct_name }}{{ struct_lifetime }} {
 {% endif %}
 {% endif %}
 
+{# docs/adr/0180, D3: the table of the value's layout, where the build has the
+   codec state it; and where the build would make the codec a table whose forms
+   no table states, why it is printed. #}
+{% if table_layout is defined %}
+{{ layout_table.layout(value_type, table_layout, document_digest) }}
+
+{% endif %}
+{% if table_printed is defined %}
+// `{{ struct_name }}` is printed, not read and written through a table of its
+// value's layout (docs/adr/0180, D1): {{ table_printed }}.
+
+{% endif %}
 {# The rule of each chain the codec holds: a marker type whose constants and functions say
    how the chain ends and how each entry is read, carried and asked its kinds, so the
    runtime's read of the chain calls each by name (docs/adr/0136). #}
@@ -504,10 +517,14 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% endif %}
 {% endif %}
     pub fn read_into{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}){{ decode_where }} {
+{% if table_route %}
+        ::sce_forge_runtime::table::read_in_place(cursor, _out);
+{% else %}
 {% set view_decode = false %}
 {% with fields = (held_fields if form else fields), wire_fields = (held_wire_fields if form else wire_fields), site_suffix = form %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
+{% endif %}
     }
 {% endfor %}
 {% for form in read_forms %}
@@ -548,10 +565,14 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% endif %}
 {% endif %}
     pub fn read{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self{{ decode_where }} {
+{% if table_route %}
+        ::sce_forge_runtime::table::read(cursor)
+{% else %}
 {% set view_decode = false %}
 {% with fields = (held_fields if form else fields), wire_fields = (held_wire_fields if form else wire_fields), site_suffix = form %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
+{% endif %}
     }
 {% endfor %}
 {% for form in read_forms %}
@@ -562,7 +583,11 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     #[inline(always)]
 {% endif %}
     pub fn read_into{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}){{ decode_where }} {
+{% if table_route %}
+        ::sce_forge_runtime::table::read_in_place(cursor, _out);
+{% else %}
         *_out = Self::read{{ form }}(cursor{{ decode_forward_args_with_comma }});
+{% endif %}
     }
 {% endfor %}
 {% endif %}
@@ -631,7 +656,11 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity.
     pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError> where CodecError: From<K::Error> {
+{% if table_route %}
+        ::sce_forge_runtime::table::write(self, w)
+{% else %}
         {{ struct_name }}Wire::encode_source(self, w{{ encode_args_with_comma }})
+{% endif %}
     }
 
 {% if max_bytes_fit %}
@@ -667,7 +696,11 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error> {
+{% if table_route %}
+        ::sce_forge_runtime::table::write_total(self, w)
+{% else %}
         {{ struct_name }}Wire::encode_source(self, w{{ encode_args_with_comma }})
+{% endif %}
     }
 
 {% if max_bytes_fit %}

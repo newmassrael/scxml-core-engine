@@ -28,6 +28,19 @@
 pub struct {{ deployment }};
 
 impl ::sce_forge_runtime::codec::Copying for {{ deployment }} {}
+{% if layouts %}
+
+// SAFETY: the deployment's name is its path, which names it alone, and the lent
+// profile over it is named by that path inside `Lent<..>` (docs/adr/0180, D2).
+unsafe impl ::sce_forge_runtime::table::StatedProfile for {{ deployment }} {
+    const NAME: &'static str = concat!(module_path!(), "::{{ deployment }}");
+    const LENT_NAME: &'static str = concat!("::sce_forge_runtime::codec::Lent<", module_path!(), "::{{ deployment }}>");
+}
+
+// SAFETY: the deployment copies every byte string and text (`Copying`), so it
+// lends nothing.
+unsafe impl<'f> ::sce_forge_runtime::table::LendsFor<'f> for {{ deployment }} {}
+{% endif %}
 {% for codec in codecs %}
 
 // `{{ codec.name }}`
@@ -36,9 +49,9 @@ impl ::sce_forge_runtime::codec::Copying for {{ deployment }} {}
 {{ codec.cfg }}
 {% endif %}
 {% if heap %}
-{{ storage.holds_on_heap("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field) }}
+{{ storage.holds_on_heap("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts) }}
 {% else %}
-{{ storage.holds("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field) }}
+{{ storage.holds("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts) }}
 {% endif %}
 {% endfor %}
 {% endfor %}

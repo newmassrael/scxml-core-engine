@@ -519,6 +519,14 @@ pub struct BodyReadForms {
     /// read and written by the runtime's one interpreter, where its forms allow
     /// (docs/adr/0180, D1). Never set with [`Self::hot`].
     pub table: bool,
+    /// Whether the build generates the tables of its cold codecs and does not
+    /// keep this codec printed: the codec's value states its layout to the
+    /// runtime's interpreter where a table states its forms, whether its own
+    /// reads and writes go through it ([`Self::table`]) or are printed, so that
+    /// a table that holds it reads and writes it as one of its rows
+    /// (docs/adr/0180, D3). A codec the build keeps printed (`--printed`)
+    /// states none, and asks nothing of a profile's containers.
+    pub layouts: bool,
     /// Whether the build names its hot roots and the body is not read on its
     /// hot path, whatever the build asks of tables ([`ColdCodecs`]): each field
     /// a body of the codec that is printed reads or writes goes through the
@@ -540,11 +548,13 @@ pub struct BodyReadForms {
 impl BodyReadForms {
     /// The forms of a body a build that names its hot roots generates its cold
     /// codecs by `cold` (docs/adr/0180, D1): a codec that would be a table is
-    /// one only where the build asks for tables. A printed body's fields are
-    /// read out of line either way ([`Self::cold_fields`]).
+    /// one, and a codec states its layout, only where the build asks for
+    /// tables. A printed body's fields are read out of line either way
+    /// ([`Self::cold_fields`]).
     pub fn with_cold_codecs(self, cold: ColdCodecs) -> Self {
         Self {
             table: self.table && cold == ColdCodecs::Tables,
+            layouts: self.layouts && cold == ColdCodecs::Tables,
             ..self
         }
     }
@@ -600,6 +610,15 @@ impl InlineDecode {
         matches!(self, Self::Codecs(hot) if hot.is_hot(codec))
     }
 
+    /// Whether a build of this `InlineDecode` whose cold codecs are `cold`
+    /// states the layouts of its codecs (docs/adr/0180, D1, D3): it names its
+    /// hot roots and generates the tables of its cold codecs, so each codec it
+    /// does not keep printed states its layout ([`BodyReadForms::layouts`]),
+    /// and the profiles that hold them state themselves.
+    pub fn states_layouts(&self, cold: ColdCodecs) -> bool {
+        matches!(self, Self::Codecs(_)) && cold == ColdCodecs::Tables
+    }
+
     /// How the generation of the codec `codec` prints the functions that read
     /// its body, `sites` being the count of the set it is generated in, the
     /// one [`BodyReadSites::hot_codecs`] was asked of.
@@ -618,6 +637,7 @@ impl InlineDecode {
             Self::Codecs(hot) => BodyReadForms {
                 hot: hot.is_hot(codec),
                 table: hot.is_table(codec),
+                layouts: !hot.printed(codec),
                 cold_fields: !hot.is_hot(codec),
                 every: false,
                 entry: all.but(hot.sites_of(codec)),

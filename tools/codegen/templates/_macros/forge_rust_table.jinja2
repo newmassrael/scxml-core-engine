@@ -1,0 +1,61 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#- The table of a codec's value's layout (docs/adr/0180, D3): the rows the
+    generator lowered from the codec's plan (`table.rows`), the sealed
+    `TableType` that states them to the runtime's interpreter, and the
+    `TableLayout` a read of a frame asks besides. The `let`s of `TABLE` name
+    the type of each field's place (`table.places`), which its row's form
+    writes, and the destructure names every field, so a value that is not what
+    its table states is a build error where the table is made. `value_type` is
+    the value as the module names it, at the profile `S` where it takes one
+    (`table.owned`). #}
+{%- macro layout(value_type, table, document) %}
+#[allow(dead_code)]
+impl{{ table.generics }} {{ value_type }}{{ table.args }} {
+    /// The rows of the value's table, one per field in wire order
+    /// (docs/adr/0180, D3).
+    const LAYOUT_ROWS: &'static [::sce_forge_runtime::table::CodecRow] = &[
+{% for row in table.rows %}
+        {{ row }},
+{% endfor %}
+    ];
+}
+
+impl{{ table.generics }} ::sce_forge_runtime::__private::Sealed for {{ value_type }}{{ table.args }} {}
+
+// SAFETY: each row's offset is its field's own (`offset_of!`), the place of
+// each field has the type its row's form writes, which the `let`s below name,
+// and every field is a row, which the destructure below names; the size and
+// the alignment are the type's own, which `CodecTable::new` and `LAID_OUT`
+// hold the table to.
+unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ value_type }}{{ table.args }} {
+    const TABLE: &'static ::sce_forge_runtime::table::CodecTable = {
+{% for place in table.places %}
+        let _: fn(&Self) -> &{{ place.ty }} = |v| &v.{{ place.id }};
+{% endfor %}
+        let _: fn(&Self) = |v| {
+            let Self { {% for place in table.places %}{{ place.id }}: _{% if not loop.last %}, {% endif %}{% endfor %} } = v;
+        };
+        &::sce_forge_runtime::table::CodecTable::new(
+            ::sce_forge_runtime::table::TableKey {
+                document: {{ document if document else "0" }},
+                codec: "{{ table.codec }}",
+                form: ::sce_forge_runtime::table::TableForm::Owned { profile: {{ table.profile }} },
+            },
+            ::core::mem::size_of::<Self>(),
+            ::core::mem::align_of::<Self>(),
+            Self::LAYOUT_ROWS,
+        )
+    };
+}
+
+{% if table.owned %}
+// SAFETY: every place the table writes as lent is a byte string or a text of
+// the profile `S`, here and in each codec the value holds, and `S` takes a
+// frame of `'f` (`LendsFor<'f>`).
+{% else %}
+// SAFETY: the value holds no byte string, text or list, here or in a codec it
+// holds, so its table writes no place as lent.
+{% endif %}
+unsafe impl{{ table.lends }} ::sce_forge_runtime::table::TableLayout<'f> for {{ value_type }}{{ table.args }} {}
+{%- endmacro %}
