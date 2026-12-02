@@ -119,6 +119,11 @@ call it; what a hook did beside the content (publishing the configuration `In()`
 of an exited state) stays in the hook. Each body is rendered from the same template text as before, so its spec
 citations and its order are the arm's.
 
+The lift of a delivery's data into the typed payload (`lift_event_payload`) is a hook of the same shape, matched by
+the event, and held every event's payload temporaries at once (measured in the scenario table's test binary, debug,
+2026-12-02: a frame of 237,576 bytes for the record list, where its machine is about 400 KiB). Each event's payload is
+made by the maker `place::try_assign` calls (2026-12-02), so the lift's frame holds none of them.
+
 ### D9. A list a call returns is held once, in its destination (2026-12-02)
 
 A statechart's `<assign location="x" expr="f(x, ...)"/>` takes into a list variable the list a generated algorithm
