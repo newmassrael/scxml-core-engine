@@ -123,14 +123,28 @@ pub fn tools_are_required() -> bool {
 /// `gcc-arm-none-eabi`" while the workflow installed no such package,
 /// and the mismatch surfaced only when the lane went red naming the
 /// tool.
+///
+/// The requiring lane runs its gate in an image (docs/adr/0145), so every
+/// source below but the rustup component is that image's Containerfile,
+/// never the hosted runner the job starts on. Two tools the table once said
+/// the runner carried, `kotlinc` and `swiftc`, were absent from the image
+/// the lane moved into, and every check that compiles with them stopped
+/// running there until the image installed them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
-    /// Present on the GitHub-hosted runner image without installation.
-    RunnerImage,
-    /// Installed by the lane's `apt-get install` step. Carries the
-    /// package name, which is often not the binary name —
-    /// `gcc-arm-none-eabi` provides `arm-none-eabi-gcc`.
+    /// In the image as part of something it installs under another name: a
+    /// package that ships it (`build-essential` gives `cc`, `binutils`
+    /// gives `ld`), a toolchain it comes with (`gofmt` with Go), the Python
+    /// environment the image builds, or the Rust release the runner mounts
+    /// into it.
+    GateImage,
+    /// Installed by the image's `apt-get install`. Carries the package name,
+    /// which is often not the binary name — `ninja-build` provides `ninja`.
     AptPackage(&'static str),
+    /// A toolchain the image downloads at a pinned release and unpacks by
+    /// path, outside any package. Carries the Containerfile `ARG` that names
+    /// the release: `KOTLIN_RELEASE` for `kotlinc`.
+    ImageRelease(&'static str),
     /// Installed by the lane's Rust toolchain step as a rustup component
     /// (the `components` of `rust-toolchain.toml`, which
     /// `.github/actions/install-rust` installs with those of the release
@@ -149,15 +163,17 @@ pub enum ToolSource {
 /// tool names reaching the locator and fails if one is missing here,
 /// so a new check cannot introduce a dependency the lane does not
 /// satisfy. `every_apt_sourced_tool_is_installed_by_the_requiring_lane`
-/// reads the workflow and fails if a package listed here is not
-/// installed there. The pair is what makes "CI installs it" a checked
-/// claim instead of a comment.
+/// and `every_image_release_tool_is_installed_by_the_requiring_lane` read
+/// the image the lane's gate runs in and fail if a package or a release
+/// listed here is not installed there. Together they are what makes "CI
+/// installs it" a checked claim instead of a comment.
 pub const HARNESS_TOOLS: &[(&str, ToolSource)] = &[
-    // Cross-compiler for the freestanding C11 check. Not on the runner
-    // image; the package name differs from the binary name.
+    // Cross-compiler for the freestanding C11 check: Arm's own build, which
+    // the image installs by path. The distribution's `gcc-arm-none-eabi`
+    // is another build than the one c11-mcu's budget is measured with.
     (
         "arm-none-eabi-gcc",
-        ToolSource::AptPackage("gcc-arm-none-eabi"),
+        ToolSource::ImageRelease("ARM_GNU_TOOLCHAIN_REV"),
     ),
     // Clang's `consumable` / `callable_when` family has no GCC
     // equivalent, so the typestate check cannot run without it.
@@ -166,53 +182,54 @@ pub const HARNESS_TOOLS: &[(&str, ToolSource)] = &[
     // Formatter for the emitted C++, pinned to one major
     // (`formatter::CLANG_FORMAT_MAJOR`): `sce-codegen` formats by default and
     // refuses to run without it, so every lane that generates C++ through the
-    // binary needs this exact package. The runner image carries other
-    // majors, which the resolver rejects.
+    // binary needs this exact package. Another major on `PATH` is
+    // rejected by the resolver.
     ("clang-format", ToolSource::AptPackage("clang-format-19")),
     // The generator whose build graph `scripts/mutate` reads to rebuild only
     // what a ctest round runs (`a_mutation_round_rebuilds_only_what_its_tests_
     // run`). Under any other generator that round builds the whole tree, so
     // the closure is only measured where ninja is.
     ("ninja", ToolSource::AptPackage("ninja-build")),
-    // Host toolchains, version managers, and interpreters the runner
-    // image ships. `ld` arrives with binutils, which gcc depends on, so
-    // no image carrying a C compiler is missing it.
-    ("cc", ToolSource::RunnerImage),
-    ("ld", ToolSource::RunnerImage),
-    ("readelf", ToolSource::RunnerImage),
-    ("gcc", ToolSource::RunnerImage),
-    ("g++", ToolSource::RunnerImage),
-    ("go", ToolSource::RunnerImage),
-    ("gofmt", ToolSource::RunnerImage),
-    ("python", ToolSource::RunnerImage),
-    ("python3", ToolSource::RunnerImage),
-    ("cargo", ToolSource::RunnerImage),
-    ("rustc", ToolSource::RunnerImage),
+    // The C toolchain and binutils the image's `build-essential` brings.
+    // `ld` arrives with binutils, which gcc depends on, so no image
+    // carrying a C compiler is missing it.
+    ("cc", ToolSource::GateImage),
+    ("ld", ToolSource::GateImage),
+    ("readelf", ToolSource::GateImage),
+    ("gcc", ToolSource::GateImage),
+    ("g++", ToolSource::GateImage),
+    // Go at the release every go.mod declares; `gofmt` ships beside it.
+    ("go", ToolSource::ImageRelease("GO_RELEASE")),
+    ("gofmt", ToolSource::GateImage),
+    // The image's Python environment, first on its `PATH`.
+    ("python", ToolSource::GateImage),
+    ("python3", ToolSource::GateImage),
+    // The release the runner selected, mounted into the image.
+    ("cargo", ToolSource::GateImage),
+    ("rustc", ToolSource::GateImage),
     // Runs the W3C BasicHTTP fixture listener (`tests/w3c/standalone_http_server.js`)
-    // whose port hand-over the C11 ctest fixture is held to; the runner image
-    // ships it, and `bx.toml` lists it among what a build host needs.
-    ("node", ToolSource::RunnerImage),
-    // Kotlin ships through SDKMAN on a workstation; the runner image
-    // carries it, measured rather than assumed — `smoke_kotlin` ran and
-    // passed in the lane, and that run emitted exactly one
-    // `SCE_REQUIRE_TOOLS` skip, for `arm-none-eabi-gcc`.
-    ("kotlinc", ToolSource::RunnerImage),
+    // whose port hand-over the C11 ctest fixture is held to; the image
+    // installs it, and `bx.toml` lists it among what a build host needs.
+    ("node", ToolSource::ImageRelease("NODE_RELEASE")),
+    // Compiles each generated Kotlin file alone, at the release the Gradle
+    // builds compile the runtime jars it reads with (`kotlin` in
+    // gradle/libs.versions.toml). Until the lane ran its gate in an image
+    // the hosted runner carried one of its own choosing; the image that
+    // replaced it carried none, and every Kotlin compile check of the
+    // suite stopped running there (job 142848038588).
+    ("kotlinc", ToolSource::ImageRelease("KOTLIN_RELEASE")),
     // `java` is what RUNS what `kotlinc` compiles, which is the half the
-    // harness only needed once a Kotlin check stopped at compiling. It comes
-    // from the same place kotlinc does and cannot be missing where kotlinc is
-    // present — kotlinc is itself a JVM program — so no lane installs it
-    // separately.
-    ("java", ToolSource::RunnerImage),
-    // `swiftc` compiles a generated Swift transition function alone. The
-    // runner image carries a Swift toolchain on `PATH` (`swift-backend.yml`
-    // says so where it installs the pinned one ahead of it), and the Swift
-    // lane runs the same check on the release `bx.toml` pins, which
-    // `scripts/test_swift_backend.sh` puts first on `PATH`.
-    ("swiftc", ToolSource::RunnerImage),
+    // harness only needed once a Kotlin check stopped at compiling: the
+    // image's JDK, which kotlinc itself runs on.
+    ("java", ToolSource::ImageRelease("JDK_RELEASE")),
+    // `swiftc` compiles a generated Swift transition function alone, on the
+    // release `bx.toml` pins, as the Swift lane does where
+    // `scripts/test_swift_backend.sh` puts it first on `PATH`.
+    ("swiftc", ToolSource::ImageRelease("SWIFT_RELEASE")),
     // `swift` builds a generated Swift machine as a package against the Swift
     // runtime (the transition table's check); it comes from where `swiftc`
     // does.
-    ("swift", ToolSource::RunnerImage),
+    ("swift", ToolSource::ImageRelease("SWIFT_RELEASE")),
     // Lints one generated file alone, as rustc does when it compiles one:
     // the transition function is held to `clippy::pedantic` this way.
     ("clippy-driver", ToolSource::RustupComponent("clippy")),

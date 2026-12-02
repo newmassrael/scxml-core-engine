@@ -65,7 +65,9 @@
 # wasm-bindgen to scripts/install_wasm_bindgen.sh,
 # Bazel to scripts/install_bazel.sh, the mesh SDKs to
 # scripts/install_mesh_transports.sh, and the Python packages to
-# scripts/install_sce_python.sh and backends/python/runtime/pyproject.toml.
+# scripts/install_sce_python.sh and backends/python/runtime/pyproject.toml,
+# the Kotlin compiler to gradle/libs.versions.toml, and Swift to
+# `[platform.linux.tools.swift]` of bx.toml, as the swift image's is.
 # The JDK, Node and wasm-pack were named by the lanes' setup steps alone, and
 # this file is now where they are pinned.
 FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS base
@@ -122,8 +124,9 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sourc
 #      docs/adr/0119; sce-build/src/formal/toolchain.rs unpacks the package and
 #      runs it with its own libraries beside these).
 #   5. What the Swift toolchain links against, as swift.org lists it for
-#      Ubuntu 24.04 and bx.toml lists it for the build machines: the Swift
-#      rounds of mutation-rounds build the Swift backend.
+#      Ubuntu 24.04 and bx.toml lists it for the build machines: the
+#      workspace suite compiles and builds generated Swift with the
+#      toolchain below.
 #   6. Python: the runner and the registry run on python3, the bindings of
 #      w3c-python-bindings build against its headers (`python3-config`), and
 #      the environment below is a venv of it.
@@ -244,7 +247,8 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/jdk.tar.gz \
     && mkdir -p /opt/jdk-17 \
     && tar -xzf /tmp/jdk.tar.gz -C /opt/jdk-17 --strip-components=1 \
     && rm /tmp/jdk.tar.gz \
-    && /opt/jdk-17/bin/javac -version
+    && /opt/jdk-17/bin/javac -version \
+    && /opt/jdk-17/bin/java -version
 
 # Node, the major wasm32-scenarios' `setup-node` names (22), at the release
 # nodejs.org published as the newest 22 on 2026-11-26, with the SHA-256 of its
@@ -402,6 +406,47 @@ RUN curl --proto =https --tlsv1.2 -fsSL --retry 3 --retry-all-errors -o /tmp/baz
     && install -m 0755 /tmp/bazel /opt/bazel/bin/bazel \
     && rm /tmp/bazel
 
+# The Kotlin compiler the workspace suite compiles each generated Kotlin file
+# with alone (`kotlinc` of sce_build::toolchain::HARNESS_TOOLS), at the release
+# the Gradle builds compile the runtime jars that file is compiled against
+# with (`kotlin` in gradle/libs.versions.toml), so the compiler reads the
+# metadata those jars carry, and with the SHA-256 JetBrains publishes beside
+# the archive. It runs on the JDK above. Until the suite ran in this image
+# (f62504c8f40) the hosted runner carried a kotlinc of its own; this image
+# carried none, and every Kotlin compile check of the suite failed under
+# SCE_REQUIRE_TOOLS.
+ARG KOTLIN_RELEASE=2.1.20
+ARG KOTLIN_SHA256=a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a
+RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/kotlin-compiler.zip \
+        "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_RELEASE}/kotlin-compiler-${KOTLIN_RELEASE}.zip" \
+    && echo "${KOTLIN_SHA256}  /tmp/kotlin-compiler.zip" | sha256sum --check --strict - \
+    && unzip -q /tmp/kotlin-compiler.zip -d /opt \
+    && rm /tmp/kotlin-compiler.zip \
+    && JAVA_HOME=/opt/jdk-17 /opt/kotlinc/bin/kotlinc -version 2>&1 | grep -F "kotlinc-jvm ${KOTLIN_RELEASE}" >/dev/null
+
+# The Swift toolchain, swift.org's tarball of the release bx.toml pins for
+# Ubuntu 24.04 (`[platform.linux.tools.swift]`), refused before it is unpacked
+# unless its SHA-256 is the one bx.toml carries: the release and the digest
+# tools/ci-images/swift/Containerfile installs for the Swift gates. The
+# workspace suite compiles a generated Swift file alone with `swiftc` and
+# builds a generated machine as a package with `swift`
+# (sce_build::toolchain::HARNESS_TOOLS); until it ran in this image the hosted
+# runner carried a Swift of its own choosing, and this image none. What the
+# toolchain links against is group 5 above. Its `usr/bin` is LAST on PATH
+# below: it holds a clang, an lld and LLVM tools of Swift's own build beside
+# swift and swiftc, and none of them may stand in for the image's.
+ARG SWIFT_RELEASE=6.4.0
+ARG SWIFT_SHA256=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e
+RUN archive="swift-${SWIFT_RELEASE}-RELEASE-ubuntu24.04.tar.gz" \
+    && curl -fsSL --retry 3 --retry-all-errors -o "/tmp/${archive}" \
+        "https://download.swift.org/swift-${SWIFT_RELEASE}-release/ubuntu2404/swift-${SWIFT_RELEASE}-RELEASE/${archive}" \
+    && echo "${SWIFT_SHA256}  /tmp/${archive}" | sha256sum --check --strict - \
+    && mkdir -p /opt/swift \
+    && tar -xzf "/tmp/${archive}" -C /opt/swift --strip-components=1 \
+    && rm "/tmp/${archive}" \
+    && /opt/swift/usr/bin/swift --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null \
+    && /opt/swift/usr/bin/swiftc --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null
+
 # The mesh transport SDKs, built in the stage above.
 COPY --from=mesh-transports /opt/sce-mesh-transports /opt/sce-mesh-transports
 
@@ -423,7 +468,7 @@ RUN python3 -m venv /opt/sce-python \
 # The toolchain roots, under the names their install scripts read
 # (scripts/install_*.sh) and the gates look for them by; the mesh SDKs where
 # CMake's find_package and the loader look, as the hosted lane exported them.
-ENV PATH=/opt/sce-python/bin:/opt/arm-gnu-toolchain/bin:/opt/node/bin:/opt/jdk-17/bin:/usr/local/go/bin:/opt/wasm-bindgen/bin:/opt/bazel/bin:/opt/genmc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+ENV PATH=/opt/sce-python/bin:/opt/arm-gnu-toolchain/bin:/opt/node/bin:/opt/jdk-17/bin:/opt/kotlinc/bin:/usr/local/go/bin:/opt/wasm-bindgen/bin:/opt/bazel/bin:/opt/genmc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/swift/usr/bin \
     GOROOT=/usr/local/go \
     GOTOOLCHAIN=local \
     JAVA_HOME=/opt/jdk-17 \
