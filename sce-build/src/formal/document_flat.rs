@@ -1,0 +1,2226 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A document's flat module (docs/adr/0156, D17): Appendix D evaluated over
+//! the document's tables ahead of the checker, the module Apalache reads.
+//!
+//! AppendixD.tla is the one reference semantics, the recommendation's text
+//! over tables a document gives. Read over tables Apalache cannot see as
+//! literals, every fold of it unrolls to its capacity and every set under a
+//! condition merges both branches, so a step of a document of sixteen states
+//! does not finish its translation. This module is that text specialized to
+//! one document: the first Futamura projection, a partial evaluation of the
+//! interpreter over its static input (Futamura, "Partial evaluation of
+//! computation process", 1971; Jones, Gomard and Sestoft, "Partial
+//! Evaluation and Automatic Program Generation", 1993). What the tables fix
+//! is computed here: the ancestors of each state, the rows each atomic state
+//! may select and in which order, the events each row matches, the domain of
+//! each row under each history value it may read, which states each row may
+//! exit and enter, the default entries, and the document order. What stays
+//! for the checker is what reads the state: the configuration as the
+//! characteristic function `active`, each history's value as one too
+//! (`recorded`), the datamodel, the queues, and the document's conditions
+//! and blocks. Every step is a fixed chain of definitions, one a state or a
+//! slot, with no fold, no sequence a filter derives, no set built under a
+//! condition and no row read through a symbolic index.
+//!
+//! The specializer is not trusted: the document's own module extends this
+//! one, instantiates AppendixD.tla over the same tables, and TLC checks at
+//! every reachable state that each step of this module is the reference's,
+//! lifted through the refinement mapping from a characteristic function to
+//! its set (translation validation: Pnueli, Siegel and Singerman,
+//! "Translation validation", TACAS 1998). A fault here is a red run of that
+//! document, never a step taken on trust.
+//!
+//! Each operator is the one of AppendixD.tla of the same name. The
+//! definitions of one operator's `LET` share a prefix of its own, since the
+//! specification Apalache flattens holds no two of one name.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::document_index::Doc;
+use super::document_model::{
+    done_event, event_tag, event_tokens, event_value, tla_string, ModelTables, DOCUMENT_PREFIX,
+    EXTENDED, PARTS,
+};
+
+/// The flat module's variable that holds the configuration, as the
+/// characteristic function of the states a configuration may hold: what a
+/// state of a document's module holds where AppendixD.tla's `configuration`
+/// stands.
+pub(super) const ACTIVE: &str = "active";
+
+/// The flat module's variable that holds each history's value, as the
+/// characteristic function of the states it may hold.
+pub(super) const RECORDED: &str = "recorded";
+
+/// What a flat module is written with beside the tables.
+pub(super) struct Head<'a> {
+    /// The module's name.
+    pub(super) module: &'a str,
+    /// The module of the same document that extends this one and checks it
+    /// against Appendix D.
+    pub(super) machine: &'a str,
+    /// The document's path, as the module names its source.
+    pub(super) document: &'a str,
+    /// The type aliases of the document's datamodel, events and calls, with
+    /// the definition they annotate.
+    pub(super) aliases: &'a str,
+    /// The document's tables as it writes them: its states, their order,
+    /// kinds and parents, its histories' types, its rows, its handlers, its
+    /// datamodel when it starts, its table of event names, its event of no
+    /// name, its done events, and its conditions and blocks, each of the last
+    /// two over the configuration as a characteristic function.
+    pub(super) tables: &'a str,
+    /// Write the verdict the W3C corpus judges a test by.
+    pub(super) w3c_verdict: bool,
+}
+
+/// The flat module of the document whose tables are `tables`, or why the
+/// tables are not ones Appendix D takes (`TablesHold`).
+pub(super) fn write(tables: &ModelTables, head: &Head<'_>) -> Result<String, String> {
+    let doc = Doc::new(tables)?;
+    if !doc.initial_of.contains_key(&doc.root) {
+        return Err("the document has no initial transition".to_string());
+    }
+    for (s, id) in doc.ids.iter().enumerate() {
+        if doc.is_compound(s) && !doc.initial_of.contains_key(&s) {
+            return Err(format!(
+                "the compound state `{id}` has no initial transition"
+            ));
+        }
+        if doc.is_history(s) && !doc.default_of.contains_key(&s) {
+            return Err(format!("the history `{id}` has no default transition"));
+        }
+    }
+    let events = tables
+        .events
+        .iter()
+        .filter(|name| !name.is_empty())
+        .map(|name| (name.clone(), event_tokens(name)))
+        .collect();
+    Ok(Flat::new(&doc, events).module(head))
+}
+
+/// A condition over what a step reads, with what the tables decide folded
+/// away: a constant, an atom of the state (a state active, a history
+/// holding a state, a part in, a slot's pick), or a conjunction, a
+/// disjunction or a negation of others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cond {
+    Const(bool),
+    Atom(String),
+    Not(Box<Cond>),
+    All(Vec<Cond>),
+    Any(Vec<Cond>),
+}
+
+const TRUE: Cond = Cond::Const(true);
+const FALSE: Cond = Cond::Const(false);
+
+impl Cond {
+    fn atom(text: impl Into<String>) -> Self {
+        Cond::Atom(text.into())
+    }
+
+    fn all(parts: impl IntoIterator<Item = Cond>) -> Self {
+        Self::joined(parts, true)
+    }
+
+    fn any(parts: impl IntoIterator<Item = Cond>) -> Self {
+        Self::joined(parts, false)
+    }
+
+    /// The conjunction (`all`) or the disjunction of `parts`: a nested one of
+    /// the same kind flattened, each part once, and a constant that decides
+    /// it folded.
+    fn joined(parts: impl IntoIterator<Item = Cond>, all: bool) -> Self {
+        let mut kept: Vec<Cond> = Vec::new();
+        for part in parts {
+            match part {
+                Cond::Const(value) if value == all => {}
+                Cond::Const(_) => return Cond::Const(!all),
+                Cond::All(inner) if all => inner.into_iter().for_each(|p| once(&mut kept, p)),
+                Cond::Any(inner) if !all => inner.into_iter().for_each(|p| once(&mut kept, p)),
+                other => once(&mut kept, other),
+            }
+        }
+        match kept.len() {
+            0 => Cond::Const(all),
+            1 => kept.remove(0),
+            _ if all => Cond::All(kept),
+            _ => Cond::Any(kept),
+        }
+    }
+
+    fn is_false(&self) -> bool {
+        matches!(self, Cond::Const(false))
+    }
+
+    /// The condition as a TLA+ expression: an atom bare where it is one
+    /// token and in parentheses otherwise.
+    fn tla(&self) -> String {
+        match self {
+            Cond::Const(true) => "TRUE".to_string(),
+            Cond::Const(false) => "FALSE".to_string(),
+            Cond::Atom(text) => {
+                if text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.\"[]".contains(c))
+                {
+                    text.clone()
+                } else {
+                    format!("({text})")
+                }
+            }
+            Cond::Not(inner) => format!("~{}", inner.tla()),
+            Cond::All(parts) => joined_text(parts, " /\\ "),
+            Cond::Any(parts) => joined_text(parts, " \\/ "),
+        }
+    }
+}
+
+impl std::ops::Not for Cond {
+    type Output = Cond;
+
+    fn not(self) -> Cond {
+        match self {
+            Cond::Const(value) => Cond::Const(!value),
+            Cond::Not(inner) => *inner,
+            other => Cond::Not(Box::new(other)),
+        }
+    }
+}
+
+/// `part` added to `kept` unless it is there.
+fn once(kept: &mut Vec<Cond>, part: Cond) {
+    if !kept.contains(&part) {
+        kept.push(part);
+    }
+}
+
+fn joined_text(parts: &[Cond], junction: &str) -> String {
+    let texts: Vec<String> = parts.iter().map(Cond::tla).collect();
+    format!("({})", texts.join(junction))
+}
+
+/// `IF cond THEN then ELSE otherwise`, or the branch a constant condition
+/// takes; a branch that is a conditional itself in parentheses.
+fn choice(cond: &Cond, then: &str, otherwise: &str) -> String {
+    match cond {
+        Cond::Const(true) => then.to_string(),
+        Cond::Const(false) => otherwise.to_string(),
+        _ => format!(
+            "IF {} THEN {} ELSE {}",
+            cond.tla(),
+            grouped(then),
+            grouped(otherwise)
+        ),
+    }
+}
+
+fn grouped(text: &str) -> String {
+    if text.starts_with("IF ") {
+        format!("({text})")
+    } else {
+        text.to_string()
+    }
+}
+
+/// The sequences of `pieces` concatenated, each where its condition holds.
+fn concatenation(pieces: &[(Cond, String)]) -> String {
+    let texts: Vec<String> = pieces
+        .iter()
+        .filter(|(cond, _)| !cond.is_false())
+        .map(|(cond, sequence)| match cond {
+            Cond::Const(true) => sequence.clone(),
+            _ => format!("(IF {} THEN {sequence} ELSE <<>>)", cond.tla()),
+        })
+        .collect();
+    if texts.is_empty() {
+        "<<>>".to_string()
+    } else {
+        texts.join(" \\o ")
+    }
+}
+
+/// `cond` added to what `map` holds of `key` as a disjunct.
+fn or_in(map: &mut BTreeMap<usize, Cond>, key: usize, cond: Cond) {
+    if cond.is_false() {
+        return;
+    }
+    let held = map.remove(&key).unwrap_or(FALSE);
+    map.insert(key, Cond::any([held, cond]));
+}
+
+/// The content of a history's default transition each written default runs
+/// at its parent, added to what a microstep runs there after what is
+/// already held (AppendixD.tla's `Overlay`): of one resolution the last
+/// written, of several the last resolved, each where `taken` holds.
+fn overlay(
+    content: &mut BTreeMap<usize, Vec<(Cond, String)>>,
+    taken: &Cond,
+    written: &BTreeMap<usize, Vec<(Cond, Option<String>)>>,
+) {
+    for (&parent, writes) in written {
+        for (at, (when, block)) in writes.iter().enumerate() {
+            let Some(block) = block else {
+                continue;
+            };
+            let later = writes[at + 1..].iter().map(|(after, _)| !after.clone());
+            let cond = Cond::all([taken.clone(), when.clone()].into_iter().chain(later));
+            if cond.is_false() {
+                continue;
+            }
+            content
+                .entry(parent)
+                .or_default()
+                .push((cond, block.clone()));
+        }
+    }
+}
+
+/// The definitions of one operator's `LET`, in the order each is first
+/// needed, so each reads only those before it.
+struct Lets {
+    prefix: &'static str,
+    defs: Vec<(String, String)>,
+}
+
+impl Lets {
+    fn new(prefix: &'static str) -> Self {
+        Self {
+            prefix,
+            defs: Vec::new(),
+        }
+    }
+
+    /// Define `text` under the operator's prefix and `suffix`: its name.
+    fn define(&mut self, suffix: &str, text: String) -> String {
+        let name = format!("{}{suffix}", self.prefix);
+        self.defs.push((name.clone(), text));
+        name
+    }
+
+    /// `cond` named by a definition where it is more than a constant or an
+    /// atom, and as it is otherwise.
+    fn cond(&mut self, suffix: &str, cond: Cond) -> Cond {
+        match cond {
+            Cond::Const(_) | Cond::Atom(_) => cond,
+            _ => {
+                let text = cond.tla();
+                Cond::Atom(self.define(suffix, text))
+            }
+        }
+    }
+
+    /// The body of an operator: the definitions in a `LET`, and `body`.
+    fn block(&self, body: &str) -> String {
+        if self.defs.is_empty() {
+            return format!("    {body}");
+        }
+        let mut text = String::new();
+        for (at, (name, def)) in self.defs.iter().enumerate() {
+            let lead = if at == 0 { "    LET " } else { "        " };
+            text.push_str(&format!("{lead}{name} == {def}\n"));
+        }
+        text.push_str(&format!("    IN  {body}"));
+        text
+    }
+}
+
+/// What the targets of a row stand for (AppendixD.tla's `Resolve`), under
+/// the history values it reads: each state it may stand for, each state
+/// between one and its history's parent, and each content a history's
+/// default transition may run, by the parent it runs at, in the order
+/// resolved, each with the condition it is so.
+#[derive(Debug, Clone, Default)]
+struct Resolved {
+    states: BTreeMap<usize, Cond>,
+    path: BTreeMap<usize, Cond>,
+    content: BTreeMap<usize, Vec<(Cond, Option<String>)>>,
+}
+
+/// What a microstep enters (AppendixD.tla's `ComputeEntrySet`): each state
+/// with the condition it is entered, each compound state with the condition
+/// it is entered by default, and the content of a history's default
+/// transition run at each state, the last whose condition holds.
+#[derive(Debug, Clone, Default)]
+struct Entry {
+    enter: BTreeMap<usize, Cond>,
+    default: BTreeMap<usize, Cond>,
+    content: BTreeMap<usize, Vec<(Cond, String)>>,
+}
+
+/// A selection (AppendixD.tla's `Select`), of each slot, an atomic state in
+/// document order: the definition of the row it finds and the rows it may
+/// find, and whether the row is kept; with the errors the conditions tested
+/// raise, each where it is tested, and whether one computed Beyond.
+struct Selection {
+    found: Vec<Option<String>>,
+    rows_of: Vec<Vec<usize>>,
+    kept: Vec<Cond>,
+    raises: Vec<(Cond, String)>,
+    cuts: Cond,
+}
+
+/// Appendix D over one document's tables.
+struct Flat<'a> {
+    doc: &'a Doc<'a>,
+    /// Each event of the table of names but the event of no name, with the
+    /// tokens of its name.
+    events: Vec<(String, Vec<String>)>,
+    /// The states a configuration may hold, in document order.
+    states: Vec<usize>,
+    /// The atomic ones: the slots of a selection.
+    slots: Vec<usize>,
+}
+
+impl<'a> Flat<'a> {
+    fn new(doc: &'a Doc<'a>, events: Vec<(String, Vec<String>)>) -> Self {
+        let states: Vec<usize> = (0..doc.ids.len()).filter(|&s| !doc.is_history(s)).collect();
+        let slots = states
+            .iter()
+            .copied()
+            .filter(|&s| doc.is_atomic(s))
+            .collect();
+        Self {
+            doc,
+            events,
+            states,
+            slots,
+        }
+    }
+
+    fn quoted(&self, s: usize) -> String {
+        tla_string(&self.doc.ids[s])
+    }
+
+    /// The name a state goes by in a definition's name.
+    fn key(&self, s: usize) -> String {
+        if s == self.doc.root {
+            "r".to_string()
+        } else {
+            s.to_string()
+        }
+    }
+
+    /// The state `s` is active in the machine record `machine`.
+    fn conf(&self, machine: &str, s: usize) -> Cond {
+        Cond::atom(format!("{machine}.conf[{}]", self.quoted(s)))
+    }
+
+    /// The history `h` holds `s` in the history values `hist`.
+    fn hist(&self, hist: &str, h: usize, s: usize) -> Cond {
+        Cond::atom(format!("{hist}[{}][{}]", self.quoted(h), self.quoted(s)))
+    }
+
+    /// The done event of `s` (the table `Done`).
+    fn done(&self, s: usize) -> String {
+        event_value(&done_event(&self.doc.ids[s]))
+    }
+
+    /// The states the history `h` may hold: the children of its parent, and,
+    /// of a deep one, the atomic states below its parent too.
+    fn recordable(&self, h: usize) -> Vec<usize> {
+        let doc = self.doc;
+        let parent = doc.parent[h];
+        self.states
+            .iter()
+            .copied()
+            .filter(|&y| {
+                doc.is_descendant(y, parent)
+                    && (doc.parent[y] == parent || (doc.deep.contains(&h) && doc.is_atomic(y)))
+            })
+            .collect()
+    }
+
+    /// AppendixD.tla's `Resolve` of `targets` under the history values
+    /// `hist`: as many passes over the histories as there are, each history
+    /// still to resolve standing for its value where it holds one and for
+    /// its default transition's targets where it holds none.
+    fn resolve(&self, targets: &[usize], hist: &str) -> Resolved {
+        let doc = self.doc;
+        let mut todo: BTreeMap<usize, Cond> = BTreeMap::new();
+        let mut resolved = Resolved::default();
+        for &x in targets {
+            if doc.is_history(x) {
+                todo.insert(x, TRUE);
+            } else {
+                resolved.states.insert(x, TRUE);
+            }
+        }
+        for _ in 0..doc.histories.len() {
+            for &h in &doc.histories {
+                let pending = todo.get(&h).cloned().unwrap_or(FALSE);
+                if pending.is_false() {
+                    continue;
+                }
+                let parent = doc.parent[h];
+                let recordable = self.recordable(h);
+                let holds = Cond::any(recordable.iter().map(|&s| self.hist(hist, h, s)));
+                let full = Cond::all([pending.clone(), holds.clone()]);
+                let empty = Cond::all([pending, !holds]);
+                for &v in &recordable {
+                    let held = Cond::all([full.clone(), self.hist(hist, h, v)]);
+                    or_in(&mut resolved.states, v, held.clone());
+                    for a in doc.proper_ancestors(v, parent) {
+                        or_in(&mut resolved.path, a, held.clone());
+                    }
+                }
+                let Some(&number) = doc.default_of.get(&h) else {
+                    continue;
+                };
+                let default = doc.row(number);
+                let before = todo.clone();
+                let again = if default.targets.contains(&h) {
+                    empty.clone()
+                } else {
+                    FALSE
+                };
+                todo.insert(h, again);
+                for &x in &default.targets {
+                    if doc.is_history(x) {
+                        if x != h {
+                            let was = before.get(&x).cloned().unwrap_or(FALSE);
+                            todo.insert(x, Cond::any([was, empty.clone()]));
+                        }
+                    } else {
+                        or_in(&mut resolved.states, x, empty.clone());
+                    }
+                    for a in doc.proper_ancestors(x, parent) {
+                        or_in(&mut resolved.path, a, empty.clone());
+                    }
+                }
+                resolved
+                    .content
+                    .entry(parent)
+                    .or_default()
+                    .push((empty, default.content.clone()));
+            }
+        }
+        resolved
+    }
+
+    /// AppendixD.tla's `TransitionDomain` of the row `t` under the history
+    /// values `hist`: each state it may be, with the condition it is.
+    fn domain(&self, t: usize, hist: &str) -> Vec<(usize, Cond)> {
+        let doc = self.doc;
+        let row = doc.row(t);
+        if row.targets.is_empty() {
+            return Vec::new();
+        }
+        let resolved = self.resolve(&row.targets, hist);
+        let nonempty = Cond::any(resolved.states.values().cloned());
+        if nonempty.is_false() {
+            return Vec::new();
+        }
+        if row.source == doc.root {
+            return vec![(doc.root, nonempty)];
+        }
+        let within = |a: usize| {
+            Cond::all(
+                resolved
+                    .states
+                    .iter()
+                    .filter(|(y, _)| !doc.is_descendant(**y, a))
+                    .map(|(_, cond)| !cond.clone()),
+            )
+        };
+        let mut found = Vec::new();
+        let mut rest = nonempty;
+        if row.internal && doc.is_compound(row.source) {
+            let inside = within(row.source);
+            let here = Cond::all([rest.clone(), inside.clone()]);
+            if !here.is_false() {
+                found.push((row.source, here));
+            }
+            rest = Cond::all([rest, !inside]);
+        }
+        for a in doc.climb(row.source, doc.none) {
+            if !doc.is_compound_or_scxml(a) {
+                continue;
+            }
+            if rest.is_false() {
+                break;
+            }
+            let common = within(a);
+            let here = Cond::all([rest.clone(), common.clone()]);
+            if !here.is_false() {
+                found.push((a, here));
+            }
+            rest = Cond::all([rest, !common]);
+        }
+        found
+    }
+
+    /// Some state below `d` is active in the machine `m`, defined once.
+    fn below(&self, d: usize, lets: &mut Lets, cache: &mut BTreeMap<usize, Cond>) -> Cond {
+        if let Some(cond) = cache.get(&d) {
+            return cond.clone();
+        }
+        let active = Cond::any(
+            self.states
+                .iter()
+                .filter(|&&y| self.doc.is_descendant(y, d))
+                .map(|&y| self.conf("m", y)),
+        );
+        let cond = lets.cond(&format!("b{}", self.key(d)), active);
+        cache.insert(d, cond.clone());
+        cond
+    }
+
+    /// AppendixD.tla's `Conflict` of the rows two slots find, each given by
+    /// the domains it may have: an active state below both.
+    fn conflict(
+        &self,
+        first: &BTreeMap<usize, Cond>,
+        second: &BTreeMap<usize, Cond>,
+        lets: &mut Lets,
+        cache: &mut BTreeMap<usize, Cond>,
+    ) -> Cond {
+        let doc = self.doc;
+        let mut parts = Vec::new();
+        for (&d1, b1) in first {
+            for (&d2, b2) in second {
+                let deeper = if d1 == d2 || doc.is_descendant(d2, d1) {
+                    d2
+                } else if doc.is_descendant(d1, d2) {
+                    d1
+                } else {
+                    continue;
+                };
+                let overlap = self.below(deeper, lets, cache);
+                parts.push(Cond::all([b1.clone(), b2.clone(), overlap]));
+            }
+        }
+        Cond::any(parts)
+    }
+
+    /// AppendixD.tla's `Select` of the event `e`, or of none where
+    /// `eventless`, in the machine `m`, each definition under `lets`'s
+    /// prefix.
+    fn select(&self, eventless: bool, lets: &mut Lets) -> Selection {
+        let doc = self.doc;
+        let tags_of = |t: usize| {
+            self.events
+                .iter()
+                .filter(|(_, tokens)| Doc::name_match(&doc.row(t).events, tokens))
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+        };
+        let usable = |t: usize| {
+            let row = doc.row(t);
+            if eventless {
+                row.events.is_empty()
+            } else {
+                !row.events.is_empty() && !tags_of(t).is_empty()
+            }
+        };
+        let candidates: Vec<Vec<usize>> = self
+            .slots
+            .iter()
+            .map(|&a| {
+                std::iter::once(a)
+                    .chain(doc.climb(a, doc.none))
+                    .flat_map(|s| doc.transitions_of[s].iter().copied())
+                    .filter(|&t| usable(t))
+                    .collect()
+            })
+            .collect();
+        let used: BTreeSet<usize> = candidates.iter().flatten().copied().collect();
+        let mut holds: BTreeMap<usize, Cond> = BTreeMap::new();
+        let mut matched: BTreeMap<usize, Cond> = BTreeMap::new();
+        for &t in &used {
+            let held = match &doc.row(t).cond {
+                Some(cond) => {
+                    let name = lets.define(
+                        &format!("c{t}"),
+                        format!(
+                            "{DOCUMENT_PREFIX}Guard({}, m.data, m.event, m.conf)",
+                            tla_string(cond)
+                        ),
+                    );
+                    Cond::atom(format!("{name}.holds"))
+                }
+                None => TRUE,
+            };
+            holds.insert(t, held);
+            let matches = if eventless {
+                TRUE
+            } else {
+                let tags: Vec<String> = tags_of(t)
+                    .iter()
+                    .map(|name| tla_string(&event_tag(name)))
+                    .collect();
+                Cond::atom(format!("VariantTag(e) \\in {{{}}}", tags.join(", ")))
+            };
+            matched.insert(t, matches);
+        }
+
+        // Each slot's first enabled row, of its state and then of its
+        // ancestors (AppendixD.tla's FirstEnabled), where the state is
+        // active: a condition is tested where nothing before it was enabled
+        // and its row's descriptors match.
+        let mut found = Vec::with_capacity(self.slots.len());
+        let mut rows_of: Vec<Vec<usize>> = Vec::with_capacity(self.slots.len());
+        let mut raises = Vec::new();
+        let mut cuts = Vec::new();
+        for (k, (&a, rows)) in self.slots.iter().zip(&candidates).enumerate() {
+            let active = self.conf("m", a);
+            let mut arms: Vec<(Cond, usize)> = Vec::new();
+            let mut reach = TRUE;
+            for &t in rows {
+                let matches = matched.get(&t).cloned().unwrap_or(FALSE);
+                let held = holds.get(&t).cloned().unwrap_or(FALSE);
+                let enabled = Cond::all([matches.clone(), held]);
+                let tested = Cond::all([active.clone(), reach.clone(), matches]);
+                if doc.row(t).cond.is_some() && !tested.is_false() {
+                    let guard = format!("{}c{t}", lets.prefix);
+                    raises.push((tested.clone(), format!("{guard}.raise")));
+                    cuts.push(Cond::all([tested, Cond::atom(format!("{guard}.cut"))]));
+                }
+                if Cond::all([reach.clone(), enabled.clone()]).is_false() {
+                    continue;
+                }
+                arms.push((enabled.clone(), t));
+                reach = Cond::all([reach, !enabled]);
+                if reach.is_false() {
+                    break;
+                }
+            }
+            if arms.is_empty() {
+                found.push(None);
+                rows_of.push(Vec::new());
+                continue;
+            }
+            let mut chosen = "0".to_string();
+            for (enabled, t) in arms.iter().rev() {
+                chosen = choice(enabled, &t.to_string(), &chosen);
+            }
+            let name = lets.define(&format!("f{}", k + 1), choice(&active, &chosen, "0"));
+            found.push(Some(name));
+            rows_of.push(arms.iter().map(|(_, t)| *t).collect());
+        }
+
+        let is = |i: usize, t: usize| -> Cond {
+            match &found[i] {
+                Some(name) if rows_of[i].contains(&t) => Cond::atom(format!("{name} = {t}")),
+                _ => FALSE,
+            }
+        };
+        // A slot's row is selected where it is found and no slot before it
+        // found the same.
+        let mut fresh = Vec::with_capacity(rows_of.len());
+        for (i, rows) in rows_of.iter().enumerate() {
+            let mut parts = vec![Cond::any(rows.iter().map(|&t| is(i, t)))];
+            for (j, earlier) in rows_of.iter().enumerate().take(i) {
+                let shared: Vec<Cond> = rows
+                    .iter()
+                    .filter(|t| earlier.contains(t))
+                    .map(|&t| Cond::all([is(j, t), is(i, t)]))
+                    .collect();
+                if !shared.is_empty() {
+                    parts.push(!Cond::any(shared));
+                }
+            }
+            fresh.push(Cond::all(parts));
+        }
+        let mut domains: BTreeMap<usize, Vec<(usize, Cond)>> = BTreeMap::new();
+        let mut slot_domains: Vec<BTreeMap<usize, Cond>> = Vec::with_capacity(rows_of.len());
+        for (i, rows) in rows_of.iter().enumerate() {
+            let mut by_domain: BTreeMap<usize, Cond> = BTreeMap::new();
+            for &t in rows {
+                let of_row = domains.entry(t).or_insert_with(|| self.domain(t, "m.hist"));
+                for (d, cond) in of_row.iter() {
+                    or_in(&mut by_domain, *d, Cond::all([is(i, t), cond.clone()]));
+                }
+            }
+            let mut named = BTreeMap::new();
+            for (d, cond) in by_domain {
+                let cond = lets.cond(&format!("d{}_{}", i + 1, self.key(d)), cond);
+                if !cond.is_false() {
+                    named.insert(d, cond);
+                }
+            }
+            slot_domains.push(named);
+        }
+        // AppendixD.tla's RemoveConflictingTransitions, slot by slot: a
+        // selected row is preempted by a kept one it conflicts with whose
+        // source its own does not descend from; else it preempts every kept
+        // one it conflicts with.
+        let sources = |i: usize| -> BTreeMap<usize, Cond> {
+            let mut by_source = BTreeMap::new();
+            for &t in &rows_of[i] {
+                or_in(&mut by_source, doc.row(t).source, is(i, t));
+            }
+            by_source
+        };
+        let preempt = |i: usize, j: usize| -> Cond {
+            let (own, other) = (sources(i), sources(j));
+            let mut parts = Vec::new();
+            for (&s1, b1) in &own {
+                for (&s2, b2) in &other {
+                    if !doc.is_descendant(s1, s2) {
+                        parts.push(Cond::all([b1.clone(), b2.clone()]));
+                    }
+                }
+            }
+            Cond::any(parts)
+        };
+        let remove = Cond::atom("RemoveConflicts");
+        let mut below = BTreeMap::new();
+        let mut kept: Vec<Cond> = Vec::with_capacity(rows_of.len());
+        for (i, (new, own)) in fresh.iter().zip(&slot_domains).enumerate() {
+            let mut conflicts = Vec::with_capacity(i);
+            for (j, other) in slot_domains.iter().enumerate().take(i) {
+                let conflict = self.conflict(own, other, lets, &mut below);
+                conflicts.push(lets.cond(&format!("x{}_{}", i + 1, j + 1), conflict));
+            }
+            let preempted = Cond::any(kept.iter().zip(&conflicts).enumerate().map(
+                |(j, (held, conflict))| Cond::all([held.clone(), conflict.clone(), preempt(i, j)]),
+            ));
+            let admit = lets.cond(
+                &format!("k{}_{}", i + 1, i + 1),
+                Cond::all([new.clone(), !Cond::all([remove.clone(), preempted])]),
+            );
+            let mut next = Vec::with_capacity(i + 1);
+            for (j, (held, conflict)) in kept.into_iter().zip(&conflicts).enumerate() {
+                let still = Cond::all([
+                    held.clone(),
+                    !Cond::all([remove.clone(), admit.clone(), conflict.clone()]),
+                ]);
+                next.push(if still == held {
+                    held
+                } else {
+                    lets.cond(&format!("k{}_{}", i + 1, j + 1), still)
+                });
+            }
+            next.push(admit);
+            kept = next;
+        }
+        Selection {
+            found,
+            rows_of,
+            kept,
+            raises,
+            cuts: Cond::any(cuts),
+        }
+    }
+
+    /// The body of `SelectEventlessTransitions(m)`, or of
+    /// `SelectTransitions(e, m)`, and the rows each slot may find.
+    fn selection(&self, eventless: bool) -> (String, Vec<Vec<usize>>) {
+        let mut lets = Lets::new(if eventless { "nl_" } else { "ev_" });
+        let selection = self.select(eventless, &mut lets);
+        let picks: Vec<String> = selection
+            .kept
+            .iter()
+            .zip(&selection.found)
+            .map(|(kept, found)| match found {
+                Some(name) => grouped(&choice(kept, name, "0")),
+                None => "0".to_string(),
+            })
+            .collect();
+        let body = format!(
+            "[pick |-> <<{}>>, raise |-> {}, cut |-> {}]",
+            picks.join(", "),
+            concatenation(&selection.raises),
+            selection.cuts.tla()
+        );
+        (lets.block(&body), selection.rows_of)
+    }
+
+    /// Each state of `order` that is exited runs its `<onexit>` and leaves
+    /// where `ExitOneByOne` holds (AppendixD.tla's `ExitEach`): the name of
+    /// the machine after the last.
+    fn leave_chain(
+        &self,
+        lets: &mut Lets,
+        base: &str,
+        order: &[(usize, Cond)],
+        tag: &str,
+    ) -> String {
+        let mut prev = base.to_string();
+        for (k, (y, exited)) in order.iter().enumerate() {
+            let ran = match &self.doc.on_exit[*y] {
+                Some(block) => format!("RunBlock({}, {prev})", tla_string(block)),
+                None => prev.clone(),
+            };
+            let left = format!(
+                "[{ran} EXCEPT !.conf[{}] = IF ExitOneByOne THEN FALSE ELSE @]",
+                self.quoted(*y)
+            );
+            prev = lets.define(&format!("{tag}{}", k + 1), choice(exited, &left, &prev));
+        }
+        prev
+    }
+
+    /// The machine after the states of `members` that are exited have run
+    /// their `<onexit>` in exit order (AppendixD.tla's `ExitSequence`), and
+    /// that order as a sequence.
+    fn exit_chain(
+        &self,
+        lets: &mut Lets,
+        base: &str,
+        members: &[(usize, Cond)],
+    ) -> (String, String) {
+        if members.is_empty() {
+            return (base.to_string(), "<<>>".to_string());
+        }
+        let reversed: Vec<(usize, Cond)> = members.iter().rev().cloned().collect();
+        let backward = self.leave_chain(lets, base, &reversed, "xr");
+        let forward = self.leave_chain(lets, base, members, "xo");
+        let named = |order: &[(usize, Cond)]| -> Vec<(Cond, String)> {
+            order
+                .iter()
+                .map(|(y, cond)| (cond.clone(), format!("<<{}>>", self.quoted(*y))))
+                .collect()
+        };
+        (
+            format!("IF ExitOrder THEN {backward} ELSE {forward}"),
+            format!(
+                "IF ExitOrder THEN {} ELSE {}",
+                grouped(&concatenation(&named(&reversed))),
+                grouped(&concatenation(&named(members)))
+            ),
+        )
+    }
+
+    /// AppendixD.tla's `InFinalState` of `s` in the machine `machine`.
+    fn in_final(&self, s: usize, machine: &str) -> Cond {
+        let doc = self.doc;
+        if doc.is_compound(s) {
+            Cond::any(
+                doc.children[s]
+                    .iter()
+                    .filter(|&&c| doc.is_final(c))
+                    .map(|&c| self.conf(machine, c)),
+            )
+        } else if doc.is_parallel(s) {
+            Cond::all(doc.children[s].iter().map(|&c| self.in_final(c, machine)))
+        } else {
+            FALSE
+        }
+    }
+
+    /// AppendixD.tla's `ComputeEntrySet` of the rows `fired`, each with the
+    /// condition it is taken, under the history values `hist`.
+    fn entry(&self, fired: &[(Cond, usize)], hist: &str, lets: &mut Lets) -> Entry {
+        let doc = self.doc;
+        let ancestors_part = Cond::atom("EnterAncestors");
+        let mut roots: BTreeMap<usize, Cond> = BTreeMap::new();
+        let mut path: BTreeMap<usize, Cond> = BTreeMap::new();
+        let mut entry = Entry::default();
+        for (taken, t) in fired {
+            if taken.is_false() {
+                continue;
+            }
+            let resolved = self.resolve(&doc.row(*t).targets, hist);
+            let domain = self.domain(*t, hist);
+            for (&y, cond) in &resolved.states {
+                or_in(&mut roots, y, Cond::all([taken.clone(), cond.clone()]));
+            }
+            for (&y, cond) in &resolved.path {
+                or_in(&mut path, y, Cond::all([taken.clone(), cond.clone()]));
+            }
+            for (&s, at_s) in &resolved.states {
+                for (d, at_d) in &domain {
+                    for a in doc.proper_ancestors(s, *d) {
+                        let up = Cond::all([
+                            taken.clone(),
+                            ancestors_part.clone(),
+                            at_s.clone(),
+                            at_d.clone(),
+                        ]);
+                        or_in(&mut path, a, up);
+                    }
+                }
+            }
+            overlay(&mut entry.content, taken, &resolved.content);
+        }
+        let mut roots_named = BTreeMap::new();
+        let mut path_named = BTreeMap::new();
+        for &y in &self.states {
+            if let Some(cond) = roots.remove(&y) {
+                roots_named.insert(y, lets.cond(&format!("fr{y}"), cond));
+            }
+            if let Some(cond) = path.remove(&y) {
+                path_named.insert(y, lets.cond(&format!("fp{y}"), cond));
+            }
+        }
+        // One pass in document order decides each state after its parent:
+        // AppendixD.tla's Visit.
+        let fill = Cond::atom("FillParallel");
+        let mut initial: BTreeMap<usize, (Resolved, BTreeSet<usize>)> = BTreeMap::new();
+        for &x in &self.states {
+            let above: Vec<usize> = doc
+                .climb(x, doc.none)
+                .into_iter()
+                .filter(|&z| z != doc.root && doc.is_compound(z))
+                .collect();
+            // Whether y is a root (`as_root`) or on a path: of the rows taken,
+            // or of the initial transition of a state above x entered by
+            // default.
+            let reached = |y: usize, as_root: bool| -> Cond {
+                let own = (if as_root { &roots_named } else { &path_named })
+                    .get(&y)
+                    .cloned()
+                    .unwrap_or(FALSE);
+                let by_default = above.iter().filter_map(|z| {
+                    let (resolved, between) = initial.get(z)?;
+                    let by = if as_root {
+                        resolved.states.get(&y).cloned().unwrap_or(FALSE)
+                    } else {
+                        Cond::any([
+                            resolved.path.get(&y).cloned().unwrap_or(FALSE),
+                            Cond::Const(between.contains(&y)),
+                        ])
+                    };
+                    Some(Cond::all([
+                        entry.default.get(z).cloned().unwrap_or(FALSE),
+                        by,
+                    ]))
+                });
+                Cond::any(std::iter::once(own).chain(by_default))
+            };
+            let in_root = reached(x, true);
+            let in_path = reached(x, false);
+            let parent = doc.parent[x];
+            let filled = if parent != doc.root && doc.is_parallel(parent) {
+                let seen = Cond::any(
+                    std::iter::once(x)
+                        .chain(
+                            self.states
+                                .iter()
+                                .copied()
+                                .filter(|&y| doc.is_descendant(y, x)),
+                        )
+                        .flat_map(|y| [reached(y, true), reached(y, false)]),
+                );
+                Cond::all([
+                    fill.clone(),
+                    entry.enter.get(&parent).cloned().unwrap_or(FALSE),
+                    !seen,
+                ])
+            } else {
+                FALSE
+            };
+            let descended = Cond::any([in_root, filled]);
+            let entered = lets.cond(&format!("in{x}"), Cond::any([descended.clone(), in_path]));
+            entry.enter.insert(x, entered);
+            if doc.is_compound(x) {
+                let by_default = lets.cond(&format!("df{x}"), descended);
+                if let Some(&number) = doc.initial_of.get(&x) {
+                    let row = doc.row(number);
+                    let resolved = self.resolve(&row.targets, hist);
+                    let between: BTreeSet<usize> = row
+                        .targets
+                        .iter()
+                        .flat_map(|&s| doc.proper_ancestors(s, x))
+                        .collect();
+                    overlay(&mut entry.content, &by_default, &resolved.content);
+                    initial.insert(x, (resolved, between));
+                }
+                entry.default.insert(x, by_default);
+            }
+        }
+        entry
+    }
+
+    /// Each state of `order` that is entered joins the configuration, runs
+    /// its `<onentry>`, its initial transition's content where it is entered
+    /// by default and a history's default content run at it, and ends a
+    /// final state (AppendixD.tla's `EnterStates` and `EnteredFinal`): the
+    /// name of the machine after the last.
+    fn join_chain(
+        &self,
+        lets: &mut Lets,
+        base: &str,
+        entry: &Entry,
+        order: &[usize],
+        tag: &str,
+    ) -> String {
+        let doc = self.doc;
+        let mut prev = base.to_string();
+        for (k, &x) in order.iter().enumerate() {
+            let Some(entered) = entry.enter.get(&x) else {
+                continue;
+            };
+            if entered.is_false() {
+                continue;
+            }
+            let step = format!("{tag}{}", k + 1);
+            let mut current = lets.define(
+                &format!("{step}a"),
+                format!("[{prev} EXCEPT !.conf[{}] = TRUE]", self.quoted(x)),
+            );
+            if let Some(block) = &doc.on_entry[x] {
+                current = lets.define(
+                    &format!("{step}b"),
+                    format!("RunBlock({}, {current})", tla_string(block)),
+                );
+            }
+            let initial_content = doc
+                .initial_of
+                .get(&x)
+                .filter(|_| doc.is_compound(x))
+                .and_then(|&number| doc.row(number).content.clone());
+            if let (Some(content), Some(by_default)) = (initial_content, entry.default.get(&x)) {
+                let ran = format!("RunBlock({}, {current})", tla_string(&content));
+                current = lets.define(&format!("{step}c"), choice(by_default, &ran, &current));
+            }
+            if let Some(writes) = entry.content.get(&x) {
+                let mut text = current.clone();
+                for (when, block) in writes {
+                    let ran = format!("RunBlock({}, {current})", tla_string(block));
+                    text = choice(when, &ran, &text);
+                }
+                current = lets.define(&format!("{step}d"), text);
+            }
+            if doc.is_final(x) {
+                let parent = doc.parent[x];
+                if parent == doc.root {
+                    current = lets.define(
+                        &format!("{step}e"),
+                        format!("[{current} EXCEPT !.phase = \"exit\"]"),
+                    );
+                } else {
+                    current = lets.define(
+                        &format!("{step}w"),
+                        format!(
+                            "IF DoneCompound THEN [{current} EXCEPT !.intq = Append(@, {})] \
+                             ELSE {current}",
+                            self.done(parent)
+                        ),
+                    );
+                    let grand = doc.parent[parent];
+                    if grand != doc.root && doc.is_parallel(grand) {
+                        let every = Cond::all(
+                            std::iter::once(Cond::atom("DoneParallel")).chain(
+                                doc.children[grand]
+                                    .iter()
+                                    .map(|&c| self.in_final(c, &current)),
+                            ),
+                        );
+                        let done = format!(
+                            "[{current} EXCEPT !.intq = Append(@, {})]",
+                            self.done(grand)
+                        );
+                        current = lets.define(&format!("{step}e"), choice(&every, &done, &current));
+                    }
+                }
+            }
+            prev = lets.define(&step, choice(entered, &current, &prev));
+        }
+        prev
+    }
+
+    /// The machine after the states `entry` enters have entered from `base`
+    /// in entry order (AppendixD.tla's `EntrySequence`), and that order as a
+    /// sequence.
+    fn enter_chain(&self, lets: &mut Lets, base: &str, entry: &Entry) -> (String, String) {
+        let forward = self.join_chain(lets, base, entry, &self.states, "nd");
+        let reversed: Vec<usize> = self.states.iter().rev().copied().collect();
+        let backward = self.join_chain(lets, base, entry, &reversed, "nr");
+        let mut live: Vec<(Cond, String)> = Vec::new();
+        for &x in &self.states {
+            if let Some(entered) = entry.enter.get(&x).filter(|cond| !cond.is_false()) {
+                live.push((entered.clone(), format!("<<{}>>", self.quoted(x))));
+            }
+        }
+        let live_back: Vec<(Cond, String)> = live.iter().rev().cloned().collect();
+        let machine = if forward == backward {
+            forward
+        } else {
+            format!("IF EntryOrder THEN {forward} ELSE {backward}")
+        };
+        let (ahead, behind) = (concatenation(&live), concatenation(&live_back));
+        let sequence = if ahead == behind {
+            ahead
+        } else {
+            format!(
+                "IF EntryOrder THEN {} ELSE {}",
+                grouped(&ahead),
+                grouped(&behind)
+            )
+        };
+        (machine, sequence)
+    }
+
+    /// The body of `Microstep(sel, m)`: exit, the rows' content, enter, for a
+    /// selection whose slot i finds one of `picks[i]`.
+    fn microstep(&self, picks: &[Vec<usize>]) -> String {
+        let doc = self.doc;
+        let mut lets = Lets::new("ms_");
+        let is = |i: usize, t: usize| Cond::atom(format!("sel.pick[{}] = {t}", i + 1));
+        let mut slot_domains: Vec<BTreeMap<usize, Cond>> = Vec::with_capacity(picks.len());
+        for (i, rows) in picks.iter().enumerate() {
+            let mut by_domain: BTreeMap<usize, Cond> = BTreeMap::new();
+            for &t in rows {
+                for (d, cond) in self.domain(t, "m.hist") {
+                    or_in(&mut by_domain, d, Cond::all([is(i, t), cond]));
+                }
+            }
+            let mut named = BTreeMap::new();
+            for (d, cond) in by_domain {
+                let cond = lets.cond(&format!("d{}_{}", i + 1, self.key(d)), cond);
+                if !cond.is_false() {
+                    named.insert(d, cond);
+                }
+            }
+            slot_domains.push(named);
+        }
+        // AppendixD.tla's ComputeExitSet: an active state below the domain of
+        // a row taken.
+        let mut exits: Vec<(usize, Cond)> = Vec::new();
+        for &y in &self.states {
+            let leaving = Cond::any(slot_domains.iter().flat_map(|named| {
+                named
+                    .iter()
+                    .filter(|(d, _)| doc.is_descendant(y, **d))
+                    .map(|(_, cond)| cond.clone())
+            }));
+            let exit = Cond::all([self.conf("m", y), leaving]);
+            if !exit.is_false() {
+                exits.push((y, lets.cond(&format!("ex{y}"), exit)));
+            }
+        }
+        // AppendixD.tla's ExitStates: the history of each state exited is
+        // recorded from the configuration before any state is exited.
+        let recording: Vec<(usize, Cond)> = doc
+            .histories
+            .iter()
+            .filter_map(|&h| {
+                exits
+                    .iter()
+                    .find(|(y, _)| *y == doc.parent[h])
+                    .map(|(_, exited)| (h, exited.clone()))
+            })
+            .collect();
+        let (hist, base) = if recording.is_empty() {
+            ("m.hist".to_string(), "m".to_string())
+        } else {
+            let set = |members: Vec<String>| format!("{{{}}}", members.join(", "));
+            let arms: Vec<String> = recording
+                .iter()
+                .map(|(h, exited)| {
+                    let parent = doc.parent[*h];
+                    let children = set(self
+                        .states
+                        .iter()
+                        .filter(|&&s| doc.parent[s] == parent)
+                        .map(|&s| self.quoted(s))
+                        .collect());
+                    let within = if doc.deep.contains(h) {
+                        let atoms = set(self
+                            .states
+                            .iter()
+                            .filter(|&&s| doc.is_atomic(s) && doc.is_descendant(s, parent))
+                            .map(|&s| self.quoted(s))
+                            .collect());
+                        format!("(IF DeepHistory THEN {atoms} ELSE {children})")
+                    } else {
+                        children
+                    };
+                    let when = Cond::all([Cond::atom("RecordHistory"), exited.clone()]);
+                    let value = format!("[s \\in FlatStates |-> m.conf[s] /\\ s \\in {within}]");
+                    format!("![{}] = {}", self.quoted(*h), choice(&when, &value, "@"))
+                })
+                .collect();
+            let hist = lets.define("hist", format!("[m.hist EXCEPT {}]", arms.join(", ")));
+            let base = lets.define("e0", format!("[m EXCEPT !.hist = {hist}]"));
+            (hist, base)
+        };
+        let (exited, exit_sequence) = self.exit_chain(&mut lets, &base, &exits);
+        let exited = lets.define("exited", exited);
+        let left = if exits.is_empty() {
+            exited
+        } else {
+            let removed: Vec<String> = exits
+                .iter()
+                .map(|(y, cond)| match cond {
+                    Cond::Const(true) => format!("!.conf[{}] = FALSE", self.quoted(*y)),
+                    _ => format!("!.conf[{}] = @ /\\ ~{}", self.quoted(*y), cond.tla()),
+                })
+                .collect();
+            lets.define("left", format!("[{exited} EXCEPT {}]", removed.join(", ")))
+        };
+        let exit_sequence = lets.define("exitSeq", exit_sequence);
+        // AppendixD.tla's Microstep: the content of each row taken, in the
+        // order taken.
+        let mut prev = left;
+        for (i, rows) in picks.iter().enumerate() {
+            let written: Vec<(usize, &String)> = rows
+                .iter()
+                .filter_map(|&t| doc.row(t).content.as_ref().map(|content| (t, content)))
+                .collect();
+            if written.is_empty() {
+                continue;
+            }
+            let mut text = prev.clone();
+            for (t, content) in written.iter().rev() {
+                text = format!(
+                    "IF sel.pick[{}] = {t} THEN RunBlock({}, {prev}) ELSE {}",
+                    i + 1,
+                    tla_string(content),
+                    grouped(&text)
+                );
+            }
+            prev = lets.define(&format!("c{}", i + 1), text);
+        }
+        let fired_machine = lets.define("fired", prev);
+        let fired: Vec<(Cond, usize)> = picks
+            .iter()
+            .enumerate()
+            .flat_map(|(i, rows)| rows.iter().map(move |&t| (is(i, t), t)))
+            .collect();
+        let entry = self.entry(&fired, &hist, &mut lets);
+        let (entered, entry_sequence) = self.enter_chain(&mut lets, &fired_machine, &entry);
+        let entered = lets.define("entered", entered);
+        let entry_sequence = lets.define("entrySeq", entry_sequence);
+        lets.block(&format!(
+            "[m |-> {entered},\n        told |-> [exited |-> {exit_sequence}, fired |-> Fired(sel), \
+             entered |-> {entry_sequence},\n                  called |-> {entered}.calls]]"
+        ))
+    }
+
+    /// The body of `StartFrom(m)`: running, then the document's initial
+    /// transition entered. Every `<data>` is bound early from the value
+    /// written, so no block binds one (`BindData` is `NoContent`).
+    fn start(&self) -> String {
+        let doc = self.doc;
+        let mut lets = Lets::new("st_");
+        let begun = lets.define("b", "[m EXCEPT !.phase = \"loop\"]".to_string());
+        let first = doc.initial_of.get(&doc.root).copied().unwrap_or(0);
+        let entry = self.entry(&[(TRUE, first)], "m.hist", &mut lets);
+        let (entered, sequence) = self.enter_chain(&mut lets, &begun, &entry);
+        let entered = lets.define("entered", entered);
+        let sequence = lets.define("entrySeq", sequence);
+        lets.block(&format!(
+            "[m |-> {entered},\n        told |-> [NoTold EXCEPT !.fired = <<{first}>>, \
+             !.entered = {sequence},\n                                !.called = {entered}.calls]]"
+        ))
+    }
+
+    /// The body of `StopResult`: every active state exited in exit order,
+    /// then none active and the session ended.
+    fn stop(&self) -> String {
+        let mut lets = Lets::new("sp_");
+        let members: Vec<(usize, Cond)> = self
+            .states
+            .iter()
+            .map(|&y| (y, Cond::atom(format!("active[{}]", self.quoted(y)))))
+            .collect();
+        let (stopped, sequence) = self.exit_chain(&mut lets, "Machine", &members);
+        let stopped = lets.define("stopped", stopped);
+        let sequence = lets.define("seq", sequence);
+        lets.block(&format!(
+            "[m |-> [{stopped} EXCEPT !.conf = [s \\in FlatStates |-> FALSE], \
+             !.phase = \"end\"],\n        told |-> [NoTold EXCEPT !.exited = {sequence}, \
+             !.called = {stopped}.calls]]"
+        ))
+    }
+
+    /// The module.
+    fn module(&self, head: &Head<'_>) -> String {
+        let doc = self.doc;
+        let (eventless, eventless_rows) = self.selection(true);
+        let (evented, evented_rows) = self.selection(false);
+        // A microstep takes what either selection may find.
+        let picks: Vec<Vec<usize>> = eventless_rows
+            .iter()
+            .zip(&evented_rows)
+            .map(|(first, second)| {
+                let rows: BTreeSet<usize> = first.iter().chain(second).copied().collect();
+                rows.into_iter().collect()
+            })
+            .collect();
+        let quoted =
+            |states: &[usize]| -> Vec<String> { states.iter().map(|&s| self.quoted(s)).collect() };
+        let flag = |s: usize| format!("active[{}]", self.quoted(s));
+        let count = |members: &[usize]| -> String {
+            if members.is_empty() {
+                return "0".to_string();
+            }
+            let terms: Vec<String> = members
+                .iter()
+                .map(|&c| format!("(IF {} THEN 1 ELSE 0)", flag(c)))
+                .collect();
+            terms.join(" + ")
+        };
+        let bullets = |lines: Vec<String>| -> String {
+            if lines.is_empty() {
+                " TRUE".to_string()
+            } else {
+                lines
+                    .iter()
+                    .map(|line| format!("\n    /\\ {line}"))
+                    .collect()
+            }
+        };
+
+        let mut text = String::new();
+        let mut line = |content: &str| {
+            text.push_str(content);
+            text.push('\n');
+        };
+        line(&format!("---- MODULE {} ----", head.module));
+        for comment in [
+            format!(
+                "\\* The document {} as the tables of AppendixD.tla and Appendix D",
+                head.document
+            ),
+            "\\* evaluated over them ahead of the checker (docs/adr/0156, D17), written by"
+                .to_string(),
+            "\\* `sce-codegen model --flat`: regenerate it, never edit it. Row r of".to_string(),
+            "\\* DocTransitions is the transition the generated code numbers r - 1".to_string(),
+            "\\* (sce-build/src/document_tables.rs): the written transitions by state in"
+                .to_string(),
+            "\\* document order, then the initial transition of each compound state, the"
+                .to_string(),
+            "\\* default transition of each <history>, and the document's own. A block of"
+                .to_string(),
+            "\\* executable content is named by where it is written, and a condition by"
+                .to_string(),
+            "\\* its expression. An event is a variant whose tag is its name written as an"
+                .to_string(),
+            "\\* identifier. Each operator after the tables is AppendixD.tla's of the same"
+                .to_string(),
+            "\\* name with what the tables fix computed (a partial evaluation, Jones,".to_string(),
+            "\\* Gomard and Sestoft 1993): the configuration is the characteristic".to_string(),
+            "\\* function active, each history's value is one too (recorded), and a".to_string(),
+            "\\* selection picks a row or 0 for each atomic state in document order. The"
+                .to_string(),
+            format!(
+                "\\* module {} instantiates AppendixD.tla over the same tables and checks",
+                head.machine
+            ),
+            "\\* that every step of this one is Appendix D's (Refines).".to_string(),
+        ] {
+            line(&comment);
+        }
+        line(&format!("EXTENDS {}", EXTENDED.join(", ")));
+        line("");
+        text.push_str(head.aliases);
+        text.push_str(FLAT_TYPES);
+        text.push_str(&flat_parameters());
+        text.push_str(
+            "\nvars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,\n          \
+             currentEvent, phase, told, arrived, outcome>>\n\n",
+        );
+        let states = quoted(&self.states);
+        let histories = quoted(&doc.histories);
+        text.push_str(&format!(
+            "\\* The states a configuration may hold, and the histories.\n\
+             \\* @type: Set(Str);\nFlatStates == {{{}}}\n\n\
+             \\* @type: Set(Str);\nFlatHistories == {{{}}}\n\n",
+            states.join(", "),
+            histories.join(", ")
+        ));
+        text.push_str(REFINEMENT_MAPPING);
+        text.push_str(head.tables);
+
+        let mut rows_by_state = Vec::new();
+        for (s, rows) in doc.transitions_of.iter().enumerate().take(doc.ids.len()) {
+            if !rows.is_empty() {
+                let numbers: Vec<String> = rows.iter().map(usize::to_string).collect();
+                rows_by_state.push(format!("{} -> <<{}>>", self.quoted(s), numbers.join(", ")));
+            }
+        }
+        let rows_text = if rows_by_state.is_empty() {
+            "<<>>".to_string()
+        } else {
+            let arms: Vec<String> = rows_by_state
+                .iter()
+                .enumerate()
+                .map(|(at, arm)| {
+                    let lead = if at == 0 {
+                        "\n    CASE s = "
+                    } else {
+                        "\n      [] s = "
+                    };
+                    format!("{lead}{arm}")
+                })
+                .collect();
+            format!("{}\n      [] OTHER -> <<>>", arms.concat())
+        };
+        text.push_str(&format!(
+            "\\* The rows written in each state, in document order (AppendixD.tla's\n\
+             \\* TransitionsOf), which a trace names a row by.\n\
+             \\* @type: Str => Seq(Int);\nTransitionsOf(s) =={}{rows_text}\n\n",
+            if rows_by_state.is_empty() { " " } else { "" }
+        ));
+        let mut pairs = Vec::new();
+        for &s in &self.states {
+            for &a in &doc.ancestors[s] {
+                if a != doc.root {
+                    pairs.push(format!("<<{}, {}>>", self.quoted(s), self.quoted(a)));
+                }
+            }
+        }
+        text.push_str(&format!(
+            "\\* Each state and a proper ancestor of it (AppendixD.tla's IsDescendant).\n\
+             \\* @type: Set(<<Str, Str>>);\nDescendantPairs == {{{}}}\n\n",
+            pairs.join(",\n                    ")
+        ));
+        text.push_str(MACHINE);
+
+        text.push_str(&format!(
+            "\\* AppendixD.tla's SelectEventlessTransitions.\n\
+             \\* @type: $fmachine => $fselection;\nSelectEventlessTransitions(m) ==\n{eventless}\n\n\
+             \\* AppendixD.tla's SelectTransitions.\n\
+             \\* @type: ($event, $fmachine) => $fselection;\nSelectTransitions(e, m) ==\n{evented}\n\n"
+        ));
+        let slots = self.slots.len();
+        let taken: Vec<String> = (1..=slots).map(|i| format!("sel.pick[{i}] # 0")).collect();
+        let fired: Vec<String> = (1..=slots)
+            .map(|i| format!("(IF sel.pick[{i}] # 0 THEN <<sel.pick[{i}]>> ELSE <<>>)"))
+            .collect();
+        text.push_str(&format!(
+            "\\* The selection takes a row.\n\\* @type: $fselection => Bool;\nFires(sel) == {}\n\n\
+             \\* The rows the selection takes, in the order taken.\n\
+             \\* @type: $fselection => Seq(Int);\nFired(sel) == {}\n\n",
+            if taken.is_empty() {
+                "FALSE".to_string()
+            } else {
+                taken.join(" \\/ ")
+            },
+            if fired.is_empty() {
+                "<<>>".to_string()
+            } else {
+                fired.join(" \\o ")
+            },
+        ));
+        text.push_str(&format!(
+            "\\* AppendixD.tla's Microstep.\n\
+             \\* @type: ($fselection, $fmachine) => $fresult;\nMicrostep(sel, m) ==\n{}\n\n",
+            self.microstep(&picks)
+        ));
+        text.push_str(MACROSTEP);
+        text.push_str(&format!(
+            "\\* AppendixD.tla's StartFrom.\n\
+             \\* @type: $fmachine => $fresult;\nStartFrom(m) ==\n{}\n\n",
+            self.start()
+        ));
+        text.push_str(STEPS_BEFORE_STOP);
+        let finals: Vec<usize> = self
+            .states
+            .iter()
+            .copied()
+            .filter(|&s| doc.is_final(s) && doc.parent[s] == doc.root)
+            .collect();
+        let mut outcome = "None".to_string();
+        for &s in finals.iter().rev() {
+            outcome = format!("IF {} THEN {} ELSE {outcome}", flag(s), self.quoted(s));
+        }
+        text.push_str(&format!(
+            "\\* AppendixD.tla's StopResult.\n\\* @type: $fresult;\nStopResult ==\n{}\n\n\
+             \\* AppendixD.tla's StopOutcome: the first top-level final state active.\n\
+             \\* @type: Str;\nStopOutcome == {outcome}\n\n",
+            self.stop()
+        ));
+        text.push_str(STEPS);
+
+        let any_active: Vec<String> = self.states.iter().map(|&s| flag(s)).collect();
+        let started = if any_active.is_empty() {
+            "FALSE".to_string()
+        } else {
+            any_active.join(" \\/ ")
+        };
+        let compound: Vec<String> = self
+            .states
+            .iter()
+            .filter(|&&s| doc.is_compound(s))
+            .map(|&s| format!("{} => {} = 1", flag(s), count(&doc.children[s])))
+            .collect();
+        let parallel: Vec<String> = self
+            .states
+            .iter()
+            .filter(|&&s| doc.is_parallel(s) && !doc.children[s].is_empty())
+            .map(|&s| {
+                let every: Vec<String> = doc.children[s].iter().map(|&c| flag(c)).collect();
+                format!("{} => ({})", flag(s), every.join(" /\\ "))
+            })
+            .collect();
+        let closed: Vec<String> = self
+            .states
+            .iter()
+            .filter(|&&s| doc.parent[s] != doc.root)
+            .map(|&s| format!("{} => {}", flag(s), flag(doc.parent[s])))
+            .collect();
+        text.push_str(&format!(
+            "\\* AppendixD.tla's LegalConfiguration, of the configuration active holds.\n\
+             \\* @type: Bool;\nOneChildOfScxml ==\n    ({started}) => {} = 1\n\
+             \\* @type: Bool;\nOneChildOfCompound =={}\n\
+             \\* @type: Bool;\nEveryChildOfParallel =={}\n\
+             \\* @type: Bool;\nAncestorsClosed =={}\n\
+             \\* No history is a state active holds.\n\
+             \\* @type: Bool;\nNoPseudoState == TRUE\n\n",
+            count(&doc.children[doc.root]),
+            bullets(compound),
+            bullets(parallel),
+            bullets(closed),
+        ));
+        text.push_str(ORDERS);
+        if head.w3c_verdict {
+            text.push_str(
+                "\\* The test's verdict: the session never ends in fail, and it ends in pass.\n\
+                 NeverFails == outcome # \"fail\"\n\
+                 Passes == <>(outcome = \"pass\")\n",
+            );
+        }
+        text.push_str("====\n");
+        text
+    }
+}
+
+/// The aliases of the flat module's records: the machine, with the
+/// configuration and the history values as characteristic functions; what a
+/// step tells; a step's result; and a selection, a row or 0 of each slot.
+const FLAT_TYPES: &str = r##"(*
+  @typeAlias: fmachine = {conf: Str -> Bool, hist: Str -> (Str -> Bool), data: $data,
+                          intq: Seq($event), extq: Seq($event), delayed: Seq($event),
+                          event: $event, phase: Str, calls: Seq($call), cut: Bool};
+  @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
+  @typeAlias: fresult = {m: $fmachine, told: $ftold};
+  @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
+*)
+FlatTypes == TRUE
+
+"##;
+
+/// The constants a configuration gives a flat module, each with its type
+/// (the parts of the value modules are declared by them), and its variables:
+/// Appendix D's, but for the configuration and the history values, each a
+/// characteristic function.
+fn flat_parameters() -> String {
+    let mut text = String::from(
+        "CONSTANTS\n    \
+         \\* the <scxml> element, which is no state\n    \
+         \\* @type: Str;\n    \
+         Root,\n    \
+         \\* the events that may come from outside\n    \
+         \\* @type: Set($event);\n    \
+         Outside,\n    \
+         \\* the most of them that come\n    \
+         \\* @type: Int;\n    \
+         MaxOutside,\n    \
+         \\* each comes only when the machine is settled\n    \
+         \\* @type: Bool;\n    \
+         ArriveSettled,\n",
+    );
+    let last = PARTS.len() - 1;
+    for (at, part) in PARTS.iter().enumerate() {
+        let comma = if at == last { "" } else { "," };
+        text.push_str(&format!("    \\* @type: Bool;\n    {part}{comma}\n"));
+    }
+    text.push_str(FLAT_VARIABLES);
+    text
+}
+
+const FLAT_VARIABLES: &str = r##"
+VARIABLES
+    \* the active states, as the characteristic function of FlatStates
+    \* @type: Str -> Bool;
+    active,
+    \* [the histories -> the characteristic function of what each holds]
+    \* @type: Str -> (Str -> Bool);
+    recorded,
+    \* @type: $data;
+    datamodel,
+    \* @type: Seq($event);
+    internalQueue,
+    \* @type: Seq($event);
+    externalQueue,
+    \* @type: Seq($event);
+    delayed,
+    \* @type: $event;
+    currentEvent,
+    \* @type: Str;
+    phase,
+    \* @type: $ftold;
+    told,
+    \* @type: Int;
+    arrived,
+    \* @type: Str;
+    outcome
+"##;
+
+/// AppendixD.tla's variables as the flat module's state determines them: the
+/// refinement mapping its document's module checks it under.
+const REFINEMENT_MAPPING: &str = r##"\* The refinement mapping to AppendixD.tla's variables: the configuration
+\* and the history values as the sets their characteristic functions are.
+\* @type: Set(Str);
+configuration == {s \in FlatStates : active[s]}
+
+\* @type: Str -> Set(Str);
+historyValue == [h \in FlatHistories |-> {s \in FlatStates : recorded[h][s]}]
+
+"##;
+
+/// AppendixD.tla's Machine, NoTold, Unstarted, Kept and RunBlock, over the
+/// flat machine; a block is run only where the document writes one.
+const MACHINE: &str = r##"\* AppendixD.tla's Machine.
+\* @type: $fmachine;
+Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
+            intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
+            event |-> currentEvent, phase |-> phase, calls |-> <<>>, cut |-> FALSE]
+
+\* @type: $ftold;
+NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
+
+\* AppendixD.tla's Unstarted.
+\* @type: $fmachine;
+Unstarted == [conf |-> [s \in FlatStates |-> FALSE],
+              hist |-> [h \in FlatHistories |-> [s \in FlatStates |-> FALSE]],
+              data |-> DocData0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
+              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
+
+\* @type: $fmachine => $fmachine;
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
+
+\* AppendixD.tla's RunBlock, of a block the document writes.
+\* @type: (Str, $fmachine) => $fmachine;
+RunBlock(b, m) ==
+    LET blockEffect == DocExecute(b, m.data, m.event, m.conf)
+    IN  [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
+                  !.extq = @ \o blockEffect.send, !.delayed = @ \o blockEffect.delay,
+                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
+
+"##;
+
+/// AppendixD.tla's TakeEvent, NextInMacrostep, MacrostepDone, Settled,
+/// Becomes and Init.
+const MACROSTEP: &str = r##"\* AppendixD.tla's TakeEvent.
+\* @type: $fmachine => $fresult;
+TakeEvent(m) ==
+    LET tk_sel == SelectTransitions(m.event, m)
+        tk_raised == [m EXCEPT !.intq = @ \o tk_sel.raise, !.cut = @ \/ tk_sel.cut]
+    IN  IF Fires(tk_sel) THEN Microstep(tk_sel, tk_raised)
+        ELSE [m |-> tk_raised, told |-> NoTold]
+
+\* AppendixD.tla's NextInMacrostep.
+\* @type: $fmachine => $fresult;
+NextInMacrostep(m) ==
+    LET nm_sel == SelectEventlessTransitions(m)
+        nm_raised == [m EXCEPT !.intq = @ \o nm_sel.raise, !.cut = @ \/ nm_sel.cut]
+    IN  IF Fires(nm_sel) THEN Microstep(nm_sel, nm_raised)
+        ELSE IF nm_raised.intq # <<>>
+        THEN TakeEvent([nm_raised EXCEPT !.intq = Tail(@), !.event = Head(nm_raised.intq)])
+        ELSE [m |-> nm_raised, told |-> NoTold]
+
+\* AppendixD.tla's MacrostepDone.
+\* @type: $fmachine => Bool;
+MacrostepDone(m) ==
+    LET md_sel == SelectEventlessTransitions(m)
+    IN  ~Fires(md_sel) /\ m.intq \o md_sel.raise = <<>>
+
+\* AppendixD.tla's Settled.
+\* @type: Bool;
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
+
+\* @type: $fresult => Bool;
+Becomes(r) ==
+    /\ active' = r.m.conf
+    /\ recorded' = r.m.hist
+    /\ datamodel' = r.m.data
+    /\ internalQueue' = r.m.intq
+    /\ externalQueue' = r.m.extq
+    /\ delayed' = r.m.delayed
+    /\ currentEvent' = r.m.event
+    /\ phase' = r.m.phase
+    /\ told' = r.told
+
+\* AppendixD.tla's Init.
+\* @type: Bool;
+Init ==
+    /\ active = Unstarted.conf
+    /\ recorded = Unstarted.hist
+    /\ datamodel = Unstarted.data
+    /\ internalQueue = Unstarted.intq
+    /\ externalQueue = Unstarted.extq
+    /\ delayed = Unstarted.delayed
+    /\ currentEvent = Unstarted.event
+    /\ phase = Unstarted.phase
+    /\ told = NoTold
+    /\ arrived = 0
+    /\ outcome = None
+
+"##;
+
+/// AppendixD.tla's guards and results of the steps before the exit.
+const STEPS_BEFORE_STOP: &str = r##"\* @type: Bool;
+CanStart == phase = "start"
+\* @type: $fresult;
+StartResult == StartFrom(Machine)
+
+\* @type: $fselection;
+EventlessSelection == SelectEventlessTransitions(Machine)
+
+\* @type: Bool;
+CanEventless == phase = "loop" /\ Fires(EventlessSelection)
+\* @type: $fresult;
+EventlessResult == NextInMacrostep(Machine)
+
+\* @type: Bool;
+CanInternal ==
+    /\ phase = "loop"
+    /\ ~Fires(EventlessSelection)
+    /\ internalQueue \o EventlessSelection.raise # <<>>
+\* @type: $fresult;
+InternalResult == NextInMacrostep(Machine)
+
+\* @type: Bool;
+CanExternal ==
+    /\ phase = "loop"
+    /\ externalQueue # <<>>
+    /\ RunToCompletion => MacrostepDone(Machine)
+\* @type: $fresult;
+ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(externalQueue)])
+
+\* @type: Bool;
+CanStop == phase = "exit"
+
+"##;
+
+/// AppendixD.tla's CutHere, the steps, the environment, the specification
+/// and its fairness.
+const STEPS: &str = r##"\* AppendixD.tla's CutHere.
+\* @type: Bool;
+CutHere ==
+    \/ CanStart /\ StartResult.m.cut
+    \/ phase = "loop" /\ EventlessSelection.cut
+    \/ CanEventless /\ EventlessResult.m.cut
+    \/ CanInternal /\ InternalResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanStop /\ StopResult.m.cut
+
+\* @type: Bool;
+Start == CanStart /\ ~CutHere /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+Eventless == CanEventless /\ ~CutHere /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+Internal == CanInternal /\ ~CutHere /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+External == CanExternal /\ ~CutHere /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+Stop ==
+    CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
+
+\* AppendixD.tla's Due.
+\* @type: Int => Bool;
+Due(i) ==
+    /\ phase = "loop"
+    /\ ArriveSettled => Settled
+    /\ externalQueue' = Append(externalQueue, delayed[i])
+    /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
+                   phase, arrived, outcome>>
+
+\* AppendixD.tla's Arrive.
+\* @type: $event => Bool;
+Arrive(e) ==
+    /\ phase = "loop"
+    /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
+    /\ externalQueue' = Append(externalQueue, e)
+    /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
+                   currentEvent, phase, outcome>>
+
+\* @type: Bool;
+Step == Start \/ Eventless \/ Internal \/ External \/ Stop
+
+\* @type: Bool;
+Next ==
+    \/ Step
+    \/ \E i \in DOMAIN delayed : Due(i)
+    \/ \E e \in Outside : Arrive(e)
+
+\* @type: Bool;
+Spec == Init /\ [][Next]_vars
+
+\* AppendixD.tla's Moves.
+\* @type: $fresult => Bool;
+Moves(r) == Kept(r.m) # Machine \/ r.told # told
+
+\* AppendixD.tla's StepEnabled.
+\* @type: Bool;
+StepEnabled ==
+    \/ CanStart /\ Moves(StartResult)
+    \/ CanEventless /\ Moves(EventlessResult)
+    \/ CanInternal /\ Moves(InternalResult)
+    \/ CanExternal /\ Moves(ExternalResult)
+    \/ CanStop /\ (Moves(StopResult) \/ StopOutcome # outcome)
+
+\* AppendixD.tla's LiveSpec.
+\* @type: Bool;
+LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
+
+"##;
+
+/// AppendixD.tla's LegalConfiguration, ChildrenExitFirst and
+/// ParentsEnterFirst, over what the flat module holds.
+const ORDERS: &str = r##"\* @type: Bool;
+LegalConfiguration ==
+    /\ OneChildOfScxml
+    /\ OneChildOfCompound
+    /\ EveryChildOfParallel
+    /\ AncestorsClosed
+    /\ NoPseudoState
+
+\* AppendixD.tla's ChildrenExitFirst.
+\* @type: Bool;
+ChildrenExitFirst ==
+    \A i, j \in DOMAIN told.exited :
+        i < j => <<told.exited[j], told.exited[i]>> \notin DescendantPairs
+
+\* AppendixD.tla's ParentsEnterFirst.
+\* @type: Bool;
+ParentsEnterFirst ==
+    \A i, j \in DOMAIN told.entered :
+        i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+"##;
+
+#[cfg(test)]
+mod tests {
+    use super::super::document_model::{self, Options};
+    use super::*;
+    use crate::model::SCXMLModel;
+    use crate::parser::SCXMLParser;
+
+    fn model_of(text: &str) -> SCXMLModel {
+        let mut model = SCXMLParser::new().parse_string(text, "doc").expect("parse");
+        crate::analyzer::analyze(&mut model, "");
+        model
+    }
+
+    /// The document's model: its module, its flat module and its tables.
+    fn written(text: &str) -> document_model::DocumentModel {
+        document_model::write(&model_of(text), "doc.scxml", Options::default()).expect("a model")
+    }
+
+    /// The text of the definition `head` opens in `module`, up to the empty
+    /// line that ends it.
+    fn definition<'t>(module: &'t str, head: &str) -> &'t str {
+        let at = module
+            .find(&format!("\n{head} =="))
+            .unwrap_or_else(|| panic!("no {head} in\n{module}"));
+        let rest = &module[at + 1..];
+        &rest[..rest.find("\n\n").unwrap_or(rest.len())]
+    }
+
+    const BARE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+            datamodel="null" initial="a">
+        <state id="a"><transition event="go" target="pass"/></state>
+        <final id="pass"/>
+        <final id="fail"/>
+    </scxml>"#;
+
+    const HISTORY: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+            datamodel="ecmascript" initial="s012">
+        <datamodel><data id="Var1" expr="0"/></datamodel>
+        <state id="s0" initial="s01">
+            <onentry><assign location="Var1" expr="Var1 + 1"/></onentry>
+            <transition event="entering.s012" cond="Var1 == 1" target="s1"/>
+            <state id="s01" initial="s011">
+                <state id="s011"><onentry><raise event="entering.s011"/></onentry></state>
+                <state id="s012"><onentry><raise event="entering.s012"/></onentry></state>
+            </state>
+            <history type="deep" id="h"><transition target="s012"/></history>
+        </state>
+        <state id="s1"><transition target="h"/></state>
+        <final id="pass"/>
+        <final id="fail"/>
+    </scxml>"#;
+
+    const PARALLEL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+            datamodel="ecmascript" initial="p">
+        <datamodel><data id="n" expr="0"/></datamodel>
+        <parallel id="p">
+            <state id="a" initial="a1">
+                <transition event="go" type="internal" target="a2"/>
+                <state id="a1"/>
+                <final id="a2"/>
+            </state>
+            <state id="b" initial="b1">
+                <transition event="done.state.a error.*" cond="n == 0" target="end"/>
+                <state id="b1"/>
+                <final id="b2"/>
+            </state>
+        </parallel>
+        <final id="end"/>
+    </scxml>"#;
+
+    /// Turns red if a constant condition is kept where it decides, a part is
+    /// kept twice, a negation of a negation is kept, or a sequence under a
+    /// condition that cannot hold is written.
+    #[test]
+    fn a_condition_folds_what_decides_it() {
+        let a = Cond::atom("a");
+        let b = Cond::atom("x = 1");
+        assert_eq!(Cond::all([TRUE, a.clone()]), a);
+        assert_eq!(Cond::all([a.clone(), FALSE]), FALSE);
+        assert_eq!(Cond::any([FALSE, a.clone(), a.clone()]), a);
+        assert_eq!(Cond::any([a.clone(), TRUE]), TRUE);
+        let negated = !a.clone();
+        assert_eq!(!negated, a);
+        assert_eq!(
+            Cond::all([Cond::all([a.clone(), b.clone()]), Cond::atom("c")]),
+            Cond::All(vec![a.clone(), b.clone(), Cond::atom("c")])
+        );
+        assert_eq!(Cond::all([a.clone(), b.clone()]).tla(), "(a /\\ (x = 1))");
+        assert_eq!(Cond::any([a.clone(), !b.clone()]).tla(), "(a \\/ ~(x = 1))");
+        assert_eq!(choice(&a, "1", "0"), "IF a THEN 1 ELSE 0");
+        assert_eq!(choice(&TRUE, "1", "0"), "1");
+        assert_eq!(choice(&FALSE, "1", "0"), "0");
+        assert_eq!(
+            choice(&b, "IF a THEN 1 ELSE 0", "0"),
+            "IF (x = 1) THEN (IF a THEN 1 ELSE 0) ELSE 0"
+        );
+        assert_eq!(
+            concatenation(&[
+                (FALSE, "<<1>>".to_string()),
+                (TRUE, "<<2>>".to_string()),
+                (a.clone(), "<<3>>".to_string()),
+            ]),
+            "<<2>> \\o (IF a THEN <<3>> ELSE <<>>)"
+        );
+        assert_eq!(concatenation(&[]), "<<>>");
+    }
+
+    /// AppendixD.tla's Overlay over one resolution: the last content written
+    /// at a state is the one run, and a later default with none cancels an
+    /// earlier one's. Turns red if a content is run where a later write of
+    /// the same resolution holds.
+    #[test]
+    fn the_last_content_written_at_a_state_is_the_one_run() {
+        let (a, b) = (Cond::atom("a"), Cond::atom("b"));
+        let mut content = BTreeMap::new();
+        let written = BTreeMap::from([(
+            7,
+            vec![(a.clone(), Some("first".to_string())), (b.clone(), None)],
+        )]);
+        overlay(&mut content, &TRUE, &written);
+        assert_eq!(
+            content[&7],
+            vec![(Cond::all([a.clone(), !b.clone()]), "first".to_string())]
+        );
+        overlay(&mut content, &Cond::atom("taken"), &written);
+        assert_eq!(content[&7].len(), 2, "a later resolution adds its own");
+    }
+
+    /// Turns red if a history stands for other states than those it may hold
+    /// and those its default transition targets, or reads a history value
+    /// other than its own.
+    #[test]
+    fn a_history_stands_for_what_it_may_hold_or_for_its_default() {
+        let model = written(HISTORY);
+        let doc = Doc::new(&model.tables).expect("the tables index");
+        let flat = Flat::new(&doc, Vec::new());
+        let at = |id: &str| doc.ids.iter().position(|known| known == id).expect(id);
+        let h = at("h");
+        assert_eq!(flat.recordable(h), vec![at("s01"), at("s011"), at("s012")]);
+        let resolved = flat.resolve(&[h], "m.hist");
+        let states: Vec<usize> = resolved.states.keys().copied().collect();
+        assert_eq!(states, vec![at("s01"), at("s011"), at("s012")]);
+        let path: Vec<usize> = resolved.path.keys().copied().collect();
+        assert_eq!(path, vec![at("s01")]);
+        assert!(resolved.states[&at("s011")]
+            .tla()
+            .contains("m.hist[\"h\"][\"s011\"]"));
+        assert_eq!(
+            resolved.content.keys().copied().collect::<Vec<_>>(),
+            vec![at("s0")]
+        );
+        assert_eq!(resolved.content[&at("s0")].len(), 1);
+        assert_eq!(resolved.content[&at("s0")][0].1, None);
+    }
+
+    /// A selection holds a row or 0 for each atomic state, in document order,
+    /// each found among the rows of the state and of its ancestors whose
+    /// descriptors match an event of the table of names. Turns red if a slot
+    /// is lost or added, a row is matched against an event it cannot be, or
+    /// a slot whose state is inactive finds a row.
+    #[test]
+    fn a_selection_is_a_row_or_none_of_each_atomic_state() {
+        let flat = written(BARE).flat;
+        assert_eq!(
+            definition(&flat, "SelectEventlessTransitions(m)"),
+            "SelectEventlessTransitions(m) ==\n    \
+             [pick |-> <<0, 0, 0>>, raise |-> <<>>, cut |-> FALSE]"
+        );
+        assert_eq!(
+            definition(&flat, "SelectTransitions(e, m)"),
+            "SelectTransitions(e, m) ==\n    \
+             LET ev_f1 == IF m.conf[\"a\"] THEN (IF (VariantTag(e) \\in {\"Ev_go\"}) THEN 1 \
+             ELSE 0) ELSE 0\n    \
+             IN  [pick |-> <<(IF (ev_f1 = 1) THEN ev_f1 ELSE 0), 0, 0>>, raise |-> <<>>, \
+             cut |-> FALSE]"
+        );
+        assert!(flat
+            .contains("\nFires(sel) == sel.pick[1] # 0 \\/ sel.pick[2] # 0 \\/ sel.pick[3] # 0\n"));
+        let parallel = written(PARALLEL).flat;
+        assert!(
+            parallel.contains("raise |-> (IF (m.conf[\"b1\"] /\\ (VariantTag(e) \\in "),
+            "the condition of b's row is tested where b1 is active and the event \
+             matches, and raises there:\n{parallel}"
+        );
+    }
+
+    /// Turns red if a microstep exits a state that is inactive, or one no row
+    /// taken has below its domain.
+    #[test]
+    fn a_microstep_exits_each_active_state_below_a_domain() {
+        let flat = written(BARE).flat;
+        assert!(
+            definition(&flat, "Microstep(sel, m)")
+                .contains("    LET ms_ex0 == (m.conf[\"a\"] /\\ (sel.pick[1] = 1))\n"),
+            "{flat}"
+        );
+    }
+
+    /// Turns red if the exit order or the entry order is decided here, where
+    /// the part a model takes out (ExitOrder, EntryOrder) must still decide
+    /// it, or a deep history records otherwise than DeepHistory says.
+    #[test]
+    fn the_parts_stay_for_the_checker() {
+        let flat = written(HISTORY).flat;
+        let microstep = definition(&flat, "Microstep(sel, m)");
+        for part in [
+            "IF ExitOrder THEN",
+            "IF EntryOrder THEN",
+            "RecordHistory",
+            "ExitOneByOne",
+            "EnterAncestors",
+            "(IF DeepHistory THEN {\"s011\", \"s012\"} ELSE {\"s01\"})",
+        ] {
+            assert!(microstep.contains(part), "{part} in\n{microstep}");
+        }
+        assert!(definition(&flat, "StopResult").contains("IF ExitOrder THEN"));
+        assert!(definition(&flat, "SelectTransitions(e, m)").contains("RemoveConflicts"));
+        let parallel = written(PARALLEL).flat;
+        let microstep = definition(&parallel, "Microstep(sel, m)");
+        for part in ["DoneCompound", "DoneParallel"] {
+            assert!(microstep.contains(part), "{part} in\n{microstep}");
+        }
+        assert!(definition(&parallel, "StartFrom(m)").contains("FillParallel"));
+    }
+
+    /// The module Apalache reads holds no fold of AppendixD.tla, no sequence a
+    /// filter derives, no choice and no instance of the semantics. Turns red
+    /// if one is written in place of its residual.
+    #[test]
+    fn a_flat_module_holds_no_fold_filter_or_choice() {
+        for document in [BARE, HISTORY, PARALLEL] {
+            let flat = written(document).flat;
+            let code: String = flat
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("\\*"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for word in [
+                "ApaFoldSeqLeft",
+                "ApaFoldSet",
+                "SelectSeq",
+                "CHOOSE",
+                "RECURSIVE",
+                "Cardinality",
+                "UNION",
+                "SUBSET",
+                "INSTANCE",
+                "AppendixD",
+            ] {
+                assert!(!code.contains(word), "{word} in\n{flat}");
+            }
+        }
+    }
+
+    /// Every operator a document's module compares with Appendix D, and every
+    /// one a properties module reads, is the flat module's. Turns red if one
+    /// is dropped.
+    #[test]
+    fn a_flat_module_defines_what_is_read_of_it() {
+        let flat = written(PARALLEL).flat;
+        for name in [
+            "configuration",
+            "historyValue",
+            "Machine",
+            "NoTold",
+            "Unstarted",
+            "Kept(m)",
+            "RunBlock(b, m)",
+            "TransitionsOf(s)",
+            "SelectEventlessTransitions(m)",
+            "SelectTransitions(e, m)",
+            "Microstep(sel, m)",
+            "TakeEvent(m)",
+            "NextInMacrostep(m)",
+            "MacrostepDone(m)",
+            "Settled",
+            "Init",
+            "StartFrom(m)",
+            "CanStart",
+            "StartResult",
+            "CanEventless",
+            "EventlessResult",
+            "CanInternal",
+            "InternalResult",
+            "CanExternal",
+            "ExternalResult",
+            "CanStop",
+            "StopResult",
+            "StopOutcome",
+            "CutHere",
+            "Start",
+            "Eventless",
+            "Internal",
+            "External",
+            "Stop",
+            "Due(i)",
+            "Arrive(e)",
+            "Step",
+            "Next",
+            "Spec",
+            "StepEnabled",
+            "LiveSpec",
+            "LegalConfiguration",
+            "ChildrenExitFirst",
+            "ParentsEnterFirst",
+            "DocData0",
+            "DocNoEvent",
+            "DocGuard(cond, data, event, conf)",
+            "DocExecute(block, data, event, conf)",
+        ] {
+            assert!(flat.contains(&format!("\n{name} ==")), "{name} in\n{flat}");
+        }
+        assert!(flat.starts_with("---- MODULE docFlat ----\n"), "{flat}");
+        assert!(
+            flat.contains("\nEXTENDS DocumentTables, Effects\n"),
+            "{flat}"
+        );
+        assert!(flat.ends_with("====\n"), "{flat}");
+    }
+
+    /// Turns red if tables Appendix D does not take (`TablesHold`) are written
+    /// as a module.
+    #[test]
+    fn tables_with_no_initial_transition_are_refused() {
+        let head = Head {
+            module: "docFlat",
+            machine: "doc",
+            document: "doc.scxml",
+            aliases: "",
+            tables: "",
+            w3c_verdict: false,
+        };
+        let refused = write(&ModelTables::default(), &head);
+        assert_eq!(
+            refused,
+            Err("the document has no initial transition".to_string())
+        );
+    }
+}

@@ -551,8 +551,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         if let Some(parent) = path.parent() {
             run_dirs.insert(parent.to_path_buf());
         }
-        let module_text = std::fs::read_to_string(beside(dir, &format!("{}.tla", decl.module)));
-        if module_text.is_err() {
+        if !beside(dir, &format!("{}.tla", decl.module)).is_file() {
             problems.push(format!("{name}: its model {} has no .tla", decl.module));
         }
         match std::fs::read_to_string(beside(dir, &decl.config)) {
@@ -562,10 +561,11 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             )),
             Ok(config) => {
                 if let Some(outside) = &decl.outside {
+                    let module_text = super::outside::module_text(dir, &decl.module);
                     let found = super::outside::problems(
                         outside,
                         &decl.module,
-                        module_text.as_deref().ok(),
+                        module_text.as_deref(),
                         &decl.config,
                         &config,
                     );

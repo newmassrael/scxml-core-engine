@@ -2552,9 +2552,12 @@ inputs = [
 ]
 outputs = [
     "docs/formal/W3CTest388.tla",
+    "docs/formal/W3CTest388Flat.tla",
     "docs/formal/W3CTest570.tla",
+    "docs/formal/W3CTest570Flat.tla",
     "docs/formal/W3CTest403c.tla",
     "docs/formal/W3CTest403c.jani",
+    "docs/formal/W3CTest403cFlat.tla",
 ]
 
 # THE CBOR PIN (docs/adr/0101, Landing order step 0 and section 8.3), the one action that is no step

@@ -746,11 +746,12 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// Write the machine's model, the properties module and the modules of the
-/// promise the properties declare the machine refines (docs/adr/0156, D6)
-/// into `dir`, where every run reads them beside the semantics each run is
-/// staged with (`super::stage_modules`).
+/// Write the machine's model, the flat module it extends, the properties
+/// module and the modules of the promise the properties declare the machine
+/// refines (docs/adr/0156, D6) into `dir`, where every run reads them beside
+/// the semantics each run is staged with (`super::stage_modules`).
 pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
+    let flat = written.machine.flat_module();
     let promise = written
         .refinement
         .iter()
@@ -761,6 +762,7 @@ pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<()
             written.machine.module.as_str(),
             written.machine.text.as_str(),
         ),
+        (flat.as_str(), written.machine.flat.as_str()),
         (written.module.as_str(), written.text.as_str()),
     ]
     .into_iter()
@@ -1605,11 +1607,11 @@ mod tests {
         let output = "Error: Invariant G is violated.\n\
                       Error: The behavior up to this point is:\n\
                       State 1: <Initial predicate>\n\
-                      /\\ configuration = {}\n\
+                      /\\ active = [a |-> FALSE]\n\
                       /\\ told = [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>]\n\
                       \n\
                       State 2: <PStart line 1, col 1 to line 1, col 9 of module M>\n\
-                      /\\ configuration = {\"a\"}\n\
+                      /\\ active = [a |-> TRUE]\n\
                       /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>]\n\
                       \n";
         match with_scenario(violated, output, &[]) {

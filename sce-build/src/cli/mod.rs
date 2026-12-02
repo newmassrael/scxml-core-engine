@@ -4319,15 +4319,18 @@ enum Commands {
     /// Write a document's model over Appendix D as a TLA+ module on stdout
     /// (docs/adr/0115, D7).
     ///
-    /// The module extends `docs/formal/DocumentTables.tla` and
-    /// `docs/formal/Effects.tla` and instantiates `docs/formal/AppendixD.tla`
-    /// with the tables the generated code is printed from, in the code's
-    /// numbering of the transitions, and each condition and block of
-    /// executable content as an operator over the datamodel, the event and the
-    /// configuration (docs/adr/0156, D17). A construct with no translation into that
-    /// domain is refused by name, every one of the document at once, with
-    /// `formal/no-translation` (exit 7), and no module is written: never a
-    /// model of part of the document.
+    /// The flat module (`<module>Flat`, which `--flat` writes) extends
+    /// `docs/formal/DocumentTables.tla` and `docs/formal/Effects.tla`, writes
+    /// the tables the generated code is printed from, in the code's numbering
+    /// of the transitions, with each condition and block of executable content
+    /// as an operator over the datamodel, the event and the configuration, and
+    /// is Appendix D evaluated over them ahead of the checker (docs/adr/0156,
+    /// D17). The module extends it, instantiates `docs/formal/AppendixD.tla`
+    /// with the tables, and checks each of the flat module's steps against
+    /// Appendix D's (`Refines`). A construct
+    /// with no translation into that domain is refused by name, every one of
+    /// the document at once, with `formal/no-translation` (exit 7), and no
+    /// module is written: never a model of part of the document.
     Model {
         /// SCXML file path
         scxml: String,
@@ -4345,6 +4348,11 @@ enum Commands {
         /// document the module refuses is refused the same.
         #[arg(long)]
         jani: bool,
+        /// Write the document's flat module instead, the module the model
+        /// extends and Apalache reads: Appendix D evaluated over the
+        /// document's tables (docs/adr/0156, D17).
+        #[arg(long, conflicts_with = "jani")]
+        flat: bool,
         /// An event that may come from outside, one flag per event: the
         /// module's table of names holds it, so a manifest's `outside` may
         /// name it (docs/adr/0156, D17), and with `--jani` the configuration's
@@ -5229,17 +5237,23 @@ pub fn main() {
             module,
             w3c_verdict,
             jani,
+            flat,
             outside,
             max_outside,
             features,
         } => {
-            let jani = jani.then(|| crate::formal::document_jani::Environment {
+            let environment = jani.then(|| crate::formal::document_jani::Environment {
                 outside: outside
                     .iter()
                     .map(|event| event.split('.').map(str::to_string).collect())
                     .collect(),
                 max_outside: max_outside.unwrap_or(0),
             });
+            let text = match &environment {
+                Some(environment) => ModelText::Jani(environment),
+                None if flat => ModelText::Flat,
+                None => ModelText::Module,
+            };
             cmd_model(
                 &scxml,
                 selected_features(features).as_deref(),
@@ -5248,7 +5262,7 @@ pub fn main() {
                     w3c_verdict,
                     events: &outside,
                 },
-                jani.as_ref(),
+                text,
                 error_format,
             )
         }
@@ -17696,28 +17710,40 @@ fn cmd_formal(judge: FormalCommand) {
     }
 }
 
-/// Write a document's model over Appendix D, or its second encoding in the
-/// environment `jani` gives. See `Commands::Model`.
+/// Which text of a document's model `sce-codegen model` writes.
+enum ModelText<'a> {
+    /// The module over Appendix D.
+    Module,
+    /// The flat module the module extends (`--flat`).
+    Flat,
+    /// The second encoding, in the environment given (`--jani`).
+    Jani(&'a crate::formal::document_jani::Environment),
+}
+
+/// Write a document's model over Appendix D, its flat module, or its second
+/// encoding, as `text` asks. See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
     features: Option<&[String]>,
     options: crate::formal::document_model::Options<'_>,
-    jani: Option<&crate::formal::document_jani::Environment>,
+    text: ModelText<'_>,
     error_format: ErrorFormat,
 ) {
     // The model the generator receives, of the variant `--features` selects
     // where it is given, so the tables are the ones its code is printed from.
     let model = crate::formal::document_model::read_document(scxml, features)
         .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
-    let written = match jani {
-        Some(environment) => {
-            crate::formal::document_jani::write(&model, scxml, options, environment)
-                .map(|written| written.text)
-        }
-        None => {
-            crate::formal::document_model::write(&model, scxml, options).map(|written| written.text)
-        }
-    };
+    let written =
+        match text {
+            ModelText::Jani(environment) => {
+                crate::formal::document_jani::write(&model, scxml, options, environment)
+                    .map(|written| written.text)
+            }
+            ModelText::Flat => crate::formal::document_model::write(&model, scxml, options)
+                .map(|written| written.flat),
+            ModelText::Module => crate::formal::document_model::write(&model, scxml, options)
+                .map(|written| written.text),
+        };
     match written {
         Ok(text) => out_bytes(text.as_bytes()),
         Err(err) => error_format.emit_and_exit(&err, ""),

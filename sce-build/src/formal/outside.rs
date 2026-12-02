@@ -17,6 +17,9 @@
 //! model cannot extend, so an event from outside is one the model was written
 //! to hold (`sce-codegen model --outside`).
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use super::document_model::{self, DOCUMENT_PREFIX};
 
 /// The definition of the set in the module the judge writes.
@@ -91,6 +94,62 @@ pub fn problems(
         }
     }
     problems
+}
+
+/// The text of `module` in `dir` followed by the text of each module it
+/// extends that lies in `dir` too, and of each those extend, each once: the
+/// definitions TLC reads `module` with, beside the standard modules and the
+/// semantics. A document's tables are written in its flat module, which its
+/// module extends (docs/adr/0156, D17), so the events either module knows
+/// are read alike. None where `module` has no file in `dir`.
+pub fn module_text(dir: &Path, module: &str) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![module.to_string()];
+    let mut texts = Vec::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}.tla"))) else {
+            if name == module {
+                return None;
+            }
+            continue;
+        };
+        pending.extend(extended(&text).into_iter().rev());
+        texts.push(text);
+    }
+    Some(texts.concat())
+}
+
+/// The modules `text` extends, in the order it names them: the names after
+/// `EXTENDS`, over as many lines as end in a comma, comments aside.
+fn extended(text: &str) -> Vec<String> {
+    let mut names = String::new();
+    let mut open = false;
+    for line in text.lines() {
+        let code = line.split("\\*").next().unwrap_or("").trim();
+        if open {
+            names.push_str(code);
+        } else if let Some(rest) = code.strip_prefix("EXTENDS") {
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                continue;
+            }
+            names.push_str(rest);
+            open = true;
+        } else {
+            continue;
+        }
+        if !names.trim_end().ends_with(',') {
+            break;
+        }
+    }
+    names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Whether the CONSTANTS of `config_text` give `Outside` a value, by `=` or
@@ -286,5 +345,50 @@ mod tests {
               generated model"
             ]
         );
+    }
+
+    /// A document's module holds no table of its own, and its flat module,
+    /// which it extends, holds them (docs/adr/0156, D17): the events a module
+    /// knows are read from the modules it extends too. Turns red if a module
+    /// is read without the modules it extends beside it, a name after a
+    /// comma on the next line is lost, a module it does not extend is read,
+    /// a missing module reads as an empty one, or a cycle of extensions is
+    /// followed for ever.
+    #[test]
+    fn a_module_is_read_with_the_modules_it_extends() {
+        let dir = crate::formal::WorkDir::new("test-outside").expect("a working directory");
+        let put = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(name), text).expect("written");
+        };
+        let machine = "---- MODULE M ----\nEXTENDS MFlat, \\* the tables\n    Naturals\nRefines == TRUE\n====\n";
+        let flat = MODEL.replace("MODULE M ", "MODULE MFlat ").replace(
+            "EXTENDS DocumentTables, Effects",
+            "EXTENDS DocumentTables, Effects, M",
+        );
+        put("M.tla", machine);
+        put("MFlat.tla", &flat);
+        put(
+            "Stray.tla",
+            "---- MODULE Stray ----\nDocEventTags == {}\n====\n",
+        );
+        let read = module_text(dir.path(), "M").expect("M is there");
+        assert_eq!(read, format!("{machine}{flat}"));
+        assert_eq!(
+            problems(
+                &events(&["session.open", "go"]),
+                "M",
+                Some(&read),
+                "M.cfg",
+                CONFIG
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            module_text(dir.path(), "MFlat"),
+            Some(format!("{flat}{machine}"))
+        );
+        assert_eq!(module_text(dir.path(), "Absent"), None);
+        assert_eq!(extended("EXTENDS A,\n  B \\* c\nX == 1\n"), ["A", "B"]);
+        assert_eq!(extended("EXTENDSX\nX == 1\n"), Vec::<String>::new());
     }
 }

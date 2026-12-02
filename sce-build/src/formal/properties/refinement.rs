@@ -979,9 +979,10 @@ mod tests {
     /// docs/adr/0156, D6: a promise TLC would not find as it is named, or
     /// whose specification or clause is no definition it can be named by, is
     /// refused naming each. Turns red if a module named otherwise than its
-    /// file, a module with the name of one the judge writes, a missing
-    /// specification, a clause's action that takes parameters or is missing,
-    /// or a promise with no variable is taken.
+    /// file, a module with the name of one the judge writes (the machine's
+    /// flat module among them), a missing specification, a clause's action
+    /// that takes parameters or is missing, or a promise with no variable is
+    /// taken.
     #[test]
     fn a_promise_named_or_defined_otherwise_is_refused() {
         let other = "---- MODULE Service ----\n\
@@ -1010,6 +1011,19 @@ mod tests {
             [
                 "`REF-1` (<sce:refines>): the module `AppendixD` has the name of a module the \
               judge writes or carries"
+            ]
+        );
+        let flat = LIMITED.replace("MODULE TurnstileService", "MODULE turnstileFlat");
+        let found = problems_of(&mapping(
+            with_promise(refining(), "turnstileFlat.tla", &flat),
+            "Limit",
+            "4",
+        ));
+        assert_eq!(
+            found,
+            [
+                "`REF-1` (<sce:refines>): the module `turnstileFlat` has the name of a module \
+              the judge writes or carries"
             ]
         );
         let constant_only = "---- MODULE TurnstileService ----\nCONSTANT open, paid\nSpec == TRUE\nPay == TRUE\nShut == TRUE\n====\n";

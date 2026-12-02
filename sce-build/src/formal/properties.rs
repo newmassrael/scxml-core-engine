@@ -54,9 +54,8 @@ use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
 
 use super::document_model::{
-    self, event_value, push_substitutions, table_assignments, table_substitutions, tla_string,
-    Binding, DocumentModel, Facts, Scope, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX, PARTS,
-    SEMANTICS, VALUE_PARTS,
+    self, event_value, push_substitutions, table_substitutions, tla_string, Binding, DocumentModel,
+    Facts, Scope, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX, PARTS, SEMANTICS, VALUE_PARTS,
 };
 use super::FormalError;
 
@@ -495,16 +494,13 @@ impl Capacity {
 impl PropertiesModule {
     /// The configuration of a run of `spec` checking `check`.
     pub fn config(&self, spec: Spec, check: Check<'_>) -> String {
-        // The machine's module declares Appendix D's tables and writes the
-        // definition of each (docs/adr/0156, D17): a run gives each table by
-        // its definition, the rest of its constants, and every part of the
-        // semantics and of the value modules in, as the semantics is the
-        // recommendation's.
+        // The machine's flat module writes Appendix D's tables, and its module
+        // substitutes each into every instance of the semantics
+        // (docs/adr/0156, D17): a run gives the scxml element, the
+        // environment, and every part of the semantics and of the value
+        // modules in, as the semantics is the recommendation's.
         let mut text = format!("SPECIFICATION {}\nCONSTANTS\n", spec.name());
         text.push_str(&format!("    Root = {ROOT}\n"));
-        for table in table_assignments(DOCUMENT_PREFIX) {
-            text.push_str(&format!("    {table}\n"));
-        }
         if self.arrives_settled {
             // docs/adr/0115, D15: the environment waits for the machine to
             // settle, and no count of arrivals is named.
@@ -770,9 +766,15 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
     // translation.
     let module = format!("{}Properties", machine.module);
     let possible = format!("{module}Possible");
+    let flat = machine.flat_module();
     let taken: Vec<&str> = document_model::TAKEN_MODULE_NAMES
         .into_iter()
-        .chain([machine.module.as_str(), module.as_str(), possible.as_str()])
+        .chain([
+            machine.module.as_str(),
+            flat.as_str(),
+            module.as_str(),
+            possible.as_str(),
+        ])
         .collect();
     let counted = !properties.arrives_settled && exploration.most.is_some_and(|most| most > 0);
     let mut undeclared = Vec::new();
@@ -2965,19 +2967,16 @@ mod tests {
         );
     }
 
-    /// Turns red if a run is configured otherwise than over the machine's own
-    /// tables, each given by the machine module's definition, the
-    /// exploration's bounds and every part of Appendix D in, or if it gives
-    /// an operator, which no configuration gives.
+    /// Turns red if a run is configured otherwise than over the exploration's
+    /// bounds and every part of Appendix D in, or if it gives a table or an
+    /// operator, which the machine's module substitutes into every instance
+    /// of the semantics itself.
     #[test]
     fn a_run_is_configured_over_the_tables_and_the_exploration() {
         let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
         let config = written.config(Spec::Live, Check::Property("Guarantee3"));
         for expected in [
-            "SPECIFICATION PLiveSpec\nCONSTANTS\n    Root = \"scxml\"\n    States <- DocStates\n",
-            "    DocumentOrder <- DocOrder\n",
-            "    Kind <- DocKind\n",
-            "    Structure <- DocStructure\n",
+            "SPECIFICATION PLiveSpec\nCONSTANTS\n    Root = \"scxml\"\n    Outside <- PropOutside\n",
             "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n",
             "    RunToCompletion = TRUE\n",
             "    ExitOneByOne = TRUE\n",
@@ -2990,10 +2989,16 @@ mod tests {
                 "missing {expected:?} in\n{config}"
             );
         }
-        for operator in ["Guard <-", "Execute <-"] {
+        for given in [
+            "Guard <-",
+            "Execute <-",
+            "States <-",
+            "Kind <-",
+            "Structure <-",
+        ] {
             assert!(
-                !config.contains(operator),
-                "the machine's module substitutes its operators itself:\n{config}"
+                !config.contains(given),
+                "the machine's module substitutes its tables and operators itself:\n{config}"
             );
         }
         let (name, possible) = written.possible_module("Guarantee4");
