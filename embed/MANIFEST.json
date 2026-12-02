@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "fa8aee4",
+  "embed_version": "4b658fc",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 829,
+  "symbol_count": 831,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1739,6 +1739,12 @@
       "kind": "struct",
       "members": [],
       "name": "SCE::Core::HasNextChildDeadlineTrait<T>"
+    },
+    {
+      "header": "core/StatePolicyConcepts.h",
+      "kind": "struct",
+      "members": [],
+      "name": "SCE::Core::HasOpenTurnTrait<T>"
     },
     {
       "header": "core/StatePolicyConcepts.h",
@@ -5522,6 +5528,12 @@
         "field void * context"
       ],
       "name": "SCE::Forge::Queue::Retired"
+    },
+    {
+      "header": "sce/forge/ranged.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Ranged<T>"
     },
     {
       "header": "sce/forge/span.h",
