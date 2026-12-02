@@ -56,6 +56,10 @@ extern crate alloc;
 
 pub mod compare;
 pub mod map;
+/// The stated layouts of the storages of a list, a byte string and a text, and
+/// the operations that write them, generic over nothing but the element's
+/// layout (docs/adr/0180, D2).
+pub mod raw;
 
 /// A decimal of declared precision and scale and its arithmetic
 /// (docs/adr/0162, D12): `Decimal32<P, S>`, `Decimal64<P, S>` and
@@ -74,7 +78,7 @@ pub use map::{
     MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
 };
 
-use list_storage::{ElementStore, TextStore};
+use list_storage::ElementStore;
 
 /// Returned by `from_slice` / `push` / `extend_from_slice` when a copy would
 /// exceed the bound `N` of its type, on every storage. Downstream runtimes map it
@@ -92,6 +96,11 @@ pub struct CapacityExceeded;
 /// by the collections' own constructors, written once over what the two
 /// storages give them, and no other storage can break what they rely on.
 ///
+/// Each storage states its layout (docs/adr/0180, D2), the [`raw`] module's,
+/// so a reader that knows a list's element only by its `Layout` writes the
+/// list through that module's functions, which keep the list's invariants as
+/// the typed list does.
+///
 /// A marker is a plain value, `Copy`, `Debug` and compared by equality, so a
 /// record or a union generic over its storage derives `Clone`, `Debug` and
 /// `PartialEq` for every storage, the bound each derive puts on the parameter
@@ -99,12 +108,10 @@ pub struct CapacityExceeded;
 pub trait ListStorage:
     list_storage::Sealed + Sized + Copy + core::fmt::Debug + PartialEq + Eq
 {
-    /// The elements of a list of at most `N` values of `T`.
+    /// The elements of a list of at most `N` values of `T`, and of a byte
+    /// string (`T` a byte) and the bytes of a text.
     #[doc(hidden)]
     type Elements<T, const N: usize>: ElementStore<T> + IntoIterator<Item = T>;
-    /// The bytes of a text of at most `N` UTF-8 bytes.
-    #[doc(hidden)]
-    type Text<const N: usize>: TextStore;
 
     /// The empty list in this storage, its element and its bound taken from
     /// the place it is written into: what a generated unit that names its
@@ -116,29 +123,37 @@ pub trait ListStorage:
     }
 }
 
-/// The bound reserved in the value, `heapless`'s inline vector and text: the
-/// value never allocates, in every configuration of the crate's features.
+/// The bound reserved in the value: the count and `N` slots, `#[repr(C)]`
+/// ([`raw::inline_layout`]). The value never allocates, in every configuration
+/// of the crate's features.
 impl ListStorage for Inline {
-    type Elements<T, const N: usize> = heapless::Vec<T, N>;
-    type Text<const N: usize> = heapless::String<N>;
+    type Elements<T, const N: usize> = list_storage::InlineElements<T, N>;
 }
 
 /// Grown as the value fills, never past its bound, so a collection of a large
 /// bound pays for what it holds: what an application processor's declared
-/// large bound costs (docs/adr/0086, section 16.1, item 4).
+/// large bound costs (docs/adr/0086, section 16.1, item 4). The pointer, the
+/// count and the count of slots, `#[repr(C)]` ([`raw::HEAP_LAYOUT`]).
 #[cfg(feature = "alloc")]
 impl ListStorage for Heap {
-    type Elements<T, const N: usize> = alloc::vec::Vec<T>;
-    type Text<const N: usize> = alloc::string::String;
+    type Elements<T, const N: usize> = list_storage::HeapElements<T>;
 }
 
 /// What [`ListStorage`] is built from, out of reach outside this crate: the
-/// operations a list and a text make on their storage once their bound has
-/// admitted them.
+/// two storages, in the layouts the [`raw`] module states, and the operations
+/// a list makes on its storage once its bound has admitted them. Each storage
+/// writes an element through the [`raw`] module's functions, the ones a
+/// reader that knows the element only by its layout writes through.
 mod list_storage {
-    use super::CapacityExceeded;
+    use core::alloc::Layout;
+    #[cfg(feature = "alloc")]
+    use core::marker::PhantomData;
+    use core::mem::{ManuallyDrop, MaybeUninit};
+    use core::ptr::NonNull;
 
-    /// Implemented by [`super::Inline`] and [`super::Heap`] alone.
+    use super::{raw, CapacityExceeded};
+
+    /// Implemented by [`super::Inline`] and, with an allocator, `Heap` alone.
     pub trait Sealed {}
 
     impl Sealed for super::Inline {}
@@ -153,8 +168,9 @@ mod list_storage {
         fn empty() -> Self;
         /// The elements, in order.
         fn held(&self) -> &[T];
-        /// Append `value`, refused where the storage holds no more.
-        fn push_within(&mut self, value: T) -> Result<(), CapacityExceeded>;
+        /// Append `value`, refused where the storage holds no more, or where it
+        /// holds `bound`.
+        fn push_within(&mut self, value: T, bound: usize) -> Result<(), CapacityExceeded>;
         /// Hold no element, the storage kept.
         fn clear_all(&mut self);
         /// Room for `additional` more elements, never past `bound`, exactly.
@@ -169,99 +185,358 @@ mod list_storage {
             T: Clone;
     }
 
-    impl<T, const N: usize> ElementStore<T> for heapless::Vec<T, N> {
-        fn empty() -> Self {
-            heapless::Vec::new()
+    /// The storage of [`super::Inline`]: the count of elements held, then `N`
+    /// slots, the first `len` of them initialised.
+    #[repr(C)]
+    pub struct InlineElements<T, const N: usize> {
+        len: usize,
+        slots: MaybeUninit<[T; N]>,
+    }
+
+    impl<T, const N: usize> InlineElements<T, N> {
+        /// The layout of an element.
+        const ELEMENT: Layout = Layout::new::<T>();
+
+        /// The storage is the layout [`raw::inline_layout`] states: named where a
+        /// storage is made, so a type that broke it would not compile.
+        const STATED: () = match raw::inline_layout(Self::ELEMENT, N) {
+            Some(layout) => assert!(
+                layout.size() == core::mem::size_of::<Self>()
+                    && layout.align() == core::mem::align_of::<Self>(),
+                "an inline storage is laid out as raw::inline_layout states"
+            ),
+            None => panic!("an inline storage is no larger than a type can be"),
+        };
+
+        /// The storage as the [`raw`] functions address it.
+        fn place(&mut self) -> NonNull<u8> {
+            NonNull::from(self).cast()
         }
-        fn held(&self) -> &[T] {
-            self.as_slice()
-        }
-        fn push_within(&mut self, value: T) -> Result<(), CapacityExceeded> {
-            self.push(value).map_err(|_| CapacityExceeded)
-        }
-        fn clear_all(&mut self) {
-            self.clear();
-        }
-        // The `N` elements are inline from the start.
-        fn reserve_within(&mut self, _additional: usize, _bound: usize) {}
-        fn grow_for(&mut self, _additional: usize, _bound: usize) {}
-        fn duplicate(&self) -> Self
-        where
-            T: Clone,
-        {
-            self.clone()
+
+        /// How many elements the storage has room for.
+        #[cfg(test)]
+        pub fn capacity(&self) -> usize {
+            N
         }
     }
 
-    #[cfg(feature = "alloc")]
-    impl<T> ElementStore<T> for alloc::vec::Vec<T> {
+    impl<T, const N: usize> ElementStore<T> for InlineElements<T, N> {
         fn empty() -> Self {
-            alloc::vec::Vec::new()
-        }
-        fn held(&self) -> &[T] {
-            self.as_slice()
-        }
-        fn push_within(&mut self, value: T) -> Result<(), CapacityExceeded> {
-            self.push(value);
-            Ok(())
-        }
-        fn clear_all(&mut self) {
-            self.clear();
-        }
-        fn reserve_within(&mut self, additional: usize, bound: usize) {
-            let room = bound.saturating_sub(self.len());
-            self.reserve_exact(additional.min(room));
-        }
-        fn grow_for(&mut self, additional: usize, bound: usize) {
-            let needed = self.len().saturating_add(additional).min(bound);
-            let held = self.capacity();
-            if needed > held {
-                let target = held.saturating_mul(2).clamp(needed, bound);
-                self.reserve_exact(target - self.len());
+            let () = Self::STATED;
+            Self {
+                len: 0,
+                slots: MaybeUninit::uninit(),
             }
         }
+
+        fn held(&self) -> &[T] {
+            // SAFETY: the first `len` slots are initialised, and `len <= N`.
+            unsafe { core::slice::from_raw_parts(self.slots.as_ptr().cast::<T>(), self.len) }
+        }
+
+        fn push_within(&mut self, value: T, _bound: usize) -> Result<(), CapacityExceeded> {
+            let list = self.place();
+            // SAFETY: `list` is this storage, of `N` slots of `T`; the value is
+            // written into the slot past the elements before it is counted.
+            unsafe {
+                match raw::inline_spare(list, Self::ELEMENT, N) {
+                    Some(slot) => {
+                        slot.cast::<T>().as_ptr().write(value);
+                        raw::inline_commit(list);
+                        Ok(())
+                    }
+                    None => Err(CapacityExceeded),
+                }
+            }
+        }
+
+        fn clear_all(&mut self) {
+            let held = self.len;
+            self.len = 0;
+            // SAFETY: the first `held` slots were initialised and are counted no
+            // more, so each is dropped once.
+            unsafe {
+                core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
+                    self.slots.as_mut_ptr().cast::<T>(),
+                    held,
+                ));
+            }
+        }
+
+        // The `N` slots are in the value from the start.
+        fn reserve_within(&mut self, _additional: usize, _bound: usize) {}
+        fn grow_for(&mut self, _additional: usize, _bound: usize) {}
+
         fn duplicate(&self) -> Self
         where
             T: Clone,
         {
-            self.clone()
+            let mut copy = Self::empty();
+            for value in self.held() {
+                // At most `N` elements, so no push is refused.
+                if copy.push_within(value.clone(), N).is_err() {
+                    break;
+                }
+            }
+            copy
         }
     }
 
-    /// The bytes of a text. Every append is one the text's bound has already
-    /// admitted.
-    pub trait TextStore: Sized + Clone {
-        /// The empty text.
-        fn empty() -> Self;
-        /// The text.
-        fn held(&self) -> &str;
-        /// Append `text`, refused where the storage holds no more.
-        fn push_within(&mut self, text: &str) -> Result<(), CapacityExceeded>;
+    impl<T, const N: usize> Drop for InlineElements<T, N> {
+        fn drop(&mut self) {
+            self.clear_all();
+        }
     }
 
-    impl<const N: usize> TextStore for heapless::String<N> {
-        fn empty() -> Self {
-            heapless::String::new()
+    /// The elements of an inline storage, taken by value, in order.
+    pub struct InlineIntoIter<T, const N: usize> {
+        slots: MaybeUninit<[T; N]>,
+        /// The first element not taken.
+        next: usize,
+        /// One past the last element not taken.
+        end: usize,
+    }
+
+    impl<T, const N: usize> InlineIntoIter<T, N> {
+        /// The element at `index`, moved out.
+        ///
+        /// # Safety
+        ///
+        /// The slot at `index` holds an element not taken, which is not read
+        /// again.
+        unsafe fn take(&mut self, index: usize) -> T {
+            // SAFETY: the caller's contract.
+            unsafe { self.slots.as_ptr().cast::<T>().add(index).read() }
         }
-        fn held(&self) -> &str {
-            self.as_str()
+    }
+
+    impl<T, const N: usize> IntoIterator for InlineElements<T, N> {
+        type Item = T;
+        type IntoIter = InlineIntoIter<T, N>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            let held = ManuallyDrop::new(self);
+            InlineIntoIter {
+                // SAFETY: the storage is not dropped, so its elements move into
+                // the iterator once.
+                slots: unsafe { core::ptr::read(&held.slots) },
+                next: 0,
+                end: held.len,
+            }
         }
-        fn push_within(&mut self, text: &str) -> Result<(), CapacityExceeded> {
-            self.push_str(text).map_err(|_| CapacityExceeded)
+    }
+
+    impl<T, const N: usize> Iterator for InlineIntoIter<T, N> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            if self.next >= self.end {
+                return None;
+            }
+            let at = self.next;
+            self.next += 1;
+            // SAFETY: the slot is below `end` and not taken before.
+            Some(unsafe { self.take(at) })
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            let left = self.end - self.next;
+            (left, Some(left))
+        }
+    }
+
+    impl<T, const N: usize> DoubleEndedIterator for InlineIntoIter<T, N> {
+        fn next_back(&mut self) -> Option<T> {
+            if self.next >= self.end {
+                return None;
+            }
+            self.end -= 1;
+            let at = self.end;
+            // SAFETY: the slot is at or past `next` and not taken before.
+            Some(unsafe { self.take(at) })
+        }
+    }
+
+    impl<T, const N: usize> ExactSizeIterator for InlineIntoIter<T, N> {}
+
+    impl<T, const N: usize> Drop for InlineIntoIter<T, N> {
+        fn drop(&mut self) {
+            let left = self.end - self.next;
+            // SAFETY: the slots from `next` to `end` hold the elements not
+            // taken, each dropped once.
+            unsafe {
+                core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
+                    self.slots.as_mut_ptr().cast::<T>().add(self.next),
+                    left,
+                ));
+            }
+        }
+    }
+
+    /// The storage of [`super::Heap`]: the pointer to the slots, the count of
+    /// elements held and the count of slots, the allocation a `Vec` of the
+    /// same elements would hold.
+    #[cfg(feature = "alloc")]
+    #[repr(C)]
+    pub struct HeapElements<T> {
+        ptr: NonNull<T>,
+        len: usize,
+        cap: usize,
+        owns: PhantomData<T>,
+    }
+
+    // SAFETY: the storage owns its elements, as a `Vec` does.
+    #[cfg(feature = "alloc")]
+    unsafe impl<T: Send> Send for HeapElements<T> {}
+    // SAFETY: a shared storage lends its elements shared, as a `Vec` does.
+    #[cfg(feature = "alloc")]
+    unsafe impl<T: Sync> Sync for HeapElements<T> {}
+
+    #[cfg(feature = "alloc")]
+    impl<T> HeapElements<T> {
+        /// The layout of an element.
+        const ELEMENT: Layout = Layout::new::<T>();
+
+        /// The storage is the layout [`raw::HEAP_LAYOUT`] states.
+        const STATED: () = assert!(
+            raw::HEAP_LAYOUT.size() == core::mem::size_of::<Self>()
+                && raw::HEAP_LAYOUT.align() == core::mem::align_of::<Self>(),
+            "a heap storage is laid out as raw::HEAP_LAYOUT states"
+        );
+
+        /// The storage as the [`raw`] functions address it.
+        fn place(&mut self) -> NonNull<u8> {
+            NonNull::from(self).cast()
+        }
+
+        /// How many slots the storage has allocated.
+        #[cfg(test)]
+        pub fn capacity(&self) -> usize {
+            self.cap
+        }
+
+        /// The elements of `items`, its allocation taken as it is.
+        pub fn from_vec(items: alloc::vec::Vec<T>) -> Self {
+            let () = Self::STATED;
+            let mut items = ManuallyDrop::new(items);
+            Self {
+                // SAFETY: a `Vec`'s pointer is never null.
+                ptr: unsafe { NonNull::new_unchecked(items.as_mut_ptr()) },
+                len: items.len(),
+                cap: items.capacity(),
+                owns: PhantomData,
+            }
+        }
+
+        /// The elements, as a `Vec` that takes the allocation as it is.
+        pub fn into_vec(self) -> alloc::vec::Vec<T> {
+            let held = ManuallyDrop::new(self);
+            // SAFETY: the allocation is the global allocator's, of `cap` slots
+            // of `T` at its alignment, the first `len` initialised: what a
+            // `Vec` of these parts holds. The storage is not dropped.
+            unsafe { alloc::vec::Vec::from_raw_parts(held.ptr.as_ptr(), held.len, held.cap) }
         }
     }
 
     #[cfg(feature = "alloc")]
-    impl TextStore for alloc::string::String {
+    impl<T> ElementStore<T> for HeapElements<T> {
         fn empty() -> Self {
-            alloc::string::String::new()
+            let () = Self::STATED;
+            Self {
+                ptr: NonNull::dangling(),
+                len: 0,
+                cap: if core::mem::size_of::<T>() == 0 {
+                    usize::MAX
+                } else {
+                    0
+                },
+                owns: PhantomData,
+            }
         }
-        fn held(&self) -> &str {
-            self.as_str()
+
+        fn held(&self) -> &[T] {
+            // SAFETY: the first `len` slots are initialised; with none, the
+            // pointer is dangling and aligned, which an empty slice takes.
+            unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
         }
-        fn push_within(&mut self, text: &str) -> Result<(), CapacityExceeded> {
-            self.push_str(text);
-            Ok(())
+
+        fn push_within(&mut self, value: T, bound: usize) -> Result<(), CapacityExceeded> {
+            let list = self.place();
+            // SAFETY: `list` is this storage, of elements of `T`; the value is
+            // written into the slot past the elements before it is counted.
+            unsafe {
+                match raw::heap_spare(list, Self::ELEMENT, bound) {
+                    Some(slot) => {
+                        slot.cast::<T>().as_ptr().write(value);
+                        raw::heap_commit(list);
+                        Ok(())
+                    }
+                    None => Err(CapacityExceeded),
+                }
+            }
+        }
+
+        fn clear_all(&mut self) {
+            let held = self.len;
+            self.len = 0;
+            // SAFETY: the first `held` slots were initialised and are counted no
+            // more, so each is dropped once.
+            unsafe {
+                core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
+                    self.ptr.as_ptr(),
+                    held,
+                ));
+            }
+        }
+
+        fn reserve_within(&mut self, additional: usize, bound: usize) {
+            let list = self.place();
+            // A reservation past what an allocation can be reserves nothing; the
+            // append after it is refused.
+            // SAFETY: `list` is this storage, of elements of `T`.
+            let _ = unsafe { raw::heap_reserve(list, Self::ELEMENT, additional, bound) };
+        }
+
+        fn grow_for(&mut self, additional: usize, bound: usize) {
+            let list = self.place();
+            // As a reservation: the append after a refused growth is refused.
+            // SAFETY: `list` is this storage, of elements of `T`.
+            let _ = unsafe { raw::heap_grow(list, Self::ELEMENT, additional, bound) };
+        }
+
+        fn duplicate(&self) -> Self
+        where
+            T: Clone,
+        {
+            let mut copy = Self::empty();
+            copy.reserve_within(self.len, self.len);
+            for value in self.held() {
+                // The copy holds no more than this storage holds.
+                if copy.push_within(value.clone(), usize::MAX).is_err() {
+                    break;
+                }
+            }
+            copy
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<T> Drop for HeapElements<T> {
+        fn drop(&mut self) {
+            self.clear_all();
+            let list = self.place();
+            // SAFETY: `list` is this storage, whose elements were dropped above.
+            unsafe { raw::heap_release(list, Self::ELEMENT) };
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<T> IntoIterator for HeapElements<T> {
+        type Item = T;
+        type IntoIter = alloc::vec::IntoIter<T>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.into_vec().into_iter()
         }
     }
 }
@@ -372,7 +647,7 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
         if self.as_slice().len() >= N {
             return Err(CapacityExceeded);
         }
-        self.0.push_within(value)
+        self.0.push_within(value, N)
     }
 
     /// The elements, in order.
@@ -526,12 +801,12 @@ impl<T, const N: usize> BoundedList<T, N, Heap> {
         if items.len() > N {
             return Err(CapacityExceeded);
         }
-        Ok(Self(items))
+        Ok(Self(list_storage::HeapElements::from_vec(items)))
     }
 
     /// The elements, as a `Vec`, without copying them.
     pub fn into_vec(self) -> alloc::vec::Vec<T> {
-        self.0
+        self.0.into_vec()
     }
 }
 
@@ -599,8 +874,12 @@ impl<T: PartialEq, const N: usize, const M: usize, S: ListStorage> PartialEq<&[T
 /// value a host builds alike. The sibling of [`BoundedList`] for text: every
 /// constructor and every append refuses past `N`, so a text that exists is one
 /// of its type.
+///
+/// It is the byte string of its UTF-8 bytes, `#[repr(transparent)]`, so its
+/// layout is that byte string's (docs/adr/0180, D2), and every append is of a
+/// whole text, so the bytes it holds are UTF-8.
 #[repr(transparent)]
-pub struct SceString<const N: usize, S: ListStorage>(S::Text<N>);
+pub struct SceString<const N: usize, S: ListStorage>(SceBytes<N, S>);
 
 impl<const N: usize, S: ListStorage> Clone for SceString<N, S> {
     fn clone(&self) -> Self {
@@ -687,7 +966,7 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
 
     /// The empty text.
     pub fn new() -> Self {
-        Self(<S::Text<N> as TextStore>::empty())
+        Self(SceBytes::new())
     }
 
     /// Copy `text`, refused when it is more than `N` bytes; nothing is cut.
@@ -703,15 +982,13 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
     /// Append `text`, refused where the whole would pass `N` bytes; the text is
     /// then as it was.
     pub fn try_push_str(&mut self, text: &str) -> Result<(), CapacityExceeded> {
-        if self.as_str().len() + text.len() > N {
-            return Err(CapacityExceeded);
-        }
-        self.0.push_within(text)
+        self.0.extend_from_slice(text.as_bytes())
     }
 
     /// Borrow the text.
     pub fn as_str(&self) -> &str {
-        self.0.held()
+        // SAFETY: every append is of a whole `&str`, so the bytes held are UTF-8.
+        unsafe { core::str::from_utf8_unchecked(self.0.as_slice()) }
     }
 
     /// The text of a text of at most `M` bytes, in one of `N`, whatever the
@@ -1430,5 +1707,132 @@ mod tests {
             held.push(SceString::from_text("ef").expect("fits")),
             Err(CapacityExceeded)
         );
+    }
+
+    // docs/adr/0180, D2: each storage is laid out as the raw module states, the
+    // count at the start and the first slot where `inline_slots_at` puts it, so
+    // a writer that knows an element by its layout alone writes the list the
+    // typed one reads.
+    #[test]
+    fn an_inline_storage_is_laid_out_as_the_raw_module_states() {
+        fn first_slot_at<T: Default + Clone, const N: usize>() -> usize {
+            let list = BoundedList::<T, N, Inline>::from_slice(&[T::default()]).expect("one fits");
+            let base = core::ptr::addr_of!(list) as usize;
+            list.as_slice().as_ptr() as usize - base
+        }
+        assert_eq!(first_slot_at::<u8, 3>(), raw::inline_slots_at(1));
+        assert_eq!(
+            first_slot_at::<u64, 2>(),
+            raw::inline_slots_at(core::mem::align_of::<u64>())
+        );
+        assert_eq!(
+            first_slot_at::<u128, 2>(),
+            raw::inline_slots_at(core::mem::align_of::<u128>())
+        );
+        let words = raw::inline_layout(core::alloc::Layout::new::<u16>(), 5).expect("small");
+        assert_eq!(
+            words.size(),
+            core::mem::size_of::<BoundedList<u16, 5, Inline>>()
+        );
+        assert_eq!(
+            words.align(),
+            core::mem::align_of::<BoundedList<u16, 5, Inline>>()
+        );
+        let text = raw::inline_layout(core::alloc::Layout::new::<u8>(), 7).expect("small");
+        assert_eq!(text.size(), core::mem::size_of::<SceString<7, Inline>>());
+        assert_eq!(text.align(), core::mem::align_of::<SceString<7, Inline>>());
+    }
+
+    // A list written through the raw functions, as a reader that knows its
+    // element by its layout writes it, is the list the typed one reads, and the
+    // bound the raw functions are handed refuses past it.
+    #[test]
+    fn a_list_written_through_the_raw_functions_is_the_typed_list() {
+        let element = core::alloc::Layout::new::<u32>();
+        let mut list = core::mem::MaybeUninit::<BoundedList<u32, 3, Inline>>::uninit();
+        let place = core::ptr::NonNull::from(&mut list).cast::<u8>();
+        // SAFETY: `place` is the memory of a storage of three slots of `u32`,
+        // written empty before anything else.
+        let list = unsafe {
+            raw::inline_init(place);
+            for value in [7u32, 8, 9] {
+                let slot = raw::inline_spare(place, element, 3).expect("room for three");
+                slot.cast::<u32>().as_ptr().write(value);
+                raw::inline_commit(place);
+            }
+            assert!(raw::inline_spare(place, element, 3).is_none());
+            assert_eq!(raw::inline_entry(place, element, 3), None);
+            list.assume_init()
+        };
+        assert_eq!(list, &[7u32, 8, 9]);
+
+        let mut bytes = core::mem::MaybeUninit::<SceBytes<4, Inline>>::uninit();
+        let place = core::ptr::NonNull::from(&mut bytes).cast::<u8>();
+        // SAFETY: as above, a storage of four bytes.
+        let bytes = unsafe {
+            raw::inline_init(place);
+            assert_eq!(raw::inline_append_bytes(place, &[1, 2, 3], 4), Ok(()));
+            assert_eq!(
+                raw::inline_append_bytes(place, &[4, 5], 4),
+                Err(CapacityExceeded)
+            );
+            assert_eq!(raw::inline_len(place), 3);
+            bytes.assume_init()
+        };
+        assert_eq!(bytes, &[1u8, 2, 3]);
+    }
+
+    // The heap storage written through the raw functions holds what a `Vec`
+    // holds: the typed list reads it, grows it, hands it to a `Vec` and takes
+    // it back, and its drop releases every element's own allocation.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn a_heap_list_written_through_the_raw_functions_is_the_typed_list() {
+        type Word = SceString<4, Heap>;
+        type Words = BoundedList<Word, 3, Heap>;
+        let element = core::alloc::Layout::new::<Word>();
+        let mut list = core::mem::MaybeUninit::<Words>::uninit();
+        let place = core::ptr::NonNull::from(&mut list).cast::<u8>();
+        // SAFETY: `place` is the memory of a heap storage of `Word`s, written
+        // empty before anything else.
+        let list = unsafe {
+            raw::heap_init(place, element);
+            for word in ["ab", "cd"] {
+                let slot = raw::heap_spare(place, element, 3).expect("room for three");
+                slot.cast::<Word>()
+                    .as_ptr()
+                    .write(Word::from_text(word).expect("two bytes fit four"));
+                raw::heap_commit(place);
+            }
+            assert_eq!(raw::heap_len(place), 2);
+            list.assume_init()
+        };
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1], "cd");
+        let mut grown = list.clone();
+        assert!(grown.push(Word::from_text("ef").expect("fits")).is_ok());
+        assert_eq!(
+            grown.push(Word::from_text("gh").expect("fits")),
+            Err(CapacityExceeded)
+        );
+        let held = grown.into_vec();
+        assert_eq!(held.len(), 3);
+        let back = Words::try_from_vec(held).expect("three fit three");
+        assert_eq!(back[2], "ef");
+
+        let mut bytes = core::mem::MaybeUninit::<SceBytes<4, Heap>>::uninit();
+        let place = core::ptr::NonNull::from(&mut bytes).cast::<u8>();
+        // SAFETY: as above, a heap storage of bytes.
+        let bytes = unsafe {
+            raw::heap_init(place, core::alloc::Layout::new::<u8>());
+            assert_eq!(raw::heap_append_bytes(place, &[1, 2], 4), Ok(()));
+            assert_eq!(
+                raw::heap_append_bytes(place, &[3, 4, 5], 4),
+                Err(CapacityExceeded)
+            );
+            assert!(raw::heap_capacity(place) <= 4);
+            bytes.assume_init()
+        };
+        assert_eq!(bytes, &[1u8, 2]);
     }
 }

@@ -33,19 +33,19 @@ edit(LIB,
      r'''Self(<S::Elements<T, N> as ElementStore<T>>::empty())''',
      r'''Self(<S::Elements<T, N> as ElementStore<T>>::empty(), core::marker::PhantomData)''')
 edit(LIB,
-     r'''Ok(Self(items))''',
-     r'''Ok(Self(items, core::marker::PhantomData))''')
+     r'''Ok(Self(list_storage::HeapElements::from_vec(items)))''',
+     r'''Ok(Self(list_storage::HeapElements::from_vec(items), core::marker::PhantomData))''')
 PY
 
 mutation_case "a growable text field carries its bound as a marker array" <<'PY'
 LIB = "backends/rust/portable-bytes/src/lib.rs"
 edit(LIB,
-     r'''pub struct SceString<const N: usize, S: ListStorage>(S::Text<N>);''',
-     r'''pub struct SceString<const N: usize, S: ListStorage>(S::Text<N>, core::marker::PhantomData<[u8; N]>);''')
+     r'''pub struct SceString<const N: usize, S: ListStorage>(SceBytes<N, S>);''',
+     r'''pub struct SceString<const N: usize, S: ListStorage>(SceBytes<N, S>, core::marker::PhantomData<[u8; N]>);''')
 edit(LIB,
      r'''Self(self.0.clone())''',
      r'''Self(self.0.clone(), core::marker::PhantomData)''')
 edit(LIB,
-     r'''Self(<S::Text<N> as TextStore>::empty())''',
-     r'''Self(<S::Text<N> as TextStore>::empty(), core::marker::PhantomData)''')
+     r'''Self(SceBytes::new())''',
+     r'''Self(SceBytes::new(), core::marker::PhantomData)''')
 PY
