@@ -977,6 +977,56 @@ fn every_apt_sourced_tool_is_installed_by_the_requiring_lane() {
     );
 }
 
+/// Every tool the harness names as a pinned release of the image must be
+/// installed by that image: the Containerfile names the release in the
+/// `ARG` the table gives and runs the tool by its path (`/opt/kotlinc/bin/
+/// kotlinc -version`), so a release the image stops installing, or a tool it
+/// unpacks under another path, is read here rather than as a check that stops
+/// running under `SCE_REQUIRE_TOOLS`. `kotlinc` and `swiftc` were the
+/// runner's until the lane ran its gate in an image (f62504c8f40), which then
+/// held neither.
+#[test]
+fn every_image_release_tool_is_installed_by_the_requiring_lane() {
+    use sce_build::toolchain::{ToolSource, HARNESS_TOOLS};
+    let containerfile = gate_image("workspace-tests").expect(
+        "the workspace-tests gate names no `container`: its suite would run on \
+         whatever the machine carries, and this check would have no image to read",
+    );
+    let text = read(&containerfile);
+    let words = containerfile_words(&text);
+    let mut checked = 0usize;
+    let mut missing: Vec<String> = Vec::new();
+    for (tool, source) in HARNESS_TOOLS {
+        let ToolSource::ImageRelease(arg) = source else {
+            continue;
+        };
+        checked += 1;
+        let pinned = text
+            .lines()
+            .any(|l| l.trim_start().starts_with(&format!("ARG {arg}=")));
+        let runs_it = words.iter().any(|w| w.ends_with(&format!("/{tool}")));
+        if !pinned {
+            missing.push(format!("{tool}: no `ARG {arg}=` names its release"));
+        }
+        if !runs_it {
+            missing.push(format!(
+                "{tool}: no command runs it by its path (`.../{tool}`)"
+            ));
+        }
+    }
+    assert!(
+        checked >= 4,
+        "only {checked} image-release tools checked; the table lost its \
+         ImageRelease entries and this gate would pass on anything",
+    );
+    assert!(
+        missing.is_empty(),
+        "the lane sets SCE_REQUIRE_TOOLS but the image its gate runs in \
+         ({containerfile}) does not install what the harness asks for:\n  {}",
+        missing.join("\n  "),
+    );
+}
+
 /// Every rustup-component tool must be a component of the Rust the
 /// requiring lane installs. The lane installs it through
 /// `.github/actions/install-rust`, which installs the release

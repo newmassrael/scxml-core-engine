@@ -9,9 +9,11 @@
 # directory, and builds it only when the registry has none ("Gates that run in
 # an image" in tools/git-hooks/gate_registry.py).
 #
-# A family of its own rather than a part of `host`: the toolchain is
-# gigabytes of compiler and runtime that no other gate runs, and the gates
-# whose environment it is pull it and nothing they do not run.
+# A family of its own rather than a part of `host`: the Swift gates'
+# environment is the toolchain and what it links against, and they pull that
+# and none of the other toolchains the host image holds. The host image
+# carries the same release for the workspace suite's Swift checks, and the
+# registry's self-test holds both copies to bx.toml.
 #
 # What makes a rebuild the same image is what tools/ci-images/host/Containerfile
 # says for its own: the base by digest, the package archive from a dated

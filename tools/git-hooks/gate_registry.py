@@ -1105,15 +1105,24 @@ def image_release_failures(repo_root: Path) -> list[str]:
             failures.append(f"image-releases: the host image pins {name}=={pinned[name]}, "
                             f"under the floor {floor} {source} names")
 
-    swift = "tools/ci-images/swift/Containerfile"
-    swift_args = image_args(read(swift))
+    # The Kotlin compiler the workspace suite compiles generated Kotlin with
+    # alone reads the metadata of the runtime jars Gradle compiles, so it is
+    # the release the Gradle builds name.
+    held(host, args, "KOTLIN_RELEASE",
+         first(r'^kotlin = "([^"]+)"', read("gradle/libs.versions.toml")),
+         "gradle/libs.versions.toml")
+
+    # The Swift gates' image and the host image, whose workspace suite compiles
+    # generated Swift, install one release, the one the build machines do.
     bx = read("bx.toml")
     table = re.search(r"^\[platform\.linux\.tools\.swift\]\n(.*?)(?=^\[|\Z)", bx, re.M | re.S)
-    held(swift, swift_args, "SWIFT_RELEASE",
-         first(r'^version = "([^"]+)"', table.group(1)) if table else "",
-         "bx.toml [platform.linux.tools.swift]")
-    held(swift, swift_args, "SWIFT_SHA256", first(r"ubuntu24\.04\) sum=([0-9a-f]{64})", bx),
-         "bx.toml [platform.linux.tools.swift] (ubuntu24.04)")
+    for image in ("tools/ci-images/swift/Containerfile", host):
+        image_swift = image_args(read(image))
+        held(image, image_swift, "SWIFT_RELEASE",
+             first(r'^version = "([^"]+)"', table.group(1)) if table else "",
+             "bx.toml [platform.linux.tools.swift]")
+        held(image, image_swift, "SWIFT_SHA256", first(r"ubuntu24\.04\) sum=([0-9a-f]{64})", bx),
+             "bx.toml [platform.linux.tools.swift] (ubuntu24.04)")
     return failures
 
 
