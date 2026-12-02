@@ -6481,14 +6481,17 @@ data,\n                    \"{}\",\n                    \"{}\",\n               
             // into the entries of the derived record, each fact a value of the
             // read's union, before the completion is lifted; a page that is no
             // value of them makes the completion the failure `not_a_record`.
+            // Its bounds are the derived record's: the entries, the page's
+            // bytes, and each origin id's own (D6).
             let opened = match crate::forge::journal::reading_of(model, event) {
                 Some(reading) => format!(
                     "{opened}let data: &str = &::sce_rust_runtime::journal::open_page(\n                    \
 data,\n                    \"{}\",\n                    {},\n                    {},\n                    \
-\"{}\",\n                    \"{}\",\n                );\n                ",
+{},\n                    \"{}\",\n                    \"{}\",\n                );\n                ",
                     filters::escape_rust(crate::forge::journal::ENTRIES_FIELD.to_string()),
                     reading.page_entries,
                     reading.page_bytes,
+                    reading.origin_bytes,
                     filters::escape_rust(reading.cases.clone()),
                     filters::escape_rust(reading.failure.clone()),
                 ),

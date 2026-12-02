@@ -30,8 +30,9 @@ pub const STREAM_MAX: usize = 64;
 /// The bound of a request's `key`, in bytes.
 pub const KEY_MAX: usize = 256;
 
-/// The failure of a page whose bytes pass the bound of the result's `entries`:
-/// the reader asks again for fewer entries.
+/// The failure of a page whose bytes pass the bound of the result's `entries`,
+/// or that holds an origin id past `journal_origin`: the reader asks again for
+/// fewer entries.
 const TOO_LARGE: &str = "response_too_large";
 
 /// What a read asks, as its request's fields give it.
@@ -151,7 +152,8 @@ pub(crate) fn perform<T: Transport>(host: &mut ReferenceHost<T>, params: &Params
         .collect();
     let max_entries = u32::try_from(bounds.journal_page).unwrap_or(u32::MAX);
     let max_bytes = u64::try_from(bounds.journal_page_bytes).unwrap_or(u64::MAX);
-    match sce_rust_runtime::journal::write_page(&entries, max_entries, max_bytes) {
+    let max_origin = u32::try_from(bounds.journal_origin).unwrap_or(u32::MAX);
+    match sce_rust_runtime::journal::write_page(&entries, max_entries, max_bytes, max_origin) {
         Ok(bytes) => record(json!({
             "horizon": page.horizon.to_string(),
             "as_of_position": position.to_string(),

@@ -40,6 +40,10 @@ pub struct NamedBounds {
     /// `journal_page_bytes`: the most bytes the deterministic CBOR of a page
     /// `sce-host-journal-read` answers holds.
     pub journal_page_bytes: usize,
+    /// `journal_origin`: the most bytes the origin id of an entry of a page
+    /// `sce-host-journal-read` answers holds (docs/adr/0114, D6, amended
+    /// 2026-12-02).
+    pub journal_origin: usize,
 }
 
 impl NamedBounds {
@@ -54,6 +58,7 @@ impl NamedBounds {
         random_bytes: 256,
         journal_page: 64,
         journal_page_bytes: 65536,
+        journal_origin: 256,
     };
 }
 

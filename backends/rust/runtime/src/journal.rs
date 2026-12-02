@@ -183,31 +183,39 @@ pub struct PageEntry<'a> {
 }
 
 /// The description, for the record codec, of a page of at most `entries`
-/// entries in at most `bytes` bytes: a list of records, each field keyed by its
-/// name, in the order their keys encode (`crate::record_cbor`). The page's
-/// deterministic CBOR is what the result's `entries` holds; the host writes it
-/// ([`write_page`]) and the machine opens it ([`open_page`]) by this one
-/// description.
+/// entries in at most `bytes` bytes, each entry's origin id at most `origin`
+/// bytes: a list of records, each field keyed by its name, in the order their
+/// keys encode (`crate::record_cbor`). The page's deterministic CBOR is what the
+/// result's `entries` holds; the host writes it ([`write_page`]) and the machine
+/// opens it ([`open_page`]) by this one description.
+///
+/// The origin id has a bound of its own (docs/adr/0114, D6, amended
+/// 2026-12-02), `journal_origin` as the build resolved it: the page holds it
+/// inline once for each entry, so a page whose ids were bounded by the page's
+/// bytes would hold, as a value of the derived record, as many times the page's
+/// bytes as it holds entries.
 #[cfg(feature = "record-cbor")]
-pub fn page_description(entries: u32, bytes: u64) -> String {
+pub fn page_description(entries: u32, bytes: u64, origin: u32) -> String {
     format!(
-        r#"{{"list":{{"min":0,"max":{entries},"of":{{"record":[["data",false,{{"bytes":{bytes}}},null],["origin",false,{{"text":{bytes}}},null],["schema",false,{{"text":{bytes}}},null],["holds_ms",false,{{"int":64}},null],["position",false,{{"uint":64}},null],["revision",false,{{"uint":32}},null],["recorded_ms",false,{{"uint":64}},null]]}}}}}}"#
+        r#"{{"list":{{"min":0,"max":{entries},"of":{{"record":[["data",false,{{"bytes":{bytes}}},null],["origin",false,{{"text":{origin}}},null],["schema",false,{{"text":{bytes}}},null],["holds_ms",false,{{"int":64}},null],["position",false,{{"uint":64}},null],["revision",false,{{"uint":32}},null],["recorded_ms",false,{{"uint":64}},null]]}}}}}}"#
     )
 }
 
 /// The page `entries` as the deterministic CBOR the result's `entries` holds,
-/// at most `max_entries` entries in at most `max_bytes` bytes.
+/// at most `max_entries` entries in at most `max_bytes` bytes, each origin id
+/// at most `max_origin` bytes ([`page_description`]).
 ///
 /// # Errors
 ///
-/// A page of more entries, or one whose bytes pass `max_bytes`: the host
-/// answers the read with the failure `response_too_large`, and the reader asks
-/// again for fewer.
+/// A page of more entries, one whose bytes pass `max_bytes`, or one that holds
+/// an origin id past `max_origin`: the host answers the read with the failure
+/// `response_too_large`, and the reader asks again for fewer.
 #[cfg(feature = "record-cbor")]
 pub fn write_page(
     entries: &[PageEntry<'_>],
     max_entries: u32,
     max_bytes: u64,
+    max_origin: u32,
 ) -> Result<Vec<u8>, crate::record_cbor::RecordCborRefusal> {
     use crate::json::Value;
     let items: Vec<Value> = entries
@@ -241,7 +249,7 @@ pub fn write_page(
         .collect();
     let bytes = crate::record_cbor::encode(
         &crate::json::write(&Value::Array(items)),
-        &page_description(max_entries, max_bytes),
+        &page_description(max_entries, max_bytes, max_origin),
     )?;
     if bytes.len() as u64 > max_bytes {
         return Err(crate::record_cbor::RecordCborRefusal {
@@ -258,8 +266,9 @@ pub fn write_page(
 /// The completion `data` of a read of the journal with its page opened: what the
 /// machine's lift of the completion reads (docs/adr/0114, D5).
 ///
-/// `field` is the result's page (`entries`), `max_entries` and `max_bytes` its
-/// bounds as the machine's build resolved them, `cases` the case of the read's
+/// `field` is the result's page (`entries`), `max_entries`, `max_bytes` and
+/// `max_origin` its bounds as the machine's build resolved them (the last the
+/// bound of an entry's origin id, `journal_origin`), `cases` the case of the read's
 /// union each schema's fact is, as JSON `[[event, tag, variant, description],
 /// ...]`, and `failure` the completion the read's failure `not_a_record` is,
 /// which the build writes.
@@ -269,9 +278,9 @@ pub fn write_page(
 /// - One that read a page: `field` is its entries, each its `position`,
 ///   `recorded_ms`, `holds_ms`, `origin` and `fact`, the fact's record with the
 ///   union's tag naming its case.
-/// - One whose page is no value of the page, or holds a fact of a schema no
-///   case holds, or whose bytes are no value of its case's record: `failure`,
-///   whole.
+/// - One whose page is no value of the page (an origin id past `max_origin`
+///   among them), or holds a fact of a schema no case holds, or whose bytes are
+///   no value of its case's record: `failure`, whole.
 ///
 /// A completion that is no JSON object, or that carries no text under `field`,
 /// is handed on as it came, for the lift to refuse as it refuses any data its
@@ -282,6 +291,7 @@ pub fn open_page(
     field: &str,
     max_entries: u32,
     max_bytes: u64,
+    max_origin: u32,
     cases: &str,
     failure: &str,
 ) -> String {
@@ -304,7 +314,7 @@ pub fn open_page(
     let Value::Text(text) = &members[slot].1 else {
         return data.to_string();
     };
-    match read_page(text, max_entries, max_bytes, cases) {
+    match read_page(text, max_entries, max_bytes, max_origin, cases) {
         Some(entries) => {
             members[slot].1 = Value::Array(entries);
             json::write(&Value::Object(members))
@@ -320,6 +330,7 @@ fn read_page(
     text: &str,
     max_entries: u32,
     max_bytes: u64,
+    max_origin: u32,
     cases: &str,
 ) -> Option<Vec<crate::json::Value>> {
     use crate::json::{self, Value};
@@ -327,8 +338,11 @@ fn read_page(
     if bytes.len() as u64 > max_bytes {
         return None;
     }
-    let page =
-        crate::record_cbor::decode(&bytes, &page_description(max_entries, max_bytes)).ok()?;
+    let page = crate::record_cbor::decode(
+        &bytes,
+        &page_description(max_entries, max_bytes, max_origin),
+    )
+    .ok()?;
     let Value::Array(entries) = json::parse(&page).ok()? else {
         return None;
     };
@@ -449,6 +463,10 @@ mod tests {
         format!(r#"[["room.booked","kind","booked",{DESCRIPTION}]]"#)
     }
 
+    /// The bound of an origin id the pages of these tests are written and
+    /// opened by.
+    const ORIGIN: u32 = 8;
+
     fn page(schema: &str, data: &[u8]) -> Vec<u8> {
         write_page(
             &[PageEntry {
@@ -462,6 +480,7 @@ mod tests {
             }],
             4,
             4096,
+            ORIGIN,
         )
         .expect("a page within its bounds")
     }
@@ -489,6 +508,7 @@ mod tests {
             "entries",
             4,
             4096,
+            ORIGIN,
             &cases(),
             FAILURE,
         );
@@ -527,7 +547,15 @@ mod tests {
             .expect("a record of its type");
         for written in [page("room.cancelled", &fact), page("room.booked", &[0xff])] {
             assert_eq!(
-                open_page(&completion(&written), "entries", 4, 4096, &cases(), FAILURE),
+                open_page(
+                    &completion(&written),
+                    "entries",
+                    4,
+                    4096,
+                    ORIGIN,
+                    &cases(),
+                    FAILURE
+                ),
                 FAILURE
             );
         }
@@ -536,6 +564,7 @@ mod tests {
             "entries",
             4,
             4096,
+            ORIGIN,
             &cases(),
             FAILURE,
         );
@@ -554,8 +583,55 @@ mod tests {
             revision: 1,
             data: &[0u8; 64],
         };
-        assert!(write_page(&[entry, entry], 1, 4096).is_err());
-        assert!(write_page(&[entry], 1, 32).is_err());
-        assert!(write_page(&[entry], 1, 4096).is_ok());
+        assert!(write_page(&[entry, entry], 1, 4096, ORIGIN).is_err());
+        assert!(write_page(&[entry], 1, 32, ORIGIN).is_err());
+        assert!(write_page(&[entry], 1, 4096, ORIGIN).is_ok());
+    }
+
+    /// docs/adr/0114, D6 (amended 2026-12-02): an entry's origin id is held to
+    /// a bound of its own, not to the page's bytes. A page that holds an id
+    /// past it is not written, and one a host wrote under a larger bound is
+    /// opened as the failure `not_a_record`. Red if the page's description
+    /// bounds the origin by the page's bytes, which hold both ids.
+    #[test]
+    fn an_origin_id_past_its_bound_is_neither_written_nor_opened() {
+        let fact = crate::record_cbor::encode(r#"{"at":"1","room":"a"}"#, DESCRIPTION)
+            .expect("a record of its type");
+        let observed = |origin| PageEntry {
+            position: 7,
+            recorded_ms: 1_000,
+            holds_ms: -5,
+            origin,
+            schema: "room.booked",
+            revision: 1,
+            data: &fact,
+        };
+        let at_bound = "o".repeat(ORIGIN as usize);
+        let past = format!("{at_bound}o");
+        assert!(write_page(&[observed(at_bound.as_str())], 4, 4096, ORIGIN).is_ok());
+        let refused = write_page(&[observed(past.as_str())], 4, 4096, ORIGIN)
+            .expect_err("an origin id past its bound");
+        assert!(refused.pointer.ends_with("/origin"), "{}", refused.pointer);
+        let opened = |page: &[u8]| {
+            open_page(
+                &completion(page),
+                "entries",
+                4,
+                4096,
+                ORIGIN,
+                &cases(),
+                FAILURE,
+            )
+        };
+        let wider = |origin| {
+            write_page(&[observed(origin)], 4, 4096, ORIGIN + 1)
+                .expect("a page within the wider bound")
+        };
+        let kept = opened(&wider(at_bound.as_str()));
+        assert!(
+            kept.contains(&format!(r#""origin":"{at_bound}""#)),
+            "{kept}"
+        );
+        assert_eq!(opened(&wider(past.as_str())), FAILURE);
     }
 }

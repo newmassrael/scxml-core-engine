@@ -671,6 +671,18 @@ pub const PAGE_LIMIT: &str = "journal_page";
 /// The number of entries a page holds when no build moves [`PAGE_LIMIT`].
 pub const PAGE_LIMIT_WRITTEN: u32 = 64;
 
+/// The name of the bound of an entry's origin id, the id another system gave an
+/// observed entry (docs/adr/0114, D6, amended 2026-12-02), which `--limit`
+/// moves. The page holds the id inline once for each entry, so it is bounded
+/// on its own: bounded by the page's bytes, a page of [`PAGE_LIMIT_WRITTEN`]
+/// entries would be a value of more than four megabytes wherever the machine
+/// holds the read's completion.
+pub const ORIGIN_LIMIT: &str = "journal_origin";
+
+/// The number of bytes an origin id holds when no build moves
+/// [`ORIGIN_LIMIT`]: an external id, as a key or a transaction's id is.
+pub const ORIGIN_LIMIT_WRITTEN: u32 = 256;
+
 /// How the completion of a read is opened where it is lifted (docs/adr/0114,
 /// D5): the bounds of its page and the case of the union each schema's fact is.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -679,6 +691,9 @@ pub struct JournalReading {
     pub page_entries: u32,
     /// The most bytes the page's deterministic CBOR holds (`journal_page_bytes`).
     pub page_bytes: u64,
+    /// The most bytes an entry's origin id holds ([`ORIGIN_LIMIT`], as the build
+    /// resolved it).
+    pub origin_bytes: u32,
     /// Each case of the union, as JSON: `[[event, tag, variant, description],
     /// ...]`, the schema's event a fact of it is kept under, the union's tag,
     /// the case's variant, and the description of its record the record codec
@@ -954,7 +969,8 @@ fn derived_field(id: &str, ty: ValueType) -> crate::forge::model::SchemaField {
 /// `model`, judged by [`resolve_reads`] (docs/adr/0114, D5): an entry record,
 /// `JournalEntryOf<Invoke>`, of each entry's `position`, `recorded_ms`,
 /// `holds_ms` (when the fact holds from), `origin` (the id another system gave
-/// it, empty for a session's) and `fact`, a value of the read's union; and the
+/// it, empty for a session's, at most [`ORIGIN_LIMIT`] bytes) and `fact`, a
+/// value of the read's union; and the
 /// library's result whose `entries` is a list of at most [`PAGE_LIMIT`] of
 /// them, which `done.invoke.<id>` is bound to. Writes how the page is opened
 /// ([`JournalReading`]) onto the invoke.
@@ -1021,6 +1037,7 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
         }
         let cases = union_cases(model, &read.entries).unwrap_or_default();
         let page_entries = crate::limits::resolve(PAGE_LIMIT, PAGE_LIMIT_WRITTEN);
+        let origin_bytes = crate::limits::resolve(ORIGIN_LIMIT, ORIGIN_LIMIT_WRITTEN);
         let entry_fields: Vec<(String, ValueType)> = vec![
             (
                 "position".to_string(),
@@ -1037,7 +1054,7 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
             (
                 "origin".to_string(),
                 ValueType::Text {
-                    max: Bound::of(page_bytes),
+                    max: Bound::named(ORIGIN_LIMIT, origin_bytes),
                 },
             ),
             (
@@ -1147,6 +1164,7 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
             reading: JournalReading {
                 page_entries,
                 page_bytes: u64::from(page_bytes),
+                origin_bytes,
                 cases: serde_json::Value::Array(cases_json).to_string(),
                 failure: serde_json::Value::Object(failure).to_string(),
             },

@@ -502,6 +502,37 @@ const RECORDED_MS: u64 = 1_700_000_000_000;
 const RECORDED_AT: i64 = RECORDED_MS as i64;
 /// The time the booking holds from, as the rooms document writes it.
 const BOOKED_AT: i64 = 1_690_000_000_000;
+/// The most bytes an entry's origin id holds, `journal_origin` as a build
+/// given no limit resolves it (docs/adr/0114, D6).
+const ORIGIN_BYTES: u32 = 256;
+
+/// The page of the one entry `entry`, written by a host whose bound of an
+/// origin id is a byte past the machine's.
+fn observed_page(entry: PageEntry<'_>) -> Vec<u8> {
+    write_page(&[entry], 64, 65536, ORIGIN_BYTES + 1)
+        .unwrap_or_else(|why| panic!("a page of one observed entry is written: {}", why.reason))
+}
+
+/// The completion that answers `page`, lifted as the engine lifts it into a
+/// payload kept in a heap slot (docs/adr/0175, D6).
+fn lifted(page: &[u8]) -> Box<view::ViewPayload> {
+    let result = view::ViewPageResult {
+        error: String::new(),
+        horizon: 2,
+        as_of_position: 2,
+        entries: sce_rust_runtime::SceBytes::from_slice(page)
+            .unwrap_or_else(|_| panic!("a page of {} bytes is within its bound", page.len())),
+    };
+    let mut payload = Box::<view::ViewPayload>::default();
+    if let Err(why) = <view::ViewPolicy as StatePolicy>::lift_event_payload(
+        view::ViewEvent::DoneInvokePage,
+        &result.wire(),
+        &mut payload,
+    ) {
+        panic!("the completion is refused: {why:?}");
+    }
+    payload
+}
 
 /// The host of the read: it keeps each start's token and the stream the
 /// request names, and completes the read later.
@@ -559,7 +590,7 @@ fn main() {
             data: &entry.data,
         })
         .collect();
-    let page = write_page(&entries, 64, 65536)
+    let page = write_page(&entries, 64, 65536, ORIGIN_BYTES)
         .unwrap_or_else(|why| panic!("a page of two entries is written: {}", why.reason));
     let result = view::ViewPageResult {
         error: String::new(),
@@ -606,6 +637,39 @@ fn main() {
     assert_eq!(opened[1].recorded_ms, RECORDED_MS);
     assert_eq!(opened[1].origin.as_str(), "", "a session's entry has no origin");
 
+    // docs/adr/0114, D6: an observed entry's origin id is held to a bound of
+    // its own, not to the page's bytes. A page a host wrote under a larger
+    // bound is opened when its id is at the machine's, and is the failure
+    // `not_a_record` when its id is a byte past it.
+    let longest = "o".repeat(ORIGIN_BYTES as usize);
+    let past = format!("{longest}o");
+    let at_bound = lifted(&observed_page(PageEntry {
+        origin: longest.as_str(),
+        ..entries[1]
+    }));
+    let view::ViewPayload::DoneInvokePage(read_at_bound) = &*at_bound else {
+        panic!("the completion of an observed entry is lifted into its event's payload");
+    };
+    assert_eq!(read_at_bound.error.as_str(), "", "an id at its bound is read");
+    assert_eq!(
+        read_at_bound.entries.as_slice()[0].origin.as_str(),
+        longest.as_str(),
+        "the origin id is the one the other system gave"
+    );
+    let past_bound = lifted(&observed_page(PageEntry {
+        origin: past.as_str(),
+        ..entries[1]
+    }));
+    let view::ViewPayload::DoneInvokePage(read_past) = &*past_bound else {
+        panic!("the completion of an observed entry is lifted into its event's payload");
+    };
+    assert_eq!(
+        read_past.error.as_str(),
+        "not_a_record",
+        "an id past its bound makes the completion the failure"
+    );
+    assert!(read_past.entries.as_slice().is_empty(), "the failure carries no page");
+
     // The read as the machine makes it: the stream the build wrote into the
     // request, and the completion taken on `done.invoke.page`, which returns
     // the machine to `idle`. A completion the lift refused would be
@@ -638,8 +702,10 @@ fn main() {
 /// `#![deny(warnings)]`, and a page the host writes (`write_page`) of the
 /// entries the first made, one of each schema, is opened by the second into the
 /// union, each entry by the case its schema names, and taken as the read's
-/// completion. Red if the generated send, the derived record, the lift's
-/// `open_page` or the case table does not compile or does not open the page.
+/// completion; an observed entry's origin id is held to `journal_origin`
+/// (docs/adr/0114, D6). Red if the generated send, the derived record, the
+/// lift's `open_page` or the case table does not compile or does not open the
+/// page, or if the lift bounds the origin id by the page's bytes.
 #[test]
 fn both_machines_compile_and_a_page_of_both_facts_is_read() {
     let Some(cargo) = toolchain::locate("cargo") else {

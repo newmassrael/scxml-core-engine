@@ -640,6 +640,7 @@ fn a_host_given_no_bounds_holds_the_librarys_numbers() {
             random_bytes: 256,
             journal_page: 64,
             journal_page_bytes: 65536,
+            journal_origin: 256,
         }
     );
     assert_eq!(NamedBounds::default(), NamedBounds::LIBRARY);
@@ -672,6 +673,7 @@ const MOVED: NamedBounds = NamedBounds {
     random_bytes: 256,
     journal_page: 64,
     journal_page_bytes: 65536,
+    journal_origin: 256,
 };
 
 /// docs/adr/0109, D17: a host given its build's bounds signs a payload at the
