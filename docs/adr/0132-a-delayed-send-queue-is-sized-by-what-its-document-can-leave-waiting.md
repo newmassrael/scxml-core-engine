@@ -62,9 +62,11 @@ Its entries are bounded when, between two runs of its block, something takes eve
    transition's domain is a proper ancestor of each of its targets (§scxml-D-getTransitionDomain). A `<history>`
    target does not qualify: it enters what it holds, and its parent may stay active.
 4. A send in an entry-time block or an `<onexit>` of a state entered at most once in a run. A transition enters only
-   states in the configuration together with its targets after it, so a state is entered again only where one of
-   its targets (a `<history>` read as its parent) can be active with it: an ancestor, a descendant, or a state of
-   another region of a common `<parallel>`.
+   its targets, the states between them and its domain, the states below a target (a `<history>` read as its
+   parent) and every region of a `<parallel>` among them, so a state is entered again only where some transition
+   enters it. (Amended 2026-12-03: this rule first read any state that can be active with a target after the
+   transition, an ancestor above the domain or a state of another region of a `<parallel>` above it among them; it
+   now reads the entry set ADR 0076's bound reads, `Tree::entered`.)
 
 A `<cancel>` counts only where it surely runs: it names the id as written (`sendid`, equal to the `<send id>`, or
 to the id the parser names a send without one by), it is present in every build its send is present in (ADR 0057:

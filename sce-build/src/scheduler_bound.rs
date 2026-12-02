@@ -50,10 +50,12 @@
 //!   of its targets;
 //! - a send in an entry-time block or an `<onexit>` of a state that is entered
 //!   at most once in a run: no transition enters it after the initial
-//!   configuration. A transition enters only states that are in the
-//!   configuration together with its targets after it, so a state is entered
-//!   again only where one of its targets (a `<history>` read as its parent)
-//!   can be active with it.
+//!   configuration. A transition enters only its targets, the states between
+//!   them and its domain, the states below a target (a `<history>` read as
+//!   its parent) and every region of a `<parallel>` among them
+//!   (`Tree::entered`, the set the internal queue's bound counts entry
+//!   content over), so a state is entered again only where some transition
+//!   enters it.
 //!
 //! A `<cancel>` counts only where it surely runs: it names the id as written
 //! (`sendid`, the id a `<send id>` has), it is present in every build its
@@ -597,38 +599,29 @@ impl<'m> Analysis<'m> {
     }
 }
 
-/// The states a transition can enter: each state that can be active together
-/// with one of its targets after it, a `<history>` target read as its parent
-/// (it enters its parent and states below it). The states the
-/// initial configuration enters are entered once more only through one of
-/// these.
+/// The states a transition can enter: what the microstep that takes it can
+/// enter ([`Tree::entered`], below the domain [`Tree::transition_domain`]
+/// gives it), the one answer the internal queue's bound reads too. A
+/// `<history>` target, named in its targets or kept as its history target,
+/// stands for its parent's subtree. The states the initial configuration
+/// enters are entered once more only through one of these.
 fn reentered<'m>(model: &'m SCXMLModel, tree: &Tree<'m>) -> BTreeSet<&'m str> {
-    let parent_of = |target: &'m str| -> &'m str {
-        model
-            .history_states
-            .get(target)
-            .map_or(target, |history| history.parent.as_str())
-    };
-    let mut entered: Vec<&'m str> = Vec::new();
-    for state in model.states.values() {
+    let mut entered = BTreeSet::new();
+    for (source, state) in &model.states {
         for transition in &state.transitions {
-            entered.extend(
-                transition
-                    .targets
-                    .iter()
-                    .map(|target| parent_of(target.as_str())),
-            );
-            if let Some(history) = &transition.history_target {
-                entered.push(parent_of(history.as_str()));
+            let history = transition
+                .history_target
+                .as_ref()
+                .filter(|history| !transition.targets.contains(*history));
+            let targets: Vec<String> = transition.targets.iter().chain(history).cloned().collect();
+            if targets.is_empty() {
+                continue;
             }
+            let domain = tree.transition_domain(source, &targets);
+            entered.extend(tree.entered(domain, &targets));
         }
     }
-    model
-        .states
-        .keys()
-        .map(String::as_str)
-        .filter(|state| entered.iter().any(|target| tree.coexist(target, state)))
-        .collect()
+    entered
 }
 
 /// The most `weights` add up to over the states of one legal configuration
@@ -969,6 +962,47 @@ mod tests {
             releases(&bound),
             vec![Release::EnteredOnce {
                 state: "boot".to_string()
+            }]
+        );
+    }
+
+    /// A state above a transition's domain stays active through it and is not
+    /// entered again, nor is a region of a `<parallel>` above the domain
+    /// beside the one the transition stays in, though either is active with
+    /// its target: a send in either's entry waits at most once.
+    #[test]
+    fn a_state_a_transition_passes_over_is_entered_once() {
+        let above = bound(
+            r#"<state id="outer" initial="a">
+                 <onentry><send event="tick" delay="1s"/></onentry>
+                 <state id="a"><transition event="go" target="b"/></state>
+                 <state id="b"><transition event="back" target="a"/></state>
+               </state>"#,
+        );
+        assert_eq!(above.bound(), Some(1));
+        assert_eq!(
+            releases(&above),
+            vec![Release::EnteredOnce {
+                state: "outer".to_string()
+            }]
+        );
+
+        let beside = bound(
+            r#"<parallel id="p">
+                 <state id="r1">
+                   <onentry><send event="tick" delay="1s"/></onentry>
+                 </state>
+                 <state id="r2" initial="x">
+                   <state id="x"><transition event="go" target="y"/></state>
+                   <state id="y"><transition event="back" target="x"/></state>
+                 </state>
+               </parallel>"#,
+        );
+        assert_eq!(beside.bound(), Some(1));
+        assert_eq!(
+            releases(&beside),
+            vec![Release::EnteredOnce {
+                state: "r1".to_string()
             }]
         );
     }
