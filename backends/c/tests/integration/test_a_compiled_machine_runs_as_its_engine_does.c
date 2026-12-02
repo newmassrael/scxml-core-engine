@@ -33,7 +33,9 @@
 // eventless chains and their budget, events raised in turn and at the end,
 // done events in order and in a chain, regions that step together and one
 // that preempts a transition leaving its `<parallel>`, a `<parallel>` that
-// completes, and a shallow and deep `<history>`, one of them in a region.
+// completes, a shallow and deep `<history>`, one of them in a region, the
+// `<donedata>` of a top-level and a nested `<final>`, and, on a clock the
+// host owns, delayed sends and their cancels.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -121,6 +123,8 @@ typedef struct {
     bool (*last_discarded)(int *out);
     uint32_t (*unseen)(void);
     bool (*last_unseen)(int *out);
+    // Host-owned time moved on by `ms`; NULL for a machine that keeps no time.
+    void (*advance)(uint64_t ms);
 } form_t;
 
 typedef struct {
@@ -213,7 +217,7 @@ typedef struct {
         transition_told(&compiled_observed, (int)source, index);                                                       \
     }
 
-#define DOCUMENT(P, UPPER, EVENTS)                                                                                     \
+#define DOCUMENT_WITH(P, UPPER, EVENTS, TABLES_ADVANCE, COMPILED_ADVANCE)                                              \
     {                                                                                                                  \
         .name = #P,                                                                                                    \
         .form = UPPER##_FORM,                                                                                          \
@@ -235,6 +239,7 @@ typedef struct {
                 .last_discarded = P##_via_tables_last_discarded,                                                       \
                 .unseen = P##_via_tables_unseen,                                                                       \
                 .last_unseen = P##_via_tables_last_unseen,                                                             \
+                .advance = TABLES_ADVANCE,                                                                             \
             },                                                                                                         \
         .compiled =                                                                                                    \
             {                                                                                                          \
@@ -249,8 +254,14 @@ typedef struct {
                 .last_discarded = P##_via_compiled_last_discarded,                                                     \
                 .unseen = P##_via_compiled_unseen,                                                                     \
                 .last_unseen = P##_via_compiled_last_unseen,                                                           \
+                .advance = COMPILED_ADVANCE,                                                                           \
             },                                                                                                         \
     }
+
+// A document whose machine keeps no time, and one whose host owns its time.
+#define DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, NULL)
+#define TIMED_DOCUMENT(P, UPPER, EVENTS)                                                                               \
+    DOCUMENT_WITH(P, UPPER, EVENTS, P##_via_tables_advance, P##_via_compiled_advance)
 
 // ── The documents ──────────────────────────────────────────────────────────
 
@@ -270,6 +281,11 @@ DOCUMENT_FORMS(region_preempts_leaving)
 DOCUMENT_FORMS(parallel_completes)
 DOCUMENT_FORMS(history_restores)
 DOCUMENT_FORMS(history_in_region)
+DOCUMENT_FORMS(done_top_data)
+DOCUMENT_FORMS(done_nested_data)
+DOCUMENT_FORMS(fragment_slot)
+DOCUMENT_FORMS(keep_alive)
+DOCUMENT_FORMS(settle_timer)
 PRINTED_MACHINE_OBSERVER(flat_lifecycle)
 PRINTED_MACHINE_OBSERVER(nested_lifecycle)
 PRINTED_MACHINE_OBSERVER(reactive_session)
@@ -293,6 +309,24 @@ PRINTED_MACHINE_OBSERVER(reactive_session)
     static bool P##_via_compiled_start(void) {                                                                         \
         const P##_actions_t host = P##_host(&compiled_calls);                                                          \
         return P##_machine_init_with_actions(&P##_compiled_sm, &host) == UPPER##_START_OK;                             \
+    }
+
+// A document whose machine keeps time: each form started on a clock its host
+// owns, from 0 ms, and moved on by the host alone.
+#define TIMED_HOSTED_STARTS(P, UPPER)                                                                                  \
+    static bool P##_via_tables_start(void) {                                                                           \
+        const P##_actions_t host = P##_host(&table_calls);                                                             \
+        return P##_init_with_clock(&P##_tables_sm, sce_clock_manual(0u), &host) == UPPER##_START_OK;                   \
+    }                                                                                                                  \
+    static bool P##_via_compiled_start(void) {                                                                         \
+        const P##_actions_t host = P##_host(&compiled_calls);                                                          \
+        return P##_machine_init_with_clock(&P##_compiled_sm, sce_clock_manual(0u), &host) == UPPER##_START_OK;         \
+    }                                                                                                                  \
+    static void P##_via_tables_advance(uint64_t ms) {                                                                  \
+        P##_advance_time_ms(&P##_tables_sm, ms);                                                                       \
+    }                                                                                                                  \
+    static void P##_via_compiled_advance(uint64_t ms) {                                                                \
+        P##_machine_advance_time_ms(&P##_compiled_sm, ms);                                                             \
     }
 
 BARE_STARTS(flat_lifecycle, FLAT_LIFECYCLE)
@@ -582,6 +616,88 @@ static history_in_region_actions_t history_in_region_host(calls_t *calls) {
 
 HOSTED_STARTS(history_in_region, HISTORY_IN_REGION)
 
+RECORDING_ACT(done_top_data, ticked)
+RECORDING_ACT(done_top_data, entered_done)
+
+static done_top_data_actions_t done_top_data_host(calls_t *calls) {
+    done_top_data_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.ticked = done_top_data_record_ticked;
+    host.entered_done = done_top_data_record_entered_done;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(done_top_data, DONE_TOP_DATA)
+
+RECORDING_ACT(done_nested_data, job_passed)
+RECORDING_ACT(done_nested_data, job_ended)
+
+static done_nested_data_actions_t done_nested_data_host(calls_t *calls) {
+    done_nested_data_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.job_passed = done_nested_data_record_job_passed;
+    host.job_ended = done_nested_data_record_job_ended;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(done_nested_data, DONE_NESTED_DATA)
+
+RECORDING_ACT(fragment_slot, clear_slot)
+RECORDING_ACT(fragment_slot, start_message)
+RECORDING_ACT(fragment_slot, deliver_single)
+RECORDING_ACT(fragment_slot, append_fragment)
+RECORDING_ACT(fragment_slot, restart_message)
+RECORDING_ACT(fragment_slot, deliver_message)
+RECORDING_ACT(fragment_slot, report_expired)
+
+static fragment_slot_actions_t fragment_slot_host(calls_t *calls) {
+    fragment_slot_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.clear_slot = fragment_slot_record_clear_slot;
+    host.start_message = fragment_slot_record_start_message;
+    host.deliver_single = fragment_slot_record_deliver_single;
+    host.append_fragment = fragment_slot_record_append_fragment;
+    host.restart_message = fragment_slot_record_restart_message;
+    host.deliver_message = fragment_slot_record_deliver_message;
+    host.report_expired = fragment_slot_record_report_expired;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(fragment_slot, FRAGMENT_SLOT)
+
+RECORDING_ACT(keep_alive, send_keepalive)
+
+static keep_alive_actions_t keep_alive_host(calls_t *calls) {
+    keep_alive_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.send_keepalive = keep_alive_record_send_keepalive;
+    host.user_data = calls;
+    return host;
+}
+
+TIMED_HOSTED_STARTS(keep_alive, KEEP_ALIVE)
+
+RECORDING_ACT(settle_timer, note_settled)
+RECORDING_ACT(settle_timer, note_signal)
+RECORDING_ACT(settle_timer, note_gave_up)
+RECORDING_ACT(settle_timer, note_late_give_up)
+
+static settle_timer_actions_t settle_timer_host(calls_t *calls) {
+    settle_timer_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.note_settled = settle_timer_record_note_settled;
+    host.note_signal = settle_timer_record_note_signal;
+    host.note_gave_up = settle_timer_record_note_gave_up;
+    host.note_late_give_up = settle_timer_record_note_late_give_up;
+    host.user_data = calls;
+    return host;
+}
+
+TIMED_HOSTED_STARTS(settle_timer, SETTLE_TIMER)
+
 static const char *const flat_lifecycle_events[] = {"start", "ping", "pause", "tick", "resume", "stop"};
 static const char *const nested_lifecycle_events[] = {"abort",  "pause",      "reset",       "done",
                                                       "resume", "data.ready", "data.failed", "go"};
@@ -601,6 +717,12 @@ static const char *const region_preempts_leaving_events[] = {"split", "quit", "b
 static const char *const parallel_completes_events[] = {"go", "finish_left", "finish_right", "quit"};
 static const char *const history_restores_events[] = {"go", "next", "pause", "resume_shallow", "resume_deep"};
 static const char *const history_in_region_events[] = {"go", "flip", "turn", "away", "resume"};
+static const char *const done_top_data_events[] = {"tick", "finish", "finish_text", "finish_value", "abandon"};
+static const char *const done_nested_data_events[] = {"tick", "go", "pass", "fail", "skip"};
+static const char *const fragment_slot_events[] = {"fragment.first", "fragment.next", "fragment.last",
+                                                   "slot.timeout",   "slot.reset",    "slot.release"};
+static const char *const keep_alive_events[] = {"start", "traffic", "pause", "close"};
+static const char *const settle_timer_events[] = {"signal", "reset"};
 
 static const document_t documents[] = {
     DOCUMENT(flat_lifecycle, FLAT_LIFECYCLE, flat_lifecycle_events),
@@ -619,6 +741,11 @@ static const document_t documents[] = {
     DOCUMENT(parallel_completes, PARALLEL_COMPLETES, parallel_completes_events),
     DOCUMENT(history_restores, HISTORY_RESTORES, history_restores_events),
     DOCUMENT(history_in_region, HISTORY_IN_REGION, history_in_region_events),
+    DOCUMENT(done_top_data, DONE_TOP_DATA, done_top_data_events),
+    DOCUMENT(done_nested_data, DONE_NESTED_DATA, done_nested_data_events),
+    DOCUMENT(fragment_slot, FRAGMENT_SLOT, fragment_slot_events),
+    TIMED_DOCUMENT(keep_alive, KEEP_ALIVE, keep_alive_events),
+    TIMED_DOCUMENT(settle_timer, SETTLE_TIMER, settle_timer_events),
 };
 
 // ── Holding the two forms to each other ────────────────────────────────────
@@ -715,7 +842,25 @@ static int start_both(const document_t *d) {
     return hold(d);
 }
 
+// How far one input of a machine that keeps time moves its host's clock: one
+// input passes keep_alive's 25 ms beat, and two pass settle_timer's 50 ms
+// settle and three its 80 ms give-up, so a run reaches each order of them.
+#define ADVANCE_MS 30u
+
+// The inputs a run is driven by: each event, then, for a machine that keeps
+// time, moving its clock on by `ADVANCE_MS`.
+static size_t input_count(const document_t *d) {
+    return d->event_count + (d->tables.advance != NULL ? 1u : 0u);
+}
+
 static int send_both(const document_t *d, size_t which) {
+    if (which == d->event_count) {
+        forget_the_call();
+        trail_add("<advance>");
+        d->tables.advance(ADVANCE_MS);
+        d->compiled.advance(ADVANCE_MS);
+        return hold(d);
+    }
     int event = 0;
     if (!d->resolve(d->events[which], &event)) {
         (void)fprintf(stderr, "%s: FAIL - the machine has no event %s\n", d->name, d->events[which]);
@@ -774,7 +919,7 @@ static int every_configuration_every_event(const document_t *d) {
     count++;
     destroy_both(d);
     for (size_t at = 0; at < count; ++at) {
-        for (size_t e = 0; e < d->event_count; ++e) {
+        for (size_t e = 0; e < input_count(d); ++e) {
             if (start_both(d) != 0) {
                 return 1;
             }
@@ -824,11 +969,12 @@ static int seeded_runs(const document_t *d) {
         }
         for (uint32_t step = 0; step < STEPS; ++step) {
             x = x * 1664525u + 1013904223u;
-            const size_t pick = (size_t)((x >> 8) % (uint32_t)(d->event_count + 2u));
+            const size_t inputs = input_count(d);
+            const size_t pick = (size_t)((x >> 8) % (uint32_t)(inputs + 2u));
             int rc = 0;
-            if (pick == d->event_count) {
+            if (pick == inputs) {
                 rc = stop_both(d);
-            } else if (pick == d->event_count + 1u) {
+            } else if (pick == inputs + 1u) {
                 destroy_both(d);
                 rc = start_both(d);
             } else {
