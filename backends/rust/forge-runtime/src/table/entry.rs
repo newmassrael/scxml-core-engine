@@ -297,6 +297,46 @@ where
     }
 }
 
+/// Write `value`, of a codec whose encode refuses no value, into `sink`: as
+/// [`write`], every value of such a codec having a frame (docs/adr/0065), so
+/// the one error is the sink's own, handed back as `K` raised it. What a
+/// generated `encode` of such a codec is one call of, its signature the
+/// printed one's.
+///
+/// # Panics
+///
+/// Where the encode refuses the value, which the generator calls this for no
+/// codec whose plan states a refusal: a refusal here is a table that
+/// disagrees with its codec's plan, not a value the caller could have made
+/// otherwise.
+#[inline(always)]
+pub fn write_total<'f, T, K>(value: &T, sink: &mut K) -> Result<(), K::Error>
+where
+    T: TableLayout<'f>,
+    K: SceSink,
+{
+    let () = T::LAID_OUT;
+    let mut erased = ErasedSink::new(sink);
+    // SAFETY: as `write`'s.
+    let written = unsafe { walker::encode(T::TABLE, NonNull::from(value).cast(), &mut erased) };
+    match (written, erased.into_kept()) {
+        (Ok(()), _) => Ok(()),
+        (Err(_), Some(refused)) => Err(refused),
+        (Err(refusal), None) => refused_total(refusal),
+    }
+}
+
+/// The end of [`write_total`] where a total encode refused a value.
+#[cold]
+#[inline(never)]
+#[allow(
+    clippy::panic,
+    reason = "a total codec's table that refuses a value disagrees with its plan, which no caller can answer"
+)]
+fn refused_total(refusal: CodecError) -> ! {
+    panic!("the table of a codec whose encode refuses no value refused one: {refusal:?}");
+}
+
 /// The bytes `value` is written as, or the refusal its encode makes, with
 /// nothing written anywhere.
 #[inline(always)]

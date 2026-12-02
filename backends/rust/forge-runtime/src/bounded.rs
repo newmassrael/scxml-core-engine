@@ -94,6 +94,56 @@ impl<T> Entries for alloc::vec::Vec<T> {
     }
 }
 
+impl<T, const N: usize, S: sce_portable_bytes::ListStorage> Entries
+    for sce_portable_bytes::BoundedList<T, N, S>
+{
+    type Iter<'s>
+        = core::slice::Iter<'s, T>
+    where
+        Self: 's;
+
+    fn entry_count(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn entries(&self) -> Self::Iter<'_> {
+        self.as_slice().iter()
+    }
+}
+
+/// A run a frame or a sender lends counts its entries: a byte string of a
+/// frame its bytes (docs/adr/0180, D2).
+impl<'a, T> Entries for crate::table::FrameSlice<'a, T> {
+    type Iter<'s>
+        = core::slice::Iter<'a, T>
+    where
+        Self: 's;
+
+    fn entry_count(&self) -> usize {
+        self.len()
+    }
+
+    fn entries(&self) -> Self::Iter<'_> {
+        self.as_slice().iter()
+    }
+}
+
+/// A text of a frame counts the UTF-8 bytes the wire carries, as `&str` does.
+impl<'a> Entries for crate::table::FrameText<'a> {
+    type Iter<'s>
+        = core::str::Bytes<'a>
+    where
+        Self: 's;
+
+    fn entry_count(&self) -> usize {
+        self.as_str().len()
+    }
+
+    fn entries(&self) -> Self::Iter<'_> {
+        self.as_str().bytes()
+    }
+}
+
 impl<'a, W: ListWalk<K>, const K: usize> Entries for ListView<'a, W, K> {
     type Iter<'s>
         = ListIter<'a, W, K>
@@ -119,7 +169,11 @@ impl<'a, W: ListWalk<K>, const K: usize> Entries for ListView<'a, W, K> {
 /// `MIN` is none for every list but a chain closed by an entry flag, which is one
 /// entry or more (docs/adr/0065 §6 R7), so a list type that does not name it
 /// reads as before.
+///
+/// It is `#[repr(transparent)]` over its list, so a table states it as the
+/// list it holds (docs/adr/0180, D2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct Bounded<L, const MAX: usize, const MIN: usize = 0>(L);
 
 impl<L: core::fmt::Debug, const MAX: usize, const MIN: usize> core::fmt::Debug
@@ -267,6 +321,20 @@ impl Fewest for &[u8] {
     }
 }
 
+impl Fewest for crate::table::FrameBytes<'_> {
+    /// `MIN` zero bytes, lent by a constant, as `&[u8]`'s.
+    fn fewest<const MIN: usize>() -> Self {
+        crate::table::FrameSlice::new(<&[u8] as Fewest>::fewest::<MIN>())
+    }
+}
+
+impl Fewest for crate::table::FrameText<'_> {
+    /// `MIN` NULs, lent by a constant, as `&str`'s.
+    fn fewest<const MIN: usize>() -> Self {
+        crate::table::FrameText::new(<&str as Fewest>::fewest::<MIN>())
+    }
+}
+
 impl<'a, const N: usize> From<Bytes<'a, N, N>> for &'a [u8; N] {
     /// Bytes of an exact length as the array they are: the type holds the
     /// length, so the conversion checks nothing.
@@ -296,14 +364,20 @@ impl Fewest for &str {
     }
 }
 
-/// A byte buffer a profile owns holds `MIN` zeros by default, as [`Bytes`] does,
-/// in either storage.
-impl<const N: usize, S: sce_portable_bytes::ListStorage> Fewest for crate::storage::SceBytes<N, S> {
+/// A list a profile owns holds `MIN` default entries by default, in either
+/// storage: a byte buffer `MIN` zeros, as [`Bytes`] does.
+impl<T: Default, const N: usize, S: sce_portable_bytes::ListStorage> Fewest
+    for sce_portable_bytes::BoundedList<T, N, S>
+{
     fn fewest<const MIN: usize>() -> Self {
-        match Self::from_slice(&[0u8; MIN]) {
-            Ok(buffer) => buffer,
-            Err(_) => unreachable!("a field's capacity holds its fewest bytes"),
+        const { assert!(MIN <= N, "the list cannot hold its fewest entries") };
+        let mut list = Self::with_capacity(MIN);
+        for _ in 0..MIN {
+            if list.push(T::default()).is_err() {
+                unreachable!("a list whose capacity is its fewest holds them");
+            }
         }
+        list
     }
 }
 
@@ -338,6 +412,22 @@ impl<const CAP: usize> Fewest for crate::storage::ArrayBytes<CAP> {
 pub trait FromEntries<T>: Sized {
     /// The list of `entries`, in order.
     fn from_entries<const N: usize>(entries: [T; N]) -> Self;
+}
+
+impl<T, const CAP: usize, S: sce_portable_bytes::ListStorage> FromEntries<T>
+    for sce_portable_bytes::BoundedList<T, CAP, S>
+{
+    fn from_entries<const N: usize>(entries: [T; N]) -> Self {
+        const { assert!(N <= CAP, "the list cannot hold the array's entries") };
+        let mut list = Self::with_capacity(N);
+        for entry in entries {
+            // At most `CAP` entries, which the build checked, so no push is refused.
+            if list.push(entry).is_err() {
+                break;
+            }
+        }
+        list
+    }
 }
 
 impl<T, const CAP: usize> FromEntries<T> for heapless::Vec<T, CAP> {
@@ -752,6 +842,56 @@ impl<const MAX: usize, const MIN: usize> PartialEq<&str> for Bounded<&str, MAX, 
     }
 }
 
+// A run a frame lends compares with what it holds, as a slice does: the lent
+// profile's bytes (docs/adr/0180, D2) read as they did when they were a slice.
+impl<T: PartialEq<U>, U, const MAX: usize, const MIN: usize> PartialEq<[U]>
+    for Bounded<crate::table::FrameSlice<'_, T>, MAX, MIN>
+{
+    fn eq(&self, other: &[U]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<T: PartialEq<U>, U, const MAX: usize, const MIN: usize> PartialEq<&[U]>
+    for Bounded<crate::table::FrameSlice<'_, T>, MAX, MIN>
+{
+    fn eq(&self, other: &&[U]) -> bool {
+        self.0.as_slice() == *other
+    }
+}
+
+impl<T: PartialEq<U>, U, const N: usize, const MAX: usize, const MIN: usize> PartialEq<[U; N]>
+    for Bounded<crate::table::FrameSlice<'_, T>, MAX, MIN>
+{
+    fn eq(&self, other: &[U; N]) -> bool {
+        self.0.as_slice() == other
+    }
+}
+
+impl<T: PartialEq<U>, U, const N: usize, const MAX: usize, const MIN: usize> PartialEq<&[U; N]>
+    for Bounded<crate::table::FrameSlice<'_, T>, MAX, MIN>
+{
+    fn eq(&self, other: &&[U; N]) -> bool {
+        self.0.as_slice() == *other
+    }
+}
+
+impl<const MAX: usize, const MIN: usize> PartialEq<str>
+    for Bounded<crate::table::FrameText<'_>, MAX, MIN>
+{
+    fn eq(&self, other: &str) -> bool {
+        self.0.as_str() == other
+    }
+}
+
+impl<const MAX: usize, const MIN: usize> PartialEq<&str>
+    for Bounded<crate::table::FrameText<'_>, MAX, MIN>
+{
+    fn eq(&self, other: &&str) -> bool {
+        self.0.as_str() == *other
+    }
+}
+
 /// The bytes of one `bytes` field as a run of slices in order (docs/adr/0171,
 /// decision 7): what a codec's source presents a byte string as, so a field whose
 /// bytes lie in more than one place, a get's parameters and the suffix kept apart
@@ -917,6 +1057,13 @@ impl<B: crate::storage::HeldBytes, const MAX: usize, const MIN: usize> Bounded<B
         Bounded(self.0.held_bytes())
     }
 
+    /// The bytes, lent with their bounds as the lent profile holds them
+    /// (docs/adr/0180, D2): an owned value's field re-borrowed into the lent
+    /// value, which checks nothing, as [`Self::as_bytes`] does not.
+    pub fn lent_bytes(&self) -> Bounded<crate::table::FrameBytes<'_>, MAX, MIN> {
+        Bounded(crate::table::FrameSlice::new(self.0.held_bytes()))
+    }
+
     /// The buffer a profile built for bytes inside the bounds, held once its
     /// length is checked: the container an [`crate::storage::OriginStorage`]
     /// profile holds the field in builds itself from the origin however it
@@ -956,6 +1103,29 @@ impl<'f, const MAX: usize, const MIN: usize> Text<'f, MAX, MIN> {
     }
 }
 
+impl<'f, const MAX: usize, const MIN: usize> Bounded<crate::table::FrameBytes<'f>, MAX, MIN> {
+    /// These bytes a frame lends as the profile `S` holds the field `Tag`:
+    /// the lent value's bytes stored, as [`Bytes::store`] stores a slice of
+    /// the frame. The bounds carry over.
+    pub fn store<S, Tag>(self) -> Result<Bounded<S::Bytes, MAX, MIN>, crate::codec::CodecError>
+    where
+        S: crate::storage::StoresBytes<'f, Tag>,
+    {
+        S::store_bytes(self.0.as_slice()).map(Bounded)
+    }
+}
+
+impl<'f, const MAX: usize, const MIN: usize> Bounded<crate::table::FrameText<'f>, MAX, MIN> {
+    /// This text a frame lends as the profile `S` holds the field `Tag`, as
+    /// the lent bytes' `store` does.
+    pub fn store<S, Tag>(self) -> Result<Bounded<S::Str, MAX, MIN>, crate::codec::CodecError>
+    where
+        S: crate::storage::StoresStr<'f, Tag>,
+    {
+        S::store_str(self.0.as_str()).map(Bounded)
+    }
+}
+
 impl<B: crate::storage::SceByteBuf, const MAX: usize, const MIN: usize> Bounded<B, MAX, MIN> {
     /// An owned byte buffer as bytes of at least `MIN` and at most `MAX`, or
     /// `None` when it holds fewer or more. A storage profile's buffer may grow
@@ -992,6 +1162,12 @@ impl<T: crate::storage::HeldStr, const MAX: usize, const MIN: usize> Bounded<T, 
     /// The text, borrowed with its bounds.
     pub fn as_text(&self) -> Text<'_, MAX, MIN> {
         Bounded(self.0.held_str())
+    }
+
+    /// The text, lent with its bounds as the lent profile holds it, as
+    /// [`Bounded::lent_bytes`] lends bytes.
+    pub fn lent_text(&self) -> Bounded<crate::table::FrameText<'_>, MAX, MIN> {
+        Bounded(crate::table::FrameText::new(self.0.held_str()))
     }
 
     /// The text buffer a profile built, held once its length is checked, as

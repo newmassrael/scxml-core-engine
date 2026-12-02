@@ -163,6 +163,12 @@ impl HeldBytes for &[u8] {
     }
 }
 
+impl HeldBytes for crate::table::FrameBytes<'_> {
+    fn held_bytes(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
 /// What a `string` field is held in and read from, as [`HeldBytes`] is for a
 /// `bytes` field.
 pub trait HeldStr {
@@ -179,6 +185,12 @@ impl<T: SceStr> HeldStr for T {
 impl HeldStr for &str {
     fn held_str(&self) -> &str {
         self
+    }
+}
+
+impl HeldStr for crate::table::FrameText<'_> {
+    fn held_str(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -480,6 +492,37 @@ pub struct Inline;
 impl Copying for Heap {}
 impl Copying for Inline {}
 
+// SAFETY: a profile's name is its path, which names it alone, and the lent
+// profile over it is named by that path inside `Lent<..>`.
+#[cfg(feature = "alloc")]
+unsafe impl crate::table::StatedProfile for Heap {
+    const NAME: &'static str = concat!(module_path!(), "::Heap");
+    const LENT_NAME: &'static str = concat!(module_path!(), "::Lent<", module_path!(), "::Heap>");
+}
+
+// SAFETY: the profile copies every byte string and text, so it lends nothing.
+#[cfg(feature = "alloc")]
+unsafe impl<'f> crate::table::LendsFor<'f> for Heap {}
+
+// SAFETY: as `Heap`'s.
+unsafe impl crate::table::StatedProfile for Inline {
+    const NAME: &'static str = concat!(module_path!(), "::Inline");
+    const LENT_NAME: &'static str = concat!(module_path!(), "::Lent<", module_path!(), "::Inline>");
+}
+
+// SAFETY: as `Heap`'s.
+unsafe impl<'f> crate::table::LendsFor<'f> for Inline {}
+
+// SAFETY: the lent profile over `D` is the one `D` names it.
+unsafe impl<D: crate::table::StatedProfile> crate::table::StatedProfile for Lent<'_, D> {
+    const NAME: &'static str = D::LENT_NAME;
+    const LENT_NAME: &'static str = D::LENT_NAME;
+}
+
+// SAFETY: the lent profile lends each byte string and text from the frame for
+// `'a`, and holds its lists as `D` does, which lends for `'a` too.
+unsafe impl<'a, D: crate::table::LendsFor<'a>> crate::table::LendsFor<'a> for Lent<'a, D> {}
+
 /// The bytes [`Heap`] holds: grown on the heap, for a field of any bound.
 #[cfg(feature = "alloc")]
 pub type GrowBytes = SceBytes<{ usize::MAX }, sce_portable_bytes::Heap>;
@@ -488,11 +531,14 @@ pub type GrowBytes = SceBytes<{ usize::MAX }, sce_portable_bytes::Heap>;
 #[cfg(feature = "alloc")]
 pub type GrowStr = SceString<{ usize::MAX }, sce_portable_bytes::Heap>;
 
-/// The list [`Heap`] holds: growable, for a field of any bound. A deployment's
-/// file on a heap node names it for a field it gives no capacity, so the file
-/// needs no `alloc` of the crate it is compiled in (docs/adr/0077 §7).
+/// The list [`Heap`] holds: grown on the heap, for a field of any bound. A
+/// deployment's file on a heap node names it for a field it gives no
+/// capacity, so the file needs no `alloc` of the crate it is compiled in
+/// (docs/adr/0077 §7). The language's list at the heap storage, whose layout
+/// `sce-portable-bytes` states, so a codec's table writes it
+/// (docs/adr/0180, D2).
 #[cfg(feature = "alloc")]
-pub type GrowVec<T> = alloc::vec::Vec<T>;
+pub type GrowVec<T> = BoundedList<T, { usize::MAX }, sce_portable_bytes::Heap>;
 
 /// The storage profile a build treats as the default: [`Heap`] where an
 /// allocator is available, [`Inline`] on the heap-free tier.
@@ -509,7 +555,7 @@ pub type DefaultStorage = Inline;
 #[cfg(feature = "alloc")]
 impl<Tag> HoldsList<Tag> for Heap {
     type List<T>
-        = alloc::vec::Vec<T>
+        = GrowVec<T>
     where
         T: Default + core::fmt::Debug + Clone + PartialEq;
 }
@@ -556,6 +602,42 @@ impl<T> SceList<T> for alloc::vec::Vec<T> {
 
 #[cfg(feature = "alloc")]
 impl<T> HeldList for alloc::vec::Vec<T> {
+    type Entry = T;
+}
+
+/// The language's bounded list, in either storage (docs/adr/0180, D2): what
+/// a profile holds a list in, its layout the one `sce-portable-bytes` states.
+impl<T, const N: usize, S: sce_portable_bytes::ListStorage> SceList<T> for BoundedList<T, N, S> {
+    fn empty() -> Self {
+        Self::new()
+    }
+
+    fn try_push(&mut self, value: T) -> Result<(), CodecError> {
+        self.push(value).map_err(CodecError::from)
+    }
+
+    fn clear(&mut self) {
+        BoundedList::clear(self);
+    }
+
+    fn as_slice(&self) -> &[T] {
+        BoundedList::as_slice(self)
+    }
+
+    fn last_mut(&mut self) -> Option<&mut T> {
+        self.as_mut_slice().last_mut()
+    }
+
+    fn remove_at(&mut self, at: usize) {
+        drop(self.remove(at));
+    }
+
+    fn is_full(&self) -> bool {
+        BoundedList::is_full(self)
+    }
+}
+
+impl<T, const N: usize, S: sce_portable_bytes::ListStorage> HeldList for BoundedList<T, N, S> {
     type Entry = T;
 }
 

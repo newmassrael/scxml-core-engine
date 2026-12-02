@@ -50,11 +50,12 @@ mod walker;
 mod walker_tests;
 
 pub use self::entry::{
-    measure, read, read_hooked, read_in_place, write, ChainHookOf, ErasedSink, NoHook, ShownEntry,
-    TableHook,
+    measure, read, read_hooked, read_in_place, write, write_total, ChainHookOf, ErasedSink, NoHook,
+    ShownEntry, TableHook,
 };
 pub use self::layout::{
-    FrameBytes, FrameSlice, FrameText, Maybe, StatedContainer, StatedScalar, TableLayout,
+    FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
+    StatedScalar, StatesBytes, StatesList, StatesStr, TableLayout,
 };
 pub use self::rows::{
     Bound, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form, Held, Order, Presence,
