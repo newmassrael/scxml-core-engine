@@ -5869,20 +5869,6 @@ impl RustTarget {
         }
         (keys, place, lent)
     }
-
-    /// `value`, a list an imported algorithm or an adapter gave back, copied
-    /// into the `BoundedList` of the variable it is written to, whose type
-    /// names the bound (docs/adr/0086, section 7.4): past it the copy answers
-    /// `CapacityExceeded`, which the statement's `?` passes on as the capacity
-    /// failure every checked operation records. An algorithm's list may hold
-    /// more than the bound it declared on a backend whose lists grow, and the
-    /// machine holds the same list wherever it runs.
-    fn held_list(value: &str) -> String {
-        format!(
-            "{}::BoundedList::from_slice(({value}).as_slice())?",
-            crate::forge::composed_lowering::RUST_PORTABLE
-        )
-    }
 }
 
 impl StaticTarget for RustTarget {
@@ -6000,9 +5986,10 @@ impl StaticTarget for RustTarget {
             (None, false) => statement,
         })
     }
-    // The adapter's list held as the variable holds it ([`RustTarget::held_list`]).
+    // The adapter's list as it gave it back, held to the variable's bound where
+    // it is written ([`StaticTarget::assign_list`]).
     fn state_list_within(&self, _adapter: &str, value: &str, _capacity: u32) -> String {
-        Self::held_list(value)
+        value.to_string()
     }
     // The line a forge kind importing the schema writes, which is where the
     // algorithm's own generation put the record type the adapter names.
@@ -6947,9 +6934,23 @@ impl StaticTarget for RustTarget {
         format!("{target} = {value};")
     }
     // An algorithm's list is a fixed-capacity owned list; the machine's own is
-    // the `BoundedList` of its variable ([`RustTarget::held_list`]).
+    // the `BoundedList` of its variable, which takes it where it is written
+    // ([`StaticTarget::assign_list`]).
     fn list_within(&self, value: &str, _capacity: u32, _symbol: &str, _elem: &SceType) -> String {
-        Self::held_list(value)
+        value.to_string()
+    }
+    // `value`, a list an imported algorithm or an adapter gave back, copied
+    // into the `BoundedList` of the variable, whose type names the bound
+    // (docs/adr/0086, section 7.4), where the variable stands: one element at a
+    // time, so no copy of the whole list at its bound is held in the frame of
+    // the statement (docs/adr/0175). Past the bound the copy answers
+    // `CapacityExceeded` before it writes anything, which the statement's `?`
+    // passes on as the capacity failure every checked operation records, the
+    // variable as it was. An algorithm's list may hold more than the bound it
+    // declared on a backend whose lists grow, and the machine holds the same
+    // list wherever it runs.
+    fn assign_list(&self, target: &str, value: &str) -> String {
+        format!("{target}.assign_from_slice(({value}).as_slice())?;")
     }
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String {
         format!("{target}.{field} = {value};")
@@ -33088,6 +33089,26 @@ mod tests {
 </scxml>"#,
             fields.join("\n    ")
         )
+    }
+
+    /// A Rust list variable takes the list an imported algorithm or an adapter
+    /// gave back where it stands, through the list's own copy that refuses past
+    /// the bound before it writes, so no whole list at its bound is held in the
+    /// frame of the statement (docs/adr/0175); the call's list reaches the
+    /// write as the call gave it.
+    #[test]
+    fn a_rust_list_variable_takes_a_returned_list_where_it_stands() {
+        let target = RustTarget;
+        let returned = target.list_within("call_f(&self.picked)?", 4, "call_f", &SceType::Uint8);
+        assert_eq!(returned, "call_f(&self.picked)?");
+        assert_eq!(
+            target.state_list_within("call_A__v", "call_A__v(&self.picked)?", 4),
+            "call_A__v(&self.picked)?"
+        );
+        assert_eq!(
+            target.assign_list("self.picked", &returned),
+            "self.picked.assign_from_slice((call_f(&self.picked)?).as_slice())?;"
+        );
     }
 
     /// A Rust `<foreach>` is lowered to its loop and, beside it, to the head
