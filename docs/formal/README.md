@@ -313,7 +313,10 @@ behaviour of at most `states - 1` steps, `states` being the count TLC recorded f
 farther from the initial ones than that, so the bounded search covers every reachable state (a completeness threshold
 at the reachability diameter; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). A
 symbolic run is a unit of its own in `--shard`, named `<configuration> [symbolic]`, and a run with no recorded count
-is a failure, never a search of a guessed length. The three W3C models are run so: what TLC enumerates, Apalache
+is a failure, never a search of a guessed length. Apalache types the value a configuration gives a constant by the
+value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is given to it as the
+predicate it starts from (`--cinit`), written by the judge in a module that extends the one checked, where the
+constant's own type types it; every other constant, a model value among them, stays in the configuration. The three W3C models are run so: what TLC enumerates, Apalache
 solves, and the two must agree.
 
 The semantics is the judge's: every judge that runs TLC or Apalache (models, traces, quantities, properties) stages its

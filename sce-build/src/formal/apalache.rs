@@ -13,6 +13,15 @@
 //! file in the home or the working directory changes no verdict, and its
 //! outputs go to the run's directory.
 //!
+//! Apalache types the value a TLC configuration gives a constant by the value
+//! alone, and an empty set or an empty sequence has no type of its elements
+//! there, so it cannot be the value of a constant the module types. Such a
+//! constant is given as the predicate over the constants Apalache starts from
+//! (`--cinit`), written in a module that extends the one checked, where the
+//! constant's own type types the value; every other constant is given by the
+//! configuration as TLC reads it, a model value among them, which no module
+//! can name.
+//!
 //! It runs on the pinned Java runtime (docs/adr/0146, D3). The release's
 //! launcher, `bin/apalache-mc`, runs the `java` its search path finds first and
 //! reads no `JAVA_HOME`, so a run's search path is led by the pinned runtime's
@@ -21,6 +30,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use super::{stage_modules, FormalError, WorkDir};
 
@@ -67,12 +79,113 @@ const CONFIG_FILE: &str = "run.cfg";
 /// the ones of the home and of the working directory.
 const SETTINGS_FILE: &str = "apalache.json";
 
-/// The TLC configuration of `run`: the predicate it starts from, its step and
-/// the CONSTANTS of its configuration. Apalache reads the behaviour from the
-/// configuration it is given and refuses one that names none (a status of
-/// 255), so the configuration names both, and nothing else names them.
-fn config(run: &Run<'_>) -> String {
-    format!("INIT {}\nNEXT {}\n{}", run.init, run.next, run.constants)
+/// The predicate over the constants a run starts from, where it has one.
+const CONSTANTS_PREDICATE: &str = "ConstInit";
+
+/// What the name of the module that states [`CONSTANTS_PREDICATE`] adds to
+/// the name of the module it extends.
+const CONSTANTS_MODULE_SUFFIX: &str = "_Constants";
+
+/// An assignment of a configuration's CONSTANTS, its name and its value.
+static ASSIGNMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\w+)\s*=\s*(.+)$").expect("a valid expression"));
+
+/// Whether `value`, as a TLC configuration writes it, holds an empty set or
+/// an empty sequence outside its strings: a value Apalache cannot type from
+/// the configuration, since nothing there types its elements.
+fn leaves_type_open(value: &str) -> bool {
+    let mut bare = String::with_capacity(value.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in value.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if !c.is_whitespace() {
+            bare.push(c);
+        }
+    }
+    bare.contains("{}") || bare.contains("<<>>")
+}
+
+/// The CONSTANTS section `constants` split in two: the section Apalache is
+/// given with the configuration, and each assignment whose value Apalache
+/// cannot type from the configuration (`leaves_type_open`), as `name =
+/// value`, which it is given as the predicate it starts from.
+fn split_constants(constants: &str) -> (String, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut moved = Vec::new();
+    for line in constants.lines() {
+        let code = line.split("\\*").next().unwrap_or("").trim();
+        let (head, rest) = match code
+            .strip_prefix("CONSTANTS")
+            .or_else(|| code.strip_prefix("CONSTANT"))
+        {
+            Some(rest) => (true, rest.trim()),
+            None => (false, code),
+        };
+        if let Some(assigned) = ASSIGNMENT.captures(rest) {
+            let value = assigned[2].trim();
+            if leaves_type_open(value) {
+                if head {
+                    kept.push("CONSTANTS".to_string());
+                }
+                moved.push(format!("{} = {value}", &assigned[1]));
+                continue;
+            }
+        }
+        kept.push(line.to_string());
+    }
+    // A section left with its head alone gives nothing, and is no section.
+    let gives = kept.iter().any(|line| {
+        let code = line.split("\\*").next().unwrap_or("").trim();
+        !code.is_empty() && code != "CONSTANTS" && code != "CONSTANT"
+    });
+    if !gives {
+        return (String::new(), moved);
+    }
+    let mut section = kept.join("\n");
+    section.push('\n');
+    (section, moved)
+}
+
+/// The module that extends `module` with [`CONSTANTS_PREDICATE`], the
+/// conjunction of `assignments`: its name and its text.
+fn constants_module(module: &str, assignments: &[String]) -> (String, String) {
+    let name = format!("{module}{CONSTANTS_MODULE_SUFFIX}");
+    let conjuncts: Vec<String> = assignments
+        .iter()
+        .map(|assignment| format!("    /\\ {assignment}"))
+        .collect();
+    let text = format!(
+        "---- MODULE {name} ----\n\
+         \\* The constants of {module} a configuration cannot give Apalache a typed\n\
+         \\* value, given as the predicate it starts from: written for one run and\n\
+         \\* not kept.\n\
+         EXTENDS {module}\n\
+         \n\
+         {CONSTANTS_PREDICATE} ==\n\
+         {}\n\
+         ====\n",
+        conjuncts.join("\n")
+    );
+    (name, text)
+}
+
+/// The TLC configuration of a run: the predicate `init` it starts from, its
+/// step `next` and the CONSTANTS section `constants` Apalache is given by
+/// it. Apalache reads the behaviour from the configuration it is given and
+/// refuses one that names none (a status of 255), so the configuration names
+/// both, and nothing else names them.
+fn config(init: &str, next: &str, constants: &str) -> String {
+    format!("INIT {init}\nNEXT {next}\n{constants}")
 }
 
 /// The argument `--<name>=<value>` for a path.
@@ -99,10 +212,18 @@ fn search_path(java_home: &Path, inherited: Option<&OsStr>) -> Result<OsString, 
     })
 }
 
-/// The command of `run`, in the directory `work` it was staged in, with the
-/// search path `search`. `APALACHE_JAR` is taken out of what the run inherits:
-/// the launcher runs the jar it names in place of the release's own.
-fn command(run: &Run<'_>, work: &Path, search: &OsStr) -> Command {
+/// The command of `run`, checking `module` and starting from the predicate
+/// over its constants where `starts_from_constants`, in the directory
+/// `work` it was staged in, with the search path `search`. `APALACHE_JAR`
+/// is taken out of what the run inherits: the launcher runs the jar it names
+/// in place of the release's own.
+fn command(
+    run: &Run<'_>,
+    module: &str,
+    starts_from_constants: bool,
+    work: &Path,
+    search: &OsStr,
+) -> Command {
     let mut command = Command::new(run.tool);
     command
         .current_dir(work)
@@ -112,13 +233,17 @@ fn command(run: &Run<'_>, work: &Path, search: &OsStr) -> Command {
         .env_remove("APALACHE_JAR")
         .arg("check")
         .arg(setting("config-file", &work.join(SETTINGS_FILE)))
-        .arg(setting("config", &work.join(CONFIG_FILE)))
+        .arg(setting("config", &work.join(CONFIG_FILE)));
+    if starts_from_constants {
+        command.arg(format!("--cinit={CONSTANTS_PREDICATE}"));
+    }
+    command
         .arg(format!("--inv={}", run.invariants.join(",")))
         .arg(format!("--length={}", run.length))
         .arg("--discard-disabled=false")
         .arg("--no-deadlock")
         .arg(setting("out-dir", &work.join("out")))
-        .arg(format!("{}.tla", run.module));
+        .arg(format!("{module}.tla"));
     command
 }
 
@@ -137,17 +262,28 @@ fn runtime_refused(output: &str) -> bool {
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     let work = WorkDir::new("apalache")?;
     let mut staged = run.extra.to_vec();
-    staged.push((CONFIG_FILE.to_string(), config(run)));
+    let (constants, moved) = split_constants(run.constants);
+    let starts_from_constants = !moved.is_empty();
+    let module = if starts_from_constants {
+        let (name, text) = constants_module(run.module, &moved);
+        staged.push((format!("{name}.tla"), text));
+        name
+    } else {
+        run.module.to_string()
+    };
+    staged.push((
+        CONFIG_FILE.to_string(),
+        config(run.init, run.next, &constants),
+    ));
     staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
     stage_modules(run.sources, work.path(), &staged)?;
     let search = search_path(run.java_home, std::env::var_os("PATH").as_deref())?;
-    let ran =
-        command(run, work.path(), &search)
-            .output()
-            .map_err(|e| FormalError::ToolUnavailable {
-                tool: "Apalache".to_string(),
-                detail: format!("cannot run {}: {e}", run.tool.display()),
-            })?;
+    let ran = command(run, &module, starts_from_constants, work.path(), &search)
+        .output()
+        .map_err(|e| FormalError::ToolUnavailable {
+            tool: "Apalache".to_string(),
+            detail: format!("cannot run {}: {e}", run.tool.display()),
+        })?;
     let output = format!(
         "{}{}",
         String::from_utf8_lossy(&ran.stdout),
@@ -189,9 +325,59 @@ mod tests {
             invariants: &[],
             length: 1,
         };
+        let (constants, moved) = split_constants(run.constants);
+        assert!(moved.is_empty());
         assert_eq!(
-            config(&run),
+            config(run.init, run.next, &constants),
             "INIT Start\nNEXT Step\nCONSTANTS\n    N = 2\n"
+        );
+    }
+
+    /// A value with an empty set or an empty sequence is given as the
+    /// predicate Apalache starts from, and every other value by the
+    /// configuration, a model value among them. Turns red if `Outside = {}`
+    /// stays in the configuration, where Apalache types it `Set(a)` and
+    /// refuses it, if a value is moved for braces in a string, or if a section
+    /// whose every assignment moved keeps its head alone.
+    #[test]
+    fn a_value_the_configuration_cannot_type_is_given_as_the_starting_predicate() {
+        let (constants, moved) = split_constants(
+            "CONSTANTS\nRoot = \"{}\"\nOutside = {}\nMaxOutside = 0\nNone = << >>\n\
+             Hosts = {h1, h2}\nEvents <- Given\nNested = {{}, {1}} \\* sets\n",
+        );
+        assert_eq!(
+            constants,
+            "CONSTANTS\nRoot = \"{}\"\nMaxOutside = 0\nHosts = {h1, h2}\nEvents <- Given\n"
+        );
+        assert_eq!(
+            moved,
+            ["Outside = {}", "None = << >>", "Nested = {{}, {1}}"]
+        );
+        let (constants, moved) = split_constants("CONSTANT Outside = {}\n");
+        assert_eq!(constants, "");
+        assert_eq!(moved, ["Outside = {}"]);
+        assert_eq!(split_constants(""), (String::new(), Vec::new()));
+        assert!(!leaves_type_open("\"<<>>\\\"{}\""));
+        assert!(leaves_type_open("<<1, <<>>>>"));
+    }
+
+    /// Turns red if the predicate is not the conjunction of what moved, or its
+    /// module does not extend the one checked.
+    #[test]
+    fn the_starting_predicate_extends_the_module_checked() {
+        let (name, text) = constants_module(
+            "M_Outside",
+            &["Outside = {}".to_string(), "N = <<>>".to_string()],
+        );
+        assert_eq!(name, "M_Outside_Constants");
+        assert!(
+            text.starts_with("---- MODULE M_Outside_Constants ----\n"),
+            "{text}"
+        );
+        assert!(text.contains("\nEXTENDS M_Outside\n"), "{text}");
+        assert!(
+            text.contains("\nConstInit ==\n    /\\ Outside = {}\n    /\\ N = <<>>\n====\n"),
+            "{text}"
         );
     }
 
@@ -212,7 +398,7 @@ mod tests {
         let inherited = std::env::join_paths(["/usr/bin", "/bin"]).expect("a search path");
         let search =
             search_path(run.java_home, Some(inherited.as_os_str())).expect("a search path");
-        let built = command(&run, Path::new("/work"), &search);
+        let built = command(&run, "M", false, Path::new("/work"), &search);
         let env = |name: &str| {
             built
                 .get_envs()
@@ -238,6 +424,30 @@ mod tests {
             Path::new(built.get_program()),
             Path::new("/opt/apalache/bin/apalache")
         );
+        let args = |built: &Command| -> Vec<String> {
+            built
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let plain = args(&built);
+        assert!(
+            !plain.iter().any(|arg| arg.starts_with("--cinit")),
+            "{plain:?}"
+        );
+        assert_eq!(plain.last().map(String::as_str), Some("M.tla"));
+        let started = args(&command(
+            &run,
+            "M_Constants",
+            true,
+            Path::new("/work"),
+            &search,
+        ));
+        assert!(
+            started.iter().any(|arg| arg == "--cinit=ConstInit"),
+            "{started:?}"
+        );
+        assert_eq!(started.last().map(String::as_str), Some("M_Constants.tla"));
     }
 
     #[test]
