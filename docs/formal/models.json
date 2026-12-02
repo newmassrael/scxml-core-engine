@@ -1181,6 +1181,100 @@
       ]
     },
     {
+      "module": "ValuesLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "BoundInBytes": "TRUE"
+      },
+      "no_progress": "it states the laws of the bound of a text, which takes no step: every state is one choice of a text and a bound",
+      "runs": [
+        {
+          "config": "ValuesLaws.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "ValuesLaws_without_bytes.cfg",
+          "expect": "violates",
+          "invariant": "BoundCountsBytes",
+          "without": "BoundInBytes"
+        }
+      ]
+    },
+    {
+      "module": "CheckedLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "AdditionChecked": "TRUE",
+        "TruncatedQuotient": "TRUE"
+      },
+      "no_progress": "it states the laws of the integer operations, which take no step: every state is one choice of operands",
+      "runs": [
+        {
+          "config": "CheckedLaws.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "CheckedLaws_without_checked_addition.cfg",
+          "expect": "violates",
+          "invariant": "IntegerContract",
+          "without": "AdditionChecked"
+        },
+        {
+          "config": "CheckedLaws_without_truncated_quotient.cfg",
+          "expect": "violates",
+          "invariant": "QuotientTruncates",
+          "without": "TruncatedQuotient"
+        }
+      ]
+    },
+    {
+      "module": "MapLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "PutInPlace": "TRUE",
+        "WalkInPutOrder": "TRUE"
+      },
+      "no_progress": "it states the laws of a map, which take no step: every state is one choice of a map and an operation",
+      "runs": [
+        {
+          "config": "MapLaws.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "MapLaws_without_put_in_place.cfg",
+          "expect": "violates",
+          "invariant": "MapContract",
+          "without": "PutInPlace"
+        },
+        {
+          "config": "MapLaws_without_put_order.cfg",
+          "expect": "violates",
+          "invariant": "WalkReadsPutOrder",
+          "without": "WalkInPutOrder"
+        }
+      ]
+    },
+    {
+      "module": "EffectsLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "FailureEndsBlock": "TRUE"
+      },
+      "no_progress": "it states the laws of a block of statements, which take no step: every state is one choice of two statements",
+      "runs": [
+        {
+          "config": "EffectsLaws.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "EffectsLaws_without_failure_ending.cfg",
+          "expect": "violates",
+          "invariant": "BlockContract",
+          "without": "FailureEndsBlock"
+        }
+      ]
+    },
+    {
       "module": "CheckpointService",
       "decision": "docs/adr/0115",
       "abstract": true,
