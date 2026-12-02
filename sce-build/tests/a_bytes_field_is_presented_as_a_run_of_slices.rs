@@ -126,9 +126,10 @@ fn a_text_is_written_as_its_utf8_bytes() {
 }
 
 #[test]
-fn the_table_writer_counts_a_run_and_writes_it_one_slice_at_a_time() {
-    // The query is cold beside the hot put, and its encode refuses no value, so
-    // it is written by the runtime's one writer over its table (docs/adr/0155).
+fn a_cold_codec_that_is_no_table_writes_a_run_one_slice_at_a_time() {
+    // The query is cold beside the hot put and no table of its value's layout
+    // (docs/adr/0180, D1), so a build that asks for tables prints its write,
+    // which counts the run and writes it one slice at a time out of line.
     let document = resource_dir()
         .join("codec_zenoh_request.scxml")
         .display()
@@ -144,19 +145,18 @@ fn the_table_writer_counts_a_run_and_writes_it_one_slice_at_a_time() {
     };
     let query = rust_with("codec_zenoh_query", &cold);
     assert!(
-        query.contains("::sce_forge_runtime::codec::write_table("),
-        "the cold query is not written by the table's writer:\n{query}"
+        query.contains("`CodecZenohQuery` is not a table of its value's layout")
+            && !query.contains("::sce_forge_runtime::table::write("),
+        "the cold query is written by a table:\n{query}"
     );
     for printed in [
-        "fn byte_count(&self, row: usize) -> usize {",
-        "self.0.parameters().map_or(0, |_v| _v.len())",
-        "fn write_bytes(&self, row: usize, sink: &mut dyn \
-         ::sce_forge_runtime::codec::SceSink<Error = E>) -> Result<(), E> {",
-        "match self.0.parameters() {\n                    Some(_v) => _v.write_to(sink),",
+        "Some(_v) => _v.len(),",
+        "for _s in ::sce_forge_runtime::codec::ByteRun::slices(_v.inner()) {",
+        "::sce_forge_runtime::cold::put_slice(w, _s)?;",
     ] {
         assert!(
             query.contains(printed),
-            "the cold query's adapter has no `{printed}`:\n{query}"
+            "the cold query's write has no `{printed}`:\n{query}"
         );
     }
 }
