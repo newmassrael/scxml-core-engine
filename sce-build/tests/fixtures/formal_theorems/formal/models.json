@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "models": [
+    {
+      "module": "Mutex",
+      "decision": "docs/adr/0179",
+      "parts": {
+        "Guarded": "TRUE"
+      },
+      "no_progress": "a lock that promises exclusion, and no process its turn",
+      "runs": [
+        {
+          "config": "Mutex.cfg",
+          "expect": "holds",
+          "states": 3
+        },
+        {
+          "config": "Mutex_without_guard.cfg",
+          "expect": "violates",
+          "invariant": "Exclusion",
+          "without": "Guarded"
+        }
+      ],
+      "theorems": [
+        {
+          "module": "MutexProof",
+          "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+          "invariant": {"name": "Inv", "parts": ["Owner", "LockHeld"]},
+          "type_invariant": "TypeOK",
+          "actions": [
+            {"name": "Acquire", "params": [{"name": "p", "set": "Procs"}]},
+            {"name": "Release", "params": [{"name": "p", "set": "Procs"}]}
+          ],
+          "assumptions": {"module": "MutexAssumptions", "facts": ["Assumptions"]},
+          "implies": ["Exclusion"],
+          "without": "Owner",
+          "obligations": 0
+        }
+      ]
+    }
+  ]
+}

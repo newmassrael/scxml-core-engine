@@ -48,6 +48,7 @@ const TOOLCHAIN_SCHEMA: &str = "schemas/sce-formal-toolchain.v1.schema.json";
 const MODELS_MANIFESTS: &[&str] = &[
     "docs/formal/models.json",
     "sce-build/tests/fixtures/formal_consumer/formal/models.json",
+    "sce-build/tests/fixtures/formal_theorems/formal/models.json",
 ];
 
 #[test]
@@ -117,6 +118,53 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
     refused("an unknown key of an inductive invariant", &|v| {
         v["models"][0]["inductive"] = inductive.clone();
         v["models"][0]["inductive"][0]["owner"] = serde_json::json!("x");
+    });
+    let theorem = serde_json::json!([{
+        "module": "MProof",
+        "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+        "invariant": {"name": "Inv", "parts": ["Safe"]},
+        "type_invariant": "TypeOK",
+        "actions": [{"name": "Step", "params": [{"name": "p", "set": "Procs"}]}],
+        "assumptions": {"module": "MAssumptions", "facts": ["Assumptions"]},
+        "implies": ["Safe"],
+        "hints": {"actions": {"Step": {"parts": {"Safe": {"facts": ["L1"], "defs": ["P!Init"]}}}}},
+        "without": "Safe",
+        "obligations": 12
+    }]);
+    let mut proved = whole.clone();
+    proved["models"][0]["theorems"] = theorem.clone();
+    let found = errors(&schema, &proved);
+    assert!(
+        found.is_empty(),
+        "the schema refuses a theorem the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("a theorem no run can show failing", &|v| {
+        v["models"][0]["theorems"] = theorem.clone();
+        v["models"][0]["theorems"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("without");
+    });
+    refused("an unknown key of a theorem", &|v| {
+        v["models"][0]["theorems"] = theorem.clone();
+        v["models"][0]["theorems"][0]["owner"] = serde_json::json!("x");
+    });
+    refused("a parameter ranging over no set", &|v| {
+        v["models"][0]["theorems"] = theorem.clone();
+        v["models"][0]["theorems"][0]["actions"][0]["params"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("set");
+    });
+    refused("a count of obligations that is not a number", &|v| {
+        v["models"][0]["theorems"] = theorem.clone();
+        v["models"][0]["theorems"][0]["obligations"] = serde_json::json!("12");
+    });
+    refused("a hint that cites no name", &|v| {
+        v["models"][0]["theorems"] = theorem.clone();
+        v["models"][0]["theorems"][0]["hints"]["stuttering"] =
+            serde_json::json!({"facts": ["L1, L2"]});
     });
     refused("types that are no name", &|v| {
         v["models"][0]["inductive"] = inductive.clone();
