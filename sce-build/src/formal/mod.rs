@@ -26,7 +26,8 @@
 //! - [`quantities`]: the judge of a quantities manifest, each JANI model held
 //!   to the TLA+ model of its document (ADR 0119, D4).
 //! - [`properties`]: the properties of one machine and their observers over
-//!   that model, with the runs that judge them (ADR 0115, D15).
+//!   that model, with the runs that judge them (ADR 0115, D15), and the
+//!   refinement of a promise module they may declare (ADR 0156, D6).
 //! - [`verdicts`]: the judge of those properties, and the record of its
 //!   verdicts by the digests of what it judged (ADR 0115, D15).
 //! - [`behaviour`]: a behaviour TLC reports of those properties, read back as

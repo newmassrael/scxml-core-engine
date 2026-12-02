@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-verdicts.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal verdicts record (wire schema v1)",
-  "description": "The judgement of one machine's properties (docs/adr/0115, D15), as `sce-codegen formal properties --record` writes it and `--recorded` reads it back: whether every macrostep ends, whether the machine settles again and keeps within its declared capacities where the environment waits for it, the assumptions no machine of SCE discharges, and the verdict of each guarantee, by the sce:req token it states, with the scenario of each violation and each witness every lane replays, and, where it was asked for, what altering the machine showed of its guarantees. A judgement is of exactly one machine, one properties document with its observers, one exploration and one judge, named by their digests; a record whose digests are not those of the documents and the judge it is read for is no judgement of them, and is refused naming each digest that moved. Authoritative producer and reader is sce-build/src/formal/verdicts.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "The judgement of one machine's properties (docs/adr/0115, D15), as `sce-codegen formal properties --record` writes it and `--recorded` reads it back: whether every macrostep ends, whether the machine settles again and keeps within its declared capacities where the environment waits for it, the assumptions no machine of SCE discharges, and the verdict of each guarantee, by the sce:req token it states, a refinement the properties declare among them (docs/adr/0156, D6), with the scenario of each violation and each witness every lane replays, and, where it was asked for, what altering the machine showed of its guarantees. A judgement is of exactly one machine, one properties document with its observers, one exploration and one judge, named by their digests; a record whose digests are not those of the documents and the judge it is read for is no judgement of them, and is refused naming each digest that moved. Authoritative producer and reader is sce-build/src/formal/verdicts.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": ["record", "v", "generator", "digests", "macrosteps", "not_discharged", "verdicts"],
   "additionalProperties": false,
@@ -41,7 +41,7 @@
       "pattern": "^([0-9a-f]{64}|unavailable)$"
     },
     "digests": {
-      "description": "What the judgement is of: the machine (its document, with the features it is built with where the exploration names them, ADR 0057), the properties document with each observer's by its name, the exploration, and the judge (the pinned TLC and Java runtime, the generator's sources and the semantics it writes models against).",
+      "description": "What the judgement is of: the machine (its document, with the features it is built with where the exploration names them, ADR 0057), the properties document with each observer's by its name and each module of the promise it declares the machine refines, the exploration, and the judge (the pinned TLC and Java runtime, the generator's sources and the semantics it writes models against).",
       "type": "object",
       "required": ["machine", "properties", "exploration", "tool"],
       "additionalProperties": false,
@@ -101,7 +101,7 @@
             "required": ["req", "form"],
             "properties": {
               "req": { "type": "string", "minLength": 1 },
-              "form": { "enum": ["always", "step", "recurs", "leads-to", "possible"] },
+              "form": { "enum": ["always", "step", "recurs", "leads-to", "possible", "refines"] },
               "witness": {
                 "description": "For a possibility that holds, a run to a state where its condition holds, as the scenario every lane replays, in the run trace form.",
                 "type": "object",

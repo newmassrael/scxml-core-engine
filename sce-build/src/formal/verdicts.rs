@@ -95,12 +95,18 @@ impl Digests {
             .iter()
             .map(|observer| (observer.id.as_str(), observer.document.text.as_str()))
             .collect();
+        let promise: Vec<(&str, &str)> = documents
+            .promise
+            .iter()
+            .flat_map(|promise| &promise.modules)
+            .map(|(module, text)| (module.as_str(), text.as_str()))
+            .collect();
         Self {
             machine: machine_digest(
                 &documents.machine.text,
                 documents.exploration.model.features.as_deref(),
             ),
-            properties: properties_digest(&documents.properties.text, &observers),
+            properties: properties_digest(&documents.properties.text, &observers, &promise),
             exploration: digest(&[documents.exploration.text.as_bytes()]),
             tool: tool_digest(),
         }
@@ -138,13 +144,27 @@ pub fn machine_digest(text: &str, features: Option<&[String]>) -> String {
     digest(&parts)
 }
 
-/// The digest of a properties document and its observers, each by the name a
-/// condition reads it by: the observers are part of what the properties say.
-pub fn properties_digest(text: &str, observers: &[(&str, &str)]) -> String {
+/// The digest of a properties document, its observers, each by the name a
+/// condition reads it by, and the modules of the promise it declares the
+/// machine refines (docs/adr/0156, D6), each by its name: the observers and
+/// the promise are part of what the properties say. A document that declares
+/// no refinement has the digest it had before refinements were declared.
+pub fn properties_digest(
+    text: &str,
+    observers: &[(&str, &str)],
+    promise: &[(&str, &str)],
+) -> String {
     let mut parts: Vec<&[u8]> = vec![text.as_bytes()];
     for (id, observer) in observers {
         parts.push(id.as_bytes());
         parts.push(observer.as_bytes());
+    }
+    if !promise.is_empty() {
+        parts.push(b"promise".as_slice());
+        for (module, written) in promise {
+            parts.push(module.as_bytes());
+            parts.push(written.as_bytes());
+        }
     }
     digest(&parts)
 }
@@ -693,6 +713,7 @@ fn judge_coverage(
             },
             properties: documents.properties.clone(),
             observers: documents.observers.clone(),
+            promise: documents.promise.clone(),
             exploration: documents.exploration.clone(),
         };
         let altered = match super::properties::write(&altered_documents) {
@@ -735,17 +756,26 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// Write the machine's model and the properties module into `dir`, where
-/// every run reads them beside the semantics each run is staged with
-/// (`super::stage_modules`).
+/// Write the machine's model, the properties module and the modules of the
+/// promise the properties declare the machine refines (docs/adr/0156, D6)
+/// into `dir`, where every run reads them beside the semantics each run is
+/// staged with (`super::stage_modules`).
 fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
+    let promise = written
+        .refinement
+        .iter()
+        .flat_map(|refinement| &refinement.modules)
+        .map(|(module, text)| (module.as_str(), text.as_str()));
     for (module, text) in [
         (
             written.machine.module.as_str(),
             written.machine.text.as_str(),
         ),
         (written.module.as_str(), written.text.as_str()),
-    ] {
+    ]
+    .into_iter()
+    .chain(promise)
+    {
         let path = dir.join(format!("{module}.tla"));
         std::fs::write(&path, text).map_err(|e| FormalError::ToolUnavailable {
             tool: "a working directory".to_string(),
@@ -934,6 +964,24 @@ impl Runner<'_> {
                     (Spec::Live, Check::Property(operator), tlc::LIVENESS)
                 };
                 let answer = self.run(spec, check)?;
+                let verdict = classify(&answer, violated, holding);
+                if scenario {
+                    self.read_scenario(verdict, &answer.output)
+                } else {
+                    verdict
+                }
+            }
+            Judged::Refinement => {
+                // docs/adr/0156, D6: a refinement is a safety part and a
+                // liveness part, and TLC ends a run that breaks the first
+                // with its safety status and one that breaks the second with
+                // its liveness status; either is a violation.
+                let answer = self.run(Spec::Refine, Check::Property(operator))?;
+                let violated = if answer.status == tlc::SAFETY {
+                    tlc::SAFETY
+                } else {
+                    tlc::LIVENESS
+                };
                 let verdict = classify(&answer, violated, holding);
                 if scenario {
                     self.read_scenario(verdict, &answer.output)
@@ -1312,11 +1360,11 @@ mod tests {
     /// digest.
     #[test]
     fn the_properties_digest_covers_each_observer_by_its_name() {
-        let alone = properties_digest("p", &[]);
-        let observed = properties_digest("p", &[("since", "s")]);
-        let renamed = properties_digest("p", &[("after", "s")]);
-        let edited = properties_digest("p", &[("since", "t")]);
-        let shifted = properties_digest("ps", &[("ince", "s")]);
+        let alone = properties_digest("p", &[], &[]);
+        let observed = properties_digest("p", &[("since", "s")], &[]);
+        let renamed = properties_digest("p", &[("after", "s")], &[]);
+        let edited = properties_digest("p", &[("since", "t")], &[]);
+        let shifted = properties_digest("ps", &[("ince", "s")], &[]);
         let all = [&alone, &observed, &renamed, &edited, &shifted];
         for (at, one) in all.iter().enumerate() {
             assert_eq!(one.len(), 64);
@@ -1324,6 +1372,55 @@ mod tests {
                 assert_ne!(one, other);
             }
         }
+    }
+
+    /// docs/adr/0156, D6: the promise a refinement names is part of what the
+    /// properties say. Turns red if a module of the promise, its name or its
+    /// text, stops moving the digest, if a promise may be read as an
+    /// observer, or if a document that declares no refinement stops having the
+    /// digest it had before refinements were declared.
+    #[test]
+    fn the_properties_digest_covers_each_module_of_the_promise() {
+        let alone = properties_digest("p", &[], &[]);
+        assert_eq!(alone, digest(&[b"p".as_slice()]));
+        let promised = properties_digest("p", &[], &[("Service", "s")]);
+        let renamed = properties_digest("p", &[], &[("Other", "s")]);
+        let edited = properties_digest("p", &[], &[("Service", "t")]);
+        let extended = properties_digest("p", &[], &[("Service", "s"), ("Base", "b")]);
+        let observed = properties_digest("p", &[("Service", "s")], &[]);
+        let all = [&alone, &promised, &renamed, &edited, &extended, &observed];
+        for (at, one) in all.iter().enumerate() {
+            assert_eq!(one.len(), 64);
+            for other in &all[at + 1..] {
+                assert_ne!(one, other);
+            }
+        }
+    }
+
+    /// docs/adr/0156, D6: a refinement's verdict is recorded in its own form,
+    /// and a vacuous one is refused by name. Turns red if the schema refuses
+    /// the form, or if the refusal names the refinement otherwise.
+    #[test]
+    fn a_refinement_is_recorded_in_its_form() {
+        let vacuous = judgement(vec![(
+            "REF-1",
+            "refines",
+            Verdict::Vacuous {
+                part: "every step of TurnstileService".to_string(),
+                by: false,
+            },
+        )]);
+        assert_eq!(schema_errors(&vacuous.to_text()), Vec::<String>::new());
+        match vacuous.failure("p.scxml") {
+            Some(FormalError::PropertyRefused { refusals, .. }) => assert_eq!(
+                refusals,
+                ["`REF-1` (<sce:refines>): vacuous: it holds though `every step of TurnstileService` is replaced by false, so it passes for nothing in that part"]
+            ),
+            other => panic!("expected formal/property-refused, got {other:?}"),
+        }
+        let held = judgement(vec![("REF-1", "refines", Verdict::HoldsOfTheWholeSpace)]);
+        assert_eq!(schema_errors(&held.to_text()), Vec::<String>::new());
+        assert!(held.failure("p.scxml").is_none());
     }
 
     /// Turns red if a violation or a property not judged is let through, a

@@ -73,7 +73,7 @@ static SECTION: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The start of a definition of a module, and its name.
-static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^([A-Za-z]\w*)(\([^)]*\))?\s*==").expect("the definition's pattern")
 });
 
@@ -277,7 +277,7 @@ fn layout_free(text: &str) -> String {
 /// A TLA+ module without its comments and the space they left. A line that
 /// was indented keeps one space before it, so a definition inside a LET or a
 /// conjunction is not read as one of the module's.
-fn uncommented(module: &str) -> String {
+pub(super) fn uncommented(module: &str) -> String {
     let text = BLOCK_COMMENT.replace_all(module, " ");
     text.lines()
         .map(|line| {
