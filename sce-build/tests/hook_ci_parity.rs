@@ -981,7 +981,10 @@ fn every_apt_sourced_tool_is_installed_by_the_requiring_lane() {
 /// requiring lane installs. The lane installs it through
 /// `.github/actions/install-rust`, which installs the release
 /// `rust-toolchain.toml` pins with the minimal profile and the components
-/// that file lists, so a component the file does not list is not there.
+/// that file lists (with those of the release table of `bx.toml` beside
+/// them), and a checkout's rustup installs that file's alone, so a
+/// component the file does not list is not there everywhere the harness
+/// runs.
 #[test]
 fn every_rustup_component_tool_is_installed_by_the_requiring_lane() {
     use sce_build::toolchain::{ToolSource, HARNESS_TOOLS};

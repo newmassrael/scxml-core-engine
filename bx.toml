@@ -253,7 +253,9 @@ prefix_file = "bin/mnemosyne-cli"
 # is absent. Its targets are every one a gate builds for: thumbv7em-none-eabihf and
 # thumbv6m-none-eabi (`nostd-mcu` and the codec frame probe it runs), wasm32-unknown-unknown
 # (`wasm32-scenarios`, and the visualizer's wasm-pack build) and wasm32-unknown-emscripten (the
-# ECMAScript frontend of both emscripten trees).
+# ECMAScript frontend of both emscripten trees). A hosted lane installs the release with this line's
+# components and targets as well (.github/actions/install-rust reads them here): a gate in an image
+# runs on the lane's release mounted read-only, and no gate adds a part to it.
 [platform.linux.tools.rust]
 version_file = "rust-toolchain.toml"
 version_pattern = '^channel = "([0-9.]+)"'

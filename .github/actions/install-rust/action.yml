@@ -1,20 +1,32 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# The one way a lane installs Rust: the release rust-toolchain.toml pins, with
-# the components and targets it lists, made the job's default toolchain so that
-# a build outside the checkout gets it too. Every lane names this action and
-# none names a channel (`stable` moved to 1.100 on 2026-11-09 and turned main
-# red with no commit); `every-lane-installs-the-pinned-rust` in
-# tools/git-hooks/gate_registry.py refuses a lane that installs Rust another
-# way. Moving the release is the one edit in rust-toolchain.toml, and every
-# lane that installs Rust lists that file and this one in its `paths:`.
+# The one way a lane installs Rust: the release rust-toolchain.toml pins, made
+# the job's default toolchain so that a build outside the checkout gets it too.
+# Every lane names this action and none names a channel (`stable` moved to 1.100
+# on 2026-11-09 and turned main red with no commit);
+# `every-lane-installs-the-pinned-rust` in tools/git-hooks/gate_registry.py
+# refuses a lane that installs Rust another way. Moving the release is the one
+# edit in rust-toolchain.toml, and every lane that installs Rust lists that file
+# and this one in its `paths:`.
 #
-# The file is read by its lines, each value on one line, as
-# scripts/lib/rust_toolchains.sh reads it. The install itself is upstream's
+# WITH WHAT THE GATES BUILD WITH. The components and targets are the ones
+# rust-toolchain.toml lists and the ones on the install line of
+# `[platform.linux.tools.rust]` in bx.toml, the release every gate runs on: a
+# lane's release is then the one a build machine's gates run on, and the
+# registry's self-test holds the first list inside the second. The gates ask
+# no rustup for a part that is missing: a gate in an image (docs/adr/0145) runs
+# on this release mounted read-only, with no rustup beside it, and
+# `rustup target add` there ended the emscripten gates with "command not
+# found" (visualizer-wasm, cpp-suite-wasm and w3c-wasm, from their move into
+# the host image in 4d743cc972c and ccc33d0c0db). A gate whose part changes
+# changes in the same commit as the table, so its lanes start for it.
+#
+# Both files are read by their lines, each value on one line, as
+# scripts/lib/rust_toolchains.sh reads them. The install itself is upstream's
 # action, which also bootstraps rustup in a container image that has none.
 name: Install the pinned Rust release
-description: Installs the Rust release rust-toolchain.toml pins, with the components and targets it lists, as the job's default toolchain.
+description: Installs the Rust release rust-toolchain.toml pins, with the components and targets it and the release table of bx.toml list, as the job's default toolchain.
 
 runs:
   using: composite
@@ -30,13 +42,25 @@ runs:
           echo "::error file=rust-toolchain.toml::no release (x.y.z) on a 'channel = \"...\"' line"
           exit 1
         fi
-        listed() { sed -nE "s/^$1 = \[(.*)\]\$/\1/p" "$file" | tr -d '" '; }
+        install="$(awk '/^\[/ { table = $0 } table == "[platform.linux.tools.rust]" && /^install = / { print; exit }' \
+          "$GITHUB_WORKSPACE/bx.toml")"
+        if [[ -z "$install" ]]; then
+          echo "::error file=bx.toml::no install line in [platform.linux.tools.rust], the release every gate runs on"
+          exit 1
+        fi
+        # One name a line: a list of rust-toolchain.toml, then the `-c` or `-t`
+        # arguments of the release table's install line.
+        listed() { sed -nE "s/^$1 = \[(.*)\]\$/\1/p" "$file" | tr -d '" ' | tr ',' '\n'; }
+        declared() { grep -oE -- "(^| )-$1 [^ \"]+" <<<"$install" | awk '{ print $2 }' || true; }
+        joined() { awk 'NF' | sort -u | paste -sd, -; }
+        components="$({ listed components; declared c; } | joined)"
+        targets="$({ listed targets; declared t; } | joined)"
         {
           echo "channel=$channel"
-          echo "components=$(listed components)"
-          echo "targets=$(listed targets)"
+          echo "components=$components"
+          echo "targets=$targets"
         } >> "$GITHUB_OUTPUT"
-        echo "Rust $channel, components [$(listed components)], targets [$(listed targets)]"
+        echo "Rust $channel, components [$components], targets [$targets]"
 
     # Pinned to a commit, not a branch or a tag, both of which move: the
     # action is the one thing between the pin above and the installed

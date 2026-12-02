@@ -133,10 +133,12 @@ pub enum ToolSource {
     AptPackage(&'static str),
     /// Installed by the lane's Rust toolchain step as a rustup component
     /// (the `components` of `rust-toolchain.toml`, which
-    /// `.github/actions/install-rust` installs). Carries the component
-    /// name: `clippy` provides `clippy-driver`. The profile is minimal, so
-    /// a component that file does not list is absent however common it is
-    /// on a workstation.
+    /// `.github/actions/install-rust` installs with those of the release
+    /// table of `bx.toml` beside them). Carries the component name:
+    /// `clippy` provides `clippy-driver`. The profile is minimal, and a
+    /// checkout's rustup installs what that file lists and nothing else, so
+    /// a component the file does not list is absent however common it is on
+    /// a workstation.
     RustupComponent(&'static str),
 }
 
