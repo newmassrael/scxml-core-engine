@@ -37,8 +37,8 @@ MapHas(m, k) == \E i \in DOMAIN m : m[i][1] = k
 \* @type: (Seq(<<k, v>>), k) => Ok(v) | Fail(Str) | Beyond(UNIT);
 MapGet(m, k) ==
     LET \* @type: (Ok(v) | Fail(Str) | Beyond(UNIT), <<k, v>>) => Ok(v) | Fail(Str) | Beyond(UNIT);
-        Pick(found, entry) == IF entry[1] = k THEN Ok(entry[2]) ELSE found
-    IN ApaFoldSeqLeft(Pick, Fail(OutOfRange), m)
+        ValueAtKey(found, entry) == IF entry[1] = k THEN Ok(entry[2]) ELSE found
+    IN ApaFoldSeqLeft(ValueAtKey, Fail(OutOfRange), m)
 
 \* The number of entries, len(m).
 \* @type: Seq(<<k, v>>) => Int;
@@ -68,8 +68,8 @@ MapPut(m, k, v, capacity) ==
 \* @type: (Seq(<<k, v>>), k) => [map: Seq(<<k, v>>), outcome: Str];
 MapRemove(m, k) ==
     LET \* @type: <<k, v>> => Bool;
-        Kept(entry) == entry[1] # k
-    IN [map |-> SelectSeq(m, Kept), outcome |-> IF MapHas(m, k) THEN "removed" ELSE "absent"]
+        OtherKey(entry) == entry[1] # k
+    IN [map |-> SelectSeq(m, OtherKey), outcome |-> IF MapHas(m, k) THEN "removed" ELSE "absent"]
 
 \* The map with no entry.
 \* @type: Seq(<<k, v>>) => Seq(<<k, v>>);
@@ -108,8 +108,8 @@ SetPut(s, k, capacity) ==
 \* @type: (Seq(k), k) => [set: Seq(k), outcome: Str];
 SetRemove(s, k) ==
     LET \* @type: k => Bool;
-        Kept(x) == x # k
-    IN [set |-> SelectSeq(s, Kept), outcome |-> IF SetHas(s, k) THEN "removed" ELSE "absent"]
+        OtherElement(x) == x # k
+    IN [set |-> SelectSeq(s, OtherElement), outcome |-> IF SetHas(s, k) THEN "removed" ELSE "absent"]
 
 \* The predicate of a map<K, V>[n], with P and Q the predicates of K and V:
 \* no two keys equal, at most n entries.

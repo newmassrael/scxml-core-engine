@@ -61,6 +61,15 @@ Bits(w) ==
       [] w \in {"int32", "uint32"} -> 32
       [] OTHER -> 64
 
+\* 2^16, the factor every limit and span past TLC's range is written with.
+\* Such a value is a product of numerals TLC reads, never a numeral: TLC
+\* refuses a numeral past its range when it reads the module, whether or
+\* not it is evaluated, and forms a product only where it is evaluated,
+\* which under CutToTLC no such limit or span is. Apalache reads the same
+\* product as the number it is.
+\* @type: Int;
+TwoTo16 == 65536
+
 \* The least and the greatest value of the width, exactly. A limit past
 \* TLC's range is read only where CutToTLC is false.
 \* @type: Str => Int;
@@ -68,7 +77,7 @@ ExactLow(w) ==
     CASE w = "int8" -> -128
       [] w = "int16" -> -32768
       [] w = "int32" -> TLCMin
-      [] w = "int64" -> -9223372036854775808
+      [] w = "int64" -> -(32768 * TwoTo16 * TwoTo16 * TwoTo16)
       [] OTHER -> 0
 
 \* @type: Str => Int;
@@ -76,11 +85,11 @@ ExactHigh(w) ==
     CASE w = "int8" -> 127
       [] w = "int16" -> 32767
       [] w = "int32" -> TLCMax
-      [] w = "int64" -> 9223372036854775807
+      [] w = "int64" -> 32768 * TwoTo16 * TwoTo16 * TwoTo16 - 1
       [] w = "uint8" -> 255
       [] w = "uint16" -> 65535
-      [] w = "uint32" -> 4294967295
-      [] OTHER -> 18446744073709551615
+      [] w = "uint32" -> TwoTo16 * TwoTo16 - 1
+      [] OTHER -> TwoTo16 * TwoTo16 * TwoTo16 * TwoTo16 - 1
 
 \* The limits of the width as the checker at hand holds it: under CutToTLC,
 \* the width's range within TLC's, so a limit past TLC's range is not formed.
@@ -96,8 +105,8 @@ High(w) == IF CutToTLC /\ Wide(w) THEN TLCMax ELSE ExactHigh(w)
 Span(w) ==
     CASE w \in {"int8", "uint8"} -> 256
       [] w \in {"int16", "uint16"} -> 65536
-      [] w \in {"int32", "uint32"} -> 4294967296
-      [] OTHER -> 18446744073709551616
+      [] w \in {"int32", "uint32"} -> TwoTo16 * TwoTo16
+      [] OTHER -> TwoTo16 * TwoTo16 * TwoTo16 * TwoTo16
 
 \* The predicate of an integer of width w. A value TLC holds is in the width
 \* exactly when it is within the clipped limits, since both lie in TLC's range.
@@ -127,8 +136,8 @@ Utf8Width(c) ==
 \* @type: Seq(Int) => Int;
 Utf8Length(t) ==
     LET \* @type: (Int, Int) => Int;
-        Add(n, c) == n + Utf8Width(c)
-    IN ApaFoldSeqLeft(Add, 0, t)
+        AddUtf8Width(n, c) == n + Utf8Width(c)
+    IN ApaFoldSeqLeft(AddUtf8Width, 0, t)
 
 \* What a text's bound is counted in.
 \* @type: Seq(Int) => Int;

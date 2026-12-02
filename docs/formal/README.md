@@ -279,7 +279,11 @@ module `Apalache` where a sequence is built from a set (`MkSeq`), a sequence var
 recursion is written as a fold (`ApaFoldSeqLeft`, `ApaFoldSet`: Apalache reads no `RECURSIVE`), and the standard
 module `Variants` where a value is one of several shapes (an event: `Variant`, `VariantTag`, `VariantGetOrElse`); TLC
 reads both from the pinned Apalache, and `sce-codegen formal install` refuses a place that holds the release without
-them. Each constant and variable carries Apalache's type in a comment
+them. Two rules of the fragment hold every module a document's model is flattened with: no
+numeral past TLC's range, which TLC refuses as it reads the module even where it is never evaluated (a larger value is
+a product of numerals TLC reads, formed only where it is evaluated), and no two definitions, a `LET`'s among them,
+of one name, which Apalache refuses once it flattens the modules into one specification
+(`the_semantics_is_read_whole_by_both_checkers`). Each constant and variable carries Apalache's type in a comment
 (`@type:`), which TLC reads as a comment.
 
 ## Running them
