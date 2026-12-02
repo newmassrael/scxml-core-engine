@@ -1936,6 +1936,21 @@ pub enum DiagnosticCode {
     #[serde(rename = "inductive/bound-below-least-value")]
     InductiveBoundBelowLeastValue,
 
+    // ── docs/adr/0170, D1 and its amendment of order step 2: a seam document,
+    //    judged before anything is generated.
+    /// A type a seam's field, parameter or result does not take.
+    #[serde(rename = "validation/seam-type-unbounded")]
+    ValidationSeamTypeUnbounded,
+    /// A name a seam's contract would read two ways.
+    #[serde(rename = "validation/seam-name-taken")]
+    ValidationSeamNameTaken,
+    /// A declared failure that names no variant of its operation's result.
+    #[serde(rename = "validation/seam-outcome-undeclared")]
+    ValidationSeamOutcomeUndeclared,
+    /// An init whose result leaves no success, or more than one.
+    #[serde(rename = "validation/seam-init-success")]
+    ValidationSeamInitSuccess,
+
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
     //    `--no-std` is passed to `sce-codegen generate -l rust` and
@@ -4678,6 +4693,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         InductiveUninhabited,
         InductiveMemberNameTaken,
         InductiveBoundBelowLeastValue,
+        ValidationSeamTypeUnbounded,
+        ValidationSeamNameTaken,
+        ValidationSeamOutcomeUndeclared,
+        ValidationSeamInitSuccess,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5251,6 +5270,10 @@ impl DiagnosticCode {
                 Some("ADR 0164 D2")
             }
             InductiveBoundBelowLeastValue => Some("ADR 0164 D3"),
+            ValidationSeamTypeUnbounded
+            | ValidationSeamNameTaken
+            | ValidationSeamOutcomeUndeclared
+            | ValidationSeamInitSuccess => Some("ADR 0170 D1"),
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
@@ -6950,6 +6973,10 @@ impl DiagnosticCode {
             | InductiveUninhabited
             | InductiveMemberNameTaken
             | InductiveBoundBelowLeastValue
+            | ValidationSeamTypeUnbounded
+            | ValidationSeamNameTaken
+            | ValidationSeamOutcomeUndeclared
+            | ValidationSeamInitSuccess
             | ValidationMigrationChainBroken => DerivationClass::ProductOnly,
         }
     }
@@ -7395,6 +7422,10 @@ impl DiagnosticCode {
             InductiveUninhabited => "inductive/uninhabited",
             InductiveMemberNameTaken => "inductive/member-name-taken",
             InductiveBoundBelowLeastValue => "inductive/bound-below-least-value",
+            ValidationSeamTypeUnbounded => "validation/seam-type-unbounded",
+            ValidationSeamNameTaken => "validation/seam-name-taken",
+            ValidationSeamOutcomeUndeclared => "validation/seam-outcome-undeclared",
+            ValidationSeamInitSuccess => "validation/seam-init-success",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -9646,6 +9677,57 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 bound.to_string(),
                 least.to_string(),
             ],
+        },
+        // ── docs/adr/0170, D1: the refusals of a seam document. Each repair
+        //    is the author's (a type, a name, a variant), so none carries a
+        //    `Fix`; the type a place admits is `expected`.
+        ValidationError::SeamTypeUnbounded {
+            element,
+            written,
+            admitted,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamTypeUnbounded,
+            stage: Stage::Validation,
+            expected: Some(admitted.clone()),
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), written.clone()],
+        },
+        ValidationError::SeamNameTaken {
+            element,
+            name,
+            taken_by,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamNameTaken,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(name.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), name.clone(), taken_by.clone()],
+        },
+        ValidationError::SeamOutcomeUndeclared {
+            element,
+            outcome,
+            result,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamOutcomeUndeclared,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(outcome.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), outcome.clone(), result.clone()],
+        },
+        ValidationError::SeamInitSuccess {
+            document,
+            result,
+            successes,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamInitSuccess,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(result.clone()),
+            fix: None,
+            key_fragments: vec![document.clone(), result.clone(), successes.clone()],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -15841,7 +15923,7 @@ mod tests {
             (
                 "forge/unsupported-kind",
                 ValidationError::UnsupportedKind("bogus".into()).into(),
-                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive"]}}"#,
+                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive","seam"]}}"#,
             ),
             (
                 "forge/duplicate-id",
@@ -16261,6 +16343,58 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:50aeda0a35cf4b33","code":"inductive/bound-below-least-value","stage":"validation","spec":"ADR 0164 D3","message":"<data id=\"config\">: `union:Config[2]` bounds a value of the member 'config_value/Value' at 2 nodes, and its smallest value holds 3 nodes: the type has no value (docs/adr/0164, D3); raise the bound to at least 3","actual":"2"}"#,
+            ),
+            (
+                // A byte string with no bound in a seam (docs/adr/0170, D1): the
+                // type as written is `actual`, the admitted types `expected`.
+                "forge/seam-type-unbounded",
+                ValidationError::SeamTypeUnbounded {
+                    element: "<sce:field name=\"sent\">".into(),
+                    written: "bytes".into(),
+                    admitted: crate::forge::seam::VALUE_TYPES
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:d41472e8a4d7dd44","code":"validation/seam-type-unbounded","stage":"validation","spec":"ADR 0170 D1","message":"<sce:field name=\"sent\">: `bytes` is no type a seam takes here: every value a seam holds or passes is of a bounded type, so its contract module is finite (docs/adr/0170, D1); the types admitted here are bool, uint8, uint16, uint32, uint64, int8, int16, int32, int64, enum:<alias>, bytes[N], list<T>[N..N] of one of those but bytes[N]","expected":["bool","uint8","uint16","uint32","uint64","int8","int16","int32","int64","enum:<alias>","bytes[N]","list<T>[N..N] of one of those but bytes[N]"],"actual":"bytes"}"#,
+            ),
+            (
+                // A parameter named as the contract's `result` (docs/adr/0170,
+                // D1): the name is `actual`.
+                "forge/seam-name-taken",
+                ValidationError::SeamNameTaken {
+                    element: "<sce:param name=\"result\">".into(),
+                    name: "result".into(),
+                    taken_by: "the operation's result, which its postcondition reads as `result`"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f7f224bb13037602","code":"validation/seam-name-taken","stage":"validation","spec":"ADR 0170 D1","message":"<sce:param name=\"result\">: the name 'result' is taken by the operation's result, which its postcondition reads as `result`: a name a seam's contract reads stands for one thing in its scope, and `result`, `world` and `old` are the contract's own (docs/adr/0170, D1)","actual":"result"}"#,
+            ),
+            (
+                // A declared failure no variant of the result names
+                // (docs/adr/0170, D1): the outcome is `actual`.
+                "forge/seam-outcome-undeclared",
+                ValidationError::SeamOutcomeUndeclared {
+                    element: "<sce:operation name=\"tx\">".into(),
+                    outcome: "lost".into(),
+                    result: "enum:tx_result".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:d9a27e5e97c3157d","code":"validation/seam-outcome-undeclared","stage":"validation","spec":"ADR 0170 D1","message":"<sce:operation name=\"tx\">: the declared failure 'lost' is no variant of the result `enum:tx_result`: a failure is an outcome of the result's enumeration that the caller handles (docs/adr/0170, D1)","actual":"lost"}"#,
+            ),
+            (
+                // An init that declares no failure, so two variants are left as
+                // its success (docs/adr/0170, D1): the result is `actual`.
+                "forge/seam-init-success",
+                ValidationError::SeamInitSuccess {
+                    document: "link_tx".into(),
+                    result: "enum:init_outcome".into(),
+                    successes: "`ready`, `refused`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:56a9eaa57aec0e26","code":"validation/seam-init-success","stage":"validation","spec":"ADR 0170 D1","message":"seam 'link_tx': the init's result `enum:init_outcome` leaves `ready`, `refused` as its success: the variants of an init's result but one are declared failures, and that one is the success the generated `init` returns its state for (docs/adr/0170, D1); declare every other variant with <sce:fails outcome>","actual":"enum:init_outcome"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -24469,6 +24603,12 @@ mod tests {
             | InductiveUninhabited
             | InductiveMemberNameTaken
             | InductiveBoundBelowLeastValue => NeutralOrDeterministic,
+            // docs/adr/0170, D1: each repair is the author's choice of a type, a
+            // name or a variant, and none is offered.
+            ValidationSeamTypeUnbounded
+            | ValidationSeamNameTaken
+            | ValidationSeamOutcomeUndeclared
+            | ValidationSeamInitSuccess => NeutralOrDeterministic,
         }
     }
 
@@ -25234,7 +25374,11 @@ mod tests {
                 | InductiveMemberNotRecursive
                 | InductiveUninhabited
                 | InductiveMemberNameTaken
-                | InductiveBoundBelowLeastValue => true,
+                | InductiveBoundBelowLeastValue
+                | ValidationSeamTypeUnbounded
+                | ValidationSeamNameTaken
+                | ValidationSeamOutcomeUndeclared
+                | ValidationSeamInitSuccess => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -26479,6 +26623,12 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | InductiveUninhabited
             | InductiveMemberNameTaken
             | InductiveBoundBelowLeastValue => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0170, D1: placed on the element of the seam document the
+            // refusal is about, through `Located`; no scenario raises one yet.
+            ValidationSeamTypeUnbounded
+            | ValidationSeamNameTaken
+            | ValidationSeamOutcomeUndeclared
+            | ValidationSeamInitSuccess => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

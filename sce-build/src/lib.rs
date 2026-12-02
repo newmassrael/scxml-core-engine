@@ -5922,6 +5922,11 @@ pub fn compile_forge_from_parsed(
     // read (docs/adr/0164, D1 to D3).
     forge::inductive::check(parsed, base_dir, label.diagnostic_label)?;
 
+    // A seam's declared failures, its init's one success, its initial
+    // variants and every contract it states, in the scope each reads, judged
+    // where the enumerations it imports are read (docs/adr/0170, D1).
+    forge::seam::check(parsed, base_dir, label.diagnostic_label)?;
+
     // A test template's positions below a field of an imported record or a
     // case of an imported union are typed by those documents, and its
     // references by the templates they name: what the parser could not ask
@@ -6196,7 +6201,10 @@ pub(crate) fn judge_algorithm_body(
     forge::static_enum::check_algorithm(m, imports)?;
     // An optional record stands only where an optional record of its own schema
     // is declared: the identity its type does not carry.
-    forge::optional_record_call::check_algorithm(m, imports)
+    forge::optional_record_call::check_algorithm(m, imports)?;
+    // What the algorithm promises when it returns, typed in the scope of its
+    // parameters and its return (docs/adr/0170, D1).
+    forge::contract::check_algorithm(m, imports)
 }
 
 /// Multi-doc compile entry point — SCE Protocol-Synthesis RFC §synth-5-D worker
@@ -11642,7 +11650,11 @@ fn discover_stateful_member_methods(
         | ForgeDocument::View(_)
         // An inductive document declares types, each named through an import
         // of one member (docs/adr/0164, D1); nothing is called on its alias.
-        | ForgeDocument::Inductive(_) => Vec::new(),
+        | ForgeDocument::Inductive(_)
+        // A seam's operations are called by the bodies that implement and use
+        // it, through its generated interface (docs/adr/0170, D2), never on an
+        // alias of an expression.
+        | ForgeDocument::Seam(_) => Vec::new(),
     }
 }
 

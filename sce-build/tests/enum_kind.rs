@@ -61,8 +61,8 @@ fn forge_kind_enum_count_is_thirty_three() {
     // section 1); the six kinds of the test profile the 24th to the 29th
     // (docs/adr/0091, section 2); Properties and Exploration the 30th and
     // 31st (docs/adr/0115, D15); View the 32nd (docs/adr/0151, D1); Inductive
-    // the 33rd (docs/adr/0164, D1).
-    assert_eq!(ForgeKind::ALL_ATTR_NAMES.len(), 33);
+    // the 33rd (docs/adr/0164, D1); Seam the 34th (docs/adr/0170, D1).
+    assert_eq!(ForgeKind::ALL_ATTR_NAMES.len(), 34);
 }
 
 // ── codegen_matrix gate (6-backend lockstep) ────────────────────

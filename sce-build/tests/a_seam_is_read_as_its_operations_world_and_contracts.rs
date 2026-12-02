@@ -1,0 +1,756 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A seam is read as its operations, its abstract state, its world and their
+//! contracts, and refused by the rule it breaks (docs/adr/0170, D1 and the
+//! amendment of order step 2).
+//!
+//! # What is held
+//!
+//! - The standard library's `link_tx`, the example the decision writes, is
+//!   accepted by `check` and named a seam on its manifest, and a backend that
+//!   does not generate a seam, named on the command line, refuses it by name.
+//! - Each rule the reader holds a document to alone is refused with its own
+//!   code: a type that is not one of the bounded types of a seam
+//!   (`validation/seam-type-unbounded`, exit 3), a name a scope holds already
+//!   (`validation/seam-name-taken`), a declared failure on a result that is no
+//!   enumeration (`validation/seam-outcome-undeclared`), and the shapes every
+//!   kind refuses (a missing or a malformed attribute, a second element of
+//!   one, a seam of no operation).
+//! - Each rule that needs the imported enumerations is refused where they are
+//!   read: a failure no variant of its result, an init whose result leaves
+//!   other than one success (`validation/seam-init-success`), an initial
+//!   variant its enumeration does not declare.
+//! - Each contract is one expression of the one language, typed in its scope:
+//!   `old(e)` in a postcondition alone, of one argument, never nested and
+//!   never of `result`; no text or byte string constant and no reading of
+//!   one byte in a seam's contract; a condition that is a truth value; and
+//!   no name its scope does not hold.
+//! - An algorithm's `<sce:ensure>` is typed in the scope of its parameters
+//!   and `result`, and reads back from its pseudocode rendering.
+//!
+//! Every document is run through the binary an author's goes through, with
+//! no backend named: the rules are judged before a backend is chosen, and a
+//! backend that does not generate a seam records its refusal and does not
+//! fail the check.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use sce_build::forge::model::ForgeDocument;
+use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::unpseudo;
+use sce_build::DocumentLabel;
+
+fn codegen_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// `sce-codegen --error-format=json check <file> <extra>`, run in `dir`.
+fn check(dir: &Path, file: &str, extra: &[&str]) -> Output {
+    Command::new(codegen_bin())
+        .current_dir(dir)
+        .args(["--error-format=json", "check", file])
+        .args(extra)
+        .output()
+        .expect("run sce-codegen")
+}
+
+/// A seam named `name` whose root holds `body`, importing the two standard
+/// enumerations every case may name: `tx_result` (`sent`, `dropped`) and
+/// `init_outcome` (`ready`, `refused`). An import a document does not
+/// name is dropped, never refused.
+fn seam(name: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="{name}">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+{body}
+</scxml>
+"#
+    )
+}
+
+/// The one operation a case that is about something else declares.
+const PLAIN_OPERATION: &str = r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+  </sce:operation>"#;
+
+/// One document and the refusal it earns.
+struct Case {
+    name: &'static str,
+    body: &'static str,
+    code: &'static str,
+    exit: i32,
+}
+
+/// Every refusal of a seam, each by the rule it breaks.
+const CASES: &[Case] = &[
+    // The bounded types (amendment of order step 2, item 2).
+    Case {
+        name: "unbounded_bytes",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="frame" type="bytes"/>
+  </sce:operation>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "text_field",
+        body: r#"  <sce:state>
+    <sce:field name="label" type="string[8]" initial=""/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "list_of_open_length",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="frames" type="list&lt;uint8&gt;[4]"/>
+  </sce:operation>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "float_result",
+        body: r#"  <sce:operation name="tx" result="float64"/>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "handle_outside_a_world_call",
+        body: r#"  <sce:world>
+    <sce:handle name="frame_buffer"/>
+  </sce:world>
+  <sce:operation name="tx">
+    <sce:param name="buffer" type="handle:frame_buffer"/>
+  </sce:operation>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "undeclared_handle",
+        body: r#"  <sce:world>
+    <sce:handle name="frame_buffer"/>
+    <sce:call name="release">
+      <sce:param name="buffer" type="handle:frame_pool"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/invalid-attribute",
+        exit: 3,
+    },
+    // The names of each scope (item 4).
+    Case {
+        name: "param_named_result",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="result" type="uint8"/>
+  </sce:operation>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    Case {
+        name: "param_shadows_a_field",
+        body: r#"  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:param name="open" type="bool"/>
+  </sce:operation>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    Case {
+        name: "handle_and_field_of_one_name",
+        body: r#"  <sce:world>
+    <sce:handle name="slot"/>
+    <sce:world-state>
+      <sce:field name="slot" type="uint8" initial="0"/>
+    </sce:world-state>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    Case {
+        name: "operation_named_init",
+        body: r#"  <sce:operation name="init"/>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    Case {
+        name: "two_operations_of_one_name",
+        body: r#"  <sce:operation name="tx"/>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    // The declared failures (item 6).
+    Case {
+        name: "failure_of_no_result",
+        body: r#"  <sce:operation name="tx">
+    <sce:fails outcome="dropped"/>
+  </sce:operation>"#,
+        code: "validation/seam-outcome-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "failure_of_a_number",
+        body: r#"  <sce:operation name="tx" result="uint8">
+    <sce:fails outcome="dropped"/>
+  </sce:operation>"#,
+        code: "validation/seam-outcome-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "failure_no_variant_names",
+        body: r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:fails outcome="lost"/>
+  </sce:operation>"#,
+        code: "validation/seam-outcome-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "init_of_two_successes",
+        body: r#"  <sce:init result="enum:init_outcome"/>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-init-success",
+        exit: 3,
+    },
+    Case {
+        name: "init_of_no_success",
+        body: r#"  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="ready"/>
+    <sce:fails outcome="refused"/>
+  </sce:init>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-init-success",
+        exit: 3,
+    },
+    Case {
+        name: "init_of_a_number",
+        body: r#"  <sce:init result="uint8"/>
+  <sce:operation name="tx"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    // The initial values (item 3).
+    Case {
+        name: "field_without_initial",
+        body: r#"  <sce:state>
+    <sce:field name="open" type="bool"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/missing-attribute",
+        exit: 3,
+    },
+    Case {
+        name: "initial_not_a_truth_value",
+        body: r#"  <sce:state>
+    <sce:field name="open" type="bool" initial="yes"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "initial_byte_string",
+        body: r#"  <sce:state>
+    <sce:field name="last" type="bytes[4]" initial="ab"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "initial_variant_undeclared",
+        body: r#"  <sce:state>
+    <sce:field name="last" type="enum:tx_result" initial="lost"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/invalid-attribute",
+        exit: 3,
+    },
+    // The eventual return (item 7) and the shapes every kind refuses.
+    Case {
+        name: "returns_within_nothing",
+        body: r#"  <sce:operation name="tx">
+    <sce:returns within="0ms"/>
+  </sce:operation>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "two_states",
+        body: r#"  <sce:state/>
+  <sce:state/>
+  <sce:operation name="tx"/>"#,
+        code: "validation/duplicate-id",
+        exit: 3,
+    },
+    Case {
+        name: "no_operation",
+        body: r#"  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>"#,
+        code: "validation/empty-collection",
+        exit: 3,
+    },
+    // The contracts (items 3 to 5).
+    Case {
+        name: "old_in_a_precondition",
+        body: r#"  <sce:state>
+    <sce:field name="count" type="uint8" initial="0"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:require cond="old(count) &lt; 8"/>
+  </sce:operation>"#,
+        code: "expression/unsupported-construct",
+        exit: 4,
+    },
+    Case {
+        name: "old_inside_old",
+        body: r#"  <sce:state>
+    <sce:field name="count" type="uint8" initial="0"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:ensure cond="count === old(old(count))"/>
+  </sce:operation>"#,
+        code: "expression/unsupported-construct",
+        exit: 4,
+    },
+    Case {
+        name: "old_of_result",
+        body: r#"  <sce:operation name="tx" result="uint8">
+    <sce:ensure cond="result === old(result)"/>
+  </sce:operation>"#,
+        code: "expression/unsupported-construct",
+        exit: 4,
+    },
+    Case {
+        name: "byte_string_constant",
+        body: r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+    <sce:require cond="frame === 'ab'"/>
+  </sce:operation>"#,
+        code: "expression/unsupported-construct",
+        exit: 4,
+    },
+    Case {
+        name: "one_byte_read",
+        body: r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+    <sce:require cond="frame[0] === 1"/>
+  </sce:operation>"#,
+        code: "expression/unsupported-construct",
+        exit: 4,
+    },
+    Case {
+        name: "condition_of_an_enumeration",
+        body: r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:ensure cond="result"/>
+  </sce:operation>"#,
+        code: "expression/unsupported-construct",
+        exit: 4,
+    },
+    Case {
+        name: "name_out_of_scope",
+        body: r#"  <sce:operation name="tx" result="uint8">
+    <sce:ensure cond="result &lt; limit"/>
+  </sce:operation>"#,
+        code: "expression/unknown-identifier",
+        exit: 4,
+    },
+    Case {
+        name: "world_field_in_a_world_call",
+        body: r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="transmit" result="uint8">
+      <sce:ensure cond="result === world.sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "expression/unknown-identifier",
+        exit: 4,
+    },
+];
+
+/// The one diagnostic record a refused `check` writes, and its exit code.
+fn refusal(dir: &Path, file: &str) -> Result<(i32, serde_json::Value), String> {
+    let output = check(dir, file, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() {
+        return Err(format!("accepted the document; stderr: {stderr}"));
+    }
+    let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    let record = match lines.as_slice() {
+        [one] => serde_json::from_str(one).map_err(|e| format!("{e}: {stderr}"))?,
+        _ => return Err(format!("expected one record:\n{stderr}")),
+    };
+    Ok((output.status.code().unwrap_or(-1), record))
+}
+
+#[test]
+fn each_rule_of_a_seam_is_refused_by_its_code() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut failures = Vec::new();
+    for case in CASES {
+        let file = format!("{}.scxml", case.name);
+        std::fs::write(dir.path().join(&file), seam(case.name, case.body)).expect("write case");
+        match refusal(dir.path(), &file) {
+            Ok((exit, record)) => {
+                if record["code"] != case.code || exit != case.exit {
+                    failures.push(format!(
+                        "{}: {} (exit {exit}), want {} (exit {}): {record}",
+                        case.name, record["code"], case.code, case.exit
+                    ));
+                }
+            }
+            Err(why) => failures.push(format!("{}: {why}", case.name)),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases are not refused by their rule:\n{}",
+        failures.len(),
+        CASES.len(),
+        failures.join("\n")
+    );
+}
+
+/// The refusal of an unbounded type names what it read and every type a
+/// seam takes, so the author reads the repair in the record.
+#[test]
+fn an_unbounded_type_is_refused_with_the_types_a_seam_takes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let case = &CASES[0];
+    std::fs::write(
+        dir.path().join("unbounded_bytes.scxml"),
+        seam(case.name, case.body),
+    )
+    .expect("write case");
+    let (exit, record) = refusal(dir.path(), "unbounded_bytes.scxml").expect("refused");
+    assert_eq!(exit, 3, "{record}");
+    assert_eq!(record["code"], "validation/seam-type-unbounded", "{record}");
+    assert_eq!(record["actual"], "bytes", "{record}");
+    let expected: Vec<&str> = sce_build::forge::seam::VALUE_TYPES.to_vec();
+    assert_eq!(record["expected"], serde_json::json!(expected), "{record}");
+}
+
+/// The standard library's transmit seam, the decision's example, is accepted
+/// and named a seam on its manifest; each of its contracts is judged in its
+/// scope (the world call's reads `sent` by name, the operation's
+/// `world.sent`), so a reading in the other's scope would have refused it.
+#[test]
+fn the_standard_transmit_seam_is_accepted_as_a_seam() {
+    let output = check(&repo_root(), "stdlib/link/link_tx.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("check writes one manifest line");
+    assert_eq!(
+        manifest["document_kind"]["name"], "seam",
+        "the manifest names another kind: {manifest}"
+    );
+}
+
+/// Every form a seam's document takes, in one document: a world of a handle,
+/// a world state of a fixed array and a call over the handle, an abstract state
+/// of each bounded type, an init with a parameter and a declared failure, and
+/// operations whose contracts read `slice`, `len`, `old`, `world` and an
+/// enumeration's variant.
+const EVERY_FORM: &str = r#"  <sce:world>
+    <sce:handle name="frame_buffer"/>
+    <sce:world-state>
+      <sce:field name="sent" type="bytes[16]" initial=""/>
+      <sce:field name="lent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="borrow" result="optional&lt;handle:frame_buffer&gt;">
+      <sce:ensure cond="lent &gt;= old(lent)"/>
+    </sce:call>
+    <sce:call name="release">
+      <sce:param name="buffer" type="handle:frame_buffer"/>
+      <sce:require cond="lent &gt; 0"/>
+      <sce:ensure cond="lent + 1 === old(lent)"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="open" type="bool" initial="false"/>
+    <sce:field name="count" type="int16" initial="-3"/>
+    <sce:field name="last" type="enum:tx_result" initial="dropped"/>
+    <sce:field name="marks" type="list&lt;uint8&gt;[3..3]" initial="1,2,3"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:param name="budget" type="uint32"/>
+    <sce:fails outcome="refused"/>
+    <sce:require cond="budget &gt; 0"/>
+    <sce:ensure cond="result === init_outcome.ready ? world.lent === 0 : true"/>
+  </sce:init>
+  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[16]"/>
+    <sce:fails outcome="dropped"/>
+    <sce:returns within="250us"/>
+    <sce:require cond="open &amp;&amp; len(frame) &gt; 2"/>
+    <sce:ensure cond="result === tx_result.sent ? slice(world.sent, 0, 2) === slice(frame, 0, 2) : world.sent === old(world.sent)"/>
+    <sce:ensure cond="last === result &amp;&amp; count === old(count) + 1"/>
+  </sce:operation>
+  <sce:operation name="close">
+    <sce:ensure cond="!open"/>
+  </sce:operation>"#;
+
+#[test]
+fn a_seam_of_every_form_is_accepted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("every_form.scxml"),
+        seam("every_form", EVERY_FORM),
+    )
+    .expect("write document");
+    let output = check(dir.path(), "every_form.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// What the reader makes of the document of every form: each declaration in
+/// its place, each type and initial value as written, the duration in
+/// microseconds.
+#[test]
+fn a_seam_is_read_into_its_model() {
+    let text = seam("every_form", EVERY_FORM);
+    let label = DocumentLabel {
+        identifier: "every_form",
+        diagnostic_label: "every_form.scxml",
+    };
+    let parsed = parse_forge_with_imports(&text, label)
+        .expect("the document parses")
+        .expect("the forge entry point claims a seam");
+    let ForgeDocument::Seam(m) = &parsed.document else {
+        panic!("read as {:?}", parsed.document.kind());
+    };
+    assert_eq!(m.name, "every_form");
+    let handles: Vec<&str> = m.world.handles.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(handles, ["frame_buffer"]);
+    let world_state: Vec<&str> = m.world.state.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(world_state, ["sent", "lent"]);
+    let calls: Vec<&str> = m.world.calls.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(calls, ["borrow", "release"]);
+    assert_eq!(
+        m.world.calls[0].result.as_ref().map(ToString::to_string),
+        Some("optional<handle:frame_buffer>".to_string())
+    );
+    assert_eq!(
+        m.world.calls[1].params[0].sce_type.to_string(),
+        "handle:frame_buffer"
+    );
+    let state: Vec<(String, String)> = m
+        .state
+        .iter()
+        .map(|f| (f.name.clone(), f.sce_type.to_string()))
+        .collect();
+    assert_eq!(
+        state,
+        [
+            ("open".to_string(), "bool".to_string()),
+            ("count".to_string(), "int16".to_string()),
+            ("last".to_string(), "enum:tx_result".to_string()),
+            ("marks".to_string(), "list<uint8>[3..3]".to_string()),
+        ]
+    );
+    use sce_build::forge::model::SeamLiteral;
+    assert_eq!(m.state[0].initial, SeamLiteral::Bool(false));
+    assert_eq!(m.state[1].initial, SeamLiteral::Int(-3));
+    assert_eq!(m.state[2].initial, SeamLiteral::Variant("dropped".into()));
+    assert_eq!(
+        m.state[3].initial,
+        SeamLiteral::Array(vec![
+            SeamLiteral::Int(1),
+            SeamLiteral::Int(2),
+            SeamLiteral::Int(3)
+        ])
+    );
+    assert_eq!(m.world.state[0].initial, SeamLiteral::EmptyBytes);
+    let init = m.init.as_ref().expect("the init is read");
+    assert_eq!(init.result.to_string(), "enum:init_outcome");
+    let init_fails: Vec<&str> = init.fails.iter().map(|f| f.outcome.as_str()).collect();
+    assert_eq!(init_fails, ["refused"]);
+    assert_eq!(init.params[0].name, "budget");
+    let ops: Vec<&str> = m.operations.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(ops, ["tx", "close"]);
+    let tx = &m.operations[0];
+    assert_eq!(tx.returns_within_us, Some(250));
+    assert_eq!(tx.requires.len(), 1);
+    assert_eq!(tx.ensures.len(), 2);
+    assert_eq!(tx.requires[0].cond, "open && len(frame) > 2");
+    assert_eq!(m.operations[1].result, None);
+    assert_eq!(m.enum_aliases(), ["tx_result", "init_outcome"]);
+}
+
+/// A backend that does not generate a seam, named on the command line,
+/// refuses the document by name (`generate/unsupported-feature`, exit 7):
+/// the document is read and checked first, and only generating it is
+/// refused (docs/adr/0170, D2).
+#[test]
+fn a_backend_that_does_not_generate_a_seam_refuses_it_by_name() {
+    let output = check(&repo_root(), "stdlib/link/link_tx.scxml", &["-l", "python"]);
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let record: serde_json::Value =
+        serde_json::from_str(stderr.lines().next().unwrap_or("")).expect("one record");
+    assert_eq!(record["code"], "generate/unsupported-feature", "{record}");
+    let message = record["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("seam 'link_tx'") && message.contains("docs/adr/0170, D2"),
+        "{record}"
+    );
+}
+
+/// An algorithm whose signature promises what its return is.
+const ENSURED_ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="ensured_checksum" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes"/>
+    <sce:return type="uint32"/>
+    <sce:ensure cond="result &lt; 256"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="sum" type="uint32" init="0"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(data)">
+      <sce:assign target="sum" expr="(sum + data[i]) % 256"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="sum"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// `ENSURED_ALGORITHM` with its postcondition replaced by `ensure`.
+fn ensured_algorithm_with(ensure: &str) -> String {
+    ENSURED_ALGORITHM.replace(r#"<sce:ensure cond="result &lt; 256"/>"#, ensure)
+}
+
+/// An algorithm's postcondition is typed in the scope of its parameters and
+/// `result` (docs/adr/0170, the amendment of order step 2, item 8): accepted
+/// as written, and refused where it names what its scope does not hold, nests
+/// `old`, or where a parameter takes the name `result` reads its return by.
+#[test]
+fn an_algorithm_postcondition_is_typed_in_its_signatures_scope() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("ensured_checksum.scxml"), ENSURED_ALGORITHM)
+        .expect("write document");
+    let output = check(dir.path(), "ensured_checksum.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let refused = [
+        (
+            "unknown_name",
+            ensured_algorithm_with(r#"<sce:ensure cond="result &lt; limit"/>"#),
+            "expression/unknown-identifier",
+            4,
+        ),
+        (
+            "nested_old",
+            ensured_algorithm_with(r#"<sce:ensure cond="result &lt; old(old(len(data)))"/>"#),
+            "expression/unsupported-construct",
+            4,
+        ),
+        (
+            "number_condition",
+            ensured_algorithm_with(r#"<sce:ensure cond="result + 1"/>"#),
+            "expression/type-mismatch",
+            4,
+        ),
+        (
+            "param_named_result",
+            ENSURED_ALGORITHM.replace(
+                r#"<sce:param name="data" type="bytes"/>"#,
+                r#"<sce:param name="data" type="bytes"/>
+    <sce:param name="result" type="uint8"/>"#,
+            ),
+            "validation/attribute-rule-violated",
+            3,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, document, code, exit) in &refused {
+        let file = format!("{name}.scxml");
+        std::fs::write(dir.path().join(&file), document).expect("write case");
+        match refusal(dir.path(), &file) {
+            Ok((got_exit, record)) => {
+                if record["code"] != *code || got_exit != *exit {
+                    failures.push(format!(
+                        "{name}: {} (exit {got_exit}), want {code} (exit {exit}): {record}",
+                        record["code"]
+                    ));
+                }
+            }
+            Err(why) => failures.push(format!("{name}: {why}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// An algorithm's postcondition is a line of its pseudocode page, and the
+/// page reads back as the same document.
+#[test]
+fn an_algorithm_postcondition_reads_back_from_its_rendering() {
+    let label = DocumentLabel {
+        identifier: "ensured_checksum",
+        diagnostic_label: "ensured_checksum.scxml",
+    };
+    let parsed = parse_forge_with_imports(ENSURED_ALGORITHM, label)
+        .expect("the document parses")
+        .expect("the forge entry point claims an algorithm");
+    let ForgeDocument::Algorithm(m) = &parsed.document else {
+        panic!("read as {:?}", parsed.document.kind());
+    };
+    let ensures: Vec<&str> = m
+        .signature
+        .ensures
+        .iter()
+        .map(|c| c.cond.as_str())
+        .collect();
+    assert_eq!(ensures, ["result < 256"]);
+
+    let rendered = sce_build::forge::pseudo::render(&parsed.document).expect("rendered");
+    assert!(
+        rendered
+            .lines()
+            .any(|line| line.trim_start().starts_with("ensure ")),
+        "no ensure line:\n{rendered}"
+    );
+    let read_back = unpseudo::parse(&rendered).expect("the rendering reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&parsed.document).expect("a model serialises"),
+        unpseudo::ir_for_comparison(&read_back).expect("a model serialises"),
+        "the rendering:\n{rendered}"
+    );
+}

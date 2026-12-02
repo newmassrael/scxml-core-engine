@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/seam/init_outcome.scxml - what the initialisation of a seam did
+  (docs/adr/0170, D1 and its amendment of order step 2, item 6):
+
+  - `ready`: the state the implementation keeps is made, and maps to the
+    seam's declared initial abstract state; the generated init returns it;
+  - `refused`: the world refused what the state needs, and no state is made;
+    a seam's <sce:init> declares it <sce:fails outcome="refused"/>.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="init_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="ready" value="0"/>
+      <sce:variant name="refused" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

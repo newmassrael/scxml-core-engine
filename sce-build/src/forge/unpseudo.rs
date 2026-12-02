@@ -41,8 +41,8 @@ use crate::forge::model::{
     AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmParam, AlgorithmSignature,
     AlgorithmStmt, AlgorithmValueType, BackpressurePolicy, BitSize, BoundedCollectionModel,
     BufferPoolModel, BufferPoolVariant, CachePolicy, CallArg, CborEntry, CodecEncoding, CodecField,
-    CodecModel, CodecTestVector, CodecVariant, ContentLineEntry, ContentLineModel, CountRef,
-    DecodedField, DecodedFieldValue, DecodedValue, Endian, FlagDef, FlagInput, FoldBody,
+    CodecModel, CodecTestVector, CodecVariant, ContentLineEntry, ContentLineModel, ContractClause,
+    CountRef, DecodedField, DecodedFieldValue, DecodedValue, Endian, FlagDef, FlagInput, FoldBody,
     PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
     ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
     ProcedureTransition, TestVector, TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId,
@@ -1645,6 +1645,7 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             params,
             return_type,
             may_fail,
+            ensures: Vec::new(),
         },
         consts: Vec::new(),
         body: Vec::new(),
@@ -1656,7 +1657,23 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
     // first and the rest goes through the one statement walker — which
     // is also what folds `else:` back into its `if`.
     let mut statements: Vec<&Line<'_>> = Vec::new();
+    let mut signature_ends = false;
     for (line, kids) in group(body) {
+        // The algorithm's postconditions open its body, as `pseudo` writes
+        // them (docs/adr/0170, the amendment of order step 2, item 8); a line
+        // after the first other one that starts with the word is a statement.
+        if let Some(cond) = line
+            .text
+            .strip_prefix("ensure ")
+            .filter(|_| !signature_ends)
+        {
+            m.signature.ensures.push(ContractClause {
+                cond: undo(cond, line.number)?,
+                cond_spelling: None,
+            });
+            continue;
+        }
+        signature_ends = true;
         if line.text.starts_with("const ") {
             m.consts.push(parse_const(line, &kids)?);
         } else if line.text.starts_with("test ") {

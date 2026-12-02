@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- seam: the boundary below which code is written by hand, declared as its
+     operations, the abstract state they keep, the world below it and their
+     contracts. A counter clock: the world's hardware counter only counts up,
+     and the operation now answers a reading no earlier than the last one it
+     answered, within a millisecond. Each implementation is proved against
+     these contracts, never read by its users. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="counter_clock">
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="ticks" type="uint32" initial="0"/>
+    </sce:world-state>
+    <sce:call name="read_counter" result="uint32">
+      <sce:ensure cond="result &gt;= old(ticks) &amp;&amp; ticks === result"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="last" type="uint32" initial="0"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+  </sce:init>
+  <sce:operation name="now" result="uint32">
+    <sce:returns within="1ms"/>
+    <sce:ensure cond="result &gt;= old(last) &amp;&amp; last === result"/>
+  </sce:operation>
+</scxml>
