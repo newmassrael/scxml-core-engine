@@ -135,6 +135,12 @@ Agrees ==
     /\ ParentsEnterFirst = Ref!ParentsEnterFirst
 
 \* The flat module's behaviours are Appendix D's with every part in, and it
-\* agrees with the reference at every state.
-Refines == Promise!Spec /\ Agrees /\ [][Agrees']_vars
+\* agrees with the reference at every state. Agrees is a predicate of the
+\* state alone, so []Agrees is Agrees /\ [][Agrees']_vars: a step that leaves
+\* vars as they are keeps it, and every other step reaches a state where it
+\* holds. It is written as the predicate of every state because TLC
+\* evaluates a primed expression without the cache its unprimed evaluation
+\* fills, so Agrees' would run the reference's folds again at every step:
+\* the reason AppendixD.tla's LiveSpec reads StepEnabled and not ENABLED.
+Refines == Promise!Spec /\ []Agrees
 =============================================================================
