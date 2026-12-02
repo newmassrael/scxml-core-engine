@@ -695,9 +695,45 @@ fn chosen<'a>(manifest: &'a models::Manifest, only: Option<&str>) -> Vec<(&'a st
 }
 
 /// Prove every theorem `manifest_path` declares, with the modules beside
-/// it, as it declares them. Each module's line goes to `report` once every
-/// run has ended.
+/// it, as it declares them.
+///
+/// What the judge reports is its answer only where it judged everything as
+/// declared (`SCE_ERROR_CONTRACT.md` §10.2): the lines of `report.out` are
+/// kept until the judgement ends, and go there when it is a pass, or to
+/// `report.detail` beside the failure, on every path that fails, so a
+/// failure leaves `report.out` with nothing. What goes to `report.detail`
+/// goes at once.
 pub fn check(
+    manifest_path: &Path,
+    options: &Options<'_>,
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    let mut kept: Vec<String> = Vec::new();
+    let judged = {
+        let mut out = |line: &str| kept.push(line.to_string());
+        let mut detail = |line: &str| (report.detail)(line);
+        judge(
+            manifest_path,
+            options,
+            &mut Report {
+                out: &mut out,
+                detail: &mut detail,
+            },
+        )
+    };
+    for line in &kept {
+        if judged.is_ok() {
+            (report.out)(line);
+        } else {
+            (report.detail)(line);
+        }
+    }
+    judged
+}
+
+/// The judgement [`check`] reports, every line of it to `report` as it is
+/// found.
+fn judge(
     manifest_path: &Path,
     options: &Options<'_>,
     report: &mut Report<'_>,

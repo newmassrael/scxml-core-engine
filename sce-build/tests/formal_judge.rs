@@ -478,10 +478,32 @@ fn empty_home(name: &str) -> PathBuf {
     home
 }
 
+/// A run of the judge of theorems: its status, what it printed on each
+/// stream, and its one diagnostic record.
+struct Judged {
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+    record: Option<serde_json::Value>,
+}
+
+impl Judged {
+    /// The record of a run that failed with `status` and `code`, having
+    /// written nothing on its standard output (`SCE_ERROR_CONTRACT.md`
+    /// §10.2) and said `line` on its standard error.
+    fn refused(&self, status: i32, code: &str, line: &str) -> &serde_json::Value {
+        assert_eq!(self.status, Some(status), "{}{}", self.stdout, self.stderr);
+        assert_eq!(self.stdout, "", "a failure writes nothing on stdout");
+        assert!(self.stderr.contains(line), "{}", self.stderr);
+        let record = self.record.as_ref().expect("a diagnostic record");
+        assert_eq!(record["code"], code, "{record}");
+        record
+    }
+}
+
 /// Run `sce-codegen --error-format=json formal theorems ...` with `HOME`
-/// naming `home` and the discharge cache under it, and answer its status, what
-/// it printed and its one diagnostic record.
-fn theorems(args: &[&str], home: &Path) -> (Option<i32>, String, Option<serde_json::Value>) {
+/// naming `home` and the discharge cache under it.
+fn theorems(args: &[&str], home: &Path) -> Judged {
     let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
         .arg("--error-format=json")
         .arg("formal")
@@ -492,12 +514,17 @@ fn theorems(args: &[&str], home: &Path) -> (Option<i32>, String, Option<serde_js
         .output()
         .expect("sce-codegen runs");
     let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&ran.stderr);
+    let stderr = String::from_utf8_lossy(&ran.stderr).into_owned();
     let record = stderr
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|value| value.get("code").is_some());
-    (ran.status.code(), stdout, record)
+    Judged {
+        status: ran.status.code(),
+        stdout,
+        stderr,
+        record,
+    }
 }
 
 /// Turns red if the fixture's theorem, or a module its skeleton reads, is
@@ -610,10 +637,8 @@ fn the_paths_chooser_whose_tool_is_not_there_says_so_with_exit_15() {
 fn the_theorems_judge_whose_tlaps_is_not_there_says_so_with_exit_15() {
     let manifest = theorems_copy("unavailable", &[]);
     let home = empty_home("unavailable");
-    let (status, stdout, record) = theorems(&["--manifest", shown(&manifest), "--record"], &home);
-    assert_eq!(status, Some(15), "{stdout}");
-    let record = record.expect("a diagnostic record");
-    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+    let ran = theorems(&["--manifest", shown(&manifest), "--record"], &home);
+    let record = ran.refused(15, "formal/tool-unavailable", "");
     assert!(
         record["message"]
             .as_str()
@@ -624,25 +649,22 @@ fn the_theorems_judge_whose_tlaps_is_not_there_says_so_with_exit_15() {
 
 /// The fixture records no count of obligations (`0`, the place a count is
 /// written by `--record`). Turns red if a theorem with no recorded count is
-/// judged as if one were recorded.
+/// judged as if one were recorded, or if the refusal is written on stdout.
 #[test]
 fn a_theorem_that_records_no_count_is_refused_with_exit_1() {
     let manifest = theorems_copy("no-count", &[]);
     let home = empty_home("no-count");
-    let (status, stdout, record) = theorems(&["--manifest", shown(&manifest)], &home);
-    assert_eq!(status, Some(1), "{stdout}");
-    let record = record.expect("a diagnostic record");
-    assert_eq!(record["code"], "formal/declaration", "{record}");
-    assert!(
-        stdout.contains("MutexProof: records no count of obligations"),
-        "{stdout}"
+    theorems(&["--manifest", shown(&manifest)], &home).refused(
+        1,
+        "formal/declaration",
+        "FAIL MutexProof: records no count of obligations",
     );
 }
 
 /// Turns red if a module a theorem reads takes a formula on trust and the
 /// judge does not refuse it, by its file and line, before it admits TLAPS:
 /// an `OMITTED` proof, an `AXIOM`, or an `ASSUME` outside the
-/// assumptions module.
+/// assumptions module; or if the refusal is written on stdout.
 #[test]
 fn a_proof_taken_on_trust_is_refused_as_unsound_before_tlaps_runs() {
     let end =
@@ -663,20 +685,15 @@ fn a_proof_taken_on_trust_is_refused_as_unsound_before_tlaps_runs() {
         let edited = format!("{end}{added}");
         let manifest = theorems_copy(name, &[("Mutex.tla", end, edited.as_str())]);
         let home = empty_home(name);
-        let (status, stdout, record) =
-            theorems(&["--manifest", shown(&manifest), "--record"], &home);
-        assert_eq!(status, Some(1), "{name}: {stdout}");
-        let record = record.expect("a diagnostic record");
-        assert_eq!(record["code"], "formal/proof-unsound", "{name}: {record}");
-        assert!(
-            stdout.contains("FAIL Mutex.tla:") && stdout.contains(finding),
-            "{name}: {stdout}"
-        );
+        let ran = theorems(&["--manifest", shown(&manifest), "--record"], &home);
+        ran.refused(1, "formal/proof-unsound", "FAIL Mutex.tla:");
+        assert!(ran.stderr.contains(finding), "{name}: {}", ran.stderr);
     }
 }
 
 /// Turns red if a theorem that names an action no module defines is judged
-/// at all, rather than refused as a declaration before TLAPS is admitted.
+/// at all, rather than refused as a declaration before TLAPS is admitted, or
+/// if the refusal is written on stdout.
 #[test]
 fn a_theorem_naming_an_undefined_action_is_refused_with_exit_1() {
     let manifest = theorems_copy(
@@ -688,13 +705,10 @@ fn a_theorem_naming_an_undefined_action_is_refused_with_exit_1() {
         )],
     );
     let home = empty_home("undefined");
-    let (status, stdout, record) = theorems(&["--manifest", shown(&manifest), "--record"], &home);
-    assert_eq!(status, Some(1), "{stdout}");
-    let record = record.expect("a diagnostic record");
-    assert_eq!(record["code"], "formal/declaration", "{record}");
-    assert!(
-        stdout.contains("the action Grab is defined by no module the theorem reads"),
-        "{stdout}"
+    theorems(&["--manifest", shown(&manifest), "--record"], &home).refused(
+        1,
+        "formal/declaration",
+        "the action Grab is defined by no module the theorem reads",
     );
 }
 
@@ -705,7 +719,7 @@ fn the_skeleton_is_written_and_nothing_is_proved() {
     let manifest = theorems_copy("emit", &[]);
     let home = empty_home("emit");
     let into = home.join("skeleton");
-    let (status, stdout, record) = theorems(
+    let ran = theorems(
         &[
             "--manifest",
             shown(&manifest),
@@ -714,7 +728,12 @@ fn the_skeleton_is_written_and_nothing_is_proved() {
         ],
         &home,
     );
-    assert_eq!(status, Some(0), "{stdout} {record:?}");
+    assert_eq!(ran.status, Some(0), "{} {:?}", ran.stderr, ran.record);
+    assert!(
+        ran.stdout.contains("wrote MutexProof: 4 module(s)"),
+        "a pass reports on stdout: {}",
+        ran.stdout
+    );
     for module in [
         "MutexProofBase",
         "MutexProofStepAcquire",
@@ -824,7 +843,7 @@ fn every_printed_skeleton_is_parsed_by_sany() {
     let manifest = theorems_copy("sany", &[]);
     let home = empty_home("sany");
     let into = home.join("skeleton");
-    let (status, stdout, _) = theorems(
+    let ran = theorems(
         &[
             "--manifest",
             shown(&manifest),
@@ -833,7 +852,7 @@ fn every_printed_skeleton_is_parsed_by_sany() {
         ],
         &home,
     );
-    assert_eq!(status, Some(0), "{stdout}");
+    assert_eq!(ran.status, Some(0), "{}", ran.stderr);
     let formal = theorems_fixture();
     for dir in [into.clone(), into.join("MutexProofWithoutOwner")] {
         for name in ["Mutex.tla", "MutexAssumptions.tla"] {
