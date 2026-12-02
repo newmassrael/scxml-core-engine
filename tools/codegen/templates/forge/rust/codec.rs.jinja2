@@ -236,7 +236,50 @@ impl{{ variant_lifetime }} Default for {{ struct_name }}Variant{{ variant_lifeti
 {% for stmt in owned_imports %}
 {{ stmt }}
 {% endfor %}
-{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated_bound, storage_layouts) }}
+{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated_bound, storage_laid_out, {"value": struct_name ~ "In", "params": params_after_first_arg ~ dispatch_tag_param_decl, "args": decode_forward_args_with_comma, "routed": table_route}) }}
+/// What an encode of `{{ struct_name }}In` asks of a storage profile beside
+/// {{ struct_name }}Storage: where the build writes the value by its table, that
+/// the profile states itself ({{ struct_name }}Stated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait {{ struct_name }}Write: {{ struct_name }}Storage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+{% if encode_may_fail %}
+    fn write_by_form<K: SceSink>(value: &{{ struct_name }}In<Self>, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError>
+    where
+        Self: Sized,
+        CodecError: From<K::Error>;
+{% else %}
+    fn write_by_form<K: SceSink>(value: &{{ struct_name }}In<Self>, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error>
+    where
+        Self: Sized;
+{% endif %}
+}
+
+impl<S: {{ struct_name }}Storage{% if table_route %} + {{ struct_name }}Stated{% endif %}> {{ struct_name }}Write for S {
+    #[inline]
+{% if encode_may_fail %}
+    fn write_by_form<K: SceSink>(value: &{{ struct_name }}In<S>, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError>
+    where
+        CodecError: From<K::Error>,
+    {
+{% if table_route %}
+        ::sce_forge_runtime::table::write(value, w)
+{% else %}
+        {{ struct_name }}Wire::encode_source(value, w{{ encode_args_with_comma }})
+{% endif %}
+    }
+{% else %}
+    fn write_by_form<K: SceSink>(value: &{{ struct_name }}In<S>, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error> {
+{% if table_route %}
+        ::sce_forge_runtime::table::write_total(value, w)
+{% else %}
+        {{ struct_name }}Wire::encode_source(value, w{{ encode_args_with_comma }})
+{% endif %}
+    }
+{% endif %}
+}
 {% for field in fields %}
 {% if field.rs_owned_alias is defined %}
 {{ field.rs_owned_alias }}
@@ -400,15 +443,15 @@ impl{{ struct_lifetime }} Default for {{ struct_name }}{{ struct_lifetime }} {
 {% endif %}
 
 {# docs/adr/0180, D3: the table of the value's layout, where the build has the
-   codec state it; and where the build would make the codec a table whose forms
-   no table states, why it is printed. #}
+   codec state it; and in every build, where no table states the codec's forms,
+   why it is printed (docs/adr/0180, D1). #}
 {% if table_layout is defined %}
 {{ layout_table.layout(value_type, table_layout, document_digest) }}
 
 {% endif %}
 {% if table_printed is defined %}
-// `{{ struct_name }}` is printed, not read and written through a table of its
-// value's layout (docs/adr/0180, D1): {{ table_printed }}.
+// `{{ struct_name }}` is not a table of its value's layout (docs/adr/0180, D1):
+// {{ table_printed }}, so every build reads and writes it by its printed body.
 
 {% endif %}
 {# The rule of each chain the codec holds: a marker type whose constants and functions say
@@ -517,7 +560,9 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% endif %}
 {% endif %}
     pub fn read_into{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}){{ decode_where }} {
-{% if table_route %}
+{% if table_route and emit_owned %}
+        <S as {{ struct_name }}From<'f>>::read_into_by_form(cursor, _out{{ decode_forward_args_with_comma }});
+{% elif table_route %}
         ::sce_forge_runtime::table::read_in_place(cursor, _out);
 {% else %}
 {% set view_decode = false %}
@@ -565,7 +610,9 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% endif %}
 {% endif %}
     pub fn read{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self{{ decode_where }} {
-{% if table_route %}
+{% if table_route and emit_owned %}
+        <S as {{ struct_name }}From<'f>>::read_by_form(cursor{{ decode_forward_args_with_comma }})
+{% elif table_route %}
         ::sce_forge_runtime::table::read(cursor)
 {% else %}
 {% set view_decode = false %}
@@ -583,7 +630,9 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     #[inline(always)]
 {% endif %}
     pub fn read_into{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}){{ decode_where }} {
-{% if table_route %}
+{% if table_route and emit_owned %}
+        <S as {{ struct_name }}From<'f>>::read_into_by_form(cursor, _out{{ decode_forward_args_with_comma }});
+{% elif table_route %}
         ::sce_forge_runtime::table::read_in_place(cursor, _out);
 {% else %}
         *_out = Self::read{{ form }}(cursor{{ decode_forward_args_with_comma }});
@@ -655,8 +704,10 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `sce:encode-may-fail`), or the sink's own error:
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity.
-    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError> where CodecError: From<K::Error>{% if encode_stated %}, {{ encode_stated }}{% endif %} {
-{% if table_route %}
+    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError> where CodecError: From<K::Error>{% if emit_owned %}, S: {{ struct_name }}Write{% endif %} {
+{% if table_route and emit_owned %}
+        <S as {{ struct_name }}Write>::write_by_form(self, w{{ encode_args_with_comma }})
+{% elif table_route %}
         ::sce_forge_runtime::table::write(self, w)
 {% else %}
         {{ struct_name }}Wire::encode_source(self, w{{ encode_args_with_comma }})
@@ -683,7 +734,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError>{% if encode_stated %} where {{ encode_stated }}{% endif %} {
+    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
         let mut _sce_v: Vec<u8> = {{ encode_vec }};
         let mut _sce_sink = VecSink::new(&mut _sce_v);
         self.encode(&mut _sce_sink{{ encode_args_with_comma }})?;
@@ -695,8 +746,10 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error>{% if encode_stated %} where {{ encode_stated }}{% endif %} {
-{% if table_route %}
+    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
+{% if table_route and emit_owned %}
+        <S as {{ struct_name }}Write>::write_by_form(self, w{{ encode_args_with_comma }})
+{% elif table_route %}
         ::sce_forge_runtime::table::write_total(self, w)
 {% else %}
         {{ struct_name }}Wire::encode_source(self, w{{ encode_args_with_comma }})
@@ -722,7 +775,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8>{% if encode_stated %} where {{ encode_stated }}{% endif %} {
+    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
         let mut _sce_v: Vec<u8> = {{ encode_vec }};
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v){{ encode_args_with_comma }});
         _sce_v

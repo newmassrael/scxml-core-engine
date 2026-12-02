@@ -4713,8 +4713,8 @@ fn a_set_with_hot_codecs_compiles_with_and_without_views() {
                 // says why a table does not state it (docs/adr/0180, D1).
                 let code = of(case.cold);
                 assert!(
-                    code.contains("::sce_forge_runtime::table::read_in_place(cursor, _out)")
-                        || code.contains("is printed, not read and written through a table"),
+                    code.contains("::sce_forge_runtime::table::read_in_place(cursor, ")
+                        || code.contains("is not a table of its value's layout"),
                     "the cold {} is neither read by its table nor says why it is printed with {named} hot",
                     case.cold
                 );
@@ -4943,8 +4943,10 @@ mod tests {
 /// frame short, past a bound or not UTF-8 is refused. A codec the build keeps
 /// printed holds the record and reads it by the record's read. What the tables
 /// ask of a profile is each codec's `{Codec}Stated`, declared beside its
-/// storage traits, which ask nothing of it (docs/adr/0180, D2), and only a read
-/// or a write through a table, or a read of a codec that holds one, asks it.
+/// storage traits, which ask nothing of it (docs/adr/0180, D2). The impls of
+/// `{Codec}From<'f>` and `{Codec}Write` that read and write a value by its
+/// table ask it, and no public signature does: a read asks `{Codec}From<'f>`
+/// and a write `{Codec}Write` of either codec, as in a build with no table.
 /// The deployment given the build's lists states itself to the tables, and the
 /// set compiles with it.
 #[test]
@@ -5132,17 +5134,51 @@ mod tests {
         ..Default::default()
     };
     let stated = sce_build::compile_rust_deployment(&refs, &deployment, &opts);
+    // The same set with the record kept printed: the holder, cold, holds a codec
+    // no table states in this build, which is the build's choice and not the
+    // holder's shape, so the holder is printed and its unit says nothing of why.
+    let record_printed = opts
+        .body_reads
+        .build_lists(["codec_table_root"], ["codec_table_record"])
+        .unwrap_or_else(|e| panic!("the build's lists name codecs of the set: {e}"));
+    let mut printed_opts = opts.clone();
+    printed_opts.inline_decode = InlineDecode::Codecs(record_printed);
+    let printed_files = generate_files_for_codec_set_with(
+        &dir,
+        &names,
+        sce_build::generator::Language::Rust,
+        printed_opts,
+    );
     let _ = std::fs::remove_dir_all(&dir);
+    let printed_files = printed_files.unwrap_or_else(|e| panic!("the set generates: {e}"));
+    let printed_holder = printed_files
+        .iter()
+        .find(|(file, _)| file.starts_with("codec_table_holder"))
+        .map(|(_, code)| code.as_str())
+        .expect("the set writes the holder");
+    assert!(
+        !printed_holder.contains("TableType for CodecTableHolderIn")
+            && !printed_holder.contains("is not a table of its value's layout"),
+        "the holder of a record its build keeps printed is a table, or says the build's choice is its own"
+    );
     let mut files = files.unwrap_or_else(|e| panic!("the set generates: {e}"));
     let stated = stated.unwrap_or_else(|e| panic!("the deployment generates: {e:?}"));
-    for (codec, laid_out) in [
-        ("codec_table_entry", "TableType for CodecTableEntry"),
-        ("codec_table_record", "TableType for CodecTableRecordIn<S>"),
+    for (codec, laid_out, read) in [
+        (
+            "codec_table_entry",
+            "TableType for CodecTableEntry",
+            "::sce_forge_runtime::table::read_in_place(cursor, _out)",
+        ),
+        (
+            "codec_table_record",
+            "TableType for CodecTableRecordIn<S>",
+            "<S as CodecTableRecordFrom<'f>>::read_into_by_form(cursor, _out)",
+        ),
     ] {
         assert!(
             files.iter().any(|(file, code)| file.starts_with(codec)
                 && code.contains(laid_out)
-                && code.contains("::sce_forge_runtime::table::read_in_place(cursor, _out)")),
+                && code.contains(read)),
             "{codec} is not read by the table of its value's layout"
         );
     }
@@ -5169,12 +5205,50 @@ mod tests {
             "{codec} does not declare what its table asks of a profile"
         );
         assert!(
-            code.contains(&format!(
-                " where S: {codec}From<'f> + {codec}Stated + ::sce_forge_runtime::table::LendsFor<'f> {{"
-            )),
-            "a read of {codec}, or of the record it holds, does not ask what the table asks"
+            code.contains(&format!(" where S: {codec}From<'f> {{")),
+            "a read of {codec} asks the profile more than {codec}From"
+        );
+        assert!(
+            code.contains(&format!(" where S: {codec}Write {{")),
+            "a write of {codec} asks the profile more than {codec}Write"
+        );
+        assert!(
+            !code.contains(&format!("{codec}From<'f> + {codec}Stated {{"))
+                && !code.contains(&format!("{codec}Write, S: {codec}Stated")),
+            "a public read or write of {codec} asks what only a table asks"
+        );
+        assert!(
+            !code.contains("is not a table of its value's layout"),
+            "{codec}, which a table states, says why it is not one"
         );
     }
+    fn impl_of<'c>(code: &'c str, head: &str, tail: &str) -> &'c str {
+        code.lines()
+            .find(|line| line.starts_with(head) && line.ends_with(tail))
+            .unwrap_or_else(|| panic!("no impl {head} .. {tail}"))
+    }
+    let record_from = impl_of(record, "impl<'f, S: ", "> CodecTableRecordFrom<'f> for S {");
+    assert!(
+        record_from.ends_with(
+            " + CodecTableRecordStated + ::sce_forge_runtime::table::LendsFor<'f>> CodecTableRecordFrom<'f> for S {"
+        ),
+        "the record's read by its table does not ask what the table asks: {record_from}"
+    );
+    let holder_from = impl_of(holder, "impl<'f, S: ", "> CodecTableHolderFrom<'f> for S {");
+    assert!(
+        !holder_from.contains("Stated") && !holder_from.contains("LendsFor"),
+        "the printed holder's read asks what only a table asks: {holder_from}"
+    );
+    assert_eq!(
+        impl_of(record, "impl<S: ", "> CodecTableRecordWrite for S {"),
+        "impl<S: CodecTableRecordStorage + CodecTableRecordStated> CodecTableRecordWrite for S {",
+        "the record's write through its table does not ask what the table asks"
+    );
+    assert_eq!(
+        impl_of(holder, "impl<S: ", "> CodecTableHolderWrite for S {"),
+        "impl<S: CodecTableHolderStorage> CodecTableHolderWrite for S {",
+        "the printed holder's write asks what only a table asks"
+    );
     let holder_stated = holder
         .lines()
         .find(|line| line.starts_with("pub trait CodecTableHolderStated:"))
@@ -5184,12 +5258,8 @@ mod tests {
         "the holder's stated trait does not ask what the record's asks: {holder_stated}"
     );
     assert!(
-        record.contains("S: CodecTableRecordStated {"),
-        "the record's write through its table does not ask what the table asks"
-    );
-    assert!(
         !holder.contains("TableType for CodecTableHolderIn")
-            && !holder.contains("S: CodecTableHolderStated {"),
+            && !holder.contains("CodecTableHolderWrite>::write_by_form(self"),
         "the holder the build keeps printed is written through a table"
     );
     assert!(

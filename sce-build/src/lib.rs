@@ -9074,31 +9074,28 @@ fn validate_and_enrich_imports(
                     ctx.c11_printed =
                         c11_codec_printed_file(&source.path, &[], options)?.unwrap_or(false);
                 }
-                // docs/adr/0180, D2 and D3: whether the import's Rust value
-                // states its layout in this build, so a parent's table reads it
-                // by the table of its type, and whether a read of it asks its
-                // profile to state itself, so a read of a parent asks the same.
-                // Read as the import is generated, its own imports resolved,
-                // which carries both answers of each codec it holds; a build
-                // that makes no table reads neither.
+                // docs/adr/0180, D3: whether the import's Rust value states its
+                // layout in this build, so a parent's table reads it by the
+                // table of its type. Read as the import is generated, its own
+                // imports resolved, which carries the answer of each codec it
+                // holds; a build that states no layout of it reads nothing.
                 if matches!(language, generator::Language::Rust)
-                    && options.inline_decode.states_layouts(options.cold_codecs)
+                    && options
+                        .inline_decode
+                        .forms(&cm.name, &options.body_reads)
+                        .with_cold_codecs(options.cold_codecs)
+                        .layouts
                 {
-                    (ctx.rust_laid_out, ctx.rust_read_asks_stated) = read_codec_file_as(
+                    ctx.rust_laid_out = read_codec_file_as(
                         &source.path,
                         &[],
                         options,
                         generator::Language::Rust,
                         |model, imports, _| {
-                            (
-                                forge::generator::rust_codec_laid_out(&model, imports, options),
-                                forge::generator::rust_codec_read_asks_stated(
-                                    &model, imports, options,
-                                ),
-                            )
+                            forge::generator::rust_codec_laid_out(&model, imports, options)
                         },
                     )?
-                    .unwrap_or((false, false));
+                    .unwrap_or(false);
                 }
                 // ADR 0058: whether the import has a source interface, which
                 // a parent that lists or embeds it is written through.
