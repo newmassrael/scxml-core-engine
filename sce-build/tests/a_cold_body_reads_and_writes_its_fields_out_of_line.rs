@@ -186,10 +186,8 @@ fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
     }
 }
 
-/// A cold codec whose row a disjunction gates (`a || b`), which its table reads,
-/// and whose write stays printed for that reason (docs/adr/0155 section 2): a
-/// flags byte, a byte the first flag gates, a ZInt either flag opens, and a text
-/// a byte counts.
+/// A cold codec whose row a disjunction gates (`a || b`): a flags byte, a byte
+/// the first flag gates, a ZInt either flag opens, and a text a byte counts.
 const DISJUNCTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big"
@@ -221,11 +219,13 @@ const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// A cold table whose write stays printed, for a disjunction its flags do
-/// not say alone, writes each byte, ZInt and text through the cold forms, with
-/// views and without.
+/// A cold codec is read and written by one form, the table of its value's
+/// layout or its printed body, never a table's read beside a printed write
+/// (docs/adr/0180, D1); its write over any source, which a codec that holds it
+/// calls, writes each byte, ZInt and text through the cold forms, with views
+/// and without.
 #[test]
-fn a_cold_tables_printed_write_calls_the_cold_forms() {
+fn a_cold_codec_is_read_and_written_by_one_form() {
     for views in [false, true] {
         let dir = std::env::temp_dir().join(format!(
             "sce_cold_out_of_line_{}_{views}",
@@ -265,10 +265,17 @@ fn a_cold_tables_printed_write_calls_the_cold_forms() {
             .map(|(_, code)| code)
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(
-            code.contains("::read_table(cursor, &CODEC_COLD_OUT_OF_LINE_FIELDS, ")
-                && !code.contains("write_table("),
-            "codec_cold_out_of_line is not read by its table, or is written by it \
+        let printed = code.contains("is not a table of its value's layout");
+        assert_eq!(
+            code.contains("::sce_forge_runtime::table::read_in_place(cursor, "),
+            !printed,
+            "codec_cold_out_of_line is read by its table and says it is not one, or is \
+             read by neither form (views: {views}):\n{code}"
+        );
+        assert_eq!(
+            code.contains("::sce_forge_runtime::table::write("),
+            !printed,
+            "codec_cold_out_of_line is read by one form and written by the other \
              (views: {views}):\n{code}"
         );
         for cold in [
