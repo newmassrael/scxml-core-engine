@@ -3573,7 +3573,7 @@ mod tests {
             .map(str::trim)
             .filter(|line| !line.starts_with("\\*"))
             .map(|line| {
-                line.split(|c: char| c == '(' || c == ',')
+                line.split(['(', ','])
                     .next()
                     .unwrap_or(line)
                     .trim()
