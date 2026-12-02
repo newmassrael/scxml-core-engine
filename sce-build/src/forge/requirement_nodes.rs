@@ -163,7 +163,8 @@ pub fn requirement_nodes(parsed: &ParsedForge) -> Vec<ForgeReqNode> {
         | ForgeDocument::Properties(_)
         | ForgeDocument::Exploration(_)
         | ForgeDocument::View(_)
-        | ForgeDocument::Inductive(_) => vec![root()],
+        | ForgeDocument::Inductive(_)
+        | ForgeDocument::Seam(_) => vec![root()],
     }
 }
 

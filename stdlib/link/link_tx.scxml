@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/link_tx.scxml - the transmit side of a link driver, the first
+  seam of the standard library (docs/adr/0170, D1, as its amendment of order
+  step 2, item 1, writes it).
+
+  Below the seam is the world: the stack the driver hands frames to, of which
+  the contract knows the frame buffers it lends (a handle) and the bytes it
+  last sent. The operation tx sends one frame of at most 64 bytes while the
+  link is open; when it answers `sent` the world has sent exactly the frame,
+  and when it answers `dropped` the world has sent nothing new. A body that
+  sends other bytes, or reports a frame sent the world dropped, breaks the
+  postcondition and is refused by its proof (docs/adr/0170, D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="link_tx">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+  <sce:world>
+    <sce:handle name="frame_buffer"/>
+    <sce:world-state>
+      <sce:field name="sent" type="bytes[64]" initial=""/>
+    </sce:world-state>
+    <sce:call name="transmit" result="enum:tx_result">
+      <sce:param name="bytes" type="bytes[64]"/>
+      <sce:ensure cond="result === tx_result.sent ? sent === bytes : sent === old(sent)"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+  </sce:init>
+  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[64]"/>
+    <sce:require cond="open"/>
+    <sce:ensure cond="result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)"/>
+  </sce:operation>
+</scxml>

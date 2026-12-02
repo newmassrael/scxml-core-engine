@@ -1180,6 +1180,56 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             ],
             example: Example::Document(include_str!("../../kind-examples/inductive.scxml")),
         },
+        K::Seam => KindGuide {
+            role: KindRole::Specification,
+            summary: "The boundary below which code is written by hand: its operations, the \
+                      abstract state they keep, the world below it and their contracts, from \
+                      which the interface of every implementation and the proof each \
+                      implementation owes are generated.",
+            choose_when: &[
+                "the text names code no document generates, a driver, a host function, an \
+                 adapter to a library, that other code relies on without reading it",
+                "the text states what that code promises: what each call answers, what it \
+                 leaves unchanged, what it may fail with and how long it may take",
+            ],
+            distinct_from: &[
+                apart!(
+                    K::Algorithm,
+                    "an algorithm's body is written in the document and generated; a seam's \
+                     body is written by hand below it, and only its contract is in the \
+                     document",
+                ),
+                apart!(
+                    K::Link,
+                    "a link is an endpoint a statechart sends through, its framing and its \
+                     pools; a seam is the contract of the code a link driver is, which every \
+                     driver of the link's kind is proved against",
+                ),
+                apart!(
+                    K::Properties,
+                    "a properties document states what a machine promises; a seam states what \
+                     code below every machine promises, one operation at a time",
+                ),
+            ],
+            notes: &[
+                "an optional <sce:world> of <sce:handle name>, one <sce:world-state> of \
+                 <sce:field name type initial> and <sce:call name result> with \
+                 <sce:param name type>, <sce:require cond> and <sce:ensure cond>",
+                "an optional <sce:state> of <sce:field name type initial>, an optional \
+                 <sce:init result> with <sce:fails outcome>, and one <sce:operation name \
+                 result> or more with <sce:param>, <sce:fails outcome>, <sce:returns within>, \
+                 <sce:require cond> and <sce:ensure cond>",
+                "every type is bounded: bool, a fixed-width integer, enum:<alias>, bytes[N] or \
+                 list<T>[N..N] of the first three; a handle, handle:<name>, stands in a world \
+                 call alone (validation/seam-type-unbounded)",
+                "a postcondition reads result, old(e) and, in an operation or the init, \
+                 world.<field>; a byte string is only copied, sliced with slice(b, from, to) \
+                 and compared",
+                "Rust and C11 generate its interface; every other backend refuses it by name \
+                 (docs/adr/0170, D2)",
+            ],
+            example: Example::Document(include_str!("../../kind-examples/seam.scxml")),
+        },
     }
 }
 

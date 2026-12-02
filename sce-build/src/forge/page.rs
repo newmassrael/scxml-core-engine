@@ -82,6 +82,8 @@ pub enum Word {
     Call,
     /// An algorithm's precondition: `require <cond>`.
     Require,
+    /// A postcondition (docs/adr/0170, D1): `ensure <cond>`.
+    Ensure,
     Send,
     Log,
     /// ⚠ These four are spelled with a space. The reader matches them
@@ -222,6 +224,10 @@ pub enum Word {
     /// fields are nested under it, so the line names the word a shape closes
     /// the block with.
     Record,
+    /// A seam document's head (docs/adr/0170, D1). Its world, state, init
+    /// and operations are nested under it, so the line names the word a shape
+    /// closes the block with.
+    Seam,
     /// The heads of the declaration kinds of the test profile
     /// (docs/SCE_TEST_PROFILE.md §11). What each declares is nested under
     /// it, so the line names the word a shape closes the block with.
@@ -347,6 +353,7 @@ impl Word {
         Word::Data,
         Word::Call,
         Word::Require,
+        Word::Ensure,
         Word::Send,
         Word::Log,
         Word::OnEntry,
@@ -451,6 +458,7 @@ impl Word {
         Word::Union,
         Word::Inductive,
         Word::Record,
+        Word::Seam,
         Word::TestTemplate,
         Word::TestPortType,
         Word::TestConfiguration,
@@ -545,6 +553,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Data => "data",
         Word::Call => "call",
         Word::Require => "require",
+        Word::Ensure => "ensure",
         Word::Send => "send",
         Word::Log => "log",
         Word::OnEntry => "on entry",
@@ -659,6 +668,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Union => "union",
         Word::Inductive => "inductive",
         Word::Record => "record",
+        Word::Seam => "seam",
         Word::TestTemplate => "test-template",
         Word::TestPortType => "test-port-type",
         Word::TestConfiguration => "test-configuration",
@@ -1109,6 +1119,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Data => "데이터",
         Word::Call => "호출",
         Word::Require => "전제",
+        Word::Ensure => "보장",
         Word::Send => "전송",
         Word::Log => "출력",
         Word::OnEntry => "진입 시",
@@ -1217,6 +1228,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Union => "합타입",
         Word::Inductive => "귀납형",
         Word::Record => "레코드",
+        Word::Seam => "이음매",
         Word::TestTemplate => "시험템플릿",
         Word::TestPortType => "시험포트형",
         Word::TestConfiguration => "시험구성",

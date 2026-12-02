@@ -2714,6 +2714,10 @@ pub fn generate_cpp_with_imports_and_externs(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0092, section 7, the C++ row: a union is a struct of one
         // `std::variant`, an alternative per case. A backend not in
         // `codegen_matrix::UNION_BACKENDS` refuses its document by name in its
@@ -31743,6 +31747,10 @@ pub fn generate_kotlin_with_imports(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0092, section 7: Kotlin lowers a union to a sealed
         // interface, one case per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_kotlin(&env, m, imports, options)?,
@@ -32018,6 +32026,10 @@ pub fn generate_rust_with_imports_and_externs(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_rust(&env, m, imports, options)?,
@@ -36674,6 +36686,10 @@ pub fn generate_go_with_imports(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0092, section 7, the Go row: a union is a value struct of
         // its tag and one member per case that holds a record.
         ForgeDocument::Union(m) => render_union_go(&env, m, imports, options)?,
@@ -37001,6 +37017,10 @@ pub fn generate_python_with_imports(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0092, section 7, the Python row: a union is a class and one
         // frozen dataclass per case derived from it.
         ForgeDocument::Union(m) => render_union_python(&env, m, imports, options)?,
@@ -37297,6 +37317,10 @@ pub fn generate_swift_with_imports(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         _ => {
             return match crate::forge::codegen_matrix::lookup(doc.kind(), Language::Swift) {
                 crate::forge::codegen_matrix::EmitOutcome::Declaration => {
@@ -38359,6 +38383,10 @@ pub fn generate_c11_with_imports_and_externs(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
+        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
+        // is read and checked, and refused by name on a backend not in
+        // `codegen_matrix::SEAM_BACKENDS`.
+        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0092, section 7, the C11 row: a union is a struct of its tag
         // and a C `union` of its cases' records.
         ForgeDocument::Union(m) => render_union_c11(&env, m, imports, options)?,
@@ -51156,7 +51184,10 @@ impl StatelessFunction {
             // (docs/adr/0151, D9), never called.
             | ForgeDocument::View(_)
             // An inductive document declares types (docs/adr/0164, D1).
-            | ForgeDocument::Inductive(_) => None,
+            | ForgeDocument::Inductive(_)
+            // A seam's operations are called through its generated interface
+            // (docs/adr/0170, D2), not by a primary function of its name.
+            | ForgeDocument::Seam(_) => None,
         }
     }
 

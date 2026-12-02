@@ -332,6 +332,7 @@ fn a_local_reads_back_with_exactly_the_initializer_its_type_allows() {
                 max: Some(Bound::of(4)),
             }),
             may_fail: false,
+            ensures: Vec::new(),
         },
         consts: Vec::new(),
         body: vec![

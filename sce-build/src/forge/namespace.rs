@@ -252,6 +252,9 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
         // never by an expression, and the uniqueness of a member's name is
         // the inductive parser's (docs/adr/0164, D2).
         | ForgeDocument::Inductive(_)
+        // A seam's names are held, each in the scope its contract reads it
+        // in, by the seam parser (docs/adr/0170, D1).
+        | ForgeDocument::Seam(_)
         | ForgeDocument::Statechart(_) => {}
     }
     out

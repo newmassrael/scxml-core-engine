@@ -101,6 +101,9 @@ pub fn pictures(
         // An inductive document is its members, each a record or a union; the
         // pseudocode page carries it (docs/adr/0164, D1).
         ForgeDocument::Inductive(_) => Ok(Vec::new()),
+        // A seam is its operations and their contracts; the pseudocode page
+        // carries it (docs/adr/0170, D1).
+        ForgeDocument::Seam(_) => Ok(Vec::new()),
         // A broadcast log has no picture of its own yet, as a queue has none:
         // the pseudocode page and the field table carry it.
         ForgeDocument::BroadcastLog(_) => Ok(Vec::new()),

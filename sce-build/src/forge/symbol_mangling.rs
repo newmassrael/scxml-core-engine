@@ -468,6 +468,7 @@ fn forge_doc_name(doc: &ForgeDocument) -> &str {
         ForgeDocument::Exploration(m) => &m.name,
         ForgeDocument::View(m) => &m.name,
         ForgeDocument::Inductive(m) => &m.name,
+        ForgeDocument::Seam(m) => &m.name,
     }
 }
 

@@ -1612,6 +1612,76 @@ pub enum ValidationError {
         least: u64,
     },
 
+    /// docs/adr/0170, D1 and its amendment of order step 2, item 2: a type a
+    /// seam's field, parameter or result does not take. A seam's every value
+    /// is of a bounded type, so its contract module is finite; a handle stands
+    /// in a world call's parameters and result alone. `written` is the type as
+    /// the document writes it, `admitted` the forms the place takes.
+    ///
+    /// Wire code: `validation/seam-type-unbounded`.
+    #[error(
+        "{element}: `{written}` is no type a seam takes here: every value a seam holds or passes \
+         is of a bounded type, so its contract module is finite (docs/adr/0170, D1); the types \
+         admitted here are {}",
+        .admitted.join(", ")
+    )]
+    SeamTypeUnbounded {
+        element: String,
+        written: String,
+        admitted: Vec<String>,
+    },
+
+    /// docs/adr/0170, the amendment of order step 2, item 4: a name a seam's
+    /// contract would read two ways. A parameter or a field named `result`,
+    /// `world` or `old`, two names of one scope alike, and a handle and a
+    /// field of one name. `taken_by` says what holds the name already.
+    ///
+    /// Wire code: `validation/seam-name-taken`.
+    #[error(
+        "{element}: the name '{name}' is taken by {taken_by}: a name a seam's contract reads \
+         stands for one thing in its scope, and `result`, `world` and `old` are the contract's \
+         own (docs/adr/0170, D1)"
+    )]
+    SeamNameTaken {
+        element: String,
+        name: String,
+        taken_by: String,
+    },
+
+    /// docs/adr/0170, the amendment of order step 2, item 6: a declared
+    /// failure that names no variant of its operation's result. `result` is
+    /// the result's type as written, or `none` for an operation that answers
+    /// nothing.
+    ///
+    /// Wire code: `validation/seam-outcome-undeclared`.
+    #[error(
+        "{element}: the declared failure '{outcome}' is no variant of the result `{result}`: a \
+         failure is an outcome of the result's enumeration that the caller handles \
+         (docs/adr/0170, D1)"
+    )]
+    SeamOutcomeUndeclared {
+        element: String,
+        outcome: String,
+        result: String,
+    },
+
+    /// docs/adr/0170, the amendment of order step 2, item 6: an init whose
+    /// result leaves no variant, or more than one, that is no declared
+    /// failure. `successes` lists those variants, or reads `none`.
+    ///
+    /// Wire code: `validation/seam-init-success`.
+    #[error(
+        "seam '{document}': the init's result `{result}` leaves {successes} as its success: the \
+         variants of an init's result but one are declared failures, and that one is the success \
+         the generated `init` returns its state for (docs/adr/0170, D1); declare every other \
+         variant with <sce:fails outcome>"
+    )]
+    SeamInitSuccess {
+        document: String,
+        result: String,
+        successes: String,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

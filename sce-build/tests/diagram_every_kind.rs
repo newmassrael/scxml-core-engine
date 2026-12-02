@@ -65,6 +65,11 @@ const PICTURES: &[(&str, &[&str])] = &[
     // page, where the storage, the cardinalities and the progress are each
     // a word, and the field table.
     ("queue", &[]),
+    // A seam is its operations, its state, its world and their contracts;
+    // its reading is the pseudocode page, where each operation is a line
+    // with its parameters, failures and contracts nested under it
+    // (docs/adr/0170, D1).
+    ("seam", &[]),
     // The declaration kinds of the test profile are lists and one tree of
     // matchers; their reading is the pseudocode page and the field table.
     ("test-case", &[]),

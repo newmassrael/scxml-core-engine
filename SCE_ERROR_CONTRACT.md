@@ -1142,6 +1142,10 @@ references against a real document and drift silently.
 | `validation/reserved-code-identifier` | `validation` | no | SCE Accepted Subset §2.14 |
 | `validation/reserved-context-id` | `validation` | no |  |
 | `validation/sce-attribute-unread` | `validation` | `remove_fields` |  |
+| `validation/seam-init-success` | `validation` | no | ADR 0170 D1 |
+| `validation/seam-name-taken` | `validation` | no | ADR 0170 D1 |
+| `validation/seam-outcome-undeclared` | `validation` | no | ADR 0170 D1 |
+| `validation/seam-type-unbounded` | `validation` | no | ADR 0170 D1 |
 | `validation/send-operand-type` | `validation` | no | SCE Forge §4.5 |
 | `validation/singleton-violation` | `validation` | no |  |
 | `validation/text-template-fence` | `validation` | no | ADR 0087 §3.1 |

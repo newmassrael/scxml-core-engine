@@ -389,6 +389,7 @@ fn forge_doc_provenance(doc: &ForgeDocument) -> (&'static str, &str, &Option<Sou
             &m.name,
             &m.source_location,
         ),
+        ForgeDocument::Seam(m) => ("<scxml sce:kind=\"seam\">", &m.name, &m.source_location),
     }
 }
 
@@ -696,6 +697,7 @@ mod tests {
                         SceType::Uint8,
                     )),
                     may_fail: false,
+                    ensures: Vec::new(),
                 },
                 consts: Vec::new(),
                 body: Vec::new(),
