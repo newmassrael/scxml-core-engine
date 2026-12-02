@@ -3339,8 +3339,9 @@ pub trait StaticTarget {
     ) {
     }
     /// The statement that writes the list variable `target` from `value`, a call of
-    /// `call` that writes its list into storage the machine holds (docs/adr/0082), held
-    /// to the variable's bound ([`Self::list_within`], [`Self::state_list_within`]).
+    /// `call` that writes its list into storage the machine holds (docs/adr/0082), or
+    /// into a destination the statement holds (docs/adr/0175, D9), held to the
+    /// variable's bound ([`Self::list_within`], [`Self::state_list_within`]).
     /// The variable is written, with `write` where the list is the variable's own kind,
     /// only after every way the statement can fail, so a call that fails leaves it as it
     /// was. `None` for a target whose call answers the list, which
@@ -6976,6 +6977,30 @@ impl StaticTarget for RustTarget {
     // list wherever it runs.
     fn assign_list(&self, target: &str, value: &str) -> String {
         format!("{target}.assign_from_slice(({value}).as_slice())?;")
+    }
+    // The call writes its list into the destination the statement holds, and the
+    // variable copies it from there where it stands
+    // ([`crate::forge::expr::rust_destination_statements`]): the list is held
+    // once, in the frame of the closure the statement runs in, which a build with
+    // debug assertions keeps out of line, and never again in the temporary the
+    // call's block would be as a value (docs/adr/0175, D9). The destination is no
+    // alias of the variable: the call may read the variable it is written to, and
+    // a call that fails leaves the variable as it was. An adapter's list is the
+    // value it answers, built in the adapter's own frame, which the statement
+    // takes as it takes any value.
+    fn receiving_held_list(
+        &self,
+        call: ListCall<'_>,
+        value: &str,
+        _target: &str,
+        write: &dyn Fn(&str) -> String,
+        failed: &str,
+    ) -> Option<String> {
+        let ListCall::Direct(_) = call else {
+            return None;
+        };
+        let (statements, destination) = crate::forge::expr::rust_destination_statements(value)?;
+        Some(self.receiving_statement(&format!("{statements} {}", write(destination)), failed))
     }
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String {
         format!("{target}.{field} = {value};")
@@ -33173,6 +33198,60 @@ mod tests {
         assert_eq!(
             target.assign_list("self.picked", &returned),
             "self.picked.assign_from_slice((call_f(&self.picked)?).as_slice())?;"
+        );
+    }
+
+    /// A Rust list variable takes the list a call wrote into its destination
+    /// from the destination itself, after the call, in the statement's closure:
+    /// the list is held once, and the call's block is never a value of its own
+    /// (docs/adr/0175, D9). An adapter's list, and a value that is no call's
+    /// destination block, are taken as any value is.
+    #[test]
+    fn a_rust_list_call_is_held_once_in_its_destination() {
+        let target = RustTarget;
+        let call = crate::forge::expr::rust_list_call_into_destination("call_f", &["&self.picked"]);
+        let write = |v: &str| target.assign_list("self.picked", v);
+        let taken = target
+            .receiving_held_list(
+                ListCall::Direct("call_f"),
+                &call,
+                "self.picked",
+                &write,
+                "FAILED;",
+            )
+            .expect("a list call is taken from its destination");
+        assert_eq!(
+            taken,
+            target.receiving_statement(
+                "let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+                 call_f(&self.picked, &mut sce_out)?; \
+                 self.picked.assign_from_slice((sce_out).as_slice())?;",
+                "FAILED;"
+            )
+        );
+        assert!(
+            !taken.contains("sce_out })"),
+            "the call's block is no value the statement holds:\n{taken}"
+        );
+        assert_eq!(
+            target.receiving_held_list(
+                ListCall::Adapter("call_A__v"),
+                "call_A__v(&self.picked)?",
+                "self.picked",
+                &write,
+                "FAILED;",
+            ),
+            None
+        );
+        assert_eq!(
+            target.receiving_held_list(
+                ListCall::Direct("call_f"),
+                "call_f(&self.picked)?",
+                "self.picked",
+                &write,
+                "FAILED;",
+            ),
+            None
         );
     }
 
