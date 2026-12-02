@@ -975,6 +975,9 @@
       "progress": [
         "Passes"
       ],
+      "symbolic": [
+        "W3CTest388.cfg"
+      ],
       "runs": [
         {
           "config": "W3CTest388.cfg",
@@ -1054,6 +1057,9 @@
       "progress": [
         "Passes"
       ],
+      "symbolic": [
+        "W3CTest570.cfg"
+      ],
       "runs": [
         {
           "config": "W3CTest570.cfg",
@@ -1131,6 +1137,9 @@
       "progress": [
         "Passes"
       ],
+      "symbolic": [
+        "W3CTest403c.cfg"
+      ],
       "runs": [
         {
           "config": "W3CTest403c.cfg",
@@ -1176,6 +1185,40 @@
           "expect": "violates",
           "invariant": "NeverFails",
           "without": "RunToCompletion",
+          "promise": "broken"
+        }
+      ]
+    },
+    {
+      "module": "ExitMoment",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "ExitOrder": "TRUE",
+        "ExitOneByOne": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it states what one exit reads of the moment it runs in, a state predicate of the state after it",
+      "symbolic": [
+        "ExitMoment.cfg"
+      ],
+      "runs": [
+        {
+          "config": "ExitMoment.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "ExitMoment_without_exit_one_by_one.cfg",
+          "expect": "violates",
+          "invariant": "MomentRead",
+          "without": "ExitOneByOne",
+          "promise": "broken"
+        },
+        {
+          "config": "ExitMoment_without_exit_order.cfg",
+          "expect": "violates",
+          "invariant": "ChildrenExitFirst",
+          "without": "ExitOrder",
           "promise": "broken"
         }
       ]
