@@ -49,6 +49,9 @@
 {% endif %}
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 /// What the document declared, and what the algorithm the selection table gave it provides. A
 /// namespace of its own, so that the units of one module do not meet in constants of the same name.

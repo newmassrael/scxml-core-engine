@@ -16,6 +16,9 @@
 // would be declared again by every observer of the module, which is one SwiftPM target.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 public final class {{ struct_name }} {
 {% if has_event_domain %}

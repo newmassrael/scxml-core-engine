@@ -1578,8 +1578,15 @@ pub(crate) fn forge_import_identity(
         // `<Pascal>` names (`forge/swift/algorithm.swift.jinja2`): a call is
         // qualified by the enum, which a member of the calling type cannot hide as
         // it would hide a free function of the same name.
+        //
+        // A document whose unit the build names by its module (docs/adr/0174, D1)
+        // lives in another module, which the unit imports whole: the unit's
+        // declarations are public and keep their names there, and no sibling of
+        // it is written.
         Language::Swift => ImportIdentity {
-            include_stmt: String::new(),
+            include_stmt: crate::forge::extern_unit::path_of(&options.externs, canonical)
+                .map(|module| format!("import {module}"))
+                .unwrap_or_default(),
             type_name: pascal.clone(),
             namespace: pascal.clone(),
             member_type: pascal,
@@ -1860,8 +1867,8 @@ fn validate_options(
     if matches!(lang, crate::generator::Language::Go) && !imports.is_empty() {
         go_import_root(options.go_module_prefix.as_deref())?;
     }
-    // docs/adr/0174, D1 and D3: a mapping of extern units the lane cannot
-    // spell, or whose path it cannot, is refused before any import is read.
+    // docs/adr/0174, D1 and D3: a mapping of an extern unit by a path the lane
+    // cannot spell is refused before any import is read.
     crate::forge::extern_unit::check(&options.externs, *lang)?;
     Ok(())
 }
@@ -37450,6 +37457,10 @@ pub fn generate_swift_with_imports(
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
     inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Swift);
+    env.add_global(
+        "swift_extern_imports",
+        minijinja::Value::from_serialize(swift_extern_imports(imports)),
+    );
     env.add_filter("swift_case", |pascal: String| swift_procedure_case(&pascal));
     let code = match doc {
         ForgeDocument::Algorithm(m) => {
@@ -37497,6 +37508,26 @@ pub fn generate_swift_with_imports(
         )],
         ..Default::default()
     })
+}
+
+/// The lines a Swift unit writes after its `import SceForgeRuntime` for the imports
+/// `imports` whose unit the build names by its module (docs/adr/0174, D1 and D2): each
+/// module once, then each check once ([`crate::forge::extern_unit::Guarded::extern_check`]).
+/// Two documents may live in one module, and a document may be reached by two imports. Empty
+/// where the build names no module, since the units of one module need no import line.
+fn swift_extern_imports(imports: &[ImportContext]) -> Vec<String> {
+    let mut modules: Vec<String> = Vec::new();
+    let mut checks: Vec<String> = Vec::new();
+    for import in imports {
+        if !import.include_stmt.is_empty() && !modules.contains(&import.include_stmt) {
+            modules.push(import.include_stmt.clone());
+        }
+        if !import.extern_check.is_empty() && !checks.contains(&import.extern_check) {
+            checks.push(import.extern_check.clone());
+        }
+    }
+    modules.extend(checks);
+    modules
 }
 
 /// What each backend that writes `doc`'s kind in part

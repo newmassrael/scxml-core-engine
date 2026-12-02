@@ -29,6 +29,12 @@
 
 import SceForgeRuntime
 {% endif %}
+{% if swift_extern_imports %}
+
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 
 {% if holder %}
 public final class {{ struct_name }} {

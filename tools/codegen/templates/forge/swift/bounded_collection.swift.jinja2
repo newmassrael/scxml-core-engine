@@ -16,6 +16,12 @@
 //
 // Operations contract: insert / remove / get / getBySlot / findByIndex (if index-by is set) /
 // iteration (`Sequence`) / len / capacity.
+{% if swift_extern_imports %}
+
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 
 /// Slot-index bit width inside the packed `{{ pascal }}Handle.raw`: 65536 slots by 65536 generations,
 /// the layout of the C11 `uint32_t` and the C++ `std::uint32_t` handle.

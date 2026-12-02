@@ -71,6 +71,9 @@ let {{ name }} = try line.readParamString(maxSize: {{ p.max_size_lit }})
 // Do not edit — regenerate from the source SCXML file.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 {# What an entry that is an enum is written and read by (docs/adr/0015): each variant's text and the
    carrier it stands for, held as data here because the enum's own type carries none. #}

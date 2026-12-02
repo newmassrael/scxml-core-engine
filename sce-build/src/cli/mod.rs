@@ -8253,10 +8253,9 @@ struct SetBodyReads {
 }
 
 /// The units a run names by their path (`--extern`, docs/adr/0174), held to
-/// the run before any document of it is generated: a lane whose import line
-/// cannot name a unit by a path yet refuses the mapping by name, a path the
-/// lane cannot spell is refused, and so is a name no document of the run
-/// imports, at any depth, or one that names a statechart. `units` is the walk
+/// the run before any document of it is generated: a path the lane cannot
+/// spell is refused, and so is a name no document of the run imports, at any
+/// depth, or one that names a statechart. `units` is the walk
 /// of the run's documents ([`reach_named_documents`]).
 fn check_extern_units(
     args: &GenerateArgs,

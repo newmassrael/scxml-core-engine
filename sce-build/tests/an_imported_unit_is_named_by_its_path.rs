@@ -4,7 +4,7 @@
 //! docs/adr/0174, D1 to D3, at the library: a build that names where an imported document's
 //! unit lives (`ForgeCompileOptions::externs`) has every import line of that document name the
 //! path, holds the unit there to the document read by its digest, and refuses a document no
-//! importer names by its path and a lane that does not spell a path yet.
+//! importer names by its path and a path the lane cannot spell.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -162,16 +162,26 @@ fn a_document_no_importer_names_by_its_path_is_refused_at_its_import() {
 }
 
 #[test]
-fn a_lane_that_spells_no_path_refuses_the_build_by_name() {
+fn each_lane_refuses_a_path_it_cannot_spell_by_its_own_rule() {
     let dir = TempDir::new().expect("a scratch directory");
     let (_, algorithm_path) = documents(dir.path());
-    let options = naming("what_am_i", "::codecs::what_am_i");
-    let GenerateError::UnsupportedFeature { detail, .. } =
-        refusal(&algorithm_path, Language::Swift, &options)
-    else {
-        panic!("the Swift lane takes a mapping it cannot spell");
+    let options = ForgeCompileOptions {
+        // A Go unit that imports a document is first given its own module, so the refusal
+        // is the path's.
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..naming("what_am_i", "::codecs::what_am_i")
     };
-    assert!(detail.contains("docs/adr/0174"), "{detail}");
+    for (lang, wire) in [
+        (Language::Go, "go"),
+        (Language::Python, "python"),
+        (Language::Kotlin, "kotlin"),
+        (Language::Swift, "swift"),
+    ] {
+        match refusal(&algorithm_path, lang, &options) {
+            GenerateError::ExternPathMalformed { language, .. } => assert_eq!(language, wire),
+            other => panic!("the {lang:?} lane takes a Rust path: {other:?}"),
+        }
+    }
 }
 
 #[test]

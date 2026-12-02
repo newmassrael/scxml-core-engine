@@ -15,6 +15,12 @@
 // does not list answers no value: the call is an error, and the function answers `nil`.{% endif %}
 
 
+{% if swift_extern_imports %}
+
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 {% if output_is_string %}
 {# A table that answers a name: the names are the cases of an enum the unit declares, nested in
    the unit's own enum so it takes no name of the module's, each with the name as its raw value.

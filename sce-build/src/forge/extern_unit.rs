@@ -6,22 +6,29 @@
 //! `generate --extern <document>=<path>` (repeatable), the `[extern]` table of a tree's
 //! manifest and [`crate::ForgeCompileOptions::externs`] each name, for a document some
 //! generated document imports, the place its generated unit already lives in the language
-//! being generated: a Rust module (`what_am_i=::codecs::what_am_i`), or the header a C or C++
-//! unit includes (`what_am_i=codecs/what_am_i.h`), whose types keep their generated names.
-//! The import identity (`crate::forge::generator::forge_import_identity`) is the one
-//! reader: every import line of that document names the path in place of the sibling the
-//! build would otherwise write, and no copy of the unit is written.
+//! being generated: a Rust module (`what_am_i=::codecs::what_am_i`), the header a C or C++
+//! unit includes (`what_am_i=codecs/what_am_i.h`), a Go package's import path
+//! (`what_am_i=example.com/generated/kinds`), a Python module, absolute or relative
+//! (`what_am_i=kinds.what_am_i`), the Kotlin package the document's unit is generated in
+//! (`what_am_i=com.sce.generated.what_am_i`, the one a Kotlin unit of it declares) or the
+//! Swift module the unit is compiled into (`what_am_i=Kinds`). The unit's declarations keep
+//! their generated names. The import identity
+//! (`crate::forge::generator::forge_import_identity`) is the one reader: every import line of
+//! that document names the path in place of the sibling the build would otherwise write, and
+//! no copy of the unit is written.
 //!
 //! A path alone could name a unit generated from another revision of the document, so the
-//! importer asserts, where the compiler meets both units, that the unit's
-//! `SCE_DOCUMENT_DIGEST` (a header's `SCE_DOCUMENT_DIGEST_<NAME>`) is the digest of the
-//! document it was generated against ([`guarded`], [`super::document_digest`]).
+//! importer is held, where the compiler meets both units, to the digest of the document it
+//! was generated against ([`guarded`], [`super::document_digest`]): a Rust, C or C++ static
+//! assertion that the unit's `SCE_DOCUMENT_DIGEST` (a header's `SCE_DOCUMENT_DIGEST_<NAME>`)
+//! is that digest, a Go array index that is out of range unless it is, a Python check that
+//! raises `ImportError` as the importer is imported, and a Kotlin or Swift import of the name
+//! the unit declares its digest by, which a unit of another revision does not declare.
 //!
 //! What may be named (D3): an enum, an event schema or an algorithm, which are imported by
 //! their unit's path ([`importable`], `generate/extern-not-importable`); a document some
 //! document of the build imports (`generate/extern-unused`); and a path the lane can spell
-//! (`generate/extern-path-malformed`). A lane whose import line cannot name a path yet refuses
-//! the mapping by name (`generate/unsupported-feature`).
+//! (`generate/extern-path-malformed`).
 
 use std::collections::BTreeMap;
 
@@ -32,18 +39,6 @@ use crate::import_closure::{Role, Unit, UnitKind};
 
 /// The record every refusal of this module names.
 pub const RECORD: &str = "docs/adr/0174";
-
-/// The lanes whose import line names an extern unit by its path. Every other lane refuses a
-/// mapping ([`check`]) until its landing gives its own spelling: a Swift module has one of
-/// its own.
-pub const LANES: &[Language] = &[
-    Language::Rust,
-    Language::C11,
-    Language::Cpp,
-    Language::Go,
-    Language::Python,
-    Language::Kotlin,
-];
 
 /// One `--extern <document>=<path>`, split at its first `=`.
 pub fn parse_flag(text: &str) -> Result<(String, String), String> {
@@ -116,25 +111,9 @@ pub fn test_profile_refused(kind: ForgeKind, document: &str) -> GenerateError {
     ))
 }
 
-/// The mapping held to the lane it is given to, before any document is read: a lane that
-/// does not spell an extern path yet refuses it by name, and a path the lane cannot spell is
-/// refused where it is given.
+/// The mapping held to the lane it is given to, before any document is read: a path the
+/// lane cannot spell is refused where it is given.
 pub fn check(externs: &BTreeMap<String, String>, lang: Language) -> Result<(), GenerateError> {
-    if externs.is_empty() {
-        return Ok(());
-    }
-    if !LANES.contains(&lang) {
-        let lanes: Vec<&str> = LANES
-            .iter()
-            .map(|lane| crate::forge::codegen_matrix::language_wire_name(*lane))
-            .collect();
-        return Err(GenerateError::unsupported(format!(
-            "--extern names where an imported document's unit lives, which the {} lane does \
-             not spell yet ({RECORD}); the lanes that do are {}",
-            crate::forge::codegen_matrix::language_wire_name(lang),
-            lanes.join(", ")
-        )));
-    }
     for (document, path) in externs {
         if let Some(why) = path_fault(lang, document, path) {
             return Err(GenerateError::ExternPathMalformed {
@@ -205,8 +184,9 @@ pub struct Guarded {
     /// The check alone, on a lane where a unit writes it apart from the import line: a Go
     /// declaration, written after `import ( ... )`, which holds nothing but imports; the
     /// Kotlin import of the digest's name, which a unit that names the imported declarations
-    /// by their package and imports nothing else (a union) writes alone. Empty on every
-    /// other lane.
+    /// by their package and imports nothing else (a union) writes alone; the Swift import of
+    /// the digest's name, which a unit writes once after the modules it imports, since two
+    /// documents may live in one module. Empty on every other lane.
     pub extern_check: String,
 }
 
@@ -304,7 +284,20 @@ pub fn guarded(
                 extern_check: check,
             }
         }
-        Language::Swift => beside(statement.to_string()),
+        // Swift compares no two constants as it compiles, but resolves every import of a
+        // declaration: the importer imports the enum the unit declares its digest by
+        // ([`super::document_digest::swift_marker`]), which a unit of another revision of the
+        // document does not declare, and the build stops at the import (no such declaration).
+        Language::Swift => Guarded {
+            include_stmt: statement.to_string(),
+            extern_check: format!(
+                "// {path} holds the unit of {document} this unit was generated against only\n\
+                 // while it declares {marker}: the import below fails otherwise.\n\
+                 // Generate both from one revision of {document} ({RECORD}).\n\
+                 import enum {path}.{marker}",
+                marker = super::document_digest::swift_marker(document, digest)
+            ),
+        },
     }
 }
 
@@ -317,7 +310,7 @@ fn path_fault(lang: Language, document: &str, path: &str) -> Option<String> {
         Language::Go => go_import_path_fault(path),
         Language::Python => python_module_fault(path),
         Language::Kotlin => return kotlin_package_fault(document, path),
-        Language::Swift => None,
+        Language::Swift => swift_module_fault(path),
     };
     fault.map(str::to_string)
 }
@@ -443,6 +436,22 @@ fn python_module_fault(path: &str) -> Option<&'static str> {
     None
 }
 
+/// Why `path` is not a Swift module an `import` names: one identifier, not a word Swift
+/// reserves. A module is imported whole, so the unit's declarations keep their generated
+/// names in it.
+fn swift_module_fault(path: &str) -> Option<&'static str> {
+    if path.is_empty() {
+        return Some("it names no module");
+    }
+    if !ascii_identifier(path) {
+        return Some("it is not one Swift identifier: a module is named by one");
+    }
+    if crate::reader_names::is_reserved_word(Language::Swift, path) {
+        return Some("it is a word Swift reserves");
+    }
+    None
+}
+
 /// Why `path` is not a Go import path: elements between `/`, none empty, none `.` or `..`,
 /// none ending in a dot, each of letters, digits and `-._~+` (the import path rule of
 /// `golang.org/x/mod/module`).
@@ -556,15 +565,14 @@ mod tests {
     }
 
     #[test]
-    fn a_lane_that_spells_no_path_refuses_the_mapping_by_name() {
+    fn every_lane_takes_a_path_it_spells() {
         let named = externs(&[("what_am_i", "::codecs::what_am_i")]);
-        let Err(GenerateError::UnsupportedFeature { detail, .. }) = check(&named, Language::Swift)
-        else {
-            panic!("the Swift lane takes a mapping it cannot spell");
-        };
-        assert!(detail.contains(RECORD), "{detail}");
         assert!(check(&named, Language::Rust).is_ok());
-        assert!(check(&BTreeMap::new(), Language::Swift).is_ok());
+        for lang in Language::ALL {
+            assert!(check(&BTreeMap::new(), *lang).is_ok(), "{lang:?}");
+        }
+        let module = externs(&[("what_am_i", "Kinds")]);
+        assert!(check(&module, Language::Swift).is_ok());
         let package = externs(&[("what_am_i", "com.sce.generated.what_am_i")]);
         assert!(check(&package, Language::Kotlin).is_ok());
         let package = externs(&[("what_am_i", "example.com/kinds/what_am_i")]);
@@ -751,6 +759,44 @@ mod tests {
              \"generate both from one revision of what_am_i (docs/adr/0174)\"\n    \
              )\n\
              del _sce_document_digest_what_am_i"
+        );
+    }
+
+    #[test]
+    fn a_swift_path_is_one_module() {
+        for good in ["Kinds", "kinds", "_Kinds", "Kinds2"] {
+            assert_eq!(swift_module_fault(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "Kinds.WhatAmI",
+            "Kinds/what_am_i",
+            "2Kinds",
+            "class",
+            "_",
+        ] {
+            assert!(swift_module_fault(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_swift_import_is_held_to_the_digest_of_its_document_by_a_declaration_it_imports() {
+        let guard = guarded(
+            "import Kinds",
+            "WhatAmI",
+            Language::Swift,
+            "what_am_i",
+            "Kinds",
+            0xab,
+        );
+        assert_eq!(guard.include_stmt, "import Kinds");
+        assert_eq!(
+            guard.extern_check,
+            "// Kinds holds the unit of what_am_i this unit was generated against only\n\
+             // while it declares SceDocumentDigest_WhatAmI_00000000000000ab: the import below \
+             fails otherwise.\n\
+             // Generate both from one revision of what_am_i (docs/adr/0174).\n\
+             import enum Kinds.SceDocumentDigest_WhatAmI_00000000000000ab"
         );
     }
 

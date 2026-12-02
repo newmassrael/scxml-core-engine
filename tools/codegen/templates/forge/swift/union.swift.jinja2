@@ -7,6 +7,12 @@
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="union")
 // Runtime: {{ runtime_dep }}
 // Do not edit — regenerate from the source SCXML file.
+{% if swift_extern_imports %}
+
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 
 {# docs/adr/0092, section 7, the Swift row. A file of the module that names it,
    so the tag's enum and the cases' records are named bare. The constants of the

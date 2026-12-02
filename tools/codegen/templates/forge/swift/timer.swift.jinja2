@@ -15,6 +15,9 @@
 // cycle nothing breaks: the timer fires into a handler that is gone, which is no fire at all.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 /// The object a timer fires into. The state class implements the fire method and hands an
 /// instance to `{{ struct_name }}`.

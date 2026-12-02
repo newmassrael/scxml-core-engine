@@ -16,6 +16,12 @@
 
 import SceForgeRuntime
 {% endif %}
+{% if swift_extern_imports %}
+
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 
 public enum {{ struct_name }} {
     public static func {{ func_name }}({{ params }}) -> Bool {

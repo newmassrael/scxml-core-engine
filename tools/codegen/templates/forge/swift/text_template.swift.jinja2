@@ -11,6 +11,12 @@
 
 import SceForgeRuntime
 {% endif %}
+{% if swift_extern_imports %}
+
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 
 /// The template `{{ template_name }}` (docs/adr/0087, section 3). A caseless enum of the
 /// module, as an algorithm's is, so two templates never share a name.

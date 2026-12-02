@@ -87,6 +87,9 @@ Cbor.writeUint(UInt64(record.{{ f.name }}), to: &frame)
 // Do not edit — regenerate from the source SCXML file.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 /// One CBOR map (SCE_FORGE.md §4.6.1). Decode takes the keys in any order and skips one this codec
 /// does not declare; encode writes the entries present in ascending key order, every head in its
