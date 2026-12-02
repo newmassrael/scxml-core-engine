@@ -57,6 +57,8 @@ import com.sce.integration.static_datamodel.static_invoke_optional.StaticInvokeO
 import com.sce.integration.static_datamodel.static_invoke_params.StaticInvokeParamsStateMachine
 import com.sce.integration.static_datamodel.static_invoke_tree.StaticInvokeTreeStateMachine
 import com.sce.integration.static_datamodel.static_invoke_string.StaticInvokeStringStateMachine
+import com.sce.integration.static_datamodel.static_lease.RecordingStaticLeaseActions
+import com.sce.integration.static_datamodel.static_lease.StaticLeaseStateMachine
 import com.sce.integration.static_datamodel.static_lift.StaticLiftStateMachine
 import com.sce.integration.static_datamodel.static_lift_list.StaticLiftListStateMachine
 import com.sce.integration.static_datamodel.static_list.StaticListStateMachine
@@ -127,6 +129,7 @@ import java.io.File
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -1373,6 +1376,48 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // docs/adr/0172, D1 to D4: a lease re-armed lazily. The machine reads its input,
+    // `heard_ms`, and the instant its turn opened at, `_x.now_ms`, from the sample
+    // it takes as each turn opens; the recording host answers the input the value
+    // the scenario gave it last. The replay starts the machine, after it has given
+    // the host the scenario's inputs, so the start's turn reads them; the machine
+    // runs on a manual clock, which the scenario's `advance_ms` steps move on.
+    @Test
+    fun staticLeaseIsReArmedLazilyFromTheTurnsSample() {
+        val host = RecordingStaticLeaseActions()
+        val sm = StaticLeaseStateMachine(host)
+        sm.clock = ManualClock(0)
+        try {
+            replay(
+                scenario("static_lease"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+                advance = { ms -> sm.advanceTimeMs(ms) },
+                hostCalls = {
+                    val fresh =
+                        host.calls.map { call ->
+                            when (call) {
+                                RecordingStaticLeaseActions.Call.Hear -> hostCall("hear")
+                            }
+                        }
+                    host.clear()
+                    fresh
+                },
+                inputs = { name, value ->
+                    when (name) {
+                        "heard_ms" -> host.setHeardMs(value.jsonPrimitive.content.toULong())
+                        else -> error("static_lease declares no input `$name`")
+                    }
+                },
+                start = { sm.initialize() },
             )
         } finally {
             sm.cleanup()
