@@ -9,6 +9,8 @@ name: Spec Citations (Mnemosyne adoption)
 #   docs/spec/synth     §synth-<id>  SCE Protocol-Synthesis RFC (SCE-owned,
 #                                    tracked in-tree; no external upstream)
 #   docs/sce-ledger/bytesguard §bytesguard-<n>  EventSchema bytes-guard RFC
+#   docs/spec/tosa      §tosa-<id>   Arm TOSA specification v1.1.0 mirror
+#                                    (ADR 0177; no enrolled code yet)
 #
 # `validate-code-refs` fails (severity_missing = "reject") on any §<ns>-<id>
 # citation with no matching ledger section — the hallucination gate. The

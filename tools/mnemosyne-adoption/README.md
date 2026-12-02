@@ -30,6 +30,8 @@ network-touching step isolated to a dedicated CI job.
 | `sce_mesh_md_to_manifest.py` | **C**: SCE_MESH.md markdown headings -> Mnemosyne manifest for the `mesh` design-ledger namespace |
 | `sce_wire_rfc_to_manifest.py` | **C**: Wire RFC milestone waves (W0..W5) -> Mnemosyne manifest for the `wire` design-ledger namespace |
 | `apply_source_headings.py` | **C (edit path)**: carry a changed source heading into the store — the half `import-sections` does not do |
+| `spec-snapshot/tosa/` | Vendored TOSA specification v1.1.0 (Arm), its `PROVENANCE.json` and its licence (`LICENSE.txt`) |
+| `tosa_toc_to_manifest.py` | TOSA snapshot -> anchor map, manifest with excerpts, and the derived coverage classification of the `tosa` ledger |
 
 ## A1 — TOC to manifest
 
@@ -323,6 +325,69 @@ advisory here (the drift line still prints; it just does not gate the exit code)
 Mnemosyne R377 also path-scopes the scan to each workspace's subtree so a sibling
 workspace's labels no longer bleed in.
 
+## D — TOSA specification mirror (`tosa` namespace)
+
+`docs/spec/tosa` mirrors Arm's TOSA specification, release v1.1.0, as
+`docs/spec/scxml` mirrors the W3C Recommendation: it is the contract a
+`tensor-graph` document means (ADR 0177 D2, D3), and code that implements an
+operator cites its section as `§tosa-<id>` and is bound to it.
+
+The snapshot sits in `spec-snapshot/tosa/` with its `PROVENANCE.json` and the
+TOSA Specification License (`LICENSE.txt`), which the licence requires with any
+copy; the EPUB carries the licence preamble too. Three steps rebuild the
+workspace inputs, all from the vendored HTML:
+
+```bash
+# 1. anchor map (id -> anchor_url) and the coverage classification
+python3 tools/mnemosyne-adoption/tosa_toc_to_manifest.py \
+    --anchor-map out/tosa-anchor-map.json --coverage out/tosa-coverage.json
+
+# 2. EPUB + epub-anchor-map/v2. Asciidoctor nests sections in div.sect1..sect4;
+#    the content root keeps the licence preamble in the EPUB.
+python3 <mnemosyne>/tools/medium-forge/convert.py \
+    --html tools/mnemosyne-adoption/spec-snapshot/tosa/tosa-1.1.0.html \
+    --anchor-map out/tosa-anchor-map.json --out out/ \
+    --content-xpath "//div[@id='content']" --section-classes sect1,sect2,sect3,sect4 \
+    --text-scope heading --revision v1.1.0 \
+    --source-url https://arm.github.io/tosa-specification/releases/v1.1.0/ \
+    --title "TOSA 1.1.0 specification"
+
+# 3. manifest with each section's normative_excerpt, the import, and the
+#    classification carried through set-section-coverage-expectation
+python3 tools/mnemosyne-adoption/tosa_toc_to_manifest.py \
+    --epub-anchors out/anchors.json --manifest out/tosa-manifest.json
+(cd docs/spec/tosa && mnemosyne-cli import-sections --manifest ../../../out/tosa-manifest.json)
+python3 tools/mnemosyne-adoption/tosa_toc_to_manifest.py --apply-coverage --cli <pinned mnemosyne-cli>
+```
+
+Ids follow the converter's policy: a numbered heading keeps its label
+(`2.13.2. RESCALE` -> `tosa-2.13.2`), and one of TOSA's unnumbered h5 headings
+is its enclosing section plus its anchor
+(`tosa-1.11.2-integer-precision-requirements`). Twenty-one headings carry no
+body of their own (chapter and group headings), so 212 of the 233 sections
+carry an excerpt. Two excerpts are identical because the specification repeats
+the same test-data generator for CONV2D and TRANSPOSE_CONV2D (5.3.1 and 5.3.6);
+medium-forge flags the pair, and each is still the faithful text of its section.
+
+**The classification is derived, not curated by hand where the specification
+decides it.** An operator section is normative when a row of its supported
+data types needs nothing but PRO-INT and the admitted extensions; an extension
+is admitted when its status is Complete and PRO-INT is among its compatible
+profiles, which yields exactly EXT-INT16, EXT-INT4 and EXT-DOUBLEROUND, the set
+ADR 0177 D2 names. The remaining headings (introduction, pseudocode helpers,
+appendices) are classified in the converter's `CURATED` table with a reason
+each, and a heading neither rule nor that table decides fails the converter,
+so a new release cannot slip a section in unclassified.
+
+The workspace enrols no code yet: `paths` is empty and the Rust trees are
+declared out (Mnemosyne R783 asks that every Rust source be one or the other).
+The reference evaluator of ADR 0177's order of work, step 3, is the first tree
+to enrol. `severity_coverage` is `warn` because D4 makes a missing
+implementation the expected state of the work until all of PRO-INT is
+implemented; it moves to `reject` in the commit that reaches that end state.
+Until then a `§tosa-` token anywhere in the tree is still held to an existing
+section by the ledger-existence sweep (`migrate_citations.py . --check-ledger`).
+
 ## CI enforcement (`.github/workflows/spec-citations.yml`)
 
 The citation gate runs in CI on every change to `sce/**` or a workspace, across
@@ -335,8 +400,8 @@ hallucinated §<ns>-<id> citation fails the build), plus `validate-content-drift
 on the scxml workspace (so a tampered `normative_excerpt` or a swapped EPUB fails
 offline against the pinned `epub_sha256`). The store is the sole SSOT
 (Mnemosyne R400 retired the GENERATED.md render path, so there is no round-trip
-view to drift). Bump `MNEMOSYNE_REV` deliberately, re-validating all five
-workspaces locally against the new rev first; the closed-loop tooling tests
+view to drift). Bump `MNEMOSYNE_REV` deliberately, re-validating every
+workspace locally against the new rev first; the closed-loop tooling tests
 (which self-skip without the CLI) cover the migrators' grammar contract.
 
 ### Installing the pinned CLI locally — not into `~/.cargo/bin`
@@ -422,7 +487,7 @@ carries to the MCP with no second edit, and it writes its refusals to
 `${XDG_STATE_HOME:-~/.local/state}/sce-mnemosyne-mcp/launch.log` because an
 stdio server's stderr does not reach the client.
 
-So a pin bump is: bump `MNEMOSYNE_REV`, bump the five `[tool] pin` values, run
+So a pin bump is: bump `MNEMOSYNE_REV`, bump every `[tool] pin` value, run
 the install script here and once on each build host. The MCP needs no edit.
 
 The pin string is that directory's name, so it must match what `pre-push` derives

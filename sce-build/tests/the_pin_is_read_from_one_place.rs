@@ -173,8 +173,8 @@ fn every_workspace_pin_names_the_procured_revision() {
     // all — and an enumeration that stopped finding the workspaces is exactly
     // how this assertion would go quiet while the drift it exists for grew.
     assert!(
-        configs.len() >= 5,
-        "found {} mnemosyne workspace config(s); this tree carries five",
+        configs.len() >= 6,
+        "found {} mnemosyne workspace config(s); this tree carries six",
         configs.len()
     );
 

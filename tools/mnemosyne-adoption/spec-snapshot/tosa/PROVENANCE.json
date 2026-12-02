@@ -1,0 +1,10 @@
+{
+  "source": "TOSA specification (Arm), release v1.1.0",
+  "url": "https://arm.github.io/tosa-specification/releases/v1.1.0/",
+  "revision": "v1.1.0",
+  "file": "tosa-1.1.0.html",
+  "fetched_sha256": "e4995c0cdd0837a693dd0005f932c624c67a66d7805311b78745eef477f6f027",
+  "fetched_at": "2026-12-02",
+  "licence": "LICENSE.txt",
+  "note": "Vendored snapshot so the manifest build of docs/spec/tosa is offline and deterministic (ADR 0177 D3). LICENSE.txt is the TOSA Specification License as the snapshot's preamble states it, carried beside the copy because the licence requires a copy of it with any dissemination. The live drift-check CI job (B1) re-fetches the URL, recomputes sha256, and compares against this value to detect a change of the published release."
+}

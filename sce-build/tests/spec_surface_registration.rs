@@ -176,7 +176,9 @@ const MIN_DERIVED_SURFACES: usize = 15;
 
 /// Format owners a row may declare. A closed vocabulary, checked as a
 /// whole table cell so a stray `SCE` inside a prose cell cannot satisfy it.
-const FORMAT_OWNERS: &[&str] = &["| SCE |", "| mnemosyne |", "| W3C |"];
+/// `Arm` owns the TOSA specification the `tosa` ledger mirrors (ADR 0177 D3),
+/// as W3C owns the SCXML Recommendation.
+const FORMAT_OWNERS: &[&str] = &["| SCE |", "| mnemosyne |", "| W3C |", "| Arm |"];
 
 fn derive(tracked: &[String]) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = tracked
@@ -345,10 +347,10 @@ fn every_workspace_config_declares_a_registered_store() {
     }
 
     assert!(
-        configs.len() >= 5,
-        "found only {} mnemosyne.toml config(s); five workspaces are on \
-         record (scxml, synth, mesh, wire, bytesguard), so a smaller number \
-         means this walk stopped reading the tree",
+        configs.len() >= 6,
+        "found only {} mnemosyne.toml config(s); six workspaces are on \
+         record (scxml, synth, tosa, mesh, wire, bytesguard), so a smaller \
+         number means this walk stopped reading the tree",
         configs.len(),
     );
     assert!(

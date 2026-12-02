@@ -1,8 +1,10 @@
 name: Spec Snapshot Drift (Mnemosyne adoption)
 
-# Drift guard for the vendored W3C SCXML Recommendation snapshot under
-# tools/mnemosyne-adoption/spec-snapshot/, the offline input to the A1
-# TOC->manifest converter. Two independent signals, kept in separate jobs so
+# Drift guard for the vendored specification snapshots under
+# tools/mnemosyne-adoption/spec-snapshot/: the W3C SCXML Recommendation (the
+# offline input to the A1 TOC->manifest converter) and, under tosa/, Arm's TOSA
+# specification v1.1.0 (the input of tosa_toc_to_manifest.py, ADR 0177 D3).
+# Two independent signals, kept in separate jobs so
 # the network-touching one never gates a build:
 #
 #   verify (offline, push/PR gate)
@@ -122,3 +124,5 @@ jobs:
           python-version: '3.x'
       - name: Compare upstream Recommendation against snapshot
         run: python3 tools/mnemosyne-adoption/check_spec_drift.py --mode upstream
+      - name: Compare upstream TOSA release against snapshot
+        run: python3 tools/mnemosyne-adoption/check_spec_drift.py --mode upstream --provenance tools/mnemosyne-adoption/spec-snapshot/tosa/PROVENANCE.json

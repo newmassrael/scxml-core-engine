@@ -22,6 +22,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # stays CI-only (see CI_ONLY in sce-build/tests/hook_ci_parity.rs).
 python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
     || sce_gate_fail "spec snapshot does not match its provenance"
+python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
+    --provenance tools/mnemosyne-adoption/spec-snapshot/tosa/PROVENANCE.json \
+    || sce_gate_fail "TOSA spec snapshot does not match its provenance"
 
 # Two catalogs, two scripts, different files. The hook ran only the mesh one
 # for long enough that the asymmetry read as intentional.

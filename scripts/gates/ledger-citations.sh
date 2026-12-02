@@ -4,7 +4,7 @@
 #
 # Mirrors: spec-citations.yml
 #
-# Spec-citation ledger validation over five workspaces (mirror of
+# Spec-citation ledger validation over six workspaces (mirror of
 # spec-citations.yml).
 #
 # Sub-second per workspace. This is the gate that was missing when the
@@ -204,6 +204,8 @@ if [[ "${1:-}" == "--staged" ]]; then
     staged_form_gate scxml docs/spec/scxml
     staged_form_gate synth docs/spec/synth --namespace synth
     staged_form_gate bytesguard docs/sce-ledger/bytesguard --namespace bytesguard
+    # docs/spec/tosa has no form gate: it enrols no path yet, and its cites are
+    # written in the token form from the start (no prose form to refuse).
 
     # ── Binding axes, scoped to the staged files ──────────────────
     #
@@ -251,7 +253,7 @@ if [[ "${1:-}" == "--staged" ]]; then
         # would fail a commit over a verdict that was never going to be given.
         BIN="$(sce_citation_binary)"
         for ws in docs/spec/scxml docs/sce-ledger/mesh docs/sce-ledger/wire \
-                  docs/spec/synth docs/sce-ledger/bytesguard; do
+                  docs/spec/synth docs/sce-ledger/bytesguard docs/spec/tosa; do
             # A ledger reached through a symlink belongs to whatever repository
             # holds it, and the tool says so rather than guessing: it rejects a
             # `--paths` value outside its own workspace. That is the right
@@ -265,7 +267,7 @@ if [[ "${1:-}" == "--staged" ]]; then
                 continue
             fi
             # Absolute paths, because the tool resolves `--paths` against its
-            # own working directory and this loop moves between five of them.
+            # own working directory and this loop moves between six of them.
             # A staged file outside a workspace's configured `paths` comes back
             # classified as out-of-read-set, not as a violation, so every
             # workspace can be handed the whole list.
@@ -283,7 +285,8 @@ sce_gate_step "pinned to $("$BIN" --version 2>&1)"
 # ledger validation" and the author had neither the axis nor the report. The
 # order is unchanged and so is the stop-at-first-failure behaviour, since the
 # helper ends the run.
-for ws in docs/spec/scxml docs/sce-ledger/mesh docs/sce-ledger/wire docs/spec/synth docs/sce-ledger/bytesguard; do
+for ws in docs/spec/scxml docs/sce-ledger/mesh docs/sce-ledger/wire docs/spec/synth \
+          docs/sce-ledger/bytesguard docs/spec/tosa; do
     for check in validate-workspace validate-code-refs validate-verifies-linkage \
                  validate-content-drift; do
         sce_citation_run "$ws" "$check"

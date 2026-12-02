@@ -25,7 +25,11 @@
 // is read the day it is created. Every failure is reported, naming the ledger,
 // the section, the file and the symbol, so one run gives the whole repair list.
 // A floor on the bindings read keeps a store that parsed into nothing from
-// passing.
+// passing. Each ledger is held to what its configuration says it reads: a ledger
+// that scans source must keep bindings, and a ledger that scans none (its
+// `[plugins.set_equality_validator] paths` is empty, as the TOSA ledger's is
+// until the kind it governs has code) must keep none, while its store still has
+// to parse into sections.
 //
 // The check is textual on purpose: the symbol has to appear in its file as a
 // whole word. That is the known limit. A symbol that survives only in a comment,
@@ -42,10 +46,10 @@ use serde_json::Value;
 /// The directories whose children may be ledgers.
 const LEDGER_PARENTS: &[&str] = &["docs/spec", "docs/sce-ledger"];
 
-/// The ledgers there were on 2026-11-07: `docs/spec/{scxml,synth}` and
+/// The ledgers there are on 2026-12-02: `docs/spec/{scxml,synth,tosa}` and
 /// `docs/sce-ledger/{mesh,wire,bytesguard}`. Fewer means the walk stopped
 /// finding them, not that they went away.
-const MIN_LEDGERS: usize = 5;
+const MIN_LEDGERS: usize = 6;
 
 /// Measured 2026-11-07: 5247 bindings across the five stores. The floor sits
 /// well below that so a cleanup does not trip it; what it refuses is a walk or a
@@ -74,6 +78,31 @@ fn ledgers(root: &Path) -> Vec<String> {
     }
     found.sort();
     found
+}
+
+/// The source paths `ledger` scans for citations, as its
+/// `[plugins.set_equality_validator] paths` declares them. A configuration
+/// without that list is refused: what the ledger reads would be unknown.
+fn scanned_paths(ledger: &str, config: &str) -> Vec<String> {
+    let parsed: toml::Table = config
+        .parse()
+        .unwrap_or_else(|e| panic!("{ledger}: parse mnemosyne.toml: {e}"));
+    let paths = parsed
+        .get("plugins")
+        .and_then(|plugins| plugins.get("set_equality_validator"))
+        .and_then(|plugin| plugin.get("paths"))
+        .and_then(toml::Value::as_array)
+        .unwrap_or_else(|| {
+            panic!("{ledger}: mnemosyne.toml declares no [plugins.set_equality_validator] paths")
+        });
+    paths
+        .iter()
+        .map(|path| {
+            path.as_str()
+                .unwrap_or_else(|| panic!("{ledger}: a scanned path is not text: {path}"))
+                .to_string()
+        })
+        .collect()
 }
 
 /// One binding as a store keeps it.
@@ -232,10 +261,27 @@ fn every_ledger_binding_names_what_its_file_holds() {
         let parsed: Value =
             serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {store}: {e}"));
         let bindings = bindings_of(ledger, &parsed);
-        assert!(
-            !bindings.is_empty(),
-            "{ledger}: the store parsed into no binding at all"
-        );
+        if scanned_paths(ledger, &config).is_empty() {
+            let sections = parsed
+                .get("sections")
+                .and_then(Value::as_object)
+                .map_or(0, |sections| sections.len());
+            assert!(
+                sections > 0,
+                "{ledger}: the store parsed into no section at all"
+            );
+            assert!(
+                bindings.is_empty(),
+                "{ledger}: mnemosyne.toml scans no source, yet the store keeps {} binding(s); \
+                 a ledger binds only files it reads, so name the paths it scans",
+                bindings.len()
+            );
+        } else {
+            assert!(
+                !bindings.is_empty(),
+                "{ledger}: the store parsed into no binding at all"
+            );
+        }
         read += bindings.len();
         dead.extend(dead_bindings(ledger, &bindings, &mut files));
     }

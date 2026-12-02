@@ -24,7 +24,7 @@
                "mistake in the other direction, read off a warmed full "
                "sweep. spec-citations.yml runs it.",
     "cost_s": 121,
-    "summary": "spec-citation ledgers, 5 workspaces",
+    "summary": "spec-citation ledgers, 6 workspaces",
     # The validator is the revision a tracked workflow pins. Its git reads
     # (`git diff --cached`, `checkout-index`) are the commit hook's
     # `--staged` mode; the full gate a unit runs reads the tracked tree.

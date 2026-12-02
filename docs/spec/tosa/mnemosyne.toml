@@ -1,0 +1,108 @@
+# TOSA specification spec-mirror workspace (Mnemosyne adoption, `tosa` namespace).
+#
+# One workspace per external namespace (SCHEMA_GUIDE "External-spec mirror"),
+# as docs/spec/scxml mirrors the W3C SCXML Recommendation: this tree mirrors
+# Arm's TOSA specification, release v1.1.0, the contract a `tensor-graph`
+# document means (ADR 0177 D2, D3). Code that implements an operator cites its
+# section as §tosa-<id> and is bound to it with `add_section_binding`.
+#
+# Sections are generated from the vendored snapshot
+# (tools/mnemosyne-adoption/spec-snapshot/tosa/, with the TOSA Specification
+# License beside it) by tools/mnemosyne-adoption/tosa_toc_to_manifest.py and
+# loaded with `import-sections`; the same tool derives every section's
+# coverage_expectation from the snapshot's own profile tables and carries it
+# with `set-section-coverage-expectation`. The atomic store is the sole SSOT;
+# humans read the committed EPUB (.atomic/epub/, pinned below).
+#
+# The citation gate below has no scan path yet: no source implements a TOSA
+# operator before the reference evaluator of ADR 0177's order of work, step 3.
+
+# Rooted at the SCE repo root so cited and implemented code paths are canonical,
+# as the sibling workspaces are (R386 anchor resolve).
+[workspace]
+root = "../../.."
+
+# Drift provenance (B2 validate-spec-drift). url/revision/fetched_sha256 mirror
+# tools/mnemosyne-adoption/spec-snapshot/tosa/PROVENANCE.json (the B1 drift source).
+[workspace.spec_source]
+url = "https://arm.github.io/tosa-specification/releases/v1.1.0/"
+revision = "v1.1.0"
+fetched_sha256 = "e4995c0cdd0837a693dd0005f932c624c67a66d7805311b78745eef477f6f027"
+fetched_at = "2026-12-02"
+# EPUB-as-content-SSOT pin (Mnemosyne R405): validate-content-drift re-hashes
+# this file against epub_sha256 and every stored excerpt against its
+# text_sha256. Produced from the snapshot by tosa_toc_to_manifest.py (anchor
+# map) -> medium-forge (--text-scope heading) -> import-sections.
+epub_path = "docs/spec/tosa/.atomic/epub/tosa-1.1.0.epub"
+epub_sha256 = "6f8dc88d0b5bced875dc831090ccd61cb816d8f9b1975b015374fa6e78e5deb5"
+
+# Offline content-drift gate: a stored excerpt whose text no longer hashes to
+# its text_sha256, or an EPUB whose bytes no longer match epub_sha256, fails.
+[content_drift]
+severity = "reject"
+
+[atomic]
+sidecar_path = "docs/spec/tosa/.atomic/workspace.atomic.json"
+
+[schema]
+changelog_titles = ["Revision History"]
+entry_id_prefix = "Rev "
+anchor_convention = "section_number"
+medium_name = "spec_mirror"
+
+# SCE's `(R<n>)` commit-subject labels are adoption-round counters, not
+# Mnemosyne changelog rounds, so the commit-ledger drift gate (Mnemosyne
+# R293/R301) is advisory here, as in every sibling workspace.
+[commit_ledger]
+severity = "warn"
+
+# Code-citation defense (validate-code-refs), for the code still to come.
+#
+# `paths` is empty because no source of this repository implements a TOSA
+# operator yet; the reference evaluator (ADR 0177, order of work step 3) is the
+# first tree to enrol here, with its §tosa- cites bound to the sections it
+# implements. Mnemosyne R783 still asks that every Rust source be either
+# scanned or declared out, so the trees below are declared out. Measured
+# 2026-12-02 over every tracked file: not one carries a §tosa- token (the one
+# file naming the namespace, ADR 0177, writes it as a code span), so declaring
+# them swallows no citation from this gate; the R840 exclusion-integrity axis
+# names any cite that later lands in one of them, and the ledger-existence
+# sweep holds it to an existing section wherever it lands.
+[plugins.set_equality_validator]
+paths = []
+scan_exclusions = [
+    "backends/",
+    "sce-build/",
+    "sce-build-wasm/",
+    "sce-revision/",
+    "sce-specs/",
+    "sce-ttcn3-validator/",
+    "tests/",
+]
+severity_missing = "reject"
+severity_binding = "reject"
+# Coverage is the measure of ADR 0177 D4: the kind is in development until every
+# operator and data type of PRO-INT and its admitted extensions is implemented,
+# and only then does it claim conformance or enter a release. A normative section
+# with no implementation is therefore the expected state of the work, not a
+# defect, until that end state; this axis reports it (report-coverage lists the
+# remaining sections) and moves to "reject" in the commit that reaches D4's end
+# state, which is the commit that may claim conformance.
+severity_coverage = "warn"
+# R423 MisclassifiedCoverage: an exempt section that carries an implements binding
+# is a classification error, so it fails.
+severity_classification = "reject"
+comment_only = true
+section_namespace = "tosa"
+
+# Path B symbol-binding resolver (Mnemosyne R382) for the Rust reference
+# evaluator, the first code to enrol above.
+[plugins.symbol_resolver.rust]
+transport = "in-process"
+backend = "tree-sitter-rust"
+
+# Tool pin (Mnemosyne R826/R832). Must track MNEMOSYNE_REV in
+# .github/workflows/spec-citations.yml, which stays the SSOT for procurement;
+# this is the enforcement half, and every workspace's pin moves with it.
+[tool]
+pin = "84dcad2c"

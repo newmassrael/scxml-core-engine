@@ -14,8 +14,8 @@
 # An MCP client's configuration lives outside this repository (for Claude
 # Code, `~/.claude.json`). When its `command` names
 # `…/mnemosyne-rev/<rev>/bin/mnemosyne-mcp`, that path is a THIRD copy of the
-# pin, beside `MNEMOSYNE_REV` in the workflow and `[tool] pin` in the five
-# `mnemosyne.toml` files — and it is the copy no gate can read and no bump
+# pin, beside `MNEMOSYNE_REV` in the workflow and `[tool] pin` in every
+# `mnemosyne.toml` — and it is the copy no gate can read and no bump
 # updates. The three servers configured here sat two revisions behind for
 # exactly that reason.
 #

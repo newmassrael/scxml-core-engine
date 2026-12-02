@@ -40,7 +40,7 @@
 # Every binary a revision root must carry for this repository's consumers.
 #
 # `mnemosyne-cli`  the gates, the hooks and the adoption tests.
-# `mnemosyne-mcp`  the MCP servers configured against the five workspaces.
+# `mnemosyne-mcp`  the MCP servers configured against the workspaces.
 #                  Its write tools migrate a store to the writing binary's
 #                  schema, so an unpinned one is one write away from a store
 #                  the pinned CI binary cannot open.

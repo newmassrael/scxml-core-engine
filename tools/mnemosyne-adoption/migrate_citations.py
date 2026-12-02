@@ -90,13 +90,19 @@ DEFAULT_SYNTH_LEDGER = os.path.join(
 DEFAULT_BYTESGUARD_LEDGER = os.path.join(
     REPO_ROOT, "docs", "sce-ledger", "bytesguard", ".atomic", "workspace.atomic.json"
 )
+DEFAULT_TOSA_LEDGER = os.path.join(
+    REPO_ROOT, "docs", "spec", "tosa", ".atomic", "workspace.atomic.json"
+)
 _NS_DEFAULT_LEDGER = {
     "mesh": DEFAULT_MESH_LEDGER,
     "wire": DEFAULT_WIRE_LEDGER,
     "synth": DEFAULT_SYNTH_LEDGER,
     "bytesguard": DEFAULT_BYTESGUARD_LEDGER,
 }
-_ALL_NS_LEDGER = dict(_NS_DEFAULT_LEDGER, scxml=DEFAULT_LEDGER)
+# The TOSA mirror (docs/spec/tosa, ADR 0177 D3) is read by the existence gate
+# only: its cites are written in the token form from the start, so there is no
+# prose or bare-sigil form to migrate and no `--namespace tosa` to plan one.
+_ALL_NS_LEDGER = dict(_NS_DEFAULT_LEDGER, scxml=DEFAULT_LEDGER, tosa=DEFAULT_TOSA_LEDGER)
 
 # A citation ALREADY in §<ns>-<id> form. This module's own output looks like
 # this, so nothing here ever re-read it — the migrator only ever inspected the
@@ -112,7 +118,7 @@ _ALL_NS_LEDGER = dict(_NS_DEFAULT_LEDGER, scxml=DEFAULT_LEDGER)
 # The leaf must start and end alphanumeric so sentence punctuation ("§scxml-6.2.")
 # and a trailing paren do not fuse into the id.
 MIGRATED_TOKEN_RE = re.compile(
-    r"§(?P<ns>scxml|mesh|wire|synth|bytesguard)-"
+    r"§(?P<ns>scxml|mesh|wire|synth|bytesguard|tosa)-"
     r"(?P<leaf>[A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?)"
 )
 TOKEN_ABSENT_REASON = "§-form id absent from the ledger"
