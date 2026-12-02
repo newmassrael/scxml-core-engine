@@ -2561,14 +2561,32 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     private fun beginTurn(): Boolean {
         if (turnNowMs != null) return false
-        turnNowMs = clock.elapsedMs()
+        startTurn(clock.elapsedMs())
         return true
+    }
+
+    /**
+     * Open a turn at [nowMs]: the one reading everything inside it uses, and the
+     * sample the machine takes of it ([openTurn]) from that same reading.
+     */
+    private fun startTurn(nowMs: Long) {
+        turnNowMs = nowMs
+        openTurn(nowMs)
     }
 
     /** Close a turn opened by [beginTurn]. */
     private fun endTurn(opened: Boolean) {
         if (opened) turnNowMs = null
     }
+
+    /**
+     * Take the sample a turn reads, as the engine opens it (docs/adr/0172, D2 and
+     * D3): [nowMs] is the clock reading every deadline of the turn is judged
+     * against, which `_x.now_ms` reads, and each input the machine declares is
+     * asked of its host once, here, and read from the sample by every guard and
+     * expression of the turn. A machine that reads neither takes nothing.
+     */
+    protected open fun openTurn(nowMs: Long) {}
 
     private data class ScheduledSendEntry(
         val fireTimeMs: Long,
@@ -3312,25 +3330,32 @@ abstract class StateMachineEngine<S : State, E : Event>(
             // under [macrostepLock] as every other is. Whether the loop goes on
             // is read inside it, where [stop] cannot be changing what it reads.
             val loops = underMacrostepLock(running) {
-                // R4 fix: Execute initial entry on Dispatchers.Default, not caller thread
-                enterInitialConfiguration()
-                settleCurrentState()
+                // Entering the initial configuration is one turn, as it is in the
+                // synchronous mode ([initialize]): one reading, and one sample of it.
+                val opened = beginTurn()
+                try {
+                    // R4 fix: Execute initial entry on Dispatchers.Default, not caller thread
+                    enterInitialConfiguration()
+                    settleCurrentState()
 
-                // Flush pending final state from initial entry (e.g., test415:
-                // initial state IS a final state)
-                flushPendingFinalState()
+                    // Flush pending final state from initial entry (e.g., test415:
+                    // initial state IS a final state)
+                    flushPendingFinalState()
 
-                // §scxml-D-mainEventLoop: the first macrostep completes as every
-                // later one does — the eventless transitions and the internal
-                // events the initial entry raised (done.state from a <final>),
-                // the invokes it armed, and back to the drain for what those
-                // invokes raised ([completeMacrostep]).
-                completeMacrostep()
-                macrostepSettled()
+                    // §scxml-D-mainEventLoop: the first macrostep completes as every
+                    // later one does — the eventless transitions and the internal
+                    // events the initial entry raised (done.state from a <final>),
+                    // the invokes it armed, and back to the drain for what those
+                    // invokes raised ([completeMacrostep]).
+                    completeMacrostep()
+                    macrostepSettled()
 
-                // §scxml-3.7: Only enter event loop if not already in final state
-                // (child SMs may reach final state during drainEventlessAndInternal)
-                !isInFinalState
+                    // §scxml-3.7: Only enter event loop if not already in final state
+                    // (child SMs may reach final state during drainEventlessAndInternal)
+                    !isInFinalState
+                } finally {
+                    endTurn(opened)
+                }
             }
             while (loops) {
                 val queued = awaitNextExternalEvent() ?: break
@@ -3345,8 +3370,14 @@ abstract class StateMachineEngine<S : State, E : Event>(
                         // the preliminary acts are the synchronous loop's own step
                         // ([processNextExternalEvent]), and the macrostep is
                         // completed after it whatever it took, as that loop does.
-                        processNextExternalEvent(queued)
-                        finishMacrostep()
+                        // The macrostep is one turn, as [tick]'s are.
+                        val opened = beginTurn()
+                        try {
+                            processNextExternalEvent(queued)
+                            finishMacrostep()
+                        } finally {
+                            endTurn(opened)
+                        }
                         true
                     }
                 }
@@ -5141,7 +5172,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
     /** The child half of [settleDeliveredChild]: run the queue in [nowMs]'s turn. */
     private fun runDelivered(nowMs: Long) {
         val opened = turnNowMs == null
-        if (opened) turnNowMs = nowMs
+        if (opened) startTurn(nowMs)
         try {
             runMainEventLoop()
             cleanupCompletedInvokes()

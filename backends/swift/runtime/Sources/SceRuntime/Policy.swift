@@ -308,6 +308,15 @@ public protocol StatePolicy: AnyObject {
     /// Clears pending event metadata after transition processing.
     func clearEventMetadata()
 
+    // MARK: The turn's sample (docs/adr/0172)
+
+    /// Takes the sample a turn reads, as the engine opens it (docs/adr/0172, D2 and
+    /// D3): `nowMs` is the clock reading every deadline of the turn is judged against,
+    /// which `_x.now_ms` reads, and each input the machine declares is asked of its
+    /// host once, here, and read from the sample by every guard and expression of the
+    /// turn. A policy whose machine reads neither takes nothing.
+    func openTurn(nowMs: Int64)
+
     // MARK: Delivery to the sessions around this one (§scxml-6.2 + §scxml-6.4)
 
     /// Settles what this policy's children sent it while one was driven, so that
@@ -386,6 +395,8 @@ extension StatePolicy {
     public func liftTypedPayload(event: Event, metadata: EventMetadata) throws {}
 
     public func clearEventMetadata() {}
+
+    public func openTurn(nowMs: Int64) {}
 
     public func settleChildren(engine: Engine<Self>) {}
 
