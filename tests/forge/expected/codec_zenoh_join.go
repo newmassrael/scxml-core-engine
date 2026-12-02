@@ -157,6 +157,17 @@ func EncodeSource(src CodecZenohJoinSource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecZenohJoinInputS returns the flag input `S` a source of CodecZenohJoin says,
+// which its encode is not handed (docs/adr/0065 §6 R4a): 1 where the arm of the group it decides the source presents sets it.
+func CodecZenohJoinInputS(src CodecZenohJoinSource) byte {
+	_rS := src.S()
+	var _iS uint64
+	if _rS.IsPresent() {
+		_iS = 1
+	}
+	return byte(_iS)
+}
+
 
 // DecodeCodecZenohJoin decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns

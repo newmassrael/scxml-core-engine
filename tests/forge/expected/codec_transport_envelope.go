@@ -203,11 +203,11 @@ func (s *CodecTransportEnvelope) Encode(w codec.SceSink) error {
 	// Append the active arm body's encoded bytes via the same sink.
 	switch {
 	case s.Body.CodecZenohInitBody != nil:
-		if err := s.Body.CodecZenohInitBody.Encode(w, byte((s.Header >> 6) & 0x1), byte((s.Header >> 5) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohInitBody.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohOpenBody != nil:
-		if err := s.Body.CodecZenohOpenBody.Encode(w, byte((s.Header >> 5) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohOpenBody.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohClose != nil:

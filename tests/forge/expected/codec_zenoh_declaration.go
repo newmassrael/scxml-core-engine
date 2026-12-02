@@ -219,7 +219,7 @@ func (s *CodecZenohDeclaration) Encode(w codec.SceSink) error {
 	// Append the active arm body's encoded bytes via the same sink.
 	switch {
 	case s.Body.CodecZenohDeclKexpr != nil:
-		if err := s.Body.CodecZenohDeclKexpr.Encode(w, byte((s.Header >> 5) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohDeclKexpr.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohUndeclKexpr != nil:
@@ -227,27 +227,27 @@ func (s *CodecZenohDeclaration) Encode(w codec.SceSink) error {
 			return err
 		}
 	case s.Body.CodecZenohDeclSubscriber != nil:
-		if err := s.Body.CodecZenohDeclSubscriber.Encode(w, byte((s.Header >> 5) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohDeclSubscriber.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohUndeclSubscriber != nil:
-		if err := s.Body.CodecZenohUndeclSubscriber.Encode(w, byte((s.Header >> 7) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohUndeclSubscriber.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohDeclQueryable != nil:
-		if err := s.Body.CodecZenohDeclQueryable.Encode(w, byte((s.Header >> 5) & 0x1), byte((s.Header >> 7) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohDeclQueryable.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohUndeclQueryable != nil:
-		if err := s.Body.CodecZenohUndeclQueryable.Encode(w, byte((s.Header >> 7) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohUndeclQueryable.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohDeclToken != nil:
-		if err := s.Body.CodecZenohDeclToken.Encode(w, byte((s.Header >> 5) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohDeclToken.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohUndeclToken != nil:
-		if err := s.Body.CodecZenohUndeclToken.Encode(w, byte((s.Header >> 7) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohUndeclToken.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.CodecZenohDeclFinal != nil:

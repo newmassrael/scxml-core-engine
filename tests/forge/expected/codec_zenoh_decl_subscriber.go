@@ -11,10 +11,55 @@ import (
 	"example.com/sce-forge/codec_zenoh_wireexpr"
 )
 
+// CodecZenohDeclSubscriberSource is what the encode of CodecZenohDeclSubscriber reads: one method
+// for each element a value presents (docs/adr/0081 §2). CodecZenohDeclSubscriber is one,
+// and so is any value with these methods. The encode derives every other
+// element of the frame.
+type CodecZenohDeclSubscriberSource interface {
+	Id() uint32
+	Wireexpr() codec_zenoh_wireexpr.CodecZenohWireexprSource
+}
+
 // CodecZenohDeclSubscriber represents the codec frame layout.
 type CodecZenohDeclSubscriber struct {
-	Id uint32
-	Wireexpr codec_zenoh_wireexpr.CodecZenohWireexpr
+	id uint32
+	wireexpr codec_zenoh_wireexpr.CodecZenohWireexprSource
+}
+
+// MakeCodecZenohDeclSubscriber returns the CodecZenohDeclSubscriber that presents each element it
+// is handed, in declaration order (docs/adr/0081 §2). Its fields are
+// unexported: outside this package a value is made here, by
+// DecodeCodecZenohDeclSubscriber, or as its zero value, and is read through its methods.
+func MakeCodecZenohDeclSubscriber(id uint32, wireexpr codec_zenoh_wireexpr.CodecZenohWireexprSource) CodecZenohDeclSubscriber {
+	return CodecZenohDeclSubscriber{id: id, wireexpr: wireexpr}
+}
+
+// Id returns the element the value presents as Id.
+func (s *CodecZenohDeclSubscriber) Id() uint32 {
+	return s.id
+}
+
+// Wireexpr returns the element the value presents as Wireexpr.
+func (s *CodecZenohDeclSubscriber) Wireexpr() codec_zenoh_wireexpr.CodecZenohWireexprSource {
+	if s.wireexpr == nil {
+		return &codec_zenoh_wireexpr.CodecZenohWireexpr{}
+	}
+	return s.wireexpr
+}
+
+// EncodeSource writes any source of CodecZenohDeclSubscriber into w, each element read
+// off src and written where the codec's encode plan lays it out
+// (docs/adr/0081). It refuses no value: it returns only the
+// error of w, codec.ErrBufferOverflow from a bounded sink
+// that has no room left.
+func EncodeSource(src CodecZenohDeclSubscriberSource, w codec.SceSink) error {
+	if err := codec.WriteVLEU32(w, uint32(src.Id())); err != nil {
+		return err
+	}
+	if err := codec_zenoh_wireexpr.EncodeSource(src.Wireexpr(), w); err != nil {
+		return err
+	}
+	return nil
 }
 
 // DecodeCodecZenohDeclSubscriber decodes the next frame from cursor.
@@ -45,8 +90,8 @@ func DecodeCodecZenohDeclSubscriber(cursor *codec.SceCursor, N byte) (*CodecZeno
 		Wireexpr = *_emb
 	}
 	return &CodecZenohDeclSubscriber{
-		Id: Id,
-		Wireexpr: Wireexpr,
+		id: Id,
+		wireexpr: &Wireexpr,
 	}, nil
 }
 
@@ -54,30 +99,16 @@ func DecodeCodecZenohDeclSubscriber(cursor *codec.SceCursor, N byte) (*CodecZeno
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable
 // sinks (e.g. BytesSink) are effectively infallible.
-func (s *CodecZenohDeclSubscriber) Encode(w codec.SceSink, N byte) error {
-	// Streaming cursor encode (SSOT selection: `needs_streaming`).
-	// Mirrors the streaming decode: every field appends its own bytes in
-	// declaration order through the per-field encode blocks, so a gated
-	// field skips its append when absent, and a fixed field after a
-	// variable-length payload lands after the payload (the positional path
-	// appends variable fields last, placing it ahead on the wire).
-	// Per-field `is_repeat` / `is_tlv_chain` / `is_embed` route to their
-	// dedicated helpers; everything else uses `present_if_encode_block`.
-	if err := codec.WriteVLEU32(w, uint32(s.Id)); err != nil {
-		return err
-	}
-	if err := s.Wireexpr.Encode(w, N); err != nil {
-		return err
-	}
-	return nil
+func (s *CodecZenohDeclSubscriber) Encode(w codec.SceSink) error {
+	return EncodeSource(s, w)
 }
 
 // EncodeToBytes is the heap-backed convenience facade. Runs Encode
 // over a BytesSink and returns the freshly-encoded byte slice.
 // Callers targeting zero-alloc hot paths should call Encode directly
 // against a caller-owned sink (e.g. BoundedSink over a stack buffer).
-func (s *CodecZenohDeclSubscriber) EncodeToBytes(N byte) []byte {
+func (s *CodecZenohDeclSubscriber) EncodeToBytes() []byte {
 	_dst := make([]byte, 0, 65558)
-	_ = s.Encode(codec.NewBytesSink(&_dst), N)
+	_ = s.Encode(codec.NewBytesSink(&_dst))
 	return _dst
 }

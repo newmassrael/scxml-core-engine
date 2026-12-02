@@ -11,13 +11,170 @@ import (
 	"github.com/newmassrael/sce-forge-runtime/optional"
 )
 
+// CodecChainPrevEntryAfterMarkerAfterMarker is the AfterMarker group of CodecChainPrevEntry where `after_marker` holds (docs/adr/0065 §6 R4): the
+// members present then.
+type CodecChainPrevEntryAfterMarkerAfterMarker struct {
+	longValue uint16
+}
+
+// MakeCodecChainPrevEntryAfterMarkerAfterMarker returns the arm that holds each member it is handed.
+func MakeCodecChainPrevEntryAfterMarkerAfterMarker(longValue uint16) CodecChainPrevEntryAfterMarkerAfterMarker {
+	return CodecChainPrevEntryAfterMarkerAfterMarker{longValue: longValue}
+}
+
+// LongValue returns the member the arm presents as LongValue.
+func (a CodecChainPrevEntryAfterMarkerAfterMarker) LongValue() uint16 {
+	return a.longValue
+}
+
+func (CodecChainPrevEntryAfterMarkerAfterMarker) isCodecChainPrevEntryAfterMarker() {}
+
+// CodecChainPrevEntryAfterMarkerNotAfterMarker is the AfterMarker group of CodecChainPrevEntry where `after_marker` does not hold (docs/adr/0065 §6 R4): the
+// members present then.
+type CodecChainPrevEntryAfterMarkerNotAfterMarker struct {
+	shortValue uint8
+}
+
+// MakeCodecChainPrevEntryAfterMarkerNotAfterMarker returns the arm that holds each member it is handed.
+func MakeCodecChainPrevEntryAfterMarkerNotAfterMarker(shortValue uint8) CodecChainPrevEntryAfterMarkerNotAfterMarker {
+	return CodecChainPrevEntryAfterMarkerNotAfterMarker{shortValue: shortValue}
+}
+
+// ShortValue returns the member the arm presents as ShortValue.
+func (a CodecChainPrevEntryAfterMarkerNotAfterMarker) ShortValue() uint8 {
+	return a.shortValue
+}
+
+func (CodecChainPrevEntryAfterMarkerNotAfterMarker) isCodecChainPrevEntryAfterMarker() {}
+
+// CodecChainPrevEntryAfterMarker is the AfterMarker group of CodecChainPrevEntry: the arm the value holds, each the
+// members present while the gates hold its values (docs/adr/0065 §6 R4),
+// one of CodecChainPrevEntryAfterMarkerAfterMarker, CodecChainPrevEntryAfterMarkerNotAfterMarker, which only this package declares.
+type CodecChainPrevEntryAfterMarker interface {
+	isCodecChainPrevEntryAfterMarker()
+}
+
+// CodecChainPrevEntrySource is what the encode of CodecChainPrevEntry reads: one method
+// for each element a value presents (docs/adr/0081 §2). CodecChainPrevEntry is one,
+// and so is any value with these methods. The encode derives every other
+// element of the frame.
+type CodecChainPrevEntrySource interface {
+	Header() uint8
+	AfterMarker() CodecChainPrevEntryAfterMarker
+	Tag() optional.Of[uint8]
+}
+
 // CodecChainPrevEntry represents the codec frame layout.
 type CodecChainPrevEntry struct {
-	Header uint8
-	ShortValue optional.Of[uint8]
-	LongValue optional.Of[uint16]
-	Tag optional.Of[uint8]
+	header uint8
+	tag optional.Of[uint8]
+	afterMarker CodecChainPrevEntryAfterMarker
 }
+
+// MakeCodecChainPrevEntry returns the CodecChainPrevEntry that presents each element it
+// is handed, in declaration order (docs/adr/0081 §2). Its fields are
+// unexported: outside this package a value is made here, by
+// DecodeCodecChainPrevEntry, or as its zero value, and is read through its methods.
+func MakeCodecChainPrevEntry(header uint8, afterMarker CodecChainPrevEntryAfterMarker, tag optional.Of[uint8]) CodecChainPrevEntry {
+	return CodecChainPrevEntry{header: header, afterMarker: afterMarker, tag: tag}
+}
+
+// Header returns the element the value presents as Header.
+func (s *CodecChainPrevEntry) Header() uint8 {
+	return s.header
+}
+
+// AfterMarker returns the element the value presents as AfterMarker.
+func (s *CodecChainPrevEntry) AfterMarker() CodecChainPrevEntryAfterMarker {
+	if s.afterMarker == nil {
+		return CodecChainPrevEntryAfterMarkerAfterMarker{}
+	}
+	return s.afterMarker
+}
+
+// Tag returns the element the value presents as Tag.
+func (s *CodecChainPrevEntry) Tag() optional.Of[uint8] {
+	return s.tag
+}
+
+// CodecChainPrevEntryOverrides holds the one-bit flags of CodecChainPrevEntry a parent may
+// set in place of the ones a value presents, such as the flag a chain whose
+// entries are CodecChainPrevEntry ends them on, which the chain derives from where
+// each entry stands. A flag it leaves absent is the one the value presents.
+type CodecChainPrevEntryOverrides struct {
+	// HeaderZ is the `Z` flag of `header`, where a parent sets it.
+	HeaderZ optional.Of[bool]
+}
+
+// EncodeSource writes any source of CodecChainPrevEntry into w, each element read
+// off src and written where the codec's encode plan lays it out
+// (docs/adr/0081). It refuses no value: it returns only the
+// error of w, codec.ErrBufferOverflow from a bounded sink
+// that has no room left.
+func EncodeSource(src CodecChainPrevEntrySource, w codec.SceSink) error {
+	return EncodeSourceOverriding(src, w, CodecChainPrevEntryOverrides{})
+}
+
+// EncodeSourceOverriding is EncodeSource, each flag overrides sets written in
+// place of the one src presents.
+func EncodeSourceOverriding(src CodecChainPrevEntrySource, w codec.SceSink, overrides CodecChainPrevEntryOverrides) error {
+	_rAfterMarker := src.AfterMarker()
+	var _mLongValue optional.Of[uint16]
+	var _mShortValue optional.Of[uint8]
+	switch _g := _rAfterMarker.(type) {
+	case CodecChainPrevEntryAfterMarkerAfterMarker:
+		_mLongValue = optional.Some(_g.LongValue())
+	case CodecChainPrevEntryAfterMarkerNotAfterMarker:
+		_mShortValue = optional.Some(_g.ShortValue())
+	}
+	_cHeader := src.Header()
+	if _o, ok := overrides.HeaderZ.Get(); ok {
+		_cHeader &^= 0x80
+		if _o {
+			_cHeader |= 0x80
+		}
+	}
+	if err := w.WriteBytes([]byte{byte(_cHeader)}); err != nil {
+		return err
+	}
+	if _mShortValue.IsPresent() {
+		if err := w.WriteBytes([]byte{byte(_mShortValue.Proven())}); err != nil {
+			return err
+		}
+	}
+	if _mLongValue.IsPresent() {
+		if err := w.WriteBytes([]byte{byte(_mLongValue.Proven() >> 8 & 0xFF), byte(_mLongValue.Proven() & 0xFF)}); err != nil {
+			return err
+		}
+	}
+	if src.Tag().IsPresent() {
+		if err := w.WriteBytes([]byte{byte(src.Tag().Proven())}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+// CodecChainPrevEntryInputAfterMarker returns the flag input `after_marker` a source of CodecChainPrevEntry says,
+// which its encode is not handed (docs/adr/0065 §6 R4a): 1 where the arm of the group it decides the source presents sets it.
+func CodecChainPrevEntryInputAfterMarker(src CodecChainPrevEntrySource) byte {
+	_rAfterMarker := src.AfterMarker()
+	var _iAfterMarker uint64
+	switch _rAfterMarker.(type) {
+	case CodecChainPrevEntryAfterMarkerAfterMarker:
+		_iAfterMarker = 1
+	}
+	return byte(_iAfterMarker)
+}
+
+// CodecChainPrevEntryInputTagged returns the flag input `tagged` a source of CodecChainPrevEntry says,
+// which its encode is not handed (docs/adr/0065 §6 R4a): 1 where the source presents `tag`, 0 where it does not.
+func CodecChainPrevEntryInputTagged(src CodecChainPrevEntrySource) byte {
+	if src.Tag().IsPresent() {
+		return 1
+	}
+	return 0
+}
+
 
 // DecodeCodecChainPrevEntry decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
@@ -83,11 +240,16 @@ func DecodeCodecChainPrevEntry(cursor *codec.SceCursor, afterMarker byte, tagged
 		}
 		Tag = optional.Some(_v)
 	}
+	var _gAfterMarker CodecChainPrevEntryAfterMarker
+	if (afterMarker & 0x1) != 0 {
+		_gAfterMarker = MakeCodecChainPrevEntryAfterMarkerAfterMarker(LongValue.Proven())
+	} else {
+		_gAfterMarker = MakeCodecChainPrevEntryAfterMarkerNotAfterMarker(ShortValue.Proven())
+	}
 	return &CodecChainPrevEntry{
-		Header: Header,
-		ShortValue: ShortValue,
-		LongValue: LongValue,
-		Tag: Tag,
+		header: Header,
+		tag: Tag,
+		afterMarker: _gAfterMarker,
 	}, nil
 }
 
@@ -98,24 +260,24 @@ func DecodeCodecChainPrevEntry(cursor *codec.SceCursor, afterMarker byte, tagged
 // sibling bits. Wire layout is unchanged — the carrier still occupies
 // its declared bytes.
 func (s *CodecChainPrevEntry) ExtId() uint8 {
-	return uint8((s.Header >> 0) & 0x0F)
+	return uint8((s.header >> 0) & 0x0F)
 }
 
 func (s *CodecChainPrevEntry) SetExtId(v uint8) {
 	const _shiftedMask uint8 = 0x0F << 0
 	_val := (uint8(v) & 0x0F) << 0
-	s.Header = (s.Header &^ _shiftedMask) | _val
+	s.header = (s.header &^ _shiftedMask) | _val
 }
 
 func (s *CodecChainPrevEntry) Z() bool {
-	return (s.Header & 0x80) != 0
+	return (s.header & 0x80) != 0
 }
 
 func (s *CodecChainPrevEntry) SetZ(v bool) {
 	if v {
-		s.Header |= 0x80
+		s.header |= 0x80
 	} else {
-		s.Header &^= 0x80
+		s.header &^= 0x80
 	}
 }
 
@@ -123,75 +285,16 @@ func (s *CodecChainPrevEntry) SetZ(v bool) {
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable
 // sinks (e.g. BytesSink) are effectively infallible.
-func (s *CodecChainPrevEntry) Encode(w codec.SceSink, afterMarker byte, tagged byte) error {
-	if (afterMarker & 0x01) == 0 {
-		if !s.ShortValue.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.ShortValue.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	if (afterMarker & 0x01) != 0 {
-		if !s.LongValue.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.LongValue.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	if (tagged & 0x01) != 0 {
-		if !s.Tag.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.Tag.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	// Streaming cursor encode (SSOT selection: `needs_streaming`).
-	// Mirrors the streaming decode: every field appends its own bytes in
-	// declaration order through the per-field encode blocks, so a gated
-	// field skips its append when absent, and a fixed field after a
-	// variable-length payload lands after the payload (the positional path
-	// appends variable fields last, placing it ahead on the wire).
-	// Per-field `is_repeat` / `is_tlv_chain` / `is_embed` route to their
-	// dedicated helpers; everything else uses `present_if_encode_block`.
-	if err := w.WriteBytes([]byte{ s.Header }); err != nil {
-		return err
-	}
-	if s.ShortValue.IsPresent() {
-		_v := s.ShortValue.Proven()
-		if err := w.WriteBytes([]byte{ _v }); err != nil {
-			return err
-		}
-	}
-	if s.LongValue.IsPresent() {
-		_v := s.LongValue.Proven()
-		if err := w.WriteBytes([]byte{ byte(_v >> 8 & 0xFF) }); err != nil {
-			return err
-		}
-		if err := w.WriteBytes([]byte{ byte(_v & 0xFF) }); err != nil {
-			return err
-		}
-	}
-	if s.Tag.IsPresent() {
-		_v := s.Tag.Proven()
-		if err := w.WriteBytes([]byte{ _v }); err != nil {
-			return err
-		}
-	}
-	return nil
+func (s *CodecChainPrevEntry) Encode(w codec.SceSink) error {
+	return EncodeSource(s, w)
 }
 
 // EncodeToBytes is the heap-backed convenience facade. Runs Encode
-// over a BytesSink and returns the freshly-encoded byte slice, or the
-// error Encode refuses the value with before its first byte: a field's
-// presence disagrees with the `sce:present-if` that gates it
-// (codec.ErrPresentIfMismatch), or a byte string, text, list or chain lies
-// outside its bound (codec.ErrLengthOutOfRange, codec.ErrTooManyElements).
-// Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
-// BoundedSink over a stack buffer).
-func (s *CodecChainPrevEntry) EncodeToBytes(afterMarker byte, tagged byte) ([]byte, error) {
+// over a BytesSink and returns the freshly-encoded byte slice.
+// Callers targeting zero-alloc hot paths should call Encode directly
+// against a caller-owned sink (e.g. BoundedSink over a stack buffer).
+func (s *CodecChainPrevEntry) EncodeToBytes() []byte {
 	_dst := make([]byte, 0, 5)
-	if err := s.Encode(codec.NewBytesSink(&_dst), afterMarker, tagged); err != nil {
-		return nil, err
-	}
-	return _dst, nil
+	_ = s.Encode(codec.NewBytesSink(&_dst))
+	return _dst
 }
