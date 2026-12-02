@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0156, D6: the altered turnstile, which opens on a coin it
      does not count, against the same promise and the same maps: the judge
-     must find it violated, with the run that opens the gate unpaid as the
-     scenario every lane replays. -->
+     must find it violated, and write the run that opens the gate unpaid as
+     the scenario of the violation. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="properties" name="turnstile_unpaid_refines_properties">

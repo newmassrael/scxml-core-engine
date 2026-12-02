@@ -387,3 +387,48 @@ fn an_exploration_that_names_no_variant_is_refused_with_exit_1() {
         "{record}"
     );
 }
+
+/// A refinement whose declaration does not match its promise is refused by the
+/// name at fault before any tool is admitted (docs/adr/0156, D6): a variable of
+/// the promise no map gives, a map of a name the promise does not declare, and
+/// a prophecy a map reads that no element declares.
+#[test]
+fn a_refinement_declared_otherwise_than_its_promise_is_refused_by_name_with_exit_1() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let exploration = properties_fixture("turnstile_exploration.scxml");
+    for (fixture, named) in [
+        (
+            "turnstile_unmapped_refines_properties.scxml",
+            "the variable `paid` of the promise TurnstileService",
+        ),
+        (
+            "turnstile_unknown_refines_properties.scxml",
+            "<sce:map name=\"shut\"> names no constant or variable",
+        ),
+        (
+            "turnstile_unprophesied_refines_properties.scxml",
+            "reads the prophecy `opening`, which no <sce:prophecy> declares",
+        ),
+    ] {
+        let properties = properties_fixture(fixture);
+        let (status, _, record) = formal(
+            &[
+                "properties",
+                "--properties",
+                shown(&properties),
+                "--exploration",
+                shown(&exploration),
+            ],
+            &missing,
+        );
+        assert_eq!(status, Some(1), "{fixture}: judged before any tool");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "formal/declaration", "{fixture}: {record}");
+        assert!(
+            record["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(named)),
+            "{fixture}: {record}"
+        );
+    }
+}
