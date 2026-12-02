@@ -74,6 +74,27 @@
     slot of the policy's own type, which the run answers as
     `donedata_at_final`, the engine's name.
 
+    A document that invokes (`compiled.invokes`, docs/adr/0168, stage 2, step
+    5) defers each invocation in the entry of its state, after the state's
+    <onentry> and <initial> content (`entry.invokes`), and cancels it in the
+    exit of its state, after the state's <onexit> (`function.cancels`), by the
+    policy's own bodies, which the engine's hooks call
+    (rust/invoke_macros.rs.jinja2, rust/invoke_cancel.rs.jinja2). It runs
+    Appendix D's main event loop as the engine's runs it: the macrostep
+    completed, the pending invocations started by the policy's start, which
+    builds each child as an `Engine` of its own document in both forms, then
+    one external event off the run's queue (`CompiledInvokes`), which holds
+    what the children sent `#_parent`, their `done.invoke` events and every
+    event a host tells the machine, each with the metadata the engine queues
+    it with, and again. An external event an invocation forwards to its child
+    (`compiled.autoforward`) is forwarded as the door admits it, before its
+    transitions are selected. A tick takes the delayed events that came due
+    through the same queue, then ticks the children and runs the loop once
+    more, as `Engine::tick` does. The run answers what the policy's
+    invocations ask of the session that invoked a child by the engine's names
+    (`InvokingSession`), and the error events a send to an invocation that is
+    not running raises, as the engine answers them.
+
     A host names the machine by the alias, whichever form it is, and the
     constant beside it says which.
 #}
@@ -84,10 +105,14 @@
 {% set timed = compiled and compiled.timed %}
 {% set macrostep = compiled and compiled.macrostep %}
 {% set done_data = compiled and compiled.done_data %}
+{% set invokes = compiled and compiled.invokes %}
+{% set autoforward = compiled and compiled.autoforward %}
 {% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if (macrostep or done_data) else "")) %}
 {% set run_queue = (", ::sce_rust_runtime::CompiledQueue<" ~ compiled_policy ~ ">" if macrostep else (", ::sce_rust_runtime::Unqueued" if done_data else "")) %}
-{% set run_done = (", <" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::DoneData" if done_data else "") %}
-{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ run_done ~ ">" %}
+{% set run_done = (", <" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::DoneData" if (done_data or invokes) else "") %}
+{% set run_invokes = (", ::sce_rust_runtime::CompiledInvokes<" ~ compiled_policy ~ ">" if invokes else "") %}
+{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ run_done ~ run_invokes ~ ">" %}
+{% set compiled_payload = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::Payload" %}
 {% set engine_param = (", engine: &mut " ~ compiled_run if (timed or macrostep or done_data) else "") %}
 {% set engine_arg = ("&mut self.run" if (timed or macrostep or done_data) else "") %}
 
@@ -116,6 +141,12 @@ pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}
 {% if done_data %}
 // A top-level <final>'s entry keeps its done data in the run it is handed
 // (docs/adr/0168, stage 2, step 4).
+{% endif %}
+{% if invokes %}
+// A state that invokes cancels its invocations in its exit function, after
+// its <onexit>, by the body the engine's exit hook includes; its entry defers
+// them by the policy's own `defer_invoke_*`, handed the run as the session
+// that invokes (docs/adr/0168, stage 2, step 5).
 {% endif %}
 impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% for function in compiled.enter %}
@@ -167,6 +198,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
         }
 {% endfor %}
+{% if function.cancels %}
+{% with state = model.states[function.id] %}
+{% with state_id = function.id %}
+{% include 'invoke_cancel.rs.jinja2' %}
+{% endwith %}
+{% endwith %}
+{% endif %}
     }
 
 {% endfor %}
@@ -230,13 +268,40 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// entry evaluates and keeps in the run (docs/adr/0168, stage 2, step 4):
 /// through `Deref` it answers `donedata_at_final` as `Engine` answers it.
 {% endif %}
+{% if invokes %}
+///
+/// Its document invokes (docs/adr/0168, stage 2, step 5): the invocations of
+/// the states a macrostep entered start once it is complete, each child an
+/// `Engine` of its own document, and what the children send it, their
+/// `done.invoke` events and the events its host tells it are taken off one
+/// external queue, as `Engine`'s main loop takes them. Its children are
+/// ticked with it and read its clock, so `time_until_next_scheduled_ms`
+/// counts their deadlines, and through `Deref` it answers
+/// `error_cascade_events` and `last_error_cascade_event` as `Engine` answers
+/// them.
+{% endif %}
 pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
     run: {{ compiled_run }},
 }
 
 impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
-{% if macrostep %}
+{% if invokes %}
+    /// Held when a machine is built: the document of a compiled machine that
+    /// invokes is of the compiled class the runtime answers from the tables
+    /// (the row walk) and the policy (an internal queue of a proven depth, and
+    /// invocations of child sessions alone, none a host runs), and takes no
+    /// reactive turn (docs/adr/0148; docs/adr/0168, stage 2, step 5), so the
+    /// generator's class and the runtime's cannot part in silence.
+    const CLASS: () = assert!(
+        !<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::REACTIVE_TURN
+            && <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::TABLES.compiled_class()
+            && <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::INTERNAL_QUEUE_BOUND.is_some()
+            && <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::HAS_INVOKE_SUPPORT
+            && !<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::HAS_HOST_INVOKES,
+        "the document of a compiled machine that invokes is of the compiled class (docs/adr/0168)"
+    );
+{% elif macrostep %}
     /// Held when a machine is built: the document of a compiled machine that
     /// completes a macrostep is of the compiled class the runtime answers from
     /// the tables (the row walk) and the policy (an internal queue of a proven
@@ -304,13 +369,20 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// `Engine::initialize` completes it, with its whole budget and with none
     /// of the events an earlier run raised.
 {% endif %}
+{% if invokes %}
+    /// The invocations of the states it entered start once it is complete,
+    /// and what their children send is taken before the call returns, as
+    /// `Engine::initialize` runs its main event loop.
+{% endif %}
     pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
 {% if timed %}
         self.sce_open_turn();
 {% endif %}
         self.run.start();
         self.sce_effect_{{ compiled.initial_effect }}();
-{% if macrostep %}
+{% if invokes %}
+        self.sce_run_loop(::core::option::Option::None);
+{% elif macrostep %}
         self.sce_complete_macrostep();
 {% endif %}
 {% if timed %}
@@ -349,6 +421,97 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
             self.run.refuse(event);
             return;
         }
+{% if invokes %}
+        self.sce_open_turn();
+        self.run.clock_mut().note_step();
+        // Queued behind what already waits, as `Engine::process_event` and
+        // `Engine::process_event_with` queue it, and taken by the main event
+        // loop, with the data lent for it once the events ahead of it are.
+        let sce_ahead = self.run.external_waiting();
+        self.run.queue_delivery(event);
+        self.sce_run_loop(lent.map(|sce_data| (sce_ahead, sce_data)));
+        self.sce_close_turn();
+    }
+
+    /// Appendix D's main event loop, as `Engine`'s runs it for a document
+    /// that invokes (docs/adr/0168, stage 2, step 5): the macrostep completed;
+    /// once the run has ended, every external event still waiting counted as
+    /// never looked at; the invocations of the states the macrostep entered
+    /// started, in the order they were entered, those not exited again, and
+    /// what their starts raised taken first; then one external event off the
+    /// run's queue, and again, until the queue is empty or the call's budget
+    /// of external events is spent. `lend` is the data a host lent with the
+    /// event that number of events behind the head of the queue.
+    fn sce_run_loop(&mut self, mut lend: ::core::option::Option<(usize, {{ compiled_event_data }})>) {
+        let mut sce_taken: u32 = 0;
+        loop {
+            self.sce_complete_macrostep();
+            if !self.run.is_running() {
+                self.run.refuse_waiting();
+                return;
+            }
+            // The invocations of the states the macrostep entered.
+            self.policy.do_execute_pending_invokes(&mut self.run);
+            // What a start raised is taken before the external queue is
+            // looked at, unless the macrostep was stopped at its budget.
+            if !self.run.macrostep_stopped() && self.run.has_internal() {
+                continue;
+            }
+            let ::core::option::Option::Some(sce_queued) = self.run.take_external(&mut sce_taken) else {
+                return;
+            };
+            let sce_lent = match lend.take() {
+                ::core::option::Option::Some((0, sce_data)) => ::core::option::Option::Some(sce_data),
+                ::core::option::Option::Some((sce_ahead, sce_data)) => {
+                    lend = ::core::option::Option::Some((sce_ahead - 1, sce_data));
+                    ::core::option::Option::None
+                }
+                ::core::option::Option::None => ::core::option::Option::None,
+            };
+            self.sce_take_external(sce_queued, sce_lent);
+        }
+    }
+
+    /// One external event taken off the run's queue, as `Engine`'s main loop
+    /// takes it: through the door the engine holds it to, reading the data
+    /// lent for it or, with none, the data it carries on the wire (what a
+    /// child sent, a `done.invoke`'s done data, a delayed send's data);
+{% if autoforward %}
+    /// forwarded, once the door admits it and before its transitions are
+    /// selected, to each child that takes a copy of every external event
+    /// (`autoforward`), under the name it arrived under and with its metadata;
+{% endif %}
+    /// then the selection, and the macrostep it begins, its budget whole
+    /// again. A delivery the door refuses takes no transition: the
+    /// `error.execution` taken in its place is answered as an error, and
+    /// counted as unhandled where nothing takes it, or, with none to take, the
+    /// delivery is counted as discarded, as the engine counts them.
+    fn sce_take_external(&mut self, sce_queued: ::sce_rust_runtime::EventWithMetadata<{{ machine_name }}Event, {{ compiled_payload }}>, lent: ::core::option::Option<{{ compiled_event_data }}>) {
+        let event = sce_queued.event;
+        match ::sce_rust_runtime::compiled::door_from_wire::<{{ compiled_policy }}>(event, lent, &sce_queued.metadata.data) {
+            ::sce_rust_runtime::compiled::Door::Delivered(held) => {
+{% if autoforward %}
+                let sce_name = if sce_queued.metadata.name.is_empty() {
+                    <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::get_event_name(event)
+                } else {
+                    sce_queued.metadata.name.as_str()
+                };
+                self.policy.do_forward_to_autoforward_children(sce_name, &sce_queued.metadata, &mut self.run);
+{% endif %}
+                let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+                self.sce_select(event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
+            }
+            ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
+                self.run.handle_in_place();
+                let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+                self.sce_select(error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
+                self.run.end_internal();
+            }
+            ::sce_rust_runtime::compiled::Door::Refused => self.run.discard(event),
+        }
+        self.run.begin_macrostep();
+    }
+{% else %}
 {% if timed or macrostep %}
 {% if timed %}
         self.sce_open_turn();
@@ -398,6 +561,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.sce_complete_macrostep();
 {% endif %}
     }
+{% endif %}
 
     /// The selection for `event`, whose data the guards read as
     /// `sce_event_data`: the first candidate of the state's cell for it whose
@@ -479,13 +643,30 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.run.clock_mut().note_tick();
         if self.run.is_running() {
             let mut sce_due_now: u32 = 0;
+{% if invokes %}
+            // Each event due queued with the metadata its send armed it with,
+            // and the main event loop run over it, as `Engine::tick` runs it.
+            while let ::core::option::Option::Some(sce_arrival) = self.run.clock_mut().pop_due_arrival(&mut sce_due_now) {
+                self.run.queue_arrival(sce_arrival);
+                self.sce_run_loop(::core::option::Option::None);
+                if !self.run.is_running() {
+                    break;
+                }
+            }
+            // Then the children ticked, what they sent taken, and
+            // the main event loop once more, as `Engine::tick` ticks them and
+            // ends with `step`.
+            self.policy.do_tick_children(&mut self.run);
+            self.sce_run_loop(::core::option::Option::None);
+{% else %}
             while let ::core::option::Option::Some(event) = self.run.clock_mut().pop_due(&mut sce_due_now) {
                 self.sce_take(event, ::core::option::Option::None);
                 if !self.run.is_running() {
                     break;
                 }
             }
-{% if macrostep %}
+{% endif %}
+{% if macrostep and not invokes %}
             // `Engine::tick` ends with `step`, whose main loop completes the
             // macrostep once more before it finds the external queue empty.
             self.sce_complete_macrostep();
@@ -505,6 +686,23 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.run.advance_clock(ms);
         self.tick();
     }
+{% if invokes %}
+
+    /// How long until the earliest delayed send of the machine or of a
+    /// running child comes due, `Some(0)` when one is due already and `None`
+    /// when nothing waits, as `Engine::time_until_next_scheduled_ms` answers
+    /// for a machine that invokes: a child is ticked by its parent, so a
+    /// moment it needs is a moment of its parent's clock too.
+    pub fn time_until_next_scheduled_ms(&self) -> ::core::option::Option<u64> {
+        let own = self.run.time_until_next_scheduled_ms();
+        let child = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::next_child_deadline_ms(&self.policy);
+        match (own, child) {
+            (::core::option::Option::Some(own), ::core::option::Option::Some(child)) => ::core::option::Option::Some(own.min(child)),
+            (own, ::core::option::Option::None) => own,
+            (::core::option::Option::None, child) => child,
+        }
+    }
+{% endif %}
 
     /// Open a turn, as `Engine` opens one: one reading of the clock, latched
     /// for everything the turn arms and judges, and the policy's sample of the
@@ -513,6 +711,15 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     fn sce_open_turn(&mut self) {
         let now_ms = self.run.clock_mut().open_turn();
         <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::open_turn(&mut self.policy, now_ms);
+{% if invokes %}
+        // A host-owned clock is a value, so the children hold the
+        // reading of the moment they started; they are moved to this turn's
+        // before anything in it reaches them, as `Engine` moves them.
+        let sce_clock = self.run.clock();
+        if let ::sce_rust_runtime::SceClock::Manual(_) = sce_clock {
+            <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::follow_clock_in_children(&mut self.policy, sce_clock);
+        }
+{% endif %}
     }
 
     /// Close the turn `sce_open_turn` opened.
@@ -540,6 +747,14 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                 continue;
             }
 {% endif %}
+{% if invokes %}
+            // The internal queue is empty: the error chain under way, refused
+            // or merely finished, is over, as `Engine` ends it there.
+            if !self.run.has_internal() {
+                self.run.end_error_chain();
+                return;
+            }
+{% endif %}
             // The next internal event, through the door the engine holds it
             // to: one the door refuses with nothing to take in its place is
             // gone, and the next is taken.
@@ -558,7 +773,16 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                 }
             };
             let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+{% if invokes %}
+            // An error event is answered by an error handler, whose errors
+            // lengthen the chain, and is counted as unhandled where nothing
+            // takes it, as `Engine` answers it.
+            let untaken = self.run.handle_internal(event, untaken);
             self.sce_select(event, sce_event_data, untaken);
+            self.run.end_internal();
+{% else %}
+            self.sce_select(event, sce_event_data, untaken);
+{% endif %}
         }
     }
 {% if compiled.eventless %}
@@ -645,6 +869,11 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endif %}
 {% if entry.initial %}
         self.policy.sce_initial_{{ entry.state }}({{ engine_arg }});
+{% endif %}
+{% if entry.invokes %}
+{% for invoke_info in model.states[entry.id].invokes | scxml %}
+        self.policy.defer_invoke_{{ invoke_info.field_suffix }}(&mut self.run);
+{% endfor %}
 {% endif %}
 {% endfor %}
     }

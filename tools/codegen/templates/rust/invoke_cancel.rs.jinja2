@@ -1,0 +1,85 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#
+    W3C SCXML 6.4: what the exit of `state` (whose id is `state_id`) does to
+    the invocations it holds, after its <onexit>, as Appendix D's exitStates
+    cancels them: a start still pending is dropped, and a child running is
+    exited and dropped.
+
+    One body for both forms of a machine (docs/adr/0168, stage 2, step 5): the
+    engine's exit hook (rust/entry_exit_actions.rs.jinja2) includes it in the
+    arm of `state`, and the exit function a machine printed as its own
+    transition body calls for `state` (rust/compiled_machine.rs.jinja2)
+    includes it after the state's <onexit> blocks. It reads the policy alone,
+    but for a host-run invocation, which only the engine's form holds.
+#}
+                // W3C SCXML 6.4: Cancel pending invokes for exited state.
+                // Covers §scxml-6.4.1 entries: an invoke whose state exits
+                // before the macrostep ends never runs, so it raises nothing.
+                sce_rust_runtime::invoke::cancel_invokes_for_state(
+                    &mut self.pending_invokes,
+                    {{ machine_name }}State::{{ state_id | to_state_variant }},
+                );
+{% for invoke_info in state.invokes | host_invoker %}
+                // §scxml-6.4: the host's invocation ends with the state that
+                // started it. Unconditional here: the engine knows whether
+                // this one ever started and stays silent when it did not, so
+                // the emitted chain does not need its own bookkeeping.
+                engine.cancel_host_invoke(
+                    "{{ invoke_info.invoke_type | escape_rust }}",
+                    "{{ invoke_info.invoke_id }}",
+                );
+{% endfor %}
+{% for invoke_info in state.invokes | scxml %}
+                // W3C SCXML 6.4: Cleanup running static child '{{ invoke_info.invoke_id }}'
+                if self.child_{{ invoke_info.field_suffix }}.is_some() {
+                    // §scxml-6.4: cancelling raises nothing in this session —
+                    // the spec defines no `cancel.invoke` event, and a document
+                    // that named one used to receive it here.
+                    //
+                    // §scxml-D-exitInterpreter: a cancelled session is exited —
+                    // its states' `<onexit>` run — before it is dropped. What
+                    // that exit sends to `#_parent` lands in the child's own
+                    // queue, which is dropped with it undrained (§scxml-6.4
+                    // cancel-drop, test252).
+                    if let Some(mut child) = self.child_{{ invoke_info.field_suffix }}.take() {
+                        child.stop();
+                        // Child sessions in Mesh (SCE_MESH.md): the session
+                        // ended, after the child stopped, so what it sent while
+                        // stopping was handed to its router first.
+                        child.detach_mesh();
+                        // ARCHITECTURE.md "Engine Threading", item 3: its inbox
+                        // leaves the tree's directory, and what it held is
+                        // applied to the stopped session.
+                        child.leave_tree_inboxes();
+                    }
+                }
+                self.active_invokes.remove("{{ invoke_info.invoke_id }}");
+                self.pending_done_invoke_{{ invoke_info.field_suffix }} = false;
+{% endfor %}
+{% for invoke_info in state.invokes | hybrid %}
+                // W3C SCXML 6.4: Cleanup running hybrid child '{{ invoke_info.invoke_id }}'
+{% if invoke_info.candidates %}
+{# At most one candidate slot holds a child; clearing all of them is the
+   same guard the single-slot shape used, once per slot. A cancelled candidate
+   is exited before it is dropped, as a static child is (§scxml-D-exitInterpreter),
+   which cancels its own children first; then the session's Mesh router is told
+   it ended (SCE_MESH.md, Child Sessions in Mesh), and its inbox leaves the
+   tree's directory (ARCHITECTURE.md "Engine Threading", item 3). #}
+{% for candidate in invoke_info.candidates %}
+                if let Some(mut child) = self.child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}.take() {
+                    child.stop();
+                    child.detach_mesh();
+                    child.leave_tree_inboxes();
+                }
+{% endfor %}
+{% else %}
+                if let Some(mut child) = self.child_{{ invoke_info.field_suffix }}.take() {
+                    child.stop();
+                    child.detach_mesh();
+                    child.leave_tree_inboxes();
+                }
+{% endif %}
+                self.active_invokes.remove("{{ invoke_info.invoke_id }}");
+                self.pending_done_invoke_{{ invoke_info.field_suffix }} = false;
+{% endfor %}
