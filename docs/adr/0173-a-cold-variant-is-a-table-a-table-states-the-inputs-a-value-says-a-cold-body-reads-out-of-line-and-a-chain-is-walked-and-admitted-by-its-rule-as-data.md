@@ -12,6 +12,10 @@
   0130 and ADR 0155 section 5 (the hook refuses what the consumer does not admit; no document states the refusal of a
   mandatory unknown extension): the document states which identities a chain knows and what it does with a mandatory one
   it does not, and the walk judges it before the hook is shown an entry (decision 5).
+- Amended by: ADR 0180 (proposed 2026-12-02), each on the landing of the step that moves it: decision 1's variant row
+  reads its arm into the value's `#[repr(C, uN)]` variant at the offsets its table states; decision 2's inputs a value
+  says are fields its table reads; decision 3 is the form of a codec the build keeps printed off its hot path by name;
+  decisions 4 and 5 are its chain row, whose admission may name the field each known entry is kept in.
 - Related: ADR 0100 sections 1.1 and 1.2 (the masked tag and dispatch at every use, landed 2026-11-30 as the request
   SR6 of the same lane), ADR 0171 decisions 2 and 6 (an arm's entry; the length of an embedded body), ADR 0128 (every
   read total, one verdict), ADR 0137 (a body is read by one function placed by its sites), ADR 0077 section 7 (storage

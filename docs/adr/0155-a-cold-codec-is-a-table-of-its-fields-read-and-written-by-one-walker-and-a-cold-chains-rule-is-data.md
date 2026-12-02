@@ -13,6 +13,9 @@
   value is written through its source), ADR 0077 section 7 (storage profiles), ADR 0128 (every read total, one
   verdict).
 - Requested by: a downstream bare-metal consumer, 2026-11-28.
+- Superseded by: ADR 0180 (proposed 2026-12-02), whole, on the landing of its step 7: its decisions 2 and 3 (a value
+  reached by the index of each row through `TableOut` and `TableSource`) are replaced by a table that addresses the
+  value's `#[repr(C)]` layout, read and written by one interpreter; its decisions 1, 4, 5 and 6 are restated there.
 
 ## Context
 
