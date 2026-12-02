@@ -974,10 +974,12 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
    extends `Apalache` and `Variants`. `AppendixD.tla` declares every table, every part and `Guard` and `Execute` as
    its parameters and reaches the words and the values by `LOCAL INSTANCE`, so a module that extends them and
    instantiates it defines no name twice (Lamport 2002, the chapters on instantiation and the meaning of a module). A
-   document's module extends `DocumentTables` and `Effects`, defines its tables, instantiates `AppendixD` with them
-   and its parts, states `ASSUME TablesHold`, and promises the instance with every part `TRUE` (`Refines`). `Guard`
-   and `Execute` are operator parameters of the instantiated module, which flattening substitutes before typing, never
-   constants of the module a checker is given; that is how amendment 2's "no operator constant" is read.
+   document's module extends `DocumentTables` and `Effects`, defines its tables, declares each as a constant of its
+   own that its configuration gives by that definition (item 11), instantiates `AppendixD` with `Guard` and
+   `Execute` and reads the tables and its parts by name, states `ASSUME TablesHold`, and promises the instance with
+   every part `TRUE` (`Refines`). `Guard` and `Execute` are operator parameters of the instantiated module, which
+   flattening substitutes before typing, never constants of the module a checker is given; that is how amendment 2's
+   "no operator constant" is read.
 2. **A condition and a block see the moment they run in.** `Guard` and `Execute` take the configuration as well as
    the datamodel and the event, since the recommendation's `In()` reads it there (ADR 0115 D7); a
    condition answers `[holds, raise, cut]` and a block an `Effect`, the datamodel carried in it (amendment 3).
@@ -1014,7 +1016,9 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
    What the tables fix alone (each state's ancestors, the rows it writes, its initial and default row) is folded
    once, by `StructureOf` in `DocumentTables.tla`, in a document's own module, and given to `AppendixD` as
    `Structure`, which `TablesHold` holds to be so: TLC evaluates a definition of a module instantiated with
-   parameters again wherever it is read, and a fold there ran at every test of ancestry. The set a microstep enters
+   parameters again wherever it is read, and a fold there ran at every test of ancestry. `Structure` is a constant
+   of the document's module, as each table is, which its configuration gives by the definition (item 11), and
+   `AppendixD` reads it by name. The set a microstep enters
    is computed in closed form, one fold over the document order deciding each state from its parent's decision, an
    attribute evaluated in preorder (Knuth 1968): a state is entered where a target, a history's value or default, or
    an initial target reaches it, where it lies between one of those and the state they are entered under, or where it
@@ -1024,6 +1028,25 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
 9. **The library is staged whole.** `Variants.tla` is fetched with `Apalache.tla` from the pinned release (amendment
    8); `sce-codegen formal install` refuses a place that holds the release without both, and the CI caches of the
    pinned tools are keyed by the script that unpacks them, so a cache made before this step is not reused.
+10. **The effects are typed by the document.** Every operator of `Effects.tla` reads the document's aliases `$data`,
+    `$event` and `$call`, as `AppendixD` does, and only `Computed` (the value an expression answered) and `ForEach`
+    (an item) take a type variable. Apalache inlines an operator by substituting its type variables, and operators
+    that call one another with the same variables (`d`, `e`, `c`) looped that substitution past its bound.
+    `EffectsLaws` defines the three aliases of its own datamodel of one integer.
+11. **The tables are constants of the document's module.** A document's module declares every table `AppendixD`
+    reads, `Structure` among them, as a constant of its own with its type, and instantiates `AppendixD`, and the
+    promise, with `Guard` and `Execute` alone besides the parts; its configuration gives each table by the
+    module's definition (`Kind <- DocKind`). TLC evaluates such a definition once, before it explores. Apalache
+    writes a definition out at every use, a table substituted into an instance among them, before it drops what no
+    check reads, and the module it inlined grew past every heap it was given; a constant is read by its name, and
+    `InlinePass` then ends. Apalache is given each such table in the predicate it starts from (`--cinit`,
+    `Kind = DocKind`); a definition may read any constant and that predicate reads only what it assigns, so a
+    configuration that gives a definition gives there every constant whose value holds no model value, and one that
+    gives a model value beside a definition is refused by name (`formal/declaration`), as is a model value Apalache
+    cannot type. A configuration that gives no definition gives the predicate only the values Apalache cannot type,
+    so the bounds of the inductive runs stay constants of the configuration. An observer of a properties module,
+    which TLC alone runs, keeps its tables as definitions substituted into its instance. A model's constants are the
+    model's and its instances what its promise reads, so a change of both is committed in two (`formal/isolation`).
 
 ## Sources
 
