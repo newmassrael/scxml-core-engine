@@ -1167,6 +1167,95 @@ fn a_field_present_by_a_disjunction_of_bits_is_held_to_its_flags() {
     assert_eq!(refused(&absent), CodecError::PresentIfMismatch);
 }
 
+// ── a count of content that may be absent ───────────────────────────────────
+
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Scout {
+    cbyte: u8,
+    zid: Maybe<SceBytes<16, Inline>>,
+}
+
+const SCOUT_FLAGS: [Derivation; 2] = [
+    Derivation {
+        shift: 3,
+        width: 1,
+        from: DerivedFrom::Present(1),
+    },
+    Derivation {
+        shift: 4,
+        width: 4,
+        from: DerivedFrom::Count(1),
+    },
+];
+const SCOUT_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Scout, cbyte), fixed(1, Order::Big, u8::SCALAR))
+        .keeping(0)
+        .deriving(&SCOUT_FLAGS),
+    CodecRow::new(
+        offset_of!(Scout, zid),
+        Form::Bytes {
+            count: Count::Kept {
+                of: Bits::range(Source::Row(0), 4, 4),
+                plus: 1,
+            },
+            bound: Bound::new(1, 16),
+            held: <SceBytes<16, Inline> as StatedContainer>::HELD,
+        },
+    )
+    .gated(
+        Gate::Set(Bits::range(Source::Row(0), 3, 1)),
+        Maybe::<SceBytes<16, Inline>>::VALUE_OFFSET,
+    ),
+];
+const SCOUT: CodecTable = CodecTable::new(
+    owned("Scout"),
+    size_of::<Scout>(),
+    align_of::<Scout>(),
+    &SCOUT_ROWS,
+);
+laid_out!(Scout, SCOUT);
+
+// A count one past the number that states it, written into the flags that
+// gate its bytes: where the bytes are absent the encode derives no count, and
+// the flags keep the bits the value holds, as the printed encode keeps them.
+#[test]
+fn a_count_of_absent_content_leaves_its_bits_as_the_value_holds_them() {
+    for cbyte in [0x05, 0x75] {
+        let frame = [cbyte];
+        let mut reader = SceReader::new(&frame);
+        let value: Scout = read(&mut reader);
+        assert_eq!(reader.verdict(), Ok(()));
+        assert_eq!(
+            value,
+            Scout {
+                cbyte,
+                zid: Maybe::none(),
+            }
+        );
+        round_trips(&value, &frame);
+    }
+
+    let frame = [0x2D, 1, 2, 3];
+    let mut reader = SceReader::new(&frame);
+    let value: Scout = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(
+        value,
+        Scout {
+            cbyte: 0x2D,
+            zid: Maybe::some(SceBytes::from_slice(&[1, 2, 3]).expect("three fit sixteen")),
+        }
+    );
+    round_trips(&value, &frame);
+
+    let stated = Scout {
+        cbyte: 0x08,
+        zid: Maybe::some(SceBytes::from_slice(&[1, 2, 3]).expect("three fit sixteen")),
+    };
+    round_trips(&stated, &[0x28, 1, 2, 3]);
+}
+
 // ── a field of a fixed layout ───────────────────────────────────────────────
 
 #[repr(C)]
