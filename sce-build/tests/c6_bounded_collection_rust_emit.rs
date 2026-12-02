@@ -1,15 +1,15 @@
 //! Bounded-collection Rust template emit integration tests.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2540-2655, this suite covers
+//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672, this suite covers
 //! the Rust backend emit for `<scxml sce:kind="bounded-
 //! collection">`. The template emits a slot table over
 //! `Vec<Option<T>>` (std) / `heapless::Vec<Option<T>, N>` (no_std),
 //! a `[u32; CAPACITY]` generation array, a `[u32; (CAPACITY+31)/32]`
 //! occupancy bitmap, and the operations contract from spec lines
-//! 2609-2619 (`insert` / `remove` / `get` / `find_by_index` /
+//! 2626-2636 (`insert` / `remove` / `get` / `find_by_index` /
 //! `iter` / `len` / `capacity`). Handle is a tuple newtype over
 //! `u32` carrying slot index (low 16 bits) + generation counter
-//! (high 16 bits) per spec lines 2621-2622.
+//! (high 16 bits) per spec lines 2638-2639.
 //!
 //! Test strategy follows the existing `rust_golden_syn_gate`
 //! precedent in `forge_conformance.rs`: parse the emitted Rust
@@ -137,7 +137,7 @@ fn happy_compile_const_no_index_by() {
 
     assert_parses("happy_compile_const_no_index_by", &code);
 
-    // Element-type import (spec lines 2566-2567).
+    // Element-type import (spec lines 2583-2584).
     assert!(
         code.contains("use super::subscription_entry::SubscriptionEntry;"),
         "expected `use super::subscription_entry::SubscriptionEntry;` in emit; got:\n{code}"
@@ -154,7 +154,7 @@ fn happy_compile_const_no_index_by() {
     assert!(code.contains("const SLOT_BITS: u32 = 16;"));
     assert!(code.contains("const GEN_BITS: u32 = 16;"));
 
-    // Operations contract (spec lines 2609-2619).
+    // Operations contract (spec lines 2626-2636).
     assert!(code.contains(
         "pub fn insert(&mut self, elem: SubscriptionEntry) -> \
          Result<LocalSubTableHandle, LocalSubTableOverflowError>"
@@ -175,7 +175,7 @@ fn happy_compile_const_no_index_by() {
         "no <sce:index-by> means no `pub fn find_by_index` method emit"
     );
 
-    // cfg-conditional backing storage (spec line 2571), keyed on the
+    // cfg-conditional backing storage (spec line 2588), keyed on the
     // consuming crate's ADDITIVE `std` feature (docs/adr/0053): the heap
     // backing is what `std` adds, and the heapless one is its absence. A
     // `no_std` feature that removed the heap is the shape a unified Cargo
@@ -231,7 +231,7 @@ fn happy_compile_const_with_index_by() {
 
     assert_parses("happy_compile_const_with_index_by", &code);
 
-    // find_by_index emits with `&u32` (spec line 2615 + codec field
+    // find_by_index emits with `&u32` (spec line 2632 + codec field
     // type resolved by orchestrator).
     assert!(
         code.contains("pub fn find_by_index(&self, key: &u32) -> Option<LocalSubTableHandle>"),
@@ -380,7 +380,7 @@ fn handle_packed_layout() {
 #[test]
 fn use_after_remove_branches_present() {
     // The generation check must appear in both `remove` and `get`
-    // (spec lines 2613-2614 + 2621-2622). This is the use-after-
+    // (spec lines 2630-2631 + 2638-2639). This is the use-after-
     // remove invariant — a stale handle whose generation no longer
     // matches the slot's current generation must return false /
     // None.

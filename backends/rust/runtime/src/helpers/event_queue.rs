@@ -13,7 +13,7 @@
 //! any external event. The engine's macrostep loop drains the internal queue
 //! first, then processes one external event, then re-drains the internal queue.
 //!
-//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 1989-1994): under `--no-default-features` the
+//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): under `--no-default-features` the
 //! backing store is a fixed ring of `N` slots in the engine itself. The depth
 //! `N` is per-machine and per-queue. The external queue's carries the
 //! `<scxml sce:capacity="N">` / deploy `default_event_queue_capacity` value

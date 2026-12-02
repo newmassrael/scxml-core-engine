@@ -1,23 +1,23 @@
 //! Cross-doc validators for §synth-5-M reassembly + §synth-5-K burst
 //! invariants.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-M lines 2946-2995 + §synth-5-K lines 2489-2500:
+//! Per SCE Protocol-Synthesis RFC §synth-5-M lines 2963-3012 + §synth-5-K lines 2506-2517:
 //! 8 new codes total, all consuming the same
 //! [`resolve_link_rx_pool_slot_count`] 3-way join (deploy.links → forge
 //! `<sce:link>` → forge `<sce:rx-pool ref>` → `BufferPoolModel`).
 //!
 //! Six reassembly-side codes
 //! ([`crate::ValidationError`]):
-//!   #1 `mem/reassembly-slot-size-below-declared-mtu` (line 2946)
-//!   #2 `reassembly/max-fragments-insufficient-for-mtu` (line 2947)
-//!   #3 `reassembly/expected-fragmentation-rate-high` (line 2950)
-//!   #4 `reassembly/untrusted-link-binding` (line 2964)
-//!   #5 `reassembly/trust-class-missing-on-fragmenting-link` (line 2970)
-//!   #6 `reassembly/stage-copy-wcet-exceeds-slot-budget` (line 2995)
+//!   #1 `mem/reassembly-slot-size-below-declared-mtu` (line 2963)
+//!   #2 `reassembly/max-fragments-insufficient-for-mtu` (line 2964)
+//!   #3 `reassembly/expected-fragmentation-rate-high` (line 2967)
+//!   #4 `reassembly/untrusted-link-binding` (line 2981)
+//!   #5 `reassembly/trust-class-missing-on-fragmenting-link` (line 2987)
+//!   #6 `reassembly/stage-copy-wcet-exceeds-slot-budget` (line 3012)
 //!
 //! Two burst-side codes ([`crate::DeployError`]):
-//!   #A `deploy/link-burst-absorption-insufficient` (line 2489)
-//!   #B `deploy/link-rx-dispatch-worker-tick-on-high-burst` (line 2496)
+//!   #A `deploy/link-burst-absorption-insufficient` (line 2506)
+//!   #B `deploy/link-rx-dispatch-worker-tick-on-high-burst` (line 2513)
 //!
 //! Each code has a happy + negative test; the resolver helper has its
 //! own silent-skip tests covering the three join-step absences.
@@ -609,7 +609,7 @@ fn expected_fragmentation_silent_skip_on_reassembly_variant() {
 fn untrusted_link_binding_fires_on_untrusted_trust_class() {
     // With listener-link pairing, the `reassembly/untrusted-link-
     // binding` code narrows to `trust_class: untrusted` only (RFC §synth-5-M lines
-    // 2964-2969 + 2982-2994). The historic session_arming subcase
+    // 2981-2986 + 2999-3011). The historic session_arming subcase
     // shifts to `reassembly/binding-on-unpaired-listener` —
     // exercised by [`binding_on_unpaired_listener_fires_without_listener`]
     // below.

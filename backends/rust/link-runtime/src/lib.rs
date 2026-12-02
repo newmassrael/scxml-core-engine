@@ -96,7 +96,7 @@ pub trait Link {
     /// `block` blocks until the driver accepts the frame.
     fn tx(&mut self, frame: TxFrame<'_>) -> Result<(), LinkError>;
 
-    /// Budget-aware tick hook (SCE Protocol-Synthesis RFC §5.N line 3050).
+    /// Budget-aware tick hook (SCE Protocol-Synthesis RFC §5.N line 3067).
     /// The cooperative scheduler invokes `poll(deadline_us)` once per
     /// tick per link, with `deadline_us` capped to the deploy.yaml
     /// `scheduler.per_link_budget_us` value the codegen pins as

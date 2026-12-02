@@ -7,7 +7,7 @@
 // asserting on the surfaced diagnostic axis:
 //
 //   - Reject fixture: plugin YAML redefines a baseline symbol →
-//     `extern/target-plugin-symbol-conflict` (spec line 1852
+//     `extern/target-plugin-symbol-conflict` (spec line 1869
 //     verbatim — the only spec-verbatim code on this surface).
 //   - Reject fixture: plugin YAML missing on disk →
 //     `io/filesystem` (existing code; plugin file IO failures ride
@@ -123,7 +123,7 @@ symbols:
 #[test]
 fn reject_baseline_shadow_fires_spec_line_1852_code() {
     // Plugin tries to redefine `sce_atomic_load_acquire_u32` (a
-    // baseline symbol). Spec line 1852: "target plugin redefines a
+    // baseline symbol). Spec line 1869: "target plugin redefines a
     // core whitelist symbol" → `extern/target-plugin-symbol-conflict`.
     let plugin_yaml = r#"
 symbols:
@@ -173,7 +173,7 @@ symbols:
 #[test]
 fn reject_baseline_shadow_irrespective_of_signature_match() {
     // Locked semantics: even when the plugin's sig matches baseline
-    // exactly, redefinition is disallowed (spec line 1852 trigger is
+    // exactly, redefinition is disallowed (spec line 1869 trigger is
     // "redefines", not "redefines incompatibly"). C5 (spec §synth-5-E line
     // 1548) makes the cache-maintenance trio FSM-driven and rejects
     // its author authoring at parse time before this check could

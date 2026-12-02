@@ -12,7 +12,7 @@
 //! - [`HandedValues`]: the values a parent handed a child, which the child's
 //!   start takes by the ids of its top-level `<data>`
 //!
-//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 1989-1994): the entire module is gated to
+//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): the entire module is gated to
 //! `cfg(feature = "std")` because `Arc`/`Mutex`/`Vec`/`HashMap` are
 //! `alloc`-coupled. Author-side `<invoke>` is rejected up-front by
 //! `validate_no_std_compatibility` (diagnostic `codegen/no-std-invoke-not-supported`),

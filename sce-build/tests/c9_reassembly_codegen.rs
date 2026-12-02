@@ -1,8 +1,8 @@
 //! Fragment / reassembly buffer-pool variant codegen surface.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-M lines 2680-2698 (variant schema) +
-//! 2864-2876 (fragment FSM consumer) + 2976-2981 (codegen self-check
-//! anchor) + 2659-2664 (backend coverage). `8c6b4e1e` shipped the
+//! Per SCE Protocol-Synthesis RFC §synth-5-M lines 2697-2715 (variant schema) +
+//! 2881-2893 (fragment FSM consumer) + 2993-2998 (codegen self-check
+//! anchor) + 2676-2681 (backend coverage). `8c6b4e1e` shipped the
 //! `BufferPoolVariant::Reassembly(ReassemblyConfig)` schema + 2
 //! parse-time validators; the cross-doc validators folded into the
 //! deploy-time reassembly checks (`c7287424`). This surface closes
@@ -11,7 +11,7 @@
 //! (fragment-index bitmap + deadline + ZID peer-id) the author-level
 //! Fragment FSM (`docs/reassembly-fsm.md` §2) consumes.
 //!
-//! Backend coverage per RFC §synth-5-M lines 2659-2664 — emits only on
+//! Backend coverage per RFC §synth-5-M lines 2676-2681 — emits only on
 //! `(rust, *)` + `(c11, bare_metal)`. Non-MCU backends inherit
 //! `codegen/mcu-class-kind-on-non-mcu-language` rejection from the
 //! existing `ForgeKind::BufferPool` axis.
@@ -125,7 +125,7 @@ fn compile_for(language: Language, scxml: &str, label_id: &'static str) -> Strin
 
 #[test]
 fn rust_reassembly_variant_emits_zid_peer_id_typedef() {
-    // RFC §synth-5-M lines 2708-2714: peer-id keys on ZID, never wire source.
+    // RFC §synth-5-M lines 2725-2731: peer-id keys on ZID, never wire source.
     let scxml = reassembly_scxml("rx_reassembly_pool", 4, 4096, 16, 500, 2);
     let body = compile_for(Language::Rust, &scxml, "rx_reassembly_pool");
     assert!(
@@ -136,7 +136,7 @@ fn rust_reassembly_variant_emits_zid_peer_id_typedef() {
 
 #[test]
 fn rust_reassembly_variant_emits_bitmap_word_const() {
-    // RFC §synth-5-M line 2696 + 2688: bitmap width = ceil(max-fragments / 32).
+    // RFC §synth-5-M line 2713 + 2705: bitmap width = ceil(max-fragments / 32).
     // For max_fragments_per_message=16 → 1 word. For 64 → 2 words.
     let scxml16 = reassembly_scxml("rx_reassembly_pool", 4, 4096, 16, 500, 2);
     let body16 = compile_for(Language::Rust, &scxml16, "rx_reassembly_pool");
@@ -155,7 +155,7 @@ fn rust_reassembly_variant_emits_bitmap_word_const() {
 
 #[test]
 fn rust_reassembly_variant_emits_reassembly_slot_struct() {
-    // RFC §synth-5-M lines 2680-2698: per-slot state = bitmap + deadline + peer_id.
+    // RFC §synth-5-M lines 2697-2715: per-slot state = bitmap + deadline + peer_id.
     let scxml = reassembly_scxml("rx_reassembly_pool", 4, 4096, 16, 500, 2);
     let body = compile_for(Language::Rust, &scxml, "rx_reassembly_pool");
     assert!(
@@ -178,7 +178,7 @@ fn rust_reassembly_variant_emits_reassembly_slot_struct() {
 
 #[test]
 fn rust_reassembly_variant_emits_config_constants() {
-    // RFC §synth-5-M lines 2688-2690: MAX_FRAGMENTS_PER_MESSAGE +
+    // RFC §synth-5-M lines 2705-2707: MAX_FRAGMENTS_PER_MESSAGE +
     // REASSEMBLY_TIMEOUT_MS + PER_PEER_QUOTA round-trip from the
     // schema into the generated code so the SCXML algorithm body
     // can reach them without re-parsing deploy.yaml.
@@ -398,7 +398,7 @@ fn reassembly_peer_id_zid_self_check_force_fixture_rust() {
         d.message,
     );
     assert!(
-        d.message.contains("§5.M line 2976-2981"),
+        d.message.contains("§5.M line 2993-2998"),
         "message must cite the spec anchor; got {}",
         d.message,
     );

@@ -3,10 +3,10 @@
 {#
    SCE Protocol-Synthesis RFC §synth-5-O — per-backend SCE-MAP marker macros.
 
-   Spec lines 3094-3160 fix the marker syntax per backend:
+   Spec lines 3111-3177 fix the marker syntax per backend:
      - C  / Cpp:   `#line {line} "{file}"` (preprocessor directive)
      - Rust:       BOTH `#[doc = "SCE-MAP: …"]` AND `// SCE-MAP: …`
-                   per spec lines 3135-3136 "MUST emit BOTH" — an
+                   per spec lines 3152-3153 "MUST emit BOTH" — an
                    empirical preservation test asserts that rustdoc
                    keeps the `#[doc]` form on every emitted function.
      - Kotlin:     `// SCE-MAP: {file}:{line}`
@@ -38,7 +38,7 @@
    so a syntax tweak there edits one place.
 
    `symbol_state` + `symbol_artifact` carry the marked symbol's
-   identity. Spec lines 3117 / 3153 / 3158 fix the comment-form marker
+   identity. Spec lines 3134 / 3170 / 3175 fix the comment-form marker
    as `SCE-MAP: <scxml_file>:<line> :: <state> :: <artifact>` — the
    two segments are exactly the identity half of the mangled symbol
    (`forge::symbol_mangling::mangle`), so a consumer holding only the
@@ -95,7 +95,7 @@
 {%- macro source_marker(loc, backend, module_level=false, symbol_state="", symbol_artifact="", stmt_level=false) -%}
 {%- if loc and loc.line -%}
 {%- set range_part = loc.line -%}
-{#- Attribution suffix per spec lines 3117/3153/3158. The artifact is
+{#- Attribution suffix per spec lines 3134/3170/3175. The artifact is
     always the trailing ` :: ` field; the state field precedes it only
     when the symbol has a state path. `#line` / `//line` directives
     take no suffix — their syntax is fixed by the language and the

@@ -9,14 +9,14 @@
 # Do not edit — regenerate from the source SCXML file.
 #
 # SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-# container per spec lines 2580-2581 emit shape: `list` of length N
+# container per spec lines 2597-2598 emit shape: `list` of length N
 # initialized to None + `bytearray(N)` mask + `int count`.
 #
-# Operations contract (spec lines 2609-2619):
+# Operations contract (spec lines 2626-2636):
 #   insert / remove / get / find_by_index (if index-by set) / __iter__ /
 #   __len__ / capacity.
 #
-# Handle (spec lines 2621-2622): frozen dataclass with __slots__ over
+# Handle (spec lines 2638-2639): frozen dataclass with __slots__ over
 # `raw: int` (locked 2026-05-13). slot/
 # generation are property accessors. Immutable + hashable + type-safe;
 # zero __dict__ overhead via __slots__. ABI parity is preserved at
@@ -49,7 +49,7 @@ from typing import Callable, Iterator, Optional
 {% endfor %}
 {% endif %}
 
-# Slot capacity per `<sce:capacity>` (spec lines 2583-2585).
+# Slot capacity per `<sce:capacity>` (spec lines 2600-2602).
 CAPACITY: int = {{ capacity }}
 
 # Drift guard (parity with C11 _Static_assert + Rust const _ + Go
@@ -57,7 +57,7 @@ CAPACITY: int = {{ capacity }}
 # pair packs into a single uint32 Handle.
 assert CAPACITY <= 0xFFFF, (
     f"{{ pascal }}: capacity {CAPACITY} must fit in 16 bits to preserve "
-    "16/16 Handle packing (spec lines 2575 + 2621-2622)."
+    "16/16 Handle packing (spec lines 2592 + 2638-2639)."
 )
 
 # Slot-index bit width inside the packed Handle u32 (16/16
@@ -70,7 +70,7 @@ _GEN_MASK: int = 0xFFFF
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class {{ pascal }}Handle:
-    """Stable uint32-wide handle (spec lines 2621-2622).
+    """Stable uint32-wide handle (spec lines 2638-2639).
 
     Frozen + slots=True so the instance is immutable, hashable, and
     has zero __dict__ overhead. `raw` packs slot index (low 16 bits)
@@ -127,15 +127,15 @@ class {{ pascal }}:
 
     @staticmethod
     def capacity() -> int:
-        """Compile-time capacity (spec line 2618)."""
+        """Compile-time capacity (spec line 2635)."""
         return CAPACITY
 
     def __len__(self) -> int:
-        """Occupied slot count (spec line 2617)."""
+        """Occupied slot count (spec line 2634)."""
         return self._count
 
     def insert(self, elem: {{ element_pascal }}) -> Optional[{{ pascal }}Handle]:
-        """Insert ``elem`` (spec line 2612).
+        """Insert ``elem`` (spec line 2629).
 
         Returns the new handle on success. On overflow under
         ``reject`` / ``diagnostic-event`` returns ``None``. Under
@@ -170,7 +170,7 @@ class {{ pascal }}:
 {% endif %}
 
     def remove(self, handle: {{ pascal }}Handle) -> bool:
-        """Remove the entry referenced by ``handle`` (spec line 2613).
+        """Remove the entry referenced by ``handle`` (spec line 2630).
 
         Returns ``False`` when the slot is already free OR when the
         handle's generation no longer matches (stale handle /
@@ -193,7 +193,7 @@ class {{ pascal }}:
         return True
 
     def get(self, handle: {{ pascal }}Handle) -> Optional[{{ element_pascal }}]:
-        """Look up the entry referenced by ``handle`` (spec line 2614).
+        """Look up the entry referenced by ``handle`` (spec line 2631).
 
         Returns ``None`` when the slot is free OR when the handle's
         generation no longer matches.
@@ -227,7 +227,7 @@ class {{ pascal }}:
 
 {% if has_index_by %}
     def find_by_index(self, key: {{ index_by_py_type }}) -> Optional[{{ pascal }}Handle]:
-        """Find the first occupied slot whose ``{{ index_by_field_snake }}`` equals ``key`` (spec line 2615).
+        """Find the first occupied slot whose ``{{ index_by_field_snake }}`` equals ``key`` (spec line 2632).
 
         Linear scan bounded by CAPACITY (build-time constant) →
         satisfies §synth-5-A ``max-iter`` requirement when this method is
@@ -243,7 +243,7 @@ class {{ pascal }}:
 {% endif %}
 
     def __iter__(self) -> Iterator[{{ element_pascal }}]:
-        """Iterate over occupied slots in ascending slot-index order (spec line 2616)."""
+        """Iterate over occupied slots in ascending slot-index order (spec line 2633)."""
         for slot in range(CAPACITY):
             if self._occupied[slot]:
                 elem = self._slots[slot]

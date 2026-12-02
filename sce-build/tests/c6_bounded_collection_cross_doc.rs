@@ -1,6 +1,6 @@
 //! Bounded-collection cross-doc resolution integration tests.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2566-2567 + 2615 + 2560-2562:
+//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2583-2584 + 2632 + 2577-2579:
 //! three failure axes against the build's forge-doc set, exercised
 //! through the `compile_scxml_with_imports` orchestrator (the validator
 //! cannot be exercised through `compile_forge_with_imports` because
@@ -254,7 +254,7 @@ fn happy_codec_element_type_with_valid_index_by() {
 
 #[test]
 fn happy_procedure_element_type() {
-    // Procedure kind admitted as element-type per spec lines 2566-2567.
+    // Procedure kind admitted as element-type per spec lines 2583-2584.
     // Tests the second arm of `enumerate_element_type_field_names`
     // (inputs + internals concatenation).
     let dir = tempdir().expect("tempdir");

@@ -6,14 +6,14 @@
 //! std-coupled runtime. Four axes are checked in order:
 //!
 //! - `<script>` — Lua/QuickJS need `alloc`, no_std forbids it
-//!   (spec line 1989 zero-alloc mandate). Fires
+//!   (spec line 2006 zero-alloc mandate). Fires
 //!   `codegen/no-std-script-not-supported`.
 //! - `<send type="BasicHTTPEventProcessor">` with http(s) target —
 //!   tokio/reqwest are std-coupled. Fires
 //!   `codegen/no-std-http-not-supported`.
 //! - `<data src="...">` — filesystem load needs `PathBuf` plus
 //!   `std::fs::read_to_string`, both alloc/OS-coupled per spec line
-//!   1989-1994. Fires `codegen/no-std-fs-load-not-supported`.
+//!   2006-2011. Fires `codegen/no-std-fs-load-not-supported`.
 //! - `<invoke>` — invoke machinery uses `Arc<Mutex<Vec<…>>>` plus
 //!   `HashMap`, all alloc-coupled per the same RFC anchor. Fires
 //!   `codegen/no-std-invoke-not-supported`.
@@ -132,7 +132,7 @@ fn fsm_with_http_send_fires_no_std_http_diagnostic() {
 
 #[test]
 fn script_axis_fires_before_http_when_both_present() {
-    // Spec line 1989 ⇒ both axes are mutually exclusive with no_std;
+    // Spec line 2006 ⇒ both axes are mutually exclusive with no_std;
     // when an SCXML document tickles both, the validator must surface
     // one diagnostic per pass so the wire contract stays
     // single-record-per-rejection. Script-first matches the
@@ -286,7 +286,7 @@ fn fsm_with_invoke_fires_no_std_invoke_diagnostic() {
 
 #[test]
 fn axis_ordering_is_fs_then_invoke_then_script_then_http() {
-    // Spec lines 1989-1994 ⇒ all four axes are mutually exclusive with
+    // Spec lines 2006-2011 ⇒ all four axes are mutually exclusive with
     // no_std. The validator's `Err` return is single-record-per-pass:
     // when a document tickles multiple axes the order must be stable
     // (fs-load → invoke → script → http, most-specific first) so the

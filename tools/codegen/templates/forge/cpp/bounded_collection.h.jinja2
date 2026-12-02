@@ -9,17 +9,17 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-// container whose occupancy varies at runtime. Spec line 2576-2577
+// container whose occupancy varies at runtime. Spec line 2593-2594
 // emit shape: `std::array<T, N>` storage + `std::bitset<N>` occupancy
 // + `uint32_t generation[N]` array + `uint32_t count`. A
 // forward-iterator class exposes only occupied slots
 // (`begin()`/`end()` walk via the bitset).
 //
-// Operations contract (spec lines 2609-2619):
+// Operations contract (spec lines 2626-2636):
 //   insert / remove / get / find_by_index (if index-by set) / iter
 //   (begin/end) / len / capacity.
 //
-// Handle (spec lines 2621-2622): POD struct over `uint32_t` carrying
+// Handle (spec lines 2638-2639): POD struct over `uint32_t` carrying
 // slot index (low 16 bits) + generation counter (high 16 bits).
 // ABI-parity with the C11 backend (§synth-5-J-5 cross-backend invariant).
 
@@ -44,7 +44,7 @@ using {{ element_pascal }}Type = ::SCE::Generated::{{ element_pascal }}::{{ elem
 
 /// Slot capacity (`<sce:capacity>`). For `source="deploy"` the value
 /// is resolved from `machines.<m>.limits.<k>` at codegen time per
-/// RFC §synth-5-L lines 2583-2585; for `const="N"` the value comes from
+/// RFC §synth-5-L lines 2600-2602; for `const="N"` the value comes from
 /// the SCXML.
 inline constexpr std::size_t CAPACITY = {{ capacity }};
 
@@ -61,7 +61,7 @@ static_assert(CAPACITY <= (std::size_t{1} << SLOT_BITS),
               "CAPACITY exceeds slot-index width — increase SLOT_BITS or lower capacity");
 
 /// Stable `uint32_t`-wide handle into `{{ pascal }}` (spec lines
-/// 2621-2622). POD struct so it's trivially copyable, ABI-parity
+/// 2638-2639). POD struct so it's trivially copyable, ABI-parity
 /// with the C11 backend's `uint32_t` emit. Each `remove → insert`
 /// reuse in the same slot increments the generation counter so a
 /// stale handle's `get()` returns `std::nullopt` and `remove()`
@@ -91,11 +91,11 @@ struct {{ pascal }}Handle {
 };
 
 /// Overflow error returned by `insert()` when the table is full
-/// (spec line 2612). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
+/// (spec line 2629). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
 /// AND `<sce:on-overflow>diagnostic-event</sce:on-overflow>` policies.
 /// The diagnostic-event runtime firing into the SCXML engine event
 /// queue is a separate concern — γ3 emits this for both policies
-/// per spec line 2612 ("Result<Handle, OverflowError>") uniform
+/// per spec line 2629 ("Result<Handle, OverflowError>") uniform
 /// shape.
 struct {{ pascal }}OverflowError {
     constexpr bool operator==(const {{ pascal }}OverflowError&) const noexcept { return true; }
@@ -103,7 +103,7 @@ struct {{ pascal }}OverflowError {
 
 /// Lightweight `std::optional`-like wrapper over `{Handle | OverflowError}`
 /// to give the `insert()` return type a Cpp17-compatible Result shape
-/// (spec line 2612 maps `Result<Handle, OverflowError>` to a sum
+/// (spec line 2629 maps `Result<Handle, OverflowError>` to a sum
 /// type; full `std::expected` is C++23 — `sce_core` is `cxx_std_17`).
 struct {{ pascal }}InsertResult {
     bool ok;
@@ -123,20 +123,20 @@ class {{ pascal }} {
 public:
     using value_type = {{ element_pascal }}Type;
 
-    /// Compile-time capacity (spec line 2618).
+    /// Compile-time capacity (spec line 2635).
     static constexpr std::size_t capacity() noexcept { return CAPACITY; }
 
     {{ pascal }}() : count_(0) {
         generation_.fill(0);
     }
 
-    /// Occupied slot count (spec line 2617).
+    /// Occupied slot count (spec line 2634).
     std::size_t len() const noexcept { return count_; }
 
     /// `true` when no slot is occupied.
     bool empty() const noexcept { return count_ == 0; }
 
-    /// Insert `elem` (spec line 2612). Returns an `InsertResult`
+    /// Insert `elem` (spec line 2629). Returns an `InsertResult`
     /// whose `is_ok()` indicates a fresh handle; `is_err()` carries
     /// the OverflowError under `reject` / `diagnostic-event`. Under
     /// `oldest-wins` the oldest slot is evicted and reused — `is_ok()`
@@ -179,7 +179,7 @@ public:
 {% endif %}
     }
 
-    /// Remove the entry referenced by `handle` (spec line 2613).
+    /// Remove the entry referenced by `handle` (spec line 2630).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
     /// generation (use-after-remove detection).
@@ -195,7 +195,7 @@ public:
         return true;
     }
 
-    /// Look up the entry referenced by `handle` (spec line 2614).
+    /// Look up the entry referenced by `handle` (spec line 2631).
     /// Returns `std::nullopt` when the slot is free OR when the
     /// handle's generation does not match (use-after-remove
     /// detection).
@@ -223,7 +223,7 @@ public:
     }
 {% if has_index_by %}
     /// Find the first occupied slot whose `<sce:index-by field="{{ index_by_field }}"/>`
-    /// equals `key` (spec line 2615). Linear scan bounded by
+    /// equals `key` (spec line 2632). Linear scan bounded by
     /// `CAPACITY` (build-time constant) — satisfies §synth-5-A `max-iter`
     /// requirement when this method is called from algorithm
     /// bodies.
@@ -238,7 +238,7 @@ public:
     }
 {% endif %}
     /// Forward iterator that exposes only occupied slots (spec line
-    /// 2616). Skips unoccupied entries via the bitset on every
+    /// 2633). Skips unoccupied entries via the bitset on every
     /// `operator++`. Conforms to LegacyForwardIterator so it works
     /// in range-based `for` loops.
     class const_iterator {

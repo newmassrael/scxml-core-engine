@@ -1,7 +1,7 @@
 //! Deploy.yaml §synth-5-K `machines.<n>.links.<name>` block
 //! schema + parse-time validators + cross-doc link-name resolution.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-K lines 2232-2540: per-machine `links:`
+//! Per SCE Protocol-Synthesis RFC §synth-5-K lines 2249-2557: per-machine `links:`
 //! HashMap with required `bind` + `driver` and optional `mtu_bytes`,
 //! `expected_p99_bytes`, `burst_pps`, `rx_dispatch`, `domain_attrs`.
 //! Five intra-link parse-time validators (driver-unknown, mtu-below-
@@ -10,8 +10,8 @@
 //! validators (link-not-declared-in-deploy + link-not-declared-in-forge).
 //!
 //! Two spec codes (`deploy/link-burst-absorption-insufficient` line
-//! 2489-2495 + `deploy/link-rx-dispatch-worker-tick-on-high-burst`
-//! line 2496-2500) require RX pool slot_count cross-doc resolution
+//! 2506-2512 + `deploy/link-rx-dispatch-worker-tick-on-high-burst`
+//! line 2513-2517) require RX pool slot_count cross-doc resolution
 //! against forge `<sce:link>` + `ForgePoolRegistry`; they are covered
 //! by `c13_alpha2_reassembly_cross_doc.rs`, together with the six
 //! reassembly cross-doc codes (mem/reassembly-slot-size-below-declared-

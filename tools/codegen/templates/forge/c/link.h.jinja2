@@ -265,7 +265,7 @@ static inline sce_forge_link_status_t {{ snake_name }}_link_tx(
     return self->driver.ops->tx(self->driver.self, frame);
 }
 
-/* Budget-aware tick hook (RFC §synth-5-N line 3050) — invoked once per
+/* Budget-aware tick hook (RFC §synth-5-N line 3067) — invoked once per
  * cooperative-scheduler tick with `deadline_us` capped to the
  * per-machine `PER_LINK_BUDGET_US` macro. Passthrough to the
  * underlying `ops->poll`. */
