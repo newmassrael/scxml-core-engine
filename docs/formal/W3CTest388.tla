@@ -140,6 +140,9 @@ DocTransitions == <<
     Initial(Root, <<"s012">>, NoContent)
 >>
 
+\* @type: $structure;
+DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)
+
 \* @type: Str -> Seq(Str);
 DocOnEntry == [s \in DocStates |->
     CASE s = "s0" -> <<"onentry s0">>
@@ -240,7 +243,8 @@ INSTANCE AppendixD WITH
     Execute <- DocExecute,
     EventName <- DocEventName,
     NoEvent <- DocNoEvent,
-    Done <- DocDone
+    Done <- DocDone,
+    Structure <- DocStructure
 
 ASSUME TablesHold
 
@@ -262,6 +266,7 @@ Promise == INSTANCE AppendixD WITH
     EventName <- DocEventName,
     NoEvent <- DocNoEvent,
     Done <- DocDone,
+    Structure <- DocStructure,
     ExitOrder <- TRUE,
     EntryOrder <- TRUE,
     RemoveConflicts <- TRUE,
