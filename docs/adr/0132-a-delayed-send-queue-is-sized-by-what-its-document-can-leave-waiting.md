@@ -119,6 +119,11 @@ naming why. There is no fallback to a constant. The hosted build of the same doc
 - A run starts with nothing waiting: `initialize` empties the queue. What an ended run left is that run's own and is
   not delivered to the next; rule 4 relies on it, and every rule relies on it for a host that starts a run again
   without stopping the last.
+- A C11 machine lives one run (amended 2026-12-02): every `_init*` is its construction and clears the whole machine, and
+  there is no start of a run on a machine that stands. Its queue starts empty because the machine does, and the counts
+  an engine keeps over its life (macrosteps stopped at the budget, errors no state answered) span exactly that one run.
+  A host that runs the document again starts a new machine, and a child started again in its slot is a new machine,
+  as a child invoked again is a new engine on the other backends.
 - A saved state that lists more delayed sends and invocation deadlines than the proven capacity is refused: it is not
   a state the saved machine could have been in.
 - A push past a declared capacity still stops the program, with a message naming the capacity.

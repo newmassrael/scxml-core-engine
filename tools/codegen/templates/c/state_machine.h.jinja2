@@ -2292,6 +2292,18 @@ void {{ csym_prefix }}{{ model.name }}_advance_time_ms({{ csym_prefix }}{{ model
 uint64_t {{ csym_prefix }}{{ model.name }}_now_ms(const {{ csym_prefix }}{{ model.name }}_t *sm);
 {% endif %}
 
+/* The counts below (the events discarded, unseen, undecodable or refused their
+   data, the errors no state answered and the chains of them cut, the
+   macrosteps and the event chains stopped at their bound) are kept over the
+   machine's life, as every engine keeps them, and a machine of this backend
+   lives one run. Its start is its construction: every `_init*` clears the
+   whole struct, the counts with it, and there is no start of a run on a
+   machine that stands, where the other engines construct once and start a run
+   again (`Engine::initialize`). A host that runs a document again starts a new
+   machine, after `_destroy` of the last, and a child started again in its slot
+   is a new machine there, as a child invoked again is a new engine elsewhere.
+   So the counts span exactly the run the machine is (docs/adr/0132). */
+
 /* W3C SCXML 3.1.2: how many events this machine took off the external queue
    and discarded because no transition in any active state matched them.
 
