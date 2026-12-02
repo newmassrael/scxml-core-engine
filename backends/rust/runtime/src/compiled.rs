@@ -1212,6 +1212,7 @@ impl<S: Copy, E: Copy, P, D, C>
 where
     P: StatePolicy<State = S, Event = E>,
     D: DoneDataStorage,
+    C: RunConfiguration,
 {
     /// How many error events the machine refused because an error handler
     /// kept raising errors, as [`EngineState::error_cascade_events`] counts
