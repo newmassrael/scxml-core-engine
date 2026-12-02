@@ -412,6 +412,116 @@ Recorded as built, before its measurement; it states no verdict.
   driven in both forms, and `done_data_fails` is held to be printed over its tables. `raise_unproven` now raises an
   event that leads back to itself: the raise that led nowhere further is proven by the widened bound.
 
+##### Step 5, invokes, as built (2026-12-02)
+
+Recorded as built, before its measurement; it states no verdict.
+
+- **What the Rust static backend lowers.** Under `sce-static`, `<invoke type="scxml">` whose child is named by `src`
+  (a document beside it) or written in `<content>`, each child generated into the same program as a machine of its
+  own and built in its own box (ADR 0175, D5); its `<param>`s and `namelist` as typed values of the child's top-level
+  `<data>` (ADR 0098); its `idlocation` as a write to a string variable the build proves holds the id of every start
+  (ADR 0045); and `autoforward`. A `<finalize>` body is refused by the static data model, which runs none, so an empty
+  `<finalize>` is the only one it admits. Beside these it lowers hybrid invokes (`srcexpr` among declared
+  candidates), host-run invokes, Mesh requests and peers, and an invoke of an unsupported type (one `error.execution`
+  as it would start).
+- **Entered the class.** A local `<invoke type="scxml">` whose start can raise nothing on the internal queue: its child
+  runs no script engine, every argument it hands the child is one the static lowering proved computed, its
+  `idlocation`, if it has one, is the statement the static lowering wrote, and it has no `<finalize>` body; with or
+  without `autoforward`. And a `<send>` at once of a named event, carrying no data and computing no argument, to
+  `#_<id>` of such an invocation: delivered to the child, or, where the child is not running, `error.communication` on
+  the internal queue. Its done data rides on `done.invoke.<id>` as the engine lifts it, from the child's
+  `donedata_at_final`; the static data model types no done event's data, so no guard or content of the parent reads
+  it, in either form.
+- **The host of a child.** A child is an `Engine` of its own document in both forms of its parent, whatever its own
+  class. The policy holds the child, and the policy is shared by the parent's two forms, so the child's host is one
+  type for both. And the child's side of the boundary is the engine's: it takes its parent's sends and the copies
+  `autoforward` makes by name onto its external queue (a copy waits there until its parent next drives it, at a tick
+  or a delivery), it is ticked on its parent's clock and moved to it as each turn opens, and Mesh routers, host
+  invokers, inboxes and saved state reach it through `Engine`. A compiled child would need its run to keep that
+  external queue and those drives, a second implementation of that part of the engine, so none is printed: a child
+  document of the class is printed compiled for a host that runs it at the top, by its alias, and runs as its engine
+  when a parent invokes it. Mixing the forms is sound because the two sessions meet by name and nowhere else: the
+  child reaches its parent through the buffer its policy drains and by `done.invoke`, the parent reaches the child by
+  `deliver_by_name` and the `autoforward` copy, and neither reads the other's form. So the parent's two forms are held
+  to each other over one child host, and the child's two forms, where it is of the class, to each other by its own
+  oracle. A compiled parent holds no factory of children's Mesh routers, no host invokers and no inbox, so a child it
+  starts is given none, as an engine whose host registered none gives none.
+- **One body for both forms.** The deferral of a start (`defer_invoke_*`), the start (`do_execute_pending_invokes`),
+  the drain of what a child sent (`settle_child_*`), the tick of the children (`do_tick_children`) and the
+  `autoforward` copy (`do_forward_to_autoforward_children`) are the policy's methods, written over
+  `helpers::invoke_processing::InvokingSession`, which `EngineState` and the run of an invoking compiled machine answer
+  by the engine's names, as the content templates are written over the engine's names since step 3; so are the
+  runtime's `drain_and_raise_child_events` and `raise_done_invoke`. The start stays written over `EngineState` alone
+  for a document a host-run invocation of which the engine starts, which is outside the class. The cancel at a
+  state's exit is one template, `rust/invoke_cancel.rs.jinja2`, which the engine's exit hook includes after the
+  state's `<onexit>` and the compiled exit function of the state includes after its `<onexit>` blocks. The compiled
+  entry path defers a state's invocations after its `<onentry>` and its `<initial>` content, where the engine's entry
+  hook defers them. The effect plan names the states that invoke (`EffectPlan::invoking`), and whether an invocation
+  forwards (`EffectPlan::autoforward`).
+- **The run.** `CompiledRun` gains a sixth parameter, `I`: `Uninvoked`, of no size, or, on a `std` build,
+  `CompiledInvokes`, the external queue of the engine's `EventWithMetadata` and the engine's account of the error
+  events the machine answers. A document that invokes keeps time (`CompiledClock`: a child reads its parent's clock,
+  is ticked by it and is moved to a host-owned clock's reading as each turn opens, and the parent's
+  `time_until_next_scheduled_ms` counts its children's deadlines) and completes macrosteps (`CompiledQueue`: the
+  starts follow the macrostep, and what they raise is taken before the external queue). A start keeps the external
+  queue and clears the error chain under way, as `Engine::initialize` does.
+- **The engine's main loop, mirrored.** The printed body runs Appendix D's main event loop as `Turn` runs it for a
+  machine that invokes: the macrostep completed; once the run has ended, every external event still waiting counted as
+  never looked at and dropped; the pending invocations started, in the order their states were entered and in document
+  order within a state, those not exited again; what the starts raised taken unless the macrostep was stopped at its
+  budget; then one external event off the run's queue, within the engine's budget of one call
+  (`MAX_EXTERNAL_EVENTS_PER_CALL`), through the door with the data lent for it or the data it carries on the wire,
+  forwarded to an `autoforward` child once the door admits it and before its transitions are selected, under the name
+  it arrived under and with its metadata; and again. A host's delivery joins the queue behind what waits, with the
+  metadata the engine queues it with (`EngineState::external_arrived_as`), and data lent with it is lent to it when
+  the events ahead of it have been taken. A tick queues each delayed event that came due with the metadata its send
+  armed it with (`EngineState::delayed_arrival`, one body with `Engine::tick`), runs the loop over it, then ticks the
+  children and runs the loop once more, as `Engine::tick` ends with `step`.
+- **Error events.** A send to an invocation that is not running is the first content of the class that raises an
+  error event. The run answers it as the engine does: an error event taken off the internal queue is answered by an
+  error handler and counted as unhandled where no transition takes it, as is the `error.execution` a door takes in a
+  refused external delivery's place; an error raised while an error is answered lengthens the chain, which is refused
+  at `MAX_ERROR_CASCADE_DEPTH` and counted (`error_cascade_events`, `last_error_cascade_event`), and the chain ends
+  where the internal queue empties. The depth analysis does not prove a document whose error handler raises an error
+  that can lead back to itself, so no document of the class reaches the refusal; it is kept so the run answers what
+  the engine answers.
+- **The depth analysis.** A local `<invoke type="scxml">` no longer leaves the depth unproven. What it raises as it
+  starts, at the end of the macrostep that entered its state (an `error.execution` for each argument the static
+  lowering did not prove computed, and one when its child runs a script engine), is counted with what the start of a
+  macrostep raises before its first microstep, since the main loop takes it before it looks at the external queue; an
+  `idlocation` a script engine writes is counted as its state is entered. What a child sends `#_parent`, its
+  `done.invoke` and an `autoforward` copy reach an external queue and are not counted. A send to an invocation was
+  counted before, as a send whose delivery nothing may answer. Any other `<invoke>` and a `<finalize>` body still
+  leave the depth unproven. ADR 0076 records the amendment.
+- **What a document that invokes nothing pays.** Nothing, by construction: `I` defaults to `Uninvoked`, of no size;
+  `RunInvokes::ANSWERS_ERRORS` is a constant `false` for it, so the question `raise` asks of an error event is folded
+  away; `CompiledInvokes`, its answers to `InvokingSession`, `door_from_wire` and `pop_due_arrival` are `std` only and
+  generic, instantiated only by a machine that names them; and the template prints the main loop, the external take
+  and the child deadlines only for a document that invokes. `<invoke>` is refused on `no_std`, and the probe's
+  documents invoke nothing, so the probe's compiled image is expected unchanged; the one change its code shares is
+  `CompiledClock::pop_due`'s due budget moved into a private inlined function, `due_reading`, which
+  `pop_due_arrival` shares. The measurement gives the figure.
+- **Still refused, by name.** An `<invoke>` (`OutsideClass::Invocation`, naming the state, the invoke and the form,
+  `RefusedInvocation`) that a host runs or that is a Mesh request (`HostRun`), of an unsupported type
+  (`Unsupported`), whose child a value computed as it starts chooses (`Computed`), whose child is a Mesh peer
+  (`MeshPeer`), whose child runs a script engine (`ScriptChild`), with an argument that can fail
+  (`FailingArgument`), with an `idlocation` a script engine writes (`UnloweredIdlocation`), or with a `<finalize>`
+  body (`Finalize`); a delayed send to an invocation, a send to one that carries data or computes an argument, and a
+  send to `#_parent` (`OutsideClass::Content`); and what step 4 refused: `<donedata>` that can fail, content that can
+  fail with `error.execution`, `<foreach>`, a raise or send of an error event, a send at once with no target, a send
+  carrying data, a guard of an eventless transition that reads a payload, `<parallel>` and `<history>` (stage 3), and a
+  document whose internal queue has no proven depth.
+- **The proof.** At build time the plan's invoking states are held to be exactly the states that invoke, and the
+  journal already holds that every step that leaves one exits it; the starts happen once the macrostep is complete,
+  outside the one step that proof takes. At run time
+  `backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs` drives both forms of
+  `tests/integration/static_class/{invoke_done,invoke_cancel,invoke_talk,invoke_order}` on a manual clock from 0
+  (children heard from as they start and as they end, handed an argument and named by the id their start writes;
+  cancelled by the exit of their state, after they started and before; talked to, forwarded a copy of every external
+  event and ticked, with sends to an ended child raising `error.communication`, answered in one state and unhandled in
+  another; started in the order their states were entered), and holds `invoke_argument_fails` to be printed over its
+  tables.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table

@@ -13,6 +13,12 @@
   only in a microstep that can enter it; and where a dequeued internal event's microstep enqueues at most `r` more,
   along chains of at most `L` internal events each raised by the one before that never lead back to an earlier one,
   under the same conditions on the eventless microsteps and the guards, the depth is `R x (1 + D) x r^L`.
+- Amended by: ADR 0168 (stage 2, step 5, 2026-12-02): a local `<invoke type="scxml">` keeps no document from a proven
+  depth. What it raises as it starts, at the end of the macrostep that entered its state (an `error.execution` for each
+  argument the static lowering did not prove computed, and one when its child runs a script engine), is counted with
+  what the start of a macrostep raises; what its child sends `#_parent`, its `done.invoke` and an `autoforward` copy
+  reach an external queue and are not counted. Any other `<invoke>`, and a `<finalize>` body, still leaves the depth
+  unproven.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no
