@@ -100,11 +100,11 @@ Branched(data, cond, Yes(_), No(_), errors) ==
 \* @type: (d, Seq(i), (d, i, Int) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool]) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
 ForEach(data, items, Body(_, _, _)) ==
     LET \* @type: ([effect: [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], index: Int], i) => [effect: [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], index: Int];
-        Pass(acc, item) ==
+        PassItem(acc, item) ==
             LET \* @type: d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
-                Run(d0) == Body(d0, item, acc.index)
-            IN [effect |-> Then(acc.effect, Run), index |-> acc.index + 1]
-    IN ApaFoldSeqLeft(Pass, [effect |-> Unchanged(data), index |-> 0], items).effect
+                BodyOfItem(d0) == Body(d0, item, acc.index)
+            IN [effect |-> Then(acc.effect, BodyOfItem), index |-> acc.index + 1]
+    IN ApaFoldSeqLeft(PassItem, [effect |-> Unchanged(data), index |-> 0], items).effect
 
 \* What a condition answers the step that tests it: whether it holds, the
 \* errors it raised, and whether it computed Beyond.

@@ -96,11 +96,11 @@ ProductLeavesTLC(a, b) ==
     IF a = 0 \/ b = 0 THEN FALSE
     ELSE IF a = TLCMin THEN b # 1
     ELSE IF b = TLCMin THEN a # 1
-    ELSE LET x == Magnitude(a)
-             y == Magnitude(b)
+    ELSE LET magnitudeA == Magnitude(a)
+             magnitudeB == Magnitude(b)
          IN IF (a > 0) = (b > 0)
-            THEN x > TLCMax \div y
-            ELSE x > TLCMax \div y + (IF TLCMax % y = y - 1 THEN 1 ELSE 0)
+            THEN magnitudeA > TLCMax \div magnitudeB
+            ELSE magnitudeA > TLCMax \div magnitudeB + (IF TLCMax % magnitudeB = magnitudeB - 1 THEN 1 ELSE 0)
 
 \* The exact result e, which the caller formed within the checker's range,
 \* held to the width: Ok where it is in the width, else the failure.
@@ -113,8 +113,8 @@ Held(w, e) == IF InWidth(w, e) THEN Ok(e) ELSE Fail(Overflow)
 Wrapped(w, e) ==
     IF InWidth(w, e) THEN Ok(e)
     ELSE IF CutToTLC /\ ~Narrow(w) THEN Beyond
-    ELSE LET r == e % Span(w)
-         IN Ok(IF r > ExactHigh(w) THEN r - Span(w) ELSE r)
+    ELSE LET reduced == e % Span(w)
+         IN Ok(IF reduced > ExactHigh(w) THEN reduced - Span(w) ELSE reduced)
 
 \* e held to the width's limits.
 \* @type: (Str, Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
@@ -166,9 +166,9 @@ FlooredDiv(a, b) == IF b > 0 THEN a \div b ELSE (-a) \div (-b)
 \* @type: (Int, Int) => Int;
 TruncatedRem(a, b) ==
     IF CutToTLC /\ b = TLCMin THEN (IF a = TLCMin THEN 0 ELSE a)
-    ELSE LET d == IF b < 0 THEN -b ELSE b
-             m == a % d
-         IN IF a >= 0 \/ m = 0 THEN m ELSE m - d
+    ELSE LET divisor == IF b < 0 THEN -b ELSE b
+             remainder == a % divisor
+         IN IF a >= 0 \/ remainder = 0 THEN remainder ELSE remainder - divisor
 
 \* a / b in integer context (SCE_FORGE.md section 3.4.1).
 \* @type: (Str, Int, Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
@@ -246,15 +246,15 @@ Doubled(w, r) ==
 Shl(w, x, n) ==
     IF n < 0 THEN Fail(OutOfRange)
     ELSE LET \* @type: (Ok(Int) | Fail(Str) | Beyond(UNIT), Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
-             Step(r, i) == IF i > n \/ ~IsOk(r) THEN r ELSE Doubled(w, ValueOf(r))
-         IN Repeat(Step, 64, Ok(x))
+             DoubleOnce(r, i) == IF i > n \/ ~IsOk(r) THEN r ELSE Doubled(w, ValueOf(r))
+         IN Repeat(DoubleOnce, 64, Ok(x))
 
 \* x halved n times, each the floor: the floor of x / 2^n.
 \* @type: (Int, Int) => Int;
 Halved(x, n) ==
     LET \* @type: (Int, Int) => Int;
-        Step(r, i) == IF i > n THEN r ELSE r \div 2
-    IN Repeat(Step, 64, x)
+        HalveOnce(r, i) == IF i > n THEN r ELSE r \div 2
+    IN Repeat(HalveOnce, 64, x)
 
 \* x >> n: the floor of x / 2^n.
 \* @type: (Str, Int, Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
@@ -283,8 +283,8 @@ Ushr(w, x, n) ==
 \* @type: Int => [digits: Seq(Int), sign: Int];
 Digits(x) ==
     LET \* @type: ([rest: Int, digits: Seq(Int)], Int) => [rest: Int, digits: Seq(Int)];
-        Step(acc, i) == [rest |-> acc.rest \div 2, digits |-> Append(acc.digits, acc.rest % 2)]
-        halved == Repeat(Step, 64, [rest |-> x, digits |-> <<>>])
+        TakeDigit(acc, i) == [rest |-> acc.rest \div 2, digits |-> Append(acc.digits, acc.rest % 2)]
+        halved == Repeat(TakeDigit, 64, [rest |-> x, digits |-> <<>>])
     IN [digits |-> halved.digits, sign |-> IF halved.rest < 0 THEN 1 ELSE 0]
 
 \* The integer whose two's complement digits, least first, are ds with the
@@ -293,8 +293,8 @@ Digits(x) ==
 \* @type: (Seq(Int), Int) => Int;
 FromDigits(ds, s) ==
     LET \* @type: (Int, Int) => Int;
-        Step(r, i) == 2 * r + ds[65 - i]
-    IN Repeat(Step, 64, IF s = 1 THEN -1 ELSE 0)
+        HornerStep(r, i) == 2 * r + ds[65 - i]
+    IN Repeat(HornerStep, 64, IF s = 1 THEN -1 ELSE 0)
 
 \* A bitwise operation, by its truth table Op on two digits.
 \* @type: (Int, Int, (Int, Int) => Int) => Int;
@@ -302,8 +302,8 @@ Bitwise(a, b, Op(_, _)) ==
     LET da == Digits(a)
         db == Digits(b)
         \* @type: (Seq(Int), Int) => Seq(Int);
-        Step(acc, i) == Append(acc, Op(da.digits[i], db.digits[i]))
-    IN FromDigits(Repeat(Step, 64, <<>>), Op(da.sign, db.sign))
+        CombineDigit(acc, i) == Append(acc, Op(da.digits[i], db.digits[i]))
+    IN FromDigits(Repeat(CombineDigit, 64, <<>>), Op(da.sign, db.sign))
 
 \* @type: (Int, Int) => Int;
 AndDigit(p, q) == p * q

@@ -19,7 +19,8 @@ Capacity == 2
 Maps ==
     {<<>>}
     \cup {<<<<x, y>>>> : x \in Keys, y \in Vals}
-    \cup {<<<<x1, y1>>, <<x2, y2>>>> : x1 \in Keys, y1 \in Vals, x2 \in Keys \ {x1}, y2 \in Vals}
+    \cup {pair \in {<<<<x1, y1>>, <<x2, y2>>>> : x1 \in Keys, y1 \in Vals, x2 \in Keys, y2 \in Vals} :
+              pair[1][1] # pair[2][1]}
 
 Init == m \in Maps /\ k \in Keys /\ v \in Vals
 
