@@ -107,7 +107,7 @@ const TEXTS_{{ t.alias | upper }}: EnumTexts = &[
 ];
 {% endfor %}
 
-{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated) }}
+{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated_bound, storage_layouts) }}
 
 {% for e in entries if e.is_records %}
 /// One line of `{{ e.property }}` (docs/adr/0014), at the storage profile `S`:

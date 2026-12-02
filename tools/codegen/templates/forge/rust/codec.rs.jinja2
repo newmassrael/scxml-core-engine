@@ -236,7 +236,7 @@ impl{{ variant_lifetime }} Default for {{ struct_name }}Variant{{ variant_lifeti
 {% for stmt in owned_imports %}
 {{ stmt }}
 {% endfor %}
-{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated) }}
+{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated_bound, storage_layouts) }}
 {% for field in fields %}
 {% if field.rs_owned_alias is defined %}
 {{ field.rs_owned_alias }}
@@ -655,7 +655,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `sce:encode-may-fail`), or the sink's own error:
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity.
-    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError> where CodecError: From<K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), CodecError> where CodecError: From<K::Error>{% if encode_stated %}, {{ encode_stated }}{% endif %} {
 {% if table_route %}
         ::sce_forge_runtime::table::write(self, w)
 {% else %}
@@ -683,7 +683,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError> {
+    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError>{% if encode_stated %} where {{ encode_stated }}{% endif %} {
         let mut _sce_v: Vec<u8> = {{ encode_vec }};
         let mut _sce_sink = VecSink::new(&mut _sce_v);
         self.encode(&mut _sce_sink{{ encode_args_with_comma }})?;
@@ -695,7 +695,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K{{ encode_params_after_first_arg }}) -> Result<(), K::Error>{% if encode_stated %} where {{ encode_stated }}{% endif %} {
 {% if table_route %}
         ::sce_forge_runtime::table::write_total(self, w)
 {% else %}
@@ -722,7 +722,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8> {
+    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8>{% if encode_stated %} where {{ encode_stated }}{% endif %} {
         let mut _sce_v: Vec<u8> = {{ encode_vec }};
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v){{ encode_args_with_comma }});
         _sce_v

@@ -85,6 +85,7 @@ pub fn render(
     m: &CodecModel,
     imports: &[ImportContext],
     lang: Language,
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     if let Some(why) = refusal(lang, m) {
         return Err(ForgeError::from(GenerateError::unsupported_at(
@@ -93,7 +94,7 @@ pub fn render(
         )));
     }
     match lang {
-        Language::Rust => render_rust(env, m, imports),
+        Language::Rust => render_rust(env, m, imports, options),
         Language::Kotlin => render_kotlin(env, m, imports),
         Language::Cpp => render_cpp(env, m, imports),
         Language::Go => render_go(env, m, imports),
@@ -988,6 +989,7 @@ fn render_rust(
     env: &minijinja::Environment,
     m: &CodecModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     use crate::forge::generator::rust_storage_tag;
     let l = LangCtx::new(Language::Rust, imports);
@@ -1108,7 +1110,13 @@ fn render_rust(
             .join(", ")
             .into(),
     );
-    crate::forge::generator::insert_rust_storage(&mut ctx, &m.name, storage.fields, &[], false);
+    crate::forge::generator::insert_rust_storage(
+        &mut ctx,
+        &m.name,
+        storage.fields,
+        &[],
+        options.inline_decode.states_layouts(options.cold_codecs),
+    );
     ctx.insert(
         "default_profile_holds".into(),
         crate::forge::generator::codec_inline_holds(m, imports).into(),

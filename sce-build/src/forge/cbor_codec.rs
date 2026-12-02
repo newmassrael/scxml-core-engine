@@ -1450,7 +1450,13 @@ fn rust_context(
     ctx.insert("emit_owned".into(), mirror.into());
     if mirror {
         let storage = rust_storage_trait(&m.name);
-        insert_rust_storage(&mut ctx, &m.name, rust_storage_fields(m), &[], false);
+        insert_rust_storage(
+            &mut ctx,
+            &m.name,
+            rust_storage_fields(m),
+            &[],
+            options.inline_decode.states_layouts(options.cold_codecs),
+        );
         // The mirror defaults to the build's profile only where `Inline`, that
         // profile on the heap-free tier, holds the map: a struct's default is
         // checked against its bound (docs/adr/0077 §7).

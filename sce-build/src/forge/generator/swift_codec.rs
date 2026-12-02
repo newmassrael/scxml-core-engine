@@ -1308,7 +1308,7 @@ pub(super) fn render(
     // So is a component of content lines (SCE_FORGE.md section 4.6.4), whose line grammar is the
     // runtime's.
     if m.encoding == CodecEncoding::ContentLine {
-        return crate::forge::content_line_codec::render(env, m, imports, Language::Swift);
+        return crate::forge::content_line_codec::render(env, m, imports, Language::Swift, options);
     }
     let l = LangCtx::new(crate::generator::Language::Swift, imports);
     let sequential = is_sequential(m);
