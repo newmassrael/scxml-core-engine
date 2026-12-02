@@ -11460,10 +11460,9 @@ mod tests {
     ///
     /// The raise is a transition's content, which the microstep of the event it
     /// raises does not run again. A raise in the `<onentry>` of the state that
-    /// event's transition leaves is counted again for that microstep, since the
-    /// queue bound counts the entry content of every state below a transition's
-    /// domain (`InternalQueueBound`, docs/adr/0076): the event then leads back
-    /// to itself, no depth is proven, and the class refuses the document.
+    /// event's transition leaves would not run again either: the queue bound
+    /// counts entry content only for the states a microstep can enter
+    /// (`InternalQueueBound`, docs/adr/0076), and that microstep only exits it.
     #[test]
     fn c11_prints_a_document_of_the_class_as_a_walk_over_its_tables_machine() {
         let walked = [

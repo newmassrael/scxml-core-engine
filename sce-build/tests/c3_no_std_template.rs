@@ -1407,8 +1407,9 @@ fn rust_template_sizes_the_internal_queue_by_what_the_document_can_raise() {
   </state>
 </scxml>
 "#;
-    // A raised event a transition takes: no depth is proven, and the internal
-    // queue follows the declared capacity as the external one does.
+    // A raised event a transition takes into the state that raised it, whose
+    // entry raises it again: no depth is proven, and the internal queue
+    // follows the declared capacity as the external one does.
     const RAISED_AND_TAKEN_FSM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -1417,7 +1418,8 @@ fn rust_template_sizes_the_internal_queue_by_what_the_document_can_raise() {
     <onentry>
       <raise event="go"/>
     </onentry>
-    <transition event="go" target="s1"/>
+    <transition event="go" target="s0"/>
+    <transition event="leave" target="s1"/>
   </state>
   <state id="s1"/>
 </scxml>
