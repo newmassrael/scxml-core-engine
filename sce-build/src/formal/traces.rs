@@ -787,11 +787,6 @@ fn apalache_judged(status: i32, module: &str, steps: usize) -> Option<String> {
     }
 }
 
-fn tail_lines(output: &str, count: usize) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    lines[lines.len().saturating_sub(count)..].join("\n")
-}
-
 /// What a step of `trace` is, for a line of the report.
 fn step_named(trace: &RunTrace, at: usize) -> String {
     match trace.steps.get(at) {
@@ -903,7 +898,7 @@ pub fn check(
             )),
             Some(why) => {
                 (report.out)(&format!("FAIL {name}: {why}"));
-                (report.detail)(&tail_lines(&shown_output, 25));
+                (report.detail)(&tlc::reported(&shown_output, 25));
                 failures.push(format!("{name}: {why}"));
             }
         }
@@ -943,7 +938,7 @@ pub fn check(
                 None => (report.out)(&format!("ok   {shown_alteration}: refused there")),
                 Some(why) => {
                     (report.out)(&format!("FAIL {shown_alteration}: {why}"));
-                    (report.detail)(&tail_lines(&output, 25));
+                    (report.detail)(&tlc::reported(&output, 25));
                     failures.push(format!("{shown_alteration}: {why}"));
                 }
             }
