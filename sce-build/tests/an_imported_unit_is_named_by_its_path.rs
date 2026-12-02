@@ -165,7 +165,7 @@ fn a_document_no_importer_names_by_its_path_is_refused_at_its_import() {
 fn a_lane_that_spells_no_path_refuses_the_build_by_name() {
     let dir = TempDir::new().expect("a scratch directory");
     let (_, algorithm_path) = documents(dir.path());
-    for lang in [Language::Kotlin, Language::Python, Language::Swift] {
+    for lang in [Language::Kotlin, Language::Swift] {
         let options = naming("what_am_i", "::codecs::what_am_i");
         let GenerateError::UnsupportedFeature { detail, .. } =
             refusal(&algorithm_path, lang, &options)

@@ -1681,12 +1681,22 @@ pub(crate) fn forge_import_identity(
         // `build_qualified_call`'s `alias.func(...)` resolves), and are
         // imported under `python_module_alias` so that no name an author gave a
         // local can replace the module in the function that calls it.
+        //
+        // A document whose unit the build names by its module path
+        // (docs/adr/0174, D1) is imported from there, absolute or relative, and
+        // no sibling of it is written.
         Language::Python => {
+            let named = crate::forge::extern_unit::path_of(&options.externs, canonical);
             let (include_stmt, qualifier) = if is_stateful {
-                (format!("from .{snake} import {pascal}"), snake.clone())
+                let module = named.map_or_else(|| format!(".{snake}"), str::to_string);
+                (format!("from {module} import {pascal}"), snake.clone())
             } else {
                 let alias = python_module_alias(&snake);
-                (format!("from . import {snake} as {alias}"), alias)
+                let line = match named {
+                    Some(module) => python_module_import(module, &alias),
+                    None => format!("from . import {snake} as {alias}"),
+                };
+                (line, alias)
             };
             ImportIdentity {
                 include_stmt,
@@ -1732,6 +1742,23 @@ fn go_package_import(path: &str, name: &str) -> String {
         format!("\t\"{path}\"")
     } else {
         format!("\t{name} \"{path}\"")
+    }
+}
+
+/// The Python line that imports the module `module`, the unit of an imported
+/// document the build names by its path (docs/adr/0174, D1), as `alias`: a
+/// dotted path, relative when it begins with dots, imported from its package
+/// where it has one, and by its whole name where it is a top-level module.
+fn python_module_import(module: &str, alias: &str) -> String {
+    let dots = module.len() - module.trim_start_matches('.').len();
+    let (package, name) = match module[dots..].rsplit_once('.') {
+        Some((parent, name)) => (format!("{}{parent}", &module[..dots]), name),
+        None => (module[..dots].to_string(), &module[dots..]),
+    };
+    if package.is_empty() {
+        format!("import {name} as {alias}")
+    } else {
+        format!("from {package} import {name} as {alias}")
     }
 }
 

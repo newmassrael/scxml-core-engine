@@ -34,9 +34,15 @@ use crate::import_closure::{Role, Unit, UnitKind};
 pub const RECORD: &str = "docs/adr/0174";
 
 /// The lanes whose import line names an extern unit by its path. Every other lane refuses a
-/// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package, a
-/// Python module and a Swift module each have one of their own.
-pub const LANES: &[Language] = &[Language::Rust, Language::C11, Language::Cpp, Language::Go];
+/// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package and a
+/// Swift module each have one of their own.
+pub const LANES: &[Language] = &[
+    Language::Rust,
+    Language::C11,
+    Language::Cpp,
+    Language::Go,
+    Language::Python,
+];
 
 /// One `--extern <document>=<path>`, split at its first `=`.
 pub fn parse_flag(text: &str) -> Result<(String, String), String> {
@@ -256,7 +262,27 @@ pub fn guarded(
                  }}"
             ),
         },
-        Language::Kotlin | Language::Python | Language::Swift => beside(statement.to_string()),
+        // Python checks nothing as it compiles a module, but runs a module's statements as
+        // it is imported: the importer reads the constant at the path as it imports the unit,
+        // and refuses to be imported itself where the two differ, naming both digests.
+        Language::Python => {
+            let held = format!(
+                "_sce_document_digest_{}",
+                crate::filters::to_snake_case(document.to_string())
+            );
+            beside(format!(
+                "{statement}\n\
+                 from {path} import SCE_DOCUMENT_DIGEST as {held}\n\
+                 if {held} != {expected}:\n    \
+                 raise ImportError(\n        \
+                 \"{path} is not the unit of {document} this unit was generated against: \"\n        \
+                 f\"its SCE_DOCUMENT_DIGEST is {{{held}:#018x}}, not {expected}; \"\n        \
+                 \"generate both from one revision of {document} ({RECORD})\"\n    \
+                 )\n\
+                 del {held}"
+            ))
+        }
+        Language::Kotlin | Language::Swift => beside(statement.to_string()),
     }
 }
 
@@ -266,7 +292,8 @@ fn path_fault(lang: Language, path: &str) -> Option<&'static str> {
         Language::Rust => rust_path_fault(path),
         Language::C11 | Language::Cpp => header_fault(path),
         Language::Go => go_import_path_fault(path),
-        Language::Kotlin | Language::Python | Language::Swift => None,
+        Language::Python => python_module_fault(path),
+        Language::Kotlin | Language::Swift => None,
     }
 }
 
@@ -296,12 +323,7 @@ fn rust_path_fault(path: &str) -> Option<&'static str> {
         if segment.is_empty() {
             return Some("a segment between `::` is empty");
         }
-        let mut chars = segment.chars();
-        let first = chars.next().unwrap_or('0');
-        let identifier = (first.is_ascii_alphabetic() || first == '_')
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && segment != "_";
-        if !identifier {
+        if !ascii_identifier(segment) || segment == "_" {
             return Some("a segment is not a Rust identifier");
         }
         match segment {
@@ -345,6 +367,37 @@ fn header_fault(path: &str) -> Option<&'static str> {
     }
     if path.split('/').any(str::is_empty) {
         return Some("a component between `/` is empty");
+    }
+    None
+}
+
+/// Whether `word` is an identifier of letters, digits and `_` that does not begin with a
+/// digit: the identifiers every lane's path is made of.
+fn ascii_identifier(word: &str) -> bool {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Why `path` is not a Python module path: identifiers between dots, after the dots a
+/// relative path begins with, none a word Python reserves.
+fn python_module_fault(path: &str) -> Option<&'static str> {
+    let body = path.trim_start_matches('.');
+    if body.is_empty() {
+        return Some("it names no module");
+    }
+    for segment in body.split('.') {
+        if segment.is_empty() {
+            return Some("a segment between dots is empty");
+        }
+        if !ascii_identifier(segment) {
+            return Some("a segment is not a Python identifier");
+        }
+        if crate::reader_names::is_reserved_word(Language::Python, segment) {
+            return Some("a segment is a word Python reserves");
+        }
     }
     None
 }
@@ -464,7 +517,7 @@ mod tests {
     #[test]
     fn a_lane_that_spells_no_path_refuses_the_mapping_by_name() {
         let named = externs(&[("what_am_i", "::codecs::what_am_i")]);
-        for lang in [Language::Kotlin, Language::Python, Language::Swift] {
+        for lang in [Language::Kotlin, Language::Swift] {
             let Err(GenerateError::UnsupportedFeature { detail, .. }) = check(&named, lang) else {
                 panic!("the {lang:?} lane takes a mapping it cannot spell");
             };
@@ -474,6 +527,8 @@ mod tests {
         assert!(check(&BTreeMap::new(), Language::Kotlin).is_ok());
         let package = externs(&[("what_am_i", "example.com/kinds/what_am_i")]);
         assert!(check(&package, Language::Go).is_ok());
+        let module = externs(&[("what_am_i", "kinds.what_am_i")]);
+        assert!(check(&module, Language::Python).is_ok());
         let header = externs(&[("what_am_i", "codecs/what_am_i.h")]);
         assert!(check(&header, Language::C11).is_ok());
         assert!(check(&header, Language::Cpp).is_ok());
@@ -600,6 +655,60 @@ mod tests {
                 .contains("Generate both from one revision of\n// what_am_i (docs/adr/0174)"),
             "{}",
             guard.extern_check
+        );
+    }
+
+    #[test]
+    fn a_python_path_is_identifiers_between_dots() {
+        for good in [
+            "kinds.what_am_i",
+            "what_am_i",
+            ".what_am_i",
+            "..kinds.what_am_i",
+            "_x.y1",
+        ] {
+            assert_eq!(python_module_fault(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "kinds.",
+            "kinds..what_am_i",
+            "kinds/what_am_i",
+            "kinds.what-am-i",
+            "kinds.1st",
+            "kinds.class",
+            "import",
+            "::kinds::what_am_i",
+        ] {
+            assert!(python_module_fault(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_python_import_is_held_to_the_digest_of_its_document_as_it_is_imported() {
+        let guard = guarded(
+            "from kinds import what_am_i as sce_what_am_i",
+            "sce_what_am_i",
+            Language::Python,
+            "what_am_i",
+            "kinds.what_am_i",
+            0xab,
+        );
+        assert_eq!(guard.extern_check, "");
+        assert_eq!(
+            guard.include_stmt,
+            "from kinds import what_am_i as sce_what_am_i\n\
+             from kinds.what_am_i import SCE_DOCUMENT_DIGEST as _sce_document_digest_what_am_i\n\
+             if _sce_document_digest_what_am_i != 0x00000000000000ab:\n    \
+             raise ImportError(\n        \
+             \"kinds.what_am_i is not the unit of what_am_i this unit was generated against: \"\n        \
+             f\"its SCE_DOCUMENT_DIGEST is {_sce_document_digest_what_am_i:#018x}, not \
+             0x00000000000000ab; \"\n        \
+             \"generate both from one revision of what_am_i (docs/adr/0174)\"\n    \
+             )\n\
+             del _sce_document_digest_what_am_i"
         );
     }
 
