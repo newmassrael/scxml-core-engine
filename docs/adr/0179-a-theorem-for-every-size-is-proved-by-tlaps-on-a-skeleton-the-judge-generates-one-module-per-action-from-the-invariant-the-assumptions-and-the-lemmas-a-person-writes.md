@@ -18,6 +18,10 @@
   - ADR 0169 D6: a TLAPS obligation is discharged under its content-addressed cache.
 - Related: ADR 0114 (the follower, the first theorem), ADR 0115 D11 (what a check says is changed alone), ADR 0156 D4,
   D6 and D9, ADR 0169 (obligations, the discharge cache, the one point that judges).
+- Amended 2026-12-02 by the owner, recorded by the main session: tlapm is pinned by its source, the commit
+  `8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0` of `tlaplus/tlapm` and the digest of its archive, with every input of
+  its build pinned beside it, since the release 1.5.0 cannot parse `Apalache.tla` ("Amended 2026-12-02: tlapm is
+  pinned by its source"). It amends ADR 0156 D13 (TLAPS's row) and ADR 0146 D3 (how TLAPS is pinned and installed).
 
 ## Context
 
@@ -213,7 +217,8 @@ names the proofs a module leaves missing or omitted, which produce no obligation
 when tlapm reported no error, the summary was read, a status was reported of every obligation counted, each is proved,
 trivial or failed, nothing is missing or omitted, and the process ended with 0; any other status, and any status this
 reader does not know, is not proved. tlapm 1.5.0 does not read the standard module `Apalache` of the pinned Apalache;
-which release is pinned is the owner's to decide, and moves only the pin.
+which release is pinned is the owner's to decide, and moves only the pin. The owner decided it on 2026-12-02: tlapm is
+pinned by its source ("Amended 2026-12-02: tlapm is pinned by its source").
 
 **The budget.** `--jobs auto` runs as many tlapm processes as there are processors and 4096 megabytes of the memory this
 process may use for, at least one; the processors are divided among them as back-end threads. `--memory auto` divides
@@ -241,6 +246,71 @@ which may change beside anything; its count of obligations moves by itself, as a
 that need the pinned tools (`sce-build/tests/formal_judge.rs`, ignored); no gate proves a theorem while the host image
 carries no TLAPS.
 
+## Amended 2026-12-02: tlapm is pinned by its source
+
+**The decision.** The owner decided, recorded by the main session on 2026-12-02, that tlapm is built from the source of
+one commit of `tlaplus/tlapm`, `8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0` (2026-11-30, of the 1.6.0 line), and not
+installed from a release. The commit's full hash and the sha256 of GitHub's archive of that commit are the pin
+(`"tlaps"` in `sce-build/src/formal/toolchain.json`, `"version": "1.6.0-pre+8759f9cb99d3"`). ADR 0156 D13's row of
+TLAPS and ADR 0146 D3 say so.
+
+**Why.** The pinned release, TLAPS 1.5.0, cannot parse the standard module `Apalache` of Apalache 0.63.0 (`SetAsFun`,
+its line 65: "Operator __x not found"), which every model here extends through `Values.tla`, so no theorem of such a
+model could be proved with it, the follower of D6 first among them. The release after it, `1.6.0-pre`, is a rolling
+pre-release whose asset is replaced in place, so no digest pins it, as TLC's `v1.8.0` is not pinned; its binary also
+asks for a newer C library than a build machine of the first consumer had. That consumer proved the theorems of its
+transport with tlapm built from this commit.
+
+**A source pin is as reproducible as a release.** The sha256 admits the bytes fetched, as it admits a release's. The
+archive is `git archive` of the commit, which records the commit in the archive's header; the installer reads it
+(`git get-tar-commit-id`) and refuses an archive that records another, so the bytes are known to be the tree of the
+commit the hash names in git's own content address. And the build is a function of its inputs, each of which is pinned
+the way the toolchain pins every tool, by version, URL and sha256 in the same file (the fixed-output derivations of
+Nix, Dolstra 2006, as ADR 0146 D3 says of the others):
+
+| Input | Pin | Why it is an input |
+|---|---|---|
+| tlapm's source | the commit above, GitHub's archive of it | what is built; Zenon's source is in it |
+| opam | 2.6.1, the release's program for Linux on x64 | installs the OCaml packages |
+| the opam repository | commit `5c72e343eeec9a0b0dff77b43cdaa9653028686c`, its archive, held to that commit as the source is | holds every package's build and the digest of its source |
+| the OCaml packages | `sce-build/src/formal/tlapm-switch.export`, compiled in beside the pins | the switch the commit was built in on 2026-12-01, OCaml 5.5.2 and every package at its version: tlapm names its packages and no versions, so this is its lock |
+| Isabelle | Isabelle2025 for Linux on x64 | the back end whose TLA+ heaps the build makes; the commit's own `deps/isabelle/dune.mk` checks the same digest |
+| Z3 | 5.4.1, x64 for glibc 2.39 | the SMT back end |
+| LS4 | 1.0, its tagged source | the back end of temporal logic |
+| SANY | the pinned TLC's jar, 1.7.4 | the commit's makefile fetches the rolling `v1.8.0` jar of TLA+, whose digest moved between 2026-11-28 and 2026-12-02; the toolchain's one SANY is given instead, and the judge never runs tlapm with `--parser sany` |
+
+**How it is built** (`install_tool.sh tlaps`, run by `formal install --tool tlaps` and by `bx.toml`'s table): as tlapm's
+own build documents it (its `DEVELOPING.md` and its workflow `ci.yml`): opam installs the exported switch from the
+pinned repository, then `make release` builds tlapm and its back ends, installs them relocatably, checks the basic
+proofs and the relocation of the installation, and packs the release, which is unpacked into the place. The makefiles
+fetch the back ends by `wget`; the build is given a `wget` that answers each URL from the bytes a pin admitted and
+refuses a URL no pin names, so the build fetches nothing itself. It runs in a home of its own under the installer's
+scratch (`HOME`, opam's root, dune's cache and the XDG directories), and opam asks the system for no package, so nothing
+of a machine's own opam, dune or Isabelle state is read or written. What it asks of the system is named in `bx.toml`.
+A pin of TLAPS's form `1.6.0-pre+<the commit's first twelve hex digits>` names the commit, so the place
+(`~/.local/tlaps/<version>`) and a build machine's store entry are the commit's.
+
+**What is refused, by name** (`formal/tool-unavailable`, and nothing is put where the judge looks): a pin that names no
+commit of 40 lowercase hex digits, before anything is fetched; a source or an input whose bytes are not of the pinned
+digest; a source or repository archive that records another commit; a fetch of the build no pin names; a build that
+failed (with the end of its log); a release without `bin/tlapm`, `TLAPS.tla`, Zenon, Z3, LS4 or the heap of TLA+.
+
+**What moves with it.** The discharge key of D5 names the digest of every input of the build
+(`TlapsBuild::digest`), so a record proved by another build of the same commit is not read back. The output is read
+by the same reader: the toolbox protocol at its default version is the one both releases write, and `--summary`,
+`--toolbox 0 0`, `--nofp` and `--threads` are options of the pinned commit. The standard modules of proofs are under
+`lib/tlapm/stdlib` of the installation (`toolchain::tlaps_library`).
+
+**Alternatives rejected.** The release 1.5.0: it cannot read the module every model extends. The rolling `1.6.0-pre`
+asset: replaced in place, so a digest pins nothing for long. A copy of tlapm's source kept in this repository: a second
+copy to keep, where a fetched archive admitted by digest and commit is the same tree. Rewriting `Values.tla` or the
+models so that 1.5.0 parses them: it would change the module both model checkers read, to suit one prover. Letting the
+build fetch with the machine's own `wget`: bytes no digest admits, and a rolling SANY.
+
+**Not yet run.** No machine has run this build from the installer: the first `formal install --tool tlaps` on a build
+machine is its first run, and the fixture's proof (`the_theorems_fixture_is_proved_and_needs_its_part`) the first proof
+by it.
+
 ## Sources
 
 Lamport, *The Temporal Logic of Actions*, TOPLAS 16(3), 1994; Lamport, *Specifying Systems*, 2002; Abadi and Lamport,
@@ -248,4 +318,4 @@ Lamport, *The Temporal Logic of Actions*, TOPLAS 16(3), 1994; Lamport, *Specifyi
 with the TLA+ Proof System*, IJCAR 2010; Cousineau, Doligez, Lamport, Merz, Ricketts and Vanzetto, *TLA+ Proofs*, FM
 2012. **Not checked against their texts for this record, and to be checked before a step relies on them:** the exact
 statement of INV1 and of the rule `PTL` in the pinned tlapm's standard modules; the obligation-status output format
-of tlapm 1.5.0.
+of tlapm at the pinned commit.

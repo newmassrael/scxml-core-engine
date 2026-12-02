@@ -21,7 +21,8 @@
   CBMC for the harnesses generated from the contracts of a Rust and of a C11 seam. They are pinned and installed, and
   `bx.toml` declares them for the judges ADR 0156 plans; no judge runs them yet, and each runner joins D4 with its
   step.
-- Amended by: ADR 0179 (2026-12-02, the owner): D4 gains the TLAPS runner, `sce-codegen formal theorems`.
+- Amended by: ADR 0179 (2026-12-02, the owner): D4 gains the TLAPS runner, `sce-codegen formal theorems`; D3 pins
+  TLAPS by the source of one tlapm commit and builds it, since the release 1.5.0 cannot parse `Apalache.tla`.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
@@ -140,10 +141,14 @@ that runtime's `bin` and `JAVA_HOME` naming it. A runtime that is not there, or 
 `formal/tool-unavailable` (exit 15), never a verdict.
 
 TLAPS, Kani and CBMC joined it on 2026-11-28 with ADR 0156 (D13), by the owner's approval (amended 2026-11-28). TLAPS
-1.5.0 is the last stable release; its `1.6.0-pre` is a rolling pre-release whose asset is replaced, as TLC's `v1.8.0`
-is. Its pin is the release's installer, a program that carries the tree it unpacks: `formal install` runs it as its
-authors run it, which builds Isabelle's heaps and checks an example proof, and then names the heaps relative to
-Isabelle's own directory, so the installation is whole where it is moved. Kani's pin names the bundle and the dated
+is pinned by its source (amended 2026-12-02 by ADR 0179, "Amended 2026-12-02: tlapm is pinned by its source"): the last
+stable release, 1.5.0, cannot parse the standard module `Apalache` every model extends, and its `1.6.0-pre` is a
+rolling pre-release whose asset is replaced, as TLC's `v1.8.0` is. Its pin is one commit of `tlaplus/tlapm` and the
+digest of GitHub's archive of it, which records the commit and is held to it; opam, the opam repository's commit, the
+exported switch of OCaml packages, Isabelle, Z3 and LS4 are pinned beside it. `formal install` builds it as its authors
+do (`make release`), which builds Isabelle's heaps, checks the basic proofs and the relocation of the installation,
+with a `wget` that serves only pinned bytes and a home of its own, and unpacks the release, so the installation is
+whole where it is moved. Kani's pin names the bundle and the dated
 nightly the bundle was built against, which the bundle's `rust-toolchain-version` names and the installer holds it to.
 The nightly is installed as Verus's release is (`scripts/install_rust.sh`), and the bundle is unpacked beside a link to
 it, as `cargo kani setup --use-local-toolchain` would make, so nothing reaches rustup or fetches when Kani runs. CBMC

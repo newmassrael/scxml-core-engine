@@ -28,7 +28,8 @@
   record of D7, which takes the simulation host as its second half"), since ADR 0170 took the seam's form, harness and
   judge and not the host; order step 10a reads it.
 - Amended by: ADR 0179 (2026-12-02, the owner): D9's TLAPS half, a skeleton the judge generates, one module per action,
-  from the invariant, the assumptions and the lemmas a person writes; its first theorem stays the follower.
+  from the invariant, the assumptions and the lemmas a person writes; its first theorem stays the follower. D13's row of
+  TLAPS: tlapm is pinned by the source of one commit, since the release 1.5.0 cannot parse `Apalache.tla`.
 - Requested by: the owner, relayed the same day by a session of a downstream consumer, which is the first reference
   case and not the scope. The owner's words: "sce와 얇은 seam을 이용해 만드는걸 산업표준으로 만들고 싶어, 증명도
   최대한 쉽고 기계적으로 될수있게해야해" (I want building with SCE and thin seams to become an industry standard, and
@@ -342,7 +343,7 @@ on (ADR 0146, the formal judge, D3), in the change that builds its step, as ADR 
 | Apalache | 2026-11-27 (ADR 0115) | 0.63.0 | D9's step checks; ADR 0115 D3 |
 | Verus | 2026-11-23 (ADR 0115 D13) | yes, with its Rust release | ADR 0115 D10 and D13; D7's specification of a pure seam; D11's proof of the Rust walker |
 | Storm | 2026-11-28 (ADR 0119) | 2.0.0 | ADR 0119 |
-| TLAPS, with the back ends its release carries | 2026-11-28, by this record | not yet | D9: theorems for every size, the follower of ADR 0114 first; the candidates of ADR 0157 (the full policy), its order step 7 |
+| TLAPS, built from the source of tlapm commit `8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0` with its back ends, every input pinned (amended 2026-12-02 by ADR 0179: the release 1.5.0 cannot parse `Apalache.tla`) | 2026-11-28, by this record | not yet | D9: theorems for every size, the follower of ADR 0114 first; the candidates of ADR 0157 (the full policy), its order step 7 |
 | Kani, with the Rust toolchain and CBMC it pins | 2026-11-28, by this record | not yet | D7: the harness of each Rust seam |
 | CBMC | 2026-11-28, by this record | not yet | D7: the harness of each C11 seam, the same contract |
 
