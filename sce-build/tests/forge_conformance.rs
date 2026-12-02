@@ -986,19 +986,13 @@ fn forge_rust_algorithm_cobs_encode_runtime() {
     .expect("COBS encode must compile against sce-portable-bytes and match the reference vectors");
 }
 
-/// A Rust algorithm writes the list it returns into a destination its caller
-/// holds, on the tier with no allocator too (docs/adr/0082): its frame does not
-/// grow with the list's bound. The list here is 65536 numbers, 512 KiB inline
-/// (`heapless::Vec`), and the call runs on a thread whose whole stack is
-/// 128 KiB. An algorithm that built its list in its own frame and returned it by
-/// value, as Rust's did before, overflows that stack and aborts the test.
+/// The algorithm `long_run`, which returns the numbers below `count`: a list
+/// of 65536 numbers at most, 512 KiB inline (`heapless::Vec`).
 ///
 /// The document is written here rather than kept among the shared resources:
 /// the sweeps that generate every resource for every backend would meet C11's
 /// refusal of a list this large, which ADR 0082 removes in a later step.
-#[test]
-fn a_rust_list_far_larger_than_the_stack_is_written_where_its_caller_holds_it() {
-    const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+const LONG_RUN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm"
@@ -1019,6 +1013,15 @@ fn a_rust_list_far_larger_than_the_stack_is_written_where_its_caller_holds_it() 
   </sce:body>
 </scxml>
 "#;
+
+/// A Rust algorithm writes the list it returns into a destination its caller
+/// holds, on the tier with no allocator too (docs/adr/0082): its frame does not
+/// grow with the list's bound. The list here is 65536 numbers, 512 KiB inline
+/// (`heapless::Vec`), and the call runs on a thread whose whole stack is
+/// 128 KiB. An algorithm that built its list in its own frame and returned it by
+/// value, as Rust's did before, overflows that stack and aborts the test.
+#[test]
+fn a_rust_list_far_larger_than_the_stack_is_written_where_its_caller_holds_it() {
     const CALL: &str = r#"extern crate std;
 
 #[test]
@@ -1047,7 +1050,7 @@ fn the_list_is_written_where_the_caller_holds_it() {
             .unwrap_or(0)
     ));
     std::fs::create_dir_all(&dir).expect("a directory for the document");
-    std::fs::write(dir.join("long_run.scxml"), DOCUMENT).expect("the document is written");
+    std::fs::write(dir.join("long_run.scxml"), LONG_RUN).expect("the document is written");
     let mut files = generate_files_for_codec_set(
         &dir,
         &["long_run.scxml"],
@@ -1058,6 +1061,207 @@ fn the_list_is_written_where_the_caller_holds_it() {
     files.push(("long_run_test.rs".to_string(), CALL.to_string()));
     rustc_run_generated_set(files, "long_run_no_alloc", "test", RustcProfile::NoAlloc)
         .expect("a list of 512 KiB is written by a call on a stack of 128 KiB");
+}
+
+/// docs/adr/0175, D9: a Rust machine takes the list a call returns into its
+/// variable with the list held once on the stack, in the destination the call
+/// writes, and copies it from there into the variable where it stands. The
+/// statement is the one the lowering writes for `held = long_run(count)`
+/// ([`StaticTarget::receiving_held_list`]), run with the algorithm generated
+/// beside it, in a build with debug assertions, where every temporary of a
+/// function has a slot of its own.
+///
+/// What one copy needs is measured, not assumed: the test binary runs again,
+/// once for each stack it tries, the call alone into its destination on a
+/// thread of that stack, and the least stack it returns on is the stack of one
+/// copy. An overflow aborts the process it happens in, which is why each try is
+/// a process of its own. The statement then returns on that stack and a quarter
+/// of the list more; the same assignment with the call's block written as a
+/// value, which holds the list a second time in the block's temporary, does
+/// not, so the stack tells the two apart.
+#[test]
+fn a_rust_list_a_machine_takes_from_a_call_is_held_once_on_the_stack() {
+    use sce_build::forge::expr::{rust_destination_statements, rust_list_call_into_destination};
+    use sce_build::forge::static_lowering::{ListCall, RustTarget, StaticTarget};
+
+    const PROBES: &str = r#"extern crate std;
+
+use sce_portable_bytes::{BoundedList, Inline};
+use std::boxed::Box;
+use std::process::Command;
+use std::string::ToString;
+
+/// The bound of the list the algorithm returns.
+const BOUND: usize = 65536;
+/// What the list holds at its bound.
+const LIST_BYTES: usize = BOUND * 8;
+/// The variable that names the probe a run of this binary is.
+const PROBE: &str = "SCE_HELD_LIST_PROBE";
+/// The variable that says the stack the probe runs on, in bytes.
+const STACK: &str = "SCE_HELD_LIST_STACK";
+/// What a probe prints once it has returned.
+const RETURNED: &str = "the probe returned";
+/// The test this binary runs again for each probe.
+const TEST: &str = "a_list_a_call_returns_is_held_once_by_the_statement_that_takes_it";
+
+/// The variable a statement takes the list into, in the storage a machine
+/// generated with no deployment holds it in.
+type Held = BoundedList<u64, BOUND, Inline>;
+
+/// The call alone, into its destination: the one copy no statement that takes
+/// the list does without.
+fn destination_alone(count: u32) -> bool {
+    type SceStorage = Inline;
+    __ALONE__
+}
+
+/// The statement a machine lowers `held = long_run(count)` to.
+fn taken(held: &mut Held, count: u32) -> bool {
+    type SceStorage = Inline;
+    __TAKEN__
+}
+
+/// The same assignment with the call's block written as a value.
+fn copied(held: &mut Held, count: u32) -> bool {
+    type SceStorage = Inline;
+    __COPIED__
+}
+
+/// Run the probe `which` on a thread whose stack is `stack` bytes, the
+/// variable made on this thread and moved to the heap before it starts, and
+/// print [`RETURNED`] once it has returned what it should.
+fn run_probe(which: &str, stack: usize) {
+    let mut held = Box::new(Held::new());
+    let probe = which.to_string();
+    let (failed, len, last) = std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || {
+            let failed = match probe.as_str() {
+                "destination_alone" => destination_alone(BOUND as u32),
+                "taken" => taken(&mut held, BOUND as u32),
+                "copied" => copied(&mut held, BOUND as u32),
+                other => panic!("no probe is named `{other}`"),
+            };
+            (failed, held.as_slice().len(), held.as_slice().last().copied())
+        })
+        .expect("the probe's thread starts")
+        .join()
+        .expect("the probe returned");
+    assert!(!failed, "`{which}` failed");
+    if which == "destination_alone" {
+        assert_eq!((len, last), (0, None), "the call alone writes no variable");
+    } else {
+        assert_eq!(
+            (len, last),
+            (BOUND, Some(BOUND as u64 - 1)),
+            "`{which}` holds the list"
+        );
+    }
+    std::println!("{RETURNED}");
+}
+
+/// Whether the probe `which` returns on a stack of `stack` bytes, run by this
+/// test binary again; `false` when it overflows that stack.
+fn returns_on(which: &str, stack: usize) -> bool {
+    let run = Command::new(std::env::current_exe().expect("the test binary"))
+        .args([TEST, "--nocapture", "--test-threads=1"])
+        .env(PROBE, which)
+        .env(STACK, stack.to_string())
+        .output()
+        .expect("the test binary runs again");
+    let out = std::string::String::from_utf8_lossy(&run.stdout);
+    let err = std::string::String::from_utf8_lossy(&run.stderr);
+    if run.status.success() && out.contains(RETURNED) {
+        return true;
+    }
+    assert!(
+        err.contains("has overflowed its stack"),
+        "`{which}` on {stack} bytes neither returned nor overflowed:\n{out}\n{err}"
+    );
+    false
+}
+
+/// The least stack, to 32 KiB, the probe `which` returns on.
+fn least_stack(which: &str) -> usize {
+    const STEP: usize = 32 * 1024;
+    let (mut short, mut enough) = (STEP, 16 * 1024 * 1024);
+    assert!(returns_on(which, enough), "`{which}` returns on {enough} bytes");
+    while enough - short > STEP {
+        let middle = (short + enough) / 2 / 4096 * 4096;
+        if returns_on(which, middle) {
+            enough = middle;
+        } else {
+            short = middle;
+        }
+    }
+    enough
+}
+
+#[test]
+fn a_list_a_call_returns_is_held_once_by_the_statement_that_takes_it() {
+    if let Ok(which) = std::env::var(PROBE) {
+        let stack = std::env::var(STACK)
+            .expect("a probe is run with its stack")
+            .parse::<usize>()
+            .expect("the stack is a number of bytes");
+        run_probe(&which, stack);
+        return;
+    }
+    // Only a build that gives every temporary a slot of its own holds the
+    // copies this counts; an optimized one may hold fewer of either.
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let one_copy = least_stack("destination_alone");
+    let room = one_copy + LIST_BYTES / 4;
+    assert!(
+        returns_on("taken", room),
+        "the statement a machine takes the list with holds more than the one copy \
+         its destination is: it overflows {room} bytes, where the call alone \
+         returns on {one_copy}"
+    );
+    assert!(
+        !returns_on("copied", room),
+        "the call's block written as a value returns on {room} bytes, so this \
+         stack tells no second copy of the list from one"
+    );
+}
+"#;
+
+    let call = rust_list_call_into_destination("long_run", &["count"]);
+    let write = |value: &str| RustTarget.assign_list("held", value);
+    let taken = RustTarget
+        .receiving_held_list(ListCall::Direct("long_run"), &call, "held", &write, "")
+        .expect("a list call is taken from its destination");
+    let (statements, _) =
+        rust_destination_statements(&call).expect("the call's block is read back");
+    let alone = RustTarget.receiving_statement(statements, "");
+    let copied = RustTarget.receiving_statement(&write(&call), "");
+    let probes = PROBES
+        .replace("__ALONE__", &alone)
+        .replace("__TAKEN__", &taken)
+        .replace("__COPIED__", &copied);
+
+    let dir = std::env::temp_dir().join(format!(
+        "sce_held_list_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("a directory for the document");
+    std::fs::write(dir.join("long_run.scxml"), LONG_RUN).expect("the document is written");
+    let mut files = generate_files_for_codec_set(
+        &dir,
+        &["long_run.scxml"],
+        sce_build::generator::Language::Rust,
+    )
+    .expect("the algorithm generates for Rust");
+    let _ = std::fs::remove_dir_all(&dir);
+    files.push(("long_run_test.rs".to_string(), probes));
+    rustc_run_generated_set(files, "held_list_no_alloc", "test", RustcProfile::NoAlloc)
+        .expect("a list a machine takes from a call is held once on the stack");
 }
 
 /// A Rust algorithm reserves its destination's bound right after it empties

@@ -15,6 +15,8 @@
   `judge_saved`), so neither a restore nor a judge builds one beside it. D8 (2026-11-30): each state's entry and
   exit content and each transition's content is a function of its own (`sce_on_entry_<State>`,
   `sce_on_exit_<State>`, `sce_transition_content_<n>`), which the hooks call by number.
+- Amended (2026-12-02): D9, a list a generated algorithm returns is taken into a Rust list variable with the list
+  held once, in the destination the call writes, and copied into the variable where it stands.
 - Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
   `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
   child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).
@@ -116,6 +118,34 @@ as `place::put` is: `sce_on_entry_<State>`, `sce_on_exit_<State>`, named by the 
 call it; what a hook did beside the content (publishing the configuration `In()` reads, cancelling the invocations
 of an exited state) stays in the hook. Each body is rendered from the same template text as before, so its spec
 citations and its order are the arm's.
+
+### D9. A list a call returns is held once, in its destination (2026-12-02)
+
+A statechart's `<assign location="x" expr="f(x, ...)"/>` takes into a list variable the list a generated algorithm
+writes into a destination its caller holds (ADR 0082). The Rust statement held that list up to four times in the
+frame it ran in: the destination, the block the call was as a value, the `Result` of `BoundedList::from_slice`, and
+the list it unwrapped and moved into the variable. For a list at a bound of hundreds of kilobytes that is the defect
+D2 removes from a constructor, in a statement.
+
+The list is not written into the variable itself. The call may read the variable it is assigned to (`x = f(x, ...)`),
+and an algorithm empties its destination before it writes (ADR 0082), so a destination that was the variable would
+be emptied before the call read it; and a call that fails leaves the variable as it was, which a list written in
+part would not. So the list is held once: in the destination the statement declares (`let mut sce_out = ...`), in the
+closure the statement runs in, a function of its own that a build with debug assertions keeps out of line. The
+statement runs the call into it and then copies it into the variable where the variable stands, with
+`BoundedList::assign_from_slice`, which refuses a list past the variable's bound whole, before it writes, and the
+variable is then as it was. The statement runs the statements of the call's block itself rather than taking the
+block as a value (`StaticTarget::receiving_held_list` for Rust), so no temporary holds the list a second time.
+
+A call through a statechart's adapter (an algorithm that takes or returns state) holds the algorithm's list once, in
+the adapter's own frame, and answers the machine's records as a `Vec`; the variable copies from that the same way.
+
+Held by a test: `a_rust_list_a_machine_takes_from_a_call_is_held_once_on_the_stack`
+(`sce-build/tests/forge_conformance.rs`) runs the statement the lowering writes, beside the algorithm generated for
+it, in a build with debug assertions. It measures the least stack the call alone into its destination returns on,
+each try a process of its own since an overflow aborts the process it happens in, and holds the statement to
+returning on that stack and a quarter of the list more, where the same assignment with the block written as a value
+overflows it.
 
 ## Alternatives considered
 

@@ -13074,17 +13074,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             // list is taken only from an algorithm that declares `may-fail`, whose
             // failure `?` hands on.
             if *into_destination && *fails {
-                emitted_args.push(RustExpr::atom(RUST_DESTINATION).prefixed(RustUnOp::RefMut));
-                return Ok(RustExpr::block(
-                    vec![
-                        RustStmt::Let {
-                            pattern: format!("mut {RUST_DESTINATION}"),
-                            init: RustExpr::atom(RUST_LIST_DESTINATION),
-                        },
-                        RustStmt::Expr(RustExpr::call(callee, emitted_args).tried()),
-                    ],
-                    RustExpr::atom(RUST_DESTINATION),
-                ));
+                return Ok(rust_list_into_destination(callee, emitted_args));
             }
             let call = RustExpr::call(callee, emitted_args);
             // A call of a `may-fail` function hands its failure on by `?`, as
@@ -13328,6 +13318,54 @@ fn rust_contract(discharge: Discharge, helper: &str, args: Vec<RustExpr>) -> Rus
 /// The local a call that writes the list it returns into a destination is
 /// handed (docs/adr/0082), whose value the call is.
 const RUST_DESTINATION: &str = "sce_out";
+
+/// The call `callee(args)` of a generated algorithm that writes the list it
+/// returns into a destination its caller holds (docs/adr/0082), as the value
+/// the call is: the block that makes the destination empty, hands it to the
+/// call after `args`, passes the call's failure on by `?`, and is the
+/// destination.
+fn rust_list_into_destination(callee: RustExpr, mut args: Vec<RustExpr>) -> RustExpr {
+    args.push(RustExpr::atom(RUST_DESTINATION).prefixed(RustUnOp::RefMut));
+    RustExpr::block(
+        vec![
+            RustStmt::Let {
+                pattern: format!("mut {RUST_DESTINATION}"),
+                init: RustExpr::atom(RUST_LIST_DESTINATION),
+            },
+            RustStmt::Expr(RustExpr::call(callee, args).tried()),
+        ],
+        RustExpr::atom(RUST_DESTINATION),
+    )
+}
+
+/// The value a call of the algorithm `callee` that returns a list is lowered
+/// to, each of `args` written as Rust: the block that empties the destination
+/// `sce_out`, hands it to the call and is the destination (docs/adr/0082). What
+/// a caller outside this module hands the statement that takes the list.
+pub fn rust_list_call_into_destination(callee: &str, args: &[&str]) -> String {
+    rust_list_into_destination(
+        RustExpr::atom(callee),
+        args.iter().map(|arg| RustExpr::atom(*arg)).collect(),
+    )
+    .to_string()
+}
+
+/// The statements of a list call's value, as
+/// [`rust_list_call_into_destination`] writes it, before the destination it
+/// ends in, and the name of that destination. A statement that takes the list
+/// into a variable runs the statements and copies from the destination, so the
+/// list is held once, in the destination, and never again in the temporary the
+/// block's value would be (docs/adr/0175, D9). `None` for any other text.
+pub fn rust_destination_statements(value: &str) -> Option<(&str, &'static str)> {
+    let statements = value
+        .strip_prefix("{ ")?
+        .strip_suffix(" }")?
+        .strip_suffix(RUST_DESTINATION)?
+        .strip_suffix(' ')?;
+    let opening = format!("let mut {RUST_DESTINATION} = {RUST_LIST_DESTINATION}; ");
+    (statements.starts_with(&opening) && statements.ends_with(';'))
+        .then_some((statements, RUST_DESTINATION))
+}
 
 /// The Rust operator `op` is written as.
 fn rust_binop(op: BinOp) -> RustBinOp {
@@ -16275,6 +16313,38 @@ mod tests {
     use super::*;
     use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp};
     use crate::forge::types::{FuncSig, InferredType, RecordShape};
+
+    /// A list a Rust call returns is the block that empties a destination, hands
+    /// it to the call and is the destination (docs/adr/0082), and the statements
+    /// of that block are read back off what it wrote, the destination named, so a
+    /// statement that takes the list copies from the destination itself
+    /// (docs/adr/0175, D9). Any other text has no such statements.
+    #[test]
+    fn the_statements_of_a_list_calls_destination_are_read_back_off_its_block() {
+        let block = rust_list_call_into_destination("run_days", &["first", "&self.shown"]);
+        assert_eq!(
+            block,
+            "{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+             run_days(first, &self.shown, &mut sce_out)?; sce_out }"
+        );
+        assert_eq!(
+            rust_destination_statements(&block),
+            Some((
+                "let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+                 run_days(first, &self.shown, &mut sce_out)?;",
+                "sce_out"
+            ))
+        );
+        for other in [
+            "run_days(first)?",
+            "{ let held = run_days(first)?; held }",
+            "{ let mut sce_out = Vec::new(); run_days(first, &mut sce_out)?; sce_out }",
+            "{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+             run_days(first, &mut sce_out)?; sce_out.len() }",
+        ] {
+            assert_eq!(rust_destination_statements(other), None, "{other}");
+        }
+    }
 
     /// An element read whole is read through each list on the way down
     /// (docs/adr/0099, "Still open (2026-11-16)" item 3): the place a path of
