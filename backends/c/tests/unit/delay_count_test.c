@@ -24,7 +24,13 @@
 #error "SCE_COUNT_UNIT_TABLE names tests/durations/count_unit.json; the build defines it"
 #endif
 
-enum { FIELD_CAP = 64, MAX_LITERALS = 32, TEXT_CAP = 96, MIN_CASES = 10 };
+// A literal fits FIELD_CAP with its terminator, or the walker refuses it as
+// too long. The joined text is a count of at most COUNT_DIGITS characters (the
+// sign and the 19 digits of INT64_MIN, or the 20 of UINT64_MAX) followed by a
+// literal, so TEXT_CAP holds the longest join with its terminator.
+enum { FIELD_CAP = 64, LITERAL_MAX = FIELD_CAP - 1, COUNT_DIGITS = 20, MAX_LITERALS = 32, MIN_CASES = 10 };
+
+enum { TEXT_CAP = COUNT_DIGITS + LITERAL_MAX + 1 };
 
 // The literals of the table the build reads as a unit, each with the
 // milliseconds one of its unit is, and how many the table holds of each kind.
@@ -92,12 +98,27 @@ static int agree(sce_delay_ms_t counted, const char *text) {
     return 0;
 }
 
+// Whether snprintf wrote the whole join: a join it cut short would hold the
+// readers to a text the build never spells.
+static int joined(int written, size_t k) {
+    if (written < 0 || (size_t)written >= (size_t)TEXT_CAP) {
+        fprintf(stderr, "FAIL: a count joined to literal %zu does not fit %d bytes\n", k, (int)TEXT_CAP);
+        return 0;
+    }
+    return 1;
+}
+
 // A signed count joined to each literal with a unit.
 static int signed_count_agrees(int64_t count) {
     int failures = 0;
     for (size_t k = 0; k < literal_count; ++k) {
         char text[TEXT_CAP];
-        (void)snprintf(text, sizeof(text), "%" PRId64 "%s", count, literals[k].literal);
+        const int written =
+            snprintf(text, sizeof(text), "%" PRId64 "%.*s", count, (int)LITERAL_MAX, literals[k].literal);
+        if (!joined(written, k)) {
+            failures++;
+            continue;
+        }
         failures += agree(sce_delay_of_signed_count(count, literals[k].unit_ms), text);
     }
     return failures;
@@ -108,7 +129,12 @@ static int unsigned_count_agrees(uint64_t count) {
     int failures = 0;
     for (size_t k = 0; k < literal_count; ++k) {
         char text[TEXT_CAP];
-        (void)snprintf(text, sizeof(text), "%" PRIu64 "%s", count, literals[k].literal);
+        const int written =
+            snprintf(text, sizeof(text), "%" PRIu64 "%.*s", count, (int)LITERAL_MAX, literals[k].literal);
+        if (!joined(written, k)) {
+            failures++;
+            continue;
+        }
         failures += agree(sce_delay_of_unsigned_count(count, literals[k].unit_ms), text);
     }
     return failures;
