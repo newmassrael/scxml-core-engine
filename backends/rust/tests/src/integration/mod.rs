@@ -91,7 +91,11 @@
 //! driven there too, each directory holding the machines of the children its
 //! document writes inline; `invoke_argument_fails`, the thirty-second, invokes
 //! with an argument that can fail as its child starts, held there outside the
-//! class.
+//! class. `regions_step_together`, `region_preempts_leaving`,
+//! `parallel_completes`, `history_restores` and `history_in_region` are the
+//! thirty-third to thirty-seventh, documents of the class with a `<parallel>`
+//! or a `<history>` (docs/adr/0168, stage 3), whose printed body keeps the
+//! configuration as a set of bits, there and driven there too.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

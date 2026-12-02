@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A region's transition against one that leaves its <parallel>, for one event,
+  in the compiled class (docs/adr/0168, stage 3), as Appendix D's
+  removeConflictingTransitions settles it. In `left_a` and `right_a`,
+  `split` enables `left_a`'s own transition, selected first, and
+  `both`'s, which `right_a` reaches: the two exit sets meet, and the later,
+  whose source is not below the earlier's, is preempted, so only `left`
+  moves. `quit` enables `both`'s transition first, reached from `left_a`,
+  and `right_a`'s own after it: the later's source lies below the earlier's,
+  so the earlier is removed and only `right` moves. Where no region answers
+  the event itself, both reach `both`'s transition, which is taken once and
+  leaves the <parallel>.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs, which
+  holds the plan against the general interpreter.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="region_preempts_leaving"
+       initial="both"
+       datamodel="sce-static">
+  <parallel id="both">
+    <transition event="split" target="out">
+      <sce:action name="left_both_on_split" effect="notice"/>
+    </transition>
+    <transition event="quit" target="out">
+      <sce:action name="left_both_on_quit" effect="notice"/>
+    </transition>
+    <state id="left" initial="left_a">
+      <state id="left_a">
+        <transition event="split" target="left_b">
+          <sce:action name="left_split" effect="notice"/>
+        </transition>
+      </state>
+      <state id="left_b"/>
+    </state>
+    <state id="right" initial="right_a">
+      <state id="right_a">
+        <transition event="quit" target="right_b">
+          <sce:action name="right_quit" effect="notice"/>
+        </transition>
+      </state>
+      <state id="right_b"/>
+    </state>
+  </parallel>
+  <state id="out">
+    <onentry>
+      <sce:action name="entered_out" effect="notice"/>
+    </onentry>
+    <transition event="back" target="both"/>
+  </state>
+</scxml>

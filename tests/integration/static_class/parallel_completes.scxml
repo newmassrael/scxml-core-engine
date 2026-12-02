@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A <parallel> whose regions each reach a <final>, in the compiled class
+  (docs/adr/0168, stage 3). Entering `left_done` raises `done.state.left`
+  after its <onentry>, which `both` notes with a targetless transition;
+  entering `right_done` once `left_done` is active completes `both` too,
+  and its entry raises `done.state.both` after its parent's done event, as
+  Appendix D's enterStates does, whose transition leaves for `after`. From
+  `idle` or `after`, `quit` enters `end`, a <final> child of the <scxml>
+  element, which ends the run. Each done event's microstep raises nothing, so
+  the internal queue's depth is proven (docs/adr/0076).
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs, which
+  holds the plan against the general interpreter.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="parallel_completes"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="both"/>
+    <transition event="quit" target="end"/>
+  </state>
+  <parallel id="both">
+    <transition event="done.state.left">
+      <sce:action name="left_reported" effect="notice"/>
+    </transition>
+    <transition event="done.state.both" target="after">
+      <sce:action name="both_reported" effect="notice"/>
+    </transition>
+    <state id="left" initial="left_work">
+      <state id="left_work">
+        <transition event="finish_left" target="left_done"/>
+      </state>
+      <final id="left_done">
+        <onentry>
+          <sce:action name="left_finished" effect="notice"/>
+        </onentry>
+      </final>
+    </state>
+    <state id="right" initial="right_work">
+      <state id="right_work">
+        <transition event="finish_right" target="right_done"/>
+      </state>
+      <final id="right_done">
+        <onentry>
+          <sce:action name="right_finished" effect="notice"/>
+        </onentry>
+      </final>
+    </state>
+  </parallel>
+  <state id="after">
+    <onentry>
+      <sce:action name="entered_after" effect="notice"/>
+    </onentry>
+    <transition event="go" target="both"/>
+    <transition event="quit" target="end"/>
+  </state>
+  <final id="end">
+    <onentry>
+      <sce:action name="ended" effect="notice"/>
+    </onentry>
+  </final>
+</scxml>
