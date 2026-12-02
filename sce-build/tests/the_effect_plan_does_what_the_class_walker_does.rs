@@ -30,23 +30,52 @@
 //! exits it. The starts
 //! themselves happen once the macrostep is complete, outside the one step
 //! this proof takes, and are held by the runtime's differential test.
+//!
+//! A document with a `<parallel>` or a `<history>` is planned by its
+//! configuration (`ConfiguredPlan`, docs/adr/0168, stage 3), and held against
+//! the general interpreter, whose walk computes every set from the tree and
+//! the records at run time: from every configuration and record the run
+//! reaches from its start, a step at a time, for every event and every answer
+//! of the guards the step asks (a sample of them past [`MOST_CANDIDATES`]),
+//! the plan, run as the printed body runs it, and the walk must agree on the
+//! journal (the default content of a `<history>` among it), the done events
+//! raised, the done event of a `<parallel>` all of whose regions are in a
+//! final state among them, the configuration, what each `<history>`
+//! recorded, the current state and whether the run ended, a run that ended
+//! having exited every state. Past [`MOST_CONFIGURATIONS`] reached the walk
+//! stops, so for a larger document this is a sample.
 
 mod common;
 
+use std::collections::{BTreeSet, VecDeque};
+
 use sce_build::document_tables::{DocumentTables, StateKind};
-use sce_build::effect_plan::{is_guarded, Effect, EffectPlan};
+use sce_build::effect_plan::{
+    is_guarded, members, ConfiguredPlan, Effect, EffectPlan, Plan, TransitionEntry,
+};
 use sce_rust_runtime::helpers::microstep::{
     enter_initial_configuration, exit_interpreter, microstep, select_transitions, Behaviour,
     Scratch, SliceVec,
 };
 use sce_rust_runtime::helpers::tables as rt;
 
-use common::journal_machine::{done_state_events, Answers, Buffers, Call, Hooks, Machine};
+use common::journal_machine::{
+    done_state_events, parallel_completions, Answers, Buffers, Call, Hooks, Machine, Rng,
+};
 use common::runtime_tables;
 
 /// The most candidates a cell may hold for every answer of its guards to be
 /// run: a cell of `n` is run `2^n` times.
 const MOST_CANDIDATES: usize = 10;
+
+/// The answers of the guards a step of a configured document asks that are
+/// run when it asks more than [`MOST_CANDIDATES`]: every guard holding, none,
+/// and this many drawn from a seed.
+const SAMPLED_ANSWERS: usize = 64;
+
+/// The most pairs of a configuration and the records beside it the walk of
+/// one configured document reaches before it stops.
+const MOST_CONFIGURATIONS: usize = 512;
 
 /// What one step did: the journal, the done events it raised in the order
 /// raised, the active states afterwards in document order, and whether the run
@@ -99,6 +128,8 @@ fn hooks(
             .map(|transition| is_guarded(model, doc, transition as u16))
             .collect(),
         raises: raises.to_vec(),
+        completes: Vec::new(),
+        tables: None,
         answers: Answers::Listed(answers),
     }
 }
@@ -141,27 +172,7 @@ fn walked(
 ) -> Step {
     let mut machine = machine_in(hooks, doc, Some(state));
     let mut buffers = Buffers::of(doc);
-    let enabled: Vec<rt::TransitionId> = {
-        let Buffers {
-            sets,
-            walk,
-            defaults,
-            enabled,
-        } = &mut buffers;
-        let mut slots = SliceVec::new(enabled);
-        select_transitions(
-            tables,
-            &mut machine,
-            rt::EventId(event),
-            &mut slots,
-            Scratch {
-                sets,
-                walk,
-                history_defaults: defaults,
-            },
-        );
-        slots.to_vec()
-    };
+    let enabled = selected(tables, &mut machine, &mut buffers, event);
     let ended = !enabled.is_empty()
         && microstep(tables, &mut machine, &enabled, buffers.scratch())
             .ended_in
@@ -173,6 +184,35 @@ fn walked(
         active,
         ended,
     }
+}
+
+/// What the walk of `tables` selects for `event` in `machine`, in selection
+/// order.
+fn selected(
+    tables: &rt::DocumentTables<'static>,
+    machine: &mut Machine<'_>,
+    buffers: &mut Buffers,
+    event: u16,
+) -> Vec<rt::TransitionId> {
+    let Buffers {
+        sets,
+        walk,
+        defaults,
+        enabled,
+    } = buffers;
+    let mut slots = SliceVec::new(enabled);
+    select_transitions(
+        tables,
+        machine,
+        rt::EventId(event),
+        &mut slots,
+        Scratch {
+            sets,
+            walk,
+            history_defaults: defaults,
+        },
+    );
+    slots.to_vec()
 }
 
 /// The calls `effect` makes, in its order.
@@ -482,4 +522,574 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         "{by_default} states were entered by default"
     );
     assert!(ended >= 2, "{ended} steps ended the run");
+}
+
+/// What one step of a configured document did: the journal, the events its
+/// entries raised in the order raised, the active states afterwards and what
+/// each `<history>` recorded, each in document order (nothing for one that
+/// never recorded), the state the machine is in after a step that entered
+/// states, and whether the run ended.
+#[derive(Debug, PartialEq)]
+struct ConfiguredStep {
+    journal: Vec<Call>,
+    raised: Vec<u16>,
+    active: Vec<u16>,
+    records: Vec<Vec<u16>>,
+    current: Option<u16>,
+    ended: bool,
+}
+
+/// The set of `states`, one bit for each at its `StateId`.
+fn set_of(states: &[u16]) -> u128 {
+    states.iter().fold(0, |set, &state| set | (1u128 << state))
+}
+
+/// A machine of `hooks` whose configuration is `active` and whose
+/// `<history>` elements recorded `records`, an empty set for one that never
+/// recorded.
+fn configured_machine<'h>(
+    hooks: &'h Hooks,
+    doc: &DocumentTables,
+    active: u128,
+    records: &[u128],
+) -> Machine<'h> {
+    let mut machine = Machine::with_histories(hooks, doc.states.len(), doc.histories.len());
+    machine
+        .store()
+        .set_configuration(members(active).map(rt::StateId));
+    for (history, &record) in records.iter().enumerate() {
+        if record != 0 {
+            let states: Vec<u16> = members(record).collect();
+            machine.record(history as u16, &states);
+        }
+    }
+    machine
+}
+
+/// What `machine` shows after a step that left `current` its state and
+/// ended the run or not.
+fn walk_result(
+    mut machine: Machine<'_>,
+    doc: &DocumentTables,
+    current: Option<u16>,
+    ended: bool,
+) -> ConfiguredStep {
+    let active = machine.active(doc.states.len());
+    let records = (0..doc.histories.len() as u16)
+        .map(|history| machine.record_of(history).unwrap_or_default())
+        .collect();
+    ConfiguredStep {
+        journal: machine.journal,
+        raised: machine.internal.into_iter().collect(),
+        active,
+        records,
+        current,
+        ended,
+    }
+}
+
+/// The general interpreter's step: `event` offered to a machine whose
+/// configuration is `active` and whose `<history>` elements recorded
+/// `records`, and the microstep it selects; after a microstep that entered a
+/// `<final>` child of the `<scxml>` element, exitInterpreter, since the main
+/// event loop takes nothing after it.
+fn walked_configured(
+    tables: &rt::DocumentTables<'static>,
+    doc: &DocumentTables,
+    hooks: &Hooks,
+    active: u128,
+    records: &[u128],
+    event: u16,
+) -> ConfiguredStep {
+    let mut machine = configured_machine(hooks, doc, active, records);
+    let mut buffers = Buffers::of(doc);
+    let enabled = selected(tables, &mut machine, &mut buffers, event);
+    let mut current = None;
+    let mut ended = false;
+    if !enabled.is_empty() {
+        let entered = microstep(tables, &mut machine, &enabled, buffers.scratch());
+        current = entered.current.map(|state| state.0);
+        if entered.ended_in.is_some() {
+            ended = true;
+            exit_interpreter(&mut machine);
+        }
+    }
+    walk_result(machine, doc, current, ended)
+}
+
+/// The answers run for a step that asks `asked` guards: every one when it
+/// asks at most [`MOST_CANDIDATES`], and otherwise every guard holding, none,
+/// and [`SAMPLED_ANSWERS`] drawn from a seed of `salt` and `asked`.
+fn answer_patterns(asked: usize, salt: u16) -> Vec<Vec<bool>> {
+    if asked <= MOST_CANDIDATES {
+        return (0u32..(1 << asked))
+            .map(|pattern| (0..asked).map(|bit| (pattern >> bit) & 1 == 1).collect())
+            .collect();
+    }
+    let mut rng = Rng(((u64::from(salt) << 32) | asked as u64) | 1);
+    let mut patterns = vec![vec![true; asked], vec![false; asked]];
+    patterns.extend(
+        (0..SAMPLED_ANSWERS).map(|_| (0..asked).map(|_| rng.below(2) == 1).collect::<Vec<bool>>()),
+    );
+    patterns
+}
+
+/// A machine printed from a configured plan, run as its printed body runs it
+/// (rust/compiled_configuration.rs.jinja2): each method is the member of that
+/// name there, over the plan's sets, and the journal holds every state exited
+/// and entered, where the printed body calls the functions of those that
+/// have something to run.
+struct PlannedRun<'p> {
+    plan: &'p ConfiguredPlan,
+    done_numbers: &'p [Option<u16>],
+    active: u128,
+    records: Vec<u128>,
+    journal: Vec<Call>,
+    raised: Vec<u16>,
+    current: Option<u16>,
+    ended: bool,
+    /// How many transitions to a `<history>` entered what it recorded.
+    restored: usize,
+    /// How many transitions to a `<history>` that recorded nothing took its
+    /// default transition.
+    defaulted: usize,
+}
+
+impl<'p> PlannedRun<'p> {
+    fn new(
+        plan: &'p ConfiguredPlan,
+        done_numbers: &'p [Option<u16>],
+        active: u128,
+        records: &[u128],
+    ) -> Self {
+        Self {
+            plan,
+            done_numbers,
+            active,
+            records: records.to_vec(),
+            journal: Vec::new(),
+            raised: Vec::new(),
+            current: None,
+            ended: false,
+            restored: 0,
+            defaulted: 0,
+        }
+    }
+
+    /// `sce_enter_initial`.
+    fn enter_initial(&mut self) {
+        let initial = self.plan.initial;
+        self.enter_set(initial.enter, initial.by_default, 0);
+        self.settle(initial.enter, initial.from);
+    }
+
+    /// `sce_enabled`: the transitions the active atomic states enable for
+    /// `event`, the `n`-th guard asked answering `answers[n]`, in selection
+    /// order once the conflicts are removed as `Enabled::remove_conflicting`
+    /// removes them by the plan's relation; and how many were enabled before.
+    fn enabled(&mut self, event: u16, answers: &[bool]) -> (Vec<u16>, usize) {
+        let plan = self.plan;
+        let mut enabled: Vec<u16> = Vec::new();
+        let mut asked = 0usize;
+        let cell = plan.cells.iter().find(|cell| cell.event == event);
+        for ask in cell.map(|cell| cell.asks.as_slice()).unwrap_or_default() {
+            if self.active & (1u128 << ask.state) == 0 {
+                continue;
+            }
+            for candidate in &ask.candidates {
+                let holds = !candidate.guarded || answers.get(asked).copied().unwrap_or(false);
+                asked += 1;
+                self.journal
+                    .push(Call::Guard(rt::TransitionId(candidate.transition), holds));
+                if holds {
+                    if !enabled.contains(&candidate.transition) {
+                        enabled.push(candidate.transition);
+                    }
+                    break;
+                }
+            }
+        }
+        let selected = enabled.len();
+        let mut kept: Vec<u16> = Vec::new();
+        for candidate in enabled {
+            if kept
+                .iter()
+                .any(|&other| plan.conflict(other, candidate) == Some(true))
+            {
+                continue;
+            }
+            kept.retain(|&other| plan.conflict(other, candidate).is_none());
+            kept.push(candidate);
+        }
+        (kept, selected)
+    }
+
+    /// `sce_microstep`, with `sce_record` and each `sce_restore_N`.
+    fn microstep(&mut self, transitions: &[u16]) {
+        let plan = self.plan;
+        let planned = move |transition: u16| {
+            plan.transition(transition)
+                .expect("a selection enables only the transitions the plan has")
+        };
+        let before = self.active;
+        let exit = transitions
+            .iter()
+            .fold(0u128, |set, &transition| set | planned(transition).exits)
+            & before;
+        for history in &plan.histories {
+            if history.records != 0 && exit & (1u128 << history.parent) != 0 {
+                self.records[usize::from(history.history)] = before & history.records;
+            }
+        }
+        self.exit_set(exit);
+        for &transition in transitions {
+            if planned(transition).content {
+                self.journal
+                    .push(Call::Content(rt::TransitionId(transition)));
+            }
+        }
+        let (mut enter, mut by_default, mut owed, mut from) = (0u128, 0u128, 0u128, 0u128);
+        for &transition in transitions {
+            match &planned(transition).entry {
+                TransitionEntry::Nothing => {}
+                TransitionEntry::Fixed(entry) => {
+                    enter |= entry.enter;
+                    by_default |= entry.by_default;
+                    owed |= entry.owed;
+                    from = entry.from;
+                }
+                TransitionEntry::History {
+                    history,
+                    default,
+                    above,
+                } => {
+                    let record = self.records[usize::from(*history)];
+                    if record == 0 {
+                        self.defaulted += 1;
+                        enter |= default.enter;
+                        by_default |= default.by_default;
+                        owed |= default.owed;
+                        from = default.from;
+                    } else {
+                        self.restored += 1;
+                        for step in &plan.histories[usize::from(*history)].restore {
+                            if record & step.when != 0 {
+                                enter |= step.enter;
+                                by_default |= step.by_default;
+                            }
+                        }
+                        enter |= above.enter;
+                        by_default |= above.by_default;
+                        from = above.from;
+                    }
+                }
+            }
+        }
+        if enter != 0 {
+            self.enter_set(enter, by_default, owed);
+            self.settle(enter, from);
+        }
+    }
+
+    /// `sce_exit_set`.
+    fn exit_set(&mut self, exit: u128) {
+        let exited: Vec<u16> = members(exit).collect();
+        for &state in exited.iter().rev() {
+            self.journal.push(Call::Exit(rt::StateId(state)));
+        }
+        self.active &= !exit;
+    }
+
+    /// `sce_enter_set`, with what the entry of a `<final>` raises, as its
+    /// printed entry function raises it.
+    fn enter_set(&mut self, enter: u128, by_default: u128, owed: u128) {
+        let plan = self.plan;
+        for state in members(enter) {
+            let bit = 1u128 << state;
+            self.active |= bit;
+            self.journal
+                .push(Call::Enter(rt::StateId(state), by_default & bit != 0));
+            if let Some(entry) = plan.final_entry(state) {
+                let done = entry
+                    .done_of
+                    .and_then(|parent| self.done_numbers[usize::from(parent)]);
+                self.raised.extend(done);
+                let completed = entry
+                    .completes
+                    .filter(|&parallel| self.in_final(parallel))
+                    .and_then(|parallel| self.done_numbers[usize::from(parallel)]);
+                self.raised.extend(completed);
+            }
+            for history in plan
+                .histories
+                .iter()
+                .filter(|history| history.parent == state && owed & (1u128 << history.history) != 0)
+            {
+                self.journal
+                    .push(Call::HistoryContent(rt::HistoryId(history.history)));
+            }
+        }
+    }
+
+    /// The `is_in_final_state` the machine's state type answers.
+    fn in_final(&self, state: u16) -> bool {
+        self.plan
+            .in_final
+            .iter()
+            .find(|in_final| in_final.state == state)
+            .and_then(|in_final| in_final.groups.as_ref())
+            .is_some_and(|groups| groups.iter().all(|&group| self.active & group != 0))
+    }
+
+    /// `sce_settle`.
+    fn settle(&mut self, enter: u128, from: u128) {
+        let current = self.active & from & self.plan.atomic;
+        self.current = Some(current.trailing_zeros() as u16);
+        if enter & self.plan.top_finals != 0 {
+            self.ended = true;
+            let all = self.active;
+            self.exit_set(all);
+        }
+    }
+
+    /// `stop`.
+    fn stop(&mut self) {
+        let all = self.active;
+        self.exit_set(all);
+    }
+
+    fn step(self) -> ConfiguredStep {
+        ConfiguredStep {
+            journal: self.journal,
+            raised: self.raised,
+            active: members(self.active).collect(),
+            records: self
+                .records
+                .iter()
+                .map(|&record| members(record).collect())
+                .collect(),
+            current: self.current,
+            ended: self.ended,
+        }
+    }
+}
+
+#[test]
+fn the_plan_of_every_configured_document_does_what_the_general_interpreter_does() {
+    let corpus = common::repository::files_git_tracks(&["*.scxml"]);
+    let (mut documents, mut consumer_shaped) = (0usize, 0usize);
+    let (mut parallel_documents, mut history_documents) = (0usize, 0usize);
+    let (mut steps, mut together, mut preempted) = (0usize, 0usize, 0usize);
+    let (mut restored, mut defaulted, mut history_contents) = (0usize, 0usize, 0usize);
+    let (mut completed, mut ended) = (0usize, 0usize);
+    for path in &corpus {
+        let Some(model) = runtime_tables::generatable(path) else {
+            continue;
+        };
+        let name = path.display().to_string();
+        let doc = DocumentTables::of(&model)
+            .unwrap_or_else(|refusal| panic!("{name}: no tables: {refusal}"));
+        let names = runtime_tables::event_names(&model);
+        let selection = runtime_tables::selection(&doc, &model, &names);
+        let null_event = u16::try_from(names.len()).expect("a machine numbers its events in a u16");
+        // The plan the generator prints the document from, of a document with
+        // a `<parallel>` or a `<history>`.
+        let Ok(Plan::Configured(plan)) = Plan::of(&model, &doc, &selection, null_event) else {
+            continue;
+        };
+        let tables: &'static rt::DocumentTables<'static> = Box::leak(Box::new(
+            runtime_tables::general(&doc, Some(&selection), null_event),
+        ));
+        assert_eq!(
+            tables.check(),
+            Ok(()),
+            "{name}: the general interpreter's tables"
+        );
+        let width = plan.width as usize;
+        assert!(
+            doc.states.len() <= width && doc.histories.len() <= width,
+            "{name}: a set of {width} bits holds every state and every <history>"
+        );
+        for (number, history) in plan.histories.iter().enumerate() {
+            assert_eq!(
+                usize::from(history.history),
+                number,
+                "{name}: the plan's <history> elements by HistoryId"
+            );
+        }
+        let raises = done_state_events(&doc, &names);
+        let completes = parallel_completions(&doc, &names);
+        let done_events = done_numbers(&doc, &names);
+        let parallel_done: BTreeSet<u16> = completes
+            .iter()
+            .flatten()
+            .map(|&(_, event)| event)
+            .collect();
+        let step_hooks = |answers: Vec<bool>| Hooks {
+            completes: completes.clone(),
+            tables: Some(tables),
+            ..hooks(&model, &doc, &raises, answers)
+        };
+        let never_recorded = vec![0u128; doc.histories.len()];
+
+        // The entry into the initial configuration.
+        let entry_hooks = step_hooks(Vec::new());
+        let mut machine = configured_machine(&entry_hooks, &doc, 0, &never_recorded);
+        let mut buffers = Buffers::of(&doc);
+        let entered = enter_initial_configuration(tables, &mut machine, buffers.scratch());
+        if entered.ended_in.is_some() {
+            exit_interpreter(&mut machine);
+        }
+        let start = walk_result(
+            machine,
+            &doc,
+            entered.current.map(|state| state.0),
+            entered.ended_in.is_some(),
+        );
+        let mut run = PlannedRun::new(&plan, &done_events, 0, &never_recorded);
+        run.enter_initial();
+        assert_eq!(
+            start,
+            run.step(),
+            "{name}: the entry into the initial configuration"
+        );
+
+        // Every pair of a configuration and the records beside it the run
+        // reaches a step at a time, each by the first step that reached it.
+        type Reached = (u128, Vec<u128>);
+        let reached_by = |step: &ConfiguredStep| -> Reached {
+            (
+                set_of(&step.active),
+                step.records.iter().map(Vec::as_slice).map(set_of).collect(),
+            )
+        };
+        let mut seen: BTreeSet<Reached> = BTreeSet::new();
+        let mut queue: VecDeque<Reached> = VecDeque::new();
+        if !start.ended {
+            seen.insert(reached_by(&start));
+            queue.push_back(reached_by(&start));
+        }
+        while let Some((active, records)) = queue.pop_front() {
+            let what = || {
+                format!(
+                    "{name}: in {:?} with records {:?}",
+                    members(active).collect::<Vec<u16>>(),
+                    records
+                        .iter()
+                        .map(|&record| members(record).collect::<Vec<u16>>())
+                        .collect::<Vec<_>>()
+                )
+            };
+            // A stopped run exits every active state, the last first.
+            let stop_hooks = step_hooks(Vec::new());
+            let mut machine = configured_machine(&stop_hooks, &doc, active, &records);
+            exit_interpreter(&mut machine);
+            let mut run = PlannedRun::new(&plan, &done_events, active, &records);
+            run.stop();
+            assert_eq!(machine.journal, run.journal, "{}, stopped", what());
+
+            for event in 0..=null_event {
+                let asked: usize =
+                    plan.cells
+                        .iter()
+                        .find(|cell| cell.event == event)
+                        .map_or(0, |cell| {
+                            cell.asks
+                                .iter()
+                                .filter(|ask| active & (1u128 << ask.state) != 0)
+                                .map(|ask| ask.candidates.len())
+                                .sum()
+                        });
+                for answers in answer_patterns(asked, event) {
+                    let walk = walked_configured(
+                        tables,
+                        &doc,
+                        &step_hooks(answers.clone()),
+                        active,
+                        &records,
+                        event,
+                    );
+                    let mut run = PlannedRun::new(&plan, &done_events, active, &records);
+                    let (enabled, selected) = run.enabled(event, &answers);
+                    assert!(
+                        selected <= plan.capacity,
+                        "{}, event {event}: {selected} transitions enabled, past the plan's \
+                         {}",
+                        what(),
+                        plan.capacity
+                    );
+                    if !enabled.is_empty() {
+                        run.microstep(&enabled);
+                    }
+                    restored += run.restored;
+                    defaulted += run.defaulted;
+                    let planned = run.step();
+                    assert_eq!(
+                        walk,
+                        planned,
+                        "{}, event {event}, guards answering {answers:?}",
+                        what()
+                    );
+                    steps += 1;
+                    together += usize::from(enabled.len() >= 2);
+                    preempted += usize::from(selected > enabled.len());
+                    history_contents += walk
+                        .journal
+                        .iter()
+                        .filter(|call| matches!(call, Call::HistoryContent(_)))
+                        .count();
+                    completed += usize::from(
+                        walk.raised
+                            .iter()
+                            .any(|raised| parallel_done.contains(raised)),
+                    );
+                    ended += usize::from(walk.ended);
+                    if !walk.ended && seen.len() < MOST_CONFIGURATIONS {
+                        let next = reached_by(&walk);
+                        if seen.insert(next.clone()) {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+        }
+        documents += 1;
+        parallel_documents += usize::from(doc.uses_parallel());
+        history_documents += usize::from(doc.uses_history());
+        if name.contains("tests/integration/static_class/") {
+            consumer_shaped += 1;
+        }
+    }
+    // The plan was held over real documents: the documents of
+    // tests/integration/static_class written for it among them, regions that
+    // take one event together, a transition preempted by another, a
+    // `<history>` that restored what it recorded and one that took its
+    // default transition with its content, a `<parallel>` that completed and
+    // a run that ended.
+    assert!(
+        consumer_shaped >= 5,
+        "{consumer_shaped} documents of tests/integration/static_class are planned by their \
+         configuration"
+    );
+    assert!(
+        documents >= 5 && parallel_documents >= 3 && history_documents >= 3,
+        "{documents} configured documents were held, {parallel_documents} with a <parallel> \
+         and {history_documents} with a <history>"
+    );
+    assert!(steps >= 200, "{steps} steps were held");
+    assert!(
+        together >= 1,
+        "{together} steps took two transitions in one microstep"
+    );
+    assert!(preempted >= 2, "{preempted} steps removed a conflict");
+    assert!(
+        restored >= 2 && defaulted >= 2,
+        "{restored} transitions to a <history> restored a record, {defaulted} took its default"
+    );
+    assert!(
+        history_contents >= 1,
+        "{history_contents} default contents of a <history> ran"
+    );
+    assert!(completed >= 1, "{completed} steps completed a <parallel>");
+    assert!(ended >= 1, "{ended} steps ended the run");
 }
