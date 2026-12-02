@@ -633,8 +633,11 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${_differential_sources}
     )
     sce_c_link_runtime(sce_c_integration_a_compiled_machine_runs_as_its_engine_does)
+    # The `sce-static` machines' statements call the forge runtime's
+    # header-only half, reached by its include directory.
     target_include_directories(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
     )
     # Both forms tell the host the transitions they take, so the program holds
     # the printed machine to the rows the tables' machine takes.
