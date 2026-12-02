@@ -328,3 +328,44 @@ Durstenfeld, *Algorithm 235: Random Permutation*, CACM 7(7), 1964; Lemire, *Fast
 Interval*, ACM TOMACS 29(1), 2019; Vigna's reference `splitmix64.c`. Not checked against their texts for this
 amendment: whether Lemire's paper names OpenBSD's method as this amendment says, beyond the method itself, which the
 kit's vectors fix.
+
+## Amendment, 2026-12-02: what order step 4 fixed where this record is silent
+
+The Rust host is `sce_rust_world::sim` (`backends/rust/world/src/sim.rs`), held to the conformance kit by
+`backends/rust/world/tests/a_simulation_host_runs_a_deployment_from_a_seed_or_a_script.rs`, which runs every run of the
+kit and requires its schedule and each machine's steps to be the kit's bytes, as the C11 host's test does. Where D1 to
+D9 and A1 to A15 leave a point open for a second lane, it is decided here:
+
+- **A16. The Rust host stands beside the world and does not rewrite it.** The "Amends" list above names
+  `backends/rust/world` as the Rust lane's host. Its `World` runs machines on Mesh endpoints over a network whose choices
+  (a delivery, a loss, a duplicate, a reordering) are D2's rows `link` and `mesh`, whose hosts come in order step 6
+  and later. Writing those choices as schedule entries now would write entries no lane can replay, and moving the
+  world's draws to A1's `below` would change the run of every seed its tests recorded. So the host is a module of that
+  crate taking the rows `machine`, `door` and `time`; the world's generator draws through the host's SplitMix64,
+  one generator in the crate, and keeps the plain remainder its recorded runs were drawn with.
+- **A17. The host starts each machine itself, on its own clock.** It takes an engine that has not started, sets its
+  inbox port (ADR 0147 D3), its clock (`SceClock::Manual` at the host's instant), its inbox and its external-event
+  budget of one, and starts it; it refuses an engine that had started, under which a clock cannot be set. The C11
+  caller starts the machine on `sce_clock_following` of the host's clock; a Rust manual clock is a value, which the
+  host moves on every machine with `follow_clock`, a move that ticks nothing. No machine of the Rust host reads the
+  wall clock, so A10's `wall_clock` end is one it never meets.
+- **A18. The Rust runtime tells the host what a step entered, by a feature no default asks for.** `inbox-port` adds
+  `EngineState::set_inbox_port`, told for each item that enters the external queue whether a drain of the inbox put
+  it there (`Entered::Posted`) or it is the machine's own (`Entered::Own`), the C11 port's `posted`; the engine
+  keeps whether a drain is under way itself and leaves the proved drain (`inbox/drain.rs`) as it is.
+  `EngineState::has_queued_events` answers A4's "its external or internal queue holds an event", and
+  `BoundedInbox::count_refusal` counts A5's refusal the door did not give, as `post` counts its own.
+- **A19. A poster's input is an event of the inbox of a machine added before it**, refused when the poster is added
+  otherwise: an input of another machine's type, which its door could not post, and a host-run invocation's ending,
+  which an inbox may refuse for the session it names and not only for room (ADR 0147 D1). The door's answer maps the
+  inbox's refusals to the schedule's reasons (`full`, `ended`, `unknown`); through a handle only `full` occurs.
+- **A20. The Rust host's room for what a step tells is 64 by default** (`TOLD_ROOM`, the C11 default), and
+  `Host::with_told_room` names another; the test holds a room of one to A14 as the C11 host's second build does. A
+  bound of 0 is no bound in its API as in section 5 of `docs/SCE_SIM_HOST.md`.
+- **A21. A run the Rust host does not make is refused by name**: a second run of one host, a deployment of no actor,
+  and `pct` of no depth or no steps. The C11 host's "another run is going on in this process" has no counterpart:
+  the Rust host holds its run's state itself, and no process-wide slot.
+- **A22. A12's judge is not in this landing.** The second host's schedules are now there for it to read, and the
+  judge's reading of a schedule through `docs/formal/sim_schedule_inbox_service.json`, refusing one as
+  `formal/schedule-not-a-behaviour`, is still owed, the next change of order step 4: it is a change of `sce-codegen`
+  and of its diagnostics, which A12 assigns to that change and which this landing of the hosts does not make.
