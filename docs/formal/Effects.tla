@@ -32,29 +32,29 @@ CONSTANTS
 \* The effect of a block: d the datamodel after it, then what it raised,
 \* sent, sent with a delay and called, in the order made, neither ended by a
 \* failure nor cut.
-\* @type: (d, Seq(e), Seq(e), Seq(e), Seq(c)) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, Seq(e), Seq(e), Seq(e), Seq(c)) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Effect(data, raised, sent, later, calls) ==
     [data |-> data, raise |-> raised, send |-> sent, delay |-> later, call |-> calls,
      ended |-> FALSE, cut |-> FALSE]
 
 \* A block that does nothing.
-\* @type: d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: d => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Unchanged(data) == Effect(data, <<>>, <<>>, <<>>, <<>>)
 
 \* A statement that failed: it does nothing but raise errors, the sequence
 \* the document declares for it (error.execution, or none), and ends the
 \* block.
-\* @type: (d, Seq(e)) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, Seq(e)) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Failed(data, errors) == [Effect(data, errors, <<>>, <<>>, <<>>) EXCEPT !.ended = TRUE]
 
 \* A statement that computed Beyond: the step that runs it is not taken.
-\* @type: d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: d => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Cut(data) == [Effect(data, <<>>, <<>>, <<>>, <<>>) EXCEPT !.cut = TRUE]
 
 \* The effect f of a statement after the effect e of the statements before
 \* it: f is S of the datamodel e leaves, and runs only where e neither ended
 \* nor was cut.
-\* @type: ([data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool]) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: ({data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}, d => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Then(e, S(_)) ==
     IF e.cut \/ (FailureEndsBlock /\ e.ended) THEN e
     ELSE LET f == S(e.data)
@@ -64,32 +64,32 @@ Then(e, S(_)) ==
 
 \* A statement whose expression answered r: OnOk of its value, the failure
 \* where it failed, the cut where it is Beyond.
-\* @type: (d, Ok(a) | Fail(Str) | Beyond(UNIT), a => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], Seq(e)) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, Ok(a) | Fail(Str) | Beyond(UNIT), a => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}, Seq(e)) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Computed(data, r, OnOk(_), errors) ==
     IF IsOk(r) THEN OnOk(ValueOf(r))
     ELSE IF IsFail(r) THEN Failed(data, errors)
     ELSE Cut(data)
 
 \* <raise>, and a <send> to the internal queue.
-\* @type: (d, e) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, e) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Raised(data, event) == Effect(data, <<event>>, <<>>, <<>>, <<>>)
 
 \* A <send> to the session's own external queue, with no delay and with one.
-\* @type: (d, e) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, e) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Sent(data, event) == Effect(data, <<>>, <<event>>, <<>>, <<>>)
 
-\* @type: (d, e) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, e) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 SentLater(data, event) == Effect(data, <<>>, <<>>, <<event>>, <<>>)
 
 \* A call of the host, an output with no answer (docs/adr/0156, D17).
-\* @type: (d, c) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, c) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Called(data, call) == Effect(data, <<>>, <<>>, <<>>, <<call>>)
 
 \* <if>, <elseif> and <else> as one condition and its two branches: a
 \* condition that fails ends the block at the element that raised.
-\* @type: (d, Ok(Bool) | Fail(Str) | Beyond(UNIT), d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], Seq(e)) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, Ok(Bool) | Fail(Str) | Beyond(UNIT), d => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}, d => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}, Seq(e)) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 Branched(data, cond, Yes(_), No(_), errors) ==
-    LET \* @type: Bool => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+    LET \* @type: Bool => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
         Chosen(holds) == IF holds THEN Yes(data) ELSE No(data)
     IN Computed(data, cond, Chosen, errors)
 
@@ -97,27 +97,27 @@ Branched(data, cond, Yes(_), No(_), errors) ==
 \* the copy the loop began with holds them: a fold whose each pass is the
 \* body of the datamodel the pass before left, the item and its index from
 \* 0, composed onto the passes before it.
-\* @type: (d, Seq(i), (d, i, Int) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool]) => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+\* @type: (d, Seq(i), (d, i, Int) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}) => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
 ForEach(data, items, Body(_, _, _)) ==
-    LET \* @type: ([effect: [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], index: Int], i) => [effect: [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool], index: Int];
+    LET \* @type: ({effect: {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}, index: Int}, i) => {effect: {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool}, index: Int};
         PassItem(acc, item) ==
-            LET \* @type: d => [data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool];
+            LET \* @type: d => {data: d, raise: Seq(e), send: Seq(e), delay: Seq(e), call: Seq(c), ended: Bool, cut: Bool};
                 BodyOfItem(d0) == Body(d0, item, acc.index)
             IN [effect |-> Then(acc.effect, BodyOfItem), index |-> acc.index + 1]
     IN ApaFoldSeqLeft(PassItem, [effect |-> Unchanged(data), index |-> 0], items).effect
 
 \* What a condition answers the step that tests it: whether it holds, the
 \* errors it raised, and whether it computed Beyond.
-\* @type: (Bool, Seq(e), Bool) => [holds: Bool, raise: Seq(e), cut: Bool];
+\* @type: (Bool, Seq(e), Bool) => {holds: Bool, raise: Seq(e), cut: Bool};
 Condition(holds, raised, cut) == [holds |-> holds, raise |-> raised, cut |-> cut]
 
 \* A condition that cannot fail.
-\* @type: Bool => [holds: Bool, raise: Seq(e), cut: Bool];
+\* @type: Bool => {holds: Bool, raise: Seq(e), cut: Bool};
 Holds(b) == Condition(b, <<>>, FALSE)
 
 \* A condition computed: false and raising where it failed, false and cut
 \* where it is Beyond.
-\* @type: (Ok(Bool) | Fail(Str) | Beyond(UNIT), Seq(e)) => [holds: Bool, raise: Seq(e), cut: Bool];
+\* @type: (Ok(Bool) | Fail(Str) | Beyond(UNIT), Seq(e)) => {holds: Bool, raise: Seq(e), cut: Bool};
 Tested(r, errors) ==
     IF IsOk(r) THEN Holds(ValueOf(r))
     ELSE IF IsFail(r) THEN Condition(FALSE, errors, FALSE)

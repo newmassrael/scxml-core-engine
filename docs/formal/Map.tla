@@ -54,7 +54,7 @@ MapKeys(m) ==
 \* m[k] = v in a map of at most capacity entries: the map after it and the
 \* outcome. A present key's value is replaced where it stands; an absent key
 \* is inserted last, or not at all where the map is full.
-\* @type: (Seq(<<k, v>>), k, v, Int) => [map: Seq(<<k, v>>), outcome: Str];
+\* @type: (Seq(<<k, v>>), k, v, Int) => {map: Seq(<<k, v>>), outcome: Str};
 MapPut(m, k, v, capacity) ==
     LET \* @type: (Seq(<<k, v>>), <<k, v>>) => Seq(<<k, v>>);
         Replace(acc, entry) == Append(acc, IF entry[1] = k THEN <<k, v>> ELSE entry)
@@ -65,7 +65,7 @@ MapPut(m, k, v, capacity) ==
        ELSE [map |-> Append(m, <<k, v>>), outcome |-> "inserted"]
 
 \* The key k taken out of m: the map after it and the outcome.
-\* @type: (Seq(<<k, v>>), k) => [map: Seq(<<k, v>>), outcome: Str];
+\* @type: (Seq(<<k, v>>), k) => {map: Seq(<<k, v>>), outcome: Str};
 MapRemove(m, k) ==
     LET \* @type: <<k, v>> => Bool;
         OtherKey(entry) == entry[1] # k
@@ -99,13 +99,13 @@ SetHas(s, k) == \E i \in DOMAIN s : s[i] = k
 
 \* k put into a set of at most capacity keys: a present key stays where it
 \* stands, and answers "replaced", as a map's put of it does.
-\* @type: (Seq(k), k, Int) => [set: Seq(k), outcome: Str];
+\* @type: (Seq(k), k, Int) => {set: Seq(k), outcome: Str};
 SetPut(s, k, capacity) ==
     IF SetHas(s, k) THEN [set |-> IF PutInPlace THEN s ELSE Append(s, k), outcome |-> "replaced"]
     ELSE IF Len(s) >= capacity THEN [set |-> s, outcome |-> "full"]
     ELSE [set |-> Append(s, k), outcome |-> "inserted"]
 
-\* @type: (Seq(k), k) => [set: Seq(k), outcome: Str];
+\* @type: (Seq(k), k) => {set: Seq(k), outcome: Str};
 SetRemove(s, k) ==
     LET \* @type: k => Bool;
         OtherElement(x) == x # k

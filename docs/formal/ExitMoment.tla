@@ -25,13 +25,13 @@
 EXTENDS DocumentTables, Effects
 
 (*
-  @typeAlias: data = [wrote: Int, cAtExit: Bool, n: Int];
+  @typeAlias: data = {wrote: Int, cAtExit: Bool, n: Int};
   @typeAlias: event =
           Ev_(UNIT)
         | Ev_done_2estate_2ec(UNIT)
         | Ev_done_2estate_2ep(UNIT)
         | Ev_done_2estate_2eq(UNIT)
-        | Ev_go([n: Int]);
+        | Ev_go({n: Int});
   @typeAlias: call =
           Str;
 *)
@@ -90,7 +90,7 @@ VARIABLES
     currentEvent,
     \* @type: Str;
     phase,
-    \* @type: [exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)];
+    \* @type: {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
     told,
     \* @type: Int;
     arrived,
@@ -165,12 +165,12 @@ DocDone ==
       [] OTHER -> Variant("Ev_done_2estate_2eq", UNIT)]
 
 \* No transition of the document has a condition.
-\* @type: (Str, $data, $event, Set(Str)) => [holds: Bool, raise: Seq($event), cut: Bool];
+\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 DocGuard(cond, data, event, conf) == Holds(FALSE)
 
 \* The <onexit> of p reads In('c') in the configuration it is handed and
 \* _event.data.n in the event it is handed, as they are when it runs.
-\* @type: (Str, $data, $event, Set(Str)) => [data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool];
+\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
 DocExecute(block, data, event, conf) ==
     CASE block = "onentry p" -> Raised(data, Variant("Ev_go", [n |-> 7]))
       [] block = "onexit c" -> Unchanged([data EXCEPT !.wrote = 1])
