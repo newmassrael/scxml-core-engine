@@ -8097,7 +8097,9 @@ fn codec_arm_documents(
 /// dispatch inside the tag: for each known arm whose body's tag is chosen by
 /// bits inside the variant's own tag, the codec of the one arm of the body that
 /// tag names, which the arm holds. Each is the body's own import of that codec,
-/// its path resolved from the body's document and its alias
+/// its `src` read from the directory of the body's own `src` (so it resolves
+/// from `base_dir` to the document the body reads, whether `base_dir` is
+/// absolute or relative to where the generator runs) and its alias
 /// `<arm's alias>.<document>`, which no import the author writes can spell;
 /// one the codec already imports, by `import_ctx`'s document names, is not
 /// imported twice. The encode plan finds each by its document
@@ -8119,11 +8121,10 @@ fn known_arm_imports(
     let mut visited: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<forge::model::ForgeImport> = Vec::new();
     for arm in &variant.arms {
-        let Some(dispatch) = imports
-            .iter()
-            .find(|i| i.alias == arm.body_alias)
-            .and_then(|i| i.embed_dispatch.as_ref())
-        else {
+        let Some(body_import) = imports.iter().find(|i| i.alias == arm.body_alias) else {
+            continue;
+        };
+        let Some(dispatch) = body_import.embed_dispatch.as_ref() else {
             continue;
         };
         let Some((carrier, flag)) = dispatch.flag_source.split_once('.') else {
@@ -8158,7 +8159,6 @@ fn known_arm_imports(
                     .iter()
                     .find(|i| i.alias == inner_alias)?
                     .clone();
-                let path = forge::stdlib::resolve(body.base_dir, &inner_import.src);
                 let name = with_resolved_import_codec(
                     &inner_alias,
                     body.imports,
@@ -8166,11 +8166,13 @@ fn known_arm_imports(
                     body.visited,
                     |inner| Some(inner.model.name.clone()),
                 )?;
-                Some((inner_import, path, name))
+                Some((inner_import, name))
             });
-        let Some((inner_import, path, name)) = inner else {
+        let Some((inner_import, name)) = inner else {
             continue;
         };
+        let src = src_beside(&body_import.src, &inner_import.src);
+        let path = forge::stdlib::resolve(base_dir, &src);
         let held = import_ctx.iter().any(|c| c.document_name == name)
             || out
                 .iter()
@@ -8178,11 +8180,6 @@ fn known_arm_imports(
         if held {
             continue;
         }
-        let src = if inner_import.src.starts_with("sce:") {
-            inner_import.src.clone()
-        } else {
-            path.to_string_lossy().into_owned()
-        };
         out.push(forge::model::ForgeImport {
             src,
             alias: format!("{}.{name}", arm.body_alias),
@@ -8193,6 +8190,26 @@ fn known_arm_imports(
         });
     }
     out
+}
+
+/// The `src` that names, from the directory of a document that imports
+/// `holder_src`, the document `holder_src`'s own import `src` names: a
+/// standard document by its own name, and any other read from the directory
+/// `holder_src` lies in. Composed from the two `src`, never from a resolved
+/// path, so the result resolves from the importing document's directory as the
+/// holder's import resolves from the holder's, whether that directory is
+/// absolute or relative to where the generator runs: a relative directory
+/// joined to a path already resolved from it named it twice.
+fn src_beside(holder_src: &str, src: &str) -> String {
+    if src.starts_with(forge::stdlib::SCHEME) {
+        return src.to_string();
+    }
+    Path::new(holder_src)
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(src)
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The imports of a codec read from its document: each codec import resolved
@@ -21342,6 +21359,68 @@ void _start(void) {
         assert!(
             enum_body.contains("Done_state_root"),
             "Event must declare the enumerator the tracker raises; enum was:\n{enum_body}"
+        );
+    }
+
+    /// docs/adr/0100 §1.2: an import a holder makes is named, from the
+    /// document that imports the holder, from the directory of the holder's
+    /// own `src`; a standard document keeps its name.
+    #[test]
+    fn a_held_import_is_named_from_the_directory_of_its_holder() {
+        assert_eq!(src_beside("by_enc.scxml", "unit.scxml"), "unit.scxml");
+        assert_eq!(
+            src_beside("arms/by_enc.scxml", "unit.scxml"),
+            Path::new("arms").join("unit.scxml").to_string_lossy()
+        );
+        assert_eq!(
+            src_beside("arms/by_enc.scxml", "../unit.scxml"),
+            Path::new("arms").join("../unit.scxml").to_string_lossy()
+        );
+        assert_eq!(
+            src_beside("sce:std/codec/by_enc.scxml", "unit.scxml"),
+            "sce:std/codec/unit.scxml"
+        );
+        assert_eq!(
+            src_beside("arms/by_enc.scxml", "sce:std/codec/unit.scxml"),
+            "sce:std/codec/unit.scxml"
+        );
+    }
+
+    /// docs/adr/0100 §1.2: a codec whose known arm holds the one arm its tag
+    /// names generates from a directory given relative to where the generator
+    /// runs, as `generate-conformance --manifest tests/forge/conformance/fixtures.json`
+    /// gives it. The held import's `src` was the path already resolved from
+    /// that directory, and resolving it again named the directory twice
+    /// (`tests/forge/resources/tests/forge/resources/...`).
+    #[test]
+    fn a_known_arms_held_codec_is_found_from_a_relative_directory() {
+        // A unit test runs from the directory of its crate.
+        let base_dir = Path::new("../tests/forge/resources");
+        let entry = base_dir.join("codec_variant_tag_except.scxml");
+        assert!(
+            entry.is_relative() && entry.is_file(),
+            "{}",
+            entry.display()
+        );
+        let content = std::fs::read_to_string(&entry).expect("read the fixture");
+        let label = DocumentLabel {
+            identifier: "codec_variant_tag_except",
+            diagnostic_label: "codec_variant_tag_except.scxml",
+        };
+        let out = compile_forge_with_imports(
+            &content,
+            label,
+            generator::Language::Rust,
+            base_dir,
+            &ForgeCompileOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("a relative directory must generate the codec: {e:?}"));
+        assert!(
+            out.files
+                .iter()
+                .any(|(name, _)| name.contains("codec_variant_tag_except")),
+            "no file of the codec: {:?}",
+            out.files.iter().map(|(n, _)| n).collect::<Vec<_>>()
         );
     }
 }
