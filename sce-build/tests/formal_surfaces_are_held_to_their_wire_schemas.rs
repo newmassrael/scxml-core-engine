@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The formal judges' wire surfaces (docs/adr/0146, D5) held to their
-// instances: this repository's models, proofs and traces manifests, the
+// instances: this repository's models, proofs, traces and seams manifests, the
 // consumer fixture's, and the pinned toolchain, each against its schema, and
 // each schema shown refusing what the judge refuses.
 
@@ -170,6 +170,35 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
         v["models"][0]["inductive"] = inductive.clone();
         v["models"][0]["inductive"][0]["types"] = serde_json::json!("Typed, Other");
     });
+}
+
+/// The seams manifest's schema (docs/adr/0170, the amendment of order step 3,
+/// item 2).
+const SEAMS_SCHEMA: &str = "schemas/sce-formal-seams.v1.schema.json";
+
+/// This repository's seams manifest, held to its schema and to the judge's
+/// declaration, which reads it with no Kani: each seam a seam document, each
+/// body a module of its crate's library, each mutant's text in its body once.
+/// Turns red if docs/formal/seams.json names a key or a lane the schema does not
+/// know, or a body changes under a mutant so that its text is no longer there
+/// once.
+#[test]
+fn this_repositorys_seams_manifest_validates_and_is_declared() {
+    let rel = "docs/formal/seams.json";
+    let found = errors(&compile(SEAMS_SCHEMA), &instance(rel));
+    assert!(
+        found.is_empty(),
+        "{rel} is not a seams manifest:\n{}",
+        found.join("\n")
+    );
+    let text = std::fs::read_to_string(repo_root().join(rel))
+        .unwrap_or_else(|e| panic!("read {rel}: {e}"));
+    let manifest = sce_build::formal::seams::parse(&text).expect("a seams manifest");
+    assert_eq!(
+        sce_build::formal::seams::declared(&manifest, &repo_root()),
+        Vec::<String>::new(),
+        "the judge refuses the declaration of {rel}"
+    );
 }
 
 const PROOFS_SCHEMA: &str = "schemas/sce-formal-proofs.v1.schema.json";
