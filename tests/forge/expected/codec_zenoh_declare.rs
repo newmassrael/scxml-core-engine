@@ -56,16 +56,27 @@ pub trait CodecZenohDeclareFrom<'f>: CodecZenohDeclareStorage + super::codec_zen
 
 impl<'f, S: CodecZenohDeclareStorage + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> + super::codec_zenoh_declaration::CodecZenohDeclarationFrom<'f>> CodecZenohDeclareFrom<'f> for S {}
 
+/// What a table of `CodecZenohDeclareIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohDeclareStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohDeclareStated: CodecZenohDeclareStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohDeclareExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_declaration::CodecZenohDeclarationStated {}
+
+impl<S: CodecZenohDeclareStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohDeclareExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_declaration::CodecZenohDeclarationStated> CodecZenohDeclareStated for S {}
+
 // `CodecZenohDeclareIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohDeclare<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohDeclareOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohDeclareIn<S: CodecZenohDeclareStorage> {
     pub header: u8,
-    pub interest_id: Option<u32>,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohDeclareExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub interest_id: ::sce_forge_runtime::codec::Maybe<u32>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohDeclareExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
     pub declaration: CodecZenohDeclarationOwned<S>,
 }
 
@@ -143,7 +154,7 @@ impl<S: CodecZenohDeclareStorage> CodecZenohDeclareIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -194,11 +205,11 @@ impl<S: CodecZenohDeclareStorage> CodecZenohDeclareIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohDeclareExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         CodecZenohDeclarationOwned::<S>::read_into(cursor, &mut _out.declaration);
         _out.header = header;
-        _out.interest_id = interest_id;
+        _out.interest_id = interest_id.into();
 
     }
 
@@ -344,10 +355,10 @@ impl<S: CodecZenohDeclareStorage> CodecZenohDeclareSource for CodecZenohDeclareO
         self.header
     }
     fn interest_id(&self) -> Option<u32> {
-        self.interest_id
+        self.interest_id.as_option().copied()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
     fn declaration(&self) -> &impl super::codec_zenoh_declaration::CodecZenohDeclarationSource {
         &self.declaration
@@ -648,7 +659,7 @@ impl<'a> CodecZenohDeclareView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecZenohDeclareIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohDeclareLentStorage {
         _out.header = self.header;
-        _out.interest_id = self.interest_id;
+        _out.interest_id = self.interest_id.into();
         match &self.extensions {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
@@ -659,7 +670,7 @@ impl<'a> CodecZenohDeclareView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         self.declaration.into_builder(&mut _out.declaration)?;
         Ok(())
@@ -753,7 +764,7 @@ impl<'a, D> CodecZenohDeclareIn<::sce_forge_runtime::codec::Lent<'a, D>> where D
         Ok(CodecZenohDeclareOwned {
             header: self.header,
             interest_id: self.interest_id,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
             declaration: self.declaration.try_into_owned_in::<S>()?,
         })
     }
@@ -792,10 +803,10 @@ impl<S: CodecZenohDeclareStorage> CodecZenohDeclareOwned<S> {
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohDeclareIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.header = self.header;
-        _out.interest_id = self.interest_id;
-        match &self.extensions {
+        _out.interest_id = self.interest_id.clone();
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         self.declaration.as_borrowed_into(&mut _out.declaration);
         Ok(())

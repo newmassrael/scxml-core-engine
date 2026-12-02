@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecLengthRefPayloadField> for ::sc
     type Bytes = ::sce_forge_runtime::codec::SceBytes<32, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecLengthRefIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecLengthRefStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecLengthRefPayloadField> {}
@@ -51,11 +52,22 @@ pub trait CodecLengthRefFrom<'f>: CodecLengthRefStorage + ::sce_forge_runtime::c
 
 impl<'f, S: CodecLengthRefStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecLengthRefPayloadField>> CodecLengthRefFrom<'f> for S {}
 
+/// What a table of `CodecLengthRefIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecLengthRefStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecLengthRefStated: CodecLengthRefStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecLengthRefPayloadField> {}
+
+impl<S: CodecLengthRefStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecLengthRefPayloadField>> CodecLengthRefStated for S {}
+
 // `CodecLengthRefIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecLengthRef<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecLengthRefOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecLengthRefIn<S: CodecLengthRefStorage> {
     pub msg_id: u8,
@@ -106,7 +118,7 @@ impl<S: CodecLengthRefStorage> CodecLengthRefIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -438,7 +450,7 @@ impl<S: CodecLengthRefStorage> CodecLengthRefOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecLengthRefIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.msg_id = self.msg_id;
         _out.len = self.len;
-        _out.payload = self.payload.as_bytes();
+        _out.payload = self.payload.lent_bytes();
         
     }
 

@@ -29,8 +29,9 @@ use super::codec_chain_flag_entry::CodecChainFlagEntry;
 pub struct CodecRepeatFlagGatedEntriesField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecRepeatFlagGatedEntriesField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecRepeatFlagGatedIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -53,16 +54,27 @@ pub trait CodecRepeatFlagGatedFrom<'f>: CodecRepeatFlagGatedStorage {}
 
 impl<'f, S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedFrom<'f> for S {}
 
+/// What a table of `CodecRepeatFlagGatedIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecRepeatFlagGatedStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecRepeatFlagGatedStated: CodecRepeatFlagGatedStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatFlagGatedEntriesField> {}
+
+impl<S: CodecRepeatFlagGatedStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatFlagGatedEntriesField>> CodecRepeatFlagGatedStated for S {}
+
 // `CodecRepeatFlagGatedIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecRepeatFlagGated<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecRepeatFlagGatedOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecRepeatFlagGatedIn<S: CodecRepeatFlagGatedStorage> {
     pub head: u8,
-    pub count: Option<u8>,
-    pub entries: Option<CodecRepeatFlagGatedEntriesList<S>>,
+    pub count: ::sce_forge_runtime::codec::Maybe<u8>,
+    pub entries: ::sce_forge_runtime::codec::Maybe<CodecRepeatFlagGatedEntriesList<S>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -110,7 +122,7 @@ impl<S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -173,10 +185,10 @@ impl<S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedIn<S> {
                 Ok(())
             }));
         } else {
-            _out.entries = None;
+            _out.entries = Default::default();
         }
         _out.head = head;
-        _out.count = count;
+        _out.count = count.into();
 
     }
 
@@ -321,7 +333,7 @@ impl<S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedSource for CodecRepeatF
         self.head
     }
     fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntrySource> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
-        self.entries.as_ref().map(|_l| _l.list_walk())
+        self.entries.as_option().map(|_l| _l.list_walk())
     }
 }
 
@@ -462,7 +474,7 @@ impl<'a, D> CodecRepeatFlagGatedIn<::sce_forge_runtime::codec::Lent<'a, D>> wher
         Ok(CodecRepeatFlagGatedOwned {
             head: self.head,
             count: self.count,
-            entries: self.entries.map(|_v| ::sce_forge_runtime::codec::try_collect_lawful(_v, Ok)).transpose()?,
+            entries: self.entries.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_lawful(_v, Ok)).transpose()?.into(),
         })
     }
 
@@ -502,10 +514,10 @@ impl<S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedOwned<S> {
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecRepeatFlagGatedIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.head = self.head;
-        _out.count = self.count;
-        match &self.entries {
+        _out.count = self.count.clone();
+        match self.entries.as_option() {
             Some(_l) => _out.entries.insert(Default::default()).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
-            None => _out.entries = None,
+            None => _out.entries = Default::default(),
         }
         Ok(())
     }

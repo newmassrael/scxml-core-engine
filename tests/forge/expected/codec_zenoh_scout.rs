@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohScoutZidField> for ::sce_f
     type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohScoutIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohScoutStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecZenohScoutZidField> {}
@@ -51,16 +52,27 @@ pub trait CodecZenohScoutFrom<'f>: CodecZenohScoutStorage + ::sce_forge_runtime:
 
 impl<'f, S: CodecZenohScoutStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohScoutZidField>> CodecZenohScoutFrom<'f> for S {}
 
+/// What a table of `CodecZenohScoutIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohScoutStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohScoutStated: CodecZenohScoutStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohScoutZidField> {}
+
+impl<S: CodecZenohScoutStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohScoutZidField>> CodecZenohScoutStated for S {}
+
 // `CodecZenohScoutIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohScout<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohScoutOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohScoutIn<S: CodecZenohScoutStorage> {
     pub version: u8,
     pub cbyte: u8,
-    pub zid: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohScoutZidField>>::Bytes, 16, 1>>,
+    pub zid: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohScoutZidField>>::Bytes, 16, 1>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -108,7 +120,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -163,7 +175,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutIn<S> {
         let zid = cursor.hold(zid.map(|_v| _v.store::<S, CodecZenohScoutZidField>()).transpose());
         _out.version = version;
         _out.cbyte = cbyte;
-        _out.zid = zid;
+        _out.zid = zid.into();
 
     }
 
@@ -303,7 +315,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutSource for CodecZenohScoutOwned<S
         self.cbyte
     }
     fn zid(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>> {
-        self.zid.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
+        self.zid.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
 
@@ -440,7 +452,7 @@ impl<'a, D> CodecZenohScoutIn<::sce_forge_runtime::codec::Lent<'a, D>> where D: 
         Ok(CodecZenohScoutOwned {
             version: self.version,
             cbyte: self.cbyte,
-            zid: self.zid.map(|_v| _v.store::<S, CodecZenohScoutZidField>()).transpose()?,
+            zid: self.zid.into_option().map(|_v| _v.store::<S, CodecZenohScoutZidField>()).transpose()?.into(),
         })
     }
 
@@ -477,7 +489,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohScoutIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes);
+        _out.zid = self.zid.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
         
     }
 

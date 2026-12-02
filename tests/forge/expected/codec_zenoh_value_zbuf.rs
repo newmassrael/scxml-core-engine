@@ -34,6 +34,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohValueZbufValueField> for :
     type Bytes = ::sce_forge_runtime::codec::SceBytes<4294967295, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// The field `slices` of `CodecZenohValueZbuf`, which a storage profile
 /// answers for by this type.
 #[allow(dead_code)]
@@ -64,6 +65,16 @@ pub trait CodecZenohValueZbufFrom<'f>: CodecZenohValueZbufStorage + ::sce_forge_
 
 impl<'f, S: CodecZenohValueZbufStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohValueZbufValueField> + super::codec_zenoh_value_slice::CodecZenohValueSliceFrom<'f>> CodecZenohValueZbufFrom<'f> for S {}
 
+/// What a table of `CodecZenohValueZbufIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohValueZbufStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohValueZbufStated: CodecZenohValueZbufStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohValueZbufValueField> + ::sce_forge_runtime::table::StatesList<CodecZenohValueZbufSlicesField> + super::codec_zenoh_value_slice::CodecZenohValueSliceStated {}
+
+impl<S: CodecZenohValueZbufStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohValueZbufValueField> + ::sce_forge_runtime::table::StatesList<CodecZenohValueZbufSlicesField> + super::codec_zenoh_value_slice::CodecZenohValueSliceStated> CodecZenohValueZbufStated for S {}
+
 /// The group `CodecZenohValueZbufAfterShm` as `CodecZenohValueZbufOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -74,10 +85,11 @@ pub type CodecZenohValueZbufAfterShmOwned<S> = CodecZenohValueZbufAfterShm<::sce
 // borrows bytes and text from the frame, and `CodecZenohValueZbufOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohValueZbufIn<S: CodecZenohValueZbufStorage> {
     pub after_shm: CodecZenohValueZbufAfterShmOwned<S>,
-    pub slice_count: Option<u64>,
+    pub slice_count: ::sce_forge_runtime::codec::Maybe<u64>,
 }
 
 // No eager form at the default profile: `Lent<'a>` holds each list as `Inline`
@@ -127,7 +139,7 @@ impl<S: CodecZenohValueZbufStorage> CodecZenohValueZbufIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -220,7 +232,7 @@ impl<S: CodecZenohValueZbufStorage> CodecZenohValueZbufIn<S> {
             *_p_value = value.unwrap_or_default();
             }
         }
-        _out.slice_count = slice_count;
+        _out.slice_count = slice_count.into();
 
     }
 
@@ -667,11 +679,11 @@ impl<'a> CodecZenohValueZbufView<'a> {
             }
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => {
                 let mut _o_value: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'a, D> as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohValueZbufValueField>>::Bytes, 4294967295> = Default::default();
-                _o_value = *value;
+                _o_value = value.into_lent();
                 _out.after_shm = CodecZenohValueZbufAfterShm::NotAfterShm { value: _o_value };
             }
         }
-        _out.slice_count = self.slice_count;
+        _out.slice_count = self.slice_count.into();
         Ok(())
     }
 
@@ -798,11 +810,11 @@ impl<S: CodecZenohValueZbufStorage> CodecZenohValueZbufOwned<S> {
             }
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => {
                 let mut _o_value: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohValueZbufValueField>>::Bytes, 4294967295> = Default::default();
-                _o_value = value.as_bytes();
+                _o_value = value.lent_bytes();
                 _out.after_shm = CodecZenohValueZbufAfterShm::NotAfterShm { value: _o_value };
             }
         }
-        _out.slice_count = self.slice_count;
+        _out.slice_count = self.slice_count.clone();
         Ok(())
     }
 

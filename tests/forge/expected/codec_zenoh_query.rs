@@ -63,18 +63,29 @@ pub trait CodecZenohQueryFrom<'f>: CodecZenohQueryStorage + ::sce_forge_runtime:
 
 impl<'f, S: CodecZenohQueryStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohQueryParametersField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f>> CodecZenohQueryFrom<'f> for S {}
 
+/// What a table of `CodecZenohQueryIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohQueryStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohQueryStated: CodecZenohQueryStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohQueryParametersField> + ::sce_forge_runtime::table::StatesList<CodecZenohQueryExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated {}
+
+impl<S: CodecZenohQueryStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohQueryParametersField> + ::sce_forge_runtime::table::StatesList<CodecZenohQueryExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated> CodecZenohQueryStated for S {}
+
 // `CodecZenohQueryIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohQuery<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohQueryOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohQueryIn<S: CodecZenohQueryStorage> {
     pub header: u8,
-    pub consolidation: Option<u8>,
-    pub parameters_len: Option<u64>,
-    pub parameters: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohQueryParametersField>>::Bytes, { usize::MAX }>>,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohQueryExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }>>,
+    pub consolidation: ::sce_forge_runtime::codec::Maybe<u8>,
+    pub parameters_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub parameters: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohQueryParametersField>>::Bytes, { usize::MAX }>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohQueryExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }>>,
 }
 
 // No eager form at the default profile: `Lent<'a>` holds each list as `Inline`
@@ -148,7 +159,7 @@ impl<S: CodecZenohQueryStorage> CodecZenohQueryIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -214,12 +225,12 @@ impl<S: CodecZenohQueryStorage> CodecZenohQueryIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohQueryExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         _out.header = header;
-        _out.consolidation = consolidation;
-        _out.parameters_len = parameters_len;
-        _out.parameters = parameters;
+        _out.consolidation = consolidation.into();
+        _out.parameters_len = parameters_len.into();
+        _out.parameters = parameters.into();
 
     }
 
@@ -377,13 +388,13 @@ impl<S: CodecZenohQueryStorage> CodecZenohQuerySource for CodecZenohQueryOwned<S
         self.header
     }
     fn consolidation(&self) -> Option<u8> {
-        self.consolidation
+        self.consolidation.as_option().copied()
     }
     fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
-        self.parameters.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
+        self.parameters.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -707,9 +718,9 @@ impl<'a> CodecZenohQueryView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecZenohQueryIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohQueryLentStorage {
         _out.header = self.header;
-        _out.consolidation = self.consolidation;
-        _out.parameters_len = self.parameters_len;
-        _out.parameters = self.parameters;
+        _out.consolidation = self.consolidation.into();
+        _out.parameters_len = self.parameters_len.into();
+        _out.parameters = self.parameters.map(|_v| _v.into_lent()).into();
         match &self.extensions {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
@@ -720,7 +731,7 @@ impl<'a> CodecZenohQueryView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }
@@ -818,8 +829,8 @@ impl<'a, D> CodecZenohQueryIn<::sce_forge_runtime::codec::Lent<'a, D>> where D: 
             header: self.header,
             consolidation: self.consolidation,
             parameters_len: self.parameters_len,
-            parameters: self.parameters.map(|_v| _v.store::<S, CodecZenohQueryParametersField>()).transpose()?,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            parameters: self.parameters.into_option().map(|_v| _v.store::<S, CodecZenohQueryParametersField>()).transpose()?.into(),
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
         })
     }
 
@@ -857,12 +868,12 @@ impl<S: CodecZenohQueryStorage> CodecZenohQueryOwned<S> {
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohQueryIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.header = self.header;
-        _out.consolidation = self.consolidation;
-        _out.parameters_len = self.parameters_len;
-        _out.parameters = self.parameters.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes);
-        match &self.extensions {
+        _out.consolidation = self.consolidation.clone();
+        _out.parameters_len = self.parameters_len.clone();
+        _out.parameters = self.parameters.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }

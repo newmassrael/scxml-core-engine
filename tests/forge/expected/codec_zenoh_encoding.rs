@@ -31,6 +31,7 @@ impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohEncodingSchemaField> for ::s
     type Str = ::sce_forge_runtime::codec::SceString<255, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohEncodingIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohEncodingStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsStr<CodecZenohEncodingSchemaField> {}
@@ -52,16 +53,27 @@ pub trait CodecZenohEncodingFrom<'f>: CodecZenohEncodingStorage + ::sce_forge_ru
 
 impl<'f, S: CodecZenohEncodingStorage + ::sce_forge_runtime::codec::StoresStr<'f, CodecZenohEncodingSchemaField>> CodecZenohEncodingFrom<'f> for S {}
 
+/// What a table of `CodecZenohEncodingIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohEncodingStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohEncodingStated: CodecZenohEncodingStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecZenohEncodingSchemaField> {}
+
+impl<S: CodecZenohEncodingStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecZenohEncodingSchemaField>> CodecZenohEncodingStated for S {}
+
 // `CodecZenohEncodingIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohEncoding<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohEncodingOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohEncodingIn<S: CodecZenohEncodingStorage> {
     pub packed_id: u32,
-    pub schema_len: Option<u64>,
-    pub schema: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecZenohEncodingSchemaField>>::Str, 255>>,
+    pub schema_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub schema: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecZenohEncodingSchemaField>>::Str, 255>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -109,7 +121,7 @@ impl<S: CodecZenohEncodingStorage> CodecZenohEncodingIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -166,8 +178,8 @@ impl<S: CodecZenohEncodingStorage> CodecZenohEncodingIn<S> {
         let schema = cursor.settle(schema.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
         let schema = cursor.hold(schema.map(|_v| _v.store::<S, CodecZenohEncodingSchemaField>()).transpose());
         _out.packed_id = packed_id;
-        _out.schema_len = schema_len;
-        _out.schema = schema;
+        _out.schema_len = schema_len.into();
+        _out.schema = schema.into();
 
     }
 
@@ -286,7 +298,7 @@ impl<S: CodecZenohEncodingStorage> CodecZenohEncodingSource for CodecZenohEncodi
         self.packed_id
     }
     fn schema(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 255>> {
-        self.schema.as_ref().map(::sce_forge_runtime::codec::Bounded::as_text)
+        self.schema.as_option().map(::sce_forge_runtime::codec::Bounded::as_text)
     }
 }
 
@@ -435,8 +447,8 @@ impl<'a> CodecZenohEncoding<'a> {
     // value at any `D` is filled field by field (docs/adr/0077 §7).
     pub fn into_builder<D>(&self, _out: &mut CodecZenohEncodingIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohEncodingLentStorage {
         _out.packed_id = self.packed_id;
-        _out.schema_len = self.schema_len;
-        _out.schema = self.schema;
+        _out.schema_len = self.schema_len.clone();
+        _out.schema = self.schema.clone();
         Ok(())
     }
 }
@@ -495,7 +507,7 @@ impl<'a, D> CodecZenohEncodingIn<::sce_forge_runtime::codec::Lent<'a, D>> where 
         Ok(CodecZenohEncodingOwned {
             packed_id: self.packed_id,
             schema_len: self.schema_len,
-            schema: self.schema.map(|_v| _v.store::<S, CodecZenohEncodingSchemaField>()).transpose()?,
+            schema: self.schema.into_option().map(|_v| _v.store::<S, CodecZenohEncodingSchemaField>()).transpose()?.into(),
         })
     }
 
@@ -531,8 +543,8 @@ impl<S: CodecZenohEncodingStorage> CodecZenohEncodingOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohEncodingIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.packed_id = self.packed_id;
-        _out.schema_len = self.schema_len;
-        _out.schema = self.schema.as_ref().map(::sce_forge_runtime::codec::Bounded::as_text);
+        _out.schema_len = self.schema_len.clone();
+        _out.schema = self.schema.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
         
     }
 

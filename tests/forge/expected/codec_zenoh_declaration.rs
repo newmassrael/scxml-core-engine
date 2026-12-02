@@ -101,11 +101,22 @@ pub trait CodecZenohDeclarationFrom<'f>: CodecZenohDeclarationStorage + super::c
 
 impl<'f, S: CodecZenohDeclarationStorage + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprFrom<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberFrom<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberFrom<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableFrom<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableFrom<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenFrom<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenFrom<'f>> CodecZenohDeclarationFrom<'f> for S {}
 
+/// What a table of `CodecZenohDeclarationIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohDeclarationStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohDeclarationStated: CodecZenohDeclarationStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprStated + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberStated + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberStated + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableStated + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableStated + super::codec_zenoh_decl_token::CodecZenohDeclTokenStated + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenStated {}
+
+impl<S: CodecZenohDeclarationStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprStated + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberStated + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberStated + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableStated + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableStated + super::codec_zenoh_decl_token::CodecZenohDeclTokenStated + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenStated> CodecZenohDeclarationStated for S {}
+
 // `CodecZenohDeclarationIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohDeclaration<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohDeclarationOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohDeclarationIn<S: CodecZenohDeclarationStorage> {
     pub header: u8,
@@ -203,7 +214,7 @@ impl<S: CodecZenohDeclarationStorage> CodecZenohDeclarationIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.

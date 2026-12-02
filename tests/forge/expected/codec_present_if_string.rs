@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsStr<CodecPresentIfStringTextField> for ::s
     type Str = ::sce_forge_runtime::codec::SceString<32, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecPresentIfStringIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecPresentIfStringStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsStr<CodecPresentIfStringTextField> {}
@@ -51,16 +52,27 @@ pub trait CodecPresentIfStringFrom<'f>: CodecPresentIfStringStorage + ::sce_forg
 
 impl<'f, S: CodecPresentIfStringStorage + ::sce_forge_runtime::codec::StoresStr<'f, CodecPresentIfStringTextField>> CodecPresentIfStringFrom<'f> for S {}
 
+/// What a table of `CodecPresentIfStringIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecPresentIfStringStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecPresentIfStringStated: CodecPresentIfStringStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecPresentIfStringTextField> {}
+
+impl<S: CodecPresentIfStringStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecPresentIfStringTextField>> CodecPresentIfStringStated for S {}
+
 // `CodecPresentIfStringIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecPresentIfString<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecPresentIfStringOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecPresentIfStringIn<S: CodecPresentIfStringStorage> {
     pub carrier: u8,
-    pub text_len: Option<u8>,
-    pub text: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecPresentIfStringTextField>>::Str, 32>>,
+    pub text_len: ::sce_forge_runtime::codec::Maybe<u8>,
+    pub text: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecPresentIfStringTextField>>::Str, 32>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -108,7 +120,7 @@ impl<S: CodecPresentIfStringStorage> CodecPresentIfStringIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -167,8 +179,8 @@ impl<S: CodecPresentIfStringStorage> CodecPresentIfStringIn<S> {
         let text = cursor.settle(text.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
         let text = cursor.hold(text.map(|_v| _v.store::<S, CodecPresentIfStringTextField>()).transpose());
         _out.carrier = carrier;
-        _out.text_len = text_len;
-        _out.text = text;
+        _out.text_len = text_len.into();
+        _out.text = text.into();
 
     }
 
@@ -279,7 +291,7 @@ impl<S: CodecPresentIfStringStorage> CodecPresentIfStringSource for CodecPresent
         self.carrier
     }
     fn text(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 32>> {
-        self.text.as_ref().map(::sce_forge_runtime::codec::Bounded::as_text)
+        self.text.as_option().map(::sce_forge_runtime::codec::Bounded::as_text)
     }
 }
 
@@ -416,7 +428,7 @@ impl<'a, D> CodecPresentIfStringIn<::sce_forge_runtime::codec::Lent<'a, D>> wher
         Ok(CodecPresentIfStringOwned {
             carrier: self.carrier,
             text_len: self.text_len,
-            text: self.text.map(|_v| _v.store::<S, CodecPresentIfStringTextField>()).transpose()?,
+            text: self.text.into_option().map(|_v| _v.store::<S, CodecPresentIfStringTextField>()).transpose()?.into(),
         })
     }
 
@@ -452,8 +464,8 @@ impl<S: CodecPresentIfStringStorage> CodecPresentIfStringOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecPresentIfStringIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.carrier = self.carrier;
-        _out.text_len = self.text_len;
-        _out.text = self.text.as_ref().map(::sce_forge_runtime::codec::Bounded::as_text);
+        _out.text_len = self.text_len.clone();
+        _out.text = self.text.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
         
     }
 

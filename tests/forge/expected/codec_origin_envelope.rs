@@ -31,14 +31,16 @@ impl ::sce_forge_runtime::codec::HoldsStr<CodecOriginEnvelopeNoteField> for ::sc
     type Str = ::sce_forge_runtime::codec::SceString<16, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// The field `items` of `CodecOriginEnvelope`, which a storage profile
 /// answers for by this type.
 #[allow(dead_code)]
 pub struct CodecOriginEnvelopeItemsField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecOriginEnvelopeItemsField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 3> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 3, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecOriginEnvelopeIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -61,11 +63,22 @@ pub trait CodecOriginEnvelopeFrom<'f>: CodecOriginEnvelopeStorage + ::sce_forge_
 
 impl<'f, S: CodecOriginEnvelopeStorage + ::sce_forge_runtime::codec::StoresStr<'f, CodecOriginEnvelopeNoteField> + super::codec_origin_leaf::CodecOriginLeafFrom<'f>> CodecOriginEnvelopeFrom<'f> for S {}
 
+/// What a table of `CodecOriginEnvelopeIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecOriginEnvelopeStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecOriginEnvelopeStated: CodecOriginEnvelopeStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecOriginEnvelopeNoteField> + ::sce_forge_runtime::table::StatesList<CodecOriginEnvelopeItemsField> + super::codec_origin_leaf::CodecOriginLeafStated {}
+
+impl<S: CodecOriginEnvelopeStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecOriginEnvelopeNoteField> + ::sce_forge_runtime::table::StatesList<CodecOriginEnvelopeItemsField> + super::codec_origin_leaf::CodecOriginLeafStated> CodecOriginEnvelopeStated for S {}
+
 // `CodecOriginEnvelopeIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecOriginEnvelope<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecOriginEnvelopeOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecOriginEnvelopeIn<S: CodecOriginEnvelopeStorage> {
     pub hdr: u8,
@@ -73,7 +86,7 @@ pub struct CodecOriginEnvelopeIn<S: CodecOriginEnvelopeStorage> {
     pub note: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecOriginEnvelopeNoteField>>::Str, 16>,
     pub m: u8,
     pub required: CodecOriginLeafOwned<S>,
-    pub optional: Option<CodecOriginLeafOwned<S>>,
+    pub optional: ::sce_forge_runtime::codec::Maybe<CodecOriginLeafOwned<S>>,
     pub items: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecOriginEnvelopeItemsField>>::List<CodecOriginLeafOwned<S>>, 3>,
 }
 
@@ -126,7 +139,7 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -189,7 +202,7 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeIn<S> {
         if (hdr & 0x01u8) != 0 {
             CodecOriginLeafOwned::<S>::read_into(cursor, _out.optional.get_or_insert_with(CodecOriginLeafOwned::<S>::default));
         } else {
-            _out.optional = None;
+            _out.optional = Default::default();
         }
         if m > 3 {
                 cursor.fail(CodecError::TooManyElements);
@@ -356,7 +369,7 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeSource for CodecOriginEnv
         &self.required
     }
     fn optional(&self) -> Option<&impl super::codec_origin_leaf::CodecOriginLeafSource> {
-        self.optional.as_ref()
+        self.optional.as_option()
     }
     fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_origin_leaf::CodecOriginLeafSource> + Clone, 3> {
         self.items.list_iter()
@@ -501,7 +514,7 @@ impl<'a, D> CodecOriginEnvelopeIn<::sce_forge_runtime::codec::Lent<'a, D>> where
             note: self.note.store::<S, CodecOriginEnvelopeNoteField>()?,
             m: self.m,
             required: self.required.try_into_owned_in::<S>()?,
-            optional: self.optional.map(|_v| _v.try_into_owned_in::<S>()).transpose()?,
+            optional: self.optional.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
             items: ::sce_forge_runtime::codec::try_collect_bounded(self.items, |_e| _e.try_into_owned_in::<S>())?,
         })
     }
@@ -543,12 +556,12 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecOriginEnvelopeIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.hdr = self.hdr;
         _out.note_len = self.note_len;
-        _out.note = self.note.as_text();
+        _out.note = self.note.lent_text();
         _out.m = self.m;
         self.required.as_borrowed_into(&mut _out.required);
-        match &self.optional {
+        match self.optional.as_option() {
             Some(_v) => _v.as_borrowed_into(_out.optional.insert(Default::default())),
-            None => _out.optional = None,
+            None => _out.optional = Default::default(),
         }
         _out.items.refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, self.items.inner(), |_e| Ok(_e.as_borrowed())))?;
         Ok(())
@@ -593,10 +606,10 @@ impl<'a, D> CodecOriginEnvelopeIn<::sce_forge_runtime::codec::Lent<'a, D>> where
         Ok(CodecOriginEnvelopeOwned {
             hdr: self.hdr,
             note_len: self.note_len,
-            note: ::sce_forge_runtime::codec::Bounded::from_built_text(<S as ::sce_forge_runtime::codec::OriginStr<CodecOriginEnvelopeNoteField>>::str_from(origin, self.note.into_inner()))?,
+            note: ::sce_forge_runtime::codec::Bounded::from_built_text(<S as ::sce_forge_runtime::codec::OriginStr<CodecOriginEnvelopeNoteField>>::str_from(origin, self.note.into_inner().as_str()))?,
             m: self.m,
             required: self.required.try_into_owned_in_origin::<S>(origin)?,
-            optional: self.optional.map(|_v| _v.try_into_owned_in_origin::<S>(origin)).transpose()?,
+            optional: self.optional.into_option().map(|_v| _v.try_into_owned_in_origin::<S>(origin)).transpose()?.into(),
             items: ::sce_forge_runtime::codec::try_collect_bounded(self.items, |_e| _e.try_into_owned_in_origin::<S>(origin))?,
         })
     }

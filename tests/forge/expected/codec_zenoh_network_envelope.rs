@@ -97,11 +97,22 @@ pub trait CodecZenohNetworkEnvelopeFrom<'f>: CodecZenohNetworkEnvelopeStorage + 
 
 impl<'f, S: CodecZenohNetworkEnvelopeStorage + super::codec_zenoh_interest::CodecZenohInterestFrom<'f> + super::codec_zenoh_response_final::CodecZenohResponseFinalFrom<'f> + super::codec_zenoh_response::CodecZenohResponseFrom<'f> + super::codec_zenoh_request::CodecZenohRequestFrom<'f> + super::codec_zenoh_declare::CodecZenohDeclareFrom<'f> + super::codec_zenoh_oam::CodecZenohOamFrom<'f>> CodecZenohNetworkEnvelopeFrom<'f> for S {}
 
+/// What a table of `CodecZenohNetworkEnvelopeIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohNetworkEnvelopeStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohNetworkEnvelopeStated: CodecZenohNetworkEnvelopeStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_interest::CodecZenohInterestStated + super::codec_zenoh_response_final::CodecZenohResponseFinalStated + super::codec_zenoh_response::CodecZenohResponseStated + super::codec_zenoh_request::CodecZenohRequestStated + super::codec_zenoh_declare::CodecZenohDeclareStated + super::codec_zenoh_oam::CodecZenohOamStated {}
+
+impl<S: CodecZenohNetworkEnvelopeStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_interest::CodecZenohInterestStated + super::codec_zenoh_response_final::CodecZenohResponseFinalStated + super::codec_zenoh_response::CodecZenohResponseStated + super::codec_zenoh_request::CodecZenohRequestStated + super::codec_zenoh_declare::CodecZenohDeclareStated + super::codec_zenoh_oam::CodecZenohOamStated> CodecZenohNetworkEnvelopeStated for S {}
+
 // `CodecZenohNetworkEnvelopeIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohNetworkEnvelope<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohNetworkEnvelopeOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohNetworkEnvelopeIn<S: CodecZenohNetworkEnvelopeStorage> {
     pub body: CodecZenohNetworkEnvelopeVariantIn<S>,
@@ -196,7 +207,7 @@ impl<S: CodecZenohNetworkEnvelopeStorage> CodecZenohNetworkEnvelopeIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.

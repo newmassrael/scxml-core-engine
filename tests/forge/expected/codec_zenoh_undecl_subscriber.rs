@@ -45,15 +45,26 @@ pub trait CodecZenohUndeclSubscriberFrom<'f>: CodecZenohUndeclSubscriberStorage 
 
 impl<'f, S: CodecZenohUndeclSubscriberStorage + super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprFrom<'f>> CodecZenohUndeclSubscriberFrom<'f> for S {}
 
+/// What a table of `CodecZenohUndeclSubscriberIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohUndeclSubscriberStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohUndeclSubscriberStated: CodecZenohUndeclSubscriberStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprStated {}
+
+impl<S: CodecZenohUndeclSubscriberStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprStated> CodecZenohUndeclSubscriberStated for S {}
+
 // `CodecZenohUndeclSubscriberIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohUndeclSubscriber<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohUndeclSubscriberOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohUndeclSubscriberIn<S: CodecZenohUndeclSubscriberStorage> {
     pub id: u32,
-    pub ext_keyexpr: Option<CodecZenohDeclExtKeyexprOwned<S>>,
+    pub ext_keyexpr: ::sce_forge_runtime::codec::Maybe<CodecZenohDeclExtKeyexprOwned<S>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -100,7 +111,7 @@ impl<S: CodecZenohUndeclSubscriberStorage> CodecZenohUndeclSubscriberIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -145,7 +156,7 @@ impl<S: CodecZenohUndeclSubscriberStorage> CodecZenohUndeclSubscriberIn<S> {
         if (z & 0x01u8) != 0 {
             CodecZenohDeclExtKeyexprOwned::<S>::read_into(cursor, _out.ext_keyexpr.get_or_insert_with(CodecZenohDeclExtKeyexprOwned::<S>::default));
         } else {
-            _out.ext_keyexpr = None;
+            _out.ext_keyexpr = Default::default();
         }
         _out.id = id;
 
@@ -240,7 +251,7 @@ impl<S: CodecZenohUndeclSubscriberStorage> CodecZenohUndeclSubscriberSource for 
         self.id
     }
     fn ext_keyexpr(&self) -> Option<&impl super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprSource> {
-        self.ext_keyexpr.as_ref()
+        self.ext_keyexpr.as_option()
     }
 }
 
@@ -450,7 +461,7 @@ impl<'a> CodecZenohUndeclSubscriberView<'a> {
         if (z & 0x01u8) != 0 {
             ext_keyexpr = Some(CodecZenohDeclExtKeyexprView::read_with(cursor, _hook));
         } else {
-            ext_keyexpr = None;
+            ext_keyexpr = Default::default();
         }
         Self {
             id,
@@ -485,7 +496,7 @@ impl<'a> CodecZenohUndeclSubscriberView<'a> {
         _out.id = self.id;
         match &self.ext_keyexpr {
             Some(_b) => _b.into_builder(_out.ext_keyexpr.insert(Default::default()))?,
-            None => _out.ext_keyexpr = None,
+            None => _out.ext_keyexpr = Default::default(),
         }
         Ok(())
     }
@@ -567,7 +578,7 @@ impl<'a, D> CodecZenohUndeclSubscriberIn<::sce_forge_runtime::codec::Lent<'a, D>
     pub fn try_into_owned_in<S: CodecZenohUndeclSubscriberFrom<'a>>(self) -> Result<CodecZenohUndeclSubscriberOwned<S>, CodecError> {
         Ok(CodecZenohUndeclSubscriberOwned {
             id: self.id,
-            ext_keyexpr: self.ext_keyexpr.map(|_v| _v.try_into_owned_in::<S>()).transpose()?,
+            ext_keyexpr: self.ext_keyexpr.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
         })
     }
 
@@ -603,9 +614,9 @@ impl<S: CodecZenohUndeclSubscriberStorage> CodecZenohUndeclSubscriberOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohUndeclSubscriberIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.id = self.id;
-        match &self.ext_keyexpr {
+        match self.ext_keyexpr.as_option() {
             Some(_v) => _v.as_borrowed_into(_out.ext_keyexpr.insert(Default::default())),
-            None => _out.ext_keyexpr = None,
+            None => _out.ext_keyexpr = Default::default(),
         }
         
     }

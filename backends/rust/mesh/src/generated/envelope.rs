@@ -818,6 +818,55 @@ impl<
 {
 }
 
+/// What a table of `EnvelopeIn`, or of a codec it holds, asks of a
+/// storage profile beside EnvelopeStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait EnvelopeStated:
+    EnvelopeStorage
+    + ::sce_forge_runtime::table::StatedProfile
+    + ::sce_forge_runtime::table::StatesBytes<EnvelopeIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeSourceField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeEventTypeField>
+    + ::sce_forge_runtime::table::StatesBytes<EnvelopeDataField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeSubjectField>
+    + ::sce_forge_runtime::table::StatesBytes<EnvelopeCorrelationIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeReplyToField>
+    + ::sce_forge_runtime::table::StatesBytes<EnvelopeInvokeIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeRpcErrorMessageField>
+    + ::sce_forge_runtime::table::StatesBytes<EnvelopeRoutingIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeParallelIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeRegionIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeChildSessionIdField>
+    + ::sce_forge_runtime::table::StatesStr<EnvelopeInstanceField>
+    + ::sce_forge_runtime::table::StatesBytes<EnvelopeCausalPartnerField>
+{
+}
+
+impl<
+        S: EnvelopeStorage
+            + ::sce_forge_runtime::table::StatedProfile
+            + ::sce_forge_runtime::table::StatesBytes<EnvelopeIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeSourceField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeEventTypeField>
+            + ::sce_forge_runtime::table::StatesBytes<EnvelopeDataField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeSubjectField>
+            + ::sce_forge_runtime::table::StatesBytes<EnvelopeCorrelationIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeReplyToField>
+            + ::sce_forge_runtime::table::StatesBytes<EnvelopeInvokeIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeRpcErrorMessageField>
+            + ::sce_forge_runtime::table::StatesBytes<EnvelopeRoutingIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeParallelIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeRegionIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeChildSessionIdField>
+            + ::sce_forge_runtime::table::StatesStr<EnvelopeInstanceField>
+            + ::sce_forge_runtime::table::StatesBytes<EnvelopeCausalPartnerField>,
+    > EnvelopeStated for S
+{
+}
+
 // Same pub-API policy as the view above: the owned form and its projections are
 // cross-crate surface, and which of them a given in-repo fixture calls says
 // nothing about their value.

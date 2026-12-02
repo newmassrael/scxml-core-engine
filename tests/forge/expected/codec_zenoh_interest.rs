@@ -56,6 +56,16 @@ pub trait CodecZenohInterestFrom<'f>: CodecZenohInterestStorage + super::codec_z
 
 impl<'f, S: CodecZenohInterestStorage + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> + super::codec_zenoh_interest_body::CodecZenohInterestBodyFrom<'f>> CodecZenohInterestFrom<'f> for S {}
 
+/// What a table of `CodecZenohInterestIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohInterestStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohInterestStated: CodecZenohInterestStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohInterestExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_interest_body::CodecZenohInterestBodyStated {}
+
+impl<S: CodecZenohInterestStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohInterestExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_interest_body::CodecZenohInterestBodyStated> CodecZenohInterestStated for S {}
+
 /// The group `CodecZenohInterestHeaderCurrentOrFuture` as `CodecZenohInterestOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -66,12 +76,13 @@ pub type CodecZenohInterestHeaderCurrentOrFutureOwned<S> = CodecZenohInterestHea
 // borrows bytes and text from the frame, and `CodecZenohInterestOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohInterestIn<S: CodecZenohInterestStorage> {
     pub header: u8,
     pub id: u64,
     pub header_current_or_future: Option<CodecZenohInterestHeaderCurrentOrFutureOwned<S>>,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohInterestExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohInterestExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
 }
 
 // No eager form at the default profile: `Lent<'a>` holds each list as `Inline`
@@ -148,7 +159,7 @@ impl<S: CodecZenohInterestStorage> CodecZenohInterestIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -202,7 +213,7 @@ impl<S: CodecZenohInterestStorage> CodecZenohInterestIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohInterestExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         _out.header = header;
         _out.id = id;
@@ -403,7 +414,7 @@ impl<S: CodecZenohInterestStorage> CodecZenohInterestSource for CodecZenohIntere
         self.id
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -668,7 +679,7 @@ impl<'a> CodecZenohInterestView<'a> {
         if (header & 0x20u8) != 0 || (header & 0x40u8) != 0 {
             body = Some(CodecZenohInterestBodyView::read_with(cursor, _hook));
         } else {
-            body = None;
+            body = Default::default();
         }
         #[allow(clippy::needless_late_init)]
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
@@ -744,7 +755,7 @@ impl<'a> CodecZenohInterestView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }
@@ -842,7 +853,7 @@ impl<'a, D> CodecZenohInterestIn<::sce_forge_runtime::codec::Lent<'a, D>> where 
             header: self.header,
             id: self.id,
             header_current_or_future: match self.header_current_or_future { Some(CodecZenohInterestHeaderCurrentOrFuture::Current { body }) => Some(CodecZenohInterestHeaderCurrentOrFuture::Current { body: body.try_into_owned_in::<S>()? }), Some(CodecZenohInterestHeaderCurrentOrFuture::Future { body }) => Some(CodecZenohInterestHeaderCurrentOrFuture::Future { body: body.try_into_owned_in::<S>()? }), Some(CodecZenohInterestHeaderCurrentOrFuture::CurrentFuture { body }) => Some(CodecZenohInterestHeaderCurrentOrFuture::CurrentFuture { body: body.try_into_owned_in::<S>()? }), None => None },
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
         })
     }
 
@@ -899,9 +910,9 @@ impl<S: CodecZenohInterestStorage> CodecZenohInterestOwned<S> {
             }
             None => _out.header_current_or_future = None,
         }
-        match &self.extensions {
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }

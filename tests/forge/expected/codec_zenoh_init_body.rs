@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohInitBodyZidField> for ::sc
     type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// The field `cookie` of `CodecZenohInitBody`, which a storage profile
 /// answers for by this type.
 #[allow(dead_code)]
@@ -38,6 +39,7 @@ pub struct CodecZenohInitBodyCookieField;
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohInitBodyCookieField> for ::sce_forge_runtime::codec::Inline {
     type Bytes = ::sce_forge_runtime::codec::SceBytes<65535, ::sce_forge_runtime::portable::Inline>;
 }
+
 
 /// What `CodecZenohInitBodyIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -60,19 +62,30 @@ pub trait CodecZenohInitBodyFrom<'f>: CodecZenohInitBodyStorage + ::sce_forge_ru
 
 impl<'f, S: CodecZenohInitBodyStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyZidField> + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyCookieField>> CodecZenohInitBodyFrom<'f> for S {}
 
+/// What a table of `CodecZenohInitBodyIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohInitBodyStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohInitBodyStated: CodecZenohInitBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyZidField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyCookieField> {}
+
+impl<S: CodecZenohInitBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyZidField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyCookieField>> CodecZenohInitBodyStated for S {}
+
 // `CodecZenohInitBodyIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohInitBody<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohInitBodyOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohInitBodyIn<S: CodecZenohInitBodyStorage> {
     pub version: u8,
     pub cbyte: u8,
     pub zid: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohInitBodyZidField>>::Bytes, 16, 1>,
     pub s: Option<CodecZenohInitBodyS>,
-    pub cookie_len: Option<u64>,
-    pub cookie: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohInitBodyCookieField>>::Bytes, 65535>>,
+    pub cookie_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub cookie: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohInitBodyCookieField>>::Bytes, 65535>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -123,7 +136,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -215,8 +228,8 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
         if cursor.clean() {
             _out.s = if (s & 0x01u8) != 0 { Some(CodecZenohInitBodyS { sn_res: sn_res.unwrap_or_default(), batch_size: batch_size.unwrap_or_default() }) } else { None };
         }
-        _out.cookie_len = cookie_len;
-        _out.cookie = cookie;
+        _out.cookie_len = cookie_len.into();
+        _out.cookie = cookie.into();
 
     }
 
@@ -382,7 +395,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodySource for CodecZenohInitBo
         self.zid.as_bytes()
     }
     fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
-        self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
+        self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
 
@@ -551,7 +564,7 @@ impl<'a, D> CodecZenohInitBodyIn<::sce_forge_runtime::codec::Lent<'a, D>> where 
             zid: self.zid.store::<S, CodecZenohInitBodyZidField>()?,
             s: self.s,
             cookie_len: self.cookie_len,
-            cookie: self.cookie.map(|_v| _v.store::<S, CodecZenohInitBodyCookieField>()).transpose()?,
+            cookie: self.cookie.into_option().map(|_v| _v.store::<S, CodecZenohInitBodyCookieField>()).transpose()?.into(),
         })
     }
 
@@ -588,10 +601,10 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohInitBodyIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.as_bytes();
+        _out.zid = self.zid.lent_bytes();
         _out.s = self.s;
-        _out.cookie_len = self.cookie_len;
-        _out.cookie = self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes);
+        _out.cookie_len = self.cookie_len.clone();
+        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
         
     }
 

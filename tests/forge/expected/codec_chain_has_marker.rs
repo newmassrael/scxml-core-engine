@@ -29,8 +29,9 @@ use super::codec_chain_has_marker_slice::CodecChainHasMarkerSliceOwned;
 pub struct CodecChainHasMarkerExtensionsField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecChainHasMarkerExtensionsField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// The field `payload` of `CodecChainHasMarker`, which a storage profile
 /// answers for by this type.
@@ -41,14 +42,16 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasMarkerPayloadField> for
     type Bytes = ::sce_forge_runtime::codec::SceBytes<256, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// The field `slices` of `CodecChainHasMarker`, which a storage profile
 /// answers for by this type.
 #[allow(dead_code)]
 pub struct CodecChainHasMarkerSlicesField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecChainHasMarkerSlicesField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecChainHasMarkerIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -71,6 +74,16 @@ pub trait CodecChainHasMarkerFrom<'f>: CodecChainHasMarkerStorage + ::sce_forge_
 
 impl<'f, S: CodecChainHasMarkerStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecChainHasMarkerPayloadField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> + super::codec_chain_has_marker_slice::CodecChainHasMarkerSliceFrom<'f>> CodecChainHasMarkerFrom<'f> for S {}
 
+/// What a table of `CodecChainHasMarkerIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecChainHasMarkerStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecChainHasMarkerStated: CodecChainHasMarkerStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasMarkerExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecChainHasMarkerPayloadField> + ::sce_forge_runtime::table::StatesList<CodecChainHasMarkerSlicesField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_chain_has_marker_slice::CodecChainHasMarkerSliceStated {}
+
+impl<S: CodecChainHasMarkerStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasMarkerExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecChainHasMarkerPayloadField> + ::sce_forge_runtime::table::StatesList<CodecChainHasMarkerSlicesField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_chain_has_marker_slice::CodecChainHasMarkerSliceStated> CodecChainHasMarkerStated for S {}
+
 /// The group `CodecChainHasMarkerExtensionsHas0x12` as `CodecChainHasMarkerOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -81,12 +94,13 @@ pub type CodecChainHasMarkerExtensionsHas0x12Owned<S> = CodecChainHasMarkerExten
 // borrows bytes and text from the frame, and `CodecChainHasMarkerOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecChainHasMarkerIn<S: CodecChainHasMarkerStorage> {
     pub header: u8,
     pub extensions_has_0x12: CodecChainHasMarkerExtensionsHas0x12Owned<S>,
-    pub payload_len: Option<u64>,
-    pub slice_count: Option<u32>,
+    pub payload_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub slice_count: ::sce_forge_runtime::codec::Maybe<u32>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -171,7 +185,7 @@ impl<S: CodecChainHasMarkerStorage> CodecChainHasMarkerIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -299,8 +313,8 @@ impl<S: CodecChainHasMarkerStorage> CodecChainHasMarkerIn<S> {
         if let CodecChainHasMarkerExtensionsHas0x12::NotHas0x12 { payload: _p_payload, .. } = &mut _out.extensions_has_0x12 {
             *_p_payload = payload.unwrap_or_default();
         }
-        _out.payload_len = payload_len;
-        _out.slice_count = slice_count;
+        _out.payload_len = payload_len.into();
+        _out.slice_count = slice_count.into();
 
     }
 
@@ -688,12 +702,12 @@ impl<S: CodecChainHasMarkerStorage> CodecChainHasMarkerOwned<S> {
             CodecChainHasMarkerExtensionsHas0x12::NotHas0x12 { extensions, payload } => {
                 let _o_extensions = match extensions { Some(_l) => Some(::sce_forge_runtime::codec::Chain::new({ let mut _v = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, _l.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier")), None => None };
                 let mut _o_payload: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasMarkerPayloadField>>::Bytes, 256> = Default::default();
-                _o_payload = payload.as_bytes();
+                _o_payload = payload.lent_bytes();
                 _out.extensions_has_0x12 = CodecChainHasMarkerExtensionsHas0x12::NotHas0x12 { extensions: _o_extensions, payload: _o_payload };
             }
         }
-        _out.payload_len = self.payload_len;
-        _out.slice_count = self.slice_count;
+        _out.payload_len = self.payload_len.clone();
+        _out.slice_count = self.slice_count.clone();
         Ok(())
     }
 

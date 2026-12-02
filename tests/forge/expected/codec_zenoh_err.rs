@@ -44,6 +44,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohErrPayloadField> for ::sce
     type Bytes = ::sce_forge_runtime::codec::SceBytes<4294967295, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohErrIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohErrStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsList<CodecZenohErrExtensionsField> + ::sce_forge_runtime::codec::HoldsBytes<CodecZenohErrPayloadField> + super::codec_zenoh_encoding::CodecZenohEncodingStorage + super::codec_zenoh_ext_entry::CodecZenohExtEntryStorage {}
@@ -65,16 +66,27 @@ pub trait CodecZenohErrFrom<'f>: CodecZenohErrStorage + ::sce_forge_runtime::cod
 
 impl<'f, S: CodecZenohErrStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohErrPayloadField> + super::codec_zenoh_encoding::CodecZenohEncodingFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f>> CodecZenohErrFrom<'f> for S {}
 
+/// What a table of `CodecZenohErrIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohErrStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohErrStated: CodecZenohErrStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohErrExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohErrPayloadField> + super::codec_zenoh_encoding::CodecZenohEncodingStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated {}
+
+impl<S: CodecZenohErrStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohErrExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohErrPayloadField> + super::codec_zenoh_encoding::CodecZenohEncodingStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated> CodecZenohErrStated for S {}
+
 // `CodecZenohErrIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohErr<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohErrOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohErrIn<S: CodecZenohErrStorage> {
     pub header: u8,
-    pub encoding: Option<CodecZenohEncodingOwned<S>>,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohErrExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub encoding: ::sce_forge_runtime::codec::Maybe<CodecZenohEncodingOwned<S>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohErrExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
     pub payload_len: u64,
     pub payload: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohErrPayloadField>>::Bytes, 4294967295>,
 }
@@ -154,7 +166,7 @@ impl<S: CodecZenohErrStorage> CodecZenohErrIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -197,14 +209,14 @@ impl<S: CodecZenohErrStorage> CodecZenohErrIn<S> {
         if (header & 0x40u8) != 0 {
             CodecZenohEncodingOwned::<S>::read_into(cursor, _out.encoding.get_or_insert_with(CodecZenohEncodingOwned::<S>::default));
         } else {
-            _out.encoding = None;
+            _out.encoding = Default::default();
         }
         if (header & 0x80u8) != 0 {
             cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohErrExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         let payload_len = cursor.read_vle_u64();
         let payload = {
@@ -396,10 +408,10 @@ impl<S: CodecZenohErrStorage> CodecZenohErrSource for CodecZenohErrOwned<S> {
         self.header
     }
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingSource> {
-        self.encoding.as_ref()
+        self.encoding.as_option()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload.as_bytes()
@@ -669,7 +681,7 @@ impl<'a> CodecZenohErrView<'a> {
         if (header & 0x40u8) != 0 {
             encoding = Some(CodecZenohEncodingView::read_with(cursor, _hook));
         } else {
-            encoding = None;
+            encoding = Default::default();
         }
         #[allow(clippy::needless_late_init)]
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
@@ -726,7 +738,7 @@ impl<'a> CodecZenohErrView<'a> {
         _out.header = self.header;
         match &self.encoding {
             Some(_b) => _b.into_builder(_out.encoding.insert(Default::default()))?,
-            None => _out.encoding = None,
+            None => _out.encoding = Default::default(),
         }
         match &self.extensions {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
@@ -738,10 +750,10 @@ impl<'a> CodecZenohErrView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         _out.payload_len = self.payload_len;
-        _out.payload = self.payload;
+        _out.payload = self.payload.into_lent();
         Ok(())
     }
 
@@ -836,8 +848,8 @@ impl<'a, D> CodecZenohErrIn<::sce_forge_runtime::codec::Lent<'a, D>> where D: Co
     pub fn try_into_owned_in<S: CodecZenohErrFrom<'a>>(self) -> Result<CodecZenohErrOwned<S>, CodecError> {
         Ok(CodecZenohErrOwned {
             header: self.header,
-            encoding: self.encoding.map(|_v| _v.try_into_owned_in::<S>()).transpose()?,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            encoding: self.encoding.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
             payload_len: self.payload_len,
             payload: self.payload.store::<S, CodecZenohErrPayloadField>()?,
         })
@@ -877,16 +889,16 @@ impl<S: CodecZenohErrStorage> CodecZenohErrOwned<S> {
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohErrIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.header = self.header;
-        match &self.encoding {
+        match self.encoding.as_option() {
             Some(_v) => _v.as_borrowed_into(_out.encoding.insert(Default::default())),
-            None => _out.encoding = None,
+            None => _out.encoding = Default::default(),
         }
-        match &self.extensions {
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         _out.payload_len = self.payload_len;
-        _out.payload = self.payload.as_bytes();
+        _out.payload = self.payload.lent_bytes();
         Ok(())
     }
 

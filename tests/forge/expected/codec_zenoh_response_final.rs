@@ -54,16 +54,27 @@ pub trait CodecZenohResponseFinalFrom<'f>: CodecZenohResponseFinalStorage + supe
 
 impl<'f, S: CodecZenohResponseFinalStorage + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f>> CodecZenohResponseFinalFrom<'f> for S {}
 
+/// What a table of `CodecZenohResponseFinalIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohResponseFinalStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohResponseFinalStated: CodecZenohResponseFinalStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohResponseFinalExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated {}
+
+impl<S: CodecZenohResponseFinalStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohResponseFinalExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated> CodecZenohResponseFinalStated for S {}
+
 // `CodecZenohResponseFinalIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohResponseFinal<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohResponseFinalOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohResponseFinalIn<S: CodecZenohResponseFinalStorage> {
     pub header: u8,
     pub request_id: u64,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohResponseFinalExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohResponseFinalExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
 }
 
 // No eager form at the default profile: `Lent<'a>` holds each list as `Inline`
@@ -139,7 +150,7 @@ impl<S: CodecZenohResponseFinalStorage> CodecZenohResponseFinalIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -185,7 +196,7 @@ impl<S: CodecZenohResponseFinalStorage> CodecZenohResponseFinalIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohResponseFinalExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         _out.header = header;
         _out.request_id = request_id;
@@ -315,7 +326,7 @@ impl<S: CodecZenohResponseFinalStorage> CodecZenohResponseFinalSource for CodecZ
         self.request_id
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -606,7 +617,7 @@ impl<'a> CodecZenohResponseFinalView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }
@@ -695,7 +706,7 @@ impl<'a, D> CodecZenohResponseFinalIn<::sce_forge_runtime::codec::Lent<'a, D>> w
         Ok(CodecZenohResponseFinalOwned {
             header: self.header,
             request_id: self.request_id,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
         })
     }
 
@@ -734,9 +745,9 @@ impl<S: CodecZenohResponseFinalStorage> CodecZenohResponseFinalOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohResponseFinalIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.header = self.header;
         _out.request_id = self.request_id;
-        match &self.extensions {
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }

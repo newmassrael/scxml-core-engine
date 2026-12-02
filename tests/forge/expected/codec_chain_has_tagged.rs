@@ -29,8 +29,9 @@ use super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntry;
 pub struct CodecChainHasTaggedEntriesField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecChainHasTaggedEntriesField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 3> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 3, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecChainHasTaggedIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -53,6 +54,16 @@ pub trait CodecChainHasTaggedFrom<'f>: CodecChainHasTaggedStorage {}
 
 impl<'f, S: CodecChainHasTaggedStorage> CodecChainHasTaggedFrom<'f> for S {}
 
+/// What a table of `CodecChainHasTaggedIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecChainHasTaggedStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecChainHasTaggedStated: CodecChainHasTaggedStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasTaggedEntriesField> {}
+
+impl<S: CodecChainHasTaggedStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasTaggedEntriesField>> CodecChainHasTaggedStated for S {}
+
 /// The group `CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide` as `CodecChainHasTaggedOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -63,6 +74,7 @@ pub type CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWideOwned<S> = CodecChainHa
 // borrows bytes and text from the frame, and `CodecChainHasTaggedOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecChainHasTaggedIn<S: CodecChainHasTaggedStorage> {
     pub header: u8,
@@ -150,7 +162,7 @@ impl<S: CodecChainHasTaggedStorage> CodecChainHasTaggedIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.

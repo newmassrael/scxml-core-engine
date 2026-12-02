@@ -34,6 +34,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohHelloZidField> for ::sce_f
     type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// The field `locators` of `CodecZenohHello`, which a storage profile
 /// answers for by this type.
 #[allow(dead_code)]
@@ -64,18 +65,29 @@ pub trait CodecZenohHelloFrom<'f>: CodecZenohHelloStorage + ::sce_forge_runtime:
 
 impl<'f, S: CodecZenohHelloStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohHelloZidField> + super::codec_zenoh_locator::CodecZenohLocatorFrom<'f>> CodecZenohHelloFrom<'f> for S {}
 
+/// What a table of `CodecZenohHelloIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohHelloStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohHelloStated: CodecZenohHelloStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohHelloZidField> + ::sce_forge_runtime::table::StatesList<CodecZenohHelloLocatorsField> + super::codec_zenoh_locator::CodecZenohLocatorStated {}
+
+impl<S: CodecZenohHelloStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohHelloZidField> + ::sce_forge_runtime::table::StatesList<CodecZenohHelloLocatorsField> + super::codec_zenoh_locator::CodecZenohLocatorStated> CodecZenohHelloStated for S {}
+
 // `CodecZenohHelloIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohHello<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohHelloOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohHelloIn<S: CodecZenohHelloStorage> {
     pub version: u8,
     pub cbyte: u8,
     pub zid: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohHelloZidField>>::Bytes, 16, 1>,
-    pub num_locators: Option<u64>,
-    pub locators: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohHelloLocatorsField>>::List<CodecZenohLocatorOwned<S>>, { usize::MAX }>>,
+    pub num_locators: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub locators: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohHelloLocatorsField>>::List<CodecZenohLocatorOwned<S>>, { usize::MAX }>>,
 }
 
 // No eager form at the default profile: `Lent<'a>` holds each list as `Inline`
@@ -128,7 +140,7 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -204,12 +216,12 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloIn<S> {
                 Ok(())
             }));
         } else {
-            _out.locators = None;
+            _out.locators = Default::default();
         }
         _out.version = version;
         _out.cbyte = cbyte;
         _out.zid = zid;
-        _out.num_locators = num_locators;
+        _out.num_locators = num_locators.into();
 
     }
 
@@ -345,7 +357,7 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloSource for CodecZenohHelloOwned<S
         self.zid.as_bytes()
     }
     fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorSource> + Clone, { usize::MAX }>> {
-        self.locators.as_ref().map(|_l| _l.list_iter())
+        self.locators.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -651,8 +663,8 @@ impl<'a> CodecZenohHelloView<'a> {
     pub fn into_builder<D>(&self, _out: &mut CodecZenohHelloIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohHelloLentStorage {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid;
-        _out.num_locators = self.num_locators;
+        _out.zid = self.zid.into_lent();
+        _out.num_locators = self.num_locators.into();
         match &self.locators {
             Some(_l) => _out.locators.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
@@ -663,7 +675,7 @@ impl<'a> CodecZenohHelloView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.locators = None,
+            None => _out.locators = Default::default(),
         }
         Ok(())
     }
@@ -754,7 +766,7 @@ impl<'a, D> CodecZenohHelloIn<::sce_forge_runtime::codec::Lent<'a, D>> where D: 
             cbyte: self.cbyte,
             zid: self.zid.store::<S, CodecZenohHelloZidField>()?,
             num_locators: self.num_locators,
-            locators: self.locators.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            locators: self.locators.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
         })
     }
 
@@ -793,11 +805,11 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohHelloIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.as_bytes();
-        _out.num_locators = self.num_locators;
-        match &self.locators {
+        _out.zid = self.zid.lent_bytes();
+        _out.num_locators = self.num_locators.clone();
+        match self.locators.as_option() {
             Some(_l) => _out.locators.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.locators = None,
+            None => _out.locators = Default::default(),
         }
         Ok(())
     }

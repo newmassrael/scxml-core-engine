@@ -32,8 +32,9 @@ use super::codec_repeat_elem::CodecRepeatElemView;
 pub struct CodecUntilEofBasicMsgsField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecUntilEofBasicMsgsField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 64> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 64, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecUntilEofBasicIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -56,11 +57,22 @@ pub trait CodecUntilEofBasicFrom<'f>: CodecUntilEofBasicStorage {}
 
 impl<'f, S: CodecUntilEofBasicStorage> CodecUntilEofBasicFrom<'f> for S {}
 
+/// What a table of `CodecUntilEofBasicIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecUntilEofBasicStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecUntilEofBasicStated: CodecUntilEofBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecUntilEofBasicMsgsField> {}
+
+impl<S: CodecUntilEofBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecUntilEofBasicMsgsField>> CodecUntilEofBasicStated for S {}
+
 // `CodecUntilEofBasicIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecUntilEofBasic<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecUntilEofBasicOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecUntilEofBasicIn<S: CodecUntilEofBasicStorage> {
     pub msgs: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecUntilEofBasicMsgsField>>::List<CodecRepeatElem>, 64>,
@@ -109,7 +121,7 @@ impl<S: CodecUntilEofBasicStorage> CodecUntilEofBasicIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.

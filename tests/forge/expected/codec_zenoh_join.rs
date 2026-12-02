@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohJoinZidField> for ::sce_fo
     type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohJoinIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohJoinStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecZenohJoinZidField> {}
@@ -51,11 +52,22 @@ pub trait CodecZenohJoinFrom<'f>: CodecZenohJoinStorage + ::sce_forge_runtime::c
 
 impl<'f, S: CodecZenohJoinStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohJoinZidField>> CodecZenohJoinFrom<'f> for S {}
 
+/// What a table of `CodecZenohJoinIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohJoinStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohJoinStated: CodecZenohJoinStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohJoinZidField> {}
+
+impl<S: CodecZenohJoinStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohJoinZidField>> CodecZenohJoinStated for S {}
+
 // `CodecZenohJoinIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohJoin<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohJoinOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohJoinIn<S: CodecZenohJoinStorage> {
     pub version: u8,
@@ -116,7 +128,7 @@ impl<S: CodecZenohJoinStorage> CodecZenohJoinIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -577,7 +589,7 @@ impl<S: CodecZenohJoinStorage> CodecZenohJoinOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohJoinIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.as_bytes();
+        _out.zid = self.zid.lent_bytes();
         _out.s = self.s;
         _out.lease = self.lease;
         _out.next_sn_reliable = self.next_sn_reliable;
