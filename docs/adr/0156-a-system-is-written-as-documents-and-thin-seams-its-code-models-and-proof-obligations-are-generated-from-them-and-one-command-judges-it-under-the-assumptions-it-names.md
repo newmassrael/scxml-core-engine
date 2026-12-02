@@ -965,6 +965,62 @@ that a suite of none or a lane that replayed none is refused. Where it is silent
 **Not checked against their texts for this amendment:** Gargantini and Heitmeyer 1999; Fraser, Wotawa and Ammann
 2009; Karp 1972; Yu, Manolios and Lamport, CHARME 1999, for TLC's breadth-first search giving a shortest run.
 
+## Decided in order step 2a (D17)
+
+Where D17 and its amendments are silent, step 2a decided as follows; each decision names what it stands on.
+
+1. **The modules and how a document reaches them.** `DocumentTables.tla` holds the words of the tables and takes no
+   parameter; `Values.tla`, `Checked.tla`, `Map.tla` and `Effects.tla` each extend the one before, and `Values.tla`
+   extends `Apalache` and `Variants`. `AppendixD.tla` declares every table, every part and `Guard` and `Execute` as
+   its parameters and reaches the words and the values by `LOCAL INSTANCE`, so a module that extends them and
+   instantiates it defines no name twice (Lamport 2002, the chapters on instantiation and the meaning of a module). A
+   document's module extends `DocumentTables` and `Effects`, defines its tables, instantiates `AppendixD` with them
+   and its parts, states `ASSUME TablesHold`, and promises the instance with every part `TRUE` (`Refines`). `Guard`
+   and `Execute` are operator parameters of the instantiated module, which flattening substitutes before typing, never
+   constants of the module a checker is given; that is how amendment 2's "no operator constant" is read.
+2. **A condition and a block see the moment they run in.** `Guard` and `Execute` take the configuration as well as
+   the datamodel and the event, since the recommendation's `In()` reads it there (ADR 0115 D7); a
+   condition answers `[holds, raise, cut]` and a block an `Effect`, the datamodel carried in it (amendment 3).
+   `OnEntry` and `OnExit` give each state a sequence of blocks, one per handler in document order, since each
+   handler is a block of its own whose failure ends only it, as the recommendation says of `<onentry>` and `<onexit>`.
+3. **An event's name.** An event is `Variant(tag, data)`; its tag is `Ev_` and the name's bytes, a letter or a digit
+   kept, `_` written `__` and every other byte `_` and two hex digits, so two names never share a tag and the tag
+   is a TLA+ identifier Apalache's variants accept. `NoEvent` is the empty name's tag. The table of names
+   (`EventTags`, `EventName`) holds every event the document raises, sends or is done with and every event the
+   model is written to take from outside: `sce-codegen model --outside <name>` writes such a model, and the judges
+   refuse an `outside` name the table does not hold, since Appendix D reads every name through it.
+4. **Exit one by one.** Amendment 9 is a part, `ExitOneByOne`, taken out by the hand-written model
+   `docs/formal/ExitMoment.tla`, whose parent's `<onexit>` reads its child as gone and the event's data as given:
+   without the part, `MomentRead` and the promise break. The three W3C models do not declare it, since none of
+   their blocks reads the configuration (`In()` is refused there until step 2b), so no run of theirs could find it.
+   The JANI encoding (ADR 0119) removes each state after its own `<onexit>` too, so the two encodings stay one
+   semantics.
+5. **The data are bound at the start.** `BindData` is one block, every `<data>` whose value is computed in document
+   order across every `<datamodel>` (amendment 13), run before the first state is entered; `Data0` is the datamodel
+   it starts from.
+6. **The laws.** Each value module has a module of laws over small domains, `ValuesLaws`, `CheckedLaws`, `MapLaws`
+   and `EffectsLaws`, run by TLC as `Compare` is (ADR 0165, C0): one configuration in which every law holds, and
+   one per part taken out, which TLC must find. `Compare.tla` is the one comparison, built by ADR 0165's step 2 of
+   the types D17 translates (amendment 12); step 2a cites it and stages it into no semantics, since nothing 2a
+   translates orders values, and `MapWalk` takes the order as an operator argument that step 2b gives.
+7. **Apalache and TLC agree.** A model's `symbolic` (`docs/formal/models.json`) names runs that hold, which Apalache
+   checks again for the invariants their configuration names, searching every behaviour of at most `states - 1`
+   steps, `states` being the count TLC recorded: no reachable state is farther from an initial one, so the bounded
+   search is complete (a completeness threshold at the reachability diameter: Biere, Cimatti, Clarke and Zhu, TACAS
+   1999; Kroening and Strichman, VMCAI 2003). A run with no recorded count is a failure, never a guessed length. A
+   recorded run TLC accepts as a behaviour is searched by Apalache to the length of the behaviour TLC printed, and is
+   accepted only where Apalache too finds a behaviour that finishes it.
+8. **No recursion.** Each recursion of the recommendation is a fold of `Apalache.tla` over a sequence the tables fix.
+   The set a microstep enters is computed in closed form, one fold over the document order deciding each state from
+   its parent's decision, an attribute evaluated in preorder (Knuth 1968): a state is entered where a target, a
+   history's value or default, or an initial target reaches it, where it lies between one of those and the state
+   they are entered under, or where it is a child of an entered parallel state none of whose descendants is otherwise
+   entered. It is the recommendation's set given `TablesHold` and a selection without conflicts, and the runs that
+   take `EnterAncestors` and `FillParallel` out must still find what they break.
+9. **The library is staged whole.** `Variants.tla` is fetched with `Apalache.tla` from the pinned release (amendment
+   8); `sce-codegen formal install` refuses a place that holds the release without both, and the CI caches of the
+   pinned tools are keyed by the script that unpacks them, so a cache made before this step is not reused.
+
 ## Sources
 
 Abadi and Lamport 1991 (refinement mappings) and 1995 (conjoining specifications); Lamport 2002 (*Specifying
@@ -973,5 +1029,7 @@ Systems*); Pnueli, Siegel and Singerman 1998; Hawblitzel et al., SOSP 2015; Fisc
 for this record, and to be checked before a step relies on them:** Necula, PLDI 2000 (translation validation for an
 optimising compiler); Wolper 1986 (data independence); Lazić, Newcomb and Roscoe 2003 (its thresholds); Ip and Dill
 1996 (symmetry); Emerson and Kahlon 2000 (cutoffs); Flanagan and Leino 2001 (Houdini); Clarke, Kroening and Lerda 2004
-(CBMC); the Kani documentation; what FoundationDB and TigerBeetle publish of their deterministic simulation
+(CBMC); Knuth, "Semantics of context-free languages", Mathematical Systems Theory 2, 1968; Biere, Cimatti, Clarke and
+Zhu, TACAS 1999, and Kroening and Strichman, VMCAI 2003 (the completeness threshold of a bounded search); the Kani
+documentation; what FoundationDB and TigerBeetle publish of their deterministic simulation
 testing; DO-178C, DO-330, ISO 26262-8 and IEC 61508-3, which were not read for this record.
