@@ -66,6 +66,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_params"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_tree"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_string"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_lease"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_lift"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_lift_list"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_list"
@@ -503,6 +504,15 @@ type machine struct {
 	// (docs/adr/0045, section 8). Nil for a machine whose driver does not restore,
 	// which fails such a step.
 	restore func()
+	// input writes the host's row: from the next turn on, the machine's input
+	// `name` is answered by `value`, as a scenario's `inputs` writes it, with no
+	// call into the machine (docs/adr/0172, D2). Nil for a machine whose host
+	// answers no input, which fails a scenario that gives one.
+	input func(name string, value json.RawMessage) error
+	// start starts a machine its driver prepared and did not start, once the
+	// host's row holds what the scenario gives before the start, which the
+	// start's turn samples. Nil for a machine its driver started.
+	start func()
 }
 
 // childRouters is the routers a driver gives the child sessions of the machine
@@ -625,6 +635,27 @@ func driveRouted[S interface {
 	comparable
 	String() string
 }, E comparable](policy sce.StatePolicy[S, E], variables map[string]func() any, routed bool) machine {
+	driven := prepareRouted(policy, variables, routed)
+	driven.start()
+	driven.start = nil
+	return driven
+}
+
+// prepare is drive with the start left to the scenario: replay starts the
+// machine once the host's row holds the inputs the scenario gives before the
+// start, so the start's turn samples them (docs/adr/0172, D2).
+func prepare[S interface {
+	comparable
+	String() string
+}, E comparable](policy sce.StatePolicy[S, E], variables map[string]func() any) machine {
+	return prepareRouted(policy, variables, true)
+}
+
+// prepareRouted is driveRouted with the start left to the machine's `start`.
+func prepareRouted[S interface {
+	comparable
+	String() string
+}, E comparable](policy sce.StatePolicy[S, E], variables map[string]func() any, routed bool) machine {
 	engine := sce.NewEngine[S, E](policy)
 	engine.SetClock(sce.NewManualClock(0))
 	// A machine with no Mesh router fails each send to a peer as error.execution,
@@ -646,11 +677,6 @@ func driveRouted[S interface {
 			return children.open(invokeID)
 		})
 	}
-	// A `sce-static` machine runs no script engine, so its start has no
-	// script session to be refused for.
-	if err := engine.Initialize(); err != nil {
-		panic(err)
-	}
 	// The generated policy says which call the machine needs: `Step` drains the
 	// queues and nothing else, and a machine with a delayed send or a child
 	// session is driven by `Tick`, which also runs those.
@@ -665,13 +691,20 @@ func driveRouted[S interface {
 			engine.Tick()
 		}
 	}
-	// A machine that starts a child session in its first state has that child
-	// running, and maybe ended, before any event arrives; it is read as the
-	// events leave it, after the rounds that take.
-	if needsScheduler {
-		settle()
-	}
 	driven := machine{
+		start: func() {
+			// A `sce-static` machine runs no script engine, so its start has no
+			// script session to be refused for.
+			if err := engine.Initialize(); err != nil {
+				panic(err)
+			}
+			// A machine that starts a child session in its first state has that
+			// child running, and maybe ended, before any event arrives; it is read
+			// as the events leave it, after the rounds that take.
+			if needsScheduler {
+				settle()
+			}
+		},
 		send: func(name, data string) {
 			engine.RaiseExternalByName(name, data)
 			settle()
@@ -773,6 +806,9 @@ func replay(t *testing.T, name string, m machine) {
 		// Router is false for the scenario of a machine whose host attached no link
 		// (docs/adr/0046, section 4), which its driver gives no router.
 		Router *bool `json:"router"`
+		// Inputs is the host's row before the start: what the host answers each
+		// input the machine declares by when the start's turn samples it.
+		Inputs map[string]json.RawMessage `json:"inputs"`
 		Steps  []struct {
 			Note      string          `json:"note"`
 			Restore   bool            `json:"restore"`
@@ -791,6 +827,9 @@ func replay(t *testing.T, name string, m machine) {
 				ChildHosts    *[]any         `json:"child_hosts"`
 				Sent          *[]any         `json:"sent"`
 			} `json:"expect"`
+			// Inputs is the host's row from this step on, written before the
+			// step's time or event so the turns the step opens read it.
+			Inputs map[string]json.RawMessage `json:"inputs"`
 		} `json:"steps"`
 	}
 	if err := json.Unmarshal(text, &scenario); err != nil {
@@ -805,6 +844,26 @@ func replay(t *testing.T, name string, m machine) {
 	if scenario.Router != nil && !*scenario.Router && (m.sent != nil || m.deliver != nil) {
 		t.Fatalf("scenario %s gives the machine no Mesh router, and this driver gave it one", name)
 	}
+	// What the host holds for each input the machine declares, which the machine
+	// samples as each turn opens (docs/adr/0172, D2): the scenario's before the
+	// start, and a step's from that step on.
+	give := func(where string, inputs map[string]json.RawMessage) {
+		if len(inputs) > 0 && m.input == nil {
+			t.Fatalf("%s: this driver's host answers no input, so it cannot give one", where)
+		}
+		for input, value := range inputs {
+			if err := m.input(input, value); err != nil {
+				t.Fatalf("%s: %v", where, err)
+			}
+		}
+	}
+	if len(scenario.Inputs) > 0 && m.start == nil {
+		t.Fatalf("scenario %s gives inputs before the start, and this driver started the machine already", name)
+	}
+	give(name, scenario.Inputs)
+	if m.start != nil {
+		m.start()
+	}
 	for n, step := range scenario.Steps {
 		where := func() string { return fmt.Sprintf("%s step %d: %s", name, n, step.Note) }
 		// The machine is saved and restored before the step's event or time, so
@@ -815,6 +874,7 @@ func replay(t *testing.T, name string, m machine) {
 			}
 			m.restore()
 		}
+		give(where(), step.Inputs)
 		if step.AdvanceMs != nil {
 			m.advance(*step.AdvanceMs)
 		}
@@ -3018,6 +3078,60 @@ func TestAHostDutyIsTakenOnEntryAndGivenBackOnExit(t *testing.T) {
 	m := drive[static_host_duty.StaticHostDutyState, static_host_duty.StaticHostDutyEvent](&policy, map[string]func() any{})
 	m.hostCalls = host.take
 	replay(t, "static_host_duty", m)
+}
+
+// leaseHost is a host of `static_lease` (docs/adr/0172, D2): it keeps
+// `heard_ms` in its own row, which a scenario's `inputs` writes with no call
+// into the machine, answers it when a turn opens, and keeps what the machine
+// asked of it as a scenario writes it.
+type leaseHost struct {
+	heard uint64
+	calls []any
+}
+
+func (h *leaseHost) Hear() {
+	h.calls = append(h.calls, map[string]any{"action": "hear", "args": []any{}})
+}
+
+func (h *leaseHost) HeardMs() uint64 { return h.heard }
+
+// give writes the host's row: the input `name` is answered by `value` from the
+// next turn on.
+func (h *leaseHost) give(name string, value json.RawMessage) error {
+	if name != "heard_ms" {
+		return fmt.Errorf("static_lease declares no input `%s`", name)
+	}
+	return json.Unmarshal(value, &h.heard)
+}
+
+// take is the calls made since it was last called, oldest first, and forgets them.
+func (h *leaseHost) take() []any {
+	taken := h.calls
+	h.calls = nil
+	if taken == nil {
+		return []any{}
+	}
+	return taken
+}
+
+// The host keeps `heard_ms` in its own row and writes it with no call into the
+// machine, which samples it, and the instant its turn opened at, as each turn
+// opens (docs/adr/0172, D2 and D3): the lease is re-armed for one lease after
+// the receipt whatever the lateness of the turn, and a probe's two reads of the
+// input, either side of the host's act, are the turn's one sample.
+func TestALeaseExpiresOneLeaseAfterItsPeerWasLastHeard(t *testing.T) {
+	host := &leaseHost{}
+	policy := static_lease.NewStaticLeasePolicy(host)
+	policy.SessionID = sce.GenerateSessionID()
+	m := prepare[static_lease.StaticLeaseState, static_lease.StaticLeaseEvent](&policy, map[string]func() any{
+		"lease_ms": func() any { return policy.LeaseMs() },
+		"rearmed":  func() any { return policy.Rearmed() },
+		"before":   func() any { return policy.Before() },
+		"after":    func() any { return policy.After() },
+	})
+	m.hostCalls = host.take
+	m.input = host.give
+	replay(t, "static_lease", m)
 }
 
 // recordingHost keeps what a machine asked of its host, as `(value…)` text.

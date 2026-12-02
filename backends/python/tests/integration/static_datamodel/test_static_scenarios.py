@@ -141,6 +141,10 @@ class _ScenarioHost:
 
     def __init__(self) -> None:
         self._calls: list[dict] = []
+        # docs/adr/0172, D2: the host's row, what it answers each input by, keyed
+        # by the method that answers it; a scenario writes it with no call into
+        # the machine (`give`).
+        self._inputs: dict[str, object] = {}
 
     def show_attempts(self, count: int, exhausted: bool) -> None:
         self._calls.append({"action": "showAttempts", "args": [count, exhausted]})
@@ -158,6 +162,31 @@ class _ScenarioHost:
 
     def stop_keepalive(self) -> None:
         self._calls.append({"action": "stop_keepalive", "args": []})
+
+    def hear(self) -> None:
+        self._calls.append({"action": "hear", "args": []})
+
+    def heard_ms(self) -> int:
+        """The input ``heard_ms`` of ``static_lease`` (docs/adr/0172, D2)."""
+        heard = self._answer("heard_ms")
+        assert isinstance(heard, int), f"the scenario gave heard_ms {heard!r}, not an instant"
+        return heard
+
+    def give(self, method: str, value: object) -> None:
+        """Answer the input whose method is ``method`` with ``value`` from the next
+        turn on, as a host writes its own row with no call into the machine."""
+        assert callable(getattr(self, method, None)), (
+            f"the scenario host answers no input by a method {method!r}"
+        )
+        self._inputs[method] = value
+
+    def _answer(self, method: str) -> object:
+        """What the scenario gave the input ``method`` answers; a turn that reads an
+        input no scenario gave a value is a scenario that left it out."""
+        assert method in self._inputs, (
+            f"a turn read the input answered by {method!r}, which the scenario gave no value"
+        )
+        return self._inputs[method]
 
     def take(self) -> list[dict]:
         """The calls made since this was last called, oldest first."""
@@ -425,6 +454,19 @@ def replay(name: str, machine: str | None = None) -> None:
     routers = _ChildRouters(peers)
     if routed:
         engine.register_child_mesh_routers(routers.factory)
+    # docs/adr/0172, D2: what the host holds for each input the machine declares,
+    # which the machine samples as each turn opens: the scenario's before the
+    # start, and a step's from that step on, each written into the host's row
+    # under the method the module names for the input.
+    input_methods = module.SCE_HOST_NAMES.get("inputs", {})
+
+    def give(where: str, given: dict) -> None:
+        for input_id, value in given.items():
+            assert input_id in input_methods, f"{where}: the machine declares no input {input_id!r}"
+            assert isinstance(host, _ScenarioHost), f"{where}: this driver's host answers no input"
+            host.give(input_methods[input_id], value)
+
+    give(name, scenario.get("inputs", {}))
     engine.initialize()
     policy = engine.policy
     readers = module.SCE_HOST_NAMES["readers"]
@@ -451,6 +493,9 @@ def replay(name: str, machine: str | None = None) -> None:
         # the step then expects is what the restored one does.
         if step.get("restore"):
             restore()
+        # The host's row as the step writes it, before the step's time or event, so
+        # the turns the step opens read it.
+        give(where, step.get("inputs", {}))
         # A step that moves the machine's time on, for a scenario of a delayed
         # send: the engine never reads a clock of its own, so a wait is the one
         # the step names.
@@ -1059,6 +1104,15 @@ def test_a_cancel_removes_the_send_its_id_names() -> None:
 # from records them: one call per entry of `idle`, with the datamodel as it stood.
 def test_a_host_action_tells_its_host_what_the_datamodel_held() -> None:
     replay("static_host_call")
+
+
+# The host keeps `heard_ms` in its own row and writes it with no call into the
+# machine, which samples it, and the instant its turn opened at, as each turn
+# opens (docs/adr/0172, D2 and D3): the lease re-armed for one lease after the
+# receipt whatever the lateness of the turn, and a probe's two reads of the
+# input, either side of the host's act, are the turn's one sample.
+def test_a_lease_expires_one_lease_after_its_peer_was_last_heard() -> None:
+    replay("static_lease")
 
 
 # A duty is taken on entering `engaged` and given back on leaving it, beside a
