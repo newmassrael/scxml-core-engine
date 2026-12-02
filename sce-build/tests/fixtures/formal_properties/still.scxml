@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D16: a machine with no written transition. It has no row
+     a path could take, so the selection of its paths comes back empty and is
+     refused by name before any search. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="still" initial="idle">
+  <state id="idle"/>
+</scxml>

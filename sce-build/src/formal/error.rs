@@ -103,6 +103,16 @@ pub enum FormalError {
         document: String,
         refusals: Vec<String>,
     },
+
+    /// A suite of a machine's paths runs none (`formal/no-paths`;
+    /// docs/adr/0156, D16), as a check that cannot fail shows nothing: the
+    /// selection came back empty, since the machine has no row or no path
+    /// within the exploration takes one, or a lane replayed none of the
+    /// suite's paths. `subject` is the properties document the paths were
+    /// chosen for, or the directory of the suite replayed; `why` names each
+    /// reason, in the order found.
+    #[error("{subject}: no path is run: {}", why.join("; "))]
+    NoPaths { subject: String, why: Vec<String> },
 }
 
 impl FormalError {
@@ -124,7 +134,8 @@ impl ToDiagnostics for FormalError {
             FormalError::Declaration { .. }
             | FormalError::Verdict { .. }
             | FormalError::Isolation { .. }
-            | FormalError::PropertyRefused { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::PropertyRefused { .. }
+            | FormalError::NoPaths { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
                 Self::EXIT_TOOL_UNAVAILABLE
             }
@@ -184,6 +195,11 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalPropertyRefused,
                 refusals.clone(),
                 Some(document.clone()),
+            ),
+            FormalError::NoPaths { subject, why } => (
+                DiagnosticCode::FormalNoPaths,
+                why.clone(),
+                Some(subject.clone()),
             ),
         };
         DiagnosticPayload {

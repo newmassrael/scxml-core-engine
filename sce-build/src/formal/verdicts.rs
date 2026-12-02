@@ -90,24 +90,11 @@ pub struct Digests {
 impl Digests {
     /// The digests of `documents`, judged by this judge.
     pub fn of(documents: &Documents) -> Self {
-        let observers: Vec<(&str, &str)> = documents
-            .observers
-            .iter()
-            .map(|observer| (observer.id.as_str(), observer.document.text.as_str()))
-            .collect();
-        let promise: Vec<(&str, &str)> = documents
-            .promise
-            .iter()
-            .flat_map(|promise| &promise.modules)
-            .map(|(module, text)| (module.as_str(), text.as_str()))
-            .collect();
+        let documents = super::paths::Digests::of(documents);
         Self {
-            machine: machine_digest(
-                &documents.machine.text,
-                documents.exploration.model.features.as_deref(),
-            ),
-            properties: properties_digest(&documents.properties.text, &observers, &promise),
-            exploration: digest(&[documents.exploration.text.as_bytes()]),
+            machine: documents.machine,
+            properties: documents.properties,
+            exploration: documents.exploration,
             tool: tool_digest(),
         }
     }
@@ -115,7 +102,7 @@ impl Digests {
 
 /// The sha256 of `parts`, each led by its length, so that two sequences of
 /// parts with the same bytes in other places differ.
-fn digest(parts: &[&[u8]]) -> String {
+pub(super) fn digest(parts: &[&[u8]]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
         hasher.update((part.len() as u64).to_le_bytes());
@@ -760,7 +747,7 @@ fn judge_coverage(
 /// promise the properties declare the machine refines (docs/adr/0156, D6)
 /// into `dir`, where every run reads them beside the semantics each run is
 /// staged with (`super::stage_modules`).
-fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
+pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
     let promise = written
         .refinement
         .iter()
@@ -786,11 +773,11 @@ fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalErr
 }
 
 /// The runs of one judgement, over the modules staged once.
-struct Runner<'a> {
-    tools: tlc::Tools<'a>,
-    sources: &'a Path,
-    written: &'a PropertiesModule,
-    resources: tlc::Resources,
+pub(super) struct Runner<'a> {
+    pub(super) tools: tlc::Tools<'a>,
+    pub(super) sources: &'a Path,
+    pub(super) written: &'a PropertiesModule,
+    pub(super) resources: tlc::Resources,
 }
 
 impl Runner<'_> {
@@ -802,7 +789,7 @@ impl Runner<'_> {
     /// refuses that step, and is a bound the search reached besides, since
     /// the model does not take the step; one it does not declare is a bound
     /// reached alone.
-    fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
+    pub(super) fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
         if !self.written.arrives_settled {
             return Ok((self.holding()?, None));
         }
@@ -911,11 +898,22 @@ impl Runner<'_> {
 
     /// One run of `spec` checking `check`.
     fn run(&self, spec: Spec, check: Check<'_>) -> Result<tlc::Answer, FormalError> {
-        let config_name = format!("{}.cfg", self.written.module);
+        self.run_module(&self.written.module, spec, check)
+    }
+
+    /// One run of `spec` checking `check` over `module`, a module staged
+    /// beside the properties module that extends it.
+    pub(super) fn run_module(
+        &self,
+        module: &str,
+        spec: Spec,
+        check: Check<'_>,
+    ) -> Result<tlc::Answer, FormalError> {
+        let config_name = format!("{module}.cfg");
         tlc::run(&tlc::Run {
             tools: self.tools,
             sources: self.sources,
-            module: &self.written.module,
+            module,
             config_name: &config_name,
             config_text: &self.written.config(spec, check),
             extra: &[],
@@ -1031,7 +1029,7 @@ fn with_scenario(verdict: Verdict, output: &str, rows: &[Option<Fired>]) -> Verd
 
 /// The scenario of the behaviour TLC reports in `output`, the machine's rows
 /// numbered as `rows` names them.
-fn scenario_of(output: &str, rows: &[Option<Fired>]) -> Result<RunTrace, String> {
+pub(super) fn scenario_of(output: &str, rows: &[Option<Fired>]) -> Result<RunTrace, String> {
     behaviour::read(output).and_then(|read| behaviour::scenario(&read, rows))
 }
 
@@ -1090,7 +1088,7 @@ fn account(output: &str) -> String {
 
 /// Why a run judged nothing: what it was to decide, TLC's status, and the end
 /// of what it printed.
-fn not_answered(what: &str, status: i32, output: &str) -> String {
+pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
     let lines: Vec<&str> = output.lines().collect();
     let tail = lines[lines.len().saturating_sub(12)..].join("\n");
     format!("TLC answered {status} where it was to decide {what}:\n{tail}")

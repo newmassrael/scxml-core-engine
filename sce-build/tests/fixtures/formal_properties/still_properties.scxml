@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D16: what the machine with no written transition promises:
+     it stays where it starts. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="still_properties">
+  <sce:machine src="still.scxml"/>
+  <sce:guarantee>
+    <sce:always req="STILL-1" cond="In('idle')"/>
+  </sce:guarantee>
+</scxml>

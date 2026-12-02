@@ -673,6 +673,29 @@ fn probes(fx: &Fixtures) -> Vec<(String, Vec<String>, Option<String>)> {
         ],
         None,
     );
+    // A suite of paths that runs none: a machine with no written transition
+    // has no row a path could take, refused before any search
+    // (docs/adr/0156, D16).
+    add(
+        "formal/no-paths",
+        vec![
+            s("formal"),
+            s("paths"),
+            s("--properties"),
+            properties
+                .join("still_properties.scxml")
+                .display()
+                .to_string(),
+            s("--exploration"),
+            properties
+                .join("still_exploration.scxml")
+                .display()
+                .to_string(),
+            s("--suite"),
+            fx.path("suite"),
+        ],
+        None,
+    );
     add(
         "cli/check-trace-missing-trace",
         vec![s("check-trace"), runtime_suite, fx.path("nope.json")],

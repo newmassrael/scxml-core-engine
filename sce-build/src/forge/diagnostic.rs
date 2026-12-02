@@ -3265,6 +3265,11 @@ pub enum DiagnosticCode {
     /// nothing (docs/adr/0115, D15).
     #[serde(rename = "formal/property-refused")]
     FormalPropertyRefused,
+    /// A suite of a machine's paths that runs none, which `sce-codegen formal
+    /// paths` refuses by name: a selection that came back empty, or a lane that
+    /// replayed none of the suite's paths (docs/adr/0156, D16).
+    #[serde(rename = "formal/no-paths")]
+    FormalNoPaths,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -4839,6 +4844,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalNoTranslation,
         FormalIsolation,
         FormalPropertyRefused,
+        FormalNoPaths,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -5236,6 +5242,7 @@ impl DiagnosticCode {
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
+            FormalNoPaths => Some("ADR 0156 D16"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -6721,6 +6728,7 @@ impl DiagnosticCode {
             | FormalNoTranslation
             | FormalIsolation
             | FormalPropertyRefused
+            | FormalNoPaths
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -7416,6 +7424,7 @@ impl DiagnosticCode {
             FormalNoTranslation => "formal/no-translation",
             FormalIsolation => "formal/isolation",
             FormalPropertyRefused => "formal/property-refused",
+            FormalNoPaths => "formal/no-paths",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -22459,6 +22468,14 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:c1f0189123ca6da2","code":"formal/property-refused","stage":"formal","spec":"ADR 0115 D15","message":"p.scxml: 1 propert(y/ies) are refused for what they say: `REQ-1` (<sce:always>): an assumption about the machine itself: it reads In('s0'), and an assumption is of what the environment does, the event that comes (_event.name), never of what the machine decides","actual":"p.scxml"}"#,
             ),
+            (
+                "formal/no-paths",
+                FormalError::NoPaths {
+                    subject: "turnstile_properties.scxml".into(),
+                    why: vec!["the machine has no written transition, so no row is a goal".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:0ae74e939c75149d","code":"formal/no-paths","stage":"formal","spec":"ADR 0156 D16","message":"turnstile_properties.scxml: no path is run: the machine has no written transition, so no row is a goal","actual":"turnstile_properties.scxml"}"#,
+            ),
         ]
     }
 
@@ -23982,6 +23999,9 @@ mod tests {
             | FormalNoTranslation
             // The repair is a property that says something: no candidate list.
             | FormalPropertyRefused
+            // The repair is a machine with a row a path can take, an exploration
+            // that reaches one, or a lane's runs recorded: no candidate list.
+            | FormalNoPaths
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -24950,6 +24970,7 @@ mod tests {
                 | FormalDeclaration | FormalVerdict | FormalToolUnavailable
                 | FormalToolOutOfMemory
                 | FormalNoTranslation | FormalIsolation | FormalPropertyRefused
+                | FormalNoPaths
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -25185,9 +25206,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            627,
+            628,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 627 distinct variants to match the DiagnosticCode \
+             expected 628 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -26144,6 +26165,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // The judge of a document's properties reads a properties document,
             // no statechart this harness drives.
             | FormalPropertyRefused
+            // The paths of a machine are chosen over its properties document, and
+            // a suite's replays are judged over files: no statechart this harness
+            // drives.
+            | FormalNoPaths
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.
