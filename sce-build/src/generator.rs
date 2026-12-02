@@ -8028,6 +8028,8 @@ mod tests {
     /// on every path is the head the lowering gave for the first element
     /// (`Action::native_loop_first`), not a `for` clippy refuses as one that
     /// never loops; a body that can reach a second element keeps its `for`.
+    /// No body writes the list, so every loop walks it where it stands and
+    /// none copies it.
     #[test]
     fn rust_runs_a_native_foreach_body_that_always_ends_its_block_for_the_first_element_only() {
         let mut model = parse(STATIC_FOREACH_BODY_ENDS_SCXML);
@@ -8044,28 +8046,29 @@ mod tests {
             "statements after a terminating statement: {unreachable:?}\n{rust}"
         );
         assert_eq!(
-            rust.matches(".clone().into_iter().enumerate().next() {")
+            rust.matches("if let Some(sce_position_of_i) = (0..self.picked.len()).next() {")
                 .count(),
             1,
             "the indexed body that ends runs for the first element\n{rust}"
         );
         assert_eq!(
-            rust.matches(".clone().into_iter().enumerate() {").count(),
-            0,
-            "and is not walked by a loop\n{rust}"
-        );
-        assert_eq!(
-            rust.matches(".clone().into_iter().next() {").count(),
+            rust.matches("if let Some(sce_position_of_v) = (0..self.picked.len()).next() {")
+                .count(),
             1,
             "the body without an index that ends runs for the first element\n{rust}"
         );
         assert_eq!(
             rust.lines()
                 .map(str::trim)
-                .filter(|line| line.starts_with("for ") && line.ends_with(".clone() {"))
-                .count(),
-            1,
-            "the body that can reach a second element keeps its loop\n{rust}"
+                .filter(|line| line.starts_with("for ") && line.contains("self.picked"))
+                .collect::<Vec<_>>(),
+            ["for sce_position_of_v in 0..self.picked.len() {"],
+            "the body that can reach a second element keeps its loop, and the others none\n{rust}"
+        );
+        assert_eq!(
+            rust.matches("self.picked.clone()").count(),
+            0,
+            "a list no body writes is never copied\n{rust}"
         );
         let raises = |spelled: &str| raises_of(&rust, "EventWithMetadata::new(", spelled);
         assert_eq!(raises("Event::Never)"), 0, "what follows the end\n{rust}");

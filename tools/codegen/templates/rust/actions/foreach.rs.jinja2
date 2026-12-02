@@ -14,8 +14,9 @@
 #}
 {% set foreach_ends_block = in_action_block is defined and in_action_block %}
 {# A sce-static document's <foreach> over a list variable (SCE Accepted Subset
-   §2.15): a native `for` over a copy of the typed elements, lowered ahead of
-   the template by `forge::static_lowering`. A body element that raised its own
+   §2.15): a native `for` over the typed elements, lowered ahead of the
+   template by `forge::static_lowering`, which walks a copy of the list only
+   where the body writes it and the list where it stands otherwise. A body element that raised its own
    error leaves the enclosing `'action_block` from inside the loop, which ends
    the block that holds the <foreach> as §scxml-4.9 asks. #}
 {% if action.native_loop %}
