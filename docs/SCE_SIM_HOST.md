@@ -7,8 +7,8 @@ run ends, and the text of the schedule every run writes (`sce-sim-schedule.v1`,
 `schemas/sce-sim-schedule.v1.schema.json`). A host that differs from it on any point writes another
 schedule for the same seed, and the conformance kit (`tests/forge/conformance/sim_host/`) refuses it.
 
-The C11 host (`backends/c/sim`, the library `sce_c_sim`) is its first implementation; the Rust world
-(`backends/rust/world`) moves onto it in ADR 0178 order step 4.
+The C11 host (`backends/c/sim`, the library `sce_c_sim`) is its first implementation and the Rust host
+(`sce_rust_world::sim`, in `backends/rust/world`) its second; the kit holds both to the same bytes.
 
 ## 1. The generator
 
@@ -39,7 +39,7 @@ the 64-bit unsigned division every lane has, so every lane computes the same ref
 ### 1.2 Test vectors
 
 Every lane's host reproduces these; the kit holds them as data (the `generator` member of
-`tests/forge/conformance/sim_host/kit.json`), which the C11 test reads.
+`tests/forge/conformance/sim_host/kit.json`), which the C11 and the Rust tests read.
 
 | Seed | First four draws |
 |---|---|
@@ -109,7 +109,8 @@ give, and only those (ADR 0178 D5).
 ### 2.3 Time
 
 All machines read one clock, the host's, which only the host moves (each C11 machine is started on
-`sce_clock_following` of it). When no actor is runnable and an entry is due later, the clock moves to the
+`sce_clock_following` of it; the Rust host starts each machine on `SceClock::Manual` at its own instant and
+moves every machine's clock with its own by `follow_clock`). When no actor is runnable and an entry is due later, the clock moves to the
 earliest due instant (next-event time advance, Law and Kelton). That is no choice: it is a step with one
 alternative, written as a `time` entry. A script may move the clock to any instant after the present one
 and no later than the earliest due instant.
@@ -182,9 +183,12 @@ Before each step the host, in this order:
    `time_ms`, where the run ends at that bound. Otherwise section 3 chooses the step.
 
 A bound of 0 is no bound. A machine step that tells the host more than the host has room to hold
-(`SCE_SIM_MAX_TOLD` in the C11 host; a lane names its own) ends the run at the bound `told`, with that
-limit; the step is counted and not written, since its entry would be incomplete. A machine that reads the wall clock ends the run as `wall_clock`: the host's
-link-time clock is a trap that writes the end of the schedule and stops the process (ADR 0178 D4).
+(`SCE_SIM_MAX_TOLD` in the C11 host, `TOLD_ROOM` or the room `Host::with_told_room` names in the Rust host;
+a lane names its own) ends the run at the bound `told`, with that limit; the step is counted and not written,
+since its entry would be incomplete. A machine that reads the wall clock ends the run as `wall_clock`: the
+host's link-time clock is a trap that writes the end of the schedule and stops the process (ADR 0178 D4). A
+host whose machines cannot read it, as the Rust host's cannot, since the host sets each machine's clock
+before the machine starts, never ends so.
 
 ## 6. A script
 
