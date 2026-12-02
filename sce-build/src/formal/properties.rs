@@ -878,9 +878,7 @@ fn observer_machine(number: usize, prefix: &str) -> String {
          THEN {prefix}Settle({instance}!TakeEvent([m EXCEPT !.intq = Tail(@), !.event = Head(m.intq)]).m)\n    \
          ELSE m\n\n\
          {prefix}Start ==\n    \
-         LET m0 == [conf |-> {{}}, hist |-> [h \\in {instance}!Histories |-> {{}}],\n               \
-         data |-> {prefix}Data0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,\n               \
-         event |-> NoEvent, phase |-> \"loop\"]\n    \
+         LET m0 == [{instance}!Unstarted EXCEPT !.phase = \"loop\"]\n    \
          IN {prefix}Settle({instance}!EnterStates(<<{instance}!InitialOf[Root]>>, m0).m)\n\n\
          {prefix}Take(m, e) ==\n    \
          IF e = NoEvent \\/ m.phase # \"loop\" THEN m\n    \
@@ -2314,6 +2312,81 @@ mod tests {
             "ObserversTaking(os, e) == <<Obs1Take(os[1], e)>>\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// The fields of the record Appendix D defines the operator `name` as
+    /// (`name == [field |-> value, ...]`), each with the value written, in the
+    /// order written.
+    fn record_of(semantics: &str, name: &str) -> Vec<(String, String)> {
+        let head = format!("\n{name} == [");
+        let start = semantics
+            .find(&head)
+            .unwrap_or_else(|| panic!("Appendix D defines {name} as a record"));
+        let mut parts = Vec::new();
+        let mut depth = 0usize;
+        let mut part = String::new();
+        for c in semantics[start + head.len()..].chars() {
+            match c {
+                ']' if depth == 0 => break,
+                ',' if depth == 0 => {
+                    parts.push(std::mem::take(&mut part));
+                    continue;
+                }
+                '[' | '{' | '(' => depth += 1,
+                ']' | '}' | ')' => depth -= 1,
+                _ => {}
+            }
+            part.push(c);
+        }
+        parts.push(part);
+        parts
+            .iter()
+            .map(|written| {
+                let (field, value) = written
+                    .split_once("|->")
+                    .unwrap_or_else(|| panic!("{written:?} of {name} is no field"));
+                (field.trim().to_string(), value.trim().to_string())
+            })
+            .collect()
+    }
+
+    /// docs/adr/0115, D15: an observer starts from the record Appendix D's own
+    /// start is, `Unstarted`, which has every field of `Machine`. Turns red
+    /// if an observer's start is written as a record of its own again, which
+    /// a field Appendix D adds to `Machine` leaves without it (`calls`, for
+    /// ADR 0156 D17, left TLC unable to evaluate any observed judgement), if
+    /// `Unstarted` lacks a field `Machine` has, or if `Init` gives a
+    /// variable a value `Unstarted` does not hold.
+    #[test]
+    fn an_observer_starts_from_the_record_appendix_d_starts_from() {
+        let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
+        let text = &written.text;
+        assert!(
+            text.contains(
+                "Obs1Start ==\n    LET m0 == [Observer1!Unstarted EXCEPT !.phase = \"loop\"]\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("intq |->"),
+            "a machine record written apart in\n{text}"
+        );
+
+        let semantics = crate::formal::document_model::SEMANTICS_MODULES[0].1;
+        let machine = record_of(semantics, "Machine");
+        let unstarted = record_of(semantics, "Unstarted");
+        let fields = |record: &[(String, String)]| -> BTreeSet<String> {
+            record.iter().map(|(field, _)| field.clone()).collect()
+        };
+        assert!(
+            fields(&machine).contains("conf") && fields(&machine).contains("calls"),
+            "the control: Machine is read as the record it is: {machine:?}"
+        );
+        assert_eq!(fields(&unstarted), fields(&machine));
+        for (field, variable) in machine.iter().filter(|(field, _)| field != "calls") {
+            let given = format!("    /\\ {variable} = Unstarted.{field}\n");
+            assert!(semantics.contains(&given), "Init does not say {given:?}");
         }
     }
 
