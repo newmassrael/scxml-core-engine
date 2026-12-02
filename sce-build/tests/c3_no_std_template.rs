@@ -329,7 +329,11 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
     // exit set or entry walk of its own — nor the collections one would need,
     // nor the structure the runtime reads from the tables. It used to carry a
     // whole second microstep for exactly this shape, with its own dedup set
-    // and buffers.
+    // and buffers. The chart is of the compiled class, so the machine a host
+    // names is printed after the policy as its own body (docs/adr/0168, stage
+    // 3), which keeps its configuration as bits and answers
+    // `get_active_states` from them; what is held here is the policy the
+    // runtime's microstep reads, everything before that machine.
     //
     // The chart is p(0) > r1(1), r2(2), and its rows are r1's `go` (0), r2's
     // `go` (1) and the document's initial transition (2). Its one event, `go`,
@@ -338,6 +342,10 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
     let model = parse(PARALLEL_FSM, "parallel_microstep");
     for no_std in [false, true] {
         let code = generate(&model, &template_dir(), no_std).expect("render");
+        let policy = code
+            .split_once("// The machine a host names (docs/adr/0159)")
+            .map(|(policy, _)| policy)
+            .expect("the machine a host names is printed after the policy");
         for expected in [
             "selection: Some(SelectionRows {",
             "first_written: &[TransitionId(0), TransitionId(0), TransitionId(1), TransitionId(2)],",
@@ -385,7 +393,7 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
             "fn guard_holds(",
         ] {
             assert!(
-                !code.contains(procedure),
+                !policy.contains(procedure),
                 "emit (no_std={no_std}) must not carry `{procedure}` — the microstep is the runtime's"
             );
         }
