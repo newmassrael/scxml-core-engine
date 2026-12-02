@@ -59,13 +59,17 @@ impl<'f> TableHook<'f> for NoHook {
     }
 }
 
+/// A marker that holds `'f` invariant: an entry's borrows of the frame are
+/// neither lengthened nor shortened by a coercion of the entry that lends them.
+type FrameInvariant<'f> = fn(&'f ()) -> &'f ();
+
 /// An entry a hook is shown: a value of the type whose table's key it carries,
 /// borrowed for `'e`, whose borrows of the frame live for `'f`.
 #[derive(Clone, Copy)]
 pub struct ShownEntry<'e, 'f> {
     key: &'static TableKey,
     value: NonNull<u8>,
-    lent: PhantomData<(&'e (), fn(&'f ()) -> &'f ())>,
+    lent: PhantomData<(&'e (), FrameInvariant<'f>)>,
 }
 
 impl<'e, 'f> ShownEntry<'e, 'f> {
