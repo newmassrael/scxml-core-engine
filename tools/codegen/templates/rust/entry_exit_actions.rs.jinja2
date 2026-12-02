@@ -238,7 +238,7 @@
                         Err(_) => {
                             ::sce_rust_runtime::sce_log_error!("Donedata param '{{ param.name | escape_rust }}' overflowed or failed");
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <param name='{{ param.name | escape_rust }}'> failed to evaluate"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <param name='{{ param.name | escape_rust }}'> failed to evaluate");
 {% endif %}
                         }
                     }
@@ -255,7 +255,7 @@
                     // error.execution, and this pair is ignored.
                     ::sce_rust_runtime::sce_log_error!("Donedata param '{{ param.name | escape_rust }}': empty location");
 {% if 'error.execution' in model.events %}
-                    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<donedata> <param name='{{ param.name | escape_rust }}'> has an empty location"));
+                    engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<donedata> <param name='{{ param.name | escape_rust }}'> has an empty location");
 {% endif %}
 {% else %}
                     match se.evaluate_expression(&sid, "{{ param_expr | to_lua_expr | escape_rust }}") {
@@ -270,7 +270,7 @@
                         Err(e) => {
                             ::sce_rust_runtime::sce_log_error!("Donedata param '{{ param.name | escape_rust }}' eval failed: {}", e);
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <param name='{{ param.name | escape_rust }}'> failed to evaluate"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <param name='{{ param.name | escape_rust }}'> failed to evaluate");
 {% endif %}
                         }
                     }
@@ -306,7 +306,7 @@
                         Err(_) => {
                             ::sce_rust_runtime::sce_log_error!("Donedata content expr overflowed or failed");
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <content expr> failed to evaluate"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <content expr> failed to evaluate");
 {% endif %}
                             ::sce_rust_runtime::ScriptValue::String(String::new())
                         }
@@ -347,7 +347,7 @@
                         Err(e) => {
                             ::sce_rust_runtime::sce_log_error!("Donedata content expr eval failed: {}", e);
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <content expr> failed to evaluate"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<donedata> <content expr> failed to evaluate");
 {% endif %}
                         }
                     }
@@ -367,11 +367,9 @@
 {% if 'done.state.' ~ state.parent in model.events %}
 {% if state.donedata %}
                 // W3C SCXML 5.5: Carry evaluated donedata in done.state event
-                let mut done_meta = sce_rust_runtime::EventWithMetadata::new({{ machine_name }}Event::{{ ('done.state.' ~ state.parent) | to_event_variant }});
-                done_meta.set_event_data(&done_event_data);
-                engine.raise(done_meta);
+                engine.raise_with({{ machine_name }}Event::{{ ('done.state.' ~ state.parent) | to_event_variant }}, |done_meta| done_meta.set_event_data(&done_event_data));
 {% else %}
-                engine.raise(sce_rust_runtime::EventWithMetadata::new({{ machine_name }}Event::{{ ('done.state.' ~ state.parent) | to_event_variant }}));
+                engine.raise_event({{ machine_name }}Event::{{ ('done.state.' ~ state.parent) | to_event_variant }});
 {% endif %}
 {% endif %}
 {% if model.has_parallel_states and state.parent in model.states and model.states[state.parent].parent %}
@@ -386,7 +384,7 @@
                 // state already.
                 if engine.is_state_in_final_state({{ machine_name }}State::{{ grandparent_id | to_state_variant }}) {
 {% if 'done.state.' ~ grandparent_id in model.events %}
-                    engine.raise(sce_rust_runtime::EventWithMetadata::new({{ machine_name }}Event::{{ ('done.state.' ~ grandparent_id) | to_event_variant }}));
+                    engine.raise_event({{ machine_name }}Event::{{ ('done.state.' ~ grandparent_id) | to_event_variant }});
 {% endif %}
                 }
 {% endif %}

@@ -148,7 +148,7 @@ fn expectations() -> Vec<Expectation> {
             host_seam: "pub fn new(actions: A)",
             receiver: "self.actions.",
             payload_guard: "match sce_event_data {",
-            error_arm: "_ => { engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(\
+            error_arm: "_ => { engine.raise_platform_error(\
                         StatechartNativeActionEvent::ErrorExecution,",
             method: snake,
         },

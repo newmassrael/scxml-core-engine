@@ -62,7 +62,9 @@
 //! this analysis counts it. A new caller belongs in this list and in the walk
 //! below, or in the refusals that make the bound not proven.
 //!
-//! The generated code (`tools/codegen/templates/rust`), each `engine.raise(`:
+//! The generated code (`tools/codegen/templates/rust`), each `engine.raise_event(`,
+//! `engine.raise_with(` and `engine.raise_platform_error` (`_for_send`), which
+//! build the event in a call of their own and queue it through `Engine::raise`:
 //!
 //! - `actions/raise.rs.jinja2`: `<raise>`, its event; both profiles. One.
 //! - `actions/send.rs.jinja2`: a `<send>` to `#_internal`, its event (under

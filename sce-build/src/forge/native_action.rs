@@ -2158,9 +2158,9 @@ fn guard_payload(
             let enum_name = crate::forge::generator::rust_event_data_enum(machine_name);
             let otherwise = if raises_error {
                 format!(
-                    "engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(\
+                    "engine.raise_platform_error(\
                      {machine_name}Event::ErrorExecution, \
-                     ::sce_rust_runtime::ErrorReason::PayloadRefused, {msg:?})); "
+                     ::sce_rust_runtime::ErrorReason::PayloadRefused, {msg:?}); "
                 )
             } else {
                 String::new()

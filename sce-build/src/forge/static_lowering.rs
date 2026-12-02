@@ -7827,8 +7827,8 @@ impl StaticTarget for RustTarget {
     }
     fn raise_execution_error(&self, machine: &str, reason: &str, message: &str) -> String {
         format!(
-            "engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({machine}Event::{}, \
-             ::sce_rust_runtime::ErrorReason::{}, \"{}\"));",
+            "engine.raise_platform_error({machine}Event::{}, \
+             ::sce_rust_runtime::ErrorReason::{}, \"{}\");",
             filters::to_event_variant("error.execution".to_string()),
             crate::forge::enum_naming::variant_ident(
                 crate::generator::Language::Rust,

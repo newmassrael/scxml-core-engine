@@ -88,8 +88,11 @@ const BACKENDS: &[Backend] = &[
         bypass: &[
             "EventWithMetadata::new({{ machine_name }}Event::{{ 'error.execution'",
             "EventWithMetadata::new({{ machine_name }}Event::{{ 'error.communication'",
+            // The carrier built in the frame of the content that raises it,
+            // which holds the machine's payload sum (docs/adr/0175, D8).
+            "EventWithMetadata::platform_error(",
         ],
-        entry_point: "EventWithMetadata::platform_error(event, reason, detail)",
+        entry_point: "EngineState::raise_platform_error(event, reason, detail)",
     },
     Backend {
         dir: "go",

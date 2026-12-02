@@ -12,6 +12,13 @@
 {# W3C SCXML 5.7: `<param>` collection is shared with the host invoke; see
    `param_macros.rs.jinja2`. #}
 {% from 'param_macros.rs.jinja2' import collect_params_into %}
+{# The error a `<send>` raises, naming the send by its id when `carries_id`;
+   the detail is the call block's text, a Rust string expression. Built and
+   raised by one call of the engine, so the frame of the content holding this
+   element holds no event (docs/adr/0175, D8). #}
+{% macro raise_send_error(machine_name, error_event, reason, carries_id) -%}
+{% if carries_id %}engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ error_event | to_event_variant }}, {{ reason }}, {{ caller() }});{% else %}engine.raise_platform_error({{ machine_name }}Event::{{ error_event | to_event_variant }}, {{ reason }}, {{ caller() }});{% endif %}
+{%- endmacro %}
 {# §scxml-C-1: the sender of an event this session sends — its own session,
    whose published location the SCXML processor writes as `_event.origin`, the
    location a reply goes back to (docs/adr/0090). One spelling for every arm
@@ -43,14 +50,14 @@
     engine.send_named_external(&_send_event_name, Some({{ delay_rs }}), &send_id, event_data, &{{ self_sender(no_std) }});
 {% endif %}
 {% elif action.event %}
-    {
-        let mut meta = sce_rust_runtime::EventWithMetadata::new({{ machine_name }}Event::{{ action.event | to_event_variant }});
-        // W3C SCXML 5.10.1 + C.1: External send — the sendid, and the pair the
-        // SCXML processor writes for this session's send (docs/adr/0090)
+    // W3C SCXML 5.10.1 + C.1: External send — the sendid, and the pair the
+    // SCXML processor writes for this session's send (docs/adr/0090). The
+    // event is built in the engine's call, so this frame holds none of it
+    // (docs/adr/0175, D8).
+    engine.raise_external_with({{ machine_name }}Event::{{ action.event | to_event_variant }}, |meta| {
         meta.metadata = sce_rust_runtime::EventMetadata::sent_by_session(send_id, {{ self_sender(no_std) }});
         meta.set_event_data(event_data);
-        engine.raise_external_with_meta(meta);
-    }
+    });
 {% elif dyn_event %}
     engine.send_named_external(&_send_event_name, None, &send_id, event_data, &{{ self_sender(no_std) }});
 {% endif %}
@@ -135,9 +142,7 @@
         // support — the act it asked for was performed by nobody. Same
         // event, so a wiring mistake cannot read as success.
         if __sce_served.is_none() && !engine.has_event_processor("{{ processor_type | escape_rust }}") {
-            let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, "<send type='{{ processor_type }}'> names a processor the host declared but never registered");
-            {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-            engine.raise(err_meta);
+            {% call raise_send_error(machine_name, 'error.execution', '::sce_rust_runtime::ErrorReason::ProcessorUnregistered', model.needs_script_engine) %}"<send type='{{ processor_type }}'> names a processor the host declared but never registered"{% endcall %}
         }
 {% else %}
         let _ = __sce_served;
@@ -182,9 +187,7 @@
     // every engine.
 {% if 'error.execution' in model.events %}
     {
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendDelayInvalid, "<send> delay is not a CSS2 time");
-        err_meta.carry_send_id(send_id);
-        engine.raise(err_meta);
+        engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendDelayInvalid, "<send> delay is not a CSS2 time");
     }
 {% endif %}
     let _ = send_id;  // the refusal may carry no error event to name it
@@ -461,9 +464,7 @@
     if let Some((__sce_reason, __sce_why)) = _send_arg_error {
         ::sce_rust_runtime::sce_log_error!("{}", __sce_why);
 {% if 'error.execution' in model.events %}
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, __sce_reason, __sce_why);
-        err_meta.carry_send_id(send_id);
-        engine.raise(err_meta);
+        engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, __sce_reason, __sce_why);
 {% endif %}
 {% if in_block %}
         break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -502,9 +503,7 @@
         // W3C SCXML C.1 (test 496, 521): a target that names nothing raises
         // error.communication.
 {% if 'error.communication' in model.events %}
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send> targetexpr evaluated to nothing{% if action.native_target %}, or to a route the send does not declare{% endif %}, so there is no target to reach");
-        err_meta.carry_send_id(send_id);
-        engine.raise(err_meta);
+        engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send> targetexpr evaluated to nothing{% if action.native_target %}, or to a route the send does not declare{% endif %}, so there is no target to reach");
 {% endif %}
 {% if in_block %}
         break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -537,11 +536,7 @@
 {% if action.send_type_unsupported %}
     // W3C SCXML 6.2: Unsupported send type "{{ action.send_type }}" raises error.execution
 {% if 'error.execution' in model.events %}
-    {
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTypeUnsupported, "<send type='{{ action.send_type }}'> names a processor this platform does not support");
-        {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-        engine.raise(err_meta);
-    }
+    {% call raise_send_error(machine_name, 'error.execution', '::sce_rust_runtime::ErrorReason::SendTypeUnsupported', model.needs_script_engine) %}"<send type='{{ action.send_type }}'> names a processor this platform does not support"{% endcall %}
 {% endif %}
 {% if in_block %}
     let _ = send_id;  // the refusal may carry no error event to name it
@@ -557,9 +552,7 @@
 {% if 'error.execution' in model.events %}
     {
         // W3C SCXML 6.2.4/5.10: test 332 — the error event MUST carry the sendid
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTargetInvalid, "<send target='{{ action.target }}'> is not a target this processor can address");
-        {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-        engine.raise(err_meta);
+        {% call raise_send_error(machine_name, 'error.execution', '::sce_rust_runtime::ErrorReason::SendTargetInvalid', model.needs_script_engine) %}"<send target='{{ action.target }}'> is not a target this processor can address"{% endcall %}
     }
 {% endif %}
 {% if in_block %}
@@ -570,11 +563,7 @@
 {% elif not action.send_type_host_served and action.send_type == 'http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor' and not action.target and not action.targetexpr %}
     // W3C SCXML C.2: BasicHTTP without target raises error.communication
 {% if 'error.communication' in model.events %}
-    {
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::HttpTargetInvalid, "<send> over BasicHTTPEventProcessor has no target to post to");
-        {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-        engine.raise(err_meta);
-    }
+    {% call raise_send_error(machine_name, 'error.communication', '::sce_rust_runtime::ErrorReason::HttpTargetInvalid', model.needs_script_engine) %}"<send> over BasicHTTPEventProcessor has no target to post to"{% endcall %}
 {% endif %}
 {% if in_block %}
     let _ = send_id;  // the refusal may carry no error event to name it
@@ -585,11 +574,7 @@
     // W3C SCXML C.1 + 6.4: no invocation of this document is called
     // "{{ static_target | slice_from(2) }}", so the target reaches nobody:
     // error.communication, nothing delivered, the block ended.
-    {
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send target='{{ static_target | escape_rust }}'> names no invocation of this session");
-        {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-        engine.raise(err_meta);
-    }
+    {% call raise_send_error(machine_name, 'error.communication', '::sce_rust_runtime::ErrorReason::TargetUnreachable', model.needs_script_engine) %}"<send target='{{ static_target | escape_rust }}'> names no invocation of this session"{% endcall %}
 {% if in_block %}
     let _ = send_id;  // the refusal may carry no error event to name it
     break 'action_block;
@@ -604,9 +589,7 @@
     if !sce_rust_runtime::helpers::send::is_supported_send_type(sce_rust_runtime::helpers::scxml_constants::BASIC_HTTP_EVENT_PROCESSOR_TYPE) {
         ::sce_rust_runtime::sce_log_error!("<send type='{{ action.send_type }}'>: this build has no BasicHTTP processor (sce-rust-runtime's `http-send` feature)");
 {% if 'error.execution' in model.events %}
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTypeUnsupported, "<send type='{{ action.send_type }}'> names a processor this platform does not support");
-        err_meta.carry_send_id(send_id);
-        engine.raise(err_meta);
+        engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTypeUnsupported, "<send type='{{ action.send_type }}'> names a processor this platform does not support");
 {% endif %}
 {% if in_block %}
         break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -683,16 +666,12 @@
    named as such: a value the event cannot carry. #}
                 ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' is short of its field's lower count");
 {% if 'error.execution' in model.events %}
-                let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send> <param name='{{ param.name | escape_rust }}'> holds fewer elements than the {{ param.native_send_least }} its field's type declares, so the event is not sent");
-                err_meta.carry_send_id(send_id);
-                engine.raise(err_meta);
+                engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send> <param name='{{ param.name | escape_rust }}'> holds fewer elements than the {{ param.native_send_least }} its field's type declares, so the event is not sent");
 {% endif %}
 {% else %}
                 ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' overflowed or failed, so the event is not sent");
 {% if 'error.execution' in model.events %}
-                let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> <param name='{{ param.name | escape_rust }}'> could not be computed, so the event is not sent");
-                err_meta.carry_send_id(send_id);
-                engine.raise(err_meta);
+                engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> <param name='{{ param.name | escape_rust }}'> could not be computed, so the event is not sent");
 {% endif %}
 {% endif %}
                 break 'action_block;
@@ -709,7 +688,7 @@
             Err(e) => {
                 ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' eval failed: {}", e);
 {% if 'error.execution' in model.events %}
-                engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read"));
+                engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read");
 {% endif %}
                 // W3C SCXML 5.7.1: the pair is left out; 4.9: the block stops after the send.
                 _param_failed = true;
@@ -725,7 +704,7 @@
             Err(e) => {
                 ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' location read failed: {}", e);
 {% if 'error.execution' in model.events %}
-                engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read"));
+                engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read");
 {% endif %}
                 // W3C SCXML 5.7.1: the pair is left out; 4.9: the block stops after the send.
                 _param_failed = true;
@@ -736,7 +715,7 @@
         // model — reported, and the pair left out.
         ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' names no location");
 {% if 'error.execution' in model.events %}
-        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read"));
+        engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read");
 {% endif %}
         _param_failed = true;
 {% endif %}
@@ -821,7 +800,7 @@
         Err(_) => {
             ::sce_rust_runtime::sce_log_error!("send contentexpr overflowed or failed");
 {% if 'error.execution' in model.events %}
-            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> contentexpr failed to evaluate"));
+            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> contentexpr failed to evaluate");
 {% endif %}
             _param_failed = true;
             ::sce_rust_runtime::ScriptValue::String(String::new())
@@ -848,7 +827,7 @@
             Err(e) => {
                 ::sce_rust_runtime::sce_log_error!("send contentexpr eval failed: {}", e);
 {% if 'error.execution' in model.events %}
-                engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> contentexpr failed to evaluate"));
+                engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> contentexpr failed to evaluate");
 {% endif %}
                 _param_failed = true;
                 ::sce_rust_runtime::helpers::event_data::script_value_to_json(&sce_rust_runtime::ScriptValue::String(String::new()))
@@ -911,16 +890,12 @@
     ) {
         Ok(entry) => {
             engine.record_journal_entry(entry);
-            let mut meta = sce_rust_runtime::EventWithMetadata::new({{ machine_name }}Event::{{ action.event | to_event_variant }});
-            meta.set_event_data(event_data);
-            engine.raise(meta);
+            engine.raise_with({{ machine_name }}Event::{{ action.event | to_event_variant }}, |meta| meta.set_event_data(event_data));
         }
         Err(why) => {
             ::sce_rust_runtime::sce_log_error!("<send type=\"sce:journal\" event=\"{{ action.event | escape_rust }}\"> has no entry: {}", why);
 {% if 'error.execution' in model.events %}
-            let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send type=\"sce:journal\"> carries a record that has no encoding, so the fact is not said");
-            err_meta.carry_send_id(send_id);
-            engine.raise(err_meta);
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send type=\"sce:journal\"> carries a record that has no encoding, so the fact is not said");
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -945,11 +920,7 @@
     engine.send_named_internal(&_send_event_name, Some({{ delay_rs }}), &send_id, event_data, &{{ self_sender(no_std) }});
 {% endif %}
 {% elif action.event %}
-    {
-        let mut meta = sce_rust_runtime::EventWithMetadata::new({{ machine_name }}Event::{{ action.event | to_event_variant }});
-        meta.set_event_data(event_data);
-        engine.raise(meta);
-    }
+    engine.raise_with({{ machine_name }}Event::{{ action.event | to_event_variant }}, |meta| meta.set_event_data(event_data));
 {% elif dyn_event %}
     engine.send_named_internal(&_send_event_name, None, &send_id, event_data, &{{ self_sender(no_std) }});
 {% endif %}
@@ -965,9 +936,7 @@
         // W3C SCXML C.2: Validate dynamic target is HTTP URL
         if !_rt.starts_with("http://") && !_rt.starts_with("https://") {
 {% if 'error.communication' in model.events %}
-            let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::HttpTargetInvalid, "<send> over BasicHTTPEventProcessor resolved a target that is not an http(s) URL");
-            err_meta.carry_send_id(send_id);
-            engine.raise(err_meta);
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::HttpTargetInvalid, "<send> over BasicHTTPEventProcessor resolved a target that is not an http(s) URL");
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -1038,9 +1007,7 @@
         );
         if __sce_routed == sce_rust_runtime::TargetSendOutcome::Unsupported {
 {% if 'error.execution' in model.events %}
-            let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTargetInvalid, "<send> targetexpr produced a value that is not a target");
-            err_meta.carry_send_id(send_id);
-            engine.raise(err_meta);
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTargetInvalid, "<send> targetexpr produced a value that is not a target");
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -1048,9 +1015,7 @@
         }
         if __sce_routed == sce_rust_runtime::TargetSendOutcome::Unreachable {
 {% if 'error.communication' in model.events %}
-            let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send> targetexpr names a session this processor cannot reach");
-            err_meta.carry_send_id(send_id);
-            engine.raise(err_meta);
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send> targetexpr names a session this processor cannot reach");
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -1067,10 +1032,10 @@
     // `parent_external_queue` field is elided). A #_parent send therefore always
     // takes the parent-absent branch: error.communication, and the block ends
     // (W3C SCXML C.1 + 4.9).
-    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+    engine.raise_platform_error(
         {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }},
         ::sce_rust_runtime::ErrorReason::TargetUnreachable,
-        "<send target='#_parent'> has no parent session to reach"));
+        "<send target='#_parent'> has no parent session to reach");
 {% if in_block %}
     let _ = event_data;
     let _ = send_id;
@@ -1094,10 +1059,10 @@
         // W3C SCXML C.1: this session was started by its host, not by an
         // `<invoke>`, so `#_parent` reaches nobody — error.communication,
         // nothing delivered, and the block ends (4.9).
-        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+        engine.raise_platform_error(
             {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }},
             ::sce_rust_runtime::ErrorReason::TargetUnreachable,
-        "<send target='#_parent'> has no parent session to reach"));
+        "<send target='#_parent'> has no parent session to reach");
 {% if in_block %}
         break 'action_block;
 {% endif %}
@@ -1145,9 +1110,7 @@
     } else {
         // W3C SCXML C.1: the invocation is not running, so the session the
         // target names is not there to reach.
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send target='{{ static_target | escape_rust }}'> names an invocation that is not running");
-        {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-        engine.raise(err_meta);
+        {% call raise_send_error(machine_name, 'error.communication', '::sce_rust_runtime::ErrorReason::TargetUnreachable', model.needs_script_engine) %}"<send target='{{ static_target | escape_rust }}'> names an invocation that is not running"{% endcall %}
 {% if in_block %}
         break 'action_block;
 {% endif %}
@@ -1159,9 +1122,7 @@
     // nothing delivered, the block ended (W3C SCXML 4.9).
 {% if static_target != '#_scxml_' %}
     if {% if no_std %}self.session_id != "{{ static_target | slice_from(8) | escape_rust }}"{% else %}self.session_id.as_deref() != Some("{{ static_target | slice_from(8) | escape_rust }}"){% endif %} {
-        let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send target='{{ static_target | escape_rust }}'> names a session this processor cannot reach");
-        {% if model.needs_script_engine %}err_meta.carry_send_id(send_id);{% endif %}
-        engine.raise(err_meta);
+        {% call raise_send_error(machine_name, 'error.communication', '::sce_rust_runtime::ErrorReason::TargetUnreachable', model.needs_script_engine) %}"<send target='{{ static_target | escape_rust }}'> names a session this processor cannot reach"{% endcall %}
 {% if in_block %}
         break 'action_block;
 {% endif %}

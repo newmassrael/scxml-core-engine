@@ -97,9 +97,9 @@
                     if let Some(bad) = namelist_bad {
                         ::sce_rust_runtime::sce_log_error!("Namelist validation failed: '{}' is not a readable location", bad);
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+                        engine.raise_platform_error(
                             {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
-                            ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> namelist names a location that cannot be read"));
+                            ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> namelist names a location that cannot be read");
 {% endif %}
                         continue;  // W3C SCXML 6.4: the element is terminated; no child
                     }
@@ -156,7 +156,7 @@
 {% set param_source = param.expr or param.location %}
 {% if not param_source %}
 {% if 'error.execution' in model.events %}
-                    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> <param name='{{ param.name | escape_rust }}'> names no location"));
+                    engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> <param name='{{ param.name | escape_rust }}'> names no location");
 {% endif %}
 {% else %}
                     match se.evaluate_expression(&sid, "{{ param_source | to_lua_expr | escape_rust }}") {
@@ -185,7 +185,7 @@
                             // `<donedata>` side.
                             ::sce_rust_runtime::sce_log_error!("invoke param '{{ param.name | escape_rust }}' eval failed: {}", e);
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> <param name='{{ param.name | escape_rust }}'> could not be read"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> <param name='{{ param.name | escape_rust }}'> could not be read");
 {% endif %}
                         }
                     }
@@ -230,7 +230,7 @@
                             // W3C SCXML 5.7.1: report the failure and leave the value out.
                             ::sce_rust_runtime::sce_log_error!("invoke param '{{ param.name | escape_rust }}' overflowed or failed");
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke> <param name='{{ param.name | escape_rust }}'> expr failed to evaluate"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke> <param name='{{ param.name | escape_rust }}'> expr failed to evaluate");
 {% endif %}
                         }
                     }
@@ -250,7 +250,7 @@
                 if (|| -> Result<_, sce_forge_runtime::algorithm::AlgorithmError> { Ok({{ param.native_value | rust_in_predicate }}) })().is_err() {
                     ::sce_rust_runtime::sce_log_error!("invoke param '{{ param.name | escape_rust }}' overflowed or failed");
 {% if 'error.execution' in model.events %}
-                    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke> <param name='{{ param.name | escape_rust }}'> expr failed to evaluate"));
+                    engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke> <param name='{{ param.name | escape_rust }}'> expr failed to evaluate");
 {% endif %}
                 }
 {% endif %}
@@ -437,9 +437,9 @@
                     ::sce_rust_runtime::sce_log_error!("<invoke id='{}'> did not start its child: {}", {{ invoke_named }}, failure);
                     self.active_invokes.remove("{{ invoke_info.invoke_id }}");
 {% if 'error.execution' in model.events %}
-                    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+                    engine.raise_platform_error(
                         {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
-                        ::sce_rust_runtime::ErrorReason::InvokeChildInitFailed, &format!("<invoke id='{}'> did not start: its child's script session failed at step '{}'", {{ invoke_named }}, failure.stage)));
+                        ::sce_rust_runtime::ErrorReason::InvokeChildInitFailed, &format!("<invoke id='{}'> did not start: its child's script session failed at step '{}'", {{ invoke_named }}, failure.stage));
 {% endif %}
                     continue;
                 }
@@ -617,9 +617,9 @@
                     Err(_) => {
                         ::sce_rust_runtime::sce_log_error!("Hybrid invoke: the srcexpr could not be evaluated");
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+                        engine.raise_platform_error(
                             {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
-                            ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke srcexpr> could not be evaluated"));
+                            ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke srcexpr> could not be evaluated");
 {% endif %}
                         continue;
                     }
@@ -638,9 +638,9 @@
                     Ok(sce_rust_runtime::ScriptValue::Null) | Err(_) => {
                         ::sce_rust_runtime::sce_log_error!("Hybrid invoke: srcexpr '{}' evaluation failed", "{{ invoke_info.srcexpr | escape_rust }}");
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+                        engine.raise_platform_error(
                             {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
-                            ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke srcexpr='{{ invoke_info.srcexpr | escape_rust }}'> could not be evaluated"));
+                            ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke srcexpr='{{ invoke_info.srcexpr | escape_rust }}'> could not be evaluated");
 {% endif %}
                         continue;
                     }
@@ -669,9 +669,9 @@
                     Ok(sce_rust_runtime::ScriptValue::Null) | Ok(sce_rust_runtime::ScriptValue::Int(_)) | Err(_) => {
                         ::sce_rust_runtime::sce_log_error!("Hybrid invoke: contentexpr '{}' evaluation failed", "{{ invoke_info.contentexpr | escape_rust }}");
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+                        engine.raise_platform_error(
                             {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
-                            ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke contentexpr='{{ invoke_info.contentexpr | escape_rust }}'> could not be evaluated"));
+                            ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke contentexpr='{{ invoke_info.contentexpr | escape_rust }}'> could not be evaluated");
 {% endif %}
                         continue;
                     }
@@ -688,9 +688,9 @@
                 if ![{% for candidate in invoke_info.candidates %}"{{ candidate.stem | escape_rust }}"{{ ", " if not loop.last }}{% endfor %}].contains(&__sce_selected.as_str()) {
                     ::sce_rust_runtime::sce_log_error!("Hybrid invoke: '{}' names no declared candidate", __sce_selected);
 {% if 'error.execution' in model.events %}
-                    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(
+                    engine.raise_platform_error(
                         {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
-                        ::sce_rust_runtime::ErrorReason::InvokeSrcNotFound, "<invoke srcexpr{% if invoke_info.srcexpr %}='{{ invoke_info.srcexpr | escape_rust }}'{% endif %}> evaluated to a document it did not declare"));
+                        ::sce_rust_runtime::ErrorReason::InvokeSrcNotFound, "<invoke srcexpr{% if invoke_info.srcexpr %}='{{ invoke_info.srcexpr | escape_rust }}'{% endif %}> evaluated to a document it did not declare");
 {% endif %}
                     continue;
                 }
@@ -720,7 +720,7 @@
                 // W3C SCXML 6.4.1: unsupported `type` — place error.execution
                 // on the internal queue and start nothing. No child session,
                 // so no done.invoke follows and nothing is left to cancel.
-                engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::InvokeTypeUnsupported, "<invoke type='{{ invoke_info.invoke_type | escape_rust }}'> names an external service this platform does not support"));
+                engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::InvokeTypeUnsupported, "<invoke type='{{ invoke_info.invoke_type | escape_rust }}'> names an external service this platform does not support");
                 continue;
             }
 {% endfor %}
@@ -755,7 +755,7 @@
                         se, &sid, "{{ invoke_info.idlocation | to_lua_location | escape_rust }}", "{{ invoke_info.invoke_id | escape_rust }}",
                     ) {
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke idlocation='{{ invoke_info.idlocation | escape_rust }}'> could not take the invoke id"));
+                        engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke idlocation='{{ invoke_info.idlocation | escape_rust }}'> could not take the invoke id");
 {% endif %}
                         continue;
                     }
@@ -777,7 +777,7 @@
                     Ok(value) => host_invoke_src = value,
                     Err(_) => {
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke srcexpr> could not be evaluated"));
+                        engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke srcexpr> could not be evaluated");
 {% endif %}
                         continue;
                     }
@@ -799,7 +799,7 @@
                     Ok(value) => host_invoke_content = value,
                     Err(_) => {
 {% if 'error.execution' in model.events %}
-                        engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke> content expr could not be evaluated"));
+                        engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke> content expr could not be evaluated");
 {% endif %}
                         continue;
                     }
@@ -819,7 +819,7 @@
                         Ok(val) => host_invoke_{{ attr }} = ::sce_rust_runtime::helpers::event_data::script_value_to_wire_string(&val),
                         Err(_) => {
 {% if 'error.execution' in model.events %}
-                            engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke {{ attr }}expr='{{ expr | escape_rust }}'> could not be evaluated"));
+                            engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<invoke {{ attr }}expr='{{ expr | escape_rust }}'> could not be evaluated");
 {% endif %}
                             continue;
                         }
@@ -853,7 +853,7 @@
                             }
                             _ => {
 {% if 'error.execution' in model.events %}
-                                engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> namelist names '{{ name }}', which could not be read"));
+                                engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<invoke> namelist names '{{ name }}', which could not be read");
 {% endif %}
                                 namelist_failed = true;
                             }
@@ -914,7 +914,7 @@
                     // document asked for a process to be run and none was,
                     // which is the same fact as an unsupported type — so the
                     // same event, rather than a silence that reads as started.
-                    engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, "<invoke> names an invoker the host declared but never registered"));
+                    engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, "<invoke> names an invoker the host declared but never registered");
                 }
                 continue;
             }

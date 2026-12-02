@@ -7744,6 +7744,47 @@ mod tests {
             .count()
     }
 
+    /// docs/adr/0175, D8: every event a Rust machine raises is built by the
+    /// engine's call that queues it (`raise_event`, `raise_with`,
+    /// `raise_external_with`, `raise_platform_error` and its `_for_send`),
+    /// which a build with debug assertions keeps out of line. An
+    /// `EventWithMetadata` holds the machine's whole payload sum, and one built
+    /// in the content that raises it is a slot of that content's frame, one for
+    /// each raise in a debug build: the record list's transition content held
+    /// 308 KB of them.
+    #[test]
+    fn no_rust_template_builds_the_event_it_raises() {
+        let mut dirs = vec![crate::find_template_base().join("rust")];
+        let mut scanned = 0;
+        let mut built = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("the Rust templates") {
+                let path = entry.expect("a template entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("a template");
+                scanned += 1;
+                for (at, line) in text.lines().enumerate() {
+                    if line.contains("EventWithMetadata::new(")
+                        || line.contains("EventWithMetadata::platform_error(")
+                    {
+                        built.push(format!("{}:{}", path.display(), at + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            scanned > 20,
+            "the scan read {scanned} templates: it is looking in the wrong place"
+        );
+        assert!(
+            built.is_empty(),
+            "an event built in the frame of the content that raises it:\n{built:#?}"
+        );
+    }
+
     /// The Rust list a refusal is rendered into emits nothing after its
     /// `break 'action_block`, which rustc reports as unreachable code, and
     /// neither does the refusing element itself: the read of `send_id` that
@@ -7768,7 +7809,7 @@ mod tests {
             "statements after a terminating statement: {unreachable:?}\n{rust}"
         );
 
-        let raises = |spelled: &str| raises_of(&rust, "EventWithMetadata::new(", spelled);
+        let raises = |spelled: &str| raises_of(&rust, "raise_event(", spelled);
         assert_eq!(
             raises("Event::Never)"),
             0,
@@ -7913,7 +7954,7 @@ mod tests {
             "an array that is not one is still error.execution\n{rust}"
         );
 
-        let raises = |spelled: &str| raises_of(&rust, "EventWithMetadata::new(", spelled);
+        let raises = |spelled: &str| raises_of(&rust, "raise_event(", spelled);
         assert_eq!(raises("Event::Body)"), 2, "what precedes the end\n{rust}");
         assert_eq!(raises("Event::Never)"), 0, "what follows it\n{rust}");
         assert_eq!(raises("Event::Looped)"), 2, "after the <foreach>\n{rust}");
@@ -8070,7 +8111,7 @@ mod tests {
             0,
             "a list no body writes is never copied\n{rust}"
         );
-        let raises = |spelled: &str| raises_of(&rust, "EventWithMetadata::new(", spelled);
+        let raises = |spelled: &str| raises_of(&rust, "raise_event(", spelled);
         assert_eq!(raises("Event::Never)"), 0, "what follows the end\n{rust}");
         assert_eq!(raises("Event::Looped)"), 1, "after the <foreach>\n{rust}");
     }
@@ -8114,7 +8155,7 @@ mod tests {
             rust.contains("has no parent session to reach"),
             "the send still raises\n{rust}"
         );
-        let raises = |spelled: &str| raises_of(&rust, "EventWithMetadata::new(", spelled);
+        let raises = |spelled: &str| raises_of(&rust, "raise_event(", spelled);
         assert_eq!(
             raises("Event::Never)"),
             0,

@@ -42,6 +42,6 @@ PY
 
 mutation_case "an invoke whose body failed starts all the same" <<'PY'
 edit("tools/codegen/templates/rust/invoke_methods.rs.jinja2",
-     "\"<invoke> content expr could not be evaluated\"));\n{% endif %}\n                        continue;",
-     "\"<invoke> content expr could not be evaluated\"));\n{% endif %}")
+     "\"<invoke> content expr could not be evaluated\");\n{% endif %}\n                        continue;",
+     "\"<invoke> content expr could not be evaluated\");\n{% endif %}")
 PY
