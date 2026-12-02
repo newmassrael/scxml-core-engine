@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# The condition a transition of a C11 machine is taken under, where it cannot
+   fail: a guard lowered to C at generate time (a typed-payload comparison, a
+   sce-static condition), whose `In()` is the machine's own enumerator test, or
+   a value decided at build time.
+
+   One macro for both places a C11 machine evaluates such a guard:
+   `first_enabled_transition` (state_machine.c.jinja2), which the microstep over
+   the machine's tables asks, and the guard functions of a machine printed as
+   its own transitions (compiled_machine.c.jinja2, docs/adr/0168, step 8), so
+   the two forms cannot take a transition under two answers. A guard that can
+   fail, a pure `In()` and a script engine's are the tables' alone, which no
+   printed body takes. The caller passes the machine's prefixed name
+   (`machine`) and the ids of its `<history>` elements (`history_states`),
+   which `to_in_predicate_c11` reads, because an imported macro does not see
+   the includer's context. #}
+{% macro guard_condition(trans, machine, history_states) -%}
+{%- if trans.native_guard -%}{{ trans.native_guard | to_in_predicate_c11(machine, history_states) }}
+{%- else -%}{{ 'true' if trans.cond_constant else 'false' }}
+{%- endif -%}
+{%- endmacro %}

@@ -12,6 +12,7 @@
 {% include 'license_header.jinja2' %}
 {%- import 'c/scriptengine.jinja2' as se %}
 {%- import 'c/param_macros.jinja2' as param_macros %}
+{%- import 'c/guard_macros.jinja2' as guards %}
 {%- import '_macros/c_invoke_defer.jinja2' as invoke_defer %}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
 {%- import '_macros/sce_annotation_marker.jinja2' as annot %}
@@ -4387,7 +4388,7 @@ SCE_SM_FN static bool first_enabled_transition({{ csym_prefix }}{{ model.name }}
 {% if trans.native_guard_fails %}
             {{ native_guard_expr | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }} {
 {% else %}
-            if ({{ native_guard_expr | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
+            if ({{ guards.guard_condition(trans, csym_prefix ~ model.name, model.history_states | list) }}) {
 {% endif %}
                 {{ emit_transition_body(trans) }}
             }
@@ -4403,7 +4404,7 @@ SCE_SM_FN static bool first_enabled_transition({{ csym_prefix }}{{ model.name }}
                build time (mirrors cpp process_transition.jinja2
                else-branch — the C compiler dead-code-eliminates an
                `if (false)` arm). */
-            if ({{ 'true' if trans.cond_constant else 'false' }}) {
+            if ({{ guards.guard_condition(trans, csym_prefix ~ model.name, model.history_states | list) }}) {
                 {{ emit_transition_body(trans) }}
             }
         {% endif %}
@@ -6461,6 +6462,31 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_issue_session_identity({
 {% if ns_maps.holds or static_seeds_algorithms %}{% set ns_maps.any = true %}{% endif %}
 {% set map_seed_param = ', sce_map_seed_t map_seed' if ns_maps.any else '' %}
 {% set map_seed_arg = ', map_seed' if ns_maps.any else '' %}
+{% if has_native_actions %}
+/* W3C SCXML G.7: whether `actions` performs every act this document declares:
+   the one judgement of a host's act table, which every start of the machine
+   makes before it touches anything, in either of the forms it is printed in
+   (docs/adr/0168). The five other backends get this from their type systems
+   (an unimplemented interface method does not compile); C has no such check,
+   so it moves to the one call a C host has to make. */
+SCE_SM_FN static bool host_actions_accepted(const {{ native_actions_interface }} *actions{% if has_native_duties %}, bool accept_simulated{% endif %}) {
+    if (actions == NULL{% for op in native_action_ops %} || actions->{{ op }} == NULL{% endfor %}) {
+        return false;
+    }
+{% if has_native_duties %}
+    /* docs/adr/0038: this document states a duty, so the table says what it
+       does with duties, and a table that only simulates them — or says nothing —
+       is refused for the same reason a NULL member is, unless the caller opted
+       in by name (`accept_simulated`). `realization` is an enum and not a
+       function pointer, so it is read by the shared rule and is not one of the
+       members the NULL check above walks. */
+    return sce_action_realization_accepted(actions->realization, accept_simulated);
+{% else %}
+    return true;
+{% endif %}
+}
+
+{% endif %}
 {# The construction half of `_init`, shared with `_init_at`.
 
    Everything a session needs before it is anywhere: the host's wiring, the
@@ -6505,21 +6531,8 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
     /* W3C SCXML G.7: refuse a host that does not perform every act this
        document declares, BEFORE anything is touched — a refused call leaves
        the machine exactly as it was, which is the same rule the configuration
-       door follows. The five other backends get this from their type systems
-       (an unimplemented interface method does not compile); C has no such
-       check, so it moves to the one call a C host has to make. */
-    if (actions == NULL{% for op in native_action_ops %} || actions->{{ op }} == NULL{% endfor %}) {
-        return SCE_START_REFUSAL_HOST_ACTIONS;
-    }
-{% endif %}
-{% if has_native_duties %}
-    /* docs/adr/0038: this document states a duty, so the table says what it
-       does with duties, and a table that only simulates them — or says nothing —
-       is refused here, in the same place and for the same reason a NULL member
-       is, unless the caller opted in by name (`accept_simulated`). `realization`
-       is an enum and not a function pointer, so it is read by the shared rule and
-       is not one of the members the NULL check above walks. */
-    if (!sce_action_realization_accepted(actions->realization, accept_simulated)) {
+       door follows. */
+    if (!host_actions_accepted(actions{% if has_native_duties %}, accept_simulated{% endif %})) {
         return SCE_START_REFUSAL_HOST_ACTIONS;
     }
 {% endif %}
