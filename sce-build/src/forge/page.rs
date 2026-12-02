@@ -1119,7 +1119,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Data => "데이터",
         Word::Call => "호출",
         Word::Require => "전제",
-        Word::Ensure => "보장",
+        Word::Ensure => "사후조건",
         Word::Send => "전송",
         Word::Log => "출력",
         Word::OnEntry => "진입 시",
