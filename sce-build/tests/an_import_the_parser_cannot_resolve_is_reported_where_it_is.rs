@@ -71,8 +71,14 @@ fn first_diagnostic(sibling: Option<&str>) -> serde_json::Value {
     if let Some(text) = sibling {
         std::fs::write(dir.path().join("schema_day.scxml"), text).expect("write the sibling");
     }
-    let path = dir.path().join("importing.scxml");
-    std::fs::write(&path, IMPORTING).expect("write the probe");
+    first_diagnostic_of(dir.path(), "importing.scxml", IMPORTING)
+}
+
+/// `check -l rust` of `text`, written to `dir` as `name`, and the first
+/// diagnostic it prints.
+fn first_diagnostic_of(dir: &Path, name: &str, text: &str) -> serde_json::Value {
+    let path = dir.join(name);
+    std::fs::write(&path, text).expect("write the probe");
     let out = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
         .arg(repo_root())
@@ -112,6 +118,34 @@ fn a_sibling_that_is_not_there_is_reported_on_the_import_line() {
             .as_str()
             .is_some_and(|file| file.ends_with("importing.scxml")),
         "the diagnostic is placed in the importing document: {diagnostic}"
+    );
+}
+
+/// A document of a kind whose imports only the import pass reads, a view, is
+/// refused for a sibling that is not there where a statechart is: on its
+/// `<sce:import>` line, in the view, naming the `src` written there, and
+/// not at the path the import would have named, which no consumer can open.
+///
+/// Turns red where `validate_and_enrich_imports` places a failed
+/// `ImportSource::read` at the resolved path (`src_label`) in place of
+/// `importing_doc` and the import's own line.
+#[test]
+fn a_view_whose_sibling_is_not_there_is_refused_on_its_import_line() {
+    let view = read("sce-build/kind-examples/view.scxml");
+    let dir = tempdir().expect("tempdir");
+    let diagnostic = first_diagnostic_of(dir.path(), "slowest_jobs.scxml", &view);
+    assert_eq!(diagnostic["code"], "import/file-not-found", "{diagnostic}");
+    assert_eq!(diagnostic["actual"], "event-schema.scxml", "{diagnostic}");
+    assert_eq!(
+        diagnostic["location"]["line"],
+        line_of(&view, "<sce:import"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic["location"]["file"]
+            .as_str()
+            .is_some_and(|file| file.ends_with("slowest_jobs.scxml")),
+        "the diagnostic is placed in the view: {diagnostic}"
     );
 }
 
