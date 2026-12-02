@@ -59,7 +59,7 @@ use crate::mesh::deploy::{
     PartitionMap, PartitionUnitRef,
 };
 use crate::mesh::error::DeployError;
-use crate::model::{Action, SCXMLModel, State};
+use crate::model::{Action, ContentBlock, SCXMLModel, State};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Output of the distributability analyzer.
@@ -334,13 +334,13 @@ fn analyze_region(
     let mut reads: BTreeSet<String> = BTreeSet::new();
     let mut sibling_targets: BTreeSet<String> = BTreeSet::new();
 
+    let blocks = model.content_blocks();
     for state_id in &descendants {
         let Some(state) = model.states.get(state_id) else {
             continue;
         };
-        collect_state_writes_reads(state, ancestor_data, &mut writes, &mut reads);
+        collect_state_writes_reads(state, &blocks, ancestor_data, &mut writes, &mut reads);
         for transition in &state.transitions {
-            collect_transition_writes_reads(transition, ancestor_data, &mut writes, &mut reads);
             for target in split_targets(&transition.target) {
                 // Target qualifies as "sibling" iff:
                 //   1. it is not inside this region (not in descendants, not the region itself)
@@ -368,20 +368,26 @@ fn analyze_region(
     }
 }
 
+/// What `state` writes and reads of `ancestor_data`: in every block of its
+/// content among `blocks`, its `<initial>` content and the default transition
+/// of each `<history>` it holds included, and in its own `<datamodel>`.
 fn collect_state_writes_reads(
     state: &State,
+    blocks: &[ContentBlock<'_>],
     ancestor_data: &BTreeSet<String>,
     writes: &mut BTreeSet<String>,
     reads: &mut BTreeSet<String>,
 ) {
-    for block in &state.on_entry_blocks {
-        for action in block {
-            collect_action_writes_reads(action, ancestor_data, writes, reads);
-        }
-    }
-    for block in &state.on_exit_blocks {
-        for action in block {
-            collect_action_writes_reads(action, ancestor_data, writes, reads);
+    for block in blocks.iter().filter(|block| block.state == state.id) {
+        match block.transition() {
+            Some(transition) => {
+                collect_transition_writes_reads(transition, ancestor_data, writes, reads)
+            }
+            None => {
+                for action in block.actions() {
+                    collect_action_writes_reads(action, ancestor_data, writes, reads);
+                }
+            }
         }
     }
     // Region-local <datamodel> expressions — only reads (R1 note in
@@ -1026,6 +1032,51 @@ partitions:
             } => {
                 assert_eq!(machine, "motor");
                 assert_eq!(parallel, "root");
+                assert_eq!(location, "shared");
+                assert_eq!(regions, &vec!["left".to_string(), "right".to_string()]);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    // Two-region machine whose regions write the same ancestor-scope data
+    // only in the content of a `<history>`'s default transition and of an
+    // `<initial>`: both are region content, so R1 holds them to it.
+    const MOTOR_R1_DEFAULT_CONTENT: &str = r#"<?xml version="1.0"?>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="motor"
+               datamodel="ecmascript" initial="root">
+          <datamodel>
+            <data id="shared" expr="0"/>
+          </datamodel>
+          <parallel id="root">
+            <state id="left" initial="l1">
+              <history id="left_memory">
+                <transition target="l1"><assign location="shared" expr="1"/></transition>
+              </history>
+              <state id="l1"/>
+            </state>
+            <state id="right">
+              <initial>
+                <transition target="r1"><assign location="shared" expr="2"/></transition>
+              </initial>
+              <state id="r1"/>
+            </state>
+          </parallel>
+        </scxml>"#;
+
+    /// Turns red if the walk of a region's writes leaves out the content of
+    /// a `<history>`'s default transition or of an `<initial>`.
+    #[test]
+    fn r1_counts_what_default_content_writes() {
+        let yaml = format!("{}distributability: strict\n", deploy_split_regions());
+        let cfg = parse_deploy_str(&yaml).expect("deploy parse");
+        let ms = models(&[("motor", MOTOR_R1_DEFAULT_CONTENT)]);
+        let err = analyze_distributability(&cfg, &ms).expect_err("strict must fail");
+        assert_eq!(err.len(), 1);
+        match &err[0] {
+            DeployError::DistributabilityR1SharedWrite {
+                location, regions, ..
+            } => {
                 assert_eq!(location, "shared");
                 assert_eq!(regions, &vec!["left".to_string(), "right".to_string()]);
             }

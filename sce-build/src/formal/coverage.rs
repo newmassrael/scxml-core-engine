@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{Action, SCXMLModel};
+use crate::model::{Action, ContentBlock, ContentSite, SCXMLModel};
 
 use super::document_model::{self, Ty};
 
@@ -39,9 +39,27 @@ pub enum Block {
     OnExit { state: String, block: usize },
     /// The content of the initial transition of `state`.
     Initial { state: String },
+    /// The content of the default transition of the `<history>` `history`,
+    /// a child of `state`.
+    HistoryDefault { state: String, history: String },
 }
 
 impl Block {
+    /// The block `content` is, by the place it is written in.
+    fn of(content: &ContentBlock<'_>) -> Block {
+        let state = content.state.to_string();
+        match content.site {
+            ContentSite::Entry(block) => Block::OnEntry { state, block },
+            ContentSite::Exit(block) => Block::OnExit { state, block },
+            ContentSite::Initial => Block::Initial { state },
+            ContentSite::HistoryDefault(history) => Block::HistoryDefault {
+                state,
+                history: history.to_string(),
+            },
+            ContentSite::Transition(index) => Block::Transition { state, index },
+        }
+    }
+
     fn describe(&self) -> String {
         match self {
             Block::Transition { state, index } => {
@@ -52,6 +70,9 @@ impl Block {
             }
             Block::OnExit { state, block } => format!("the <onexit> {block} of state `{state}`"),
             Block::Initial { state } => format!("the <initial> of state `{state}`"),
+            Block::HistoryDefault { state, history } => {
+                format!("the default transition of the <history> `{history}` of state `{state}`")
+            }
         }
     }
 
@@ -74,6 +95,10 @@ impl Block {
                 .states
                 .get_mut(state)
                 .map(|state| &mut state.initial_transition_actions),
+            Block::HistoryDefault { history, .. } => model
+                .history_states
+                .get_mut(history)
+                .map(|history| &mut history.default_actions),
         }
     }
 }
@@ -195,6 +220,7 @@ pub fn alterations(model: &SCXMLModel) -> Vec<Alteration> {
         document_model::write_with_facts(model, "", document_model::Options::default())
             .map(|(_, facts)| facts.data.into_iter().collect())
             .unwrap_or_default();
+    let blocks = model.content_blocks();
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
     let mut found = Vec::new();
@@ -212,40 +238,11 @@ pub fn alterations(model: &SCXMLModel) -> Vec<Alteration> {
                 });
             }
         }
-        let mut blocks: Vec<(Block, &Vec<Action>)> = Vec::new();
-        for (block, actions) in state.on_entry_blocks.iter().enumerate() {
-            blocks.push((
-                Block::OnEntry {
-                    state: id.clone(),
-                    block,
-                },
-                actions,
-            ));
-        }
-        for (block, actions) in state.on_exit_blocks.iter().enumerate() {
-            blocks.push((
-                Block::OnExit {
-                    state: id.clone(),
-                    block,
-                },
-                actions,
-            ));
-        }
-        blocks.push((
-            Block::Initial { state: id.clone() },
-            &state.initial_transition_actions,
-        ));
-        for (index, transition) in state.transitions.iter().enumerate() {
-            blocks.push((
-                Block::Transition {
-                    state: id.clone(),
-                    index,
-                },
-                &transition.actions,
-            ));
-        }
-        for (block, actions) in blocks {
-            for (at, action) in actions.iter().enumerate() {
+        // Every block of the state's content, the default transition of each
+        // <history> it holds among them.
+        for content in blocks.iter().filter(|content| content.state == id.as_str()) {
+            let block = Block::of(content);
+            for (at, action) in content.actions().iter().enumerate() {
                 found.extend(of_action(&block, at, action, &types));
             }
         }
@@ -374,6 +371,63 @@ mod tests {
             model.states["unlocked"].on_entry_blocks[0][0].event,
             "relock"
         );
+    }
+
+    /// Turns red if the content of a `<history>`'s default transition is
+    /// left out of the blocks the list alters, or an alteration named on it
+    /// changes another block.
+    #[test]
+    fn a_history_default_transitions_content_is_altered_as_its_parents() {
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_string(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                        datamodel="ecmascript" name="resume" initial="idle">
+                    <state id="idle"><transition event="go" target="h"/></state>
+                    <state id="work" initial="w1">
+                        <history id="h">
+                            <transition target="w1"><raise event="fresh"/></transition>
+                        </history>
+                        <state id="w1"><transition event="fresh" target="idle"/></state>
+                    </state>
+                </scxml>"#,
+                "resume",
+            )
+            .expect("the statechart parses");
+        crate::analyzer::analyze(&mut model, "");
+        let block = Block::HistoryDefault {
+            state: "work".to_string(),
+            history: "h".to_string(),
+        };
+        let found = alterations(&model);
+        let out = found
+            .iter()
+            .find(|alteration| {
+                **alteration
+                    == Alteration::ActionOut {
+                        block: block.clone(),
+                        at: 0,
+                    }
+            })
+            .expect("the raise of the default transition is taken out");
+        assert_eq!(
+            out.describe(),
+            "action 0 of the default transition of the <history> `h` of state `work` taken out"
+        );
+        assert!(out.apply(&model).history_states["h"]
+            .default_actions
+            .is_empty());
+        let renamed = found
+            .iter()
+            .find(|alteration| {
+                matches!(alteration, Alteration::EventChanged { block: at, .. } if *at == block)
+            })
+            .expect("the event the default transition raises is changed");
+        let altered = renamed.apply(&model);
+        assert_eq!(
+            altered.history_states["h"].default_actions[0].event,
+            "altered_fresh"
+        );
+        assert_eq!(model.history_states["h"].default_actions[0].event, "fresh");
     }
 
     /// Turns red if an altered machine has no model where the machine has
