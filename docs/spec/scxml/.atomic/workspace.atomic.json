@@ -1487,11 +1487,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/rust/runtime/src/engine.rs",
-          "symbol": "bind_lifted_payload",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "build_c11_event_payload",
           "kind": "references"
@@ -1522,6 +1517,11 @@
         {
           "file": "backends/rust/runtime/src/helpers/tables.rs",
           "symbol": "DocumentTables",
+          "kind": "references"
+        },
+        {
+          "file": "backends/rust/runtime/src/door.rs",
+          "symbol": "admit",
           "kind": "references"
         }
       ],
@@ -17564,11 +17564,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/rust/runtime/src/engine.rs",
-          "symbol": "enter_states",
-          "kind": "implements"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "initialize",
           "kind": "implements"
@@ -22842,6 +22837,18 @@
       "target_kind": "section",
       "target_id": "scxml-B-2",
       "reason": "1e516364627 deleted scriptValueToJson; its job moved to SCE::ScriptValueJson, reached through EventDataHelper::scriptValueToJsonString, already bound under scxml-B-2-9"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-interpret",
+      "reason": "engine.rs no longer names enter_states: since f8e178e1355 Turn::enter_initial_configuration enters the initial configuration through microstep::enter_initial_configuration, and engine.rs enter_initial_configuration already carries this section's implements binding"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.2",
+      "reason": "2af5137fd40 moved Engine::bind_lifted_payload into door::admit (backends/rust/runtime/src/door.rs), which both forms of a machine ask; the binding follows it there"
     }
   ],
   "frames": {},

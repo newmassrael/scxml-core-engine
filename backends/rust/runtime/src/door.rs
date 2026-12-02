@@ -63,9 +63,9 @@ pub(crate) fn admit<P: StatePolicy>(
     let Err(refusal) = read else {
         return Admission::Admitted;
     };
-    // A document that declares no `error.execution` transition has nothing to
-    // answer with: the delivery is refused all the same, and nothing is taken
-    // in its place.
+    // §scxml-3.12.2 leaves a document that declares no `error.execution`
+    // transition nothing to answer with: the delivery is refused all the
+    // same, and nothing is taken in its place.
     match P::get_event_from_name("error.execution") {
         Some(error) => Admission::Replaced {
             error,
