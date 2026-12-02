@@ -1575,7 +1575,7 @@ impl<'m> Writer<'m> {
             "\\* Appendix D over the tables (docs/adr/0156, D17).",
         );
         line(&mut text, &format!("INSTANCE {SEMANTICS} WITH"));
-        push_substitutions(&mut text, &table_substitutions(DOCUMENT_PREFIX));
+        push_substitutions(&mut text, &operator_substitutions(DOCUMENT_PREFIX));
         line(&mut text, "");
         line(&mut text, "ASSUME TablesHold");
         line(&mut text, "");
@@ -1588,7 +1588,7 @@ impl<'m> Writer<'m> {
             "\\* out must break, beside the invariant it names.",
         );
         line(&mut text, &format!("Promise == INSTANCE {SEMANTICS} WITH"));
-        let mut promised = table_substitutions(DOCUMENT_PREFIX);
+        let mut promised = operator_substitutions(DOCUMENT_PREFIX);
         promised.extend(
             PARTS
                 .iter()
@@ -2621,33 +2621,62 @@ fn case_text(arms: &[(String, String)]) -> String {
 
 /// The constants of Appendix D a document's module gives by a table, or by
 /// the structure it derives from its tables (`Structure`), each with the
-/// name of the definition that gives it, after the prefix.
-pub(super) const TABLES: [(&str, &str); 16] = [
-    ("States", "States"),
-    ("Kind", "Kind"),
-    ("Parent", "Parent"),
-    ("DocumentOrder", "Order"),
-    ("HistoryType", "HistoryType"),
-    ("Transitions", "Transitions"),
-    ("OnEntry", "OnEntry"),
-    ("OnExit", "OnExit"),
-    ("Data0", "Data0"),
-    ("BindData", "BindData"),
-    ("Guard", "Guard"),
-    ("Execute", "Execute"),
-    ("EventName", "EventName"),
-    ("NoEvent", "NoEvent"),
-    ("Done", "Done"),
-    ("Structure", "Structure"),
+/// name of the definition that gives it, after the prefix, and its type.
+/// A document's module declares each as a constant of its own, which its
+/// configuration gives by the definition (`Kind <- DocKind`), and Appendix
+/// D's instance reads by name: Apalache inlines a definition at every use, a
+/// table substituted into the instance among them, and the module it
+/// inlines so grows past any memory, while a constant is one name.
+pub(super) const TABLES: [(&str, &str, &str); 14] = [
+    ("States", "States", "Set(Str)"),
+    ("Kind", "Kind", "Str -> Str"),
+    ("Parent", "Parent", "Str -> Str"),
+    ("DocumentOrder", "Order", "Seq(Str)"),
+    ("HistoryType", "HistoryType", "Str -> Str"),
+    ("Transitions", "Transitions", "Seq($row)"),
+    ("OnEntry", "OnEntry", "Str -> Seq(Str)"),
+    ("OnExit", "OnExit", "Str -> Seq(Str)"),
+    ("Data0", "Data0", "$data"),
+    ("BindData", "BindData", "Str"),
+    ("EventName", "EventName", "Str -> Seq(Str)"),
+    ("NoEvent", "NoEvent", "$event"),
+    ("Done", "Done", "Str -> $event"),
+    ("Structure", "Structure", "$structure"),
 ];
 
-/// Each constant of Appendix D a table gives, as a substitution of an
-/// instance of it: `States <- DocStates` under the prefix `Doc`.
-pub(super) fn table_substitutions(prefix: &str) -> Vec<String> {
+/// The operators of Appendix D a document's module gives by its own, each
+/// with the name of the definition that gives it, after the prefix: an
+/// operator is no constant a configuration gives, so each instance
+/// substitutes it.
+pub(super) const OPERATORS: [(&str, &str); 2] = [("Guard", "Guard"), ("Execute", "Execute")];
+
+/// Each operator of Appendix D, as a substitution of an instance of it:
+/// `Guard <- DocGuard` under the prefix `Doc`.
+pub(super) fn operator_substitutions(prefix: &str) -> Vec<String> {
+    OPERATORS
+        .iter()
+        .map(|(operator, definition)| format!("{operator} <- {prefix}{definition}"))
+        .collect()
+}
+
+/// Each table of Appendix D as a configuration gives it to a document's
+/// module, by the module's definition: `Kind <- DocKind` under the prefix
+/// `Doc`.
+pub(super) fn table_assignments(prefix: &str) -> Vec<String> {
     TABLES
         .iter()
-        .map(|(constant, definition)| format!("{constant} <- {prefix}{definition}"))
+        .map(|(constant, definition, _)| format!("{constant} <- {prefix}{definition}"))
         .collect()
+}
+
+/// Each table and operator of Appendix D as a substitution of an instance
+/// of it, for a module that writes the tables as definitions of its own
+/// beside the document's (an observer): `States <- Obs1States` under the
+/// prefix `Obs1`.
+pub(super) fn table_substitutions(prefix: &str) -> Vec<String> {
+    let mut substitutions = table_assignments(prefix);
+    substitutions.extend(operator_substitutions(prefix));
+    substitutions
 }
 
 /// The substitutions of an instance, one a line and separated by commas.
@@ -2679,6 +2708,14 @@ fn module_parameters() -> String {
          \\* @type: Bool;\n    \
          ArriveSettled,\n",
     );
+    let (first, first_definition, _) = TABLES[0];
+    text.push_str(&format!(
+        "    \\* the tables, each given by the configuration as the definition\n    \
+         \\* of this module that writes it ({first} <- {DOCUMENT_PREFIX}{first_definition})\n"
+    ));
+    for (constant, _, ty) in TABLES.iter() {
+        text.push_str(&format!("    \\* @type: {ty};\n    {constant},\n"));
+    }
     let last = PARTS.len() - 1;
     for (at, part) in PARTS.iter().enumerate() {
         let comma = if at == last { "" } else { "," };
@@ -3156,8 +3193,8 @@ mod tests {
     fn every_model_promises_appendix_d_with_every_part_in() {
         let text = written(BARE, Options::default());
         let mut promise = "Promise == INSTANCE AppendixD WITH\n".to_string();
-        for (constant, definition) in TABLES {
-            promise.push_str(&format!("    {constant} <- Doc{definition},\n"));
+        for (operator, definition) in OPERATORS {
+            promise.push_str(&format!("    {operator} <- Doc{definition},\n"));
         }
         for part in PARTS {
             promise.push_str(&format!("    {part} <- TRUE,\n"));
@@ -3605,19 +3642,20 @@ mod tests {
             .collect()
     }
 
-    /// Every constant of Appendix D is given by a table of the document, or by
-    /// name by a constant the document's module declares or a value module
-    /// does; and the document's module declares the variables Appendix D
-    /// does. Turns red if a constant is added to the semantics and no module
-    /// of a document gives it (`ExitOneByOne` out of `PARTS`), or a table is
-    /// dropped from `TABLES`.
+    /// Every constant of Appendix D is given by an operator of the document,
+    /// or by name by a constant the document's module declares (a table
+    /// among them) or a value module does; and the document's module declares
+    /// the variables Appendix D does. Turns red if a constant is added to the
+    /// semantics and no module of a document gives it (`ExitOneByOne` out of
+    /// `PARTS`), or a table is dropped from `TABLES`.
     #[test]
     fn every_constant_of_appendix_d_is_given_by_a_table_or_by_name() {
         let (_, semantics) = SEMANTICS_MODULES[0];
         let constants = declared_in(semantics, "CONSTANTS");
-        let mut given: BTreeSet<String> = TABLES
+        let mut given: BTreeSet<String> = OPERATORS
             .iter()
-            .map(|(constant, _)| constant.to_string())
+            .map(|(operator, _)| operator.to_string())
+            .chain(TABLES.iter().map(|(constant, _, _)| constant.to_string()))
             .collect();
         given.extend(
             ["Root", "Outside", "MaxOutside", "ArriveSettled", CUT_TO_TLC]
@@ -3633,6 +3671,7 @@ mod tests {
             .into_iter()
             .map(str::to_string)
             .collect();
+        by_name.extend(TABLES.iter().map(|(constant, _, _)| constant.to_string()));
         by_name.extend(PARTS.iter().map(|part| part.to_string()));
         assert_eq!(declared, by_name);
         assert_eq!(
@@ -3645,15 +3684,29 @@ mod tests {
     }
 
     /// Turns red if a document's module stops instantiating Appendix D with
-    /// its tables, stops assuming what Appendix D asks of them, or extends
-    /// Appendix D again.
+    /// its operators and its tables by name, stops declaring a table as a
+    /// constant of its type, stops assuming what Appendix D asks of them, or
+    /// extends Appendix D again.
     #[test]
     fn a_documents_module_instantiates_appendix_d_with_its_tables() {
         let text = written(BARE, Options::default());
         let mut instance = "\nINSTANCE AppendixD WITH\n".to_string();
-        push_substitutions(&mut instance, &table_substitutions(DOCUMENT_PREFIX));
+        push_substitutions(&mut instance, &operator_substitutions(DOCUMENT_PREFIX));
         instance.push_str("\nASSUME TablesHold\n");
         assert!(text.contains(&instance), "{text}");
+        for (constant, _, ty) in TABLES {
+            assert!(
+                text.contains(&format!("    \\* @type: {ty};\n    {constant},\n")),
+                "{constant} is no constant of type {ty}:\n{text}"
+            );
+        }
+        assert!(
+            text.contains(
+                "    ArriveSettled,\n    \\* the tables, each given by the configuration as \
+                 the definition\n    \\* of this module that writes it (States <- DocStates)\n"
+            ),
+            "{text}"
+        );
         assert!(
             text.contains("\nEXTENDS DocumentTables, Effects\n"),
             "{text}"
@@ -3684,12 +3737,57 @@ mod tests {
         );
     }
 
+    /// Each table of Appendix D is a constant of a document's module, which
+    /// an instance of Appendix D reads by name, and no definition substituted
+    /// into the instance: Apalache inlines a definition at every use, and a
+    /// table substituted into Appendix D is written again wherever Appendix D
+    /// reads it. Turns red if any instance of Appendix D in a document's
+    /// module substitutes a table (`Kind <- DocKind`), or if a table is no
+    /// constant the module declares.
+    #[test]
+    fn no_instance_of_appendix_d_in_a_documents_module_substitutes_a_table() {
+        let text = written(BARE, Options::default());
+        let tables: BTreeSet<&str> = TABLES.iter().map(|(constant, _, _)| *constant).collect();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut instances = 0;
+        for (at, line) in lines.iter().enumerate() {
+            if !line.ends_with("INSTANCE AppendixD WITH") {
+                continue;
+            }
+            instances += 1;
+            let substituted: Vec<&str> = lines[at + 1..]
+                .iter()
+                .take_while(|line| line.starts_with("    "))
+                .filter_map(|line| line.trim().split_once(" <- ").map(|(name, _)| name))
+                .collect();
+            for operator in ["Guard", "Execute"] {
+                assert!(
+                    substituted.contains(&operator),
+                    "{line} gives no {operator}:\n{text}"
+                );
+            }
+            for constant in &substituted {
+                assert!(
+                    !tables.contains(constant),
+                    "{line} substitutes the table {constant}:\n{text}"
+                );
+            }
+        }
+        assert_eq!(instances, 2, "the semantics and its promise:\n{text}");
+        let declared = declared_in(&text, "CONSTANTS");
+        for table in tables {
+            assert!(declared.contains(table), "{table} is no constant:\n{text}");
+        }
+    }
+
     /// Appendix D reads the structure of the tables (the ancestors, the rows
     /// of each state, its initial and default row) as a constant a module
     /// defines from its own tables, which TLC evaluates once, where a
     /// definition of the instantiated semantics is evaluated again wherever
-    /// it is read. Turns red if the definition is dropped from the tables,
-    /// is derived from other tables than its own, or is not given.
+    /// it is read; a document's module declares it as a constant, which its
+    /// configuration gives by that definition. Turns red if the definition is
+    /// dropped from the tables, is derived from other tables than its own, or
+    /// is not given.
     #[test]
     fn a_documents_module_defines_its_structure_once_and_gives_it() {
         let text = written(BARE, Options::default());
@@ -3700,7 +3798,14 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(text.contains("    Structure <- DocStructure"), "{text}");
+        assert!(
+            text.contains("    \\* @type: $structure;\n    Structure,\n"),
+            "{text}"
+        );
+        assert!(
+            table_assignments(DOCUMENT_PREFIX).contains(&"Structure <- DocStructure".to_string()),
+            "a configuration gives the structure by the module's definition"
+        );
         let observer =
             observer_tables(&model_of(BARE), "Obs1", &[]).expect("the tables of an observer");
         assert!(
