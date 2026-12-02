@@ -648,6 +648,13 @@ fn every_guard_the_backends_emit_natively_has_a_value() {
                 Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
                     detail, ..
                 }) if principal_refusal.as_deref() == Some(detail.as_str()) => continue,
+                // docs/adr/0164, D13: no lane holds a value of a member of an
+                // inductive document yet, and every lane refuses a variable of
+                // one by name, naming that decision, before it renders. Only
+                // the refusal of such a value names it.
+                Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
+                    detail, ..
+                }) if detail.contains(sce_build::forge::value_type::INDUCTIVE_LANDING) => continue,
                 Err(e) => panic!("{document}: Kotlin does not lower it: {e:?}"),
             }
             lowered.push(document.clone());
