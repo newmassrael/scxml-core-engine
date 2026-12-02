@@ -1966,6 +1966,18 @@
           "without": "PresenceDecides"
         }
       ]
+    },
+    {
+      "module": "LinkTx",
+      "decision": "docs/adr/0170",
+      "no_progress": "it is the contract of the seam link_tx, explored for the table of its reachable states a harness reads: it states no property, and no step of it is owed",
+      "runs": [
+        {
+          "config": "LinkTx.cfg",
+          "expect": "holds",
+          "states": 7
+        }
+      ]
     }
   ]
 }

@@ -4355,6 +4355,34 @@ enum Commands {
         features: Option<Vec<String>>,
     },
 
+    /// Write the contract module of a seam as a TLA+ module on stdout
+    /// (docs/adr/0170, D4), or with `--config` the configuration of the run
+    /// that explores it.
+    ///
+    /// The module's states are the seam's abstract state and world state; each
+    /// operation is an action whose enabling condition is its precondition,
+    /// which chooses its result and the fields its postcondition names and
+    /// leaves every other field unchanged. The configuration bounds what the
+    /// run explores: a byte string over two byte values and lengths up to two,
+    /// an integer over the values around zero and the ones the initial values
+    /// write. The seam is read and judged as `generate` judges it; a construct
+    /// of a contract with no translation is refused by name, and no module is
+    /// written. A document that is no seam, and a seam of no abstract state and
+    /// no world state, whose contract has no state to explore, is refused.
+    ContractModule {
+        /// The seam document. Its imports are resolved from beside it, as
+        /// `generate` resolves them.
+        scxml: String,
+        /// Write the configuration of the run that explores the module instead
+        /// of the module.
+        #[arg(long)]
+        config: bool,
+        /// Directories searched to resolve `<xi:include>` and `<sce:use>`
+        /// fragments by name — same semantics as `generate --include-dir`.
+        #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+        include_dir: Vec<String>,
+    },
+
     /// Judge recorded broadcast-log histories for linearizability (ADR 0062
     /// section 5).
     ///
@@ -5211,6 +5239,11 @@ pub fn main() {
                 error_format,
             )
         }
+        Commands::ContractModule {
+            scxml,
+            config,
+            include_dir,
+        } => cmd_contract_module(&scxml, config, &include_dir, error_format),
         Commands::CheckBroadcastHistory { files, method } => {
             cmd_check_broadcast_history(&files, method)
         }
@@ -5505,6 +5538,7 @@ fn assert_unchanged_refusal(command: &Commands) -> Option<String> {
         | Commands::Formal { .. }
         | Commands::View { .. }
         | Commands::Model { .. }
+        | Commands::ContractModule { .. }
         | Commands::CheckBroadcastHistory { .. }
         | Commands::CheckInboxHistory { .. }
         | Commands::ProvenanceRoster
@@ -17574,6 +17608,33 @@ fn cmd_model(
     match written {
         Ok(text) => out_bytes(text.as_bytes()),
         Err(err) => error_format.emit_and_exit(&err, ""),
+    }
+}
+
+/// Write a seam's contract module, or the configuration of the run that
+/// explores it. See `Commands::ContractModule`.
+fn cmd_contract_module(
+    scxml_path: &str,
+    config: bool,
+    include_dirs: &[String],
+    error_format: ErrorFormat,
+) {
+    let extra_dirs: Vec<PathBuf> = include_dirs.iter().map(PathBuf::from).collect();
+    let written = crate::seam_contract_module_file(
+        Path::new(scxml_path),
+        &extra_dirs,
+        &crate::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|err| error_format.emit_forge_and_exit(&err));
+    match written {
+        Some(module) if config => out_bytes(module.config.as_bytes()),
+        Some(module) => out_bytes(module.text.as_bytes()),
+        None => cli_exit(CliError::Usage {
+            detail: format!(
+                "contract-module writes the contract of a seam of an abstract state or a \
+                 world state (docs/adr/0170, D4), and {scxml_path} is no such seam"
+            ),
+        }),
     }
 }
 

@@ -24,7 +24,7 @@ use std::path::Path;
 use crate::forge::contract::{self, Form, Place, RESULT};
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
-    ContractClause, EnumModel, ForgeDocument, ForgeKind, ParsedForge, SceType, SeamField,
+    ContractClause, EnumModel, ForgeDocument, ForgeKind, ParsedForge, SceType, SeamField, SeamInit,
     SeamLiteral, SeamModel, SeamParam,
 };
 use crate::forge::static_enum::{CallEnums, EnumReading};
@@ -128,9 +128,42 @@ fn admits_scalar(ty: &ValueType) -> bool {
 
 /// An enumeration a seam imports, with the names of its variants in
 /// declaration order.
-struct Enumeration {
+pub(crate) struct Enumeration {
     model: EnumModel,
-    variants: Vec<String>,
+    pub(crate) variants: Vec<String>,
+}
+
+/// The enumerations `parsed` imports, by alias, each with its variants in
+/// declaration order: what every reader of a seam's types and contracts reads
+/// its enumerations from. An import whose enumeration cannot be read is left
+/// out, the import's to refuse.
+pub(crate) fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<String, Enumeration> {
+    parsed
+        .imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Enum)
+        .filter_map(|import| {
+            let model = crate::forge::import_source::enum_model_in(
+                &parsed.imports,
+                base_dir,
+                &import.alias,
+            )?;
+            let variants = model.variants.iter().map(|v| v.name.clone()).collect();
+            Some((import.alias.clone(), Enumeration { model, variants }))
+        })
+        .collect()
+}
+
+/// The variants of the init's result `enumeration` that are no declared
+/// failure of `init`: its success, when there is exactly one (docs/adr/0170,
+/// D1; `validation/seam-init-success` refuses every other count).
+pub(crate) fn successes<'e>(init: &SeamInit, enumeration: &'e Enumeration) -> Vec<&'e str> {
+    enumeration
+        .variants
+        .iter()
+        .filter(|variant| !init.fails.iter().any(|f| &f.outcome == *variant))
+        .map(String::as_str)
+        .collect()
 }
 
 /// Judge what a seam document needs its imported enumerations for
@@ -148,20 +181,7 @@ pub fn check(
     let ForgeDocument::Seam(model) = &parsed.document else {
         return Ok(());
     };
-    let enums: BTreeMap<String, Enumeration> = parsed
-        .imports
-        .iter()
-        .filter(|import| import.kind == ForgeKind::Enum)
-        .filter_map(|import| {
-            let model = crate::forge::import_source::enum_model_in(
-                &parsed.imports,
-                base_dir,
-                &import.alias,
-            )?;
-            let variants = model.variants.iter().map(|v| v.name.clone()).collect();
-            Some((import.alias.clone(), Enumeration { model, variants }))
-        })
-        .collect();
+    let enums = enumerations(parsed, base_dir);
     check_initials(model, &enums, document)?;
     check_failures(model, &enums, document)?;
     check_contracts(model, &enums, document)
@@ -259,22 +279,18 @@ fn check_failures(
     let Some(enumeration) = init.result.enum_alias().and_then(|alias| enums.get(alias)) else {
         return Ok(());
     };
-    let successes: Vec<&String> = enumeration
-        .variants
-        .iter()
-        .filter(|variant| !init.fails.iter().any(|f| &f.outcome == *variant))
-        .collect();
-    if successes.len() == 1 {
+    let found = successes(init, enumeration);
+    if found.len() == 1 {
         return Ok(());
     }
     Err(Located::new(
         ValidationError::SeamInitSuccess {
             document: model.name.clone(),
             result: init.result.to_string(),
-            successes: if successes.is_empty() {
+            successes: if found.is_empty() {
                 "none".to_string()
             } else {
-                successes
+                found
                     .iter()
                     .map(|variant| format!("`{variant}`"))
                     .collect::<Vec<_>>()

@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A seam has a contract module, the TLA+ module whose reachable abstract
+//! states and world states TLC writes as the table a harness reads, and the
+//! configuration of the run that explores it (docs/adr/0170, D4 and the
+//! amendment of order step 2, item 10).
+//!
+//! # What is held
+//!
+//! - `sce-codegen contract-module` writes, from the standard library's
+//!   `link_tx`, the module and the configuration committed as
+//!   `docs/formal/LinkTx.tla` and `docs/formal/LinkTx.cfg`, line for line, which
+//!   `docs/formal/models.json` declares a run of. `UPDATE_GOLDEN=1` writes them
+//!   again.
+//! - The fixture `every_form` writes each form of the module: the domain of
+//!   each bounded type, the initial records, the init's precondition and its
+//!   postcondition on its one success, an action per operation that leaves
+//!   every field its postcondition does not name unchanged, `old` read before
+//!   the call, a slice and a length, and the integers the configuration
+//!   explores beside the ones the initial values write.
+//! - An element of a fixed array is read at its index plus one, and the
+//!   expression language's quotient and remainder, truncated toward zero, are
+//!   the operators the module defines for them.
+//! - A construct with no translation, and a name the module or TLA+ takes, is
+//!   refused by name, and no module is written.
+//! - A seam of no abstract state and no world state, and a document that is
+//!   no seam, has no module, and the command refuses it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use sce_build::{seam_contract_module_file, ForgeCompileOptions};
+
+fn codegen_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// `sce-codegen contract-module <args>`, run from the repository root.
+fn contract_module(args: &[&str]) -> Output {
+    Command::new(codegen_bin())
+        .arg("contract-module")
+        .args(args)
+        .current_dir(repo_root())
+        .output()
+        .expect("run sce-codegen")
+}
+
+/// Hold what `contract-module <args>` writes for `link_tx` to the committed
+/// file `docs/formal/<file>` (written again under `UPDATE_GOLDEN=1`).
+fn link_tx_writes(args: &[&str], file: &str) {
+    let output = contract_module(args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual = String::from_utf8(output.stdout).expect("the module is UTF-8");
+    let golden = repo_root().join("docs/formal").join(file);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&golden, &actual).expect("write the golden");
+        return;
+    }
+    let expected = std::fs::read_to_string(&golden)
+        .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_GOLDEN=1 writes it)", golden.display()));
+    assert_eq!(
+        actual,
+        expected,
+        "{} is not what link_tx writes",
+        golden.display()
+    );
+}
+
+#[test]
+fn link_tx_writes_the_committed_contract_module() {
+    link_tx_writes(&["stdlib/link/link_tx.scxml"], "LinkTx.tla");
+}
+
+#[test]
+fn link_tx_writes_the_committed_configuration() {
+    link_tx_writes(&["--config", "stdlib/link/link_tx.scxml"], "LinkTx.cfg");
+}
+
+/// The module and the configuration of the document at `path`, which must
+/// have them.
+fn module_of(path: &Path) -> (String, String) {
+    let written = seam_contract_module_file(path, &[], &ForgeCompileOptions::default())
+        .unwrap_or_else(|e| panic!("{} is refused: {}", path.display(), e.error))
+        .unwrap_or_else(|| panic!("{} has no contract module", path.display()));
+    (written.text, written.config)
+}
+
+/// Every line of `expected` is a line of `text`, apart from its indentation.
+fn holds_lines(text: &str, expected: &[&str]) {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    for line in expected {
+        assert!(lines.contains(line), "no line `{line}` in:\n{text}");
+    }
+}
+
+#[test]
+fn every_form_writes_each_form_of_the_module() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/every_form.scxml");
+    let (text, config) = module_of(&path);
+    assert!(text.starts_with("---- MODULE EveryForm ----\n"), "{text}");
+    assert!(text.ends_with("\n====\n"), "{text}");
+    holds_lines(
+        &text,
+        &[
+            "EXTENDS Integers, Sequences",
+            "CONSTANTS ByteValues, MaxBytesLength, IntValues",
+            "VARIABLES state, world",
+            "vars == <<state, world>>",
+            "TxResultValues == {\"sent\", \"dropped\"}",
+            "Uint32Values == {v \\in IntValues : 0 =< v}",
+            "Uint8Values == {v \\in IntValues : 0 =< v /\\ v =< 255}",
+            "Int16Values == {v \\in IntValues : -32768 =< v /\\ v =< 32767}",
+            "Bytes16 == BytesUpTo(16)",
+            "StateInitial == [open |-> FALSE, count |-> -3, last |-> \"dropped\", marks |-> <<1, 2, 3>>]",
+            "WorldInitial == [sent |-> <<>>, lent |-> 0]",
+            // The init: its parameter, its precondition, and its postcondition
+            // on its one success, which chooses the fields it names.
+            "/\\ \\E budget \\in Uint32Values :",
+            "/\\ budget > 0",
+            "/\\ \\E result \\in {\"ready\"} :",
+            "/\\ world \\in [sent : {WorldInitial.sent}, lent : Uint8Values]",
+            "/\\ IF (result = \"ready\") THEN (world.lent = 0) ELSE TRUE",
+            // `tx`: the fields its postconditions name are chosen, every
+            // other field is kept, and `old` reads before the call.
+            "\\E frame \\in Bytes16 :",
+            "/\\ state.open /\\ (Len(frame) > 2)",
+            "/\\ state' \\in [open : {state.open}, count : Int16Values, last : TxResultValues, marks : {state.marks}]",
+            "/\\ world' \\in [sent : Bytes16, lent : {world.lent}]",
+            "/\\ IF (result = \"sent\") THEN (SubSeq(world'.sent, 0 + 1, 2) = SubSeq(frame, 0 + 1, 2)) ELSE (world'.sent = world.sent)",
+            "/\\ (state'.last = result) /\\ (state'.count = (state.count + 1))",
+            // `close`: no result, the world unchanged.
+            "/\\ state' \\in [open : BOOLEAN, count : {state.count}, last : {state.last}, marks : {state.marks}]",
+            "/\\ UNCHANGED world",
+            "/\\ ~state'.open",
+            "\\/ Tx",
+            "\\/ Close",
+            "Spec == Init /\\ [][Next]_vars",
+        ],
+    );
+    // A world call is no action: what the world answers is the operation's.
+    for absent in ["Borrow", "Release", "Quot(", "Rem("] {
+        assert!(!text.contains(absent), "{absent} in:\n{text}");
+    }
+    holds_lines(
+        &config,
+        &[
+            "SPECIFICATION Spec",
+            "CHECK_DEADLOCK FALSE",
+            "CONSTANTS",
+            "ByteValues = {0, 1}",
+            "MaxBytesLength = 2",
+            "IntValues = {-3, -1, 0, 1, 2, 3}",
+        ],
+    );
+}
+
+/// A seam named `probe` whose root holds `body`, importing the two standard
+/// enumerations a case may name, written as `probe.scxml` in `dir`.
+fn probe(dir: &Path, body: &str) -> PathBuf {
+    let path = dir.join("probe.scxml");
+    std::fs::write(
+        &path,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="probe">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+{body}
+</scxml>
+"#
+        ),
+    )
+    .expect("write the probe");
+    path
+}
+
+/// What the contract module of the probe of `body` is refused with.
+fn refusal(body: &str) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = probe(dir.path(), body);
+    match seam_contract_module_file(&path, &[], &ForgeCompileOptions::default()) {
+        Ok(written) => panic!("a module was written: {written:?}"),
+        Err(refused) => refused.error.to_string(),
+    }
+}
+
+/// An element of a fixed array is the sequence's element at the index plus
+/// one, and the array's domain is the function from its indices.
+#[test]
+fn an_element_of_an_array_is_read_at_its_index_plus_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = probe(
+        dir.path(),
+        r#"  <sce:state>
+    <sce:field name="marks" type="list&lt;uint8&gt;[3..3]" initial="1,2,3"/>
+  </sce:state>
+  <sce:operation name="mark">
+    <sce:param name="at" type="uint8"/>
+    <sce:ensure cond="marks[0] === at"/>
+  </sce:operation>"#,
+    );
+    let (text, _) = module_of(&path);
+    holds_lines(
+        &text,
+        &[
+            "Uint8Array3 == [1..3 -> Uint8Values]",
+            "VARIABLES state",
+            "vars == <<state>>",
+            "\\E at \\in Uint8Values :",
+            "/\\ state' \\in [marks : Uint8Array3]",
+            "/\\ state'.marks[0 + 1] = at",
+        ],
+    );
+    for absent in ["WorldInitial", "world'", "UNCHANGED world"] {
+        assert!(!text.contains(absent), "{absent} in:\n{text}");
+    }
+}
+
+/// The expression language's quotient and remainder are truncated toward
+/// zero, and TLA+'s `\\div` floors: each is written through the operator
+/// the module defines, defined only where it is used.
+#[test]
+fn a_quotient_and_a_remainder_are_truncated_toward_zero() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = probe(
+        dir.path(),
+        r#"  <sce:state>
+    <sce:field name="count" type="int16" initial="0"/>
+  </sce:state>
+  <sce:operation name="step">
+    <sce:ensure cond="count === old(count) % 3 + old(count) / 2"/>
+  </sce:operation>"#,
+    );
+    let (text, _) = module_of(&path);
+    holds_lines(
+        &text,
+        &[
+            "Quot(a, b) ==",
+            "LET q == (IF a < 0 THEN -a ELSE a) \\div (IF b < 0 THEN -b ELSE b)",
+            "IN IF (a < 0) = (b < 0) THEN q ELSE -q",
+            "Rem(a, b) == a - b * Quot(a, b)",
+            "/\\ state'.count = (Rem(state.count, 3) + Quot(state.count, 2))",
+        ],
+    );
+}
+
+/// A construct of a contract with no translation is refused by name, and no
+/// module of the rest is written.
+#[test]
+fn a_construct_with_no_translation_is_refused_by_name() {
+    let why = refusal(
+        r#"  <sce:state>
+    <sce:field name="count" type="int16" initial="0"/>
+  </sce:state>
+  <sce:operation name="step">
+    <sce:ensure cond="count === (old(count) &amp; 3)"/>
+  </sce:operation>"#,
+    );
+    assert!(
+        why.contains("seam 'probe': its contract module (docs/adr/0170, D4)")
+            && why.contains("has no translation of `&`"),
+        "{why}"
+    );
+}
+
+/// A name the module writes for the seam that the module or TLA+ takes is
+/// refused: an operation `next` would be the action `Next`, and a parameter
+/// `vars` would bind the module's tuple of its variables.
+#[test]
+fn a_name_the_module_takes_is_refused() {
+    let state = r#"  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>"#;
+    let why = refusal(&format!(
+        r#"{state}
+  <sce:operation name="next">
+    <sce:ensure cond="!open"/>
+  </sce:operation>"#
+    ));
+    assert!(
+        why.contains("cannot name the action of the operation `next` `Next`"),
+        "{why}"
+    );
+    let why = refusal(&format!(
+        r#"{state}
+  <sce:operation name="tx">
+    <sce:param name="vars" type="uint8"/>
+    <sce:require cond="open"/>
+  </sce:operation>"#
+    ));
+    assert!(
+        why.contains("cannot bind the parameter `vars` of the operation `tx`"),
+        "{why}"
+    );
+}
+
+/// A seam of no abstract state and no world state has a contract of its
+/// arguments alone and no state to explore, and a document that is no seam
+/// has no contract module: the library answers `None` for each, and the
+/// command refuses each.
+#[test]
+fn a_seam_of_no_state_and_a_document_of_another_kind_have_no_module() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pure = probe(
+        dir.path(),
+        r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+  </sce:operation>"#,
+    );
+    let enumeration = repo_root().join("stdlib/link/tx_result.scxml");
+    for path in [&pure, &enumeration] {
+        let written = seam_contract_module_file(path, &[], &ForgeCompileOptions::default())
+            .unwrap_or_else(|e| panic!("{} is refused: {}", path.display(), e.error));
+        assert!(written.is_none(), "{}: {written:?}", path.display());
+        let output = contract_module(&[path.to_str().expect("a UTF-8 path")]);
+        assert!(!output.status.success(), "{}", path.display());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("is no such seam"), "{stderr}");
+    }
+}

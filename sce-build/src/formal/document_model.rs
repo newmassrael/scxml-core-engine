@@ -2235,7 +2235,7 @@ fn unary_spelling(op: UnaryOp) -> &'static str {
 
 /// Whether `name` is a TLA+ identifier no word of TLA+ takes: letters, digits
 /// and underscores, at least one letter, and not the prefix of a fairness.
-fn is_tla_identifier(name: &str) -> bool {
+pub(super) fn is_tla_identifier(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && name.bytes().any(|b| b.is_ascii_alphabetic())
