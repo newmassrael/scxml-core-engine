@@ -47,21 +47,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecLengthRefUint32LeLentStorag
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecLengthRefUint32LeStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecLengthRefUint32LeStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecLengthRefUint32LeFrom<'f>: CodecLengthRefUint32LeStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecLengthRefUint32LePayloadField> {}
+pub trait CodecLengthRefUint32LeFrom<'f>: CodecLengthRefUint32LeStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecLengthRefUint32LePayloadField> {
+    /// Read a `CodecLengthRefUint32LeIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecLengthRefUint32LeIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecLengthRefUint32LeStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecLengthRefUint32LePayloadField>> CodecLengthRefUint32LeFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecLengthRefUint32LeIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecLengthRefUint32LeStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecLengthRefUint32LePayloadField>> CodecLengthRefUint32LeFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecLengthRefUint32LeIn<S> {
+        CodecLengthRefUint32LeIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecLengthRefUint32LeIn<S>) {
+        CodecLengthRefUint32LeIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecLengthRefUint32LeIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecLengthRefUint32LeStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecLengthRefUint32LeStated: CodecLengthRefUint32LeStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecLengthRefUint32LePayloadField> {}
 
 impl<S: CodecLengthRefUint32LeStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecLengthRefUint32LePayloadField>> CodecLengthRefUint32LeStated for S {}
 
+/// What an encode of `CodecLengthRefUint32LeIn` asks of a storage profile beside
+/// CodecLengthRefUint32LeStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecLengthRefUint32LeStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecLengthRefUint32LeWrite: CodecLengthRefUint32LeStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecLengthRefUint32LeIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecLengthRefUint32LeStorage> CodecLengthRefUint32LeWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecLengthRefUint32LeIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecLengthRefUint32LeWire::encode_source(value, w)
+    }
+}
 // `CodecLengthRefUint32LeIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecLengthRefUint32Le<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecLengthRefUint32LeOwned<S>` names it
@@ -198,7 +242,7 @@ impl<S: CodecLengthRefUint32LeStorage> CodecLengthRefUint32LeIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecLengthRefUint32LeWrite {
         CodecLengthRefUint32LeWire::encode_source(self, w)
     }
 
@@ -215,7 +259,7 @@ impl<S: CodecLengthRefUint32LeStorage> CodecLengthRefUint32LeIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecLengthRefUint32LeWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

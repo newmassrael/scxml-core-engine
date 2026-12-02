@@ -53,6 +53,9 @@ pub struct CodecVariantPeekBasic {
     pub body: CodecVariantPeekBasicVariant,
 }
 
+// `CodecVariantPeekBasic` is not a table of its value's layout (docs/adr/0180, D1):
+// it has a variant, which no table states, so every build reads and writes it by its printed body.
+
 #[allow(dead_code)]
 impl CodecVariantPeekBasic {
     /// Construct an instance with every field at its own type's

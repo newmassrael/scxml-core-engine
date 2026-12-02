@@ -31,6 +31,9 @@ pub struct CodecChainPrevEntry {
     pub tag: ::sce_forge_runtime::codec::Maybe<u8>,
 }
 
+// `CodecChainPrevEntry` is not a table of its value's layout (docs/adr/0180, D1):
+// its caller hands it flag inputs, which no table reads, so every build reads and writes it by its printed body.
+
 #[allow(dead_code)]
 impl CodecChainPrevEntry {
     /// Construct an instance with every field at its own type's

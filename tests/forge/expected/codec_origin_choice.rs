@@ -78,21 +78,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + super::codec_origin_leaf::Codec
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecOriginChoiceStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecOriginChoiceStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecOriginChoiceFrom<'f>: CodecOriginChoiceStorage + super::codec_origin_leaf::CodecOriginLeafFrom<'f> {}
+pub trait CodecOriginChoiceFrom<'f>: CodecOriginChoiceStorage + super::codec_origin_leaf::CodecOriginLeafFrom<'f> {
+    /// Read a `CodecOriginChoiceIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecOriginChoiceIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecOriginChoiceStorage + super::codec_origin_leaf::CodecOriginLeafFrom<'f>> CodecOriginChoiceFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecOriginChoiceIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecOriginChoiceStorage + super::codec_origin_leaf::CodecOriginLeafFrom<'f>> CodecOriginChoiceFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecOriginChoiceIn<S> {
+        CodecOriginChoiceIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecOriginChoiceIn<S>) {
+        CodecOriginChoiceIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecOriginChoiceIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecOriginChoiceStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecOriginChoiceStated: CodecOriginChoiceStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_origin_leaf::CodecOriginLeafStated {}
 
 impl<S: CodecOriginChoiceStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_origin_leaf::CodecOriginLeafStated> CodecOriginChoiceStated for S {}
 
+/// What an encode of `CodecOriginChoiceIn` asks of a storage profile beside
+/// CodecOriginChoiceStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecOriginChoiceStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecOriginChoiceWrite: CodecOriginChoiceStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecOriginChoiceIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecOriginChoiceStorage> CodecOriginChoiceWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecOriginChoiceIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecOriginChoiceWire::encode_source(value, w)
+    }
+}
 // `CodecOriginChoiceIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecOriginChoice<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecOriginChoiceOwned<S>` names it
@@ -161,6 +205,9 @@ impl<S: CodecOriginChoiceStorage> Default for CodecOriginChoiceVariantIn<S> {
         Self::CodecOriginScalar(CodecOriginScalar::default())
     }
 }
+
+// `CodecOriginChoice` is not a table of its value's layout (docs/adr/0180, D1):
+// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecOriginChoiceStorage> CodecOriginChoiceIn<S> {
@@ -280,7 +327,7 @@ impl<S: CodecOriginChoiceStorage> CodecOriginChoiceIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecOriginChoiceWrite {
         CodecOriginChoiceWire::encode_source(self, w)
     }
 
@@ -297,7 +344,7 @@ impl<S: CodecOriginChoiceStorage> CodecOriginChoiceIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecOriginChoiceWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

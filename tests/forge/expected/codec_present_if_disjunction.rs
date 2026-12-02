@@ -29,6 +29,9 @@ pub struct CodecPresentIfDisjunction {
     pub flags_wants_a_or_wants_b: Option<CodecPresentIfDisjunctionFlagsWantsAOrWantsB>,
 }
 
+// `CodecPresentIfDisjunction` is not a table of its value's layout (docs/adr/0180, D1):
+// a gate decides a group of its fields, which no table states, so every build reads and writes it by its printed body.
+
 #[allow(dead_code)]
 impl CodecPresentIfDisjunction {
     /// Construct an instance with every field at its own type's

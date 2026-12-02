@@ -96,21 +96,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + super::codec_zenoh_decl_kexpr::
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohDeclarationStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohDeclarationStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohDeclarationFrom<'f>: CodecZenohDeclarationStorage + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprFrom<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberFrom<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberFrom<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableFrom<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableFrom<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenFrom<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenFrom<'f> {}
+pub trait CodecZenohDeclarationFrom<'f>: CodecZenohDeclarationStorage + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprFrom<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberFrom<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberFrom<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableFrom<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableFrom<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenFrom<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenFrom<'f> {
+    /// Read a `CodecZenohDeclarationIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohDeclarationIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohDeclarationStorage + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprFrom<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberFrom<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberFrom<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableFrom<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableFrom<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenFrom<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenFrom<'f>> CodecZenohDeclarationFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohDeclarationIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohDeclarationStorage + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprFrom<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberFrom<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberFrom<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableFrom<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableFrom<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenFrom<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenFrom<'f>> CodecZenohDeclarationFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohDeclarationIn<S> {
+        CodecZenohDeclarationIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohDeclarationIn<S>) {
+        CodecZenohDeclarationIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecZenohDeclarationIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohDeclarationStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohDeclarationStated: CodecZenohDeclarationStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprStated + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberStated + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberStated + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableStated + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableStated + super::codec_zenoh_decl_token::CodecZenohDeclTokenStated + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenStated {}
 
 impl<S: CodecZenohDeclarationStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprStated + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberStated + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberStated + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableStated + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableStated + super::codec_zenoh_decl_token::CodecZenohDeclTokenStated + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenStated> CodecZenohDeclarationStated for S {}
 
+/// What an encode of `CodecZenohDeclarationIn` asks of a storage profile beside
+/// CodecZenohDeclarationStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohDeclarationStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohDeclarationWrite: CodecZenohDeclarationStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohDeclarationIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohDeclarationStorage> CodecZenohDeclarationWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohDeclarationIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclarationWire::encode_source(value, w)
+    }
+}
 // `CodecZenohDeclarationIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohDeclaration<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohDeclarationOwned<S>` names it
@@ -186,6 +230,9 @@ impl<S: CodecZenohDeclarationStorage> Default for CodecZenohDeclarationVariantIn
         Self::CodecZenohDeclFinal(CodecZenohDeclFinal::default())
     }
 }
+
+// `CodecZenohDeclaration` is not a table of its value's layout (docs/adr/0180, D1):
+// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecZenohDeclarationStorage> CodecZenohDeclarationIn<S> {
@@ -411,7 +458,7 @@ impl<S: CodecZenohDeclarationStorage> CodecZenohDeclarationIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohDeclarationWrite {
         CodecZenohDeclarationWire::encode_source(self, w)
     }
 
@@ -428,7 +475,7 @@ impl<S: CodecZenohDeclarationStorage> CodecZenohDeclarationIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohDeclarationWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

@@ -48,21 +48,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecZenohExtZbufLentStorage for
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohExtZbufStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohExtZbufStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohExtZbufFrom<'f>: CodecZenohExtZbufStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohExtZbufValueField> {}
+pub trait CodecZenohExtZbufFrom<'f>: CodecZenohExtZbufStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohExtZbufValueField> {
+    /// Read a `CodecZenohExtZbufIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohExtZbufIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohExtZbufStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohExtZbufValueField>> CodecZenohExtZbufFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohExtZbufIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohExtZbufStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohExtZbufValueField>> CodecZenohExtZbufFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohExtZbufIn<S> {
+        CodecZenohExtZbufIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohExtZbufIn<S>) {
+        CodecZenohExtZbufIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecZenohExtZbufIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohExtZbufStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohExtZbufStated: CodecZenohExtZbufStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohExtZbufValueField> {}
 
 impl<S: CodecZenohExtZbufStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohExtZbufValueField>> CodecZenohExtZbufStated for S {}
 
+/// What an encode of `CodecZenohExtZbufIn` asks of a storage profile beside
+/// CodecZenohExtZbufStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohExtZbufStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohExtZbufWrite: CodecZenohExtZbufStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohExtZbufIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohExtZbufStorage> CodecZenohExtZbufWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohExtZbufIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohExtZbufWire::encode_source(value, w)
+    }
+}
 // `CodecZenohExtZbufIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohExtZbuf<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohExtZbufOwned<S>` names it
@@ -194,7 +238,7 @@ impl<S: CodecZenohExtZbufStorage> CodecZenohExtZbufIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohExtZbufWrite {
         CodecZenohExtZbufWire::encode_source(self, w)
     }
 
@@ -211,7 +255,7 @@ impl<S: CodecZenohExtZbufStorage> CodecZenohExtZbufIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohExtZbufWrite {
         let mut _sce_v: Vec<u8> = Vec::new();
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

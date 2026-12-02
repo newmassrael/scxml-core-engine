@@ -82,21 +82,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + super::codec_variant_tag_except
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecVariantTagExceptPlainStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecVariantTagExceptPlainStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecVariantTagExceptPlainFrom<'f>: CodecVariantTagExceptPlainStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampFrom<'f> {}
+pub trait CodecVariantTagExceptPlainFrom<'f>: CodecVariantTagExceptPlainStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampFrom<'f> {
+    /// Read a `CodecVariantTagExceptPlainIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecVariantTagExceptPlainIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecVariantTagExceptPlainStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampFrom<'f>> CodecVariantTagExceptPlainFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecVariantTagExceptPlainIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecVariantTagExceptPlainStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampFrom<'f>> CodecVariantTagExceptPlainFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecVariantTagExceptPlainIn<S> {
+        CodecVariantTagExceptPlainIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecVariantTagExceptPlainIn<S>) {
+        CodecVariantTagExceptPlainIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecVariantTagExceptPlainIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecVariantTagExceptPlainStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecVariantTagExceptPlainStated: CodecVariantTagExceptPlainStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampStated {}
 
 impl<S: CodecVariantTagExceptPlainStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampStated> CodecVariantTagExceptPlainStated for S {}
 
+/// What an encode of `CodecVariantTagExceptPlainIn` asks of a storage profile beside
+/// CodecVariantTagExceptPlainStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecVariantTagExceptPlainStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecVariantTagExceptPlainWrite: CodecVariantTagExceptPlainStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptPlainIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecVariantTagExceptPlainStorage> CodecVariantTagExceptPlainWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptPlainIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantTagExceptPlainWire::encode_source(value, w)
+    }
+}
 // `CodecVariantTagExceptPlainIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecVariantTagExceptPlain<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecVariantTagExceptPlainOwned<S>` names it
@@ -165,6 +209,9 @@ impl<S: CodecVariantTagExceptPlainStorage> Default for CodecVariantTagExceptPlai
         Self::CodecVariantTagExceptQos(CodecVariantTagExceptQos::default())
     }
 }
+
+// `CodecVariantTagExceptPlain` is not a table of its value's layout (docs/adr/0180, D1):
+// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecVariantTagExceptPlainStorage> CodecVariantTagExceptPlainIn<S> {
@@ -330,7 +377,7 @@ impl<S: CodecVariantTagExceptPlainStorage> CodecVariantTagExceptPlainIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecVariantTagExceptPlainWrite {
         CodecVariantTagExceptPlainWire::encode_source(self, w)
     }
 
@@ -347,7 +394,7 @@ impl<S: CodecVariantTagExceptPlainStorage> CodecVariantTagExceptPlainIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecVariantTagExceptPlainWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

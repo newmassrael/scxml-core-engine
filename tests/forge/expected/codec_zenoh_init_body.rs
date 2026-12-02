@@ -57,21 +57,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecZenohInitBodyLentStorage fo
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohInitBodyStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohInitBodyStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohInitBodyFrom<'f>: CodecZenohInitBodyStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyZidField> + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyCookieField> {}
+pub trait CodecZenohInitBodyFrom<'f>: CodecZenohInitBodyStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyZidField> + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyCookieField> {
+    /// Read a `CodecZenohInitBodyIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, s: u8, a: u8) -> CodecZenohInitBodyIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohInitBodyStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyZidField> + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyCookieField>> CodecZenohInitBodyFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohInitBodyIn<Self>, s: u8, a: u8)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohInitBodyStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyZidField> + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohInitBodyCookieField>> CodecZenohInitBodyFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, s: u8, a: u8) -> CodecZenohInitBodyIn<S> {
+        CodecZenohInitBodyIn::<S>::read(cursor, s, a)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohInitBodyIn<S>, s: u8, a: u8) {
+        CodecZenohInitBodyIn::<S>::read_into(cursor, out, s, a);
+    }
+}
 
 /// What a table of `CodecZenohInitBodyIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohInitBodyStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohInitBodyStated: CodecZenohInitBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyZidField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyCookieField> {}
 
 impl<S: CodecZenohInitBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyZidField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohInitBodyCookieField>> CodecZenohInitBodyStated for S {}
 
+/// What an encode of `CodecZenohInitBodyIn` asks of a storage profile beside
+/// CodecZenohInitBodyStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohInitBodyStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohInitBodyWrite: CodecZenohInitBodyStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohInitBodyIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohInitBodyIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohInitBodyWire::encode_source(value, w)
+    }
+}
 // `CodecZenohInitBodyIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohInitBody<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohInitBodyOwned<S>` names it
@@ -108,6 +152,9 @@ impl<S: CodecZenohInitBodyStorage> Default for CodecZenohInitBodyIn<S> {
         }
     }
 }
+
+// `CodecZenohInitBody` is not a table of its value's layout (docs/adr/0180, D1):
+// its caller hands it flag inputs, which no table reads, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
@@ -274,7 +321,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohInitBodyWrite {
         CodecZenohInitBodyWire::encode_source(self, w)
     }
 
@@ -291,7 +338,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohInitBodyWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

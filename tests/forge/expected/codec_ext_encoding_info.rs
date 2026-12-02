@@ -47,21 +47,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecExtEncodingInfoLentStorage 
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecExtEncodingInfoStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecExtEncodingInfoStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecExtEncodingInfoFrom<'f>: CodecExtEncodingInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecExtEncodingInfoSchemaField> {}
+pub trait CodecExtEncodingInfoFrom<'f>: CodecExtEncodingInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecExtEncodingInfoSchemaField> {
+    /// Read a `CodecExtEncodingInfoIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecExtEncodingInfoIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecExtEncodingInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecExtEncodingInfoSchemaField>> CodecExtEncodingInfoFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecExtEncodingInfoIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecExtEncodingInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecExtEncodingInfoSchemaField>> CodecExtEncodingInfoFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecExtEncodingInfoIn<S> {
+        CodecExtEncodingInfoIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecExtEncodingInfoIn<S>) {
+        CodecExtEncodingInfoIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecExtEncodingInfoIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecExtEncodingInfoStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecExtEncodingInfoStated: CodecExtEncodingInfoStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecExtEncodingInfoSchemaField> {}
 
 impl<S: CodecExtEncodingInfoStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecExtEncodingInfoSchemaField>> CodecExtEncodingInfoStated for S {}
 
+/// What an encode of `CodecExtEncodingInfoIn` asks of a storage profile beside
+/// CodecExtEncodingInfoStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecExtEncodingInfoStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecExtEncodingInfoWrite: CodecExtEncodingInfoStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecExtEncodingInfoIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecExtEncodingInfoIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecExtEncodingInfoWire::encode_source(value, w)
+    }
+}
 /// The group `CodecExtEncodingInfoCombinedIdHasSchema` as `CodecExtEncodingInfoOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -95,6 +139,9 @@ impl<S: CodecExtEncodingInfoStorage> Default for CodecExtEncodingInfoIn<S> {
         }
     }
 }
+
+// `CodecExtEncodingInfo` is not a table of its value's layout (docs/adr/0180, D1):
+// a gate decides a group of its fields, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoIn<S> {
@@ -220,7 +267,7 @@ impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecExtEncodingInfoWrite {
         CodecExtEncodingInfoWire::encode_source(self, w)
     }
 
@@ -237,7 +284,7 @@ impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecExtEncodingInfoWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

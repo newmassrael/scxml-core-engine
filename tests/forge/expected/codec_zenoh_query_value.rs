@@ -50,21 +50,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::Hol
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohQueryValueStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohQueryValueStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohQueryValueFrom<'f>: CodecZenohQueryValueStorage + super::codec_zenoh_value_entry::CodecZenohValueEntryFrom<'f> {}
+pub trait CodecZenohQueryValueFrom<'f>: CodecZenohQueryValueStorage + super::codec_zenoh_value_entry::CodecZenohValueEntryFrom<'f> {
+    /// Read a `CodecZenohQueryValueIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohQueryValueIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohQueryValueStorage + super::codec_zenoh_value_entry::CodecZenohValueEntryFrom<'f>> CodecZenohQueryValueFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohQueryValueIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohQueryValueStorage + super::codec_zenoh_value_entry::CodecZenohValueEntryFrom<'f>> CodecZenohQueryValueFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohQueryValueIn<S> {
+        CodecZenohQueryValueIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohQueryValueIn<S>) {
+        CodecZenohQueryValueIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecZenohQueryValueIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohQueryValueStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohQueryValueStated: CodecZenohQueryValueStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohQueryValueExtsField> + super::codec_zenoh_value_entry::CodecZenohValueEntryStated {}
 
 impl<S: CodecZenohQueryValueStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohQueryValueExtsField> + super::codec_zenoh_value_entry::CodecZenohValueEntryStated> CodecZenohQueryValueStated for S {}
 
+/// What an encode of `CodecZenohQueryValueIn` asks of a storage profile beside
+/// CodecZenohQueryValueStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohQueryValueStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohQueryValueWrite: CodecZenohQueryValueStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohQueryValueIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohQueryValueStorage> CodecZenohQueryValueWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohQueryValueIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohQueryValueWire::encode_source(value, w)
+    }
+}
 // `CodecZenohQueryValueIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohQueryValue<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohQueryValueOwned<S>` names it
@@ -94,6 +138,9 @@ impl<S: CodecZenohQueryValueStorage> Default for CodecZenohQueryValueIn<S> {
         }
     }
 }
+
+// `CodecZenohQueryValue` is not a table of its value's layout (docs/adr/0180, D1):
+// the field `exts` is a chain, which no table states, so every build reads and writes it by its printed body.
 
 /// How the chain `exts` is read (docs/adr/0136): where it ends, and
 /// how each entry is read, what it carries to the next and the kinds the
@@ -207,7 +254,7 @@ impl<S: CodecZenohQueryValueStorage> CodecZenohQueryValueIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohQueryValueWrite {
         CodecZenohQueryValueWire::encode_source(self, w)
     }
 
@@ -224,7 +271,7 @@ impl<S: CodecZenohQueryValueStorage> CodecZenohQueryValueIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohQueryValueWrite {
         let mut _sce_v: Vec<u8> = Vec::new();
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

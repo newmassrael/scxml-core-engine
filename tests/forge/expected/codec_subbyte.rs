@@ -30,6 +30,9 @@ pub struct CodecSubbyte {
     pub direction: u8,
 }
 
+// `CodecSubbyte` is not a table of its value's layout (docs/adr/0180, D1):
+// the field `priority` is 3 bits within a byte, which no table states, so every build reads and writes it by its printed body.
+
 #[allow(dead_code)]
 impl CodecSubbyte {
     /// Construct an instance with every field at its own type's
