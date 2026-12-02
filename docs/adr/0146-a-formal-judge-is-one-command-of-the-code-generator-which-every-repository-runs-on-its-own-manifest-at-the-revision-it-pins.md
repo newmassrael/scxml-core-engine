@@ -102,6 +102,7 @@ a diagnostic record, as every other subcommand's does. The Python judges' own st
 |---|---|---|
 | `formal/declaration` | 1 | the manifest is not as the tree is: a module, configuration or contracted file it does not declare, a part no run takes out, a property no run shows can fail, an unknown key, a manifest that is not one |
 | `formal/verdict` | 1 | a run, a proof or a mutant answered otherwise than the manifest declares |
+| `formal/seam-harness-incomplete` | 1 | a body of a seam is refused before any harness runs, since a harness would be no complete proof of it (added by docs/adr/0170, D5) |
 | `formal/tool-unavailable` | 15 | the judge could not run: a pinned tool or its runtime (Java, the Rust release Verus runs on) is missing, or is not the one pinned |
 
 Exit 1 is the class §6 already gives `check-trace`: the inputs were read and the answer is no. Exit 15 is a new
