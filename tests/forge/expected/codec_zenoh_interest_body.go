@@ -180,7 +180,7 @@ func (s *CodecZenohInterestBody) Encode(w codec.SceSink) error {
 	}
 	if s.Keyexpr.IsPresent() {
 		_body := s.Keyexpr.Proven()
-		if err := _body.Encode(w, byte((s.Header >> 5) & 0x1)); err != nil {
+		if err := _body.Encode(w); err != nil {
 			return err
 		}
 	}

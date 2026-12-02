@@ -215,6 +215,18 @@ func EncodeSource(src CodecZenohValueZbufSource, w codec.SceSink) error {
 	}
 	return nil
 }
+// CodecZenohValueZbufInputAfterShm returns the flag input `after_shm` a source of CodecZenohValueZbuf says,
+// which its encode is not handed (docs/adr/0065 §6 R4a): 1 where the arm of the group it decides the source presents sets it.
+func CodecZenohValueZbufInputAfterShm(src CodecZenohValueZbufSource) byte {
+	_rAfterShm := src.AfterShm()
+	var _iAfterShm uint64
+	switch _rAfterShm.(type) {
+	case CodecZenohValueZbufAfterShmAfterShm:
+		_iAfterShm = 1
+	}
+	return byte(_iAfterShm)
+}
+
 
 // DecodeCodecZenohValueZbuf decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns

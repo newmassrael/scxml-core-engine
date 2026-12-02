@@ -107,14 +107,9 @@ func (s *CodecChainPrevTail) Encode(w codec.SceSink) error {
 	if err := w.WriteBytes([]byte{ s.Head }); err != nil {
 		return err
 	}
-	var _prev_entries_after_marker byte
 	for _i := range s.Entries {
-		if err := s.Entries[_i].Encode(w, _prev_entries_after_marker, byte((s.Head >> 0) & 0x1)); err != nil {
+		if err := s.Entries[_i].Encode(w); err != nil {
 			return err
-		}
-		_prev_entries_after_marker = 0
-		if uint64(s.Entries[_i].ExtId()) == 4 {
-			_prev_entries_after_marker = 1
 		}
 	}
 	return nil

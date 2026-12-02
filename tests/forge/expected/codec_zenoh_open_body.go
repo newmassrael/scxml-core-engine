@@ -11,13 +11,104 @@ import (
 	"github.com/newmassrael/sce-forge-runtime/optional"
 )
 
+// CodecZenohOpenBodyCookieBound is the bound of the cookie element of CodecZenohOpenBody: 0 or more bytes, the protocol stating no most
+// (docs/adr/0077 §3). A Bytes of it is made only within it.
+type CodecZenohOpenBodyCookieBound struct{}
+
+// Least is the fewest bytes the element holds.
+func (CodecZenohOpenBodyCookieBound) Least() int { return 0 }
+
+// Most is the most bytes the element holds.
+func (CodecZenohOpenBodyCookieBound) Most() int { return codec.Unbounded }
+
+// CodecZenohOpenBodySource is what the encode of CodecZenohOpenBody reads: one method
+// for each element a value presents (docs/adr/0081 §2). CodecZenohOpenBody is one,
+// and so is any value with these methods. The encode derives every other
+// element of the frame.
+type CodecZenohOpenBodySource interface {
+	Lease() uint64
+	InitialSn() uint64
+	Cookie() optional.Of[codec.Bytes[CodecZenohOpenBodyCookieBound]]
+}
+
 // CodecZenohOpenBody represents the codec frame layout.
 type CodecZenohOpenBody struct {
-	Lease uint64
-	InitialSn uint64
-	CookieLen optional.Of[uint64]
-	Cookie optional.Of[[]byte]
+	lease uint64
+	initialSn uint64
+	cookie optional.Of[codec.Bytes[CodecZenohOpenBodyCookieBound]]
 }
+
+// MakeCodecZenohOpenBody returns the CodecZenohOpenBody that presents each element it
+// is handed, in declaration order (docs/adr/0081 §2). Its fields are
+// unexported: outside this package a value is made here, by
+// DecodeCodecZenohOpenBody, or as its zero value, and is read through its methods.
+func MakeCodecZenohOpenBody(lease uint64, initialSn uint64, cookie optional.Of[codec.Bytes[CodecZenohOpenBodyCookieBound]]) CodecZenohOpenBody {
+	return CodecZenohOpenBody{lease: lease, initialSn: initialSn, cookie: cookie}
+}
+
+// Lease returns the element the value presents as Lease.
+func (s *CodecZenohOpenBody) Lease() uint64 {
+	return s.lease
+}
+
+// InitialSn returns the element the value presents as InitialSn.
+func (s *CodecZenohOpenBody) InitialSn() uint64 {
+	return s.initialSn
+}
+
+// Cookie returns the element the value presents as Cookie.
+func (s *CodecZenohOpenBody) Cookie() optional.Of[codec.Bytes[CodecZenohOpenBodyCookieBound]] {
+	return s.cookie
+}
+
+// WireCookieLen returns the cookie_len the frame of the value carries, which the
+// encode derives from what it measures (docs/adr/0081 §3).
+func (s *CodecZenohOpenBody) WireCookieLen() optional.Of[uint64] {
+	if _v, ok := s.Cookie().Get(); ok {
+		return optional.Some(uint64(_v.Len()))
+	}
+	return optional.None[uint64]()
+}
+
+// EncodeSource writes any source of CodecZenohOpenBody into w, each element read
+// off src and written where the codec's encode plan lays it out
+// (docs/adr/0081). It derives cookie_len from
+// what each measures, and never reads it off the source. It refuses no value: it returns only the
+// error of w, codec.ErrBufferOverflow from a bounded sink
+// that has no room left.
+func EncodeSource(src CodecZenohOpenBodySource, w codec.SceSink) error {
+	A := CodecZenohOpenBodyInputA(src)
+	var _dCookieLen uint64
+	if src.Cookie().IsPresent() {
+		_dCookieLen = uint64(src.Cookie().Proven().Len())
+	}
+	if err := codec.WriteVLEU64(w, uint64(src.Lease())); err != nil {
+		return err
+	}
+	if err := codec.WriteVLEU64(w, uint64(src.InitialSn())); err != nil {
+		return err
+	}
+	if A == 0 {
+		if err := codec.WriteVLEU64(w, uint64(_dCookieLen)); err != nil {
+			return err
+		}
+	}
+	if src.Cookie().IsPresent() {
+		if err := w.WriteBytes(src.Cookie().Proven().Bytes()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+// CodecZenohOpenBodyInputA returns the flag input `A` a source of CodecZenohOpenBody says,
+// which its encode is not handed (docs/adr/0065 §6 R4a): 0 where the source presents `cookie`, 1 where it does not.
+func CodecZenohOpenBodyInputA(src CodecZenohOpenBodySource) byte {
+	if src.Cookie().IsPresent() {
+		return 0
+	}
+	return 1
+}
+
 
 // DecodeCodecZenohOpenBody decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
@@ -62,11 +153,14 @@ func DecodeCodecZenohOpenBody(cursor *codec.SceCursor, A byte) (*CodecZenohOpenB
 			return nil, err
 		}
 	}
+	_bCookie, err := codec.MakeOptionalBytes[CodecZenohOpenBodyCookieBound](Cookie)
+	if err != nil {
+		return nil, err
+	}
 	return &CodecZenohOpenBody{
-		Lease: Lease,
-		InitialSn: InitialSn,
-		CookieLen: CookieLen,
-		Cookie: Cookie,
+		lease: Lease,
+		initialSn: InitialSn,
+		cookie: _bCookie,
 	}, nil
 }
 
@@ -74,54 +168,16 @@ func DecodeCodecZenohOpenBody(cursor *codec.SceCursor, A byte) (*CodecZenohOpenB
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable
 // sinks (e.g. BytesSink) are effectively infallible.
-func (s *CodecZenohOpenBody) Encode(w codec.SceSink, A byte) error {
-	if (A & 0x01) == 0 {
-		if !s.Cookie.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.Cookie.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	// Streaming cursor encode (SSOT selection: `needs_streaming`).
-	// Mirrors the streaming decode: every field appends its own bytes in
-	// declaration order through the per-field encode blocks, so a gated
-	// field skips its append when absent, and a fixed field after a
-	// variable-length payload lands after the payload (the positional path
-	// appends variable fields last, placing it ahead on the wire).
-	// Per-field `is_repeat` / `is_tlv_chain` / `is_embed` route to their
-	// dedicated helpers; everything else uses `present_if_encode_block`.
-	if err := codec.WriteVLEU64(w, uint64(s.Lease)); err != nil {
-		return err
-	}
-	if err := codec.WriteVLEU64(w, uint64(s.InitialSn)); err != nil {
-		return err
-	}
-	if s.CookieLen.IsPresent() {
-		_v := s.CookieLen.Proven()
-	if err := codec.WriteVLEU64(w, uint64(_v)); err != nil {
-		return err
-	}
-	}
-	if s.Cookie.IsPresent() {
-		if err := w.WriteBytes(s.Cookie.Proven()); err != nil {
-			return err
-		}
-	}
-	return nil
+func (s *CodecZenohOpenBody) Encode(w codec.SceSink) error {
+	return EncodeSource(s, w)
 }
 
 // EncodeToBytes is the heap-backed convenience facade. Runs Encode
-// over a BytesSink and returns the freshly-encoded byte slice, or the
-// error Encode refuses the value with before its first byte: a field's
-// presence disagrees with the `sce:present-if` that gates it
-// (codec.ErrPresentIfMismatch), or a byte string, text, list or chain lies
-// outside its bound (codec.ErrLengthOutOfRange, codec.ErrTooManyElements).
-// Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
-// BoundedSink over a stack buffer).
-func (s *CodecZenohOpenBody) EncodeToBytes(A byte) ([]byte, error) {
+// over a BytesSink and returns the freshly-encoded byte slice.
+// Callers targeting zero-alloc hot paths should call Encode directly
+// against a caller-owned sink (e.g. BoundedSink over a stack buffer).
+func (s *CodecZenohOpenBody) EncodeToBytes() []byte {
 	_dst := make([]byte, 0)
-	if err := s.Encode(codec.NewBytesSink(&_dst), A); err != nil {
-		return nil, err
-	}
-	return _dst, nil
+	_ = s.Encode(codec.NewBytesSink(&_dst))
+	return _dst
 }

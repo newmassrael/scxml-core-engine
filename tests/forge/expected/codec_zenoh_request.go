@@ -226,7 +226,7 @@ func (s *CodecZenohRequest) Encode(w codec.SceSink) error {
 	if err := codec.WriteVLEU64(w, uint64(s.Rid)); err != nil {
 		return err
 	}
-	if err := s.Keyexpr.Encode(w, byte((s.Header >> 5) & 0x1)); err != nil {
+	if err := s.Keyexpr.Encode(w); err != nil {
 		return err
 	}
 	if s.Extensions.IsPresent() {

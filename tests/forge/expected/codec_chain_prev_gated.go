@@ -58,7 +58,7 @@ func DecodeCodecChainPrevGated(cursor *codec.SceCursor) (*CodecChainPrevGated, e
 			}
 			_more = _elem.Z()
 			_prev_entries_after_marker = 0
-			if (uint64(_elem.Header) & 127) == 4 {
+			if (uint64(_elem.Header()) & 127) == 4 {
 				_prev_entries_after_marker = 1
 			}
 			_list = append(_list, *_elem)
@@ -131,14 +131,9 @@ func (s *CodecChainPrevGated) Encode(w codec.SceSink) error {
 	}
 	if s.Entries.IsPresent() {
 		_list := s.Entries.Proven()
-		var _prev_entries_after_marker byte
 		for _i := range _list {
-			if err := _list[_i].Encode(w, _prev_entries_after_marker, byte((s.Head >> 0) & 0x1)); err != nil {
+			if err := _list[_i].Encode(w); err != nil {
 				return err
-			}
-			_prev_entries_after_marker = 0
-			if (uint64(_list[_i].Header) & 127) == 4 {
-				_prev_entries_after_marker = 1
 			}
 		}
 	}

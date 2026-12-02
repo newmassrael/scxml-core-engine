@@ -142,6 +142,18 @@ func EncodeSourceOverriding(src CodecChainFlagEntrySource, w codec.SceSink, over
 	}
 	return nil
 }
+// CodecChainFlagEntryInputWide returns the flag input `wide` a source of CodecChainFlagEntry says,
+// which its encode is not handed (docs/adr/0065 §6 R4a): 1 where the arm of the group it decides the source presents sets it.
+func CodecChainFlagEntryInputWide(src CodecChainFlagEntrySource) byte {
+	_rWide := src.Wide()
+	var _iWide uint64
+	switch _rWide.(type) {
+	case CodecChainFlagEntryWideWide:
+		_iWide = 1
+	}
+	return byte(_iWide)
+}
+
 
 // DecodeCodecChainFlagEntry decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
