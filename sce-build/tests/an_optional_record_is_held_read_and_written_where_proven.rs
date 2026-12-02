@@ -990,8 +990,11 @@ fn rust_holds_an_optional_record_in_an_algorithms_return_and_local() {
     );
     assert!(ok, "Rust generates the algorithm:\n{out}");
     for needle in [
-        " -> Option<schema_item_pick::SchemaItemPickPayload> {",
-        "let mut found: Option<schema_item_pick::SchemaItemPickPayload> = None;",
+        // The schema's struct holds a text, so the algorithm is generic over the
+        // storage it keeps it in (docs/adr/0086, section 16.3).
+        "pub fn item_pick_first<SceStorage: ::sce_portable_bytes::ListStorage>(",
+        " -> Option<schema_item_pick::SchemaItemPickPayload::<SceStorage>> {",
+        "let mut found: Option<schema_item_pick::SchemaItemPickPayload::<SceStorage>> = None;",
         "if found.is_none() && it.count >= least {",
         "found = Some(it.clone());",
         "return found;",
@@ -1016,7 +1019,7 @@ fn rust_reads_and_writes_the_present_record_of_an_algorithms_optional_in_place()
     );
     assert!(ok, "Rust generates the algorithm:\n{out}");
     for needle in [
-        "x: Option<schema_item_pick::SchemaItemPickPayload>",
+        "x: Option<schema_item_pick::SchemaItemPickPayload::<SceStorage>>",
         "if x.is_some() {",
         "return sce_forge_runtime::optional::proven_ref(&x).count;",
         "held = Some(it.clone());",
