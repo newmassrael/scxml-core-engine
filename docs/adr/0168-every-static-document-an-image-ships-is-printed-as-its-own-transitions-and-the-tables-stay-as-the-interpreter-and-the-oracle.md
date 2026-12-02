@@ -531,6 +531,78 @@ could part where only one is tested against the other. The record's earlier text
 compiled module", and an image linking no symbol of `engine` or `helpers::event_queue`) was written for the
 reactive class, whose loop is empty. It does not hold for a class that needs the loop.
 
+#### Stage 3, as designed before its code (2026-12-02)
+
+Recorded before any of stage 3's code, as stage 2's design was, so the record of what was built is read against a
+design fixed in advance. It amends decision 2's "Exits" bullet (exits are not one function per subtree: see the exit
+set below) and keeps the form stage 2 took: the run of `CompiledRun` and the whole turn printed.
+
+- **The class.** Every document stage 2 admits on its model (the content, the guards, `<donedata>`, invokes and the
+  proven depth of the internal queue) that has a `<parallel>` or a `<history>`, with these refused by name
+  (`OutsideClass::Configuration`): more states or `<history>` elements than the widest bit set holds (128); a
+  transition that targets a `<history>` of a state its source lies below, whose domain depends on what the history
+  recorded; a transition that names a `<history>` among other targets; and an initial transition, a history's
+  default transition or the document's own initial transition that targets a `<history>` or a state outside the
+  subtree it enters. `In()` stays refused (`OutsideClass::InPredicate`): a guard is handed no run. A document with
+  neither a `<parallel>` nor a `<history>` is judged exactly as before: its plan is stage 2's, made by the same
+  code, and its printed text does not change.
+- **One producer, two plans.** `EffectPlan::of` is unchanged. A document with a `<parallel>` or a `<history>` is
+  planned by `ConfiguredPlan::of` beside it, which judges the model by the same function; `Plan::of` chooses
+  between them by that one fact of the tables, and the generator asks `Plan::of`.
+- **The configuration** is a bit set of the document's states, one bit per `StateId` (document order), in the
+  smallest unsigned integer that holds max(states, histories) bits, a type the generator chooses (`u8` to `u128`).
+  It is held by the run, `CompiledRun`'s seventh parameter `C`: `Unconfigured`, of no size, for every other
+  document, or `Configured<S, H>`, the bit set and one record per `<history>`, each a bit set too. A start empties
+  the bit set and keeps the records, as `Engine::initialize` empties the configuration and keeps the histories.
+  The bit set is kept as the engine keeps its configuration at every point a body runs: a state's bit is set before
+  its `<onentry>` and cleared after its `<onexit>`. The run answers `is_active` and `is_state_in_final_state`
+  by the engine's names from it, the machine answers `get_active_states` and the snapshot from it, and the
+  `<final>` entry body both forms include (`rust/final_entry.rs.jinja2`) asks the run, as it asks the engine,
+  whether the `<parallel>` it may complete is in a final state. The saved state stays the engine's.
+- **Selection.** For each event, each atomic state in document order whose bit is set asks its candidates (its own
+  transitions, then its ancestors', outward, up to the first with no guard), and the first whose guard holds joins
+  the enabled set once. Guards are asked again for each atomic state, as Appendix D asks them.
+- **Conflicts.** Two transitions conflict when both have targets and their domains are the same state, one domain
+  lies below the other, or one is the `<scxml>` element: the exit sets read off one configuration that holds both
+  sources meet exactly then. The generator computes the relation over every pair of transitions two atomic states
+  that can be active together (their nearest common ancestor is a `<parallel>`) can select for one event, and with
+  it which of the two wins (the one whose source lies below the other's, else the one selected first). It prints the
+  relation as a `match` on the pair, and the run's `Enabled` set removes conflicting transitions by Appendix D's
+  removeConflictingTransitions over it, with no set operation on states.
+- **The microstep**, one printed function of the enabled set: the observer told each transition and the microstep
+  counted, as before; the exit set, the configuration masked by the union of each transition's exit scope (the
+  states below its domain, every state for the `<scxml>` element, none for a transition with no target); each
+  `<history>` whose parent is in the exit set records, from the configuration before the first exit, its parent's
+  active children (shallow) or active atomic descendants (deep); the exit set exited in reverse document order;
+  each transition's content in selection order; the entry set, the union of each transition's entry, entered in
+  document order, each state's `<onentry>`, then its `<initial>` content when entered by default, then its
+  invocations deferred, then the default content of a `<history>` of it that was taken with nothing recorded; the
+  atomic state the machine is in, the first active atomic state below the first effective target of the last
+  transition that has targets, as the engine reads it; and the end of the run when a top-level `<final>` was
+  entered, every active state then exited as Appendix D's exitInterpreter exits them.
+- **Entries.** What a transition enters is fixed by the document but for a `<history>` target. For one with a
+  record the entry is fixed above the history's parent and read from the record below it (a deep record's states and
+  every state between them and the parent; a shallow record's children each with its default entry); for one with
+  none it is the default transition's entry, fixed, and its default content is owed. A transition with targets
+  enters at least its targets, and the regions of two transitions that do not conflict are apart, so the entry set
+  is the union of each transition's own entry, as Appendix D's computeEntrySet makes it.
+- **One function per distinct block** stays: each state's `<onentry>` and `<onexit>`, each initial content,
+  each history default content and each transition's guard and content is one function of the policy, reached
+  from the exit set and entry set functions by the state's bit. The exit set and the entry set are each one function
+  of the machine, which every microstep, the stop and the end of the run call.
+- **The shell is shared.** The turn, the queues, the clock, the macrostep and the main event loop of stage 2 are
+  printed unchanged around the new selection and microstep.
+- **The probe.** Its `<parallel>` and `<history>` document sends to `#_parent`, which keeps it outside the
+  class, so the probe's compiled image is expected unchanged: 200,326 B, one more machine 386 B, stack 16 B.
+- **The proof.** At build time the configured plan, run over the plan's facts by the suite, is held to the general
+  walk (the runtime's own procedures over the document's tables with selection rows) for every reachable pair of a
+  configuration and the histories' records, every event and every answer of the guards asked, on the journal, the
+  done events raised, the configuration and records left and the end. At run time both forms of fixtures for each
+  part (two regions taking one event, a region's transition against one leaving the `<parallel>`, a `<parallel>`
+  completing, shallow and deep history restored, a default history transition, a history inside a region) are
+  driven side by side. ADR 0076's bound already counts every transition a microstep takes, and a test holds it for
+  two regions that raise on one event.
+
 ### 4. Backends
 
 The Rust backend is first, where the consumer measures. The C11 backend, which already prints its selection as code,
