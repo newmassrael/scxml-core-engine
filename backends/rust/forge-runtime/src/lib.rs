@@ -128,7 +128,7 @@ pub mod procedure;
 /// What generated code alone names (docs/adr/0180, D3).
 #[doc(hidden)]
 pub mod __private {
-    /// The supertrait of [`crate::table::TableLayout`], which seals it: a type
+    /// The supertrait of [`crate::table::TableType`], which seals it: a type
     /// states its layout to the runtime's interpreter only where the generator
     /// printed its table and the assertions that hold the table to the type.
     pub trait Sealed {}

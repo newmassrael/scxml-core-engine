@@ -525,9 +525,17 @@ unsafe impl<D: crate::table::StatedProfile> crate::table::StatedProfile for Lent
     const LENT_NAME: &'static str = D::LENT_NAME;
 }
 
-// SAFETY: the lent profile lends each byte string and text from the frame for
-// `'a`, and holds its lists as `D` does, which lends for `'a` too.
-unsafe impl<'a, D: crate::table::LendsFor<'a>> crate::table::LendsFor<'a> for Lent<'a, D> {}
+// SAFETY: the lent profile lends each byte string and text for `'a`, which a
+// frame of `'f` outlives, and holds its lists as `D` does, which takes a frame
+// of `'f` too.
+unsafe impl<'f: 'a, 'a, D: crate::table::LendsFor<'f>> crate::table::LendsFor<'f> for Lent<'a, D> {}
+
+// SAFETY: the lent profile holds its lists as `D` does.
+unsafe impl<'a, D: crate::table::StatesList<Tag>, Tag> crate::table::StatesList<Tag>
+    for Lent<'a, D>
+{
+    const LIST: crate::table::Held = D::LIST;
+}
 
 /// The bytes [`Heap`] holds: grown on the heap, for a field of any bound.
 #[cfg(feature = "alloc")]
@@ -564,6 +572,13 @@ impl<Tag> HoldsList<Tag> for Heap {
         = GrowVec<T>
     where
         T: Default + core::fmt::Debug + Clone + PartialEq;
+}
+
+// SAFETY: every list of this profile is a `GrowVec` of its entries, held as
+// one of any entry type is.
+#[cfg(feature = "alloc")]
+unsafe impl<Tag> crate::table::StatesList<Tag> for Heap {
+    const LIST: crate::table::Held = <GrowVec<()> as crate::table::StatedContainer>::HELD;
 }
 
 #[cfg(feature = "alloc")]

@@ -37,8 +37,8 @@
 //! [`FrameBytes`], [`FrameText`], [`FrameSlice`], the containers of
 //! `sce-portable-bytes`). A type is read and written through the safe entry
 //! points ([`read`], [`read_hooked`], [`read_in_place`], [`write`],
-//! [`measure`]) over its [`TableLayout`], which generated code alone
-//! implements. [`Bits`], [`Gate`] and [`Source`] are the vocabulary of both:
+//! [`measure`]) over its [`TableType`], and a read over its [`TableLayout`]
+//! too, which generated code alone implements. [`Bits`], [`Gate`] and [`Source`] are the vocabulary of both:
 //! in a [`CodecTable`] a [`Source::Row`] names the slot of the walker's frame
 //! a row keeps its number at ([`CodecRow::keep`]).
 
@@ -55,7 +55,7 @@ pub use self::entry::{
 };
 pub use self::layout::{
     FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
-    StatedScalar, StatesBytes, StatesList, StatesStr, TableLayout,
+    StatedScalar, StatesBytes, StatesList, StatesStr, TableLayout, TableType,
 };
 pub use self::rows::{
     Bound, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form, Held, Order, Presence,

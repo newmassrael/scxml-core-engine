@@ -12,7 +12,9 @@
 //!   frame a view is read from, or by the sender that fills a codec's parts, as
 //!   a pointer and a count with the lifetime of what they borrow, since a Rust
 //!   slice's layout is not stable.
-//! - [`TableLayout`]: a type and its table, implemented by generated code alone.
+//! - [`TableType`]: a type and its table, and [`TableLayout`]: a type a frame
+//!   of a lifetime is read into through it, both implemented by generated code
+//!   alone.
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -441,16 +443,16 @@ pub unsafe trait StatedProfile {
     const LENT_NAME: &'static str;
 }
 
-/// A stated profile whose places lend nothing, or lend for `'f`: a profile a
-/// table reads a frame of the lifetime `'f` into. A profile that copies
-/// every byte string and text implements it for every `'f`, and the lent
-/// profile for its own lifetime alone, so a safe read cannot answer a value
-/// that outlives its frame (docs/adr/0180, D3).
+/// A stated profile whose places lend nothing, or lend from a frame of the
+/// lifetime `'f`: a profile a table reads such a frame into. A profile that
+/// copies every byte string and text implements it for every `'f`, and the lent
+/// profile for a frame that outlives its own lifetime alone, so a safe read
+/// cannot answer a value that outlives its frame (docs/adr/0180, D3).
 ///
 /// # Safety
 ///
-/// Every place of a value at the profile that a table writes as lent
-/// ([`Held::Frame`]) borrows for `'f`.
+/// A borrow of a frame of the lifetime `'f` is a valid value of every place of a
+/// value at the profile that a table writes as lent ([`Held::Frame`]).
 pub unsafe trait LendsFor<'f>: StatedProfile {}
 
 /// A profile that holds the byte string `Tag` in a container whose layout is
@@ -498,47 +500,52 @@ where
     const STR: Held = <<S as HoldsStr<Tag>>::Str as StatedContainer>::HELD;
 }
 
-/// A profile that holds the list `Tag` of entries `T` in a container whose
-/// layout is stated, and how a row holds it, as [`StatesBytes`] is for a byte
-/// string.
+/// A profile that holds the list `Tag` in a container whose layout is stated,
+/// and how a row holds it, as [`StatesBytes`] is for a byte string. The list's
+/// container is one type constructor over its entries ([`HoldsList::List`]),
+/// so how a row holds it is the same for every entry type: the bound asks
+/// nothing of an entry, and a value whose entries name the profile, a list of a
+/// codec held at the same profile, states its list as any other.
+///
+/// The profile that holds a list answers for it beside its [`HoldsList`]:
+/// the runtime's profiles here, and every profile a generated tree or a
+/// deployment's file declares, through the one form that declares its
+/// `HoldsList`. The lent profile states its lists as the profile under it.
 ///
 /// # Safety
 ///
-/// [`Self::LIST`] is the [`StatedContainer::HELD`] of the container; the
-/// blanket impl below is the only one.
-pub unsafe trait StatesList<Tag, T>: HoldsList<Tag> {
+/// For every entry type `T` the list holds, [`Self::LIST`] is the
+/// [`StatedContainer::HELD`] of `<Self as HoldsList<Tag>>::List<T>`.
+pub unsafe trait StatesList<Tag>: HoldsList<Tag> {
     /// How a row holds the list.
     const LIST: Held;
 }
 
-// SAFETY: the held form is the container's own.
-unsafe impl<Tag, T, S> StatesList<Tag, T> for S
-where
-    S: HoldsList<Tag>,
-    T: Default + fmt::Debug + Clone + PartialEq,
-    <S as HoldsList<Tag>>::List<T>: StatedContainer,
-{
-    const LIST: Held = <<S as HoldsList<Tag>>::List<T> as StatedContainer>::HELD;
-}
-
 /// A type whose layout a codec's table states, and that table: the owned type
-/// at a profile, the view and the parts of a codec (docs/adr/0180, D3).
+/// at a profile, the view and the parts of a codec (docs/adr/0180, D3). What a
+/// write and a count of a value need, whatever its borrows: [`write`],
+/// [`write_total`] and [`measure`] read a value that is alive, so every borrow
+/// it holds is too. A read asks [`TableLayout`] of it besides, which says the
+/// frame it borrows from.
+///
 /// Implemented by generated code alone: the trait is `unsafe`, and its
 /// supertrait is in the runtime's `__private` module, which only generated code
-/// names. It is parameterised by the frame's lifetime, and a type that borrows
-/// implements it for its own lifetime alone, so a safe read cannot answer a
-/// view that outlives its frame.
+/// names.
 ///
 /// # Safety
 ///
 /// [`Self::TABLE`] states the type: its offsets are the type's own
 /// (`core::mem::offset_of!`), the place at each offset has the type its row's
-/// form writes, no field of the type is outside the table, and every place a
-/// row lends (`Held::Frame`) borrows for `'f`. The generated impl discharges
-/// the second with a `const` of type `fn(&Self) -> &P` per row and the third
-/// with an exhaustive destructure of `Self`; the size, the alignment and the
-/// offsets are checked by [`CodecTable::new`] and [`Self::LAID_OUT`].
-pub unsafe trait TableLayout<'f>: crate::__private::Sealed + Sized {
+/// form writes, and no field of the type is outside the table. The generated
+/// impl discharges the second with a `let` of type `fn(&Self) -> &P` per row
+/// and the third with an exhaustive destructure of `Self`; the size, the
+/// alignment and the offsets are checked by [`CodecTable::new`] and
+/// [`Self::LAID_OUT`].
+///
+/// [`write`]: super::write
+/// [`write_total`]: super::write_total
+/// [`measure`]: super::measure
+pub unsafe trait TableType: crate::__private::Sealed + Sized {
     /// The type's table.
     const TABLE: &'static CodecTable;
 
@@ -552,6 +559,20 @@ pub unsafe trait TableLayout<'f>: crate::__private::Sealed + Sized {
         core::mem::align_of::<Self>(),
     );
 }
+
+/// A type a frame of the lifetime `'f` is read into through its table
+/// ([`TableType`]): every place its table writes as lent (`Held::Frame`)
+/// holds a borrow of such a frame for as long as the value is used. It is
+/// parameterised by the frame's lifetime, and a type that borrows implements it
+/// for a frame that outlives its own lifetime alone, so a safe read cannot
+/// answer a view that outlives its frame. Implemented by generated code alone,
+/// beside the type's [`TableType`].
+///
+/// # Safety
+///
+/// A borrow of a frame of the lifetime `'f` is a valid value of every place of
+/// the type that its table writes as lent.
+pub unsafe trait TableLayout<'f>: TableType {}
 
 /// Check that `table` states a type of `size` bytes at `align`.
 const fn laid_out(table: &CodecTable, size: usize, align: usize) {

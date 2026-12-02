@@ -10,7 +10,7 @@
 //! What makes each write sound, and what discharges it:
 //!
 //! - every offset, size and alignment is the type's: [`super::CodecTable::new`]
-//!   and [`super::TableLayout`]'s contract;
+//!   and [`super::TableType`]'s contract;
 //! - each value written is valid for its place: an integer of its width, a
 //!   `bool` as 0 or 1, an enum only after its test against the declared set, a
 //!   `Maybe`'s value only where its flag is set, a text only after its UTF-8
@@ -313,7 +313,7 @@ const _: () = assert!(
 ///
 /// # Safety
 ///
-/// `table` states the type of the value at `out` (`TableLayout`'s contract);
+/// `table` states the type of the value at `out` (`TableType`'s contract);
 /// `out` is valid for writes of that type, aligned, and holds nothing that
 /// needs a drop; every place the table lends from the frame may borrow for
 /// `'f`.

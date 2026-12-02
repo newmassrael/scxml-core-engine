@@ -38,9 +38,11 @@ macro_rules! laid_out {
         // SAFETY: the table is written from the type's own offsets, size and
         // alignment, each row's place of the type its form writes, every field
         // a row.
-        unsafe impl<'f> TableLayout<'f> for $t {
+        unsafe impl TableType for $t {
             const TABLE: &'static CodecTable = &$table;
         }
+        // SAFETY: the type lends nothing.
+        unsafe impl<'f> TableLayout<'f> for $t {}
     };
 }
 
@@ -74,14 +76,14 @@ const fn kept(slot: u8) -> Count {
 }
 
 /// `value` written into a window of `room`, and the bytes it took.
-fn encoded<'f, T: TableLayout<'f>>(value: &T, room: &mut [u8]) -> Result<usize, CodecError> {
+fn encoded<T: TableType>(value: &T, room: &mut [u8]) -> Result<usize, CodecError> {
     let mut sink = SliceSink::new(room);
     write(value, &mut sink)?;
     Ok(sink.position())
 }
 
 /// The refusal `value`'s encode makes, held to have written nothing.
-fn refused<'f, T: TableLayout<'f>>(value: &T) -> CodecError {
+fn refused<T: TableType>(value: &T) -> CodecError {
     let mut room = [0xEE_u8; 32];
     let refusal = encoded(value, &mut room).expect_err("the encode refuses the value");
     assert!(
@@ -97,7 +99,7 @@ fn refused<'f, T: TableLayout<'f>>(value: &T) -> CodecError {
 }
 
 /// `value` written back, held to be `frame`, and counted as its length.
-fn round_trips<'f, T: TableLayout<'f>>(value: &T, frame: &[u8]) {
+fn round_trips<T: TableType>(value: &T, frame: &[u8]) {
     let mut room = [0u8; 64];
     let written = encoded(value, &mut room).expect("the value is written");
     assert_eq!(
@@ -516,10 +518,12 @@ const NAMED_VIEW: CodecTable = CodecTable::new(
     &NAMED_VIEW_ROWS,
 );
 impl Sealed for NamedView<'_> {}
-// SAFETY: as `laid_out!`'s; the view's runs borrow the frame of `'f`.
-unsafe impl<'f> TableLayout<'f> for NamedView<'f> {
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for NamedView<'_> {
     const TABLE: &'static CodecTable = &NAMED_VIEW;
 }
+// SAFETY: the view's runs borrow the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for NamedView<'f> {}
 
 // A view's bytes and text are the frame's, lent, and are written back.
 #[test]
@@ -1008,10 +1012,12 @@ const BATCH_PARTS: CodecTable = CodecTable::new(
     &BATCH_PARTS_ROWS,
 );
 impl Sealed for BatchParts<'_> {}
-// SAFETY: as `laid_out!`'s; the run of entries is lent for `'a`.
-unsafe impl<'a> TableLayout<'a> for BatchParts<'a> {
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for BatchParts<'_> {
     const TABLE: &'static CodecTable = &BATCH_PARTS;
 }
+// SAFETY: the run of entries is lent for `'a`.
+unsafe impl<'a> TableLayout<'a> for BatchParts<'a> {}
 
 // A sender's parts lend a list as a run of its entries, which the encode
 // writes as the owned list's; a frame is not read into them.
@@ -1260,7 +1266,7 @@ fn a_table_states_its_depth_and_its_fewest_bytes() {
     assert_eq!(NAMED.least_bytes(), 1 + 1 + 1);
     assert_eq!(BATCH.least_bytes(), 1 + 3);
     assert!(!BATCH.owns());
-    assert_eq!(<Batch as TableLayout<'_>>::TABLE.key(), BATCH.key());
+    assert_eq!(<Batch as TableType>::TABLE.key(), BATCH.key());
     assert_eq!(Maybe::<u64>::VALUE_OFFSET, align_of::<u64>());
 }
 
