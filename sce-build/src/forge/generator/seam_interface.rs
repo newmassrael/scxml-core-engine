@@ -1,0 +1,881 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The interface of a seam (docs/adr/0170, D2), generated for the lanes of
+//! [`crate::forge::codegen_matrix::SEAM_BACKENDS`], Rust and C11, the
+//! languages of the checkers that prove a body against its contract (Kani,
+//! CBMC; the amendment of order step 2, item 9).
+//!
+//! What a body may use below the seam is the world, which a deployment gives
+//! by an adapter to its stack; what it promises above the seam is its
+//! operations; what a proof reads of it is its abstraction (D3). Each is one
+//! item of the interface:
+//!
+//! | | Rust (`forge/rust/seam.rs.jinja2`) | C11 (`forge/c/seam.h.jinja2`) |
+//! |---|---|---|
+//! | the world | the trait `<Seam>World` | `<seam>_world_t` and `<seam>_world_<call>` |
+//! | a handle | an associated type of `<Seam>World` | a pointer to an incomplete `struct` |
+//! | the operations | the trait `<Seam><W>`, `init` among them | `<seam>_init` and `<seam>_<operation>` |
+//! | the abstract state | the struct `<Seam>State` | `<seam>_state_t` |
+//! | the abstraction | the trait `<Seam>Abstraction` | `<seam>_abstract` and `<seam>_invariant` |
+//!
+//! A handle is an abstract type (Mitchell and Plotkin, "Abstract types have
+//! existential type", 1988): the world chooses its representation, and a body,
+//! generic over its world, knows of it nothing but its name, so it can neither
+//! copy one, nor make one, nor compute with one (Reynolds, "Types, abstraction
+//! and parametric polymorphism", 1983). In Rust that is an associated type of
+//! the world's trait with no bound; in C, a pointer to a `struct` only the
+//! world completes, which a body can neither read through nor count with (the
+//! amendment of order step 2, item 11).
+//!
+//! A contract is carried as the documentation of the item it binds: the
+//! generated code does not execute it (docs/adr/0115, D10); the checks that
+//! read contracts judge it.
+//!
+//! Every name is the document's, spelled as the language spells it; a name
+//! the language reserves, and two names one scope would hold under one
+//! spelling, are refused by name (`generate/unsupported-feature`), never left
+//! to the compiler.
+
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::forge::value_type::{TypeOf, ValueType};
+use crate::generator::Language;
+
+/// The refusal of a seam whose interface cannot be written in a language:
+/// `generate/unsupported-feature`, at the document's root.
+fn refused(m: &SeamModel, why: String) -> ForgeError {
+    GenerateError::unsupported_at(
+        format!("seam '{}': {why}", m.name),
+        m.source_location.clone(),
+    )
+    .into()
+}
+
+/// The name a refusal calls a lane by.
+fn language_name(language: Language) -> &'static str {
+    match language {
+        Language::Rust => "Rust",
+        Language::C11 => "C11",
+        Language::Cpp => "C++",
+        Language::Kotlin => "Kotlin",
+        Language::Go => "Go",
+        Language::Python => "Python",
+        Language::Swift => "Swift",
+    }
+}
+
+/// The names one scope of the generated interface holds, each with what took
+/// it, so that a second taker, or a word the language reserves, is refused by
+/// name.
+struct Scope<'m> {
+    seam: &'m SeamModel,
+    language: Language,
+    taken: BTreeMap<String, String>,
+}
+
+impl<'m> Scope<'m> {
+    fn new(seam: &'m SeamModel, language: Language) -> Self {
+        Self {
+            seam,
+            language,
+            taken: BTreeMap::new(),
+        }
+    }
+
+    /// Take `name` for `what`.
+    fn take(&mut self, name: &str, what: String) -> Result<(), ForgeError> {
+        let language = language_name(self.language);
+        if crate::reader_names::is_reserved_word(self.language, name) {
+            return Err(refused(
+                self.seam,
+                format!("{what} is `{name}` in {language}, a word {language} reserves"),
+            ));
+        }
+        if let Some(first) = self.taken.get(name) {
+            return Err(refused(
+                self.seam,
+                format!("{first} and {what} are both `{name}` in {language}"),
+            ));
+        }
+        self.taken.insert(name.to_string(), what);
+        Ok(())
+    }
+}
+
+/// A name of the document as a function, a parameter or a field is spelled
+/// in both lanes.
+fn snake(name: &str) -> String {
+    filters::to_snake_case(name.to_string())
+}
+
+/// A contract's condition on one line, as the documentation of its item
+/// carries it.
+fn condition(clause: &ContractClause) -> String {
+    clause.cond.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The paragraphs of the documentation of a call, the init or an operation:
+/// what it is, then its contract, its declared failures and its eventual
+/// return (docs/adr/0170, D1).
+fn contract_paragraphs(
+    what: String,
+    requires: &[ContractClause],
+    ensures: &[ContractClause],
+    fails: &[SeamFailure],
+    within_us: Option<u64>,
+) -> Vec<Vec<String>> {
+    let mut paragraphs = vec![vec![what]];
+    let clauses = |word: &str, clauses: &[ContractClause]| -> Vec<String> {
+        clauses
+            .iter()
+            .map(|clause| format!("{word} `{}`.", condition(clause)))
+            .collect()
+    };
+    for paragraph in [clauses("Requires", requires), clauses("Ensures", ensures)] {
+        if !paragraph.is_empty() {
+            paragraphs.push(paragraph);
+        }
+    }
+    if !fails.is_empty() {
+        paragraphs.push(
+            fails
+                .iter()
+                .map(|failure| {
+                    format!(
+                        "Fails with `{}`, a declared failure the caller handles.",
+                        failure.outcome
+                    )
+                })
+                .collect(),
+        );
+    }
+    if let Some(us) = within_us {
+        paragraphs.push(vec![format!("Returns within {us} us.")]);
+    }
+    paragraphs
+}
+
+/// The paragraphs as Rust documentation lines.
+fn rust_doc(paragraphs: &[Vec<String>]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (i, paragraph) in paragraphs.iter().enumerate() {
+        if i > 0 {
+            lines.push("///".to_string());
+        }
+        lines.extend(paragraph.iter().map(|line| format!("/// {line}")));
+    }
+    lines
+}
+
+/// The paragraphs as one C comment, a closing `*/` in a condition broken so
+/// it closes nothing.
+fn c_doc(paragraphs: &[Vec<String>]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (i, paragraph) in paragraphs.iter().enumerate() {
+        if i > 0 {
+            lines.push(" *".to_string());
+        }
+        for line in paragraph {
+            let line = line.replace("*/", "* /");
+            lines.push(if lines.is_empty() {
+                format!("/* {line}")
+            } else {
+                format!(" * {line}")
+            });
+        }
+    }
+    lines.push(" */".to_string());
+    lines
+}
+
+/// A field of the world state or of the abstract state as the documentation
+/// of the world and of the state lists it: its name, its type and its value
+/// before the first operation.
+fn field_line(field: &SeamField) -> String {
+    let initially = match &field.initial {
+        SeamLiteral::EmptyBytes => "initially empty".to_string(),
+        literal => format!("initially `{}`", written(literal)),
+    };
+    format!("`{}`, `{}`, {initially}.", field.name, field.sce_type)
+}
+
+/// A literal as the document writes it.
+fn written(literal: &SeamLiteral) -> String {
+    match literal {
+        SeamLiteral::Bool(value) => value.to_string(),
+        SeamLiteral::Int(value) => value.to_string(),
+        SeamLiteral::Variant(variant) => variant.clone(),
+        SeamLiteral::EmptyBytes => String::new(),
+        SeamLiteral::Array(items) => items.iter().map(written).collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// The enumeration `ty` is of, when it is one.
+fn enumeration(ty: &ValueType) -> Option<&str> {
+    match ty {
+        TypeOf::Scalar(SceType::Enum(reference)) => Some(&reference.alias),
+        _ => None,
+    }
+}
+
+/// The lines that bring in the units of the enumerations the seam's types
+/// name, each once, in the order the document first names it: an import no
+/// type names is brought in by no line, so none is left unread.
+fn enumeration_lines(m: &SeamModel, imports: &[ImportContext]) -> Vec<String> {
+    m.enum_aliases()
+        .into_iter()
+        .filter_map(|alias| {
+            imports
+                .iter()
+                .find(|import| import.kind == "enum" && import.alias == alias)
+                .map(|import| import.include_stmt.trim().to_string())
+        })
+        .collect()
+}
+
+/// The bound of every byte string the seam's types write, each once, in
+/// ascending order.
+fn byte_bounds(m: &SeamModel) -> Vec<u32> {
+    let mut bounds: Vec<u32> = m
+        .types()
+        .iter()
+        .filter_map(|ty| match ty.value() {
+            Some(TypeOf::Bytes { max }) => Some(max.max),
+            _ => None,
+        })
+        .collect();
+    bounds.sort_unstable();
+    bounds.dedup();
+    bounds
+}
+
+/// A variant of an imported enumeration, as `l`'s language names it.
+fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
+    let imported = l.enum_import(alias);
+    crate::forge::enum_naming::variant_ref(
+        l.language(),
+        &imported.qualified,
+        &imported.source_name,
+        variant,
+    )
+}
+
+// ── Rust ───────────────────────────────────────────────────────
+
+/// The Rust names of the interface of the seam `m`.
+struct RustNames {
+    /// The document's name in Pascal case, the stem of every type.
+    pascal: String,
+}
+
+impl RustNames {
+    fn of(m: &SeamModel) -> Self {
+        Self {
+            pascal: filters::to_pascal_case(m.name.clone()),
+        }
+    }
+
+    /// The alias of a byte string of at most `bound` bytes, held in place.
+    fn bytes(&self, bound: u32) -> String {
+        format!("{}Bytes{bound}", self.pascal)
+    }
+
+    /// The Rust type of a value of `ty`.
+    fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
+        match ty {
+            TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
+            TypeOf::Bytes { max } => self.bytes(max.max),
+            TypeOf::List { elem, max } => format!("[{}; {}]", self.value(l, elem), max.max),
+            other => unreachable!(
+                "a seam takes no `{other}`: its reader admits the bounded types alone \
+                 (forge::seam::admits)"
+            ),
+        }
+    }
+
+    /// The Rust type of a slot of `ty` in the world's trait, a handle as the
+    /// trait's associated type.
+    fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
+        match ty {
+            SeamType::Value(value) => self.value(l, value),
+            SeamType::Handle { handle } => {
+                format!("Self::{}", filters::to_pascal_case(handle.clone()))
+            }
+            SeamType::OptionalHandle { optional_handle } => format!(
+                "Option<Self::{}>",
+                filters::to_pascal_case(optional_handle.clone())
+            ),
+        }
+    }
+
+    /// A parameter of `ty`: a byte string by reference, every other value
+    /// as it is.
+    fn param(&self, l: &LangCtx, ty: &SeamType) -> String {
+        match ty.value() {
+            Some(TypeOf::Bytes { .. }) => format!("&{}", self.slot(l, ty)),
+            _ => self.slot(l, ty),
+        }
+    }
+
+    /// A literal of `ty`, as a field's `initial` writes it.
+    fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
+        match (literal, ty) {
+            (SeamLiteral::Bool(value), _) => value.to_string(),
+            (SeamLiteral::Int(value), _) => value.to_string(),
+            (SeamLiteral::Variant(name), TypeOf::Scalar(SceType::Enum(reference))) => {
+                variant(l, &reference.alias, name)
+            }
+            (SeamLiteral::EmptyBytes, TypeOf::Bytes { max }) => {
+                format!("{}::new()", self.bytes(max.max))
+            }
+            (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(|item| self.literal(l, item, elem))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            (literal, ty) => unreachable!(
+                "`{}` is no literal of `{ty}`: the reader holds each initial value to its \
+                 field's type",
+                written(literal)
+            ),
+        }
+    }
+
+    /// The parameters of a function after its receiver and its world, each
+    /// taken in `scope`.
+    fn params(
+        &self,
+        l: &LangCtx,
+        params: &[SeamParam],
+        scope: &mut Scope<'_>,
+        of: &str,
+    ) -> Result<String, ForgeError> {
+        let mut spelled = String::new();
+        for p in params {
+            let ident = snake(&p.name);
+            scope.take(&ident, format!("the parameter `{}` of {of}", p.name))?;
+            spelled.push_str(&format!(", {ident}: {}", self.param(l, &p.sce_type)));
+        }
+        Ok(spelled)
+    }
+}
+
+/// An item of a trait: its documentation lines and its declaration.
+fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
+    serde_json::json!({ "doc": doc, "decl": decl })
+}
+
+/// The Rust unit of a seam document (docs/adr/0170, D2, the Rust row): the
+/// trait `<Seam>World` of the world's calls, a handle its associated type;
+/// the trait `<Seam><W: <Seam>World>` of the operations, `init` among them
+/// as `fn init(world: &mut W, ..) -> Result<Self, <Outcome>>`; the abstract
+/// state's struct `<Seam>State` and its `initial()`; and the trait
+/// `<Seam>Abstraction` of `abs` and `inv` (D3). A byte string is a
+/// `<Seam>Bytes<N>`, the portable bounded bytes held in place, and a fixed
+/// array `[T; N]`; an enumeration is its unit's type, through the
+/// `use super::<snake>;` line of its import.
+pub(super) fn render_seam_rust(
+    env: &minijinja::Environment,
+    m: &SeamModel,
+    imports: &[ImportContext],
+) -> Result<String, ForgeError> {
+    let l = LangCtx::new(Language::Rust, imports);
+    let names = RustNames::of(m);
+    let world_trait = format!("{}World", names.pascal);
+    let operations_trait = names.pascal.clone();
+    let state_type = format!("{}State", names.pascal);
+    let abstraction_trait = format!("{}Abstraction", names.pascal);
+    let bounds = byte_bounds(m);
+
+    let mut module = Scope::new(m, Language::Rust);
+    module.take(&operations_trait, "the trait of the operations".to_string())?;
+    module.take(&world_trait, "the trait of the world".to_string())?;
+    module.take(&state_type, "the abstract state's type".to_string())?;
+    module.take(
+        &abstraction_trait,
+        "the trait of the abstraction".to_string(),
+    )?;
+    let mut byte_strings = Vec::with_capacity(bounds.len());
+    for bound in &bounds {
+        let ident = names.bytes(*bound);
+        module.take(&ident, format!("the type of a `bytes[{bound}]`"))?;
+        byte_strings.push(serde_json::json!({ "ident": ident, "bound": bound }));
+    }
+
+    // The world's trait: one associated type per handle, one method per call.
+    let mut world_items = Vec::new();
+    let mut handle_types = Scope::new(m, Language::Rust);
+    for handle in &m.world.handles {
+        let ident = filters::to_pascal_case(handle.name.clone());
+        handle_types.take(&ident, format!("the handle `{}`", handle.name))?;
+        world_items.push(item(
+            rust_doc(&[vec![
+                format!(
+                    "The handle `{}`: a value the world gives and takes back.",
+                    handle.name
+                ),
+                "An implementation, generic over its world, knows it by its name alone, so it \
+                 neither copies, nor makes, nor computes with one."
+                    .to_string(),
+            ]]),
+            format!("type {ident};"),
+        ));
+    }
+    let mut calls = Scope::new(m, Language::Rust);
+    for call in &m.world.calls {
+        let ident = snake(&call.name);
+        let what = format!("the world call `{}`", call.name);
+        calls.take(&ident, what.clone())?;
+        let mut params = Scope::new(m, Language::Rust);
+        params.take("self", "the world".to_string())?;
+        let spelled = names.params(&l, &call.params, &mut params, &what)?;
+        let returns = call
+            .result
+            .as_ref()
+            .map(|ty| format!(" -> {}", names.slot(&l, ty)))
+            .unwrap_or_default();
+        world_items.push(item(
+            rust_doc(&contract_paragraphs(
+                format!("The world call `{}`.", call.name),
+                &call.requires,
+                &call.ensures,
+                &[],
+                None,
+            )),
+            format!("fn {ident}(&mut self{spelled}){returns};"),
+        ));
+    }
+
+    // The operations' trait: `init`, then each operation.
+    let mut operation_items = Vec::new();
+    let mut operations = Scope::new(m, Language::Rust);
+    if let Some(init) = &m.init {
+        operations.take("init", "the init".to_string())?;
+        let mut params = Scope::new(m, Language::Rust);
+        params.take("world", "the world".to_string())?;
+        let spelled = names.params(&l, &init.params, &mut params, "the init")?;
+        let outcome = names.slot(&l, &init.result);
+        let what = if m.state.is_empty() {
+            "The initialisation: `Ok` with the implementation's state, or the declared \
+             failure the world refused it with."
+                .to_string()
+        } else {
+            format!(
+                "The initialisation: `Ok` with the implementation's state, whose abstraction \
+                 is [`{state_type}::initial`], or the declared failure the world refused it with."
+            )
+        };
+        operation_items.push(item(
+            rust_doc(&contract_paragraphs(
+                what,
+                &init.requires,
+                &init.ensures,
+                &init.fails,
+                None,
+            )),
+            format!("fn init(world: &mut W{spelled}) -> Result<Self, {outcome}>;"),
+        ));
+    }
+    for op in &m.operations {
+        let ident = snake(&op.name);
+        let what = format!("the operation `{}`", op.name);
+        operations.take(&ident, what.clone())?;
+        let mut params = Scope::new(m, Language::Rust);
+        params.take("self", "the implementation".to_string())?;
+        params.take("world", "the world".to_string())?;
+        let spelled = names.params(&l, &op.params, &mut params, &what)?;
+        let returns = op
+            .result
+            .as_ref()
+            .map(|ty| format!(" -> {}", names.slot(&l, ty)))
+            .unwrap_or_default();
+        operation_items.push(item(
+            rust_doc(&contract_paragraphs(
+                format!("The operation `{}`.", op.name),
+                &op.requires,
+                &op.ensures,
+                &op.fails,
+                op.returns_within_us,
+            )),
+            format!("fn {ident}(&mut self, world: &mut W{spelled}){returns};"),
+        ));
+    }
+
+    // The abstract state.
+    let mut fields = Scope::new(m, Language::Rust);
+    let mut state_fields = Vec::with_capacity(m.state.len());
+    for field in &m.state {
+        let ident = snake(&field.name);
+        fields.take(&ident, format!("the field `{}`", field.name))?;
+        state_fields.push(serde_json::json!({
+            "ident": ident,
+            "ty": names.value(&l, &field.sce_type),
+            "initial": names.literal(&l, &field.initial, &field.sce_type),
+        }));
+    }
+
+    let mut ctx = l.base_context(&m.name);
+    ctx.insert("seam_name".into(), m.name.clone().into());
+    ctx.insert(
+        "rust_type_imports".into(),
+        serde_json::json!(enumeration_lines(m, imports)),
+    );
+    ctx.insert("byte_strings".into(), serde_json::json!(byte_strings));
+    ctx.insert("world_trait".into(), world_trait.into());
+    ctx.insert(
+        "world_state".into(),
+        serde_json::json!(m.world.state.iter().map(field_line).collect::<Vec<_>>()),
+    );
+    ctx.insert("world_items".into(), serde_json::json!(world_items));
+    ctx.insert("operations_trait".into(), operations_trait.into());
+    ctx.insert("operation_items".into(), serde_json::json!(operation_items));
+    ctx.insert("has_state".into(), (!m.state.is_empty()).into());
+    ctx.insert("state_type".into(), state_type.into());
+    ctx.insert(
+        "state_lines".into(),
+        serde_json::json!(m.state.iter().map(field_line).collect::<Vec<_>>()),
+    );
+    ctx.insert(
+        "state_derives_attr".into(),
+        crate::rust_derive_policy::RustDeriveCategory::SeamAbstractState
+            .derives_attr()
+            .into(),
+    );
+    ctx.insert("state_fields".into(), serde_json::json!(state_fields));
+    ctx.insert("abstraction_trait".into(), abstraction_trait.into());
+    l.render(env, "seam", ctx)
+}
+
+// ── C11 ────────────────────────────────────────────────────────
+
+/// The C names of the interface of the seam `m`, every one carrying the
+/// document's name, since C has no namespace to put them in.
+struct CNames {
+    prefix: String,
+}
+
+impl CNames {
+    fn of(m: &SeamModel) -> Self {
+        Self {
+            prefix: snake(&m.name),
+        }
+    }
+
+    /// The struct a fixed array of `elem` and `bound` elements is held in,
+    /// so that it is passed and returned as one value.
+    fn array(&self, elem: &ValueType, bound: u32) -> String {
+        let elem = match enumeration(elem) {
+            Some(alias) => snake(alias),
+            None => match elem {
+                TypeOf::Scalar(scalar) => scalar.as_attr(),
+                other => {
+                    unreachable!("a seam's fixed array holds no `{other}` (forge::seam::admits)")
+                }
+            },
+        };
+        format!("{}_{elem}_array_{bound}_t", self.prefix)
+    }
+
+    /// The C type of a value of `ty`.
+    fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
+        match ty {
+            TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
+            TypeOf::Bytes { max } => crate::forge::static_lowering::c_bytes_storage_type(max.max),
+            TypeOf::List { elem, max } => self.array(elem, max.max),
+            other => unreachable!(
+                "a seam takes no `{other}`: its reader admits the bounded types alone \
+                 (forge::seam::admits)"
+            ),
+        }
+    }
+
+    /// The type a handle named `handle` is held in: a pointer to the
+    /// `struct` only the world completes, `NULL` where an optional handle is
+    /// none.
+    fn handle(&self, handle: &str) -> String {
+        format!("{}_{}_t", self.prefix, snake(handle))
+    }
+
+    /// The C type of a slot of `ty`, a result or a field.
+    fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
+        match ty {
+            SeamType::Value(value) => self.value(l, value),
+            SeamType::Handle { handle } => self.handle(handle),
+            SeamType::OptionalHandle { optional_handle } => self.handle(optional_handle),
+        }
+    }
+
+    /// A parameter of `ty` named `ident`: a byte string and a fixed array by
+    /// a pointer to the caller's, every other value as it is.
+    fn param(&self, l: &LangCtx, ty: &SeamType, ident: &str) -> String {
+        match ty.value() {
+            Some(TypeOf::Bytes { .. } | TypeOf::List { .. }) => {
+                format!("const {} *{ident}", self.slot(l, ty))
+            }
+            _ => format!("{} {ident}", self.slot(l, ty)),
+        }
+    }
+
+    /// A literal of `ty`, as an initializer writes it.
+    fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
+        match (literal, ty) {
+            (SeamLiteral::Bool(value), _) => value.to_string(),
+            (SeamLiteral::Int(value), TypeOf::Scalar(scalar)) => c_integer(*value, scalar),
+            (SeamLiteral::Variant(name), TypeOf::Scalar(SceType::Enum(reference))) => {
+                variant(l, &reference.alias, name)
+            }
+            (SeamLiteral::EmptyBytes, TypeOf::Bytes { .. }) => "{ { 0 }, 0 }".to_string(),
+            (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => format!(
+                "{{ {{ {} }} }}",
+                items
+                    .iter()
+                    .map(|item| self.literal(l, item, elem))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            (literal, ty) => unreachable!(
+                "`{}` is no literal of `{ty}`: the reader holds each initial value to its \
+                 field's type",
+                written(literal)
+            ),
+        }
+    }
+
+    /// The parameters of a function after its receiver and its world, each
+    /// taken in `scope`.
+    fn params(
+        &self,
+        l: &LangCtx,
+        params: &[SeamParam],
+        scope: &mut Scope<'_>,
+        of: &str,
+    ) -> Result<String, ForgeError> {
+        let mut spelled = String::new();
+        for p in params {
+            let ident = snake(&p.name);
+            scope.take(&ident, format!("the parameter `{}` of {of}", p.name))?;
+            spelled.push_str(&format!(", {}", self.param(l, &p.sce_type, &ident)));
+        }
+        Ok(spelled)
+    }
+}
+
+/// An integer of `scalar` as a C constant of that type's width: a 32-bit or
+/// 64-bit value through the `<stdint.h>` macro of its type, and the least
+/// value of a signed type by its limit, which no decimal constant negated
+/// writes.
+fn c_integer(value: i128, scalar: &SceType) -> String {
+    match scalar {
+        SceType::Uint32 => format!("UINT32_C({value})"),
+        SceType::Uint64 => format!("UINT64_C({value})"),
+        SceType::Int32 if value == i128::from(i32::MIN) => "INT32_MIN".to_string(),
+        SceType::Int64 if value == i128::from(i64::MIN) => "INT64_MIN".to_string(),
+        SceType::Int64 => format!("INT64_C({value})"),
+        _ => value.to_string(),
+    }
+}
+
+/// The C11 unit of a seam document (docs/adr/0170, D2, the C11 row): a header
+/// of the world's type `<seam>_world_t` and its calls' prototypes
+/// `<seam>_world_<call>`, each handle as a pointer to an incomplete `struct`
+/// the world completes; the implementation's type `<seam>_t`, which a
+/// deployment completes, with the prototypes `<seam>_init` and
+/// `<seam>_<operation>`; the abstract state's `struct`, its initial value
+/// `<seam>_initial_state`, and the abstraction's prototypes `<seam>_abstract`
+/// and `<seam>_invariant` (D3). A byte string is the buffer of its bound a
+/// `sce-static` machine holds one in, and a fixed array a `struct` of it;
+/// each is passed by a pointer to the caller's and returned as a value.
+pub(super) fn render_seam_c11(
+    env: &minijinja::Environment,
+    m: &SeamModel,
+    imports: &[ImportContext],
+) -> Result<String, ForgeError> {
+    let l = LangCtx::new(Language::C11, imports);
+    let names = CNames::of(m);
+    let p = &names.prefix;
+    let impl_type = format!("{p}_t");
+    let world_type = format!("{p}_world_t");
+    let state_type = format!("{p}_state_t");
+    let mut global = Scope::new(m, Language::C11);
+    global.take(&impl_type, "the implementation's type".to_string())?;
+    global.take(&world_type, "the world's type".to_string())?;
+    global.take(&format!("{p}_invariant"), "the invariant".to_string())?;
+    if !m.state.is_empty() {
+        global.take(&state_type, "the abstract state's type".to_string())?;
+        global.take(
+            &format!("{p}_initial_state"),
+            "the initial state".to_string(),
+        )?;
+        global.take(&format!("{p}_abstract"), "the abstraction".to_string())?;
+    }
+
+    // The fixed arrays the seam's types write, each once.
+    let mut arrays: Vec<serde_json::Value> = Vec::new();
+    for ty in m.types() {
+        if let Some(TypeOf::List { elem, max }) = ty.value() {
+            let ident = names.array(elem, max.max);
+            if arrays.iter().any(|a| a["ident"] == ident.as_str()) {
+                continue;
+            }
+            global.take(&ident, format!("the type of a `{}`", ty))?;
+            arrays.push(serde_json::json!({
+                "ident": ident,
+                "elem": names.value(&l, elem),
+                "bound": max.max,
+                "written": ty.to_string(),
+            }));
+        }
+    }
+
+    let mut handles = Vec::with_capacity(m.world.handles.len());
+    for handle in &m.world.handles {
+        let ident = names.handle(&handle.name);
+        global.take(&ident, format!("the handle `{}`", handle.name))?;
+        handles.push(serde_json::json!({
+            "name": handle.name,
+            "tag": format!("{p}_{}", snake(&handle.name)),
+            "ident": ident,
+        }));
+    }
+
+    let mut calls = Vec::with_capacity(m.world.calls.len());
+    for call in &m.world.calls {
+        let ident = format!("{p}_world_{}", snake(&call.name));
+        let what = format!("the world call `{}`", call.name);
+        global.take(&ident, what.clone())?;
+        let mut params = Scope::new(m, Language::C11);
+        params.take("world", "the world".to_string())?;
+        let spelled = names.params(&l, &call.params, &mut params, &what)?;
+        let returns = call
+            .result
+            .as_ref()
+            .map(|ty| names.slot(&l, ty))
+            .unwrap_or_else(|| "void".to_string());
+        calls.push(item(
+            c_doc(&contract_paragraphs(
+                format!("The world call `{}`.", call.name),
+                &call.requires,
+                &call.ensures,
+                &[],
+                None,
+            )),
+            format!("{returns} {ident}({world_type} *world{spelled});"),
+        ));
+    }
+
+    let mut operations = Vec::with_capacity(m.operations.len() + 1);
+    if let Some(init) = &m.init {
+        let ident = format!("{p}_init");
+        global.take(&ident, "the init".to_string())?;
+        let mut params = Scope::new(m, Language::C11);
+        params.take("self", "the implementation".to_string())?;
+        params.take("world", "the world".to_string())?;
+        let spelled = names.params(&l, &init.params, &mut params, "the init")?;
+        let what = if m.state.is_empty() {
+            "The initialisation: its success with the implementation's state made in \
+             `*self`, or the declared failure the world refused it with, `*self` made of \
+             nothing."
+                .to_string()
+        } else {
+            format!(
+                "The initialisation: its success with the implementation's state made in \
+                 `*self`, whose abstraction is `{p}_initial_state()`, or the declared failure \
+                 the world refused it with, `*self` made of nothing."
+            )
+        };
+        operations.push(item(
+            c_doc(&contract_paragraphs(
+                what,
+                &init.requires,
+                &init.ensures,
+                &init.fails,
+                None,
+            )),
+            format!(
+                "{} {ident}({impl_type} *self, {world_type} *world{spelled});",
+                names.slot(&l, &init.result)
+            ),
+        ));
+    }
+    for op in &m.operations {
+        let ident = format!("{p}_{}", snake(&op.name));
+        let what = format!("the operation `{}`", op.name);
+        global.take(&ident, what.clone())?;
+        let mut params = Scope::new(m, Language::C11);
+        params.take("self", "the implementation".to_string())?;
+        params.take("world", "the world".to_string())?;
+        let spelled = names.params(&l, &op.params, &mut params, &what)?;
+        let returns = op
+            .result
+            .as_ref()
+            .map(|ty| names.slot(&l, ty))
+            .unwrap_or_else(|| "void".to_string());
+        operations.push(item(
+            c_doc(&contract_paragraphs(
+                format!("The operation `{}`.", op.name),
+                &op.requires,
+                &op.ensures,
+                &op.fails,
+                op.returns_within_us,
+            )),
+            format!("{returns} {ident}({impl_type} *self, {world_type} *world{spelled});"),
+        ));
+    }
+
+    let mut fields = Scope::new(m, Language::C11);
+    let mut state_fields = Vec::with_capacity(m.state.len());
+    let mut initial = Vec::with_capacity(m.state.len());
+    for field in &m.state {
+        let ident = snake(&field.name);
+        fields.take(&ident, format!("the field `{}`", field.name))?;
+        state_fields.push(format!("{} {ident};", names.value(&l, &field.sce_type)));
+        initial.push(format!(
+            ".{ident} = {}",
+            names.literal(&l, &field.initial, &field.sce_type)
+        ));
+    }
+
+    let bounds = byte_bounds(m);
+    let mut ctx = l.base_context(&m.name);
+    ctx.insert("seam_name".into(), m.name.clone().into());
+    ctx.insert("prefix".into(), p.clone().into());
+    ctx.insert("holds_bytes".into(), (!bounds.is_empty()).into());
+    ctx.insert(
+        "c_type_includes".into(),
+        serde_json::json!(enumeration_lines(m, imports)),
+    );
+    ctx.insert(
+        "bytes_defs".into(),
+        serde_json::json!(bounds
+            .iter()
+            .map(|bound| crate::forge::static_lowering::c_bytes_storage_def(*bound))
+            .collect::<Vec<_>>()),
+    );
+    ctx.insert("arrays".into(), serde_json::json!(arrays));
+    ctx.insert("world_type".into(), world_type.into());
+    ctx.insert(
+        "world_state".into(),
+        serde_json::json!(m.world.state.iter().map(field_line).collect::<Vec<_>>()),
+    );
+    ctx.insert("handles".into(), serde_json::json!(handles));
+    ctx.insert("calls".into(), serde_json::json!(calls));
+    ctx.insert("impl_type".into(), impl_type.into());
+    ctx.insert("operations".into(), serde_json::json!(operations));
+    ctx.insert("has_state".into(), (!m.state.is_empty()).into());
+    ctx.insert("state_type".into(), state_type.into());
+    ctx.insert(
+        "state_lines".into(),
+        serde_json::json!(m.state.iter().map(field_line).collect::<Vec<_>>()),
+    );
+    ctx.insert("state_fields".into(), serde_json::json!(state_fields));
+    ctx.insert(
+        "initial_state".into(),
+        format!("{{ {} }}", initial.join(", ")).into(),
+    );
+    l.render(env, "seam", ctx)
+}

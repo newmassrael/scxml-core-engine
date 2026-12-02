@@ -437,6 +437,14 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
         "host Mesh core over `https`",
         Why::NotYet("no host Mesh core for this backend; the E5 extension opened Rust and Kotlin"),
     ),
+    // The interface of a seam (docs/adr/0170, D2 and the amendment of its order
+    // step 2, item 9): generated for the languages of the checkers that prove a
+    // seam's body, and read, checked and refused by name everywhere else.
+    (Language::Cpp, "forge kind `seam`", Why::Design(SEAM_LANES)),
+    (Language::Kotlin, "forge kind `seam`", Why::Design(SEAM_LANES)),
+    (Language::Go, "forge kind `seam`", Why::Design(SEAM_LANES)),
+    (Language::Python, "forge kind `seam`", Why::Design(SEAM_LANES)),
+    (Language::Swift, "forge kind `seam`", Why::Design(SEAM_LANES)),
     // Swift, which is decided at every site that decides per backend and writes a
     // statechart in part. Every entry below closes as its emitter grows, and the
     // stale check removes it then; the list is what is left of the backend.
@@ -499,6 +507,12 @@ const SWIFT_STATIC_IN_PART: &str =
      event an expression computes, an invoke of a Mesh peer's session, an invoke whose child a \
      contentexpr computes, a child that states a duty or runs a script engine, and an invoke \
      with an idlocation or a finalize are refused by name";
+
+/// A seam's interface is generated for two lanes alone (`codegen_matrix::SEAM_BACKENDS`).
+const SEAM_LANES: &str =
+    "the interface of a seam is generated for Rust and C11, the languages of the checkers that \
+     prove its bodies (Kani, CBMC); every other backend reads and checks a seam and refuses to \
+     generate it by name (docs/adr/0170, D2)";
 
 /// Swift writes the Forge kinds in part (`codegen_matrix::ships_in_part`).
 const SWIFT_NO_FORGE: &str =

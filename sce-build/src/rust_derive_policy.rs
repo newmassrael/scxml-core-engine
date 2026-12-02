@@ -187,6 +187,13 @@ pub enum RustDeriveCategory {
     /// is compared and cloned case by case; not `Copy`, since a case's record
     /// may own a buffer.
     UnionSum,
+    /// `seam.rs.jinja2` — `pub struct <Seam>State`, the abstract state of a
+    /// seam (docs/adr/0170, D1 and D2): what its contracts read of an
+    /// implementation's state, and what `<Seam>Abstraction::abstract_state`
+    /// answers. A proof compares the state an operation leaves with the one
+    /// its postcondition admits (D3), so it is compared exactly (`Eq`) and
+    /// cloned; not `Copy`, since a `bytes[N]` field holds its buffer.
+    SeamAbstractState,
 }
 
 impl RustDeriveCategory {
@@ -235,6 +242,7 @@ impl RustDeriveCategory {
             Self::ValidatorResult => &["Debug"],
             Self::TransformHolder | Self::TransformOutputs => &["Debug", "Clone", "PartialEq"],
             Self::UnionSum => &["Debug", "Clone", "PartialEq"],
+            Self::SeamAbstractState => &["Debug", "Clone", "PartialEq", "Eq"],
         }
     }
 
@@ -331,6 +339,7 @@ mod tests {
         assert!(RustDeriveCategory::ForgeDeclaredEnum.is_copy());
         assert!(!RustDeriveCategory::EventSchemaPayload.is_copy());
         assert!(!RustDeriveCategory::UnionSum.is_copy());
+        assert!(!RustDeriveCategory::SeamAbstractState.is_copy());
     }
 
     #[test]
@@ -406,6 +415,7 @@ mod tests {
             RustDeriveCategory::TransformHolder,
             RustDeriveCategory::TransformOutputs,
             RustDeriveCategory::UnionSum,
+            RustDeriveCategory::SeamAbstractState,
         ] {
             assert!(
                 cat.derives().contains(&"Debug"),
@@ -503,6 +513,16 @@ mod tests {
         assert_eq!(
             RustDeriveCategory::ProcedureState.derives_attr(),
             "#[derive(Debug, Clone, Copy, PartialEq, Eq)]"
+        );
+    }
+
+    /// A seam's abstract state is compared exactly where a proof holds the
+    /// state an operation leaves to its postcondition (docs/adr/0170, D3).
+    #[test]
+    fn a_seam_abstract_state_is_compared_exactly() {
+        assert_eq!(
+            RustDeriveCategory::SeamAbstractState.derives(),
+            &["Debug", "Clone", "PartialEq", "Eq"]
         );
     }
 
