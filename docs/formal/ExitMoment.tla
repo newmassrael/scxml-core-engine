@@ -1,8 +1,8 @@
 ---------------------------- MODULE ExitMoment ----------------------------
 (***************************************************************************)
 (* A document whose <onexit> handlers read the moment they run in, written *)
-(* by hand as the tables of AppendixD.tla (docs/adr/0156, D17), since the  *)
-(* generator translates neither In() nor _event.data yet:                  *)
+(* by hand (docs/adr/0156, D17), since the generator translates neither    *)
+(* In() nor _event.data yet:                                               *)
 (*                                                                         *)
 (*   <scxml initial="p">                                                   *)
 (*     <datamodel> wrote = 0, cAtExit = false, n = 0 </datamodel>          *)
@@ -15,6 +15,12 @@
 (*     <state id="q"/>                                                     *)
 (*   </scxml>                                                              *)
 (*                                                                         *)
+(* ExitMomentFlat.tla holds the tables and Appendix D evaluated over them, *)
+(* as `sce-codegen model --flat` writes a document's flat module. This     *)
+(* module instantiates AppendixD.tla over the same tables as the reference *)
+(* (Ref) and as the promise, and checks that every step of the flat module *)
+(* is the reference's (Refines).                                           *)
+(*                                                                         *)
 (* go exits c and then p. exitStates removes c from the configuration      *)
 (* right after c's own <onexit> (§scxml-D-exitStates), so In('c') is false *)
 (* in p's; the block of p runs with go as _event, whose data it reads, and *)
@@ -22,180 +28,20 @@
 (* in the configuration until every <onexit> has run, and ExitOrder runs   *)
 (* p's block first: each makes p read a moment that is not its own.        *)
 (***************************************************************************)
-EXTENDS DocumentTables, Effects
-
-(*
-  @typeAlias: data = {wrote: Int, cAtExit: Bool, n: Int};
-  @typeAlias: event =
-          Ev_(UNIT)
-        | Ev_done_2estate_2ec(UNIT)
-        | Ev_done_2estate_2ep(UNIT)
-        | Ev_done_2estate_2eq(UNIT)
-        | Ev_go({n: Int});
-  @typeAlias: call =
-          Str;
-*)
-DocTypes == TRUE
-
-CONSTANTS
-    \* the <scxml> element, which is no state
-    \* @type: Str;
-    Root,
-    \* the events that may come from outside
-    \* @type: Set($event);
-    Outside,
-    \* the most of them that come
-    \* @type: Int;
-    MaxOutside,
-    \* each comes only when the machine is settled
-    \* @type: Bool;
-    ArriveSettled,
-    \* the tables, each given by the configuration as the definition
-    \* of this module that writes it (States <- DocStates)
-    \* @type: Set(Str);
-    States,
-    \* @type: Str -> Str;
-    Kind,
-    \* @type: Str -> Str;
-    Parent,
-    \* @type: Seq(Str);
-    DocumentOrder,
-    \* @type: Str -> Str;
-    HistoryType,
-    \* @type: Seq($row);
-    Transitions,
-    \* @type: Str -> Seq(Str);
-    OnEntry,
-    \* @type: Str -> Seq(Str);
-    OnExit,
-    \* @type: $data;
-    Data0,
-    \* @type: Str;
-    BindData,
-    \* @type: Str -> Seq(Str);
-    EventName,
-    \* @type: $event;
-    NoEvent,
-    \* @type: Str -> $event;
-    Done,
-    \* @type: $structure;
-    Structure,
-    \* @type: Bool;
-    ExitOrder,
-    \* @type: Bool;
-    EntryOrder,
-    \* @type: Bool;
-    RemoveConflicts,
-    \* @type: Bool;
-    EnterAncestors,
-    \* @type: Bool;
-    FillParallel,
-    \* @type: Bool;
-    RecordHistory,
-    \* @type: Bool;
-    DeepHistory,
-    \* @type: Bool;
-    DoneCompound,
-    \* @type: Bool;
-    DoneParallel,
-    \* @type: Bool;
-    RunToCompletion,
-    \* @type: Bool;
-    ExitOneByOne
-
-VARIABLES
-    \* @type: Set(Str);
-    configuration,
-    \* @type: Str -> Set(Str);
-    historyValue,
-    \* @type: $data;
-    datamodel,
-    \* @type: Seq($event);
-    internalQueue,
-    \* @type: Seq($event);
-    externalQueue,
-    \* @type: Seq($event);
-    delayed,
-    \* @type: $event;
-    currentEvent,
-    \* @type: Str;
-    phase,
-    \* @type: {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
-    told,
-    \* @type: Int;
-    arrived,
-    \* @type: Str;
-    outcome
-
-\* @type: Set(Str);
-DocStates == {"p", "c", "q"}
-
-\* @type: Seq(Str);
-DocOrder == <<"p", "c", "q">>
-
-\* @type: Str -> Str;
-DocKind == [s \in DocStates |-> "state"]
-
-\* @type: Str -> Str;
-DocParent ==
-    [s \in DocStates |->
-    CASE s = "c" -> "p"
-      [] OTHER -> Root]
-
-\* @type: Str -> Str;
-DocHistoryType == [h \in {} |-> "shallow"]
-
-\* @type: Seq($row);
-DocTransitions == <<
-    Transition("p", {<<"go">>}, NoCond, <<"q">>, NoContent),
-    Initial("p", <<"c">>, NoContent),
-    Initial(Root, <<"p">>, NoContent)
->>
+EXTENDS ExitMomentFlat
 
 \* @type: $structure;
 DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)
 
-\* @type: Str -> Seq(Str);
-DocOnEntry ==
-    [s \in DocStates |->
-    CASE s = "p" -> <<"onentry p">>
-      [] OTHER -> <<>>]
+\* Appendix D's Guard and Execute, which read the configuration as a set,
+\* over the document's, which read it as the flat module holds it.
+\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
+RefGuard(cond, data, event, conf) ==
+    DocGuard(cond, data, event, [s \in FlatStates |-> s \in conf])
 
-\* @type: Str -> Seq(Str);
-DocOnExit ==
-    [s \in DocStates |->
-    CASE s = "p" -> <<"onexit p">>
-      [] s = "c" -> <<"onexit c">>
-      [] OTHER -> <<>>]
-
-\* @type: $data;
-DocData0 == [wrote |-> 0, cAtExit |-> FALSE, n |-> 0]
-
-\* @type: Str;
-DocBindData == NoContent
-
-\* @type: Set(Str);
-DocEventTags == {"Ev_", "Ev_done_2estate_2ec", "Ev_done_2estate_2ep", "Ev_done_2estate_2eq",
-                 "Ev_go"}
-
-\* @type: Str -> Seq(Str);
-DocEventName ==
-    [t \in DocEventTags |->
-    CASE t = "Ev_done_2estate_2ec" -> <<"done", "state", "c">>
-      [] t = "Ev_done_2estate_2ep" -> <<"done", "state", "p">>
-      [] t = "Ev_done_2estate_2eq" -> <<"done", "state", "q">>
-      [] t = "Ev_go" -> <<"go">>
-      [] OTHER -> <<>>]
-
-\* @type: $event;
-DocNoEvent == Variant("Ev_", UNIT)
-
-\* @type: Str -> $event;
-DocDone ==
-    [s \in DocStates |->
-    CASE s = "c" -> Variant("Ev_done_2estate_2ec", UNIT)
-      [] s = "p" -> Variant("Ev_done_2estate_2ep", UNIT)
-      [] OTHER -> Variant("Ev_done_2estate_2eq", UNIT)]
+\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+RefExecute(block, data, event, conf) ==
+    DocExecute(block, data, event, [s \in FlatStates |-> s \in conf])
 
 \* No transition of the document has a condition.
 \* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
@@ -217,7 +63,27 @@ INSTANCE AppendixD WITH
     Guard <- DocGuard,
     Execute <- DocExecute
 
-ASSUME TablesHold
+\* Appendix D over the tables (docs/adr/0156, D17): the reference each step
+\* of the flat module is checked against.
+Ref == INSTANCE AppendixD WITH
+    States <- DocStates,
+    Kind <- DocKind,
+    Parent <- DocParent,
+    DocumentOrder <- DocOrder,
+    HistoryType <- DocHistoryType,
+    Transitions <- DocTransitions,
+    OnEntry <- DocOnEntry,
+    OnExit <- DocOnExit,
+    Data0 <- DocData0,
+    BindData <- DocBindData,
+    EventName <- DocEventName,
+    NoEvent <- DocNoEvent,
+    Done <- DocDone,
+    Structure <- DocStructure,
+    Guard <- RefGuard,
+    Execute <- RefExecute
+
+ASSUME Ref!TablesHold
 
 \* Appendix D with every part in, over the same tables: what each part taken
 \* out must break, beside the invariant it names.
