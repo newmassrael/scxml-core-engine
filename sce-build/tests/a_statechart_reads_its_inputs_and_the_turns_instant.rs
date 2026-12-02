@@ -29,7 +29,23 @@ fn repo_root() -> PathBuf {
 /// Run `sce-codegen --error-format=json <args…> probe.scxml` and return
 /// `(exit_ok, output)`.
 fn run(args: &[&str], doc: &str) -> (bool, String) {
+    run_beside(args, doc, &[])
+}
+
+/// [`run`] with each document of `beside`, a file of
+/// `sce-build/tests/fixtures/static_datamodel`, beside `probe.scxml`, where an import
+/// of the probe finds it.
+fn run_beside(args: &[&str], doc: &str, beside: &[&str]) -> (bool, String) {
     let dir = tempdir().expect("tempdir");
+    for name in beside {
+        std::fs::copy(
+            repo_root()
+                .join("sce-build/tests/fixtures/static_datamodel")
+                .join(name),
+            dir.path().join(name),
+        )
+        .expect("copy a document the probe imports");
+    }
     let path = dir.path().join("probe.scxml");
     std::fs::write(&path, doc).expect("write probe");
     let out = Command::new(sce_codegen_bin())
@@ -405,20 +421,27 @@ fn generated_sources(dir: &Path, extensions: &[&str]) -> String {
 }
 
 /// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the source it
-/// wrote for the lanes this file reads the machine of, Rust, C11 and C++ (empty for any
-/// other lane).
+/// wrote for the lanes this file reads the machine of, Rust, C11, C++, Go and Python
+/// (empty for any other lane).
 fn generate(lane: &str, doc: &str) -> (bool, String, String) {
+    generate_beside(lane, doc, &[])
+}
+
+/// [`generate`] with the documents of `beside` beside the probe ([`run_beside`]).
+fn generate_beside(lane: &str, doc: &str, beside: &[&str]) -> (bool, String, String) {
     let out_dir = tempdir().expect("an output directory");
     let out_path = out_dir.path().to_str().expect("a utf-8 path").to_string();
     let mut args = vec!["generate", "-l", lane, "-o", out_path.as_str()];
     if lane == "go" {
         args.extend(["--go-module-prefix", "example.test/generated"]);
     }
-    let (ok, out) = run(&args, doc);
+    let (ok, out) = run_beside(&args, doc, beside);
     let extensions: &[&str] = match lane {
         "rust" => &["rs"],
         "c11" => &["h", "c"],
         "cpp" => &["h", "inl"],
+        "go" => &["go"],
+        "python" => &["py"],
         _ => &[],
     };
     (ok, out, generated_sources(out_dir.path(), extensions))
@@ -515,14 +538,17 @@ fn a_rust_machine_holds_only_the_sample_it_reads() {
 }
 
 /// docs/adr/0172, D7: every generated lane whose machine takes no sample of a turn yet,
-/// all but Rust, C11 and C++, refuses an input and a read of the instant by name,
-/// naming the record.
+/// all but Rust, C11, C++, Go and Python, refuses an input and a read of the instant by
+/// name, naming the record.
 #[test]
 fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
     use sce_build::generator::Language;
     for (doc, named) in [(input_only(), "heard_ms"), (instant_only(), "_x.now_ms")] {
         for &language in Language::ALL {
-            if matches!(language, Language::Rust | Language::C11 | Language::Cpp) {
+            if matches!(
+                language,
+                Language::Rust | Language::C11 | Language::Cpp | Language::Go | Language::Python
+            ) {
                 continue;
             }
             let lane = language.canonical_name();
@@ -710,6 +736,238 @@ fn a_cpp_policy_holds_only_the_sample_it_reads() {
     assert!(ok, "C++ generates the machine:\n{out}");
     for absent in ["openTurn(", "sce_now_ms_", "sce_inputs_"] {
         assert!(!cpp.contains(absent), "`{absent}` in:\n{cpp}");
+    }
+}
+
+/// docs/adr/0172, D2 to D4: the Go machine's host interface answers the input, its
+/// policy holds the turn's sample and takes it in `OpenTurn`, which the engine calls as
+/// it opens the turn (`sce.TurnOpener`), and every read of the input or the instant is a
+/// read of that sample.
+#[test]
+fn a_go_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, go) = generate("go", &well_formed());
+    assert!(ok, "Go generates the machine:\n{out}");
+    for held in [
+        "\tHeardMs() uint64\n",
+        "type sceInputsProbe struct {\n\tvHeardMs uint64\n}\n",
+        "\tsceNowMs uint64\n",
+        "\tsceInputs sceInputsProbe\n",
+        "\t\tsceInputs: sceInputsProbe{\n\t\t\tvHeardMs: 0,\n\t\t},\n",
+        "var _ sce.TurnOpener = (*ProbePolicy)(nil)",
+        "func (p *ProbePolicy) OpenTurn(nowMs int64) {\n",
+        "\tp.sceNowMs = uint64(nowMs)\n",
+        "\tp.sceInputs.vHeardMs = p.actions.HeardMs()\n",
+    ] {
+        assert!(go.contains(held), "no `{held}` in:\n{go}");
+    }
+    // The guard and the delay read the sample, besides the line that takes it.
+    assert!(count(&go, "p.sceInputs.vHeardMs") >= 3, "{go}");
+    assert!(count(&go, "p.sceNowMs") >= 3, "{go}");
+    assert!(!go.contains("sce-forge-runtime/ranged"), "{go}");
+}
+
+/// docs/adr/0172, D1a and D4: a Go host answers an input that declares a range in a type
+/// of its own over the forge runtime's `ranged.Of`, made only by its checked
+/// constructor, and the sample holds the number it carries; an input that declares none
+/// is answered in its own type.
+#[test]
+fn a_go_host_answers_a_ranged_input_in_a_type_of_its_own() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, go) = generate("go", &ranged);
+    assert!(ok, "Go generates the machine:\n{out}");
+    for held in [
+        "\t\"github.com/newmassrael/sce-forge-runtime/ranged\"\n",
+        "type ProbeInputHeardMs = ranged.Of[uint64, ProbeInputHeardMsRange]\n",
+        "func (ProbeInputHeardMsRange) Most() uint64 { return 9223372036854775807 }\n",
+        "func NewProbeInputHeardMs(value uint64) (ProbeInputHeardMs, bool) {\n",
+        "\tHeardMs() ProbeInputHeardMs\n",
+        "\tp.sceInputs.vHeardMs = p.actions.HeardMs().Get()\n",
+        "type sceInputsProbe struct {\n\tvHeardMs uint64\n}\n",
+    ] {
+        assert!(go.contains(held), "no `{held}` in:\n{go}");
+    }
+    let (ok, out, go) = generate("go", &well_formed());
+    assert!(ok, "Go generates the machine:\n{out}");
+    assert!(
+        !go.contains("ProbeInputHeardMs"),
+        "an input that declares no range is answered in its own type:\n{go}"
+    );
+}
+
+/// A Go policy holds only the sample its machine reads: no instant for one that reads an
+/// input alone, no input for one that reads the instant alone, and no sample at all, nor
+/// `OpenTurn`, for one that reads neither.
+#[test]
+fn a_go_policy_holds_only_the_sample_it_reads() {
+    let (ok, out, go) = generate("go", &input_only());
+    assert!(ok, "Go generates the machine:\n{out}");
+    assert!(
+        go.contains("func (p *ProbePolicy) OpenTurn(_ int64) {"),
+        "{go}"
+    );
+    assert!(!go.contains("sceNowMs"), "{go}");
+
+    let (ok, out, go) = generate("go", &instant_only());
+    assert!(ok, "Go generates the machine:\n{out}");
+    assert!(go.contains("\tp.sceNowMs = uint64(nowMs)\n"), "{go}");
+    assert!(!go.contains("sceInputs"), "{go}");
+
+    let neither = instant_only().replace("_x.now_ms &lt; lease_ms", "lease_ms &gt; 0");
+    let (ok, out, go) = generate("go", &neither);
+    assert!(ok, "Go generates the machine:\n{out}");
+    for absent in ["OpenTurn(", "TurnOpener", "sceNowMs", "sceInputs"] {
+        assert!(!go.contains(absent), "`{absent}` in:\n{go}");
+    }
+}
+
+/// docs/adr/0172, D2 to D4: the Python machine's host protocol answers the input, its
+/// policy holds the turn's sample and takes it in `open_turn`, which the engine calls as
+/// it opens the turn, every read of the input or the instant is a read of that sample,
+/// and the module names the method that answers each input by the input's id.
+#[test]
+fn a_python_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, python) = generate("python", &well_formed());
+    assert!(ok, "Python generates the machine:\n{out}");
+    for held in [
+        "    def heard_ms(self) -> int:\n",
+        "class _ProbeInputs:\n",
+        "    __slots__ = (\"v_heard_ms\",)\n",
+        "        self.v_heard_ms: int = 0\n",
+        "        self._sce_now_ms: int = 0\n",
+        "        self._sce_inputs = _ProbeInputs()\n",
+        "    def open_turn(self, now_ms: int) -> None:\n",
+        "        self._sce_now_ms = now_ms\n",
+        "        self._sce_inputs.v_heard_ms = self._actions.heard_ms()\n",
+        "    \"inputs\": {\n        \"heard_ms\": \"heard_ms\",\n    },\n",
+    ] {
+        assert!(python.contains(held), "no `{held}` in:\n{python}");
+    }
+    // The guard and the delay read the sample, besides the line that takes it.
+    assert!(
+        count(&python, "self._sce_inputs.v_heard_ms") >= 3,
+        "{python}"
+    );
+    assert!(count(&python, "self._sce_now_ms") >= 4, "{python}");
+    assert!(!python.contains("sce_ranged"), "{python}");
+}
+
+/// docs/adr/0172, D1a and D4: a Python host answers an input that declares a range in a
+/// class of its own over the forge runtime's `Ranged`, which refuses a number outside
+/// it, and the sample holds the number it carries; an input that declares none is
+/// answered in its own type.
+#[test]
+fn a_python_host_answers_a_ranged_input_in_a_class_of_its_own() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, python) = generate("python", &ranged);
+    assert!(ok, "Python generates the machine:\n{out}");
+    for held in [
+        "import sce_forge_runtime.ranged as sce_ranged\n",
+        "class ProbeInputHeardMs(sce_ranged.Ranged):\n",
+        "    LEAST = 1\n    MOST = 9223372036854775807\n",
+        "    def heard_ms(self) -> ProbeInputHeardMs:\n",
+        "        self._sce_inputs.v_heard_ms = self._actions.heard_ms().get()\n",
+        "        self.v_heard_ms: int = 0\n",
+    ] {
+        assert!(python.contains(held), "no `{held}` in:\n{python}");
+    }
+    let (ok, out, python) = generate("python", &well_formed());
+    assert!(ok, "Python generates the machine:\n{out}");
+    assert!(
+        !python.contains("ProbeInputHeardMs"),
+        "an input that declares no range is answered in its own type:\n{python}"
+    );
+}
+
+/// A Python policy holds only the sample its machine reads, and names no input it does
+/// not hold.
+#[test]
+fn a_python_policy_holds_only_the_sample_it_reads() {
+    let (ok, out, python) = generate("python", &input_only());
+    assert!(ok, "Python generates the machine:\n{out}");
+    assert!(
+        python.contains("    def open_turn(self, now_ms: int) -> None:\n"),
+        "{python}"
+    );
+    assert!(!python.contains("_sce_now_ms"), "{python}");
+
+    let (ok, out, python) = generate("python", &instant_only());
+    assert!(ok, "Python generates the machine:\n{out}");
+    assert!(
+        python.contains("        self._sce_now_ms = now_ms\n"),
+        "{python}"
+    );
+    for absent in ["_sce_inputs", "\"inputs\":"] {
+        assert!(!python.contains(absent), "`{absent}` in:\n{python}");
+    }
+
+    let neither = instant_only().replace("_x.now_ms &lt; lease_ms", "lease_ms &gt; 0");
+    let (ok, out, python) = generate("python", &neither);
+    assert!(ok, "Python generates the machine:\n{out}");
+    for absent in ["def open_turn(", "_sce_now_ms", "_sce_inputs"] {
+        assert!(!python.contains(absent), "`{absent}` in:\n{python}");
+    }
+}
+
+/// A Go or Python machine that holds no variable of its own and reads an input in a
+/// guard has what its guard's lowering calls, the forge runtime's `algorithm` and, in
+/// Python, the guard's evaluation, which a machine with no variable had none of.
+#[test]
+fn a_go_or_python_machine_of_inputs_alone_has_what_its_guards_call() {
+    let (ok, out, go) = generate("go", &input_without_a_timer());
+    assert!(ok, "Go generates the machine:\n{out}");
+    for held in [
+        "\tscealgorithm \"github.com/newmassrael/sce-forge-runtime/algorithm\"\n",
+        "\t_ scealgorithm.Failure\n",
+        "\t\t\tvReady: false,\n",
+        "\tp.sceInputs.vReady = p.actions.Ready()\n",
+    ] {
+        assert!(go.contains(held), "no `{held}` in:\n{go}");
+    }
+
+    let (ok, out, python) = generate("python", &input_without_a_timer());
+    assert!(ok, "Python generates the machine:\n{out}");
+    for held in [
+        "import sce_forge_runtime.algorithm as sce_algorithm\n",
+        "    def _sce_condition(self, thunk, on_failure, failed) -> bool:\n",
+        "        self.v_ready: bool = False\n",
+        "        self._sce_inputs.v_ready = self._actions.ready()\n",
+    ] {
+        assert!(python.contains(held), "no `{held}` in:\n{python}");
+    }
+}
+
+/// An input of an enum, whose variants' values begin past zero: before the first turn the
+/// Go and Python samples hold the enum's first variant, a value of its type, as each
+/// lane names a variant.
+#[test]
+fn a_go_or_python_sample_of_an_enum_input_holds_a_variant_before_the_first_turn() {
+    let doc = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="probe">
+  <sce:import kind="enum" src="enum_item_status.scxml" as="Status"/>
+  <datamodel>
+    <data id="status" sce:type="enum:Status" sce:direction="in"/>
+  </datamodel>
+  <state id="a"><transition event="go" cond="status === Status.done" target="b"/></state>
+  <state id="b"><transition event="back" target="a"/></state>
+</scxml>
+"#;
+    let beside = ["enum_item_status.scxml"];
+    let (ok, out, go) = generate_beside("go", doc, &beside);
+    assert!(ok, "Go generates the machine:\n{out}");
+    for held in [
+        "\tStatus() ProbeStatusEnum\n",
+        "\t\t\tvStatus: ProbeStatusEnumOpen,\n",
+    ] {
+        assert!(go.contains(held), "no `{held}` in:\n{go}");
+    }
+    let (ok, out, python) = generate_beside("python", doc, &beside);
+    assert!(ok, "Python generates the machine:\n{out}");
+    for held in [
+        "    def status(self) -> ProbeStatusEnum:\n",
+        "        self.v_status: ProbeStatusEnum = ProbeStatusEnum.OPEN\n",
+    ] {
+        assert!(python.contains(held), "no `{held}` in:\n{python}");
     }
 }
 

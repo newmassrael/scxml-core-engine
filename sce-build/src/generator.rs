@@ -7019,6 +7019,8 @@ fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, Ge
         static_imports => &static_lowering.imports,
         static_format2_shape => format2_keys(&static_lowering),
         static_saved_shape => &static_lowering.saved_shape,
+        // docs/adr/0172, D2 and D3: what the policy samples as each turn opens.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
         // A `<log>` that writes a value shows it through `_sce_log_name`, which
         // the module declares wherever one does, a machine with no variable
         // among them.
@@ -7147,6 +7149,8 @@ fn render_go(
             static_imports => static_imports,
             static_format2_shape => format2_keys(&static_lowering),
             static_saved_shape => &static_lowering.saved_shape,
+            // docs/adr/0172, D2 and D3: what the policy samples as each turn opens.
+            turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
             module_parameter_starts => &module_parameter_starts,
             // docs/SCE_TEST_PROFILE.md §12.3: the doors a test component's
             // machine reaches its runtime through, which the component the

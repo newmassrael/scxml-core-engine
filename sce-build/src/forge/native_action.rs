@@ -1497,8 +1497,8 @@ struct HostInput {
     method: String,
     ty: String,
     /// The declaration of [`Self::ty`] the interface carries before itself, for a
-    /// lane whose ranged input is a type of its own (C11, docs/adr/0172, D1a);
-    /// `None` for every other input.
+    /// lane whose ranged input is a type of its own (C11, Go and Python,
+    /// docs/adr/0172, D1a); `None` for every other input.
     ty_def: Option<String>,
 }
 
@@ -1526,16 +1526,21 @@ fn host_inputs(
             let held = input.value_type.as_ref()?.scalar()?;
             // docs/adr/0172, D1a: an input that declares a range is answered in the
             // lane's ranged integer, so the host cannot hand a value past it.
+            // A lane with no type parameterised by a value declares a type of its own
+            // for each ranged input, before the interface that answers it.
+            let own_type = |ranged: Option<crate::forge::turn_sample::RangedInputType>| {
+                ranged.map(|ranged| (ranged.ty, ranged.def)).unzip()
+            };
             let (ranged, ty_def) = match lang {
                 Language::Rust => (crate::forge::turn_sample::rust_ranged_type(input), None),
                 Language::Cpp => (crate::forge::turn_sample::cpp_ranged_type(input), None),
-                Language::C11 => match crate::forge::turn_sample::c11_ranged(input, symbol) {
-                    Some(ranged) => (Some(ranged.ty), Some(ranged.def)),
-                    None => (None, None),
-                },
-                Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
-                    (None, None)
-                }
+                Language::C11 => own_type(crate::forge::turn_sample::c11_ranged(input, symbol)),
+                Language::Go => own_type(crate::forge::turn_sample::go_ranged(input, machine_name)),
+                Language::Python => own_type(crate::forge::turn_sample::python_ranged(
+                    input,
+                    machine_name,
+                )),
+                Language::Kotlin | Language::Swift => (None, None),
             };
             let ty = match ranged {
                 Some(ranged) => ranged,
@@ -1544,6 +1549,8 @@ fn host_inputs(
                     other => match lang {
                         Language::Cpp => crate::forge::generator::cpp_type(other).to_string(),
                         Language::C11 => crate::forge::generator::c_type(other).to_string(),
+                        Language::Go => crate::forge::generator::go_type(other).to_string(),
+                        Language::Python => crate::forge::generator::python_type(other).to_string(),
                         _ => crate::forge::generator::rust_type(other).to_string(),
                     },
                 },
@@ -2302,6 +2309,26 @@ fn guard_payload(
     }
 }
 
+/// Write `member` of each input into `methods`, the members of a host interface, and
+/// answer the declarations of the ranged inputs' types of their own
+/// ([`HostInput::ty_def`]), each followed by an empty line, which the interface is
+/// preceded by: a type is declared before the interface that names it.
+fn input_methods(
+    inputs: &[HostInput],
+    methods: &mut String,
+    member: impl Fn(&HostInput) -> String,
+) -> String {
+    let mut ranged_defs = String::new();
+    for input in inputs {
+        methods.push_str(&member(input));
+        if let Some(def) = &input.ty_def {
+            ranged_defs.push_str(def);
+            ranged_defs.push('\n');
+        }
+    }
+    ranged_defs
+}
+
 /// Emit the host interface every `<sce:action>` in the document dispatches
 /// through, in the target language's own expression of "an interface".
 ///
@@ -2408,8 +2435,18 @@ fn build_interface(
                     child.child_interface
                 ));
             }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's. A ranged input's type of
+            // its own is declared before the interface that answers it.
+            let ranged_defs = input_methods(inputs, &mut methods, |input| {
+                format!(
+                    "\t// {} answers the input `{}` as the host holds it now (docs/adr/0172, D2).\n\
+                     \t{}() {}\n",
+                    input.method, input.id, input.method, input.ty
+                )
+            });
             format!(
-                "{}type {interface_name} interface {{\n{methods}}}\n",
+                "{ranged_defs}{}type {interface_name} interface {{\n{methods}}}\n",
                 doc("// ")
             )
         }
@@ -2453,8 +2490,19 @@ fn build_interface(
                     child.child_interface
                 ));
             }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's. A ranged input's class of
+            // its own is declared before the protocol that answers it.
+            let ranged_defs = input_methods(inputs, &mut methods, |input| {
+                format!(
+                    "    def {}(self) -> {}:\n        \
+                     \"\"\"The input `{}` as the host holds it now (docs/adr/0172, D2).\"\"\"\n        \
+                     ...\n\n",
+                    input.method, input.ty, input.id
+                )
+            });
             format!(
-                "class {interface_name}(Protocol):\n    \"\"\"\n{}    \"\"\"\n\n{methods}",
+                "{ranged_defs}class {interface_name}(Protocol):\n    \"\"\"\n{}    \"\"\"\n\n{methods}",
                 doc("    ")
             )
         }
@@ -2519,18 +2567,13 @@ fn build_interface(
             // docs/adr/0172, D4: each input the host provides, asked once as each turn
             // opens; reading it changes nothing of the host's. A ranged input's type of
             // its own is declared before the table that answers it.
-            let mut ranged_defs = String::new();
-            for input in inputs {
-                methods.push_str(&format!(
+            let ranged_defs = input_methods(inputs, &mut methods, |input| {
+                format!(
                     "    /* The input `{}` as the host holds it now (docs/adr/0172, D2). */\n    \
                      {} (*{})(void *user_data);\n",
                     input.id, input.ty, input.method
-                ));
-                if let Some(def) = &input.ty_def {
-                    ranged_defs.push_str(def);
-                    ranged_defs.push('\n');
-                }
-            }
+                )
+            });
             let tag = interface_name.trim_end_matches("_t");
             format!(
                 "{ranged_defs}/*\n{}\n   Every member must be non-NULL before the machine runs: an unset\n   \
@@ -3384,6 +3427,53 @@ mod tests {
             cpp.contains("    virtual uint64_t heardMs() const = 0;\n"),
             "{cpp}"
         );
+    }
+
+    /// docs/adr/0172, D1a and D4: the Go interface and the Python protocol answer each
+    /// input by a method of its name, a ranged input in its type of its own, declared
+    /// before the interface that names it, and any other in the type it is held in.
+    #[test]
+    fn a_go_interface_and_a_python_protocol_answer_each_input() {
+        let document = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                     version="1.0" datamodel="sce-static" initial="a">
+                   <datamodel>
+                     <data id="lease_ms" sce:type="uint64" sce:range-min="1000" sce:range-max="3600000" sce:direction="in"/>
+                     <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
+                   </datamodel>
+                   <state id="a"><transition event="go" cond="heard_ms &gt; lease_ms"/></state>
+                 </scxml>"#;
+
+        let go = render(&mut parse(document), "M", Language::Go);
+        assert!(go.any, "a machine with an input has a host interface");
+        let go = go.interface_def;
+        let declared = go
+            .find("type MInputLeaseMs = ranged.Of[uint64, MInputLeaseMsRange]\n")
+            .expect("the ranged input's type is declared");
+        let interface = go.find("type MActions interface {").expect("the interface");
+        assert!(declared < interface, "{go}");
+        for member in ["\tLeaseMs() MInputLeaseMs\n", "\tHeardMs() uint64\n"] {
+            assert!(go[interface..].contains(member), "no `{member}` in:\n{go}");
+        }
+
+        let python = render(&mut parse(document), "M", Language::Python);
+        assert!(python.any, "a machine with an input has a host interface");
+        let python = python.interface_def;
+        let declared = python
+            .find("class MInputLeaseMs(sce_ranged.Ranged):\n")
+            .expect("the ranged input's class is declared");
+        let protocol = python
+            .find("class MActions(Protocol):")
+            .expect("the protocol");
+        assert!(declared < protocol, "{python}");
+        for member in [
+            "    def lease_ms(self) -> MInputLeaseMs:\n",
+            "    def heard_ms(self) -> int:\n",
+        ] {
+            assert!(
+                python[protocol..].contains(member),
+                "no `{member}` in:\n{python}"
+            );
+        }
     }
 
     #[test]

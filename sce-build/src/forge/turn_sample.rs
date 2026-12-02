@@ -108,16 +108,19 @@ pub fn cpp_ranged_type(input: &Variable) -> Option<String> {
     ))
 }
 
-/// The C type a host answers a ranged input in (docs/adr/0172, D1a and D4), and the
-/// declaration of it the machine's header carries before its host's table.
+/// The type a host answers a ranged input in on a lane that has no type parameterised
+/// by a value (docs/adr/0172, D1a and D4), so each ranged input is a type of its own,
+/// and the declaration of it the machine carries before its host's interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct C11Ranged {
-    /// `<machine>_input_<id>_t`, a struct of the one member `value`.
+pub struct RangedInputType {
+    /// The type's name: C's `<machine>_input_<id>_t`, a struct of the one member
+    /// `value` ([`c11_ranged`]); Go's and Python's `<Machine>Input<Id>`
+    /// ([`go_ranged`], [`python_ranged`]).
     pub ty: String,
-    /// The type, the bounds as `<MACHINE>_INPUT_<ID>_MIN` and `_MAX`, the checked
-    /// constructor `<machine>_input_<id>_from`, which answers false for a number
-    /// outside the range, and `<MACHINE>_INPUT_<ID>_OF`, which makes one of a
-    /// constant and fails to compile for a constant outside it.
+    /// The declaration: the type, its bounds and its checked constructor, which
+    /// answers no value for a number outside the range. C's is
+    /// `<machine>_input_<id>_from`, beside `<MACHINE>_INPUT_<ID>_OF`, which makes one
+    /// of a constant and fails to compile for a constant outside it.
     pub def: String,
 }
 
@@ -127,7 +130,7 @@ pub struct C11Ranged {
 /// machine's header declares. A bound that is the type's own is no test, so a
 /// comparison the compiler would call always true is not written. `None` for an
 /// input that declares no range.
-pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<C11Ranged> {
+pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<RangedInputType> {
     let range = input.input_range?;
     let held = input.value_type.as_ref()?.scalar()?;
     let (type_min, type_max, bits, signed) = integer_bounds(held)?;
@@ -179,7 +182,83 @@ pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<C11Ranged> {
          (({ty}){{.value = ((void)sizeof(char[({literal}) ? 1 : -1]), (LITERAL))}})\n",
         input_id = input.id,
     );
-    Some(C11Ranged { ty, def })
+    Some(RangedInputType { ty, def })
+}
+
+/// The name of the type of its own a ranged input `input` of the machine `machine` is
+/// answered in, on a lane whose types are PascalCase: `<Machine>Input<Id>`.
+fn pascal_ranged_name(input: &Variable, machine: &str) -> String {
+    format!(
+        "{machine}Input{}",
+        crate::filters::to_pascal_case(input.id.clone())
+    )
+}
+
+/// The Go spelling of `input`'s range (docs/adr/0172, D1a) for the machine
+/// `machine`: the Go forge runtime's `ranged.Of` over a zero-size type of the
+/// input's own whose two methods answer the range's ends, named for the input, and
+/// the checked constructor `New<Machine>Input<Id>`, which answers false for a
+/// number outside the range. Go evaluates no constant through a type parameter, so
+/// the range is a type and not two parameters of one. `None` for an input that
+/// declares no range.
+pub fn go_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
+    let range = input.input_range?;
+    let held = input.value_type.as_ref()?.scalar()?;
+    // A range is declared of a fixed-width integer alone.
+    integer_bounds(held)?;
+    let base = crate::forge::generator::go_type(held);
+    let ty = pascal_ranged_name(input, machine);
+    let def = format!(
+        "// {ty} is the input `{input_id}` as its host hands it, a {base} within\n\
+         // [{min}, {max}] (docs/adr/0172, D1a): made by New{ty}, which answers false\n\
+         // for a number outside the range, so what the machine reads with Get is a\n\
+         // number of it.\n\
+         type {ty} = ranged.Of[{base}, {ty}Range]\n\
+         \n\
+         // {ty}Range is the range of the input `{input_id}`.\n\
+         type {ty}Range struct{{}}\n\
+         \n\
+         // Least is the least number of the range.\n\
+         func ({ty}Range) Least() {base} {{ return {min} }}\n\
+         \n\
+         // Most is the most number of the range.\n\
+         func ({ty}Range) Most() {base} {{ return {max} }}\n\
+         \n\
+         // New{ty} returns value as the input `{input_id}`, or false where it lies\n\
+         // outside the range.\n\
+         func New{ty}(value {base}) ({ty}, bool) {{\n\
+         \treturn ranged.New[{base}, {ty}Range](value)\n\
+         }}\n",
+        input_id = input.id,
+        min = range.min,
+        max = range.max,
+    );
+    Some(RangedInputType { ty, def })
+}
+
+/// The Python spelling of `input`'s range (docs/adr/0172, D1a) for the machine
+/// `machine`: a class of the input's own over the Python forge runtime's `Ranged`,
+/// an `int` whose constructor raises `ValueError` for a number outside the range
+/// the class names. `None` for an input that declares no range.
+pub fn python_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
+    let range = input.input_range?;
+    let held = input.value_type.as_ref()?.scalar()?;
+    // A range is declared of a fixed-width integer alone.
+    integer_bounds(held)?;
+    let ty = pascal_ranged_name(input, machine);
+    let def = format!(
+        "class {ty}(sce_ranged.Ranged):\n    \
+         \"\"\"The input `{input_id}` as its host hands it, an int within [{min}, {max}]\n    \
+         (docs/adr/0172, D1a): made only within the range, so a number outside it\n    \
+         raises ValueError where it is made, and `new` answers None for one.\"\"\"\n\
+         \n    \
+         LEAST = {min}\n    \
+         MOST = {max}\n",
+        input_id = input.id,
+        min = range.min,
+        max = range.max,
+    );
+    Some(RangedInputType { ty, def })
 }
 
 /// Whether an expression of `model` reads `_x.now_ms`.
@@ -323,6 +402,22 @@ mod tests {
             .expect("the document parses")
     }
 
+    /// A document whose one input, `lease_ms`, is declared with `written`.
+    fn lease_input(written: &str) -> SCXMLModel {
+        crate::parser::SCXMLParser::new()
+            .parse_string(
+                &format!(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                             version="1.0" datamodel="sce-static" initial="a">
+                         <datamodel><data id="lease_ms" {written} sce:direction="in"/></datamodel>
+                         <state id="a"><transition event="go" cond="lease_ms &gt; 0"/></state>
+                       </scxml>"#
+                ),
+                "t",
+            )
+            .expect("the document parses")
+    }
+
     /// A read of the instant is found wherever an expression stands: a guard, a
     /// statement, a `delayexpr`, an `<elseif>`, a `<param>`.
     #[test]
@@ -383,20 +478,7 @@ mod tests {
     /// input that declares no range is answered in its own type on both.
     #[test]
     fn a_ranged_input_is_answered_in_c_and_cpp_by_its_range() {
-        let input = |written: &str| {
-            crate::parser::SCXMLParser::new()
-                .parse_string(
-                    &format!(
-                        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                                 version="1.0" datamodel="sce-static" initial="a">
-                             <datamodel><data id="lease_ms" {written} sce:direction="in"/></datamodel>
-                             <state id="a"><transition event="go" cond="lease_ms &gt; 0"/></state>
-                           </scxml>"#
-                    ),
-                    "t",
-                )
-                .expect("the document parses")
-        };
+        let input = lease_input;
         let model = input(r#"sce:type="uint64" sce:range-min="1000" sce:range-max="3600000""#);
         let lease = inputs(&model).next().expect("the input");
         assert_eq!(
@@ -440,6 +522,65 @@ mod tests {
         let plain = inputs(&model).next().expect("the input");
         assert_eq!(cpp_ranged_type(plain), None);
         assert_eq!(c11_ranged(plain, "m"), None);
+    }
+
+    /// docs/adr/0172, D1a: Go and Python answer a ranged input in a type of its own,
+    /// named for the machine and the input, whose ends are the range's, an open end at
+    /// its type's own; an input that declares no range is answered in its own type.
+    #[test]
+    fn a_ranged_input_is_answered_in_go_and_python_by_a_type_of_its_own() {
+        let model =
+            lease_input(r#"sce:type="uint64" sce:range-min="1000" sce:range-max="3600000""#);
+        let lease = inputs(&model).next().expect("the input");
+        let go = go_ranged(lease, "StaticLease").expect("a ranged input");
+        assert_eq!(go.ty, "StaticLeaseInputLeaseMs");
+        for held in [
+            "type StaticLeaseInputLeaseMs = ranged.Of[uint64, StaticLeaseInputLeaseMsRange]\n",
+            "type StaticLeaseInputLeaseMsRange struct{}\n",
+            "func (StaticLeaseInputLeaseMsRange) Least() uint64 { return 1000 }\n",
+            "func (StaticLeaseInputLeaseMsRange) Most() uint64 { return 3600000 }\n",
+            "func NewStaticLeaseInputLeaseMs(value uint64) (StaticLeaseInputLeaseMs, bool) {\n\
+             \treturn ranged.New[uint64, StaticLeaseInputLeaseMsRange](value)\n}\n",
+        ] {
+            assert!(go.def.contains(held), "no `{held}` in:\n{}", go.def);
+        }
+        let python = python_ranged(lease, "StaticLease").expect("a ranged input");
+        assert_eq!(python.ty, "StaticLeaseInputLeaseMs");
+        assert!(
+            python
+                .def
+                .starts_with("class StaticLeaseInputLeaseMs(sce_ranged.Ranged):\n    \"\"\"")
+                && python
+                    .def
+                    .ends_with("\n\n    LEAST = 1000\n    MOST = 3600000\n"),
+            "{}",
+            python.def
+        );
+
+        // A signed range keeps its negative end, and its open end is the type's own.
+        let model = lease_input(r#"sce:type="int8" sce:range-min="-5""#);
+        let signed = inputs(&model).next().expect("the input");
+        let go = go_ranged(signed, "M").expect("a ranged input");
+        assert!(
+            go.def
+                .contains("func (MInputLeaseMsRange) Least() int8 { return -5 }")
+                && go
+                    .def
+                    .contains("func (MInputLeaseMsRange) Most() int8 { return 127 }"),
+            "{}",
+            go.def
+        );
+        let python = python_ranged(signed, "M").expect("a ranged input");
+        assert!(
+            python.def.ends_with("LEAST = -5\n    MOST = 127\n"),
+            "{}",
+            python.def
+        );
+
+        let model = lease_input(r#"sce:type="uint64""#);
+        let plain = inputs(&model).next().expect("the input");
+        assert_eq!(go_ranged(plain, "M"), None);
+        assert_eq!(python_ranged(plain, "M"), None);
     }
 
     /// A document that reads no instant reads none, and samples only for its
