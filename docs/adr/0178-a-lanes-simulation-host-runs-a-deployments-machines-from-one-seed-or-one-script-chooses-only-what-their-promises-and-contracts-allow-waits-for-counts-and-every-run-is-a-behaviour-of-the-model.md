@@ -250,3 +250,81 @@ Generators*, OOPSLA 2014; Jones 1983 and Abadi and Lamport 1995 (rely and guaran
 Distributed Programs Against TLA+ Specifications*, 2024. **Not checked against their texts for this record, and to be
 checked before a step relies on them:** the PCT bound's exact form; the trace-validation paper's method beyond its
 summary in ADR 0115 D4; what FoundationDB and TigerBeetle publish of their simulators.
+
+## Amendment, 2026-12-02: what order steps 2 and 3 fixed where this record is silent
+
+The schedule, the generator and the strategies are specified to the bit in `docs/SCE_SIM_HOST.md`, and the C11 host
+(`backends/c/sim`, the library `sce_c_sim`) is their first implementation. Where D1 to D9 leave a point open, it is
+decided here, each for the reason given:
+
+- **A1. A number below n is drawn without bias, the same way on every lane.** `below(n)` refuses the draws under
+  `2^64 mod n` and takes the remainder of the next one, and takes no draw for n of 0 or 1: the threshold method of
+  OpenBSD's `arc4random_uniform`, which Lemire (ACM TOMACS 2019) sets beside the faster methods. Those need a 128-bit
+  product that not every lane has, and a plain remainder is biased toward the small values.
+- **A2. A step is chosen in two parts**: first which actor, among the runnable ones in actor order, then which
+  alternative of that actor's step. Under `pct` the first part is the priority rule and draws nothing; the second is
+  uniform under both strategies. PCT prioritizes threads (Burckhardt et al. 2010), which is D2's first row; the later
+  rows are choices inside one actor's step.
+- **A3. PCT is Algorithm 1 as this record reads it**: priorities `d` to `d + n - 1` dealt by a Fisher-Yates shuffle
+  (Knuth, *TAOCP* vol. 2, section 3.4.2, Algorithm P), `d - 1` change points drawn in `1..k`, and the priority of the
+  actor whose step reaches the i-th change point lowered to `d - i`; a time step is no step of an actor and is not
+  counted. That this is the paper's algorithm to the letter is still unchecked, as "Sources" says; the kit fixes what
+  every lane computes whichever way that check comes out.
+- **A4. A machine's step is one drive of its engine at the external-event budget one** (`tick` for a machine with a
+  scheduler, `step` for one without): the macrostep granularity every engine's contract states. The owner's drain of
+  its inbox (D5's "the owner's drain and take") is inside that step, where the engine applies posts at its boundary,
+  and is not an actor of its own: its order against a post is still chosen, since the post is a step before or after
+  the machine's, and what the drain took is written with the step as the inbox port tells it (ADR 0147 D3). A machine
+  is runnable while its inbox holds a post it has not taken, its external or internal queue holds an event, or a
+  scheduled entry is due.
+- **A5. A post is two steps, `Begin` and `Post`**, the actions of `InboxService.tla` of those names. A `Post` offers
+  the door's own answer and, where the inbox has room while the inputs it holds and the other posts to the session
+  under way reach its capacity, a refusal as `full` the door did not give: the promise's `Reach` allows both there,
+  and D5's last point asks for both. The host counts that refusal on the machine, as the door counts its own.
+- **A6. The schedule records every step, a forced one too**, with what it was chosen among (`offered`) and, for a
+  machine, what the door told during it (`told`). A time advance with one alternative is an entry, so a script
+  replays it and a reader sees where time moved; a replay reads neither `offered` nor `told`.
+- **A7. A script entry is checked, never trusted**, against what is offered where it stands, and a refusal names the
+  entry and one of five reasons (`docs/SCE_SIM_HOST.md` section 6). A script may move the clock to any instant after
+  the present one and no later than the earliest due one: D2's "by a tick" read as every instant a scheduled machine
+  can tell apart from another.
+- **A8. The checks before a step come in one order**: a loop, quiescence, a named bound, the script, the seed. A loop
+  is a machine runnable on more consecutive steps of its own than the bound (default 10000, the Rust world's
+  `PUMP_LIMIT`), its count restarting whenever it is not runnable.
+- **A9. The schedule's text is laid out, not canonicalized**: one entry to a line, members in one order, written as
+  the run goes, so two lanes' schedules of one run are the same bytes and two runs of one seed differ by whole
+  entries. This is the layout of the run traces (ADR 0115 D8), not RFC 8785, whose one line serves a log nobody reads
+  entry by entry, and whose text is not written until the run is over.
+- **A10. A read of the wall clock ends the run with its schedule written.** The C11 host links its own link-time clock,
+  a trap (`sce_c_sim_wall_clock_trap`) that writes the end `wall_clock` through the run's writer and aborts, in place
+  of `no_wall_clock.c` (D4), which ends the process with nothing written: a schedule that stops without an end cannot
+  be told from a host that crashed.
+- **A11. Actors are numbered as the deployment lists them**, and the kit's deployments list their machines first, so a
+  machine's actor number is the session a poster's input names. Every 64-bit value of the kit and of a schedule (a
+  seed, a draw) is written as sixteen lowercase hexadecimal digits, since a JSON number does not hold every one.
+- **A12. D7's reading of the door is data until the judge takes it.** `docs/formal/sim_schedule_inbox_service.json`
+  maps each `door` entry and each `told` of a `machine` entry to the action of `InboxService.tla` and to the
+  operation of an inbox history that `sce-codegen check-inbox-history` already judges. The judge's reading of a
+  schedule through it, refusing one as `formal/schedule-not-a-behaviour`, is a change of `sce-codegen` that comes
+  with order step 4, when two hosts write schedules for it to read.
+- **A13. A seed's schedule, replayed as a script under the run's bounds, is written again**, entry for entry and with
+  each machine's steps the same, but for its strategy, which is `script`, and an end a replay does not meet:
+  quiescence, a loop and the bounds on steps and on entries are met at the same entry and before the script is read,
+  and every other end is `script_end`. Under a script, moving the clock is a choice up to the earliest due instant,
+  which a `time_ms` bound does not exclude; the step that met the bound `told` or read the wall clock was not
+  written. The kit holds every host to this for each run under a seed, so D3's "a schedule replays" is a property
+  each lane shows and not one each lane claims.
+- **A14. The room a host keeps for what one step tells is a bound of its own, `told`**, ending the run with that step
+  taken, counted and not written, since its entry would be incomplete. A lane names its room (the C11 host's
+  `SCE_SIM_MAX_TOLD`); a run that meets it is no failure of the deployment, as no named bound is.
+- **A15. The kit is data a second lane reads unchanged**: `tests/forge/conformance/sim_host/kit.json` names the
+  deployments, the runs and the generator's vectors, and every file a run names is under its `fixtures/`. A run's
+  expected steps of each machine are a JSON Lines file, one step to a line as the run trace format lays a step out
+  (ADR 0115 D8): what a lane's trace port is told is compared line for line, with no lane name and no wrapping a lane
+  would have to strip. A schedule and a script are JSON, which the wire schema validates.
+
+Sources added by this amendment: Knuth, *The Art of Computer Programming*, vol. 2, section 3.4.2, Algorithm P;
+Durstenfeld, *Algorithm 235: Random Permutation*, CACM 7(7), 1964; Lemire, *Fast Random Integer Generation in an
+Interval*, ACM TOMACS 29(1), 2019; Vigna's reference `splitmix64.c`. Not checked against their texts for this
+amendment: whether Lemire's paper names OpenBSD's method as this amendment says, beyond the method itself, which the
+kit's vectors fix.
