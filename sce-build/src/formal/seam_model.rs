@@ -29,7 +29,7 @@ use std::path::Path;
 
 use super::document_model::{is_tla_identifier, tla_string, TAKEN_MODULE_NAMES};
 use crate::filters::to_pascal_case;
-use crate::forge::contract::{OLD, RESULT};
+use crate::forge::contract::{fields_named, OLD, RESULT};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{
@@ -596,39 +596,16 @@ impl<'m> Writer<'m> {
             let tree = parse_to_ast(&clause.cond).map_err(|_| {
                 self.refused(format!("cannot read the condition `{}`", clause.cond))
             })?;
-            self.collect(&tree, reading, &mut state, &mut world);
+            fields_named(
+                &tree,
+                &reading.state,
+                &reading.params,
+                &|alias| self.enums.contains_key(alias),
+                &mut state,
+                &mut world,
+            );
         }
         Ok((state, world))
-    }
-
-    fn collect(
-        &self,
-        node: &TypedExpr,
-        reading: &Reading<'_>,
-        state: &mut BTreeSet<String>,
-        world: &mut BTreeSet<String>,
-    ) {
-        match &node.kind {
-            ExprKind::Call { callee, .. } if is_old(callee) => {}
-            ExprKind::Ident(name)
-                if reading.state.contains(name.as_str())
-                    && !reading.params.contains(name.as_str()) =>
-            {
-                state.insert(name.clone());
-            }
-            ExprKind::Member { object, property } => match &object.kind {
-                ExprKind::Ident(name) if name == WORLD => {
-                    world.insert(property.clone());
-                }
-                ExprKind::Ident(alias) if self.enums.contains_key(alias) => {}
-                _ => self.collect(object, reading, state, world),
-            },
-            _ => {
-                for child in node.children() {
-                    self.collect(child, reading, state, world);
-                }
-            }
-        }
     }
 
     /// `Init`: the declared initial values, and the init's contract on its

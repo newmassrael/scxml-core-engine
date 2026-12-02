@@ -1,0 +1,257 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{# docs/adr/0170, D3 and D4, and the amendment of order step 3, items 1 and 3
+   to 7 (forge::generator::seam_harness): the Kani harness of one
+   implementation of a seam, a child module of the body's own file. #}
+// SCE Forge: the Kani harness of an implementation of the seam `{{ seam_name }}`
+// (docs/adr/0170, D4), written beside a staged copy of its body by
+// `sce-codegen formal seams`. Do not edit; it is never committed.
+
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_mut,
+    unused_parens,
+    unused_variables,
+    unreachable_code,
+    clippy::all
+)]
+
+use {{ interface }}::*;
+{% for stmt in enum_uses %}
+{{ stmt }}
+{% endfor %}
+
+/// Any value of the type: what the harness starts a state, an argument and a
+/// result the world chooses from.
+pub trait Any {
+    fn any() -> Self;
+}
+
+impl Any for bool {
+    fn any() -> Self {
+        kani::any()
+    }
+}
+{% for ty in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] %}
+
+impl Any for {{ ty }} {
+    fn any() -> Self {
+        kani::any()
+    }
+}
+{% endfor %}
+
+impl<T: Any, const N: usize> Any for [T; N] {
+    fn any() -> Self {
+        core::array::from_fn(|_| T::any())
+    }
+}
+
+impl<T: Any> Any for Option<T> {
+    fn any() -> Self {
+        if kani::any() {
+            Some(T::any())
+        } else {
+            None
+        }
+    }
+}
+
+/// A byte string of any length up to its bound and any value of each byte
+/// (the amendment of order step 3, item 5).
+impl<const N: usize> Any for ::sce_portable_bytes::SceBytes<N, ::sce_portable_bytes::Inline> {
+    fn any() -> Self {
+        let bytes: [u8; N] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        Self::from_slice(&bytes[..len]).expect("at most N bytes")
+    }
+}
+{% for e in enum_any %}
+
+impl Any for {{ e.ty }} {
+    fn any() -> Self {
+        const VARIANTS: [{{ e.ty }}; {{ e.variants | length }}] = [
+{% for v in e.variants %}
+            {{ v }},
+{% endfor %}
+        ];
+        let i: usize = kani::any();
+        kani::assume(i < VARIANTS.len());
+        VARIANTS[i]
+    }
+}
+{% endfor %}
+{% for h in handles %}
+
+/// The handle `{{ h.name }}` as the harness's world gives it: any value.
+#[derive(Debug, PartialEq, Eq)]
+pub struct {{ h.ident }}(u32);
+
+impl Any for {{ h.ident }} {
+    fn any() -> Self {
+        Self(kani::any())
+    }
+}
+{% endfor %}
+
+/// The world state the seam's contracts read.
+#[derive(Clone)]
+pub struct HarnessWorldState {
+{% for f in world_state_fields %}
+    pub {{ f.ident }}: {{ f.ty }},
+{% endfor %}
+}
+
+impl HarnessWorldState {
+    /// The world state before the first call, each field's `initial`.
+    pub fn initial() -> Self {
+        Self {
+{% for f in world_state_fields %}
+            {{ f.ident }}: {{ f.initial }},
+{% endfor %}
+        }
+    }
+}
+
+impl Any for HarnessWorldState {
+    fn any() -> Self {
+        Self {
+{% for f in world_state_fields %}
+            {{ f.ident }}: Any::any(),
+{% endfor %}
+        }
+    }
+}
+
+/// The world the seam's contracts describe and no more: each call asserts its
+/// precondition, chooses its result and the fields its postcondition names,
+/// and assumes its postcondition (the amendment of order step 3, item 4).
+pub struct HarnessWorld {
+    pub state: HarnessWorldState,
+}
+
+impl {{ world_trait }} for HarnessWorld {
+{% for h in handles %}
+    type {{ h.assoc }} = {{ h.ident }};
+{% endfor %}
+{% for c in calls %}
+
+    fn {{ c.ident }}(&mut self{{ c.params }}){% if c.result %} -> {{ c.result }}{% endif %} {
+{% for r in c.requires %}
+        assert!({{ r.rust }}, {{ r.message }});
+{% endfor %}
+        let old = self.state.clone();
+{% for f in c.chosen %}
+        self.state.{{ f }} = Any::any();
+{% endfor %}
+{% if c.result %}
+        let result: {{ c.result }} = Any::any();
+{% endif %}
+{% for e in c.ensures %}
+        kani::assume({{ e }});
+{% endfor %}
+{% if c.result %}
+        result
+{% endif %}
+    }
+{% endfor %}
+}
+
+type W = HarnessWorld;
+
+type Body = super::{{ body_type }};
+
+/// A body of any value of each of its fields.
+fn any_body() -> Body {
+    {{ body_literal }}
+}
+{% if init %}
+
+/// Obligation 1 (docs/adr/0170, D3): from the world's initial state, the init
+/// succeeds into a state of `inv` whose abstraction is the initial one, or
+/// fails with a failure it declares; its postcondition holds either way.
+#[kani::proof]
+#[kani::unwind({{ unwind }})]
+fn init() {
+    let mut world = HarnessWorld {
+        state: HarnessWorldState::initial(),
+    };
+    let world_before = world.state.clone();
+{% for p in init.params %}
+    let {{ p.ident }}: {{ p.ty }} = Any::any();
+{% endfor %}
+{% for r in init.requires %}
+    kani::assume({{ r }});
+{% endfor %}
+    kani::cover!(true, "init reached");
+    let (body, result) = match <Body as {{ operations_trait }}<W>>::init(&mut world{{ init.arguments }}) {
+        Ok(body) => (Some(body), {{ init.success }}),
+        Err(result) => {
+            assert!({{ init.declared }}, "the init fails with a failure it declares");
+            (None, result)
+        }
+    };
+{% for e in init.ensures %}
+    assert!({{ e.rust }}, {{ e.message }});
+{% endfor %}
+{% for u in init.world_frame %}
+    assert!({{ u.rust }}, {{ u.message }});
+{% endfor %}
+    if let Some(body) = body {
+        kani::cover!(true, "init succeeds");
+        assert!(
+            <Body as {{ abstraction_trait }}>::invariant(&body),
+            "the init establishes the invariant"
+        );
+{% if has_state %}
+        assert!(
+            <Body as {{ abstraction_trait }}>::abstract_state(&body) == {{ state_type }}::initial(),
+            "the init's state stands for the initial abstract state"
+        );
+{% endif %}
+    }
+}
+{% endif %}
+{% for op in operations %}
+
+/// Obligation 2 (docs/adr/0170, D3) of the operation `{{ op.name }}`: from any state
+/// `inv` admits, any world state and any arguments under its precondition.
+#[kani::proof]
+#[kani::unwind({{ unwind }})]
+fn {{ op.harness }}() {
+    let mut world = HarnessWorld { state: Any::any() };
+    let mut body = any_body();
+    kani::assume(<Body as {{ abstraction_trait }}>::invariant(&body));
+{% if has_state %}
+    let before = <Body as {{ abstraction_trait }}>::abstract_state(&body);
+{% endif %}
+    let world_before = world.state.clone();
+{% for p in op.params %}
+    let {{ p.ident }}: {{ p.ty }} = Any::any();
+{% endfor %}
+{% for r in op.requires %}
+    kani::assume({{ r }});
+{% endfor %}
+    kani::cover!(true, {{ op.reached }});
+{% if op.has_result %}
+    let result = <Body as {{ operations_trait }}<W>>::{{ op.ident }}(&mut body, &mut world{{ op.arguments }});
+{% else %}
+    <Body as {{ operations_trait }}<W>>::{{ op.ident }}(&mut body, &mut world{{ op.arguments }});
+{% endif %}
+    assert!(<Body as {{ abstraction_trait }}>::invariant(&body), {{ op.invariant }});
+{% if has_state %}
+    let after = <Body as {{ abstraction_trait }}>::abstract_state(&body);
+{% endif %}
+{% for e in op.ensures %}
+    assert!({{ e.rust }}, {{ e.message }});
+{% endfor %}
+{% for u in op.unchanged %}
+    assert!({{ u.rust }}, {{ u.message }});
+{% endfor %}
+{% for c in op.covers %}
+    kani::cover!({{ c.condition }}, {{ c.message }});
+{% endfor %}
+}
+{% endfor %}

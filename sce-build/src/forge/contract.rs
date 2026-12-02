@@ -25,11 +25,14 @@
 //! code executes no contract: a condition is typed where the document is read
 //! and judged by the checks that read contracts.
 
+use std::collections::BTreeSet;
+
 use crate::forge::error::{ExprError, ForgeError, ValidationError};
 use crate::forge::expr::{self, parse_to_ast, Expected, ExprKind, Refusal, TypedExpr};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::generator::{AlgorithmTypes, ImportContext};
 use crate::forge::model::{AlgorithmModel, AlgorithmParam, AlgorithmSignature, ContractClause};
+use crate::forge::seam::WORLD;
 use crate::forge::static_enum::{self, EnumReading, Held};
 use crate::forge::types::{InferredType, TypeCtx};
 
@@ -111,6 +114,42 @@ fn refuse_at(span: Option<std::ops::Range<usize>>, what: &str) -> Refusal {
         observed: None,
     }
     .at(span)
+}
+
+/// The fields a postcondition names outside `old` (docs/adr/0170, D1, the
+/// frame condition): each name of `fields` it reads bare that no parameter of
+/// `params` shadows, into `bare`, and each `world.<field>`, into `world`. A
+/// variant of an enumeration (`<alias>.<variant>`, an alias `is_alias` holds)
+/// is no field. Each reader of a seam's frame, the contract module and the
+/// harness alike, reads it by this one walk.
+pub(crate) fn fields_named(
+    node: &TypedExpr,
+    fields: &BTreeSet<&str>,
+    params: &BTreeSet<&str>,
+    is_alias: &dyn Fn(&str) -> bool,
+    bare: &mut BTreeSet<String>,
+    world: &mut BTreeSet<String>,
+) {
+    match &node.kind {
+        ExprKind::Call { .. } if is_old(node) => {}
+        ExprKind::Ident(name)
+            if fields.contains(name.as_str()) && !params.contains(name.as_str()) =>
+        {
+            bare.insert(name.clone());
+        }
+        ExprKind::Member { object, property } => match &object.kind {
+            ExprKind::Ident(name) if name == WORLD => {
+                world.insert(property.clone());
+            }
+            ExprKind::Ident(alias) if is_alias(alias) => {}
+            _ => fields_named(object, fields, params, is_alias, bare, world),
+        },
+        _ => {
+            for child in node.children() {
+                fields_named(child, fields, params, is_alias, bare, world);
+            }
+        }
+    }
 }
 
 /// Whether `node` is a call of `old`.

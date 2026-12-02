@@ -3538,6 +3538,65 @@ pub fn seam_contract_module_file(
     })
 }
 
+/// The Kani harness of `target`, an implementation of the seam at `path`
+/// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
+/// read as [`seam_contract_module_file`] reads the seam: expanded, parsed, and
+/// held to every rule `generate` holds it to, its imports resolved as the Rust
+/// lane resolves them. `None` for a document that is no seam.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_harness_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::HarnessTarget,
+) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    use forge::error::Located;
+
+    let loaded = load_forge_source(path, include_dirs)?;
+    let path_text = path.to_string_lossy();
+    let label = DocumentLabel::for_input_path(&path_text);
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let Some(parsed) = forge::parser::parse_forge_with_imports(loaded.text(), label)
+        .map_err(|err| loaded.positions.authored(err))?
+    else {
+        return Ok(None);
+    };
+    let forge::model::ForgeDocument::Seam(model) = &parsed.document else {
+        return Ok(None);
+    };
+    let language = generator::Language::Rust;
+    compile_forge_from_parsed(&parsed, label, language, base_dir, options)
+        .map_err(|err| loaded.positions.authored(err))?;
+    let template_base = locate_template_base().map_err(|missing| {
+        Located::in_file(
+            forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+            label.diagnostic_label,
+        )
+    })?;
+    let mut import_ctx = forge::generator::resolve_imports(&parsed.imports, &language, options)
+        .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+    validate_and_enrich_imports(
+        &mut import_ctx,
+        &parsed.imports,
+        base_dir,
+        &language,
+        options,
+        label.diagnostic_label,
+    )
+    .map_err(|err| loaded.positions.authored(err))?;
+    let enums = forge::seam::enumerations(&parsed, base_dir);
+    forge::generator::render_rust_seam_harness(
+        &template_base,
+        options,
+        model,
+        &import_ctx,
+        &enums,
+        target,
+    )
+    .map(Some)
+    .map_err(|err| Located::in_file(err, label.diagnostic_label))
+}
+
 /// The roles of the elements of the codec at `path` — which a value presents and
 /// which the encoding derives (docs/adr/0058 §1) — read as `compile_forge_file`
 /// reads it: expanded, parsed, its imports resolved and enriched, which is what

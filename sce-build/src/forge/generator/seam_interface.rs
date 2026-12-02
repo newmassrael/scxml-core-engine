@@ -45,7 +45,7 @@ use crate::generator::Language;
 
 /// The refusal of a seam whose interface cannot be written in a language:
 /// `generate/unsupported-feature`, at the document's root.
-fn refused(m: &SeamModel, why: String) -> ForgeError {
+pub(super) fn refused(m: &SeamModel, why: String) -> ForgeError {
     GenerateError::unsupported_at(
         format!("seam '{}': {why}", m.name),
         m.source_location.clone(),
@@ -69,14 +69,14 @@ fn language_name(language: Language) -> &'static str {
 /// The names one scope of the generated interface holds, each with what took
 /// it, so that a second taker, or a word the language reserves, is refused by
 /// name.
-struct Scope<'m> {
+pub(super) struct Scope<'m> {
     seam: &'m SeamModel,
     language: Language,
     taken: BTreeMap<String, String>,
 }
 
 impl<'m> Scope<'m> {
-    fn new(seam: &'m SeamModel, language: Language) -> Self {
+    pub(super) fn new(seam: &'m SeamModel, language: Language) -> Self {
         Self {
             seam,
             language,
@@ -85,7 +85,7 @@ impl<'m> Scope<'m> {
     }
 
     /// Take `name` for `what`.
-    fn take(&mut self, name: &str, what: String) -> Result<(), ForgeError> {
+    pub(super) fn take(&mut self, name: &str, what: String) -> Result<(), ForgeError> {
         let language = language_name(self.language);
         if crate::reader_names::is_reserved_word(self.language, name) {
             return Err(refused(
@@ -108,14 +108,14 @@ impl<'m> Scope<'m> {
     /// document that meets it is refused by [`Self::take`]; it is not judged as
     /// a word the language reserves, since the interface writes it as the
     /// language spells it: `self` is Rust's receiver.
-    fn hold(&mut self, name: &str, what: String) {
+    pub(super) fn hold(&mut self, name: &str, what: String) {
         self.taken.insert(name.to_string(), what);
     }
 }
 
 /// A name of the document as a function, a parameter or a field is spelled
 /// in both lanes.
-fn snake(name: &str) -> String {
+pub(super) fn snake(name: &str) -> String {
     filters::to_snake_case(name.to_string())
 }
 
@@ -246,7 +246,7 @@ fn enumeration_lines(m: &SeamModel, imports: &[ImportContext]) -> Vec<String> {
 
 /// The bound of every byte string the seam's types write, each once, in
 /// ascending order.
-fn byte_bounds(m: &SeamModel) -> Vec<u32> {
+pub(super) fn byte_bounds(m: &SeamModel) -> Vec<u32> {
     let mut bounds: Vec<u32> = m
         .types()
         .iter()
@@ -261,7 +261,7 @@ fn byte_bounds(m: &SeamModel) -> Vec<u32> {
 }
 
 /// A variant of an imported enumeration, as `l`'s language names it.
-fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
+pub(super) fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
     let imported = l.enum_import(alias);
     crate::forge::enum_naming::variant_ref(
         l.language(),
@@ -274,25 +274,25 @@ fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
 // ── Rust ───────────────────────────────────────────────────────
 
 /// The Rust names of the interface of the seam `m`.
-struct RustNames {
+pub(super) struct RustNames {
     /// The document's name in Pascal case, the stem of every type.
-    pascal: String,
+    pub(super) pascal: String,
 }
 
 impl RustNames {
-    fn of(m: &SeamModel) -> Self {
+    pub(super) fn of(m: &SeamModel) -> Self {
         Self {
             pascal: filters::to_pascal_case(m.name.clone()),
         }
     }
 
     /// The alias of a byte string of at most `bound` bytes, held in place.
-    fn bytes(&self, bound: u32) -> String {
+    pub(super) fn bytes(&self, bound: u32) -> String {
         format!("{}Bytes{bound}", self.pascal)
     }
 
     /// The Rust type of a value of `ty`.
-    fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
+    pub(super) fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
         match ty {
             TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
             TypeOf::Bytes { max } => self.bytes(max.max),
@@ -306,7 +306,7 @@ impl RustNames {
 
     /// The Rust type of a slot of `ty` in the world's trait, a handle as the
     /// trait's associated type.
-    fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
+    pub(super) fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
         match ty {
             SeamType::Value(value) => self.value(l, value),
             SeamType::Handle { handle } => {
@@ -321,7 +321,7 @@ impl RustNames {
 
     /// A parameter of `ty`: a byte string by reference, every other value
     /// as it is.
-    fn param(&self, l: &LangCtx, ty: &SeamType) -> String {
+    pub(super) fn param(&self, l: &LangCtx, ty: &SeamType) -> String {
         match ty.value() {
             Some(TypeOf::Bytes { .. }) => format!("&{}", self.slot(l, ty)),
             _ => self.slot(l, ty),
@@ -329,7 +329,7 @@ impl RustNames {
     }
 
     /// A literal of `ty`, as a field's `initial` writes it.
-    fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
+    pub(super) fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
         match (literal, ty) {
             (SeamLiteral::Bool(value), _) => value.to_string(),
             (SeamLiteral::Int(value), _) => value.to_string(),
@@ -357,7 +357,7 @@ impl RustNames {
 
     /// The parameters of a function after its receiver and its world, each
     /// taken in `scope`.
-    fn params(
+    pub(super) fn params(
         &self,
         l: &LangCtx,
         params: &[SeamParam],

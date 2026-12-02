@@ -48,6 +48,7 @@ mod rust_source;
 mod rust_test_tables;
 mod rust_test_template;
 mod rust_view;
+mod seam_harness;
 mod seam_interface;
 mod source_notation;
 mod swift_codec;
@@ -64,6 +65,7 @@ pub(crate) mod test_template_walk;
 /// [`ImportContext::printed`] holds it, and a compile's options carry it for
 /// the element types an algorithm iterates. See [`printed_codec`].
 pub use printed_codec::PrintedCodec;
+pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
 
 /// A replay scenario as a C11 table, for an image that reads no file
 /// (docs/adr/0110, D3 item 3).
@@ -31849,6 +31851,28 @@ pub(crate) fn render_rust_deployment(
         options,
     )?;
     LangCtx::new(crate::generator::Language::Rust, &[]).render(&env, "deployment", ctx)
+}
+
+/// The Kani harness of `target`, an implementation of the seam `m`
+/// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
+/// rendered from `forge/rust/seam_harness.rs.jinja2` with the seam's imports
+/// resolved for Rust and its enumerations read.
+pub(crate) fn render_rust_seam_harness(
+    template_dir: &Path,
+    options: &crate::ForgeCompileOptions,
+    m: &SeamModel,
+    imports: &[ImportContext],
+    enums: &std::collections::BTreeMap<String, crate::forge::seam::Enumeration>,
+    target: &HarnessTarget,
+) -> Result<String, ForgeError> {
+    let mut env = generator::new_env();
+    load_forge_templates(
+        &mut env,
+        &template_dir.join("forge/rust"),
+        crate::generator::Language::Rust,
+        options,
+    )?;
+    seam_harness::render_seam_harness_rust(&env, m, imports, enums, target)
 }
 
 /// Generate Rust code with cross-file import support.
