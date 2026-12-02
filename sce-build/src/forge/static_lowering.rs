@@ -2704,12 +2704,9 @@ pub trait StaticTarget {
         None
     }
     /// Where the machine holds the sample a turn takes as it opens (docs/adr/0172, D2 and
-    /// D3): the instant `_x.now_ms` reads and the record each input is read from; or
-    /// `None` for a target whose machine takes none yet, which refuses a document that
-    /// declares an input or reads the instant by its name ([`refuse_turn_sample`]).
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        None
-    }
+    /// D3): the instant `_x.now_ms` reads and the record each input is read from. Every
+    /// target's machine takes one, so no target refuses an input or a read of the instant.
+    fn turn_sample(&self) -> TurnSamplePlaces;
     /// What an expression reads the input `var` as (docs/adr/0172, D2): the field of its
     /// name of the turn's sample held at `inputs` ([`TurnSamplePlaces::inputs`]), by
     /// default. A target whose sample holds what the host answered with no type holds
@@ -4305,11 +4302,11 @@ impl StaticTarget for KotlinTarget {
     // The machine holds the turn's sample, which `openTurn` takes as the engine opens
     // the turn (docs/adr/0172, D2 and D3): the instant in `sceNowMs` and each input in
     // the field of its name of `sceInputs`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "sceNowMs",
             inputs: "sceInputs",
-        })
+        }
     }
     // The start site holds the id it generates in the `String` local
     // `generatedInvokeId` (`deferStaticInvoke`), which it goes on to start the
@@ -6677,11 +6674,11 @@ impl StaticTarget for RustTarget {
     // The policy holds the turn's sample, which `StatePolicy::open_turn` takes as the
     // engine opens the turn (docs/adr/0172, D2 and D3): the instant in `sce_now_ms`
     // and each input in the field of its name of `sce_inputs`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "self.sce_now_ms",
             inputs: "self.sce_inputs",
-        })
+        }
     }
     // The runtime's `Principal`, bound as `person`, taken field by field into the record
     // the document declares: each text held to its field's bound, a text past it refusing
@@ -8422,10 +8419,11 @@ fn names(scope: &StaticScope, target: &dyn StaticTarget) -> Vec<(String, String)
         .iter()
         .map(|v| {
             // An input is read from the turn's sample, never from a field of its own
-            // (docs/adr/0172, D2); a target with no sample refused it before the walk.
-            let read = match target.turn_sample().filter(|_| v.is_input()) {
-                Some(places) => target.input_read(places.inputs, v, &scope.type_scope),
-                None => target.variable_ref(v, target.field_ref(&target.field_name(&v.id))),
+            // (docs/adr/0172, D2).
+            let read = if v.is_input() {
+                target.input_read(target.turn_sample().inputs, v, &scope.type_scope)
+            } else {
+                target.variable_ref(v, target.field_ref(&target.field_name(&v.id)))
             };
             (v.id.clone(), read)
         })
@@ -10076,7 +10074,6 @@ pub fn lower(
     };
     refuse_event_origin(model, target)?;
     refuse_principal(model, target)?;
-    refuse_turn_sample(model, target)?;
     // docs/adr/0172, D3: read off the document as written, before the walk
     // rewrites any of it.
     let reads_instant = crate::forge::turn_sample::reads_instant(model);
@@ -15200,11 +15197,11 @@ impl StaticTarget for CppTarget {
     // The policy holds the turn's sample, which `openTurn` takes as the engine opens
     // the turn (docs/adr/0172, D2 and D3): the instant in `sce_now_ms_` and each
     // input in the field of its name of `sce_inputs_`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "sce_now_ms_",
             inputs: "sce_inputs_",
-        })
+        }
     }
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
         Some(generated_callee(Language::Cpp, callee, None))
@@ -17001,11 +16998,11 @@ impl StaticTarget for GoTarget<'_> {
     // The policy holds the turn's sample, which `OpenTurn` takes as the engine opens
     // the turn (`sce.TurnOpener`, docs/adr/0172, D2 and D3): the instant in `sceNowMs`
     // and each input in the field of its name of `sceInputs`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "p.sceNowMs",
             inputs: "p.sceInputs",
-        })
+        }
     }
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
         Some(generated_callee(Language::Go, callee, self.import_root))
@@ -18728,11 +18725,11 @@ impl StaticTarget for PythonTarget {
     // The policy holds the turn's sample, which `open_turn` takes as the engine opens
     // the turn (`StatePolicy.open_turn`, docs/adr/0172, D2 and D3): the instant in
     // `_sce_now_ms` and each input in the attribute of its name of `_sce_inputs`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "self._sce_now_ms",
             inputs: "self._sce_inputs",
-        })
+        }
     }
     // A statement that fails raises, which leaves the block: the lines follow one another.
     fn in_sequence(&self, parts: &[String]) -> String {
@@ -21189,11 +21186,11 @@ impl StaticTarget for CTarget {
     // (docs/adr/0172, D2 and D3): the instant in `turn_now_ms`, the clock reading the
     // scheduler times its sends by, and each input in the field of its name of
     // `sce_inputs`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "sm->turn_now_ms",
             inputs: "sm->sce_inputs",
-        })
+        }
     }
     // The start is deferred to the macrostep's end by the entry of the state, which
     // formats the id it generates, `<state>.<start>.<invoke>`, into the char buffer
@@ -24930,11 +24927,11 @@ impl StaticTarget for SwiftTarget {
     // The policy holds the turn's sample, which `openTurn` takes as the engine opens the
     // turn (docs/adr/0172, D2 and D3): the instant in `sceNowMs` and each input in the
     // field of its name of `sceInputs`.
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: "self.sceNowMs",
             inputs: "self.sceInputs",
-        })
+        }
     }
     // The entry that defers a start mints the id (`<state>.<start>.<id>`, docs/adr/0045) and
     // hands it to the start in the `String` `pending.invokeID`, which the start goes on to
@@ -26432,47 +26429,11 @@ fn renames<'a>(
         map.insert(crate::forge::principal::QUOTED, quoted);
     }
     // docs/adr/0172, D3: the instant the turn opened at, as the machine holds it.
-    if let Some(places) = target.turn_sample() {
-        map.insert(crate::forge::expr::TURN_INSTANT, places.instant);
-    }
+    map.insert(
+        crate::forge::expr::TURN_INSTANT,
+        target.turn_sample().instant,
+    );
     map
-}
-
-/// Refuse, on a target whose machine takes no sample when a turn opens
-/// ([`StaticTarget::turn_sample`]), a `sce-static` document that declares an input or
-/// reads the turn's instant, `_x.now_ms` (docs/adr/0172, D7): its lowering would name a
-/// value the machine does not hold. Refused by the target's name, at the input's
-/// declaration or the first element that reads the instant, before anything is lowered.
-pub(crate) fn refuse_turn_sample(
-    model: &SCXMLModel,
-    target: &dyn StaticTarget,
-) -> Result<(), GenerateError> {
-    if model.datamodel != crate::model::Datamodel::SceStatic || target.turn_sample().is_some() {
-        return Ok(());
-    }
-    if let Some(input) = crate::forge::turn_sample::inputs(model).next() {
-        return Err(GenerateError::unsupported_at(
-            format!(
-                "<data id=\"{}\" sce:direction=\"in\">: an input its host provides, sampled \
-                 when each turn opens, has no {} lowering yet (docs/adr/0172, D7)",
-                input.id,
-                target.name()
-            ),
-            input.source_location.clone(),
-        ));
-    }
-    if let Some(at) = crate::forge::turn_sample::first_instant_read(model) {
-        return Err(GenerateError::unsupported_at(
-            format!(
-                "`{}`, the instant a turn opened at, has no {} lowering yet \
-                 (docs/adr/0172, D7)",
-                crate::forge::expr::TURN_INSTANT,
-                target.name()
-            ),
-            at,
-        ));
-    }
-    Ok(())
 }
 
 /// Refuse, on a target whose machine holds no person ([`StaticTarget::event_principal`]), a
