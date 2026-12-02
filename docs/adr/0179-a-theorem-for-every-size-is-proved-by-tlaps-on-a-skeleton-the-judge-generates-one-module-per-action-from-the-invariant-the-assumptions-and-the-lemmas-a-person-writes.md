@@ -175,6 +175,72 @@ ADR 0146 D7), beside `inductive`:
 4. The follower's invariant and its proof (D6, 1).
 5. A generated model's theorem, after ADR 0156 D4 and D9's Houdini (D6, 2).
 
+## Amended on landing (2026-12-02, steps 2 and 3)
+
+**Names.** Every module a skeleton writes is named by the theorem's `module` `T`: `TBase` (the definitions every other
+module extends), `TStep<Action>` one per action, `TRefStep<Action>` one per action where the theorem refines a promise,
+and `T` itself, the top, last. The theorems in them are `Step<Action>`, `InitInv`, `StepInv`, `SpecInv`,
+`InvImplies<P>` and `Spec<P>` for each property implied, and `RefStep<Action>`, `InitRef`, `StepRef` and `Refinement`.
+The run with a part taken out is a second skeleton of the same names whose base defines `<Inv>Without<Part>` and gives
+that part no cell; `--emit-skeleton <dir>` writes it under `<dir>/TWithout<Part>/`. The variables are read from the
+model's module and every module it extends, in the order declared.
+
+**What a refinement proves.** `Refinement` is the promise's safety part, `Init /\ [][Next]_vars` of the promise under
+the instance the entry names; a promise with fairness is not what is proved, and the invariant the refinement steps
+assume is the theorem's own `Inv`.
+
+**The recorded count.** An entry records `obligations`, the count of obligations proved over the whole skeleton and
+the modules of the person's it reads; `0`, or no count, is no record. `formal theorems` refuses an entry with no record
+as a declaration unless `--record`, which writes the count by changing that number alone in the manifest's text and
+holds what it wrote to the manifest it must be; `formal models` reads no count of obligations. The fixture
+(`sce-build/tests/fixtures/formal_theorems`) records `0` until its first run with the pinned TLAPS.
+
+**What is taken on trust (D4, before).** The scan reads every module the skeleton's top module reads, generated and the
+person's alike, and the judge's own modules of the semantics: what a proof rests on is named in one place, whoever wrote
+it. So a theorem of a generated document's model (D6, 2) meets `AppendixD.tla`'s `ASSUME`s, which step 5 must name as
+that theorem's assumptions. `formal models` refuses an `OMITTED` and an `AXIOM` too, as a declaration problem. The
+judge refuses, in this order and before any tool: what is taken on trust (`formal/proof-unsound`), then the declaration
+(`formal/declaration`); after tlapm runs, an obligation not proved (`formal/proof-incomplete`) before a count or a run
+with a part out that is not as declared (`formal/verdict`). The run with a part out is of the skeleton's modules alone,
+and must finish with at least one obligation failed.
+
+**The output is read behind the pin.** The pin of TLAPS names the form its output is read in (`"output": "toolbox"` in
+`toolchain.json`), and one reader reads each form (`formal::tlaps::read_output`), versioned (`READER`) and part of every
+key: a release that prints another form is a new pin and a new reader, and nothing else of the runner moves. The
+toolbox form is the first version of tlapm's toolbox protocol (`--toolbox 0 0`, its default): a run with `--summary`
+names the proofs a module leaves missing or omitted, which produce no obligation, and the proving run
+(`--toolbox 0 0 --nofp --threads <n>`) reports the count and each obligation's statuses. A reading is complete only
+when tlapm reported no error, the summary was read, a status was reported of every obligation counted, each is proved,
+trivial or failed, nothing is missing or omitted, and the process ended with 0; any other status, and any status this
+reader does not know, is not proved. tlapm 1.5.0 does not read the standard module `Apalache` of the pinned Apalache;
+which release is pinned is the owner's to decide, and moves only the pin.
+
+**The budget.** `--jobs auto` runs as many tlapm processes as there are processors and 4096 megabytes of the memory this
+process may use for, at least one; the processors are divided among them as back-end threads. `--memory auto` divides
+that memory among them, never under 1024 megabytes. The bound is `ulimit -d` on a shell that then runs tlapm, so every
+back end it starts inherits it; a run that ran out is `formal/tool-out-of-memory` naming the bound of each process.
+
+**The discharge cache is general.** `formal::discharge` is ADR 0169 D6's cache as a content-addressed store of discharge
+records for any discharger, TLAPS its first: a record (`schemas/sce-discharge-record.v1.schema.json`, pre-release, a row
+of `SCE_WIRE_CONTRACTS.md`) is kept under a domain-tagged, length-prefixed sha256 of its named inputs, in
+`$SCE_DISCHARGE_CACHE` or `~/.cache/sce-formal/discharge`, written whole and then renamed; a record that does not read
+back as written is no record. Only a discharge is kept, a module every obligation of which was proved. The key of a
+module is tlapm's pinned release and its digest, the output form, the reader's version, the arguments of both runs, the
+module's name and text, the text of every module it reads, and the pinned Apalache where its modules are staged; the
+memory, the threads and the judge's own digest are not in it, for none changes what is proved. A key is of whole
+module texts, so the Consequences' "only that action's module's cache key" holds of a change to that action's hints;
+a change to the model's module moves the key of every module of its theorems. The store is local; a shared store, its
+signing and the sampled recomputation of what it holds are not built.
+
+**What changes a check (ADR 0115 D11).** What a theorem states is a check: its `spec`, what it `refines`, its
+`assumptions`, the part `without` names, and each property it `implies`; its assumptions module is held whole, as a
+promise is. Its invariant, the parts, the type invariant, the actions, the hints and its lemma modules are its proof,
+which may change beside anything; its count of obligations moves by itself, as a run's count of states does.
+
+**What is not yet run.** The skeletons' SANY parse, the printed forms' TLC equivalence and the fixture's proof are tests
+that need the pinned tools (`sce-build/tests/formal_judge.rs`, ignored); no gate proves a theorem while the host image
+carries no TLAPS.
+
 ## Sources
 
 Lamport, *The Temporal Logic of Actions*, TOPLAS 16(3), 1994; Lamport, *Specifying Systems*, 2002; Abadi and Lamport,

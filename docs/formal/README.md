@@ -311,6 +311,18 @@ A configuration of its own is not enough: `models.json` must declare it, and the
   run that holds with a part out, and a violation that does not name the obligation it fails (base, step or implies),
   or fails an earlier one.
 
+The theorems a model's entry declares (`theorems`, docs/adr/0179) are judged by `sce-codegen formal theorems
+--manifest docs/formal/models.json` (`--only <module>` for one model's or one theorem's, `--jobs`, `--memory`,
+`--record` to write the counts, `--emit-skeleton <dir>` to write the skeletons and prove nothing). The judge prints
+each theorem's skeleton, one module per action, from the declaration, refuses a module that takes a formula on trust
+(`formal/proof-unsound`: an `OMITTED`, an `AXIOM`, an `ASSUME` outside the assumptions module) and a declaration not as
+the tree is before any tool, runs one tlapm per module under a bound of memory, and refuses any obligation not proved
+(`formal/proof-incomplete`, by module, theorem and step), a count other than the recorded one, and a run with the
+declared part taken out of the invariant that proves everything (`formal/verdict`). A module whose every obligation was
+proved is kept in the discharge cache (`$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`) under the digest of
+everything it reads and is not run again. `sce-build/tests/fixtures/formal_theorems` is a manifest with one theorem,
+whose runs the formal-models gate judges; no gate proves a theorem yet, since the host image carries no TLAPS.
+
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
 A file proved against a specification of its own (ADR 0165, D8) names the files it includes by `#[path]`, and its
