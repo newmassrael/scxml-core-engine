@@ -132,6 +132,17 @@ pub(crate) fn value_held(
     held(&ast, ctx, reading)
 }
 
+/// [`Held`] of a tree its caller parsed and typed, refused as [`value_held`]
+/// refuses `expr`: for a reader that types a form the language is extended by
+/// before this reads it, a contract's `old(e)` ([`crate::forge::contract`]).
+pub(crate) fn tree_held(
+    ast: &TypedExpr,
+    ctx: &TypeCtx<'_>,
+    reading: &EnumReading<'_>,
+) -> Result<Held, Refusal> {
+    held(ast, ctx, reading)
+}
+
 /// The path the present value of the optional value at `holder` is read at
 /// (`due` gives `due.value`): where the enum an `optional<enum:…>` holds is
 /// registered, since that path, and not the optional value, is a value of it.
@@ -662,7 +673,7 @@ pub(crate) fn check_algorithm(
 
 /// The enums of the slots of the algorithm `name` names — its alias, or the
 /// `<alias>.<name>` spelling a `<sce:call>` may write — among `imports`.
-fn callee_enums(imports: &[ImportContext], name: &str) -> Option<CallEnums> {
+pub(crate) fn callee_enums(imports: &[ImportContext], name: &str) -> Option<CallEnums> {
     let alias = name.split_once('.').map_or(name, |(alias, _)| alias);
     let import = imports
         .iter()

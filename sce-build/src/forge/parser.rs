@@ -19,6 +19,8 @@ use crate::forge::value_type::{
 use crate::read_ledger;
 use crate::DocumentLabel;
 
+mod seam;
+
 /// Construct a [`Located<ForgeError>`] from a node + the enclosing
 /// document's diagnostic label.
 ///
@@ -1124,6 +1126,7 @@ fn parse_forge_from_node(
         ForgeKind::Exploration => parse_exploration(root, label).map(ForgeDocument::Exploration),
         ForgeKind::View => parse_view(root, label).map(ForgeDocument::View),
         ForgeKind::Inductive => parse_inductive(root, label).map(ForgeDocument::Inductive),
+        ForgeKind::Seam => seam::parse_seam(root, label).map(ForgeDocument::Seam),
         // A `test-component` is a statechart (docs/SCE_TEST_PROFILE.md
         // §11.5), read by the statechart parser.
         kind @ (ForgeKind::Statechart | ForgeKind::TestComponent) => Err(located(
@@ -13010,8 +13013,9 @@ pub(crate) fn parse_algorithm_signature(
     let mut return_type: Option<AlgorithmValueType> = None;
     let mut may_fail = false;
     let mut seen_return = false;
+    let mut ensures = Vec::new();
 
-    let signature: &'static [&'static str] = &["param", "return"];
+    let signature: &'static [&'static str] = &["param", "return", "ensure"];
     for child in sce_children_among(node, signature) {
         match child.tag_name().name() {
             "param" => {
@@ -13222,6 +13226,10 @@ pub(crate) fn parse_algorithm_signature(
                     }
                 }
             }
+            // docs/adr/0170, the amendment of order step 2, item 8: what the
+            // algorithm promises when it returns, after its parameters and its
+            // return.
+            "ensure" => ensures.push(read_contract_clause(&child, "<sce:ensure>", doc_name)?),
             other => unreachable!("sce_children_among yields only {signature:?}, not {other}"),
         }
     }
@@ -13230,6 +13238,7 @@ pub(crate) fn parse_algorithm_signature(
         params,
         return_type,
         may_fail,
+        ensures,
     })
 }
 
@@ -17184,6 +17193,33 @@ fn read_optional_since(
             ))
         }
     }
+}
+
+/// One `<sce:require cond>` or `<sce:ensure cond>` of a contract
+/// (docs/adr/0170, D1; docs/adr/0115, D10): its condition as written, with
+/// where it is written, so a refusal of it is placed at the token it names. A
+/// condition with nothing in it is refused here; what it says is judged where
+/// its scope is known ([`crate::forge::contract`]).
+fn read_contract_clause(
+    node: &roxmltree::Node,
+    element: &str,
+    doc_name: &str,
+) -> Result<ContractClause, Located<ForgeError>> {
+    let cond = require_attr(node, "cond", element, doc_name)?;
+    if cond.trim().is_empty() {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::EmptyValue {
+                element: element.into(),
+                attr: "cond".into(),
+            },
+        ));
+    }
+    Ok(ContractClause {
+        cond,
+        cond_spelling: AttributeSpelling::of(node, None, "cond"),
+    })
 }
 
 fn require_attr(

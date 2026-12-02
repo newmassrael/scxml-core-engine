@@ -417,6 +417,7 @@ mod tests {
                 params: Vec::new(),
                 return_type: returns.then_some(AlgorithmValueType::Scalar(SceType::Uint16)),
                 may_fail: false,
+                ensures: Vec::new(),
             },
             consts: Vec::new(),
             body,

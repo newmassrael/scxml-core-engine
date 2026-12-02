@@ -500,6 +500,11 @@ impl Names<'_> {
                 if let Some(ret) = &m.signature.return_type {
                     self.value_ty(ret);
                 }
+                // What the algorithm promises names the enums it compares with
+                // (docs/adr/0170, the amendment of order step 2, item 8).
+                for clause in &m.signature.ensures {
+                    self.expr(&clause.cond, clause.cond_spelling.as_ref())?;
+                }
                 for c in &m.consts {
                     match &c.sce_type {
                         AlgorithmConstType::Scalar(t) => self.ty(t),
@@ -597,6 +602,35 @@ impl Names<'_> {
                             }
                         }
                     }
+                }
+                Ok(())
+            }
+            // A seam's types name the enums its fields, parameters and results
+            // are of, and its contracts the enums whose variants they compare
+            // with (docs/adr/0170, D1).
+            ForgeDocument::Seam(m) => {
+                for ty in m.types() {
+                    if let Some(ty) = ty.value() {
+                        self.value_type_aliases(ty);
+                    }
+                }
+                let world = &m.world;
+                let clauses = world
+                    .calls
+                    .iter()
+                    .flat_map(|call| call.requires.iter().chain(&call.ensures))
+                    .chain(
+                        m.init
+                            .iter()
+                            .flat_map(|init| init.requires.iter().chain(&init.ensures)),
+                    )
+                    .chain(
+                        m.operations
+                            .iter()
+                            .flat_map(|op| op.requires.iter().chain(&op.ensures)),
+                    );
+                for clause in clauses {
+                    self.expr(&clause.cond, clause.cond_spelling.as_ref())?;
                 }
                 Ok(())
             }

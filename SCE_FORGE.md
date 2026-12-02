@@ -3500,6 +3500,18 @@ The request, from a downstream consumer, was recursive data: trees, nested expre
 
 Passed 3-of-3 axes; admitted. Four alternatives were ruled out before admission: a self reference on a codec's field (SCE Protocol-Synthesis RFC §synth-5-H's sketch), which serves self-recursion only and inside a codec only; cycles of imports between event-schema and union documents, which would make the import graph's order partial and leave a group with no owning document and no lineage; a flag on `bounded-collection`, whose slots are addressed by handles where a member's nodes are reached only through their parent; and a kind per shape (a `tree` kind, a `trie` kind), each one shape of the one construct admitted. The kind declares types and keeps no state, but it is not inline-eligible: it is declared as a document and imported, one member at a time (ADR 0164 D1).
 
+### Application: 2026-12-02 `seam` (the boundary below which code is written by hand, declared as its operations, abstract state, world and contracts)
+
+The request, from a downstream consumer, was ten seams of its own, each a driver, a host function or an adapter that other code relies on without reading it, with a contract in one line each. The design is ADR 0170, accepted on 2026-11-29 by the main session under the owner's standing rule for that line of records, after an independent review; the decisions its order step 2 needed are its amendment of 2026-12-02.
+
+| Axis | Pass/Fail | Reason |
+|---|---|---|
+| Domain alignment | PASS | Deterministic interfaces and executable state: a seam's operations are functions of its abstract state, their parameters and the world below it, every type bounded, so its contract module is a finite transition system and each body is proved against the contract by a bounded checker whose proof the seam's thinness makes complete |
+| Futamura projection compatibility | PASS | The operations, their types, the abstract state, the world's calls and handles and every contract are build-time; the interface of each lane and the contract module are generated from them, and only the hand-written body and the values it is called with are runtime. No contract is executed |
+| Cross-domain reuse | PASS | Network protocols (a link driver's transmit and receive), embedded telemetry and robotics control (a board's clock, counter or actuator driver), build and CI systems (a host function a build calls), GUI and scene state (an adapter to a platform's drawing library), game networking (a socket adapter a session sends through) |
+
+Passed 3-of-3 axes; admitted. No existing declaration could carry the contract: a host operation's signature is inferred from its call sites and a link driver is a kind name and a hand-written trait (ADR 0170, Context). Three alternatives were ruled out before admission (ADR 0170, "Alternatives rejected"): stubbing the world's functions, which needs the path and signature of functions the document does not state; a contract written beside the body in the implementation's language, which gives one contract a text on each lane; and the completeness condition as a review checklist, which is read once where a program that refuses a body keeps it. The interface is generated for Rust and C11, the languages of the checkers that prove a body (Kani, CBMC); every other backend reads and checks a seam and refuses to generate it by name (ADR 0170 D2).
+
 ### When admission is borderline
 
 If a candidate fails one axis but passes two, the candidate is rejected from the Forge catalog and reconsidered as either:

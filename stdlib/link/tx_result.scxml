@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/tx_result.scxml - what a transmission of a frame did
+  (docs/adr/0170, D1), the result of the operation tx of the seam
+  sce:std/link/link_tx.scxml and of the world call it makes:
+
+  - `sent`: the frame was handed to the medium whole;
+  - `dropped`: it was not, and nothing of it was handed on; the caller
+    handles it, as a declared failure of the operation.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="tx_result" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="sent" value="0"/>
+      <sce:variant name="dropped" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

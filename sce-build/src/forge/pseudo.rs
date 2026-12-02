@@ -349,6 +349,7 @@ use crate::forge::model::{
     SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
     TlvTerminateStrategy, TransformModel, ValidatorModel, WorkerModel,
 };
+use crate::forge::model::{ContractClause, SeamField, SeamLiteral, SeamModel, SeamParam, SeamType};
 use crate::forge::model::{
     ExplorationModel, PropertiesModel, Property, PropertyForm, PropertyRefinement, RefinementValue,
 };
@@ -586,6 +587,7 @@ pub fn render_nodes(
         ForgeDocument::TextTemplate(m) => Ok(render_text_template(m)),
         ForgeDocument::Union(m) => Ok(render_union(m)),
         ForgeDocument::Inductive(m) => render_inductive(m),
+        ForgeDocument::Seam(m) => Ok(render_seam(m)),
         ForgeDocument::TestTemplate(m) => Ok(render_test_template(m)),
         ForgeDocument::TestPortType(m) => Ok(render_test_port_type(m)),
         ForgeDocument::TestConfiguration(m) => Ok(render_test_configuration(m)),
@@ -1129,6 +1131,15 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
     out.line_of(head);
 
     out.nested(|out| {
+        // What the algorithm promises when it returns (docs/adr/0170, the
+        // amendment of order step 2, item 8), first, as its signature
+        // states it.
+        for clause in &m.signature.ensures {
+            out.line_of(vec![
+                Part::Word(Word::Ensure),
+                Part::Text(text(&clause.cond).into_owned()),
+            ]);
+        }
         for c in &m.consts {
             render_const(c, out);
         }
@@ -2668,6 +2679,135 @@ fn render_inductive(m: &InductiveModel) -> Result<Vec<Node>, Unsupported> {
         return Err(Unsupported::feature("inductive", gap));
     }
     Ok(out.nodes)
+}
+
+// ── Seam (docs/adr/0170, D1) ───────────────────────────────────
+
+/// A seam document: its head, then its world, its abstract state, its init and
+/// its operations, each nested under the line that opens it, each contract
+/// clause a `require` or an `ensure` line under its declaration.
+fn render_seam(m: &SeamModel) -> Vec<Node> {
+    let mut out = Out::new();
+    out.line_of(vec![
+        Part::Word(Word::Seam),
+        Part::Text(text(&m.name).into_owned()),
+    ]);
+    out.nested(|out| {
+        let world = &m.world;
+        if !world.handles.is_empty() || !world.state.is_empty() || !world.calls.is_empty() {
+            out.line("world");
+            out.nested(|out| {
+                for handle in &world.handles {
+                    out.line(&format!("handle {}", text(&handle.name)));
+                }
+                for field in &world.state {
+                    out.line(&seam_field_line(field));
+                }
+                for call in &world.calls {
+                    out.line(&seam_signature(
+                        "call",
+                        &call.name,
+                        &call.params,
+                        call.result.as_ref(),
+                    ));
+                    out.nested(|out| seam_contract_lines(out, &call.requires, &call.ensures));
+                }
+            });
+        }
+        for field in &m.state {
+            out.line(&seam_field_line(field));
+        }
+        if let Some(init) = &m.init {
+            out.line(&seam_signature(
+                "init",
+                "",
+                &init.params,
+                Some(&init.result),
+            ));
+            out.nested(|out| {
+                for failure in &init.fails {
+                    out.line(&format!("fails {}", text(&failure.outcome)));
+                }
+                seam_contract_lines(out, &init.requires, &init.ensures);
+            });
+        }
+        for op in &m.operations {
+            out.line(&seam_signature(
+                "operation",
+                &op.name,
+                &op.params,
+                op.result.as_ref(),
+            ));
+            out.nested(|out| {
+                for failure in &op.fails {
+                    out.line(&format!("fails {}", text(&failure.outcome)));
+                }
+                if let Some(us) = op.returns_within_us {
+                    out.line(&format!("returns within {us}us"));
+                }
+                seam_contract_lines(out, &op.requires, &op.ensures);
+            });
+        }
+    });
+    out.nodes
+}
+
+/// `state <name>: <type> = <initial>`.
+fn seam_field_line(field: &SeamField) -> String {
+    format!(
+        "state {}: {} = {}",
+        text(&field.name),
+        field.sce_type,
+        seam_literal(&field.initial)
+    )
+}
+
+/// A literal of a seam's field as its `initial` writes it, the empty byte
+/// string as `""`.
+fn seam_literal(literal: &SeamLiteral) -> String {
+    match literal {
+        SeamLiteral::Bool(value) => value.to_string(),
+        SeamLiteral::Int(value) => value.to_string(),
+        SeamLiteral::Variant(name) => text(name).into_owned(),
+        SeamLiteral::EmptyBytes => "\"\"".to_string(),
+        SeamLiteral::Array(items) => items.iter().map(seam_literal).collect::<Vec<_>>().join(","),
+    }
+}
+
+/// `<word> <name>(<p>: <t>, …) [-> <t>]`, as an algorithm's head writes its
+/// parameters and its return.
+fn seam_signature(
+    word: &str,
+    name: &str,
+    params: &[SeamParam],
+    result: Option<&SeamType>,
+) -> String {
+    let params: Vec<String> = params
+        .iter()
+        .map(|p| format!("{}: {}", text(&p.name), p.sce_type))
+        .collect();
+    let mut line = format!("{word} {}({})", text(name), params.join(", "));
+    if let Some(result) = result {
+        let _ = write!(line, " -> {result}");
+    }
+    line
+}
+
+/// One `require <cond>` line per precondition, then one `ensure <cond>` line
+/// per postcondition.
+fn seam_contract_lines(out: &mut Out<'_>, requires: &[ContractClause], ensures: &[ContractClause]) {
+    for clause in requires {
+        out.line_of(vec![
+            Part::Word(Word::Require),
+            Part::Text(text(&clause.cond).into_owned()),
+        ]);
+    }
+    for clause in ensures {
+        out.line_of(vec![
+            Part::Word(Word::Ensure),
+            Part::Text(text(&clause.cond).into_owned()),
+        ]);
+    }
 }
 
 // ── Test profile (docs/SCE_TEST_PROFILE.md §11) ────────────────

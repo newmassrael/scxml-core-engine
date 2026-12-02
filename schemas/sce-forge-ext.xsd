@@ -121,6 +121,10 @@
       <!-- docs/adr/0164, D1: a recursive group of types, records and unions
            that name each other, each a member imported one at a time. -->
       <xs:enumeration value="inductive"/>
+      <!-- docs/adr/0170, D1: the boundary below which code is written by
+           hand: its operations, the abstract state they keep, the world
+           below it and their contracts. -->
+      <xs:enumeration value="seam"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -1335,6 +1339,97 @@
                 minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
       <xs:attribute name="name" type="xs:NCName" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0170, D1 — the members of a `sce:kind="seam"` document: the
+       world below the seam (its handles, its state and the calls it answers),
+       the abstract state the seam keeps, its init and its operations, each
+       with the parameters, failures, eventual return and contracts it
+       declares. Every field, parameter and call below is declared locally,
+       so a seam's <sce:field>, <sce:param> and <sce:call> are read as the
+       seam's and never as a codec's, an algorithm's or a body's. That each
+       type is bounded, that each name is free, that each failure is a variant
+       of its result and that each contract is typed are the parser's and the
+       check's rules (`validation/seam-type-unbounded`,
+       `validation/seam-name-taken`, `validation/seam-outcome-undeclared`,
+       `validation/seam-init-success`). -->
+  <xs:complexType name="seamFieldType">
+    <xs:attribute name="name" type="xs:string"/>
+    <xs:attribute name="type" type="xs:string"/>
+    <xs:attribute name="initial" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="seamFieldsType">
+    <xs:sequence>
+      <xs:element name="field" type="sce:seamFieldType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="seamParamType">
+    <xs:attribute name="name" type="xs:string"/>
+    <xs:attribute name="type" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="seamFailsType">
+    <xs:attribute name="outcome" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:element name="world">
+    <xs:complexType>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="handle">
+          <xs:complexType>
+            <xs:attribute name="name" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="world-state" type="sce:seamFieldsType"/>
+        <xs:element name="call">
+          <xs:complexType>
+            <xs:choice minOccurs="0" maxOccurs="unbounded">
+              <xs:element name="param" type="sce:seamParamType"/>
+              <xs:element ref="sce:require"/>
+              <xs:element ref="sce:ensure"/>
+            </xs:choice>
+            <xs:attribute name="name" type="xs:string"/>
+            <xs:attribute name="result" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:choice>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="state" type="sce:seamFieldsType"/>
+
+  <xs:element name="init">
+    <xs:complexType>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="param" type="sce:seamParamType"/>
+        <xs:element name="fails" type="sce:seamFailsType"/>
+        <xs:element ref="sce:require"/>
+        <xs:element ref="sce:ensure"/>
+      </xs:choice>
+      <xs:attribute name="result" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="operation">
+    <xs:complexType>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="param" type="sce:seamParamType"/>
+        <xs:element name="fails" type="sce:seamFailsType"/>
+        <!-- docs/adr/0170, D1: the operation returns within this duration,
+             a number of us, ms, s or m. -->
+        <xs:element name="returns">
+          <xs:complexType>
+            <xs:attribute name="within" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+        <xs:element ref="sce:require"/>
+        <xs:element ref="sce:ensure"/>
+      </xs:choice>
+      <xs:attribute name="name" type="xs:string"/>
+      <xs:attribute name="result" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 
@@ -2927,6 +3022,18 @@
     with a value that looks like one. After it the analysis knows `cond`.
   -->
   <xs:element name="require">
+    <xs:complexType>
+      <xs:attribute name="cond" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    A postcondition (docs/adr/0170, D1): what holds when a seam's call, init
+    or operation returns, or what an algorithm's result satisfies, written in
+    its <sce:signature>. It reads `result` and, of a seam, `old(e)`, the
+    value e had when the call began. It is typed and proved, never executed.
+  -->
+  <xs:element name="ensure">
     <xs:complexType>
       <xs:attribute name="cond" type="xs:string" use="required"/>
     </xs:complexType>

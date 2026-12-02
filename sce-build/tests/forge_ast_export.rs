@@ -436,6 +436,10 @@ const FIXTURE_PER_KIND: &[(&str, &str)] = &[
     // member that recurse through each other, a case of each kind among the
     // union's.
     ("inductive", "inductive_ast_export_min.scxml"),
+    // docs/adr/0170, D1: a seam with a world of a handle, a world state and a
+    // call, an abstract state, an init with a declared failure and an
+    // operation with every element an operation holds.
+    ("seam", "seam_ast_export_min.scxml"),
 ];
 
 #[test]

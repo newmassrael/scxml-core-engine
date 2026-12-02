@@ -3899,6 +3899,23 @@ pub(crate) fn judged(
     Ok(ast)
 }
 
+/// [`judged`] of a tree its caller parsed and rewrote: resolved against
+/// `ctx`, then judged against `expected`. `source` is the text it was parsed
+/// from, which a refusal reports. For a reader of a form the language is
+/// extended by before the tree is typed, a contract's `old(e)`
+/// ([`crate::forge::contract`]), which reads every other node as this
+/// checker reads it.
+pub(crate) fn judged_tree(
+    mut ast: TypedExpr,
+    ctx: &TypeCtx<'_>,
+    expected: Expected,
+    source: &str,
+) -> Result<TypedExpr, Refusal> {
+    resolve_names(&mut ast, ctx, source)?;
+    judge_value(&mut ast, expected, source)?;
+    Ok(ast)
+}
+
 /// The rules of the narrowing alone, over `expr` read in `ctx` — whose
 /// [`TypeCtx::proven`] holds what the tests that hold where it stands prove —
 /// and landing where `expected` says: a `.value` read where nothing proves it

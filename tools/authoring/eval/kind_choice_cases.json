@@ -132,6 +132,11 @@
       "prose": "A device keeps its settings as a tree. A setting is a flag, a number, a piece of text, a list of settings, or a group of settings each under its own name, and a list or a group may hold more lists and groups inside it, as deep as the settings need. The whole tree never holds more than five hundred settings."
     },
     {
+      "id": "radio-send-boundary",
+      "kind": "seam",
+      "prose": "The radio driver under the protocol code is written by hand for each board, and the protocol code must be able to rely on it without reading it. Sending a frame of at most 64 bytes while the radio is on answers sent or dropped: when it answers sent, exactly the bytes of the frame went out, and when it answers dropped, nothing new went out. Starting the radio either succeeds or is refused. The radio lends buffers that the protocol code may only hand back. Every board's driver must be proved to keep these promises."
+    },
+    {
       "id": "reminder-time",
       "kind": "union",
       "prose": "A reminder's time is one of three kinds. At a clock time, it gives the hour and the minute. Before an event, it gives the number of minutes before the event starts. Never, it gives nothing more. Which kind a reminder is decides which of these numbers it has, and a reminder never carries a number its kind does not use."

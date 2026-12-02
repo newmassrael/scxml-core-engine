@@ -1441,6 +1441,7 @@ mod tests {
             params: Vec::new(),
             return_type,
             may_fail: false,
+            ensures: Vec::new(),
         }
     }
 

@@ -269,6 +269,13 @@ pub enum ForgeKind {
     /// on every backend; no backend lowers it yet, so generation refuses it by
     /// name (`generate/unsupported-feature`).
     Inductive,
+    /// A seam: the boundary below which code is neither generated nor written in
+    /// a document — docs/adr/0170, D1: its operations, its abstract state, the
+    /// world below it (opaque handles, a world state, the calls the body may
+    /// make) and the contract of each, every type of them bounded. Rust and C11
+    /// generate its interface (D2); every other backend reads and checks it and
+    /// refuses to generate it by name (`generate/unsupported-feature`).
+    Seam,
 }
 
 impl ForgeKind {
@@ -347,6 +354,7 @@ impl ForgeKind {
         "exploration",
         "view",
         "inductive",
+        "seam",
     ];
 
     /// This kind's `sce:kind` attribute value — the inverse of
@@ -395,6 +403,7 @@ impl ForgeKind {
             Self::Exploration => "exploration",
             Self::View => "view",
             Self::Inductive => "inductive",
+            Self::Seam => "seam",
         }
     }
 
@@ -434,6 +443,7 @@ impl ForgeKind {
             "exploration" => Some(Self::Exploration),
             "view" => Some(Self::View),
             "inductive" => Some(Self::Inductive),
+            "seam" => Some(Self::Seam),
             _ => None,
         }
     }
@@ -538,6 +548,10 @@ impl ForgeKind {
             // whoever holds the value; the document declares types and has no
             // instance.
             Self::Inductive => false,
+            // docs/adr/0170, D2: a seam's implementation is a type of its
+            // deployment's, held by whoever constructs it through `init`; the
+            // document declares its interface and has no instance of its own.
+            Self::Seam => false,
         }
     }
 
@@ -649,6 +663,10 @@ impl ForgeKind {
             // docs/adr/0164, D13: no backend lowers an inductive document yet,
             // so it emits nothing and depends on nothing.
             Self::Inductive => RuntimeDep::None,
+            // docs/adr/0170, D2: an interface, its types and its prototypes, which
+            // call nothing; a byte string's buffer is the one a `sce-static`
+            // machine holds, as an event schema's is.
+            Self::Seam => RuntimeDep::None,
         }
     }
 
@@ -689,6 +707,7 @@ impl ForgeKind {
                 | Self::Exploration
                 | Self::View
                 | Self::Inductive
+                | Self::Seam
         )
     }
 }
@@ -729,6 +748,7 @@ impl std::fmt::Display for ForgeKind {
             Self::Exploration => write!(f, "exploration"),
             Self::View => write!(f, "view"),
             Self::Inductive => write!(f, "inductive"),
+            Self::Seam => write!(f, "seam"),
         }
     }
 }
@@ -5485,6 +5505,32 @@ pub struct AlgorithmSignature {
     /// operation is proven safe ([`crate::forge::int_ranges`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_fail: bool,
+    /// `<sce:ensure cond>` inside `<sce:signature>`, after the parameters and
+    /// the return (docs/adr/0170, D1 and its amendment of order step 2, item
+    /// 8): what the algorithm promises when it returns, over its parameters,
+    /// `result` (the return) and `old(e)`. A contract the generated code does
+    /// not execute (docs/adr/0115, D10): typed where the document is read
+    /// ([`crate::forge::contract::check_algorithm`]) and judged by the checks
+    /// that read contracts. The one form a seam's contract is written in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ensures: Vec<ContractClause>,
+}
+
+/// One clause of a contract (docs/adr/0170, D1; docs/adr/0115, D10): a
+/// `<sce:require cond>` or an `<sce:ensure cond>` of a seam's operation, of
+/// its init, of a world call, or an algorithm's `<sce:ensure>`. `cond` is an
+/// expression of the forge expression language, extended in a postcondition by
+/// `old(e)`, and read in the scope its place gives it
+/// ([`crate::forge::contract`]).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ContractClause {
+    pub cond: String,
+    // Where `cond` was written, so a refusal of the condition is placed at
+    // the token it names. (A `//` comment, not `///`: a field's doc is the
+    // public AST schema's description.)
+    #[serde(skip)]
+    pub cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
 }
 
 impl AlgorithmSignature {
@@ -7725,6 +7771,10 @@ pub enum ForgeDocument {
     /// See [`InductiveModel`].
     #[serde(rename = "inductive")]
     Inductive(InductiveModel),
+    /// The boundary below which code is neither generated nor written in a
+    /// document, and its contracts. See [`SeamModel`].
+    #[serde(rename = "seam")]
+    Seam(SeamModel),
 }
 
 impl ForgeDocument {
@@ -7762,6 +7812,7 @@ impl ForgeDocument {
             Self::Exploration(m) => &m.name,
             Self::View(m) => &m.name,
             Self::Inductive(m) => &m.name,
+            Self::Seam(m) => &m.name,
         }
     }
 
@@ -7801,6 +7852,7 @@ impl ForgeDocument {
             Self::Exploration(_) => ForgeKind::Exploration,
             Self::View(_) => ForgeKind::View,
             Self::Inductive(_) => ForgeKind::Inductive,
+            Self::Seam(_) => ForgeKind::Seam,
         }
     }
 
@@ -7901,6 +7953,10 @@ impl ForgeDocument {
             // An inductive document declares types, each imported one member at
             // a time (docs/adr/0164, D1); its alias is never read as a record.
             Self::Inductive(_) => return None,
+            // A seam is implemented by a deployment and named by the documents
+            // that call it (docs/adr/0170, D8); its alias is never read as a
+            // record.
+            Self::Seam(_) => return None,
         })
     }
 
@@ -8015,6 +8071,7 @@ impl ForgeDocument {
             Self::View(_) => self.kind().max_runtime_dep(),
             // No backend lowers an inductive document yet (docs/adr/0164, D13).
             Self::Inductive(_) => RuntimeDep::None,
+            Self::Seam(_) => self.kind().max_runtime_dep(),
         }
     }
 }
@@ -8845,6 +8902,319 @@ impl InductiveModel {
     /// and the first when it declares none.
     pub fn revision(&self) -> u32 {
         self.revision.unwrap_or(1)
+    }
+}
+
+// ── Seam kind ──────────────────────────────────────────────────
+
+/// Seam document — docs/adr/0170, D1: the boundary below which code is
+/// neither generated nor written in a document, declared once and read by every
+/// place that names it.
+///
+/// Schema (per `<scxml sce:kind="seam">` body): an optional `<sce:world>` of
+/// the opaque handles the world gives and takes back, its `<sce:world-state>`
+/// and the `<sce:call>`s a body may make, each with its contract; an optional
+/// `<sce:state>`, the abstract state; an optional `<sce:init>`; and one
+/// `<sce:operation>` or more, each with its parameters, its result, its
+/// declared failures, its eventual return and its contract. Every type is
+/// bounded ([`SeamType`]), so every contract module is finite. The parser
+/// holds the document to every rule it states alone (the bounded types, the
+/// names of each scope, a declared failure on a result that is no
+/// enumeration); what needs the imported enumerations (each failure a variant,
+/// the init's one success, each initial variant) and the typing of every
+/// contract is asked where the imports are read ([`crate::forge::seam`]).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamModel {
+    pub name: String,
+    /// What the body may use below the seam.
+    pub world: SeamWorld,
+    /// The abstract state's fields, in document order; none for a seam that
+    /// has no state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state: Vec<SeamField>,
+    /// The initialisation; `None` for a seam with no state to establish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub init: Option<SeamInit>,
+    /// The operations, in document order: at least one.
+    pub operations: Vec<SeamOperation>,
+    /// Post-preprocessor source position of the `<scxml sce:kind="seam">`
+    /// root element, where a refusal of the whole document anchors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<SourceLocation>,
+}
+
+/// The world below a seam (docs/adr/0170, D1): an environment whose contracts
+/// the body keeps and may assume (Abadi and Lamport, "Conjoining
+/// specifications", 1995).
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamWorld {
+    /// The opaque handle types, each a value the world gives and takes back
+    /// with no operation of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handles: Vec<SeamHandle>,
+    /// The world state's fields, which the world's contracts speak of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state: Vec<SeamField>,
+    /// The calls a body may make, in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<SeamCall>,
+}
+
+/// One `<sce:handle name>` of a seam's world.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamHandle {
+    pub name: String,
+    /// Source line of the `<sce:handle>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// One `<sce:field name type initial>` of an abstract state or a world state.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamField {
+    pub name: String,
+    /// Its type, one of the bounded types of a seam ([`SeamType::Value`]).
+    pub sce_type: crate::forge::value_type::ValueType,
+    /// Its value before the first operation (docs/adr/0170, D1).
+    pub initial: SeamLiteral,
+    /// Source line of the `<sce:field>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// A literal of a bounded type, as an `initial` writes it (docs/adr/0170,
+/// amendment of order step 2, item 3): a truth value, an integer in its type's
+/// range, the name of a variant of its enumeration, the empty byte string, or
+/// the literals of a fixed array's elements. A byte string names no other
+/// constant: a contract only copies, slices and compares one, which is what
+/// lets a checker explore it over a small domain (Wolper, POPL 1986).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SeamLiteral {
+    Bool(bool),
+    Int(i128),
+    Variant(String),
+    EmptyBytes,
+    Array(Vec<SeamLiteral>),
+}
+
+/// The type of a seam's field, parameter or result (docs/adr/0170, D1 and its
+/// amendment of order step 2, item 2): a bounded value type — `bool`, a
+/// fixed-width integer, `enum:<alias>`, `bytes[N]`, or `list<T>[N..N]` of
+/// the first three — or, in a world call's parameters and result alone, a
+/// handle the world gives and takes back. Serialized as the value type is, and
+/// a handle as `{"handle": name}` or `{"optional_handle": name}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum SeamType {
+    /// A bounded value type.
+    Value(crate::forge::value_type::ValueType),
+    /// `handle:<name>`: a handle of the world's `<sce:handle name>`.
+    Handle { handle: String },
+    /// `optional<handle:<name>>`: such a handle, or none.
+    OptionalHandle { optional_handle: String },
+}
+
+impl SeamType {
+    /// The prefix a handle type is written with.
+    pub const HANDLE_PREFIX: &'static str = "handle:";
+
+    /// The value type, when this is one.
+    pub fn value(&self) -> Option<&crate::forge::value_type::ValueType> {
+        match self {
+            Self::Value(ty) => Some(ty),
+            Self::Handle { .. } | Self::OptionalHandle { .. } => None,
+        }
+    }
+
+    /// The handle this names, present or optional.
+    pub fn handle(&self) -> Option<&str> {
+        match self {
+            Self::Value(_) => None,
+            Self::Handle { handle } => Some(handle),
+            Self::OptionalHandle { optional_handle } => Some(optional_handle),
+        }
+    }
+
+    /// The alias of the enumeration a value of this type is of, when it is
+    /// `enum:<alias>`.
+    pub fn enum_alias(&self) -> Option<&str> {
+        match self.value()? {
+            crate::forge::value_type::ValueType::Scalar(SceType::Enum(reference)) => {
+                Some(&reference.alias)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for SeamType {
+    /// The type as the document writes it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Value(ty) => write!(f, "{ty}"),
+            Self::Handle { handle } => write!(f, "{}{handle}", Self::HANDLE_PREFIX),
+            Self::OptionalHandle { optional_handle } => {
+                write!(f, "optional<{}{optional_handle}>", Self::HANDLE_PREFIX)
+            }
+        }
+    }
+}
+
+/// One `<sce:param name type>` of a world call, the init or an operation.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamParam {
+    pub name: String,
+    pub sce_type: SeamType,
+    /// Source line of the `<sce:param>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// One `<sce:fails outcome>`: a variant of the result's enumeration the
+/// caller must handle (docs/adr/0170, D1).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamFailure {
+    pub outcome: String,
+    /// Source line of the `<sce:fails>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// One `<sce:call>` of a seam's world (docs/adr/0170, D1): its precondition is
+/// an obligation of the body, its postcondition what the body may assume. Its
+/// contract reads its parameters, `result` and the world state's fields by
+/// their names.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamCall {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<SeamParam>,
+    /// The result; `None` for a call that answers nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<SeamType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContractClause>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ensures: Vec<ContractClause>,
+    /// Source line of the `<sce:call>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// The `<sce:init>` of a seam (docs/adr/0170, D1): an operation that makes
+/// the implementation's state, whose result is an enumeration whose variants
+/// but one are declared failures, the one its success stands for. Its
+/// contract reads its parameters, `result` and `world.<field>`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamInit {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<SeamParam>,
+    pub result: SeamType,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fails: Vec<SeamFailure>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContractClause>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ensures: Vec<ContractClause>,
+    /// Source line of the `<sce:init>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// One `<sce:operation>` of a seam (docs/adr/0170, D1). Its precondition reads
+/// its parameters and the abstract state's fields by their names; its
+/// postcondition those, `result`, `world.<field>` and `old(e)`. A field no
+/// postcondition names outside `old` is unchanged (the frame condition,
+/// Borgida, Mylopoulos and Reiter 1995).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamOperation {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<SeamParam>,
+    /// The result; `None` for an operation that answers nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<SeamType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fails: Vec<SeamFailure>,
+    /// `<sce:returns within>`, in microseconds: the longest the operation
+    /// takes to return, which a deployment may tighten and never loosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns_within_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContractClause>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ensures: Vec<ContractClause>,
+    /// Source line of the `<sce:operation>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+impl SeamModel {
+    /// The alias of every enumeration a type of the document names, each
+    /// once, in the order the document first names it.
+    pub fn enum_aliases(&self) -> Vec<&str> {
+        let mut aliases: Vec<&str> = Vec::new();
+        let mut add = |alias: Option<&str>| {
+            if let Some(alias) = alias {
+                if !aliases.contains(&alias) {
+                    aliases.push(alias);
+                }
+            }
+        };
+        for ty in self.types() {
+            add(ty.enum_alias());
+            if let Some(crate::forge::value_type::ValueType::List { elem, .. }) = ty.value() {
+                if let crate::forge::value_type::ValueType::Scalar(SceType::Enum(reference)) =
+                    &**elem
+                {
+                    add(Some(&reference.alias));
+                }
+            }
+        }
+        aliases
+    }
+
+    /// Every type the document writes, in document order: the world state's
+    /// fields, each world call's parameters and result, the abstract state's
+    /// fields, the init's, then each operation's.
+    pub fn types(&self) -> Vec<SeamType> {
+        let fields = |fields: &[SeamField]| -> Vec<SeamType> {
+            fields
+                .iter()
+                .map(|f| SeamType::Value(f.sce_type.clone()))
+                .collect()
+        };
+        let slots = |params: &[SeamParam], result: Option<&SeamType>| -> Vec<SeamType> {
+            params
+                .iter()
+                .map(|p| p.sce_type.clone())
+                .chain(result.cloned())
+                .collect()
+        };
+        let mut all = fields(&self.world.state);
+        for call in &self.world.calls {
+            all.extend(slots(&call.params, call.result.as_ref()));
+        }
+        all.extend(fields(&self.state));
+        if let Some(init) = &self.init {
+            all.extend(slots(&init.params, Some(&init.result)));
+        }
+        for op in &self.operations {
+            all.extend(slots(&op.params, op.result.as_ref()));
+        }
+        all
     }
 }
 
