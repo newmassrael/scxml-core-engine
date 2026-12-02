@@ -10230,6 +10230,26 @@ pub fn lower(
             Some(_) => {}
         }
     }
+    // No lane holds a value of a member of an inductive document yet
+    // (docs/adr/0164, D13): a variable of one is refused by name, as the
+    // composition it is, before any target is asked what it spells.
+    if let Some((var, tree)) = scope.variables.iter().find_map(|var| {
+        var.value_type
+            .as_ref()
+            .filter(|ty| {
+                matches!(
+                    ty,
+                    crate::forge::model::AlgorithmValueType::Inductive { .. }
+                )
+            })
+            .map(|tree| (var, tree))
+    }) {
+        return Err(composition_not_lowered(
+            &format!("<data id=\"{}\">", var.id),
+            tree,
+            "a statechart's variable",
+        ));
+    }
     if let Some(construct) = target.unsupported(model, &scope) {
         return Err(GenerateError::unsupported(format!(
             "{construct} has no {lang} lowering yet"
@@ -10599,18 +10619,6 @@ pub fn lower(
                      (docs/SCE_TEST_PROFILE.md §11.8)",
                     var.id
                 )));
-            }
-            // No lane holds a value of a member of an inductive document yet
-            // (docs/adr/0164, D13): a variable of one is refused by name, as the
-            // composition it is, before any lowering of a record is tried.
-            if let Some(tree @ crate::forge::model::AlgorithmValueType::Inductive { .. }) =
-                var.value_type.as_ref()
-            {
-                return Err(composition_not_lowered(
-                    &format!("<data id=\"{}\">", var.id),
-                    tree,
-                    "a statechart's variable",
-                ));
             }
             // A record whose record holds a list or a record at any depth is
             // held in the machine's own record, or the target's optional type
