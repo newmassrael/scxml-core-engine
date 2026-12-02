@@ -108,19 +108,23 @@ pub fn cpp_ranged_type(input: &Variable) -> Option<String> {
     ))
 }
 
-/// The type a host answers a ranged input in on a lane that has no type parameterised
-/// by a value (docs/adr/0172, D1a and D4), so each ranged input is a type of its own,
-/// and the declaration of it the machine carries before its host's interface.
+/// The type of its own a host answers a ranged input in (docs/adr/0172, D1a and D4),
+/// on a lane with no type parameterised by a value (C11, Go, Python, Kotlin, Swift),
+/// and the declaration of it the machine's source carries before its host's interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RangedInputType {
-    /// The type's name: C's `<machine>_input_<id>_t`, a struct of the one member
-    /// `value` ([`c11_ranged`]); Go's and Python's `<Machine>Input<Id>`
-    /// ([`go_ranged`], [`python_ranged`]).
+    /// The type's name: C11's `<machine>_input_<id>_t`, a struct of the one member
+    /// `value` ([`c11_ranged`]); Go's, Python's, Kotlin's and Swift's
+    /// `<Machine>Input<Id>` ([`go_ranged`], [`python_ranged`], [`kotlin_ranged`],
+    /// [`swift_ranged`]).
     pub ty: String,
-    /// The declaration: the type, its bounds and its checked constructor, which
-    /// answers no value for a number outside the range. C's is
-    /// `<machine>_input_<id>_from`, beside `<MACHINE>_INPUT_<ID>_OF`, which makes one
-    /// of a constant and fails to compile for a constant outside it.
+    /// The type, its bounds and its checked constructor, which answers no value for a
+    /// number outside the range: C11's `<MACHINE>_INPUT_<ID>_MIN` and `_MAX`, its
+    /// `<machine>_input_<id>_from`, which answers false, and its
+    /// `<MACHINE>_INPUT_<ID>_OF`, which makes one of a constant and fails to compile
+    /// for a constant outside it; Go's `New<Machine>Input<Id>`, which answers false;
+    /// Python's class, whose constructor raises `ValueError`; Kotlin's `MIN`, `MAX`
+    /// and `of`, which answers null; Swift's `range` and `init?(_:)`, which answers nil.
     pub def: String,
 }
 
@@ -185,9 +189,11 @@ pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<RangedInputType> {
     Some(RangedInputType { ty, def })
 }
 
-/// The name of the type of its own a ranged input `input` of the machine `machine` is
-/// answered in, on a lane whose types are PascalCase: `<Machine>Input<Id>`.
-fn pascal_ranged_name(input: &Variable, machine: &str) -> String {
+/// The name of the type of its own a Go, Python, Kotlin or Swift host answers the
+/// ranged input `input` of the machine `machine` in: `<Machine>Input<Id>`, the
+/// machine's name beside every other type of the machine's, since a Go package or a
+/// Swift module holds the types of every machine in it.
+fn own_ranged_type_name(input: &Variable, machine: &str) -> String {
     format!(
         "{machine}Input{}",
         crate::filters::to_pascal_case(input.id.clone())
@@ -207,7 +213,7 @@ pub fn go_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
     // A range is declared of a fixed-width integer alone.
     integer_bounds(held)?;
     let base = crate::forge::generator::go_type(held);
-    let ty = pascal_ranged_name(input, machine);
+    let ty = own_ranged_type_name(input, machine);
     let def = format!(
         "// {ty} is the input `{input_id}` as its host hands it, a {base} within\n\
          // [{min}, {max}] (docs/adr/0172, D1a): made by New{ty}, which answers false\n\
@@ -236,6 +242,77 @@ pub fn go_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
     Some(RangedInputType { ty, def })
 }
 
+/// `value`, a bound of an input of the integer type `held`, as Kotlin spells a
+/// constant of that type: the type's own least or most value by its name, since the
+/// least of a signed type has no literal; an unsigned number with `u`, which takes
+/// the width of the constant it is; a `Long` with `L`; any other as its digits,
+/// which take the width of the constant they are.
+fn kotlin_bound(value: i128, held: &crate::forge::model::SceType) -> Option<String> {
+    use crate::forge::model::SceType;
+    let (type_min, type_max, _, signed) = integer_bounds(held)?;
+    let name = crate::forge::generator::kotlin_type(held);
+    Some(if value == type_min {
+        format!("{name}.MIN_VALUE")
+    } else if value == type_max {
+        format!("{name}.MAX_VALUE")
+    } else if !signed {
+        format!("{value}u")
+    } else if matches!(held, SceType::Int64) {
+        format!("{value}L")
+    } else {
+        value.to_string()
+    })
+}
+
+/// The Kotlin spelling of `input`'s range (docs/adr/0172, D1a) for the machine
+/// `machine`: Kotlin has no type parameterised by a value, so each ranged input is a
+/// value class of its own over the number, whose constructor is private and whose
+/// companion's `of` answers null for a number outside the range. A bound that is the
+/// type's own is no test, as C11's is not. `None` for an input that declares no range.
+pub fn kotlin_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
+    let range = input.input_range?;
+    let held = input.value_type.as_ref()?.scalar()?;
+    let (type_min, type_max, _, _) = integer_bounds(held)?;
+    let base = crate::forge::generator::kotlin_type(held);
+    let ty = own_ranged_type_name(input, machine);
+    let (min, max) = (
+        kotlin_bound(range.min, held)?,
+        kotlin_bound(range.max, held)?,
+    );
+    let mut tests = Vec::new();
+    if range.min > type_min {
+        tests.push("value >= MIN");
+    }
+    if range.max < type_max {
+        tests.push("value <= MAX");
+    }
+    let made = if tests.is_empty() {
+        format!("{ty}(value)")
+    } else {
+        format!("if ({}) {ty}(value) else null", tests.join(" && "))
+    };
+    let def = format!(
+        "/**\n \
+         * docs/adr/0172, D1a: the input `{input_id}` as its host hands it, a `{base}` from\n \
+         * [MIN] to [MAX]. Made by [of], which answers null for a number outside the range;\n \
+         * [value] is the number the machine reads.\n \
+         */\n\
+         @kotlin.jvm.JvmInline\n\
+         value class {ty} private constructor(val value: {base}) {{\n    \
+         companion object {{\n        \
+         /** The least number the input takes. */\n        \
+         const val MIN: {base} = {min}\n\n        \
+         /** The most number the input takes. */\n        \
+         const val MAX: {base} = {max}\n\n        \
+         /** [value] as the input, or null for a number outside [MIN] to [MAX]. */\n        \
+         fun of(value: {base}): {ty}? = {made}\n    \
+         }}\n\
+         }}\n",
+        input_id = input.id,
+    );
+    Some(RangedInputType { ty, def })
+}
+
 /// The Python spelling of `input`'s range (docs/adr/0172, D1a) for the machine
 /// `machine`: a class of the input's own over the Python forge runtime's `Ranged`,
 /// an `int` whose constructor raises `ValueError` for a number outside the range
@@ -245,7 +322,7 @@ pub fn python_ranged(input: &Variable, machine: &str) -> Option<RangedInputType>
     let held = input.value_type.as_ref()?.scalar()?;
     // A range is declared of a fixed-width integer alone.
     integer_bounds(held)?;
-    let ty = pascal_ranged_name(input, machine);
+    let ty = own_ranged_type_name(input, machine);
     let def = format!(
         "class {ty}(sce_ranged.Ranged):\n    \
          \"\"\"The input `{input_id}` as its host hands it, an int within [{min}, {max}]\n    \
@@ -257,6 +334,57 @@ pub fn python_ranged(input: &Variable, machine: &str) -> Option<RangedInputType>
         input_id = input.id,
         min = range.min,
         max = range.max,
+    );
+    Some(RangedInputType { ty, def })
+}
+
+/// `value`, a bound of an input of the integer type `held`, as Swift spells a
+/// constant of that type: the type's own least or most value by its name, any other
+/// as its digits, which take the width of the range they bound, a negative one in
+/// parentheses, since `...-1` would be read as an operator `...-`.
+fn swift_bound(value: i128, held: &crate::forge::model::SceType) -> Option<String> {
+    let (type_min, type_max, _, _) = integer_bounds(held)?;
+    let name = crate::forge::generator::swift_type(held);
+    Some(if value == type_min {
+        format!("{name}.min")
+    } else if value == type_max {
+        format!("{name}.max")
+    } else if value < 0 {
+        format!("({value})")
+    } else {
+        value.to_string()
+    })
+}
+
+/// The Swift spelling of `input`'s range (docs/adr/0172, D1a) for the machine
+/// `machine`: Swift has no type parameterised by a value, so each ranged input is a
+/// struct of its own over the number, made only by its failable initializer, which
+/// answers nil for a number outside the range. `None` for an input that declares no
+/// range.
+pub fn swift_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
+    let range = input.input_range?;
+    let held = input.value_type.as_ref()?.scalar()?;
+    let base = crate::forge::generator::swift_type(held);
+    let ty = own_ranged_type_name(input, machine);
+    let (min, max) = (swift_bound(range.min, held)?, swift_bound(range.max, held)?);
+    let def = format!(
+        "/// docs/adr/0172, D1a: the input `{input_id}` as its host hands it, a `{base}` within\n\
+         /// `range`. Made by `init?(_:)`, which answers nil for a number outside the range;\n\
+         /// `value` is the number the machine reads.\n\
+         public struct {ty}: Hashable, Sendable {{\n    \
+         /// The numbers the input takes.\n    \
+         public static let range: ClosedRange<{base}> = {min}...{max}\n\n    \
+         /// The number the machine reads.\n    \
+         public let value: {base}\n\n    \
+         /// `value` as the input, or nil for a number outside `range`.\n    \
+         public init?(_ value: {base}) {{\n        \
+         guard Self.range.contains(value) else {{\n            \
+         return nil\n        \
+         }}\n        \
+         self.value = value\n    \
+         }}\n\
+         }}\n",
+        input_id = input.id,
     );
     Some(RangedInputType { ty, def })
 }
@@ -581,6 +709,89 @@ mod tests {
         let plain = inputs(&model).next().expect("the input");
         assert_eq!(go_ranged(plain, "M"), None);
         assert_eq!(python_ranged(plain, "M"), None);
+    }
+
+    /// docs/adr/0172, D1a: Kotlin and Swift answer a ranged input in a type of their
+    /// own per input, named for the machine and the input, made only by a checked
+    /// constructor; each bound is a constant of the input's width, the type's own least
+    /// or most value by its name, and a bound that is the type's own is no test of
+    /// Kotlin's. An input that declares no range has no type of its own.
+    #[test]
+    fn a_ranged_input_is_answered_in_kotlin_and_swift_by_a_type_of_its_own() {
+        let input = lease_input;
+        let model = input(r#"sce:type="uint64" sce:range-min="1000" sce:range-max="3600000""#);
+        let lease = inputs(&model).next().expect("the input");
+        let kotlin = kotlin_ranged(lease, "StaticLease").expect("a ranged input");
+        assert_eq!(kotlin.ty, "StaticLeaseInputLeaseMs");
+        for held in [
+            "@kotlin.jvm.JvmInline\nvalue class StaticLeaseInputLeaseMs private constructor(val value: ULong) {",
+            "        const val MIN: ULong = 1000u\n",
+            "        const val MAX: ULong = 3600000u\n",
+            "        fun of(value: ULong): StaticLeaseInputLeaseMs? = if (value >= MIN && value <= MAX) StaticLeaseInputLeaseMs(value) else null\n",
+        ] {
+            assert!(kotlin.def.contains(held), "no `{held}` in:\n{}", kotlin.def);
+        }
+        let swift = swift_ranged(lease, "StaticLease").expect("a ranged input");
+        assert_eq!(swift.ty, "StaticLeaseInputLeaseMs");
+        for held in [
+            "public struct StaticLeaseInputLeaseMs: Hashable, Sendable {",
+            "    public static let range: ClosedRange<UInt64> = 1000...3600000\n",
+            "    public let value: UInt64\n",
+            "    public init?(_ value: UInt64) {\n        guard Self.range.contains(value) else {\n            return nil\n        }\n        self.value = value\n    }\n",
+        ] {
+            assert!(swift.def.contains(held), "no `{held}` in:\n{}", swift.def);
+        }
+
+        // An unsigned input whose least value is its type's tests only its most, and
+        // names its least by the type's own.
+        let model = input(r#"sce:type="uint8" sce:range-max="9""#);
+        let small = inputs(&model).next().expect("the input");
+        let kotlin = kotlin_ranged(small, "M").expect("ranged");
+        assert!(
+            kotlin
+                .def
+                .contains("const val MIN: UByte = UByte.MIN_VALUE\n")
+                && kotlin.def.contains("const val MAX: UByte = 9u\n")
+                && kotlin
+                    .def
+                    .contains("= if (value <= MAX) MInputLeaseMs(value) else null\n"),
+            "{}",
+            kotlin.def
+        );
+        let swift = swift_ranged(small, "M").expect("ranged");
+        assert!(
+            swift.def.contains("ClosedRange<UInt8> = UInt8.min...9\n"),
+            "{}",
+            swift.def
+        );
+        // The least value of a signed type has no literal, and a 64-bit one is a `Long`.
+        let model = input(r#"sce:type="int64" sce:range-max="-1""#);
+        let signed = inputs(&model).next().expect("the input");
+        let kotlin = kotlin_ranged(signed, "M").expect("ranged");
+        assert!(
+            kotlin
+                .def
+                .contains("const val MIN: Long = Long.MIN_VALUE\n")
+                && kotlin.def.contains("const val MAX: Long = -1L\n")
+                && kotlin
+                    .def
+                    .contains("= if (value <= MAX) MInputLeaseMs(value) else null\n"),
+            "{}",
+            kotlin.def
+        );
+        let swift = swift_ranged(signed, "M").expect("ranged");
+        assert!(
+            swift
+                .def
+                .contains("ClosedRange<Int64> = Int64.min...(-1)\n"),
+            "{}",
+            swift.def
+        );
+
+        let model = input(r#"sce:type="uint64""#);
+        let plain = inputs(&model).next().expect("the input");
+        assert_eq!(kotlin_ranged(plain, "M"), None);
+        assert_eq!(swift_ranged(plain, "M"), None);
     }
 
     /// A document that reads no instant reads none, and samples only for its

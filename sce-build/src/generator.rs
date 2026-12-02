@@ -5900,6 +5900,8 @@ fn render_kotlin(
         static_imports => &static_lowering.imports,
         static_records => minijinja::Value::from_serialize(&static_lowering.records),
         static_saved_shape => &static_lowering.saved_shape,
+        // docs/adr/0172, D2 and D3: the sample the machine takes as each turn opens.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
         module_parameter_starts => &module_parameter_starts,
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
@@ -6617,6 +6619,8 @@ fn render_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, Gen
         // The shape a saved state of this machine is bound to, for a machine the Swift runtime
         // saves; absent for one it does not yet, which is generated without the save API.
         static_saved_shape => swift_saved_shape(model, &static_lowering),
+        // docs/adr/0172, D2 and D3: the sample the policy takes as each turn opens.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
         module_parameter_starts => &module_parameter_starts,
         event_payload_active => payload.active,
         event_payload_defs => &payload.defs,

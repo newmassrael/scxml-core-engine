@@ -4302,6 +4302,15 @@ impl KotlinTarget {
 }
 
 impl StaticTarget for KotlinTarget {
+    // The machine holds the turn's sample, which `openTurn` takes as the engine opens
+    // the turn (docs/adr/0172, D2 and D3): the instant in `sceNowMs` and each input in
+    // the field of its name of `sceInputs`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "sceNowMs",
+            inputs: "sceInputs",
+        })
+    }
     // The start site holds the id it generates in the `String` local
     // `generatedInvokeId` (`deferStaticInvoke`), which it goes on to start the
     // child under, so the variable takes it as it stands.
@@ -9698,7 +9707,15 @@ fn static_input(
             };
             (target.scalar_type(held), unsampled.to_string())
         }
-        _ => (target.scalar_type(held), "0".to_string()),
+        // Kotlin takes no integer literal as an unsigned or a `Long` without its
+        // suffix, so its zero is spelled for the type.
+        _ => {
+            let zero = match target.expr_target().language() {
+                Some(Language::Kotlin) => crate::forge::generator::kotlin_default(held).to_string(),
+                _ => "0".to_string(),
+            };
+            (target.scalar_type(held), zero)
+        }
     };
     // A generated backend's host interface answers an input by a method named as the
     // input is; the Interpreter's host is asked for it by its name (docs/adr/0172, D4).
@@ -24909,6 +24926,15 @@ impl SwiftTarget {
 impl StaticTarget for SwiftTarget {
     fn name(&self) -> &'static str {
         "Swift"
+    }
+    // The policy holds the turn's sample, which `openTurn` takes as the engine opens the
+    // turn (docs/adr/0172, D2 and D3): the instant in `sceNowMs` and each input in the
+    // field of its name of `sceInputs`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "self.sceNowMs",
+            inputs: "self.sceInputs",
+        })
     }
     // The entry that defers a start mints the id (`<state>.<start>.<id>`, docs/adr/0045) and
     // hands it to the start in the `String` `pending.invokeID`, which the start goes on to

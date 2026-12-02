@@ -1497,7 +1497,7 @@ struct HostInput {
     method: String,
     ty: String,
     /// The declaration of [`Self::ty`] the interface carries before itself, for a
-    /// lane whose ranged input is a type of its own (C11, Go and Python,
+    /// lane whose ranged input is a type of its own (C11, Go, Python, Kotlin and Swift,
     /// docs/adr/0172, D1a); `None` for every other input.
     ty_def: Option<String>,
 }
@@ -1508,7 +1508,8 @@ struct HostInput {
 /// input by name where it lowers the model
 /// ([`crate::forge::static_lowering::refuse_turn_sample`]). `symbol` is what C's
 /// symbols of the machine begin with, its suite prefix and its name, which a ranged
-/// input's type of its own is named from.
+/// input's type of its own is named from in C; Go, Python, Kotlin and Swift name it
+/// from `machine_name`, as every other type of the machine.
 fn host_inputs(
     model: &SCXMLModel,
     machine_name: &str,
@@ -1525,34 +1526,34 @@ fn host_inputs(
         .filter_map(|input| {
             let held = input.value_type.as_ref()?.scalar()?;
             // docs/adr/0172, D1a: an input that declares a range is answered in the
-            // lane's ranged integer, so the host cannot hand a value past it.
-            // A lane with no type parameterised by a value declares a type of its own
-            // for each ranged input, before the interface that answers it.
-            let own_type = |ranged: Option<crate::forge::turn_sample::RangedInputType>| {
+            // lane's ranged integer, so the host cannot hand a value past it: the
+            // runtime's, parameterised by the range, or, on a lane whose types take no
+            // value as a parameter, a type of its own the interface declares.
+            let own = |ranged: Option<crate::forge::turn_sample::RangedInputType>| {
                 ranged.map(|ranged| (ranged.ty, ranged.def)).unzip()
             };
             let (ranged, ty_def) = match lang {
                 Language::Rust => (crate::forge::turn_sample::rust_ranged_type(input), None),
                 Language::Cpp => (crate::forge::turn_sample::cpp_ranged_type(input), None),
-                Language::C11 => own_type(crate::forge::turn_sample::c11_ranged(input, symbol)),
-                Language::Go => own_type(crate::forge::turn_sample::go_ranged(input, machine_name)),
-                Language::Python => own_type(crate::forge::turn_sample::python_ranged(
+                Language::C11 => own(crate::forge::turn_sample::c11_ranged(input, symbol)),
+                Language::Go => own(crate::forge::turn_sample::go_ranged(input, machine_name)),
+                Language::Python => own(crate::forge::turn_sample::python_ranged(
                     input,
                     machine_name,
                 )),
-                Language::Kotlin | Language::Swift => (None, None),
+                Language::Kotlin => own(crate::forge::turn_sample::kotlin_ranged(
+                    input,
+                    machine_name,
+                )),
+                Language::Swift => {
+                    own(crate::forge::turn_sample::swift_ranged(input, machine_name))
+                }
             };
             let ty = match ranged {
                 Some(ranged) => ranged,
                 None => match held {
                     SceType::Enum(reference) => target.enum_type(machine_name, &reference.alias)?,
-                    other => match lang {
-                        Language::Cpp => crate::forge::generator::cpp_type(other).to_string(),
-                        Language::C11 => crate::forge::generator::c_type(other).to_string(),
-                        Language::Go => crate::forge::generator::go_type(other).to_string(),
-                        Language::Python => crate::forge::generator::python_type(other).to_string(),
-                        _ => crate::forge::generator::rust_type(other).to_string(),
-                    },
+                    other => target.scalar_type(other),
                 },
             };
             Some(HostInput {
@@ -2309,26 +2310,6 @@ fn guard_payload(
     }
 }
 
-/// Write `member` of each input into `methods`, the members of a host interface, and
-/// answer the declarations of the ranged inputs' types of their own
-/// ([`HostInput::ty_def`]), each followed by an empty line, which the interface is
-/// preceded by: a type is declared before the interface that names it.
-fn input_methods(
-    inputs: &[HostInput],
-    methods: &mut String,
-    member: impl Fn(&HostInput) -> String,
-) -> String {
-    let mut ranged_defs = String::new();
-    for input in inputs {
-        methods.push_str(&member(input));
-        if let Some(def) = &input.ty_def {
-            ranged_defs.push_str(def);
-            ranged_defs.push('\n');
-        }
-    }
-    ranged_defs
-}
-
 /// Emit the host interface every `<sce:action>` in the document dispatches
 /// through, in the target language's own expression of "an interface".
 ///
@@ -2438,7 +2419,7 @@ fn build_interface(
             // docs/adr/0172, D4: each input the host provides, asked once as each turn
             // opens; reading it changes nothing of the host's. A ranged input's type of
             // its own is declared before the interface that answers it.
-            let ranged_defs = input_methods(inputs, &mut methods, |input| {
+            let ranged_defs = input_members(inputs, &mut methods, |input| {
                 format!(
                     "\t// {} answers the input `{}` as the host holds it now (docs/adr/0172, D2).\n\
                      \t{}() {}\n",
@@ -2465,10 +2446,20 @@ fn build_interface(
                     child.child_interface
                 ));
             }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's. A ranged input's type of
+            // its own is declared before the interface that answers it.
+            let ranged_defs = input_members(inputs, &mut methods, |input| {
+                format!(
+                    "    /** The input `{}` as the host holds it now (docs/adr/0172, D2). */\n    \
+                     fun {}(): {}\n",
+                    input.id, input.method, input.ty
+                )
+            });
             format!(
-                "/**\n{} */\ninterface {interface_name} {{\n{methods}}}\n\n{}",
+                "{ranged_defs}/**\n{} */\ninterface {interface_name} {{\n{methods}}}\n\n{}",
                 doc(" * "),
-                kotlin_recording_host(interface_name, sigs, children, has_duty)
+                kotlin_recording_host(interface_name, sigs, children, has_duty, inputs)
             )
         }
         Language::Python => {
@@ -2493,7 +2484,7 @@ fn build_interface(
             // docs/adr/0172, D4: each input the host provides, asked once as each turn
             // opens; reading it changes nothing of the host's. A ranged input's class of
             // its own is declared before the protocol that answers it.
-            let ranged_defs = input_methods(inputs, &mut methods, |input| {
+            let ranged_defs = input_members(inputs, &mut methods, |input| {
                 format!(
                     "    def {}(self) -> {}:\n        \
                      \"\"\"The input `{}` as the host holds it now (docs/adr/0172, D2).\"\"\"\n        \
@@ -2567,7 +2558,7 @@ fn build_interface(
             // docs/adr/0172, D4: each input the host provides, asked once as each turn
             // opens; reading it changes nothing of the host's. A ranged input's type of
             // its own is declared before the table that answers it.
-            let ranged_defs = input_methods(inputs, &mut methods, |input| {
+            let ranged_defs = input_members(inputs, &mut methods, |input| {
                 format!(
                     "    /* The input `{}` as the host holds it now (docs/adr/0172, D2). */\n    \
                      {} (*{})(void *user_data);\n",
@@ -2605,13 +2596,44 @@ fn build_interface(
                     child.child_interface
                 ));
             }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's. A ranged input's type of
+            // its own is declared before the protocol that answers it.
+            let ranged_defs = input_members(inputs, &mut methods, |input| {
+                format!(
+                    "    /// The input `{}` as the host holds it now (docs/adr/0172, D2).\n    \
+                     func {}() -> {}\n",
+                    input.id, input.method, input.ty
+                )
+            });
             format!(
-                "{}public protocol {interface_name}: AnyObject {{\n{methods}}}\n\n{}",
+                "{ranged_defs}{}public protocol {interface_name}: AnyObject {{\n{methods}}}\n\n{}",
                 doc("/// "),
-                swift_recording_host(interface_name, sigs, children, has_duty)
+                swift_recording_host(interface_name, sigs, children, has_duty, inputs)
             )
         }
     }
+}
+
+/// docs/adr/0172, D1a and D4: write into `methods` the member `member` spells for each
+/// input of `inputs`, in declaration order, and answer the declarations of the inputs'
+/// types of their own (C11, Go, Python, Kotlin and Swift), each followed by a blank
+/// line, which the interface carries before itself; empty where no input declares a
+/// range.
+fn input_members(
+    inputs: &[HostInput],
+    methods: &mut String,
+    member: impl Fn(&HostInput) -> String,
+) -> String {
+    let mut ranged_defs = String::new();
+    for input in inputs {
+        methods.push_str(&member(input));
+        if let Some(def) = &input.ty_def {
+            ranged_defs.push_str(def);
+            ranged_defs.push('\n');
+        }
+    }
+    ranged_defs
 }
 
 /// `Recording<Interface>`: the Swift host interface's implementation that performs
@@ -2631,6 +2653,7 @@ fn swift_recording_host(
     sigs: &BTreeMap<String, Signature>,
     children: &[ChildHost],
     has_duty: bool,
+    inputs: &[HostInput],
 ) -> String {
     let lang = Language::Swift;
     let mut cases = String::new();
@@ -2702,6 +2725,27 @@ fn swift_recording_host(
     } else {
         format!("{sources}\n")
     };
+    // docs/adr/0172, D4: each input answers the value the test gave it last; a turn
+    // that reads one the test gave none is a test that forgot it, and says so.
+    let mut held = String::new();
+    for input in inputs {
+        let HostInput { id, method, ty, .. } = input;
+        let pascal = filters::to_pascal_case(id.clone());
+        let stored = format!("input{pascal}");
+        held.push_str(&format!("    private var {stored}: {ty}?\n"));
+        methods.push_str(&format!(
+            "\n    /// The value the machine reads as the input `{id}` from the next turn on.\n    \
+             public func set{pascal}(_ value: {ty}) {{\n        {stored} = value\n    }}\n\n    \
+             public func {method}() -> {ty} {{\n        guard let value = {stored} else {{\n            \
+             preconditionFailure(\"Recording{interface_name} was given no value of the input `{id}` \
+             (set{pascal}) before a turn that reads it\")\n        }}\n        return value\n    }}\n"
+        ));
+    }
+    let held = if held.is_empty() {
+        String::new()
+    } else {
+        format!("{held}\n")
+    };
     format!(
         "/// [`{interface_name}`] that performs nothing and records every call in order: the\n\
          /// host a test drives the machine with. Read `calls` after the machine has run; each\n\
@@ -2709,7 +2753,7 @@ fn swift_recording_host(
          public final class Recording{interface_name}: {interface_name} {{\n    \
          /// One recorded host call.\n    public enum Call: Equatable {{\n{cases}    }}\n\n    \
          /// Every call so far, oldest first.\n    public private(set) var calls: [Call] = []\n\n\
-         {sources}{init}\n{realization}    \
+         {held}{sources}{init}\n{realization}    \
          /// Forgets the calls recorded so far.\n    public func clear() {{\n        \
          calls.removeAll()\n    }}\n{methods}}}\n"
     )
@@ -2734,6 +2778,7 @@ fn kotlin_recording_host(
     sigs: &BTreeMap<String, Signature>,
     children: &[ChildHost],
     has_duty: bool,
+    inputs: &[HostInput],
 ) -> String {
     let lang = Language::Kotlin;
     let mut variants = String::new();
@@ -2818,6 +2863,24 @@ fn kotlin_recording_host(
             ));
         }
     }
+    // docs/adr/0172, D4: each input answers the value the test gave it last; a turn
+    // that reads one the test gave none is a test that forgot it, and says so.
+    let mut held = String::new();
+    for input in inputs {
+        let HostInput { id, method, ty, .. } = input;
+        let pascal = filters::to_pascal_case(id.clone());
+        let stored = format!("input{pascal}");
+        held.push_str(&format!(
+            "    private var {stored}: {ty}? = null\n\n    \
+             /** The value the machine reads as the input `{id}` from the next turn on. */\n    \
+             fun set{pascal}(value: {ty}) {{\n        {stored} = value\n    }}\n\n"
+        ));
+        overrides.push_str(&format!(
+            "    override fun {method}(): {ty} =\n        checkNotNull({stored}) {{\n            \
+             \"Recording{interface_name} was given no value of the input `{id}` (set{pascal}) \
+             before a turn that reads it\"\n        }}\n"
+        ));
+    }
     format!(
         "/**\n * [{interface_name}] that performs nothing and records every call in order —\n \
          * the host a test drives the machine with. Read [calls] after the machine\n \
@@ -2828,7 +2891,7 @@ fn kotlin_recording_host(
          /** Every call so far, oldest first. */\n    \
          val calls: List<Call>\n        get() = recorded.toList()\n\n    \
          /** Forget the calls recorded so far. */\n    \
-         fun clear() {{\n        recorded.clear()\n    }}\n\n{overrides}}}\n"
+         fun clear() {{\n        recorded.clear()\n    }}\n\n{held}{overrides}}}\n"
     )
 }
 
@@ -3473,6 +3536,66 @@ mod tests {
                 python[protocol..].contains(member),
                 "no `{member}` in:\n{python}"
             );
+        }
+    }
+
+    /// docs/adr/0172, D1a and D4: the Kotlin and Swift interfaces answer each input by a
+    /// method of its own, a ranged input's type of its own is declared before the
+    /// interface that names it, and the recorder answers the value a test gave it last
+    /// and says so where a turn reads an input it was given none of.
+    #[test]
+    fn a_kotlin_and_a_swift_interface_answer_each_input_and_their_recorders_hold_it() {
+        let input = |ty: &str, ty_def: Option<&str>| HostInput {
+            id: "heard_ms".to_string(),
+            method: "heardMs".to_string(),
+            ty: ty.to_string(),
+            ty_def: ty_def.map(str::to_string),
+        };
+        let kotlin_ranged = "value class MInputHeardMs private constructor(val value: ULong)\n";
+        let kotlin = build_interface(
+            Language::Kotlin,
+            "MActions",
+            &BTreeMap::new(),
+            &[],
+            false,
+            &[input("MInputHeardMs", Some(kotlin_ranged))],
+        );
+        let declared = kotlin
+            .find(kotlin_ranged)
+            .expect("the input's type is declared");
+        let interface = kotlin.find("interface MActions").expect("the interface");
+        assert!(declared < interface, "{kotlin}");
+        for needle in [
+            "    fun heardMs(): MInputHeardMs\n",
+            "    private var inputHeardMs: MInputHeardMs? = null\n",
+            "    fun setHeardMs(value: MInputHeardMs) {\n        inputHeardMs = value\n    }\n",
+            "    override fun heardMs(): MInputHeardMs =\n        checkNotNull(inputHeardMs) {",
+            "(setHeardMs) before a turn that reads it",
+        ] {
+            assert!(kotlin.contains(needle), "`{needle}` in:\n{kotlin}");
+        }
+        let swift_ranged = "public struct MInputHeardMs: Hashable, Sendable {}\n";
+        let swift = build_interface(
+            Language::Swift,
+            "MActions",
+            &BTreeMap::new(),
+            &[],
+            false,
+            &[input("MInputHeardMs", Some(swift_ranged))],
+        );
+        let declared = swift
+            .find(swift_ranged)
+            .expect("the input's type is declared");
+        let protocol = swift.find("protocol MActions").expect("the protocol");
+        assert!(declared < protocol, "{swift}");
+        for needle in [
+            "    func heardMs() -> MInputHeardMs\n",
+            "    private var inputHeardMs: MInputHeardMs?\n",
+            "    public func setHeardMs(_ value: MInputHeardMs) {\n        inputHeardMs = value\n    }\n",
+            "    public func heardMs() -> MInputHeardMs {\n        guard let value = inputHeardMs else {",
+            "(setHeardMs) before a turn that reads it",
+        ] {
+            assert!(swift.contains(needle), "`{needle}` in:\n{swift}");
         }
     }
 
