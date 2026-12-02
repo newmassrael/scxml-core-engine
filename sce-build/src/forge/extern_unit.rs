@@ -34,14 +34,15 @@ use crate::import_closure::{Role, Unit, UnitKind};
 pub const RECORD: &str = "docs/adr/0174";
 
 /// The lanes whose import line names an extern unit by its path. Every other lane refuses a
-/// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package and a
-/// Swift module each have one of their own.
+/// mapping ([`check`]) until its landing gives its own spelling: a Swift module has one of
+/// its own.
 pub const LANES: &[Language] = &[
     Language::Rust,
     Language::C11,
     Language::Cpp,
     Language::Go,
     Language::Python,
+    Language::Kotlin,
 ];
 
 /// One `--extern <document>=<path>`, split at its first `=`.
@@ -135,12 +136,12 @@ pub fn check(externs: &BTreeMap<String, String>, lang: Language) -> Result<(), G
         )));
     }
     for (document, path) in externs {
-        if let Some(why) = path_fault(lang, path) {
+        if let Some(why) = path_fault(lang, document, path) {
             return Err(GenerateError::ExternPathMalformed {
                 document: document.clone(),
                 path: path.clone(),
                 language: crate::forge::codegen_matrix::language_wire_name(lang).to_string(),
-                why: why.to_string(),
+                why,
             });
         }
     }
@@ -198,10 +199,14 @@ pub fn written_elsewhere(externs: &BTreeMap<String, String>, unit: &Unit) -> boo
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guarded {
     /// The import line, followed by the check on a lane where the check may stand beside
-    /// it: an item after a Rust `use`, a static assertion after a C or C++ `#include`.
+    /// it: an item after a Rust `use`, a static assertion after a C or C++ `#include`, a
+    /// statement after a Python import, a second import after a Kotlin one.
     pub include_stmt: String,
-    /// The check on a lane whose import block holds nothing but imports, written after the
-    /// block: a Go declaration, after `import ( ... )`. Empty on every other lane.
+    /// The check alone, on a lane where a unit writes it apart from the import line: a Go
+    /// declaration, written after `import ( ... )`, which holds nothing but imports; the
+    /// Kotlin import of the digest's name, which a unit that names the imported declarations
+    /// by their package and imports nothing else (a union) writes alone. Empty on every
+    /// other lane.
     pub extern_check: String,
 }
 
@@ -282,19 +287,55 @@ pub fn guarded(
                  del {held}"
             ))
         }
-        Language::Kotlin | Language::Swift => beside(statement.to_string()),
+        // Kotlin compares no two constants as it compiles, but resolves every import: the
+        // importer imports the name the unit declares its digest by
+        // ([`super::document_digest::kotlin_marker`]), which a unit of another revision of the
+        // document does not declare, and the build stops at an unresolved reference to it.
+        Language::Kotlin => {
+            let marker = super::document_digest::kotlin_marker(digest);
+            let check = format!(
+                "// {path} is the unit of {document} this unit was generated against only while\n\
+                 // it declares {marker}: the import below is unresolved otherwise.\n\
+                 // Generate both from one revision of {document} ({RECORD}).\n\
+                 import {path}.{marker}"
+            );
+            Guarded {
+                include_stmt: format!("{statement}\n{check}"),
+                extern_check: check,
+            }
+        }
+        Language::Swift => beside(statement.to_string()),
     }
 }
 
-/// Why `path` is no path `lang` can name a unit by, or `None` when it is one.
-fn path_fault(lang: Language, path: &str) -> Option<&'static str> {
-    match lang {
+/// Why `path` is no path `lang` can name the unit of `document` by, or `None` when it
+/// is one.
+fn path_fault(lang: Language, document: &str, path: &str) -> Option<String> {
+    let fault = match lang {
         Language::Rust => rust_path_fault(path),
         Language::C11 | Language::Cpp => header_fault(path),
         Language::Go => go_import_path_fault(path),
         Language::Python => python_module_fault(path),
-        Language::Kotlin | Language::Swift => None,
-    }
+        Language::Kotlin => return kotlin_package_fault(document, path),
+        Language::Swift => None,
+    };
+    fault.map(str::to_string)
+}
+
+/// Why `path` is not the Kotlin package the unit of `document` lives in: a forge unit's
+/// package is its document's (`super::generator::kotlin_forge_package`), whatever the build,
+/// since an importer cannot know a package another build chose. The mapping names that
+/// package, and says the unit there is not written again.
+fn kotlin_package_fault(document: &str, path: &str) -> Option<String> {
+    let package = super::generator::kotlin_forge_package(&crate::filters::to_snake_case(
+        document.to_string(),
+    ));
+    (path != package).then(|| {
+        format!(
+            "a Kotlin unit of {document} is generated in the package {package}, whatever the \
+             build, so it is named by that package"
+        )
+    })
 }
 
 /// The words Rust reserves, which no segment of a path may be but the ones a path may start
@@ -517,14 +558,15 @@ mod tests {
     #[test]
     fn a_lane_that_spells_no_path_refuses_the_mapping_by_name() {
         let named = externs(&[("what_am_i", "::codecs::what_am_i")]);
-        for lang in [Language::Kotlin, Language::Swift] {
-            let Err(GenerateError::UnsupportedFeature { detail, .. }) = check(&named, lang) else {
-                panic!("the {lang:?} lane takes a mapping it cannot spell");
-            };
-            assert!(detail.contains(RECORD), "{detail}");
-        }
+        let Err(GenerateError::UnsupportedFeature { detail, .. }) = check(&named, Language::Swift)
+        else {
+            panic!("the Swift lane takes a mapping it cannot spell");
+        };
+        assert!(detail.contains(RECORD), "{detail}");
         assert!(check(&named, Language::Rust).is_ok());
-        assert!(check(&BTreeMap::new(), Language::Kotlin).is_ok());
+        assert!(check(&BTreeMap::new(), Language::Swift).is_ok());
+        let package = externs(&[("what_am_i", "com.sce.generated.what_am_i")]);
+        assert!(check(&package, Language::Kotlin).is_ok());
         let package = externs(&[("what_am_i", "example.com/kinds/what_am_i")]);
         assert!(check(&package, Language::Go).is_ok());
         let module = externs(&[("what_am_i", "kinds.what_am_i")]);
@@ -709,6 +751,63 @@ mod tests {
              \"generate both from one revision of what_am_i (docs/adr/0174)\"\n    \
              )\n\
              del _sce_document_digest_what_am_i"
+        );
+    }
+
+    #[test]
+    fn a_kotlin_path_is_the_package_its_document_is_generated_in() {
+        assert_eq!(
+            kotlin_package_fault("what_am_i", "com.sce.generated.what_am_i"),
+            None
+        );
+        assert_eq!(
+            kotlin_package_fault("WhatAmI", "com.sce.generated.what_am_i"),
+            None
+        );
+        for bad in [
+            "com.example.what_am_i",
+            "com.sce.generated",
+            "com.sce.generated.what_am_i.*",
+            "",
+        ] {
+            let why = kotlin_package_fault("what_am_i", bad)
+                .unwrap_or_else(|| panic!("{bad} is taken as the package of what_am_i"));
+            assert!(why.contains("com.sce.generated.what_am_i"), "{why}");
+        }
+        let elsewhere = externs(&[("what_am_i", "com.example.what_am_i")]);
+        let Err(GenerateError::ExternPathMalformed { language, .. }) =
+            check(&elsewhere, Language::Kotlin)
+        else {
+            panic!("a package the document is not generated in is taken");
+        };
+        assert_eq!(language, "kotlin");
+    }
+
+    #[test]
+    fn a_kotlin_import_is_held_to_the_digest_of_its_document_by_a_name_it_imports() {
+        let guard = guarded(
+            "import com.sce.generated.what_am_i.*",
+            "WhatAmI",
+            Language::Kotlin,
+            "what_am_i",
+            "com.sce.generated.what_am_i",
+            0xab,
+        );
+        assert_eq!(
+            guard.extern_check,
+            "// com.sce.generated.what_am_i is the unit of what_am_i this unit was generated \
+             against only while\n\
+             // it declares SCE_DOCUMENT_DIGEST_00000000000000ab: the import below is unresolved \
+             otherwise.\n\
+             // Generate both from one revision of what_am_i (docs/adr/0174).\n\
+             import com.sce.generated.what_am_i.SCE_DOCUMENT_DIGEST_00000000000000ab"
+        );
+        assert_eq!(
+            guard.include_stmt,
+            format!(
+                "import com.sce.generated.what_am_i.*\n{}",
+                guard.extern_check
+            )
         );
     }
 

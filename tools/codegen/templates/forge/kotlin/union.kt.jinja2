@@ -9,6 +9,11 @@
 // Do not edit — regenerate from the source SCXML file.
 
 package {{ package | kotlin_forge_package }}
+{# docs/adr/0174, D2: of each import whose unit the build names by its package,
+   the import of the name that unit declares its digest by. #}
+{% for check in extern_checks %}
+{{ check }}
+{% endfor %}
 
 {# docs/adr/0092, section 7, the Kotlin row. Inside the interface a case's
    name hides an outer name of the same spelling, so the tag's enum, the cases'
