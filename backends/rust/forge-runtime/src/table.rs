@@ -1150,6 +1150,11 @@ impl ChainTable {
         }
     }
 
+    /// Whether the chain carries nothing from one entry to the next.
+    pub(crate) const fn carries_nothing(&self) -> bool {
+        self.carry.is_empty()
+    }
+
     /// Whether the entry whose identifier carrier is `carrier` declares an
     /// entry after it: the chain's range that says so is not zero in it. Read
     /// where the chain ends on a flag; a chain that ends with its frame asks it

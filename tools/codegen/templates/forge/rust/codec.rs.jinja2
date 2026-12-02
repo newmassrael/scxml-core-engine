@@ -1129,7 +1129,7 @@ static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ runtime_codec }}
     {{ runtime_codec }}::Span::range({{ s.admit.mandatory }}, 1),
 );
 {% endif %}
-static {{ s.name }}: {{ runtime_codec }}::ChainScanTable = {{ runtime_codec }}::ChainScanTable::new(
+static {{ s.name }}: {{ runtime_codec }}::ChainScanTable{% if s.admit %}<&'static {{ runtime_codec }}::ChainAdmit>{% endif %} = {{ runtime_codec }}::ChainScanTable::new(
     {{ runtime_codec }}::ChainSite { codec: "{{ s.codec }}", field: "{{ s.field }}" },
     {{ runtime_codec }}::ChainTable::new(
         {{ runtime_codec }}::ChainEnd::{{ s.end }},

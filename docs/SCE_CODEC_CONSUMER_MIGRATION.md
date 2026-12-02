@@ -4790,6 +4790,21 @@ regenerates; what a view reads, refuses and holds does not change.
   read made for the check alone. `Lawful::new` is unchanged and still makes a list held in memory.
 - A frame whose entries break the law is still refused with `PresentIfMismatch`, recorded after the scan as before.
 
+## A Rust view's chain scan links what its chains state (ADR 0173 decision 4 and ADR 0065 §6 R8, amended 2026-12-02)
+
+Landing: the commits that add this section. Every generated Rust view that scans a chain by its table changes, so a
+consumer regenerates; what a view reads, refuses, shows a hook and holds does not change.
+
+- **`walk_chain_with` takes the table's admission as a type**: `walk_chain_with::<W, H, J, A, K>(reader, rule, hook,
+  scan, judge)`. Code that calls it by hand adds `_` for `A` in its turbofish.
+- **`ChainScanTable<A = AdmitsEvery>`**: `ChainScanTable::new` makes a `ChainScanTable`, which admits every entry,
+  and `.admitting(&ADMIT)` a `ChainScanTable<&'static ChainAdmit>`, the type the generated `static` of a chain that
+  states its admission names. `codec::Admits` (sealed) and `codec::AdmitsEvery` are new. A program links the
+  judgement of an admission only where one of its chains states one.
+- **A scan table states no carry**: `ChainScanTable::new` refuses a `ChainTable` that carries, at compile time, and
+  the scan hands each entry what the walk's `advance` carries, as `walk_chain` does. A table the generator wrote
+  never carried. `ChainAdmit::new` refuses an identity outside the bits its `id` reads, at compile time.
+
 ## A printed Go codec reads a flag input its group says, and hands a printed codec none it says (ADR 0081 step 4)
 
 Landing: the commits that add this section; the Go goldens are regenerated after them. They move the positional

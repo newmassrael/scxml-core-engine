@@ -256,10 +256,17 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
              (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x6f }}, \
              {runtime}Span::range(4, 1), );"
         ),
+        // The scan table's admission is its type, so the scan of a chain that
+        // states none calls no judgement (docs/adr/0173 decision 4).
+        format!(
+            "static CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN: \
+             {runtime}ChainScanTable<&'static {runtime}ChainAdmit> = \
+             {runtime}ChainScanTable::new("
+        ),
         ".admitting(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT);".to_string(),
         format!(
             "{runtime}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
-             _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, _hook,"
+             _, _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, _hook,"
         ),
     ] {
         assert!(

@@ -945,7 +945,7 @@ pub(super) struct ViewChain<'a> {
 pub(super) enum ScanBy<'a> {
     /// As data: the `static` of the chain's scan table ([`ChainScanPlan`]), read
     /// by the runtime's `walk_chain_with`, one function for every chain of one
-    /// entry walk and hook.
+    /// entry walk, hook and admission.
     Table(&'a str),
     /// As a type: the chain's rule (`rust_chain_rule_item`), where it ends, its
     /// depth and the flag that ends it read off the entry the walk reads
@@ -1157,7 +1157,8 @@ impl ChainScanPlan {
             .depth
             .map_or_else(|| "None".to_string(), |depth| format!("Some({depth})"));
         // What the chain admits, its known identities ascending as the
-        // runtime's search over them asks, each by the repeat rule it states.
+        // runtime's admission checks them distinct by, each by the repeat rule
+        // it states.
         let admit = self.admit.as_ref().map(|spans| {
             let known: Vec<serde_json::Value> = spans
                 .known
@@ -1269,7 +1270,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let inputs = list.inputs.len();
     let call = match by {
         ScanBy::Table(table) => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
             judge = list.judge(),
         ),

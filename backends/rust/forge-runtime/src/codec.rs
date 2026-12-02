@@ -311,8 +311,9 @@ pub use crate::records::{
 // keeps as its bytes, which every generated chain calls (docs/adr/0136), the
 // scan by its rule as data where the rule is (docs/adr/0173).
 pub use crate::chain::{
-    read_chain_into, walk_chain, walk_chain_with, ChainAdmit, ChainEnd, ChainEnds, ChainRule,
-    ChainScan, ChainScanRule, ChainScanTable, EntryCarriers, Repeat, KNOWN_IDENTITIES,
+    read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, ChainAdmit, ChainEnd,
+    ChainEnds, ChainRule, ChainScan, ChainScanRule, ChainScanTable, EntryCarriers, Repeat,
+    KNOWN_IDENTITIES,
 };
 // The one walker of every cold codec's table and the one read of every chain
 // whose rule is data (docs/adr/0155).

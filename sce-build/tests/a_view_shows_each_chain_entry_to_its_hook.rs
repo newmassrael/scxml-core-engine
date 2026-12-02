@@ -146,7 +146,7 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let code = rust_of("codec_zenoh_oam");
     let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
     let scanned = "::sce_forge_runtime::codec::walk_chain_with::<\
-                   super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, \
+                   super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, _, 0>(cursor, \
                    &CODEC_ZENOH_OAM_EXTENSIONS_SCAN, _hook, \
                    ::sce_forge_runtime::codec::ChainScan { args: [] }, &mut ());";
     assert!(

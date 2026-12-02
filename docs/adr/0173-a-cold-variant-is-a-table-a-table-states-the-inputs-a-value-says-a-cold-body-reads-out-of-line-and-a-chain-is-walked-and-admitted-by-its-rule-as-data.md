@@ -126,6 +126,42 @@ every instance: whether another entry is read, the admission, the carry and the 
 after the loop. An instance is the loop of the entry's read, its carrier and the hook's show. It holds no branch on
 the rule to copy, and a hook that reads as an observer (`ChainHook::ADMITS` false) calls no admission.
 
+Amended 2026-12-02 (the lane's size request after SR7). The consumer measured `RuleScan` on two Cortex-M images at
+588 B (`admits` 370, `after` 138, `next` 52, `close` 28), linked whole by an image with one or two chains. Read
+from the code, three things made those functions general where no image needed them to be:
+
+- **The admission was a runtime branch on the table** (`Option<&ChainAdmit>`), so an image whose hook reads as a
+  participant linked the judgement whether or not any of its chains states one. The judgement found an identity by a
+  binary search over pairs of 64-bit keys, and read the identity and the mandatory mark each by a variable 64-bit
+  shift, which on a 32-bit core is a sequence of its own.
+- **`after` interpreted the table's carries**, which no generated scan table holds: a chain that carries is scanned by
+  its typed rule (`ChainScanByType::CarriesATest`), and the walk's `advance` states the carry for every later walk of
+  the list in any case.
+- **The flag that ends the chain was read by a variable 64-bit shift** of the entry's carrier.
+
+Decided:
+
+- **What a chain admits is the type of its table's admission.** `ChainScanTable<A = AdmitsEvery>`, `A: Admits`
+  (sealed): `AdmitsEvery` for a chain whose document states no admission, whose `admits` is `true` and inlined, so
+  its scan calls nothing; `&'static ChainAdmit` for one that states it, judged by `ChainAdmit::admit`, one function
+  out of line and generic over nothing for every such chain. The scan is `walk_chain_with::<W, H, J, A, K>`, and the
+  generated `static` of a chain that states its admission names `ChainScanTable<&'static ChainAdmit>`. A program
+  links the judgement only where a chain states one; one with chains of each kind on one entry walk and hook holds two
+  instances, one of which calls no admission. The instance holds no branch on it for the compiler to copy the loop by.
+- **The scan carries what its walk's `advance` carries**, as `walk_chain` does. A scan table states no carry, and
+  `ChainScanTable::new` refuses one where its `static` is made, so it does not compile. `RuleScan` reads the chain's
+  `ChainTable` and nothing else: `next`, `after` (the flag, then `next`) and `close`. The count is the instance's,
+  kept in the one test of the frame that also hands the entry to the judgement of a law (ADR 0065 §6 R8, amended the
+  same day: the law's step is one function per law).
+- **A flag is tested where it lies in the carrier**: the flag that ends the chain and the mandatory mark are masks the
+  constructors compute (`Span::in_place`), read with no shift. The known identities, at most `KNOWN_IDENTITIES`, are
+  searched in one pass, a loop of one comparison; `ChainAdmit::new` also refuses an identity outside the bits its
+  `id` reads, which no entry could have.
+
+The constraint of SR7 holds: no value of the rule is a branch in an instance's loop, and no rule is inlined into an
+instance. What an image links is what its chains state: `next`, `after` and `close` for any chain scanned by its
+table, and the judgement only where a chain states its admission.
+
 ### 5. The document says which entries a chain admits, and the walk judges it (SR5)
 
 A `<sce:tlv-chain>` may state its admission: `unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`,
