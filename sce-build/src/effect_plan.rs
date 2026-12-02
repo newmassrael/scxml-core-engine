@@ -733,6 +733,10 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
     // The invocations a `<send>` of the printed body may name as its target
     // (docs/adr/0168, stage 2, step 5).
     let invoked = invoked_sessions(model);
+    // Every block of content, a `<history>`'s default transition's at the
+    // history's parent (docs/adr/0168, stage 3), which runs it as it is entered
+    // by the history's default and judges it as any content of its own.
+    let blocks = model.content_blocks();
     let mut states: Vec<&State> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
     for state in states {
@@ -760,14 +764,10 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
             return Err(OutsideClass::Samples);
         }
         let content = || {
-            state
-                .on_entry_blocks
+            blocks
                 .iter()
-                .flatten()
-                .chain(state.on_exit_blocks.iter().flatten())
-                .chain(&state.initial_transition_actions)
-                .chain(&state.initial_history_default_actions)
-                .chain(state.transitions.iter().flat_map(|t| &t.actions))
+                .filter(|block| block.state == state.id)
+                .flat_map(|block| block.actions())
         };
         // Content that can fail is refused first: its lowered code raises
         // through the engine, which is no reading of the event.
@@ -799,23 +799,6 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
             if transition.content_reads_payload {
                 return Err(OutsideClass::Content { state: id() });
             }
-        }
-    }
-    // A `<history>`'s default transition's content runs as its parent is
-    // entered by the history's default (docs/adr/0168, stage 3), and is judged
-    // as any content of that parent.
-    for history in model.history_states.values() {
-        if !history
-            .default_actions
-            .iter()
-            .all(|action| admitted(action, &invoked))
-        {
-            return Err(OutsideClass::Content {
-                state: history.parent.clone(),
-            });
-        }
-        if history.default_actions.iter().any(binds_the_event) {
-            return Err(OutsideClass::EventBinding);
         }
     }
     // Last: the analysis walks every statement, and a document refused above
@@ -1119,21 +1102,10 @@ fn reads_the_payload(text: &str) -> bool {
 /// send. A send at once to `#_internal` arms nothing.
 fn keeps_time(model: &SCXMLModel) -> bool {
     crate::forge::turn_sample::samples(model)
-        || model.states.values().any(|state| {
-            state
-                .on_entry_blocks
-                .iter()
-                .flatten()
-                .chain(state.on_exit_blocks.iter().flatten())
-                .chain(&state.initial_transition_actions)
-                .chain(&state.initial_history_default_actions)
-                .chain(state.transitions.iter().flat_map(|t| &t.actions))
-                .any(arms_or_cancels)
-        })
         || model
-            .history_states
-            .values()
-            .flat_map(|history| &history.default_actions)
+            .content_blocks()
+            .iter()
+            .flat_map(|block| block.actions())
             .any(arms_or_cancels)
 }
 

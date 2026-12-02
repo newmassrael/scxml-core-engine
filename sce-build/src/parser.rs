@@ -6935,19 +6935,16 @@ impl SCXMLParser {
                 if trans.cond.contains("_event.") {
                     model.has_event_metadata = true;
                 }
-                if actions_contain_event_metadata(&trans.actions) {
-                    model.has_event_metadata = true;
-                }
             }
-            for block in state
-                .on_entry_blocks
-                .iter()
-                .chain(state.on_exit_blocks.iter())
-            {
-                if actions_contain_event_metadata(block) {
-                    model.has_event_metadata = true;
-                }
-            }
+        }
+        // Every block of executable content, the content of an `<initial>`
+        // and of a `<history>`'s default transition included.
+        if model
+            .content_blocks()
+            .iter()
+            .any(|block| actions_contain_event_metadata(block.actions()))
+        {
+            model.has_event_metadata = true;
         }
     }
 
@@ -7100,9 +7097,6 @@ impl SCXMLParser {
                     let history_id = state.initial.clone();
                     state.initial_history_id = history_id.clone();
                     state.initial_history_default_target = default_target.clone();
-                    if let Some(info) = model.history_states.get(&history_id) {
-                        state.initial_history_default_actions = info.default_actions.clone();
-                    }
                     state.initial = default_target.clone();
                 }
             }
@@ -7353,24 +7347,8 @@ impl SCXMLParser {
 
             // Scan child for <send target="#_parent" event="xxx"> actions
             let mut child_parent_events = std::collections::BTreeSet::new();
-            for child_state in child_model_ref.states.values() {
-                // Check entry/exit actions
-                for block in child_state
-                    .on_entry_blocks
-                    .iter()
-                    .chain(child_state.on_exit_blocks.iter())
-                {
-                    collect_parent_send_events(block, &mut child_parent_events);
-                }
-                // Check transition actions
-                for trans in &child_state.transitions {
-                    collect_parent_send_events(&trans.actions, &mut child_parent_events);
-                }
-                // Check initial transition actions
-                collect_parent_send_events(
-                    &child_state.initial_transition_actions,
-                    &mut child_parent_events,
-                );
+            for block in child_model_ref.content_blocks() {
+                collect_parent_send_events(block.actions(), &mut child_parent_events);
             }
 
             // §scxml-6.4: the parent wires the link whenever the child may
@@ -7664,14 +7642,10 @@ impl SCXMLParser {
                     ));
                 }
             }
-            // Check entry/exit blocks AND transition actions for native code references
-            let all_actions = state
-                .on_entry_blocks
-                .iter()
-                .chain(state.on_exit_blocks.iter())
-                .flat_map(|block| block.iter())
-                .chain(state.transitions.iter().flat_map(|t| t.actions.iter()));
-            for action in all_actions {
+        }
+        // Every block of executable content for native code references.
+        for block in model.content_blocks() {
+            for action in block.actions() {
                 if action.is_cpp_function && re_obj.is_match(&action.content) {
                     return Err(missing_context(
                         "<cpp>",
@@ -9640,26 +9614,10 @@ fn child_has_delayed_send(child_model: &SCXMLModel) -> bool {
         }
         false
     }
-    for state in child_model.states.values() {
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            if walk(block) {
-                return true;
-            }
-        }
-        for trans in &state.transitions {
-            if walk(&trans.actions) {
-                return true;
-            }
-        }
-        if walk(&state.initial_transition_actions) {
-            return true;
-        }
-    }
-    false
+    child_model
+        .content_blocks()
+        .iter()
+        .any(|block| walk(block.actions()))
 }
 
 /// Parse a child SCXML file to extract metadata (needs_script_engine, static variables).

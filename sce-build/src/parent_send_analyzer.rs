@@ -86,11 +86,6 @@ pub fn analyze(model: &SCXMLModel) -> Vec<ParentSend> {
             .map(|l| (l.line.unwrap_or(0), l.col.unwrap_or(0)))
             .unwrap_or((u32::MAX, u32::MAX))
     });
-    // The parser copies a history's default actions into
-    // `State::initial_history_default_actions` of the state whose
-    // `initial` names it, so one written site is walked twice — same
-    // state, same location, adjacent after the sort.
-    sends.dedup();
     sends
 }
 

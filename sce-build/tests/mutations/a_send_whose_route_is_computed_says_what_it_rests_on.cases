@@ -127,14 +127,16 @@ PY
 
 mutation_case "a send in a state's blocks is not annotated" <<'PY'
 edit("sce-build/src/computed_route_analyzer.rs",
-     "            walk(block, &data);",
-     "            let _ = (block, &data);")
+     "        walk(block.actions(), &data);",
+     "        let _ = (block.actions(), &data);")
 PY
 
 mutation_case "a send in a history's default transition is not annotated" <<'PY'
 edit("sce-build/src/computed_route_analyzer.rs",
-     "        walk(&mut history.default_actions, &data);",
-     "        let _ = (&mut history.default_actions, &data);")
+     "    for mut block in model.content_blocks_mut() {",
+     "    for mut block in model.content_blocks_mut().into_iter().filter(|block| {\n"
+     "        !matches!(block.site, crate::model::ContentSite::HistoryDefault(_))\n"
+     "    }) {")
 PY
 
 # ── What the lexer says an expression reads ─────────────────────────

@@ -10785,23 +10785,10 @@ fn detect_pass_state(model: &SCXMLModel) -> Option<String> {
 
 /// Check if model uses BasicHTTP send (performHttpSend in generated code).
 fn model_uses_http_send(model: &SCXMLModel) -> bool {
-    for state in model.states.values() {
-        for trans in &state.transitions {
-            if action_uses_http_send(&trans.actions) {
-                return true;
-            }
-        }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            if action_uses_http_send(block) {
-                return true;
-            }
-        }
-    }
-    false
+    model
+        .content_blocks()
+        .iter()
+        .any(|block| action_uses_http_send(block.actions()))
 }
 
 fn action_uses_http_send(actions: &[crate::model::Action]) -> bool {

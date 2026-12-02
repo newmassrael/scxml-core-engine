@@ -222,8 +222,9 @@ pub fn records(model: &SCXMLModel) -> Vec<ComputedRoute> {
 /// that lets its host tell such a failure from a fault of the document reads
 /// the same ids the manifest names.
 ///
-/// Walks every place [`SCXMLModel::sends`] does: a state's executable blocks,
-/// and a history's default actions, which the parser holds a second copy of.
+/// Walks every block of content [`SCXMLModel::sends`] reads
+/// ([`SCXMLModel::content_blocks_mut`]), a history's default transition among
+/// them.
 pub fn annotate(model: &mut SCXMLModel) {
     fn walk(actions: &mut [Action], data: &BTreeMap<String, Vec<String>>) {
         for action in actions {
@@ -241,13 +242,8 @@ pub fn annotate(model: &mut SCXMLModel) {
         }
     }
     let data = open_questions_by_data(model);
-    for state in model.states.values_mut() {
-        for block in state.executable_blocks_mut() {
-            walk(block, &data);
-        }
-    }
-    for history in model.history_states.values_mut() {
-        walk(&mut history.default_actions, &data);
+    for mut block in model.content_blocks_mut() {
+        walk(block.actions(), &data);
     }
 }
 

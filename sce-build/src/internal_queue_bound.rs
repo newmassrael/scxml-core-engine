@@ -454,23 +454,21 @@ impl<'m> Analysis<'m> {
         }
 
         let mut per_microstep = 0usize;
+        // Every block of content, a `<history>`'s default transition's among
+        // them; a transition's is read where `_event.data` is its event's.
+        for block in model.content_blocks() {
+            let raised = match block.transition() {
+                Some(transition) => self.transition(transition)?,
+                None => self.block(block.actions())?,
+            };
+            per_microstep = per_microstep.saturating_add(raised);
+        }
         for state in model.states.values() {
-            for block in state.on_entry_blocks.iter().chain(&state.on_exit_blocks) {
-                per_microstep = per_microstep.saturating_add(self.block(block)?);
-            }
-            for transition in &state.transitions {
-                per_microstep = per_microstep.saturating_add(self.transition(transition)?);
-            }
-            per_microstep =
-                per_microstep.saturating_add(self.block(&state.initial_transition_actions)?);
             if state.is_final {
                 if let Some(data) = &state.donedata {
                     per_microstep = per_microstep.saturating_add(self.donedata(data));
                 }
             }
-        }
-        for history in model.history_states.values() {
-            per_microstep = per_microstep.saturating_add(self.block(&history.default_actions)?);
         }
         per_microstep = per_microstep.saturating_add(self.done_events());
         per_microstep = per_microstep.saturating_add(self.selection_errors());

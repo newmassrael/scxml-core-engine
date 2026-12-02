@@ -86,14 +86,13 @@ pub enum Word {
     Ensure,
     Send,
     Log,
-    /// ⚠ These four are spelled with a space. The reader matches them
+    /// ⚠ These three are spelled with a space. The reader matches them
     /// as a whole line rather than dispatching on a first word, so a
     /// spelling of two words is what the grammar already has — see the
     /// lexicon test for why that is allowed and what checks it.
     OnEntry,
     OnExit,
     OnInitial,
-    OnHistoryDefault,
     State,
     Final,
     Test,
@@ -359,7 +358,6 @@ impl Word {
         Word::OnEntry,
         Word::OnExit,
         Word::OnInitial,
-        Word::OnHistoryDefault,
         Word::State,
         Word::Final,
         Word::Test,
@@ -559,7 +557,6 @@ fn en_word(w: Word) -> &'static str {
         Word::OnEntry => "on entry",
         Word::OnExit => "on exit",
         Word::OnInitial => "on initial",
-        Word::OnHistoryDefault => "on history-default",
         Word::State => "state",
         Word::Final => "final",
         Word::Test => "test",
@@ -1125,7 +1122,6 @@ fn ko_word(w: Word) -> &'static str {
         Word::OnEntry => "진입 시",
         Word::OnExit => "이탈 시",
         Word::OnInitial => "초기 시",
-        Word::OnHistoryDefault => "이력기본 시",
         Word::State => "상태",
         Word::Final => "종료상태",
         Word::Test => "시험",

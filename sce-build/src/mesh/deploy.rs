@@ -9016,18 +9016,8 @@ pub fn validate_event_schemas_cross_machine(
     // `<send target="#X">` sites and compare schemas.
     for (sender_machine, scxml) in &machine_to_scxml {
         let mut sites: Vec<CrossMachineSendSite> = Vec::new();
-        for state in scxml.states.values() {
-            for transition in &state.transitions {
-                collect_cross_machine_send_sites(&transition.actions, &mut sites);
-            }
-            for block in &state.on_entry_blocks {
-                collect_cross_machine_send_sites(block, &mut sites);
-            }
-            for block in &state.on_exit_blocks {
-                collect_cross_machine_send_sites(block, &mut sites);
-            }
-            collect_cross_machine_send_sites(&state.initial_transition_actions, &mut sites);
-            collect_cross_machine_send_sites(&state.initial_history_default_actions, &mut sites);
+        for block in scxml.content_blocks() {
+            collect_cross_machine_send_sites(block.actions(), &mut sites);
         }
 
         let sender_schemas = machine_to_schemas

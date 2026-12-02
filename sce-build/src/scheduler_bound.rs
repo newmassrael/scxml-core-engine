@@ -88,7 +88,7 @@ use crate::bound_reading::{self, BlockPlaces, Tree};
 use crate::forge::error::SourceLocation;
 use crate::forge::value_path::Place;
 use crate::host_processor_analyzer::arms_host_invoke_deadline;
-use crate::model::{Action, Invoke, SCXMLModel, State, Transition};
+use crate::model::{Action, ContentSite, Invoke, SCXMLModel, State, Transition};
 use crate::presence_condition::CanonicalCondition;
 
 /// The most entries a queue counts: a bound past it is not proven.
@@ -308,8 +308,8 @@ impl Unbounded {
 /// The block a site is written in, and the state or transition it belongs to.
 #[derive(Clone, Copy)]
 enum Origin<'m> {
-    /// A block that runs as `state` is entered: an `<onentry>`, its initial
-    /// transition's content, the default content of its initial `<history>`.
+    /// A block that runs as `state` is entered: an `<onentry>`, or its
+    /// initial transition's content.
     Entry {
         state: &'m State,
         block: &'static str,
@@ -389,52 +389,40 @@ impl<'m> Analysis<'m> {
                 at: base.source_location.clone(),
             });
         }
-        for state in model.states.values() {
-            for block in &state.on_entry_blocks {
-                self.block(
-                    block,
-                    Origin::Entry {
-                        state,
-                        block: "the <onentry>",
-                    },
-                )?;
-            }
-            self.block(
-                &state.initial_transition_actions,
-                Origin::Entry {
+        // Every block of content (`SCXMLModel::content_blocks`). The default
+        // content of a `<history>` runs whenever the history is taken with
+        // none kept, which repeats while its parent stays active.
+        for block in model.content_blocks() {
+            let actions = block.actions();
+            let origin = match (
+                block.site,
+                model.states.get(block.state),
+                block.transition(),
+            ) {
+                (ContentSite::HistoryDefault(id), _, _) => Origin::HistoryDefault { id },
+                (ContentSite::Transition(_), Some(state), Some(transition)) => {
+                    let held = self.places.enter_transition(model, transition);
+                    let run = self.block(actions, Origin::Transition { state, transition });
+                    if held {
+                        self.places.release();
+                    }
+                    run?;
+                    continue;
+                }
+                (ContentSite::Entry(_), Some(state), _) => Origin::Entry {
+                    state,
+                    block: "the <onentry>",
+                },
+                (ContentSite::Initial, Some(state), _) => Origin::Entry {
                     state,
                     block: "the initial transition",
                 },
-            )?;
-            self.block(
-                &state.initial_history_default_actions,
-                Origin::Entry {
-                    state,
-                    block: "the initial <history>'s default transition",
-                },
-            )?;
-            for block in &state.on_exit_blocks {
-                self.block(block, Origin::Exit(state))?;
-            }
-            for transition in &state.transitions {
-                let held = self.places.enter_transition(model, transition);
-                let run = self.block(
-                    &transition.actions,
-                    Origin::Transition { state, transition },
-                );
-                if held {
-                    self.places.release();
-                }
-                run?;
-            }
-        }
-        // The default content of a `<history>` runs whenever the history is
-        // taken with none kept, which repeats while its parent stays active.
-        for (id, history) in &model.history_states {
-            self.block(
-                &history.default_actions,
-                Origin::HistoryDefault { id: id.as_str() },
-            )?;
+                (ContentSite::Exit(_), Some(state), _) => Origin::Exit(state),
+                // Every site but a history's default is one of a state the
+                // model holds, and a transition's holds its transition.
+                (_, None, _) | (ContentSite::Transition(_), Some(_), None) => continue,
+            };
+            self.block(actions, origin)?;
         }
         // Every delayed send the model holds was met above: one in a block
         // this walk does not read would be armed and never counted.

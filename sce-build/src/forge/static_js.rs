@@ -1159,6 +1159,7 @@ impl StaticTarget for JsTarget {
         if !model.global_scripts.is_empty() {
             return Some("a top-level <script>".to_string());
         }
+        let blocks = model.content_blocks();
         for state in model.states.values() {
             for invoke in &state.invokes {
                 if let Some(construct) = unsupported_invoke(invoke, &state.id) {
@@ -1185,18 +1186,10 @@ impl StaticTarget for JsTarget {
                     _ => {}
                 }
             }
-            let lists = state
-                .on_entry_blocks
-                .iter()
-                .chain(&state.on_exit_blocks)
-                .map(Vec::as_slice)
-                .chain([
-                    state.initial_transition_actions.as_slice(),
-                    state.initial_history_default_actions.as_slice(),
-                ])
-                .chain(state.transitions.iter().map(|t| t.actions.as_slice()));
-            for actions in lists {
-                if let Some(construct) = first_unsupported_action(actions) {
+            // Every block of the state's content, a `<history>`'s default
+            // transition at the history's parent.
+            for block in blocks.iter().filter(|block| block.state == state.id) {
+                if let Some(construct) = first_unsupported_action(block.actions()) {
                     return Some(construct);
                 }
             }

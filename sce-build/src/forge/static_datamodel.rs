@@ -348,15 +348,20 @@ pub fn check(
     }
     judge.actions(&plain, &model.global_scripts, "")?;
 
+    let blocks = model.content_blocks();
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|s| s.document_order);
     for state in states {
         *judge.walk_state.borrow_mut() = state.id.clone();
-        for block in state.on_entry_blocks.iter().chain(&state.on_exit_blocks) {
-            judge.actions(&plain, block, &state.id)?;
+        // The state's eventless content, which no event's payload is in scope
+        // of: its `<onentry>`s, `<onexit>`s, `<initial>` and the default
+        // transition of each `<history>` it holds.
+        for block in blocks
+            .iter()
+            .filter(|block| block.state == state.id && block.site.is_eventless())
+        {
+            judge.actions(&plain, block.actions(), &state.id)?;
         }
-        judge.actions(&plain, &state.initial_transition_actions, &state.id)?;
-        judge.actions(&plain, &state.initial_history_default_actions, &state.id)?;
         for transition in &state.transitions {
             // The payload is the triggering event's, so each transition
             // judges against its own: the event it names, or the message a

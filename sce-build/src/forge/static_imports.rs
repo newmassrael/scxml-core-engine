@@ -1222,13 +1222,9 @@ pub(crate) fn name_in_place_arguments(model: &mut SCXMLModel) {
         }
     }
     let callees = &model.imported_callees;
-    for state in model.states.values_mut() {
-        for block in state.executable_blocks_mut() {
-            walk(block, callees);
-        }
-    }
-    for history in model.history_states.values_mut() {
-        walk(&mut history.default_actions, callees);
+    for mut block in crate::model::content_blocks_mut(&mut model.states, &mut model.history_states)
+    {
+        walk(block.actions(), callees);
     }
 }
 

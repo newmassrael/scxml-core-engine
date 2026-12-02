@@ -251,6 +251,13 @@ pub struct HostProcessorCauseRecord {
 /// Empty iff [`needs_host_processor`] would return `false`.
 pub fn analyze(model: &SCXMLModel) -> Vec<HostProcessorCause> {
     let mut causes = Vec::new();
+    // Every block of content, a `<history>`'s default transition's at the
+    // history's parent ([`SCXMLModel::content_blocks`]).
+    for block in model.content_blocks() {
+        for action in block.actions() {
+            collect_action_causes(block.state, action, &mut causes);
+        }
+    }
     for (state_id, state) in &model.states {
         collect_state_causes(state_id, state, &mut causes);
     }
@@ -668,23 +675,12 @@ fn walk_actions(actions: &[Action], visit: &mut impl FnMut(&Action)) {
 
 /// Apply `visit` to every action every state of `model` runs — its
 /// transitions', its `<onentry>` / `<onexit>` blocks', its initial
-/// transition's and its history default's — with the id of the state it is
-/// written in, nesting included ([`walk_actions`]).
+/// transition's and each of its histories' default transition's
+/// ([`SCXMLModel::content_blocks`]) — with the id of the state it is written
+/// in, nesting included ([`walk_actions`]).
 pub(crate) fn walk_model_actions(model: &SCXMLModel, visit: &mut impl FnMut(&str, &Action)) {
-    for state in model.states.values() {
-        let mut here = |action: &Action| visit(&state.id, action);
-        for trans in &state.transitions {
-            walk_actions(&trans.actions, &mut here);
-        }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            walk_actions(block, &mut here);
-        }
-        walk_actions(&state.initial_transition_actions, &mut here);
-        walk_actions(&state.initial_history_default_actions, &mut here);
+    for block in model.content_blocks() {
+        walk_actions(block.actions(), &mut |action| visit(block.state, action));
     }
 }
 
@@ -1109,21 +1105,7 @@ fn quote_literal(value: &str) -> String {
 /// Whether `pred` holds for any action in `model`, nested ones included.
 fn any_action(model: &SCXMLModel, pred: &mut impl FnMut(&Action) -> bool) -> bool {
     let mut found = false;
-    let mut visit = |action: &Action| found |= pred(action);
-    for state in model.states.values() {
-        for trans in &state.transitions {
-            walk_actions(&trans.actions, &mut visit);
-        }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            walk_actions(block, &mut visit);
-        }
-        walk_actions(&state.initial_transition_actions, &mut visit);
-        walk_actions(&state.initial_history_default_actions, &mut visit);
-    }
+    walk_model_actions(model, &mut |_, action| found |= pred(action));
     found
 }
 
@@ -1137,19 +1119,8 @@ pub(crate) fn visit_actions_mut(model: &mut SCXMLModel, visit: &mut impl FnMut(&
             }
         }
     }
-    for state in model.states.values_mut() {
-        for trans in &mut state.transitions {
-            walk(&mut trans.actions, visit);
-        }
-        for block in state
-            .on_entry_blocks
-            .iter_mut()
-            .chain(state.on_exit_blocks.iter_mut())
-        {
-            walk(block, visit);
-        }
-        walk(&mut state.initial_transition_actions, visit);
-        walk(&mut state.initial_history_default_actions, visit);
+    for mut block in model.content_blocks_mut() {
+        walk(block.actions(), visit);
     }
 }
 
@@ -1169,26 +1140,6 @@ fn claim_action(action: &mut Action, types: &[String]) {
 }
 
 fn collect_state_causes(state_id: &str, state: &State, out: &mut Vec<HostProcessorCause>) {
-    for trans in &state.transitions {
-        for action in &trans.actions {
-            collect_action_causes(state_id, action, out);
-        }
-    }
-    for block in state
-        .on_entry_blocks
-        .iter()
-        .chain(state.on_exit_blocks.iter())
-    {
-        for action in block {
-            collect_action_causes(state_id, action, out);
-        }
-    }
-    for action in &state.initial_transition_actions {
-        collect_action_causes(state_id, action, out);
-    }
-    for action in &state.initial_history_default_actions {
-        collect_action_causes(state_id, action, out);
-    }
     for invoke in &state.invokes {
         collect_invoke_causes(state_id, invoke, out);
     }

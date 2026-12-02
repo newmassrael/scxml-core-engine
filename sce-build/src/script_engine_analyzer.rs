@@ -25,8 +25,8 @@ use crate::ecmascript::DocumentScope;
 use crate::forge::error::SourceLocation;
 use crate::forge::model::EntrySchema;
 use crate::model::{
-    Action, Datamodel, DoneData, DoneDataContent, Invoke, InvokeSessionCommon, MeshRpcTarget,
-    SCXMLModel, State, Variable,
+    Action, ContentBlock, Datamodel, DoneData, DoneDataContent, Invoke, InvokeSessionCommon,
+    MeshRpcTarget, SCXMLModel, State, Variable,
 };
 use std::collections::BTreeMap;
 
@@ -426,8 +426,9 @@ pub fn analyze(model: &SCXMLModel) -> Vec<NeedsScriptEngineCause> {
         datamodel: model.datamodel,
         scope: &scope,
     };
+    let blocks = model.content_blocks();
     for (state_id, state) in &model.states {
-        collect_state_causes(state_id, state, &schemas, &document, &mut causes);
+        collect_state_causes(state_id, state, &blocks, &schemas, &document, &mut causes);
     }
     if model.datamodel == crate::model::Datamodel::SceStatic {
         causes.retain(|cause| !cause.kind.is_typed_under_static());
@@ -493,9 +494,14 @@ impl DocumentFacts<'_> {
     }
 }
 
+/// The causes of `state`: its guards and the content of its transitions, the
+/// content of its eventless sites among `blocks`, a `<history>`'s default
+/// transition at the history's parent ([`SCXMLModel::content_blocks`]), its
+/// invocations and its done data.
 fn collect_state_causes(
     state_id: &str,
     state: &State,
+    blocks: &[ContentBlock<'_>],
     schemas: &BTreeMap<String, EntrySchema>,
     document: &DocumentFacts<'_>,
     out: &mut Vec<NeedsScriptEngineCause>,
@@ -513,20 +519,13 @@ fn collect_state_causes(
             collect_action_causes(state_id, action, document, out);
         }
     }
-    for block in state
-        .on_entry_blocks
+    for block in blocks
         .iter()
-        .chain(state.on_exit_blocks.iter())
+        .filter(|block| block.state == state_id && block.site.is_eventless())
     {
-        for action in block {
+        for action in block.actions() {
             collect_action_causes(state_id, action, document, out);
         }
-    }
-    for action in &state.initial_transition_actions {
-        collect_action_causes(state_id, action, document, out);
-    }
-    for action in &state.initial_history_default_actions {
-        collect_action_causes(state_id, action, document, out);
     }
     for invoke in &state.invokes {
         collect_invoke_causes(invoke, out);

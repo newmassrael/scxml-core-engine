@@ -53,7 +53,7 @@ use crate::forge::event_schema_check::schema_is_native_payload_eligible;
 use crate::forge::generator::host_param_type;
 use crate::forge::model::{EntrySchema, EntryType, ForgeKind, SceType};
 use crate::generator::Language;
-use crate::model::{Action, Param, SCXMLModel};
+use crate::model::{Action, BlockContentMut, ContentSite, Param, SCXMLModel};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ACTION_TYPE: &str = "native_action";
@@ -166,11 +166,7 @@ pub(crate) fn argument_payload_events(model: &SCXMLModel) -> BTreeSet<String> {
 /// this to refuse the construct with a clear `generate/unsupported-feature`
 /// diagnostic instead of failing on a missing per-language action template.
 pub fn document_has_native_actions(model: &SCXMLModel) -> bool {
-    model
-        .states
-        .values()
-        .flat_map(state_actions)
-        .any(|a| first_native(a).is_some())
+    written_actions(model).any(|a| first_native(a).is_some())
 }
 
 /// The first `<sce:action>` of `model` that stands inside an `<if>` or a
@@ -178,26 +174,21 @@ pub fn document_has_native_actions(model: &SCXMLModel) -> bool {
 /// states (docs/adr/0167, D3): what a backend that lowers no call there yet
 /// refuses by name (D5).
 pub(crate) fn first_nested_native(model: &SCXMLModel) -> Option<&Action> {
-    model
-        .states
-        .values()
-        .flat_map(state_actions)
+    written_actions(model)
         .filter(|a| !is_native(a))
         .find_map(first_native)
 }
 
-/// The actions written directly in the blocks of `state`: its transitions',
-/// its `<onentry>`s' and `<onexit>`s', its initial transition's and a
-/// history's default transition's. What each nests is reached through them.
-fn state_actions(state: &crate::model::State) -> impl Iterator<Item = &Action> {
-    state
-        .transitions
-        .iter()
-        .flat_map(|t| t.actions.iter())
-        .chain(state.on_entry_blocks.iter().flatten())
-        .chain(state.on_exit_blocks.iter().flatten())
-        .chain(state.initial_transition_actions.iter())
-        .chain(state.initial_history_default_actions.iter())
+/// The actions written directly in every block of `model`'s executable
+/// content ([`SCXMLModel::content_blocks`]): each transition's, each
+/// `<onentry>`'s and `<onexit>`'s, each `<initial>`'s and each
+/// `<history>`'s default transition's. What each nests is reached through
+/// them.
+fn written_actions(model: &SCXMLModel) -> impl Iterator<Item = &Action> {
+    model
+        .content_blocks()
+        .into_iter()
+        .flat_map(|block| block.actions())
 }
 
 /// Find the first native `<sce:action>` at or below `action` (covering the
@@ -428,48 +419,42 @@ fn collect_signatures(
     });
     let received = scxml.received_events();
 
-    for state in scxml.states.values() {
-        // Eventless positions: <onentry>/<onexit> blocks, an <initial>
-        // transition's executable content, and a history state's default
-        // transition content. No triggering event is in scope, so only a
-        // no-argument native action is admissible.
-        let eventless = state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-            .flatten()
-            .chain(state.initial_transition_actions.iter())
-            .chain(state.initial_history_default_actions.iter());
-        for action in eventless {
-            check_placement(
-                action,
-                &PayloadScope::Eventless,
-                static_host.as_ref(),
-                &mut signatures,
-                diag_label,
-            )?;
-        }
-
-        for transition in &state.transitions {
-            // The event whose payload the content reads: the one the
-            // transition names, or the message a receive branch takes.
-            let trigger = transition.payload_event(&received);
-            let mut proven = facts_of_condition(transition);
-            for action in &transition.actions {
-                let scope = PayloadScope::Transition {
-                    event: trigger,
-                    schema: imported_schemas.get(trigger),
-                    proven: proven.clone(),
-                };
+    for block in scxml.content_blocks() {
+        let Some(transition) = block.transition() else {
+            // Eventless positions: <onentry>/<onexit> blocks, an <initial>
+            // transition's executable content, and a <history>'s default
+            // transition content, wherever the history is entered from. No
+            // triggering event is in scope, so only a no-argument native
+            // action is admissible.
+            for action in block.actions() {
                 check_placement(
                     action,
-                    &scope,
+                    &PayloadScope::Eventless,
                     static_host.as_ref(),
                     &mut signatures,
                     diag_label,
                 )?;
-                proven = proven.after(&crate::forge::narrowing::Writes::of(action));
             }
+            continue;
+        };
+        // The event whose payload the content reads: the one the
+        // transition names, or the message a receive branch takes.
+        let trigger = transition.payload_event(&received);
+        let mut proven = facts_of_condition(transition);
+        for action in &transition.actions {
+            let scope = PayloadScope::Transition {
+                event: trigger,
+                schema: imported_schemas.get(trigger),
+                proven: proven.clone(),
+            };
+            check_placement(
+                action,
+                &scope,
+                static_host.as_ref(),
+                &mut signatures,
+                diag_label,
+            )?;
+            proven = proven.after(&crate::forge::narrowing::Writes::of(action));
         }
     }
     Ok(signatures)
@@ -516,28 +501,21 @@ pub struct HostDutyRecord {
 /// (docs/adr/0167, D4), stated where the block that holds it sits.
 pub fn host_duty_records(model: &SCXMLModel) -> Vec<HostDutyRecord> {
     let mut records = Vec::new();
-    for (state_id, state) in &model.states {
-        let sites: [(&'static str, Vec<&Action>); 4] = [
-            ("entry", state.on_entry_blocks.iter().flatten().collect()),
-            ("exit", state.on_exit_blocks.iter().flatten().collect()),
-            ("initial", state.initial_transition_actions.iter().collect()),
-            (
-                "history-default",
-                state.initial_history_default_actions.iter().collect(),
-            ),
-        ];
-        let transitions = state.transitions.iter().flat_map(|t| t.actions.iter());
-        let positioned = sites
-            .into_iter()
-            .flat_map(|(on, actions)| actions.into_iter().map(move |a| (on, a)))
-            .chain(transitions.map(|a| ("transition", a)));
-        for (on, written) in positioned {
+    for block in model.content_blocks() {
+        let on = match block.site {
+            ContentSite::Entry(_) => "entry",
+            ContentSite::Exit(_) => "exit",
+            ContentSite::Initial => "initial",
+            ContentSite::HistoryDefault(_) => "history-default",
+            ContentSite::Transition(_) => "transition",
+        };
+        for written in block.actions() {
             written.walk(&mut |action| {
                 if is_native(action) && action.native_action_effect == "duty" {
                     records.push(HostDutyRecord {
                         machine: model.name.clone(),
                         action: action.native_action_name.clone(),
-                        state: state_id.clone(),
+                        state: block.state.to_string(),
                         on,
                         released_by: (!action.native_action_released_by.is_empty())
                             .then(|| action.native_action_released_by.clone()),
@@ -553,18 +531,16 @@ pub fn host_duty_records(model: &SCXMLModel) -> Vec<HostDutyRecord> {
 /// a duty: the realization member of the interface and the refusal of a host
 /// that only simulates.
 pub fn document_has_duties(model: &SCXMLModel) -> bool {
-    model
-        .states
-        .values()
-        .flat_map(state_natives)
+    natives(model)
+        .into_iter()
         .any(|a| a.native_action_effect == "duty")
 }
 
-/// Every `<sce:action>` of `state`, wherever it sits, inside an `<if>` or a
+/// Every `<sce:action>` of `model`, wherever it sits, inside an `<if>` or a
 /// `<foreach>` included (docs/adr/0167, D3).
-fn state_natives(state: &crate::model::State) -> Vec<&Action> {
+fn natives(model: &SCXMLModel) -> Vec<&Action> {
     let mut natives = Vec::new();
-    for written in state_actions(state) {
+    for written in written_actions(model) {
         written.walk(&mut |action| {
             if is_native(action) {
                 natives.push(action);
@@ -602,10 +578,8 @@ fn release_err(action: &Action, diag_label: &str, detail: String) -> Located<For
 fn check_releases(scxml: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeError>> {
     // What each name states, for judging a release by what it is. The one
     // effect per name is already held by `register_signature`.
-    let effects: BTreeMap<&str, &str> = scxml
-        .states
-        .values()
-        .flat_map(state_natives)
+    let effects: BTreeMap<&str, &str> = natives(scxml)
+        .into_iter()
         .map(|a| {
             (
                 a.native_action_name.as_str(),
@@ -614,18 +588,19 @@ fn check_releases(scxml: &SCXMLModel, diag_label: &str) -> Result<(), Located<Fo
         })
         .collect();
 
-    for (state_id, state) in &scxml.states {
-        let entry: Vec<&Action> = state
-            .on_entry_blocks
-            .iter()
-            .flatten()
-            .filter(|a| is_native(a))
-            .collect();
-        for action in state_natives(state) {
-            if action.native_action_released_by.is_empty() {
-                continue;
-            }
-            let on_entry = entry.iter().any(|a| std::ptr::eq(*a, action));
+    for block in scxml.content_blocks() {
+        let state_id = block.state;
+        let mut released = Vec::new();
+        for written in block.actions() {
+            written.walk(&mut |action| {
+                if is_native(action) && !action.native_action_released_by.is_empty() {
+                    released.push(action);
+                }
+            });
+        }
+        for action in released {
+            let on_entry = matches!(block.site, ContentSite::Entry(_))
+                && block.actions().iter().any(|a| std::ptr::eq(a, action));
             if !on_entry {
                 return Err(release_err(
                     action,
@@ -655,11 +630,13 @@ fn check_releases(scxml: &SCXMLModel, diag_label: &str) -> Result<(), Located<Fo
                     "names no <sce:action> of this document".to_string(),
                 ));
             };
-            let on_exit = state
-                .on_exit_blocks
-                .iter()
-                .flatten()
-                .any(|a| is_native(a) && a.native_action_name == *release);
+            let on_exit = scxml.states.get(state_id).is_some_and(|state| {
+                state
+                    .on_exit_blocks
+                    .iter()
+                    .flatten()
+                    .any(|a| is_native(a) && a.native_action_name == *release)
+            });
             if !on_exit {
                 return Err(release_err(
                     action,
@@ -1703,42 +1680,40 @@ fn render_with_options(
     };
     let mut any = !child_hosts.is_empty() || !inputs.is_empty();
 
-    for state in model.states.values_mut() {
-        // Eventless positions: every native action here is no-argument
-        // (enforced by `validate`), so it lowers to a bare host call.
-        let eventless = state
-            .on_entry_blocks
-            .iter_mut()
-            .flatten()
-            .chain(state.on_exit_blocks.iter_mut().flatten())
-            .chain(state.initial_transition_actions.iter_mut())
-            .chain(state.initial_history_default_actions.iter_mut());
-        for action in eventless {
-            if !is_native(action) {
-                continue;
-            }
-            calls.lower(action, None, &crate::forge::narrowing::Facts::none());
-            any = true;
-        }
-
-        for transition in &mut state.transitions {
-            let event = transition.event.clone();
-            let binding = PayloadBinding {
-                event: &event,
-                schema: schemas.get(&event),
-            };
-            // The facts each call is judged under are the ones validation judged
-            // it under: those the `cond` proves, less what an action before it
-            // writes.
-            let mut proven = facts_of_condition(transition);
-            for action in &mut transition.actions {
-                let writes = crate::forge::narrowing::Writes::of(&*action);
-                if is_native(action) {
-                    calls.lower(action, Some(&binding), &proven);
+    for block in model.content_blocks_mut() {
+        let transition = match block.content {
+            // Eventless positions, a `<history>`'s default transition among
+            // them: every native action here is no-argument outside
+            // `sce-static` (enforced by `validate`), so it lowers to a bare
+            // host call.
+            BlockContentMut::Actions(actions) => {
+                for action in actions.iter_mut() {
+                    if !is_native(action) {
+                        continue;
+                    }
+                    calls.lower(action, None, &crate::forge::narrowing::Facts::none());
                     any = true;
                 }
-                proven = proven.after(&writes);
+                continue;
             }
+            BlockContentMut::Transition(transition) => transition,
+        };
+        let event = transition.event.clone();
+        let binding = PayloadBinding {
+            event: &event,
+            schema: schemas.get(&event),
+        };
+        // The facts each call is judged under are the ones validation judged
+        // it under: those the `cond` proves, less what an action before it
+        // writes.
+        let mut proven = facts_of_condition(transition);
+        for action in &mut transition.actions {
+            let writes = crate::forge::narrowing::Writes::of(&*action);
+            if is_native(action) {
+                calls.lower(action, Some(&binding), &proven);
+                any = true;
+            }
+            proven = proven.after(&writes);
         }
     }
 
@@ -4086,6 +4061,88 @@ mod tests {
             text.contains("NativeActionSignatureConflict")
                 && text.contains("(int32) here disagree with (optional<int32>)"),
             "{text}"
+        );
+    }
+    /// A document whose two `<history>`s each hold an act in their default
+    /// transition: `left_memory` is a transition's target, `right_memory` its
+    /// parent's initial child. Both run as the history's parent is entered by
+    /// the history's default, so each is an act of the host.
+    const HISTORY_DEFAULTS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="idle">
+        <state id="idle">
+            <transition event="resume" target="left_memory"/>
+            <transition event="enter" target="right"/>
+        </state>
+        <state id="left" initial="left_one">
+            <history id="left_memory" type="shallow">
+                <transition target="left_two">
+                    <sce:action name="left_remembered_nothing" effect="notice"/>
+                </transition>
+            </history>
+            <state id="left_one"/>
+            <state id="left_two"/>
+        </state>
+        <state id="right">
+            <initial><transition target="right_memory"/></initial>
+            <history id="right_memory" type="deep">
+                <transition target="right_one">
+                    <sce:action name="right_started_fresh" effect="duty"/>
+                </transition>
+            </history>
+            <state id="right_one"/>
+        </state>
+    </scxml>"#;
+
+    /// The content of a `<history>`'s default transition is its parent's, and
+    /// a host action in it is a method of every lane's host interface and a
+    /// call rendered where the action stands, whether the history is a
+    /// transition's target or its parent's initial child. Until the walk was one
+    /// traversal of the document's content, only the second was seen, and a
+    /// machine whose history a transition targets had no method to call.
+    #[test]
+    fn a_history_default_transitions_act_is_in_every_lanes_host_interface() {
+        for &lang in Language::ALL {
+            let mut model = parse(HISTORY_DEFAULTS);
+            validate(&model, &BTreeMap::new(), "t")
+                .expect("a host action with no argument in a default transition is valid");
+            let rendered = render(&mut model, "HistoryDefaults", lang);
+            for name in ["left_remembered_nothing", "right_started_fresh"] {
+                let method = method_name(lang, name);
+                assert!(
+                    rendered.operation_names.contains(&method),
+                    "{lang:?}: `{method}` among {:?}",
+                    rendered.operation_names
+                );
+                assert!(
+                    rendered.interface_def.contains(&method),
+                    "{lang:?}: `{method}` in:\n{}",
+                    rendered.interface_def
+                );
+            }
+            for (id, history) in &model.history_states {
+                let [action] = history.default_actions.as_slice() else {
+                    panic!("{lang:?}: the default transition of `{id}` holds one action");
+                };
+                assert_eq!(
+                    action.native_action_rendered,
+                    call(lang, &action.native_action_name, &[]),
+                    "{lang:?}: the call the default transition of `{id}` makes"
+                );
+            }
+        }
+    }
+
+    /// A duty in a `<history>`'s default transition is stated at the history's
+    /// parent, on `history-default`, once.
+    #[test]
+    fn a_duty_in_a_history_default_transition_is_stated_at_its_parent() {
+        let records = host_duty_records(&parse(HISTORY_DEFAULTS));
+        let stated: Vec<(&str, &str, &str)> = records
+            .iter()
+            .map(|r| (r.action.as_str(), r.state.as_str(), r.on))
+            .collect();
+        assert_eq!(
+            stated,
+            [("right_started_fresh", "right", "history-default")]
         );
     }
 }
