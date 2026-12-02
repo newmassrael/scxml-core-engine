@@ -80,7 +80,8 @@ fn seam(name: &str, body: &str) -> String {
     )
 }
 
-/// The one operation a case that is about something else declares.
+/// One operation of a byte string and an enumeration's result, and nothing
+/// else: the whole of a pure seam, a function of its arguments.
 const PLAIN_OPERATION: &str = r#"  <sce:operation name="tx" result="enum:tx_result">
     <sce:param name="frame" type="bytes[8]"/>
   </sce:operation>"#;
@@ -527,6 +528,44 @@ fn a_seam_of_every_form_is_accepted() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// A seam of one operation and nothing else, a function of its arguments (a
+/// pure seam, docs/adr/0170, D4): the world, the abstract state and the init
+/// are each optional, so the document is accepted and read with none of them,
+/// and the one enumeration it names is the one its types name.
+#[test]
+fn a_seam_of_one_operation_alone_is_accepted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("pure.scxml"), seam("pure", PLAIN_OPERATION))
+        .expect("write document");
+    let output = check(dir.path(), "pure.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let text = seam("pure", PLAIN_OPERATION);
+    let label = DocumentLabel {
+        identifier: "pure",
+        diagnostic_label: "pure.scxml",
+    };
+    let parsed = parse_forge_with_imports(&text, label)
+        .expect("the document parses")
+        .expect("the forge entry point claims a seam");
+    let ForgeDocument::Seam(m) = &parsed.document else {
+        panic!("read as {:?}", parsed.document.kind());
+    };
+    assert!(
+        m.world.handles.is_empty() && m.world.state.is_empty() && m.world.calls.is_empty(),
+        "a world was read"
+    );
+    assert!(m.state.is_empty(), "an abstract state was read");
+    assert!(m.init.is_none(), "an init was read");
+    let operations: Vec<&str> = m.operations.iter().map(|op| op.name.as_str()).collect();
+    assert_eq!(operations, ["tx"]);
+    assert_eq!(m.enum_aliases(), ["tx_result"]);
 }
 
 /// What the reader makes of the document of every form: each declaration in
