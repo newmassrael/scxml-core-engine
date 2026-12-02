@@ -5073,7 +5073,7 @@ impl<'a> Plan<'a> {
                 }
             } else if self.child(field).is_some() {
                 // A list's entries with their count (docs/adr/0065 §6 R2). The
-                // builder's `heapless::Vec` is sized to the bound, which its type
+                // builder's inline list is sized to the bound, which its type
                 // proves; the view and the owned form hold a `Bounded`, the owned
                 // one around its profile's list, read as a slice. A builder's
                 // list of one entry or more is a `Bounded` too (R7).

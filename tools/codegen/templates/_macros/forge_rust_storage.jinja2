@@ -10,12 +10,13 @@
     since an attribute does not go on one: it is reached through a trait of its
     own, which asks for nothing in a build without the feature (docs/adr/0072). #}
 {#- How the inline profile `profile` holds the field `field`, named by the path
-    `tag`: in a container of `field.capacity`. `Inline` in the tree and a
-    deployment in its own file both answer through this one form. #}
+    `tag`: in a container of `field.capacity` whose layout `sce-portable-bytes`
+    states, so a codec's table can address it (docs/adr/0180, D2). `Inline` in
+    the tree and a deployment in its own file both answer through this one form. #}
 {%- macro holds(runtime, profile, tag, field) %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, {{ field.capacity }}> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = {{ runtime }}::BoundedList<T, {{ field.capacity }}, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 {% elif field.kind == "Str" %}
     type Str = {{ runtime }}::SceString<{{ field.capacity }}, ::sce_forge_runtime::portable::Inline>;
 {% else %}

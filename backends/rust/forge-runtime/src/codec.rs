@@ -70,7 +70,7 @@ pub enum CodecError {
     BufferOverflow,
     /// RFC §synth-5-B repeat / TLV chain primitive: the wire carried
     /// more elements than the codec's declared `sce:max-count` bound
-    /// (the fixed-capacity `heapless::Vec<Body, MAX_COUNT>` backing the
+    /// (the fixed-capacity `BoundedList<Body, MAX_COUNT, Inline>` backing the
     /// list field is full). The no-alloc list representation stores
     /// elements in bounded inline storage rather than a growable heap
     /// `Vec`, so an over-long wire run surfaces as this typed error
@@ -193,7 +193,7 @@ pub enum CodecError {
 }
 
 /// Project an owned list into the bounded inline list
-/// (`heapless::Vec<U, N>`) the borrowed codec view spells, applying `f` to
+/// (`BoundedList<U, N, Inline>`) the borrowed codec view spells, applying `f` to
 /// each element by reference.
 ///
 /// The owned mirror of a bounded list (`<sce:repeat>` / `<sce:tlv-chain>`)
@@ -221,12 +221,12 @@ pub enum CodecError {
 pub fn try_project_bounded<'s, L, T, U, const N: usize>(
     src: &'s L,
     f: impl FnMut(&'s T) -> Result<U, CodecError>,
-) -> Result<crate::heapless::Vec<U, N>, CodecError>
+) -> Result<sce_portable_bytes::BoundedList<U, N, sce_portable_bytes::Inline>, CodecError>
 where
     L: crate::storage::SceList<T>,
     T: 's,
 {
-    let mut out = crate::heapless::Vec::new();
+    let mut out = sce_portable_bytes::BoundedList::new();
     try_project_bounded_into(&mut out, src, f)?;
     Ok(out)
 }
@@ -234,7 +234,7 @@ where
 /// [`try_project_bounded`] into a list the caller already holds, replacing
 /// its contents.
 ///
-/// A `heapless::Vec` moves by copying its whole declared capacity, so the
+/// An inline list moves by copying its whole declared capacity, so the
 /// value-returning projector hands the list back through every layer between
 /// the projection and the encode — the `Result`, the optional wrapper, the
 /// borrowed struct, the variant — copying the declared maximum at each,
@@ -269,7 +269,7 @@ where
 ///
 /// An owned codec encodes straight from its own fields, without projecting
 /// into the borrowed view first. That projection (`try_project_bounded_into`)
-/// is where a list longer than the borrowed `heapless::Vec<_, N>` can hold was
+/// is where a list longer than the borrowed inline list of `N` can hold was
 /// refused with [`CodecError::TooManyElements`], and a growable profile can
 /// hold more than `N` (an inline one is sized to its own advisory capacity,
 /// which may exceed it). Encoding from the owned fields has to raise the
@@ -290,7 +290,7 @@ where
 // ── Owned storage profiles ───────────────────────────────────────
 //
 // A codec's borrowed view decodes `bytes` / `string` / list fields as
-// zero-copy `&'a [u8]` / `&'a str` / `heapless::Vec<_, N>`; its lifetime-free
+// zero-copy `&'a [u8]` / `&'a str` / an inline list of `N`; its lifetime-free
 // owned mirror needs containers that hold those by value. *Which* containers
 // is a policy the owner picks per value rather than a property of the build,
 // so the mirror is `{Codec}Owned<S>` over a storage profile, which answers

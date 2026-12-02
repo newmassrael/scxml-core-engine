@@ -4,7 +4,8 @@
 //! The Rust codec view (ADR 0049): what `{Codec}View` is made of and the
 //! statements that decode one.
 //!
-//! A decoded `{Codec}<'a>` holds each bounded list as a `heapless::Vec<E, N>`,
+//! A decoded `{Codec}<'a>` holds each bounded list inline, as a
+//! `BoundedList<E, N, Inline>`,
 //! so the record is as large as its lists can be and every move of it copies
 //! that. A view holds a list as a [`ListView`](sce_forge_runtime::view::ListView):
 //! the frame from the list's first entry on, how many entries there are, and

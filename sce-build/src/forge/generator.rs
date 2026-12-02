@@ -12367,7 +12367,7 @@ fn codec_variant_body_as_borrowed_fallible(m: &CodecModel, imports: &[ImportCont
 
 /// Whether THIS codec's `{Codec}Owned::as_borrowed` must be fallible
 /// (`try_as_borrowed -> Result`): it holds a bounded `<sce:repeat>` /
-/// `<sce:tlv-chain>` list (owned `Vec` -> borrowed `heapless::Vec<_, N>`
+/// `<sce:tlv-chain>` list (owned `Vec` -> borrowed `BoundedList<_, N, Inline>`
 /// can overflow `N`), or it embeds / variant-dispatches a body whose own
 /// projection is fallible. Codegen-time twin of
 /// `codec_as_borrowed_fallible_recursive` (lib.rs); both share
@@ -14750,7 +14750,7 @@ fn replace_place(text: &str, place: &str, local: &str) -> String {
 ///
 /// Asymmetry with `into_owned`: that consumes `self` (move), this borrows
 /// `&self`, so owned-by-value bodies must `clone()` and bounded lists must
-/// re-bound (owned `Vec` -> borrowed `heapless::Vec<_, N>`) via the shared
+/// re-bound (owned `Vec` -> borrowed `BoundedList<_, N, Inline>`) via the shared
 /// runtime projector `try_project_bounded_into`, which raises
 /// `CodecError::CapacityExceeded` past `N`. Every list field is therefore
 /// fallible (`?`); the enclosing method is `try_as_borrowed_into -> Result`
@@ -14800,7 +14800,7 @@ fn rust_as_borrowed_field_into_stmt(
     };
 
     // Bounded list (repeat / tlv-chain): owned `Vec` -> borrowed
-    // `heapless::Vec<_, N>`, capacity-fallible via the shared projector.
+    // `BoundedList<_, N, Inline>`, capacity-fallible via the shared projector.
     // The per-element projection mirrors the embed cases below: a borrowed
     // fallible body threads its own error, a borrowed infallible body is
     // wrapped in `Ok`, a non-borrowed body is deep-cloned.
@@ -15758,9 +15758,9 @@ fn render_codec(
                         let bare = match lang {
                             crate::generator::Language::Swift => no_swift_emitter("render_codec"),
                             // RFC §synth-5-B B2: no-alloc bounded inline list — Rust
-                            // mirrors the C11 `T elems[MAX]; len` shape via
-                            // `heapless::Vec<T, MAX_COUNT>` (re-exported as
-                            // `HeaplessVec`). Heap-free, so list-bearing codecs
+                            // mirrors the C11 `T elems[MAX]; len` shape via the
+                            // profile's `BoundedList<T, MAX_COUNT, Inline>`, whose
+                            // layout is stated. Heap-free, so list-bearing codecs
                             // reach the pure no_std no-alloc MCU tier. Element
                             // payload stays borrowed (`Body<'a>`) — only the
                             // thin view structs live inline.
@@ -15994,8 +15994,8 @@ fn render_codec(
                         // as-truth — `_len = 0` signals absent).
                         let gated = f.present_if.is_some();
                         // RFC §synth-5-B B3: no-alloc bounded inline TLV chain —
-                        // `heapless::Vec<Entry, MAX_DEPTH>` (re-exported as
-                        // `HeaplessVec`), the Rust mirror of the C11 fixed-buffer
+                        // the profile's `BoundedList<Entry, MAX_DEPTH, Inline>`,
+                        // the Rust mirror of the C11 fixed-buffer
                         // + len shape. The chain bound is `max_depth` (the
                         // declared entry cap). A chain closed by an entry flag is
                         // one entry or more, so its list says so where the value
@@ -21144,8 +21144,8 @@ fn repeat_streaming_decode_stmt(ctx: RepeatDecode<'_>) -> String {
 
     match (lang, count_ref) {
         (Language::Swift, _) => no_swift_emitter("repeat_streaming_decode_stmt"),
-        // Rust: no-alloc bounded inline `heapless::Vec<T, MAX_COUNT>`
-        // (re-exported as `HeaplessVec`). `push` returns `Result<(), T>`
+        // Rust: no-alloc bounded inline `BoundedList<T, MAX_COUNT, Inline>`
+        // at the inline profile. `push` returns `Err(CapacityExceeded)`
         // when the fixed capacity is exceeded, surfaced as the typed
         // `CodecError::TooManyElements` so an over-long wire run fails
         // cleanly instead of allocating. The count source (length-field)
@@ -23194,7 +23194,7 @@ struct TlvChainDecode<'a> {
 /// The destination a Rust codec's `decode_into` fills, spelled where a
 /// list, embed or variant statement writes straight into it.
 ///
-/// A bounded list (`heapless::Vec<T, N>`) and a body embedded by value move by
+/// A bounded list (`BoundedList<T, N, Inline>`) and a body embedded by value move by
 /// copying their whole declared size, so a decode that builds one in a local
 /// and hands it up through `Some(..)`, the struct literal, `Ok(..)` and a
 /// variant wrapper copies the declared maximum at every hop, however little
@@ -23979,7 +23979,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                 indent: "        ",
             });
             // The list is built in the destination field, not in a local that
-            // is later moved into it: a `heapless::Vec` moves by copying its
+            // is later moved into it: an inline list moves by copying its
             // whole capacity, so every hop between the local and the returned
             // value would copy the declared maximum however few entries the
             // wire held. See `RUST_DECODE_OUT`. It is a `Bounded`, filled where

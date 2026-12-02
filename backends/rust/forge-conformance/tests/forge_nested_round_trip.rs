@@ -7,7 +7,7 @@
 // The test-vector sidecar (`codec_*_test.rs`) rejects repeat /
 // tlv-chain / present-if codecs, so it can only round-trip the *infallible*
 // `as_borrowed` (scalar / bytes / string codecs). The `try_as_borrowed` path
-// — `try_project_bounded` over a bounded `heapless::Vec`, plus embed /
+// — `try_project_bounded` over a bounded inline `BoundedList`, plus embed /
 // present-if / list of a *fallible* body — therefore has no sidecar coverage.
 // This test exercises it directly on `codec_nested_parent`, which references
 // the fallible borrowed body `codec_nested_body` three ways (required embed,
@@ -45,14 +45,13 @@ use nested_codecs::codec_nested_body::{CodecNestedBody, CodecNestedBodyOwned};
 use nested_codecs::codec_nested_parent::{CodecNestedParent, CodecNestedParentOwned};
 use nested_codecs::codec_zenoh_locator::{CodecZenohLocator, CodecZenohLocatorOwned};
 use sce_forge_runtime::codec::{
-    Bounded, CodecError, FrameText, Heap, Inline, Maybe, SceCursor, SceList,
+    Bounded, BoundedList, CodecError, FrameText, GrowVec, Heap, Inline, Maybe, SceCursor, SceList,
 };
-use sce_forge_runtime::heapless::Vec as HeaplessVec;
 use sce_forge_runtime::portable::SceString;
 
 /// A borrowed body holding two locators (well under the max-count of 4).
 fn body() -> CodecNestedBody<'static> {
-    let mut locs = HeaplessVec::new();
+    let mut locs = BoundedList::new();
     locs.push(CodecZenohLocator {
         locator_len: 3,
         locator: Bounded::new(FrameText::new("abc")).expect("within the locator's bound"),
@@ -65,20 +64,20 @@ fn body() -> CodecNestedBody<'static> {
     .unwrap();
     CodecNestedBody {
         n: 2,
-        locs: locs.into(),
+        locs: Bounded::new(locs).expect("two locators are within the max-count of 4"),
     }
 }
 
 /// A borrowed parent referencing `body()` all three ways.
 fn parent() -> CodecNestedParent<'static> {
-    let mut body_list = HeaplessVec::new();
+    let mut body_list = BoundedList::new();
     body_list.push(body()).unwrap();
     CodecNestedParent {
         hdr: 0x01, // has_opt = bit 0 set, kept in sync with optional_body
         m: 1,      // count of body_list, kept in sync with its length
         required_body: body(),
         optional_body: Maybe::some(body()),
-        body_list: body_list.into(),
+        body_list: Bounded::new(body_list).expect("one body is within the list's bound"),
     }
 }
 
@@ -222,10 +221,12 @@ fn an_owned_text_past_its_bound_is_no_owned_value() {
         "a 200-byte locator exceeds the declared max-size of 128",
     );
     let at_bound = "l".repeat(128);
-    let locs: Vec<CodecZenohLocatorOwned<Heap>> = vec![CodecZenohLocatorOwned {
-        locator_len: at_bound.len() as u64,
-        locator: Bounded::from_text(&at_bound).expect("128 bytes are within the bound"),
-    }];
+    let locs: GrowVec<CodecZenohLocatorOwned<Heap>> =
+        GrowVec::try_from_vec(vec![CodecZenohLocatorOwned {
+            locator_len: at_bound.len() as u64,
+            locator: Bounded::from_text(&at_bound).expect("128 bytes are within the bound"),
+        }])
+        .expect("a growable list holds any count");
     let body = CodecNestedBodyOwned::<Heap> {
         n: 1,
         locs: Bounded::new(locs).expect("one entry is within the bound"),
@@ -245,19 +246,25 @@ fn an_owned_list_past_its_bound_is_no_owned_value() {
     fn owned_body() -> CodecNestedBodyOwned {
         CodecNestedBodyOwned {
             n: 1,
-            locs: Bounded::new(vec![CodecZenohLocatorOwned {
-                locator_len: 1,
-                // Owned `locator` is the profile's text storage held within
-                // its bound, built through the bounds' door. The container
-                // and `N` infer from the field type (docs/adr/0077 §3).
-                locator: Bounded::from_text("a").unwrap(),
-            }])
+            locs: Bounded::new(
+                GrowVec::try_from_vec(vec![CodecZenohLocatorOwned {
+                    locator_len: 1,
+                    // Owned `locator` is the profile's text storage held within
+                    // its bound, built through the bounds' door. The container
+                    // and `N` infer from the field type (docs/adr/0077 §3).
+                    locator: Bounded::from_text("a").unwrap(),
+                }])
+                .expect("a growable list holds any count"),
+            )
             .expect("one entry is within the bound"),
         }
     }
     assert!(
-        Bounded::<Vec<CodecNestedBodyOwned>, 4>::new((0..5).map(|_| owned_body()).collect())
-            .is_none(),
+        Bounded::<GrowVec<CodecNestedBodyOwned>, 4>::new(
+            GrowVec::try_from_iter((0..5).map(|_| owned_body()))
+                .expect("a growable list holds any count")
+        )
+        .is_none(),
         "body_list of 5 exceeds max-count 4",
     );
     let owned = CodecNestedParentOwned {
@@ -265,8 +272,11 @@ fn an_owned_list_past_its_bound_is_no_owned_value() {
         m: 4,
         required_body: owned_body(),
         optional_body: Maybe::none(),
-        body_list: Bounded::new((0..4).map(|_| owned_body()).collect())
-            .expect("4 entries are within the bound"),
+        body_list: Bounded::new(
+            GrowVec::try_from_iter((0..4).map(|_| owned_body()))
+                .expect("a growable list holds any count"),
+        )
+        .expect("4 entries are within the bound"),
     };
     // Owned text lends its value with its bounds, which compares against a
     // `&str` literal directly.
