@@ -20099,11 +20099,14 @@ fn forge_parent_tag_dispatcher_self_gen_go() {
         disp.contains(&format!("Decode{arm_a_pascal}(cursor, N)")),
         "Go dispatcher decode must pass `N` to arm_a; got:\n{disp}"
     );
-    // RFC §synth-5-B writer-based encode: arm body call threads
-    // the parent sink first, then the dispatch tag (`Encode(w, N)`).
+    // RFC §synth-5-B writer-based encode: the arm body is written into the
+    // parent sink. Arm A says `N` by the field gated on it alone
+    // (docs/adr/0065 §6 R4a), so the dispatcher, printed from its plan, hands
+    // its encode none: the arm reads it off its own value.
     assert!(
-        disp.contains(".Encode(w, N)"),
-        "Go dispatcher encode must pass `w` + `N` to arm body; got:\n{disp}"
+        disp.contains(&format!("{arm_a_id}.EncodeSource(_b.Body(), w)"))
+            && !disp.contains("Encode(w, N)"),
+        "Go dispatcher encode must write arm A's body into `w` and hand it no `N`; got:\n{disp}"
     );
     assert!(
         !disp.contains("s.Header"),
@@ -23747,15 +23750,8 @@ var (
 	gAbsent     = []byte{{@G_ABSENT@}}
 )
 
-// u8 and u16 read an optional value as -1 when it is absent.
+// u8 reads an optional value as -1 when it is absent.
 func u8(p optional.Of[uint8]) int {{
-	if v, ok := p.Get(); ok {{
-		return int(v)
-	}}
-	return -1
-}}
-
-func u16(p optional.Of[uint16]) int {{
 	if v, ok := p.Get(); ok {{
 		return int(v)
 	}}
@@ -23769,10 +23765,24 @@ type entry struct {{
 	tag    int
 }}
 
+// entryOf reads an entry through its methods: the header, the value the arm
+// of its after-marker group holds, -1 for the one the arm does not hold (the
+// entry's value says after_marker by that arm, docs/adr/0065 §6 R4a), and
+// its tag.
+func entryOf(e *entrypkg.CodecChainPrevEntry) entry {{
+	switch a := e.AfterMarker().(type) {{
+	case entrypkg.CodecChainPrevEntryAfterMarkerAfterMarker:
+		return entry{{e.Header(), -1, int(a.LongValue()), u8(e.Tag())}}
+	case entrypkg.CodecChainPrevEntryAfterMarkerNotAfterMarker:
+		return entry{{e.Header(), int(a.ShortValue()), -1, u8(e.Tag())}}
+	}}
+	return entry{{e.Header(), -1, -1, u8(e.Tag())}}
+}}
+
 func shapes(list []entrypkg.CodecChainPrevEntry) []entry {{
 	var out []entry
-	for _, e := range list {{
-		out = append(out, entry{{e.Header, u8(e.ShortValue), u16(e.LongValue), u8(e.Tag)}})
+	for i := range list {{
+		out = append(out, entryOf(&list[i]))
 	}}
 	return out
 }}
