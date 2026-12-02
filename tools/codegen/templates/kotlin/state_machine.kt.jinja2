@@ -303,6 +303,47 @@ class {{ machine_name }}StateMachine(
         }
     }
 {% endif %}
+{% if turn_sample %}
+{% if turn_sample.reads_instant %}
+
+    /**
+     * docs/adr/0172, D3: the clock reading the current turn opened at, which
+     * `_x.now_ms` reads, given by the engine as it opens the turn ([openTurn]).
+     */
+    private var sceNowMs: ULong = 0uL
+{% endif %}
+{% if turn_sample.inputs %}
+
+    /**
+     * docs/adr/0172, D2: each input as the host held it when the current turn
+     * opened, read by every guard and expression of the turn; a ranged input is
+     * held as its number. No value before the first turn, which nothing reads.
+     */
+    private class SceInputs {
+{% for input in turn_sample.inputs %}
+        var {{ input.name }}: {{ input.ty }} = {{ input.unsampled }}
+{% endfor %}
+    }
+
+    private val sceInputs = SceInputs()
+{% endif %}
+
+    /**
+     * docs/adr/0172, D2 and D3: the turn's sample, taken once as the engine opens
+     * the turn, from the clock reading every deadline of the turn is judged
+     * against: the instant, and each input as the host holds it now; an input that
+     * declares a range is answered in a type of its own, and the sample holds its
+     * number (D1a).
+     */
+    override fun openTurn(nowMs: Long) {
+{% if turn_sample.reads_instant %}
+        sceNowMs = nowMs.toULong()
+{% endif %}
+{% for input in turn_sample.inputs %}
+        sceInputs.{{ input.name }} = actions.{{ input.method }}(){{ ".value" if input.ranged else "" }}
+{% endfor %}
+    }
+{% endif %}
 {# The value a saved value `value` reads back as for a variable of the kind
    `kind` and the type `type`, held to its `bound`, `what` naming it in a
    refusal: what a restore reads each variable by (below), and what a test

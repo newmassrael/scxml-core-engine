@@ -40356,7 +40356,7 @@ fn build_procedure_type_map(m: &ProcedureModel) -> std::collections::HashMap<&st
 }
 
 /// Default zero-value for Kotlin types.
-fn kotlin_default(ty: &SceType) -> &'static str {
+pub(crate) fn kotlin_default(ty: &SceType) -> &'static str {
     match ty {
         SceType::Uint8 => "0.toUByte()",
         SceType::Uint16 => "0.toUShort()",

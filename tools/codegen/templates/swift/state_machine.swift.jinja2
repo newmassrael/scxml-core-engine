@@ -302,6 +302,40 @@ public final class {{ machine_name }}Policy: InvocablePolicy {
     /// afterwards would arrive one act too late.
     private let actions: any {{ native_actions_interface }}
 {% endif %}
+{% if turn_sample %}
+{% if turn_sample.reads_instant %}
+
+    /// docs/adr/0172, D3: the clock reading the current turn opened at, which `_x.now_ms`
+    /// reads, given by the engine as it opens the turn (`openTurn`).
+    private var sceNowMs: UInt64 = 0
+{% endif %}
+{% if turn_sample.inputs %}
+
+    /// docs/adr/0172, D2: each input as the host held it when the current turn opened,
+    /// read by every guard and expression of the turn; a ranged input is held as its
+    /// number. No value before the first turn, which nothing reads.
+    private struct SceInputs {
+{% for input in turn_sample.inputs %}
+        var {{ input.name }}: {{ input.ty }} = {{ input.unsampled }}
+{% endfor %}
+    }
+
+    private var sceInputs = SceInputs()
+{% endif %}
+
+    /// docs/adr/0172, D2 and D3: the turn's sample, taken once as the engine opens the
+    /// turn, from the clock reading every deadline of the turn is judged against: the
+    /// instant, and each input as the host holds it now; an input that declares a range
+    /// is answered in a type of its own, and the sample holds its number (D1a).
+    public func openTurn(nowMs: Int64) {
+{% if turn_sample.reads_instant %}
+        self.sceNowMs = UInt64(nowMs)
+{% endif %}
+{% for input in turn_sample.inputs %}
+        self.sceInputs.{{ input.name }} = self.actions.{{ input.method }}(){{ ".value" if input.ranged else "" }}
+{% endfor %}
+    }
+{% endif %}
 {% if event_payload_active %}
 
     // The typed `_event.data` of the event being processed, bound by the policy's

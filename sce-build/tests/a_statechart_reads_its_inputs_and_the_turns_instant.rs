@@ -421,8 +421,8 @@ fn generated_sources(dir: &Path, extensions: &[&str]) -> String {
 }
 
 /// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the source it
-/// wrote for the lanes this file reads the machine of, Rust, C11, C++, Go and Python
-/// (empty for any other lane).
+/// wrote for the lanes this file reads the machine of, Rust, C11, C++, Go, Python, Kotlin
+/// and Swift (empty for any other lane).
 fn generate(lane: &str, doc: &str) -> (bool, String, String) {
     generate_beside(lane, doc, &[])
 }
@@ -442,6 +442,8 @@ fn generate_beside(lane: &str, doc: &str, beside: &[&str]) -> (bool, String, Str
         "cpp" => &["h", "inl"],
         "go" => &["go"],
         "python" => &["py"],
+        "kotlin" => &["kt"],
+        "swift" => &["swift"],
         _ => &[],
     };
     (ok, out, generated_sources(out_dir.path(), extensions))
@@ -538,7 +540,7 @@ fn a_rust_machine_holds_only_the_sample_it_reads() {
 }
 
 /// docs/adr/0172, D7: every generated lane whose machine takes no sample of a turn yet,
-/// all but Rust, C11, C++, Go and Python, refuses an input and a read of the instant by
+/// all but Rust, C11, C++, Go, Python, Kotlin and Swift, refuses an input and a read of the instant by
 /// name, naming the record.
 #[test]
 fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
@@ -547,7 +549,13 @@ fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
         for &language in Language::ALL {
             if matches!(
                 language,
-                Language::Rust | Language::C11 | Language::Cpp | Language::Go | Language::Python
+                Language::Rust
+                    | Language::C11
+                    | Language::Cpp
+                    | Language::Go
+                    | Language::Python
+                    | Language::Kotlin
+                    | Language::Swift
             ) {
                 continue;
             }
@@ -968,6 +976,157 @@ fn a_go_or_python_sample_of_an_enum_input_holds_a_variant_before_the_first_turn(
         "        self.v_status: ProbeStatusEnum = ProbeStatusEnum.OPEN\n",
     ] {
         assert!(python.contains(held), "no `{held}` in:\n{python}");
+    }
+}
+
+/// docs/adr/0172, D2 to D4: the Kotlin machine's host interface answers the input and its
+/// recorder holds the value a test gives it, the machine holds the turn's sample and takes
+/// it in `openTurn`, which the engine calls as it opens the turn, and every read of the
+/// input or the instant is a read of that sample.
+#[test]
+fn a_kotlin_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, kotlin) = generate("kotlin", &well_formed());
+    assert!(ok, "Kotlin generates the machine:\n{out}");
+    for held in [
+        "    fun heardMs(): ULong\n",
+        "fun setHeardMs(value: ULong) {",
+        "override fun heardMs(): ULong =",
+        "private var sceNowMs: ULong = 0uL",
+        "var vHeardMs: ULong = 0uL",
+        "private val sceInputs = SceInputs()",
+        "override fun openTurn(nowMs: Long) {",
+        "sceNowMs = nowMs.toULong()",
+        "sceInputs.vHeardMs = actions.heardMs()\n",
+    ] {
+        assert!(kotlin.contains(held), "no `{held}` in:\n{kotlin}");
+    }
+    // The guard reads the sample, besides the line that takes it, and the instant is
+    // read by the guard besides its declaration and the line that takes it.
+    assert!(count(&kotlin, "sceInputs.vHeardMs") >= 2, "{kotlin}");
+    assert!(count(&kotlin, "sceNowMs") >= 3, "{kotlin}");
+}
+
+/// docs/adr/0172, D1a: a Kotlin host answers an input that declares a range in a type of
+/// its own, made only through its checked `of`, and the sample holds the number it
+/// carries; an input that declares none is answered in its own type.
+#[test]
+fn a_kotlin_host_answers_a_ranged_input_in_a_type_of_its_own() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, kotlin) = generate("kotlin", &ranged);
+    assert!(ok, "Kotlin generates the machine:\n{out}");
+    for held in [
+        "value class ProbeInputHeardMs private constructor(val value: ULong) {",
+        "const val MIN: ULong = 1u\n",
+        "const val MAX: ULong = 9223372036854775807u\n",
+        "fun of(value: ULong): ProbeInputHeardMs? = if (value >= MIN && value <= MAX) ProbeInputHeardMs(value) else null",
+        "    fun heardMs(): ProbeInputHeardMs\n",
+        "sceInputs.vHeardMs = actions.heardMs().value\n",
+        "var vHeardMs: ULong = 0uL",
+    ] {
+        assert!(kotlin.contains(held), "no `{held}` in:\n{kotlin}");
+    }
+    let (ok, out, kotlin) = generate("kotlin", &well_formed());
+    assert!(ok, "Kotlin generates the machine:\n{out}");
+    assert!(
+        !kotlin.contains("ProbeInputHeardMs"),
+        "an input that declares no range is answered in its own type:\n{kotlin}"
+    );
+}
+
+/// docs/adr/0172, D2 to D4: the Swift machine's host protocol answers the input and its
+/// recorder holds the value a test gives it, the policy holds the turn's sample and takes
+/// it in `openTurn`, which the engine calls as it opens the turn, and every read of the
+/// input or the instant is a read of that sample.
+#[test]
+fn a_swift_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, swift) = generate("swift", &well_formed());
+    assert!(ok, "Swift generates the machine:\n{out}");
+    for held in [
+        "    func heardMs() -> UInt64\n",
+        "public func setHeardMs(_ value: UInt64) {",
+        "public func heardMs() -> UInt64 {",
+        "private var sceNowMs: UInt64 = 0",
+        "var vHeardMs: UInt64 = 0",
+        "private var sceInputs = SceInputs()",
+        "public func openTurn(nowMs: Int64) {",
+        "self.sceNowMs = UInt64(nowMs)",
+        "self.sceInputs.vHeardMs = self.actions.heardMs()\n",
+    ] {
+        assert!(swift.contains(held), "no `{held}` in:\n{swift}");
+    }
+    // The guard reads the sample, besides the line that takes it, and the instant too.
+    assert!(count(&swift, "self.sceInputs.vHeardMs") >= 2, "{swift}");
+    assert!(count(&swift, "self.sceNowMs") >= 2, "{swift}");
+}
+
+/// docs/adr/0172, D1a: a Swift host answers an input that declares a range in a type of
+/// its own, made only through its failable initializer, and the sample holds the number
+/// it carries; an input that declares none is answered in its own type.
+#[test]
+fn a_swift_host_answers_a_ranged_input_in_a_type_of_its_own() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, swift) = generate("swift", &ranged);
+    assert!(ok, "Swift generates the machine:\n{out}");
+    for held in [
+        "public struct ProbeInputHeardMs: Hashable, Sendable {",
+        "public static let range: ClosedRange<UInt64> = 1...9223372036854775807\n",
+        "public init?(_ value: UInt64) {",
+        "    func heardMs() -> ProbeInputHeardMs\n",
+        "self.sceInputs.vHeardMs = self.actions.heardMs().value\n",
+        "var vHeardMs: UInt64 = 0",
+    ] {
+        assert!(swift.contains(held), "no `{held}` in:\n{swift}");
+    }
+    let (ok, out, swift) = generate("swift", &well_formed());
+    assert!(ok, "Swift generates the machine:\n{out}");
+    assert!(
+        !swift.contains("ProbeInputHeardMs"),
+        "an input that declares no range is answered in its own type:\n{swift}"
+    );
+}
+
+/// A Kotlin machine and a Swift policy hold only the sample they read: no instant for one
+/// that reads an input alone, no input for one that reads the instant alone, and no
+/// `openTurn` of their own for one that reads neither, which keeps the engine's, taking
+/// nothing.
+#[test]
+fn a_kotlin_machine_and_a_swift_policy_hold_only_the_sample_they_read() {
+    let neither = instant_only().replace("_x.now_ms &lt; lease_ms", "lease_ms &gt; 0");
+    for (lane, opens, instant, inputs) in [
+        (
+            "kotlin",
+            "override fun openTurn(nowMs: Long) {",
+            "sceNowMs",
+            "sceInputs",
+        ),
+        (
+            "swift",
+            "public func openTurn(nowMs: Int64) {",
+            "sceNowMs",
+            "sceInputs",
+        ),
+    ] {
+        let (ok, out, code) = generate(lane, &input_only());
+        assert!(ok, "{lane} generates the machine:\n{out}");
+        assert!(
+            code.contains(opens) && code.contains(inputs),
+            "{lane}:\n{code}"
+        );
+        assert!(!code.contains(instant), "{lane}:\n{code}");
+
+        let (ok, out, code) = generate(lane, &instant_only());
+        assert!(ok, "{lane} generates the machine:\n{out}");
+        assert!(
+            code.contains(opens) && code.contains(instant),
+            "{lane}:\n{code}"
+        );
+        assert!(!code.contains(inputs), "{lane}:\n{code}");
+
+        let (ok, out, code) = generate(lane, &neither);
+        assert!(ok, "{lane} generates the machine:\n{out}");
+        for absent in ["openTurn(", instant, inputs] {
+            assert!(!code.contains(absent), "{lane}: `{absent}` in:\n{code}");
+        }
     }
 }
 
