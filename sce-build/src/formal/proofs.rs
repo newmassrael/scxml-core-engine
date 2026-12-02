@@ -352,32 +352,7 @@ pub fn declared(manifest: &Manifest, root: &Path, contracted: &[String]) -> Vec<
 /// The root of the Git work tree that holds `manifest`, which a proofs manifest's
 /// paths are read from.
 pub fn root_of(manifest: &Path) -> Result<PathBuf, FormalError> {
-    let dir = manifest
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let ran = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(|e| FormalError::ToolUnavailable {
-            tool: "git".to_string(),
-            detail: format!(
-                "cannot run git to find the work tree of {}: {e}",
-                manifest.display()
-            ),
-        })?;
-    if !ran.status.success() {
-        return Err(FormalError::Declaration {
-            manifest: manifest.display().to_string(),
-            problems: vec![format!(
-                "is in no Git work tree, and a proofs manifest is read from the root of the one that holds it: {}",
-                String::from_utf8_lossy(&ran.stderr).trim()
-            )],
-        });
-    }
-    Ok(PathBuf::from(String::from_utf8_lossy(&ran.stdout).trim()))
+    super::work_tree_root(manifest, "a proofs manifest")
 }
 
 /// What a file that carries a contract Verus reads holds: the attribute its contracts stand
@@ -468,11 +443,7 @@ fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
 /// build's target directory, the one `CARGO_TARGET_DIR` names, or the work
 /// tree's `target` where it names none.
 pub fn log_dir(root: &Path, target: Option<&std::ffi::OsStr>) -> PathBuf {
-    target
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target"))
-        .join("formal")
-        .join("verus")
+    super::log_dir_of(root, target, "verus")
 }
 
 /// The file the whole output of one run of `file`'s proof is kept in, at the

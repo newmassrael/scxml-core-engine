@@ -17008,6 +17008,30 @@ enum FormalCommand {
         #[arg(long)]
         manifest: PathBuf,
     },
+    /// Prove every implementation of a seam a seams manifest declares, with the
+    /// pinned Kani (docs/adr/0170, D4 to D6).
+    ///
+    /// Each body is read against the completeness condition in its crate as the
+    /// Rust release Kani runs on expands it, before any harness runs; a body it
+    /// refuses is `formal/seam-harness-incomplete` (exit 1). The generated
+    /// harness of the init and of each operation must then hold, every cover
+    /// must be satisfied, and each mutant must be refused, by the condition, by
+    /// a harness or by a cover (`formal/verdict`, exit 1). Paths are read from
+    /// the root of the Git work tree that holds the manifest.
+    Seams {
+        /// The seams manifest (`schemas/sce-formal-seams.v1.schema.json`).
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Write every seam document of the work tree, one line each, with each
+        /// implementation the manifest names of it (`<document> <lane> <crate>
+        /// <type>`), and judge nothing.
+        #[arg(long)]
+        list: bool,
+        /// The megabytes of data Kani and each process it starts may use, or
+        /// `auto` (what this process may use).
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::memory_spec)]
+        memory: crate::formal::tlaps::ProcessMemory,
+    },
     /// Judge every recorded run of the code a traces manifest declares a
     /// behaviour of the model it names, with the pinned TLC (docs/adr/0115, D4
     /// and D8).
@@ -17377,6 +17401,34 @@ fn cmd_formal(judge: FormalCommand) {
         FormalCommand::Proofs { manifest } => {
             if let Err(err) = judged(|report| crate::formal::proofs::check(&manifest, report)) {
                 leave(err);
+            }
+        }
+        FormalCommand::Seams {
+            manifest,
+            list,
+            memory,
+        } => {
+            use crate::formal::{seams, tlaps};
+            if list {
+                match seams::list(&manifest) {
+                    Ok(lines) => {
+                        for line in &lines {
+                            out_line(line);
+                        }
+                    }
+                    Err(err) => leave(err),
+                }
+            } else {
+                let options = seams::Options {
+                    megabytes: tlaps::Budget::of(
+                        tlaps::Jobs::Count(std::num::NonZeroUsize::MIN),
+                        memory,
+                    )
+                    .megabytes,
+                };
+                if let Err(err) = judged(|report| seams::check(&manifest, &options, report)) {
+                    leave(err);
+                }
             }
         }
         FormalCommand::Traces {
