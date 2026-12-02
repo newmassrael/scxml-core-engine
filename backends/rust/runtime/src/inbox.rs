@@ -1090,27 +1090,38 @@ impl<P: StatePolicy, const N: usize, W: Hal> BoundedInbox<P, N, W> {
         #[cfg(feature = "std")]
         let input = self.addressed(input)?;
         if let Err(input) = self.queue.enqueue(input) {
-            // A count that stops at its ceiling rather than wraps to zero, which
-            // would read as no refusal at all. The compare-exchange loop is the
-            // saturating step every toolchain from the workspace's
-            // `rust-version` on spells the same way (`fetch_update` is renamed
-            // in later ones, and its new name is newer than that version).
-            let mut count = self.refused.load(Ordering::Relaxed);
-            while count != usize::MAX {
-                match self.refused.compare_exchange_weak(
-                    count,
-                    count + 1,
-                    Ordering::Relaxed,
-                    Ordering::Relaxed,
-                ) {
-                    Ok(_) => break,
-                    Err(seen) => count = seen,
-                }
-            }
+            self.count_refusal();
             return Err(InboxRefusal::Full(input));
         }
         W::wake();
         Ok(())
+    }
+
+    /// Count one post refused because the inbox was full, as
+    /// [`post`](Self::post) counts each it refuses so. A host that drives the
+    /// door's operations one at a time and decides a post as refused for room
+    /// where the door's promise allows it, though this inbox had room for it
+    /// then, counts the refusal it gave here (docs/adr/0178, D5), so
+    /// [`refused_posts`](Self::refused_posts) reads every refusal a poster was
+    /// given.
+    pub fn count_refusal(&self) {
+        // A count that stops at its ceiling rather than wraps to zero, which
+        // would read as no refusal at all. The compare-exchange loop is the
+        // saturating step every toolchain from the workspace's `rust-version`
+        // on spells the same way (`fetch_update` is renamed in later ones, and
+        // its new name is newer than that version).
+        let mut count = self.refused.load(Ordering::Relaxed);
+        while count != usize::MAX {
+            match self.refused.compare_exchange_weak(
+                count,
+                count + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(seen) => count = seen,
+            }
+        }
     }
 
     /// How many posts this inbox refused because it was full: what a poster

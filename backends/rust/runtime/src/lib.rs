@@ -99,6 +99,11 @@
 //!   format `sce-codegen formal traces` judges against the document's model
 //!   (docs/adr/0115, D4 and D8); asks for `std`. No default asks for it, and
 //!   without it the engine holds no field and makes no call for it.
+//! - `inbox-port`: `EngineState::set_inbox_port` and the `inbox_port` module,
+//!   which tell a host each item that enters a machine's external queue and
+//!   whether a drain of its inbox put it there (docs/adr/0147, D3); asks for
+//!   `std`. No default asks for it, and without it the engine holds no field
+//!   and makes no call for it.
 //! - `test-component`: the take step of a test component
 //!   (docs/SCE_TEST_PROFILE.md §4.4, P4 step 1), which the shared microstep
 //!   runs over the selected transitions before it exits anything, and the
@@ -534,6 +539,9 @@ pub mod host_processor;
 pub mod http;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 pub mod inbox;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+#[cfg(feature = "inbox-port")]
+pub mod inbox_port;
 /// §scxml-6.4 invoke lifecycle helpers.
 ///
 /// SCE Protocol-Synthesis RFC §synth-5-J-2: whole-module gated to `!no_std`. `<invoke>` is
