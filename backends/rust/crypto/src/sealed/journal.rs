@@ -40,8 +40,8 @@ use sce_forge_runtime::cbor::{
 use sce_forge_runtime::codec::{CodecError, SceCursor};
 use sce_rust_session_store::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Failure, Journal,
-    JournalEntry, JournalPage, JournalStore, Observation, ObservedActor, ObservedRead, Person,
-    Read, SessionStore, Stream, StreamName,
+    JournalEntry, JournalPage, JournalStore, Observation, ObservedActor, ObservedRead,
+    OriginPastBound, Person, Read, SessionStore, Stream, StreamName,
 };
 use zeroize::Zeroizing;
 
@@ -489,6 +489,9 @@ impl<S: JournalStore> JournalStore for Sealed<S> {
         if !fact.read.is_empty() {
             return Err(Failure::new(ObservedRead));
         }
+        // The wrapped store is given the id's digest, which is within the bound
+        // whatever the id: the bound is the id's, judged here.
+        OriginPastBound::judge(origin).map_err(Failure::new)?;
         let stream = Stream::Observed { name };
         let sealed = SealedFact {
             sealed: self,

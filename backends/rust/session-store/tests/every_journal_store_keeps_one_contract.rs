@@ -21,6 +21,7 @@ macro_rules! kit {
                 a_moment_is_never_below_the_one_before_it,
                 an_answer_as_of_a_position_does_not_change,
                 an_observed_entry_is_kept_once_for_its_origin,
+                an_origin_id_is_held_to_its_bound,
                 a_session_and_an_observed_stream_share_no_name,
                 a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither,
                 a_fact_is_kept_with_the_bytes_made_for_its_position,

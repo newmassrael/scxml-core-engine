@@ -14,8 +14,8 @@ use crate::audit::{
 use crate::batch::{Batched, Committed, Decided};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
-    JournalStore, Observation, ObservedActor, ObservedRead, ObservedStream, PastHorizon,
-    SessionsStream, Stream, StreamName,
+    JournalStore, Observation, ObservedActor, ObservedRead, ObservedStream, OriginPastBound,
+    PastHorizon, SessionsStream, Stream, StreamName,
 };
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
 use crate::membership::judge::{self, Judged};
@@ -1602,6 +1602,7 @@ impl JournalStore for MemoryStore {
         if !fact.read.is_empty() {
             return Err(Failure::new(ObservedRead));
         }
+        OriginPastBound::judge(origin).map_err(Failure::new)?;
         let mut records = self.records();
         let kept = (name.to_string(), origin.to_string());
         if let Some(position) = records.journal_origins.get(&kept) {

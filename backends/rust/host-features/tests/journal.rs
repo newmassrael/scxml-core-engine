@@ -13,7 +13,7 @@ use sce_rust_host_features::{
     HttpRequest, HttpResponse, Invocation, JournalStore, MemoryStore, NamedBounds, Outcome, Params,
     ReferenceHost, ScriptedClock, Transport, TransportFailure,
 };
-use sce_rust_session_store::{Fact, FactData, Journal, SessionStore, Write};
+use sce_rust_session_store::{Fact, FactData, Journal, SessionStore, Write, ORIGIN_BYTES};
 use serde_json::Value;
 
 struct Unreachable;
@@ -228,10 +228,16 @@ fn the_stream_of_a_pools_one_session_is_read_under_the_empty_key() {
 /// held to `journal_origin`, a bound of its own. An id at the library's bound is
 /// answered as the other system gave it; a host given a smaller bound than an id
 /// its page holds answers `response_too_large`, as for a page past its bytes.
+/// The library's bound is the store's (`sce_rust_session_store::ORIGIN_BYTES`).
 /// Red if the host writes the page by the page's bytes alone, or with no bound
 /// of the origin id.
 #[test]
 fn an_origin_id_is_answered_within_its_bound() {
+    assert_eq!(
+        NamedBounds::LIBRARY.journal_origin,
+        ORIGIN_BYTES,
+        "the library's bound of an origin id is the one the store keeps"
+    );
     let store = Arc::new(MemoryStore::new());
     let longest = "o".repeat(NamedBounds::LIBRARY.journal_origin);
     store

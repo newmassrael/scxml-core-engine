@@ -31,6 +31,8 @@
 //!   and then position, is the same after later writes, and is refused above the horizon.
 //! * [`an_observed_entry_is_kept_once_for_its_origin`]: one entry for a stream and an origin id,
 //!   whoever asks and however often.
+//! * [`an_origin_id_is_held_to_its_bound`] (D6): an origin id of at most [`ORIGIN_BYTES`] bytes is
+//!   kept as given, and an observation whose id is longer is refused.
 //! * [`a_session_and_an_observed_stream_share_no_name`]: a session's write appends to no observed
 //!   stream, nor an observation to a machine's.
 //! * [`a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither`] (`NothingLost`): a
@@ -62,6 +64,7 @@ use crate::batch::{Batched, Committed, Decided};
 use crate::journal::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Journal,
     JournalEntry, JournalPage, JournalStore, Observation, PastHorizon, Read, Stream, StreamName,
+    ORIGIN_BYTES,
 };
 use crate::outbox::{Append, Write, Written};
 use crate::{Conflict, Failure, Lease, SessionStore, Stored, WriteError, LATEST_MOMENT};
@@ -1064,6 +1067,44 @@ pub fn an_observed_entry_is_kept_once_for_its_origin<H: JournalHarness>(harness:
     assert_eq!(texts(&all_of(&store, bank)), ["one", "two", "three"]);
 }
 
+/// ADR 0114, D6 (amended 2026-12-02): an origin id holds at most [`ORIGIN_BYTES`] bytes. One at the
+/// bound is kept and read as given; one a byte past it, or of no more characters than the bound
+/// but more bytes, is refused and appends nothing, whatever the stream holds.
+pub fn an_origin_id_is_held_to_its_bound(harness: &impl JournalHarness) {
+    let store = harness.handle();
+    let longest = "o".repeat(ORIGIN_BYTES);
+    let kept = store
+        .observe("bank", &longest, &fact(b"at the bound"), 1_000)
+        .expect("an observation whose origin id is at its bound");
+    assert!(matches!(kept, Observation::Kept { .. }), "{kept:?}");
+    let before = all(&store);
+    assert_eq!(
+        before
+            .iter()
+            .map(|entry| entry.origin.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some(longest.as_str())],
+        "an origin id at its bound is kept as given"
+    );
+    let past = format!("{longest}o");
+    assert!(
+        store
+            .observe("bank", &past, &fact(b"past the bound"), 2_000)
+            .is_err(),
+        "an origin id past its bound was kept"
+    );
+    // Two bytes a character: as many characters as the bound allows bytes
+    // less one, and two bytes past it.
+    let wide = "\u{e9}".repeat(ORIGIN_BYTES / 2 + 1);
+    assert!(
+        store
+            .observe("bank", &wide, &fact(b"past the bound in bytes"), 3_000)
+            .is_err(),
+        "an origin id past its bound in bytes was kept"
+    );
+    assert_eq!(all(&store), before, "a refused observation appended");
+}
+
 /// ADR 0114, D6: no session appends to an observed stream. A write that would append under the name
 /// of one is refused, its state with it, and an observation under the name of a machine whose
 /// sessions made entries; a write that appends nothing is of no stream.
@@ -1641,7 +1682,7 @@ mod tests {
     use crate::journal::recorded;
     use crate::{
         AcquireError, Due, LeaseError, MemoryStore, ObservedActor, ObservedRead, ObservedStream,
-        SessionsStream,
+        OriginPastBound, SessionsStream,
     };
 
     /// How a store breaks the contract, if it does.
@@ -1666,6 +1707,8 @@ mod tests {
         ForgetsWhoAFactWasSaidFor,
         /// What a fact was decided having read is not kept.
         ForgetsWhatAFactRead,
+        /// An origin id past its bound is kept.
+        KeepsAnOriginPastItsBound,
     }
 
     /// A store that numbers the entries of a transaction as it begins and makes them visible as it
@@ -1973,6 +2016,9 @@ mod tests {
             if !fact.read.is_empty() {
                 return Err(Failure::new(ObservedRead));
             }
+            if self.breach != Breach::KeepsAnOriginPastItsBound {
+                OriginPastBound::judge(origin).map_err(Failure::new)?;
+            }
             let mut numbers = self.numbers();
             let stream = Stream::Observed { name };
             for entry in numbers.entries.values() {
@@ -2093,6 +2139,7 @@ mod tests {
         a_moment_is_never_below_the_one_before_it,
         an_answer_as_of_a_position_does_not_change,
         an_observed_entry_is_kept_once_for_its_origin,
+        an_origin_id_is_held_to_its_bound,
         a_session_and_an_observed_stream_share_no_name,
         a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither,
         a_fact_is_kept_with_the_bytes_made_for_its_position,
@@ -2168,6 +2215,12 @@ mod tests {
         super::what_a_fact_was_decided_having_read_is_kept_with_it(&broken(
             Breach::ForgetsWhatAFactRead,
         ));
+    }
+
+    #[test]
+    #[should_panic(expected = "an origin id past its bound was kept")]
+    fn a_store_that_keeps_an_origin_past_its_bound_is_refused() {
+        super::an_origin_id_is_held_to_its_bound(&broken(Breach::KeepsAnOriginPastItsBound));
     }
 
     #[test]

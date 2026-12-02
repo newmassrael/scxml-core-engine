@@ -15,7 +15,8 @@
 //! * **A stream is a session, and nobody else appends to it**: the machine and the key of the
 //!   session whose write made the entry ([`Stream::Session`]). The one other kind of stream is
 //!   **observed** ([`Stream::Observed`]): another system's facts, which only
-//!   [`JournalStore::observe`] appends, one entry for each id the other system gave. A stream's
+//!   [`JournalStore::observe`] appends, one entry for each id the other system gave, which holds at
+//!   most [`ORIGIN_BYTES`] bytes ([`OriginPastBound`]). A stream's
 //!   kind is part of what names it, so nobody says it twice; and one name is never both a machine's
 //!   and an observed stream's in one journal, so a name alone still says which it is: the store
 //!   refuses a write that would append under an observed stream's name ([`ObservedStream`]) and an
@@ -497,6 +498,49 @@ impl fmt::Display for SessionsStream {
 
 impl Error for SessionsStream {}
 
+/// The most bytes an origin id holds: the id another system gave an observed entry (ADR 0114, D6,
+/// amended 2026-12-02), an external id as a key or a transaction's id is. A page of the journal a
+/// machine reads holds the id of each of its entries inline, so an id the store kept unbounded
+/// would make every page as large as its longest id times its entries; the build bounds the id of
+/// the record a machine reads a page into by `journal_origin`, this number unless a deployment
+/// moves it.
+pub const ORIGIN_BYTES: usize = 256;
+
+/// Why a store refused an observation: the origin id the other system gave it holds more than
+/// [`ORIGIN_BYTES`] bytes (ADR 0114, D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OriginPastBound {
+    /// How many bytes the id holds.
+    pub bytes: usize,
+}
+
+impl OriginPastBound {
+    /// Refused when `origin` holds more than [`ORIGIN_BYTES`] bytes: what every store asks of an
+    /// observation before it reads what the stream holds, so an id past the bound is refused
+    /// whatever the stream holds.
+    pub fn judge(origin: &str) -> Result<(), Self> {
+        if origin.len() > ORIGIN_BYTES {
+            return Err(Self {
+                bytes: origin.len(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for OriginPastBound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the origin id is {} bytes, and the id another system gives an observed entry holds at \
+             most {ORIGIN_BYTES}",
+            self.bytes
+        )
+    }
+}
+
+impl Error for OriginPastBound {}
+
 /// Why a store refused an observation: it names who it was said for, and another system's fact was
 /// said for no instance of this server (ADR 0116, D7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -602,9 +646,10 @@ pub trait JournalStore: SessionStore {
     /// is written.
     ///
     /// Refused ([`SessionsStream`]) when a machine of that name has entries in the journal,
-    /// ([`ObservedActor`]) when the fact names who it was said for ([`Fact::actor`]), and
-    /// ([`ObservedRead`]) when it names a journal it was decided having read ([`Fact::read`]),
-    /// whatever the stream holds.
+    /// ([`ObservedActor`]) when the fact names who it was said for ([`Fact::actor`]),
+    /// ([`ObservedRead`]) when it names a journal it was decided having read ([`Fact::read`]), and
+    /// ([`OriginPastBound`]) when `origin` holds more than [`ORIGIN_BYTES`] bytes, whatever the
+    /// stream holds.
     fn observe(
         &self,
         name: &str,

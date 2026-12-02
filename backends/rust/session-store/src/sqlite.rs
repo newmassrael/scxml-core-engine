@@ -20,7 +20,7 @@ use crate::credentials::{
 use crate::journal::{
     holds_from, recorded, ActorName, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry,
     JournalPage, JournalStore, Observation, ObservedActor, ObservedRead, ObservedStream,
-    PastHorizon, Read, SessionsStream, Stream, StreamName,
+    OriginPastBound, PastHorizon, Read, SessionsStream, Stream, StreamName,
 };
 use crate::keys::{KeyRow, KeyState, KeyStore, KeyUse};
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
@@ -2649,6 +2649,7 @@ impl JournalStore for SqliteStore {
         if !fact.read.is_empty() {
             return Err(Failure::new(ObservedRead));
         }
+        OriginPastBound::judge(origin).map_err(Failure::new)?;
         let mut connection = self.connection();
         let transaction = begin(&mut connection)?;
         let held: Option<u64> = transaction
