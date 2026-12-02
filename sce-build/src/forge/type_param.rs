@@ -900,7 +900,22 @@ pub fn hold_root(parsed: &ParsedForge, doc_name: &str) -> Result<(), Located<For
         "the command line (--type-arg, --bound-arg, --algorithm-arg)",
         &document,
     )
-    .map_err(|refused| Located::new(refused.into(), doc_name, None, None))?;
+    .map_err(|refused| {
+        // A parameter the command line gives no argument is declared in this
+        // document, so the refusal is placed on its declaration, the line that
+        // writes its name (the record's `actual`, SCE_ERROR_CONTRACT.md §2.2).
+        // An argument the line gives is written on no line of the document.
+        let line = match &refused {
+            ImportError::ArgumentMissing { parameter, .. } => parsed
+                .parameters
+                .each()
+                .into_iter()
+                .find(|(name, _, _)| *name == parameter.as_str())
+                .and_then(|(_, _, line)| line),
+            _ => None,
+        };
+        Located::new(refused.into(), doc_name, line, None)
+    })?;
     Err(Located::new(
         no_instance(&document).into(),
         doc_name,

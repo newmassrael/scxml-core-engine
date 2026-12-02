@@ -484,6 +484,19 @@ fn the_command_line_binds_the_root_document_alone() {
     let (ok, said) = codegen(&["generate", "-l", "rust", "--type-arg", "E=uint64"]);
     assert!(!ok, "{said}");
     assert!(said.contains("type-param/argument-missing"), "{said}");
+    // It is placed on the declaration of the parameter it names, the line
+    // that writes the record's `actual` (SCE_ERROR_CONTRACT.md §2.2).
+    let declared = generic_entry()
+        .lines()
+        .position(|line| line.contains(r#"<sce:bound-param name="N""#))
+        .map(|at| at as u64 + 1);
+    let placed: Vec<Option<u64>> = said
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .filter(|record| record["code"] == "type-param/argument-missing")
+        .map(|record| record["location"]["line"].as_u64())
+        .collect();
+    assert_eq!(placed, [declared], "{said}");
     // A flag that names no parameter of the document.
     let (ok, said) = codegen(&[
         "generate",
