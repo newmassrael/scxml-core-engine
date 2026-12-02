@@ -1,10 +1,11 @@
 # ADR 0170 — A seam is a document of its operations, its abstract state, its world and their contracts, and a generated harness proves each body by induction under a checked condition that makes the proof complete
 
-- Status: Accepted (2026-11-29) by the main session under the owner's standing rule for this line of records ("비용무시하고
-  가장장기적으로 올바르고, 학술적으로 교과서적이고, 궁극적인 구조로", ADR 0156's acceptance), after an independent review
-  whose fifteen amendments are all taken (section "Review", which names where). Proposed the same day as 0169, renumbered
-  0170 before landing because ADR 0169, "Every document carries the proof obligations its generator derives ...",
-  took that number, and revised to depend on it (section "Review", "Reconciled with ADR 0169").
+- Status: Accepted (2026-11-29) by the main session under the owner's standing rule for this line of records (cost
+  ignored, the most long-term correct structure, textbook in its academic foundations, ultimate: the reading of the
+  sentence ADR 0156's acceptance quotes word for word), after an independent review whose fifteen amendments are all
+  taken (section "Review", which names where). Proposed the same day as 0169, renumbered 0170 before landing
+  because ADR 0169, "Every document carries the proof obligations its generator derives ...", took that number, and
+  revised to depend on it (section "Review", "Reconciled with ADR 0169").
 - Date: 2026-11-29
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
