@@ -4920,18 +4920,24 @@ What a codec reads, refuses and writes does not change in either.
   `table::FrameBytes<'f>` and `table::FrameText<'f>`, which deref to `[u8]` and `str`, in place of a slice and a
   `&str`; a lent value made by hand takes them by `FrameBytes::new(bytes)` and `FrameText::new(text)`.
 - **The inline profile holds a list in `sce_portable_bytes::BoundedList<T, N, Inline>`**, the type the borrowed
-  value already spells, so an owned value and its borrowed form hold one list type.
+  value already spells, so an owned value and its borrowed form hold one list type. It reads as the
+  `heapless::Vec` it replaces: `capacity()` is `N` (in `Heap` storage, the slots allocated so far, never past `N`).
 - **`--printed <codec,..>` (Rust, with `--inline-decode-for`) names the codecs a build keeps printed off its hot
   path**, checked against the set as the hot roots are. `--inline-decode-for=` with no codec names an empty hot set:
   every codec is then a table where its forms allow.
 - **Every codec that takes a profile declares `{Codec}Stated`**, what a table of its value, or of a codec it holds,
   asks of a profile beside `{Codec}Storage`: `table::StatedProfile`, `StatesBytes`, `StatesStr` or `StatesList`
   for each variable field's tag, and each held codec's `{Codec}Stated`. It is declared in every build, and
-  `{Codec}Storage`, `{Codec}LentStorage` and `{Codec}From<'f>` ask none of it, so no public type depends on the
-  build's lists. A read or a write through a table asks it where it is: the decode and read functions of a codec read
-  by its table, and of a codec that holds one, are bounded `where S: {Codec}From<'f> + {Codec}Stated +
-  table::LendsFor<'f>`, and the `encode` and `encode_to_vec` of a codec written by its table `where S:
-  {Codec}Stated`. Code generic over `S: {Codec}Storage` that calls them adds the same bound. The runtime's `Heap`,
+  `{Codec}Storage`, `{Codec}LentStorage` and `{Codec}From<'f>` do not name it, so no public type depends on the
+  build's lists.
+- **A codec's `encode` and `encode_to_vec` ask `where S: {Codec}Write`**, a trait declared beside `{Codec}From<'f>`,
+  and its decode and read functions ask `where S: {Codec}From<'f>` as before; the signatures are the same in every
+  build. Each trait carries a hidden method that reads or writes the value in the form its build gives it, and its
+  blanket impl is where the form shows: where the build reads and writes the value by its table, the impl of
+  `{Codec}From<'f>` asks `{Codec}Stated + table::LendsFor<'f>` and that of `{Codec}Write` asks `{Codec}Stated`;
+  elsewhere they ask what `{Codec}Storage` and `{Codec}From<'f>` ask. A codec that holds a table codec asks it
+  through its own `{Codec}From<'f>`, which names the held codec's. Code generic over `S: {Codec}Storage` that calls
+  `encode` adds `S: {Codec}Write`, which every profile has where the codec is printed. The runtime's `Heap`,
   `Inline` and `Lent` state themselves, and a deployment generated with the tree's lists states its own. A profile
   written by hand that holds a table codec implements `StatedProfile` and `LendsFor`, both `unsafe` to implement,
   under the safety conditions their docs give, and answers with containers whose layout is stated; one that answers
@@ -4941,10 +4947,11 @@ What a codec reads, refuses and writes does not change in either.
   counted (`table::write`, `table::measure`), and `table::TableLayout<'f>`, through which a frame of `'f` is
   read. Both are sealed: only generated code implements them. A consumer calls the codec's own methods, which are
   one call of an entry point each.
-- **A codec no table states stays printed and its unit says why** in a comment above its impls, `is printed, not
-  read and written through a table of its value's layout`, followed by the reason: an encoding that is not
-  positional, flag inputs its caller hands it, a gate that decides a group, a chain, a variant, a field of bits within
-  a byte, a list held to a law, or a codec it holds whose value states no layout.
+- **A codec no table states stays printed and its unit says why** in a comment above its impls, in every build, `is
+  not a table of its value's layout`, followed by the reason: an encoding that is not positional, flag inputs its
+  caller hands it, a gate that decides a group, a chain, a variant, a field of bits within a byte, or a list held to a
+  law. The reason is the codec's own: a codec it holds counts as one a table states, and says in its own unit where
+  it is not. A codec a build keeps printed by its lists, or that holds a printed one, has no such comment.
 - **`sce-codegen deployment` takes `--inline-decode-for` and `--printed`** with the `generate` that wrote the tree
   it serves, and checks them against the same set. Given them, the deployment's file holds the `unsafe impl`s of
   `StatedProfile` and `LendsFor` and of `StatesList` for each list it caps; given neither, it is as before.

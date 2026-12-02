@@ -23,15 +23,16 @@
   `TableType`, which has no lifetime and through which a value is written and counted, and `TableLayout<'f>`, through
   which a frame of `'f` is read; a profile states its lists for each entry type (`StatesList`) as it states its byte
   strings and texts, and `LendsFor<'f>` says which frames it reads; what a table asks of a profile is the codec's
-  `{Codec}Stated`, declared in every build beside its storage traits, which ask none of it, and a read or a write
-  through a table asks it in its `where` clause, as a read of a codec that holds one does, so no public type depends
-  on the build's lists and a profile with a container of its own holds every codec the build keeps printed (D2);
-  each row's place is checked by a `let` of
-  function-pointer type, and the fields' exhaustiveness by a destructure, inside the impl's table; a codec whose forms
-  no table states stays printed and its unit says why; a build names what it keeps printed with `--printed`, and a
-  deployment takes the build's lists, stating its profile only where its tree states layouts; ADR 0155's printing is
-  retired in this step, ahead of step 7, its cold codecs printed until their tables land. No row is a pad, a chain or
-  a variant yet: a codec that needs one stays printed until step 5.
+  `{Codec}Stated`, declared in every build beside its storage traits, which ask none of it; a read asks
+  `{Codec}From<'f>` and a write `{Codec}Write` in every build, and where the build reads and writes the value by its
+  table the impls of those traits ask `{Codec}Stated`, so no public signature depends on the build's lists, a read of a
+  codec that holds one asks it through `{Codec}From<'f>`, and a profile with a container of its own holds every codec
+  the build keeps printed (D2); each row's place is checked by a `let` of function-pointer type, and the fields'
+  exhaustiveness by a destructure, inside the impl's table; a codec whose forms no table states stays printed and its
+  unit says why in every build, a codec it holds counted as one a table states; a build names what it keeps printed
+  with `--printed`, and a deployment takes the build's lists, stating its profile only where its tree states layouts;
+  ADR 0155's printing is retired in this step, ahead of step 7, its cold codecs printed until their tables land. No
+  row is a pad, a chain or a variant yet: a codec that needs one stays printed until step 5.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
