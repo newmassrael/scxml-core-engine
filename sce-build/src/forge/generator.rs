@@ -48,6 +48,7 @@ mod rust_source;
 mod rust_test_tables;
 mod rust_test_template;
 mod rust_view;
+mod seam_interface;
 mod source_notation;
 mod swift_codec;
 mod swift_test_tables;
@@ -32016,10 +32017,10 @@ pub fn generate_rust_with_imports_and_externs(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
-        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
-        // is read and checked, and refused by name on a backend not in
-        // `codegen_matrix::SEAM_BACKENDS`.
-        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
+        // docs/adr/0170, D2, the Rust row: the world's trait, the operations'
+        // trait, the abstract state and the abstraction's trait
+        // (`seam_interface`).
+        ForgeDocument::Seam(m) => seam_interface::render_seam_rust(&env, m, imports)?,
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_rust(&env, m, imports, options)?,
@@ -38322,10 +38323,10 @@ pub fn generate_c11_with_imports_and_externs(
         ForgeDocument::Inductive(m) => {
             return Err(crate::forge::inductive::document_unlowered(m).into())
         }
-        // docs/adr/0170, D2 and the amendment of order step 2, item 9: a seam
-        // is read and checked, and refused by name on a backend not in
-        // `codegen_matrix::SEAM_BACKENDS`.
-        ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
+        // docs/adr/0170, D2, the C11 row: the header of the world's and the
+        // operations' prototypes, the handles, the abstract state and the
+        // abstraction's prototypes (`seam_interface`).
+        ForgeDocument::Seam(m) => seam_interface::render_seam_c11(&env, m, imports)?,
         // docs/adr/0092, section 7, the C11 row: a union is a struct of its tag
         // and a C `union` of its cases' records.
         ForgeDocument::Union(m) => render_union_c11(&env, m, imports, options)?,

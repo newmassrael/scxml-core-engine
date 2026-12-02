@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A seam of every form its interface writes (docs/adr/0170, D2): a world of a
+  handle, a world state, a call that gives an optional handle and one that
+  takes a handle back; an abstract state of each bounded type, a fixed array
+  among them; an init of a parameter and a declared failure; an operation of a
+  byte string, two postconditions, a declared failure and an eventual return,
+  and one of no parameter and no result. Its Rust and C11 units are
+  every_form.rs and every_form.h beside it under expected/.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="every_form">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+  <sce:world>
+    <sce:handle name="frame_buffer"/>
+    <sce:world-state>
+      <sce:field name="sent" type="bytes[16]" initial=""/>
+      <sce:field name="lent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="borrow" result="optional&lt;handle:frame_buffer&gt;">
+      <sce:ensure cond="lent &gt;= old(lent)"/>
+    </sce:call>
+    <sce:call name="release">
+      <sce:param name="buffer" type="handle:frame_buffer"/>
+      <sce:require cond="lent &gt; 0"/>
+      <sce:ensure cond="lent + 1 === old(lent)"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="open" type="bool" initial="false"/>
+    <sce:field name="count" type="int16" initial="-3"/>
+    <sce:field name="last" type="enum:tx_result" initial="dropped"/>
+    <sce:field name="marks" type="list&lt;uint8&gt;[3..3]" initial="1,2,3"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:param name="budget" type="uint32"/>
+    <sce:fails outcome="refused"/>
+    <sce:require cond="budget &gt; 0"/>
+    <sce:ensure cond="result === init_outcome.ready ? world.lent === 0 : true"/>
+  </sce:init>
+  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[16]"/>
+    <sce:fails outcome="dropped"/>
+    <sce:returns within="250us"/>
+    <sce:require cond="open &amp;&amp; len(frame) &gt; 2"/>
+    <sce:ensure cond="result === tx_result.sent ? slice(world.sent, 0, 2) === slice(frame, 0, 2) : world.sent === old(world.sent)"/>
+    <sce:ensure cond="last === result &amp;&amp; count === old(count) + 1"/>
+  </sce:operation>
+  <sce:operation name="close">
+    <sce:ensure cond="!open"/>
+  </sce:operation>
+</scxml>

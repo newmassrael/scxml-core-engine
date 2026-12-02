@@ -524,3 +524,22 @@ textbook in its foundations, general, never a workaround), with the source each 
     `old`) and leaves every other field `UNCHANGED` (the frame condition, Borgida, Mylopoulos and Reiter 1995). The
     run checks no property and no deadlock: it is the reachable table D4 reads, written by TLC's `-dump dot` and
     read by `formal::quantities::tlc_graph`.
+11. **A handle is an associated type of the world's trait.** D2 writes a handle as "a newtype that is neither `Copy`
+    nor arithmetic and has no operation". A newtype the generated interface defines has a constructor, and an
+    adapter that must make one from its stack's value (a `pbuf` pointer) needs it public, so a body could make a
+    handle too, and copy what it wraps. The Rust interface instead declares each handle `type <Handle>;` in
+    `<Seam>World`, with no bound: a body generic over `W` holds a `W::<Handle>` and may only move it, since it
+    knows no constructor, no `Copy`, no `Clone` and no operation of it (Reynolds, "Types, abstraction and
+    parametric polymorphism", 1983; Mitchell and Plotkin, "Abstract types have existential type", 1988). This is
+    D2's handle by parametricity rather than by privacy, and the C11 header's incomplete `struct` pointer is the
+    same abstraction: only the world completes the `struct`, so a body neither reads through the pointer nor makes
+    one, and `NULL` is an optional handle that is none. The adapter chooses its handle type, and the world D4
+    generates chooses one that its checker can produce any value of.
+12. **A name the interface spells is one its language takes.** A name of the document is written in the interface
+    in snake case (an operation as a method or as `<seam>_<operation>`, a parameter, a field), and a name that
+    meets a word the language reserves, or another name of the same scope of the interface (two operations whose
+    snake case is one, an operation and the init, a C11 operation and `<seam>_invariant`), is refused for that
+    language alone at the document's root (`generate/unsupported-feature`), naming what took it, as every other kind
+    refuses such a name in the generated code. The abstract state's Rust type is compared exactly (`Debug`,
+    `Clone`, `PartialEq`, `Eq`; `RustDeriveCategory::SeamAbstractState`) and is not `Copy`, since a
+    `bytes[N]` field holds its buffer.

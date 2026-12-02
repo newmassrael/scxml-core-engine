@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A seam generates its interface in Rust and C11, the languages of the
+//! checkers that prove its bodies, and every other backend refuses it by name
+//! (docs/adr/0170, D2).
+//!
+//! # What is held
+//!
+//! - The standard library's `link_tx` and the fixture `every_form`, a seam of
+//!   every form the interface writes, generate the units committed beside the
+//!   fixture under `expected/`, line for line. `UPDATE_GOLDEN=1` writes them
+//!   again.
+//! - Every backend but Rust and C11 refuses a seam, naming it and the
+//!   decision.
+//! - A name of the document that the interface would spell as a word the
+//!   language reserves, or as a name one scope of the interface holds already,
+//!   is refused in the language that spells it so, and accepted in the other.
+//! - A seam of no abstract state has no state type, no initial state and no
+//!   abstraction function, and keeps its representation invariant; a seam of
+//!   no init has no init.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::codegen_matrix::SEAM_BACKENDS;
+use sce_build::generator::Language;
+use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// The fixtures of this test and, under `expected/`, the units they generate.
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam")
+}
+
+/// The one file `language` generates from `content`, named by the stem
+/// `label`, as `(file name, source)`; or the refusal, as its text.
+fn generate(
+    content: &str,
+    label: &str,
+    language: Language,
+    base_dir: &Path,
+) -> Result<(String, String), String> {
+    let output = compile_forge_with_imports(
+        content,
+        DocumentLabel::symmetric(label),
+        language,
+        base_dir,
+        &ForgeCompileOptions::default(),
+    )
+    .map_err(|e| e.error.to_string())?;
+    assert_eq!(
+        output.files.len(),
+        1,
+        "a seam is one unit: {:?}",
+        output
+            .files
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    );
+    Ok(output.files.into_iter().next().expect("one file"))
+}
+
+/// Generate the document at `source` in `language`, whose unit is a file of
+/// `extension`, and hold the unit to its golden,
+/// `expected/<stem>.<extension>` (written again under `UPDATE_GOLDEN=1`).
+fn holds_its_golden(source: &Path, language: Language, extension: &str) {
+    let stem = source.file_stem().and_then(|s| s.to_str()).expect("a stem");
+    let content = std::fs::read_to_string(source).expect("read the seam");
+    let base_dir = source.parent().expect("a directory");
+    let (name, actual) = generate(&content, stem, language, base_dir)
+        .unwrap_or_else(|why| panic!("{stem} ({language:?}) is refused: {why}"));
+    assert_eq!(name, format!("{stem}.{extension}"));
+    let golden = fixture_dir().join(format!("expected/{stem}.{extension}"));
+    let actual = format!("{}\n", actual.trim());
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&golden, &actual).expect("write the golden");
+        return;
+    }
+    let expected = std::fs::read_to_string(&golden)
+        .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_GOLDEN=1 writes it)", golden.display()));
+    assert_eq!(
+        actual,
+        format!("{}\n", expected.trim()),
+        "{} is not what {stem} generates ({language:?})",
+        golden.display()
+    );
+}
+
+/// The standard library's seam, the example docs/adr/0170 writes.
+fn link_tx() -> PathBuf {
+    repo_root().join("stdlib/link/link_tx.scxml")
+}
+
+#[test]
+fn link_tx_generates_the_committed_rust_interface() {
+    holds_its_golden(&link_tx(), Language::Rust, "rs");
+}
+
+#[test]
+fn link_tx_generates_the_committed_c11_header() {
+    holds_its_golden(&link_tx(), Language::C11, "h");
+}
+
+#[test]
+fn every_form_generates_the_committed_rust_interface() {
+    holds_its_golden(
+        &fixture_dir().join("every_form.scxml"),
+        Language::Rust,
+        "rs",
+    );
+}
+
+#[test]
+fn every_form_generates_the_committed_c11_header() {
+    holds_its_golden(&fixture_dir().join("every_form.scxml"), Language::C11, "h");
+}
+
+/// Every backend but the lanes of a seam, Rust and C11, reads and checks a
+/// seam and refuses to generate it, naming the seam and the decision.
+#[test]
+fn every_other_backend_refuses_a_seam_by_name() {
+    let content = std::fs::read_to_string(link_tx()).expect("read link_tx");
+    let base_dir = repo_root().join("stdlib/link");
+    let others: Vec<Language> = Language::ALL
+        .iter()
+        .copied()
+        .filter(|language| !SEAM_BACKENDS.contains(language))
+        .collect();
+    assert!(!others.is_empty(), "every backend generates a seam");
+    for language in others {
+        let why = generate(&content, "link_tx", language, &base_dir)
+            .err()
+            .unwrap_or_else(|| panic!("{language:?} generated a seam"));
+        assert!(
+            why.contains("seam 'link_tx'") && why.contains("docs/adr/0170, D2"),
+            "{language:?}: {why}"
+        );
+    }
+}
+
+/// A seam named `name` whose root holds `body`, importing the two standard
+/// enumerations a case may name.
+fn seam(name: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="{name}">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+{body}
+</scxml>
+"#
+    )
+}
+
+/// The unit `language` generates from the seam `probe` of `body`, or the
+/// refusal.
+fn probe(body: &str, language: Language) -> Result<String, String> {
+    generate(&seam("probe", body), "probe", language, &fixture_dir()).map(|(_, source)| source)
+}
+
+/// What `probe` refuses `body` with in `language`, which must refuse it.
+fn refusal(body: &str, language: Language) -> String {
+    match probe(body, language) {
+        Ok(source) => panic!("{language:?} generated what it should refuse:\n{source}"),
+        Err(why) => why,
+    }
+}
+
+/// A name the interface spells as a word the language reserves is refused in
+/// that language alone: Rust spells an operation as its own method name, so
+/// `match` is refused there, and C11 as `probe_match`; C11 spells a
+/// parameter as itself, so `unsigned` is refused there, and Rust takes it.
+#[test]
+fn a_name_a_language_reserves_is_refused_in_that_language_alone() {
+    let operation = r#"  <sce:operation name="match"/>"#;
+    let why = refusal(operation, Language::Rust);
+    assert!(
+        why.contains("seam 'probe'")
+            && why.contains("the operation `match` is `match` in Rust, a word Rust reserves"),
+        "{why}"
+    );
+    let header = probe(operation, Language::C11).expect("C11 takes an operation named match");
+    assert!(
+        header.contains("void probe_match(probe_t *self, probe_world_t *world);"),
+        "{header}"
+    );
+
+    let parameter = r#"  <sce:operation name="tx">
+    <sce:param name="unsigned" type="uint8"/>
+  </sce:operation>"#;
+    let why = refusal(parameter, Language::C11);
+    assert!(
+        why.contains(
+            "the parameter `unsigned` of the operation `tx` is `unsigned` in C11, \
+             a word C11 reserves"
+        ),
+        "{why}"
+    );
+    let unit = probe(parameter, Language::Rust).expect("Rust takes a parameter named unsigned");
+    assert!(
+        unit.contains("fn tx(&mut self, world: &mut W, unsigned: u8);"),
+        "{unit}"
+    );
+}
+
+/// Two names of the document that the interface spells alike are refused in
+/// both languages; a name that meets one of the interface's own is refused
+/// where it meets it, so an operation `invariant` is C11's
+/// `probe_invariant` and is refused there, and in Rust it is a method of
+/// the operations' trait, apart from the abstraction's.
+#[test]
+fn names_the_interface_spells_alike_are_refused_where_they_meet() {
+    let twins = r#"  <sce:operation name="txFrame"/>
+  <sce:operation name="tx_frame"/>"#;
+    let why = refusal(twins, Language::Rust);
+    assert!(
+        why.contains(
+            "the operation `txFrame` and the operation `tx_frame` are both `tx_frame` in Rust"
+        ),
+        "{why}"
+    );
+    let why = refusal(twins, Language::C11);
+    assert!(
+        why.contains(
+            "the operation `txFrame` and the operation `tx_frame` are both \
+             `probe_tx_frame` in C11"
+        ),
+        "{why}"
+    );
+
+    let invariant = r#"  <sce:operation name="invariant"/>"#;
+    let why = refusal(invariant, Language::C11);
+    assert!(
+        why.contains(
+            "the invariant and the operation `invariant` are both `probe_invariant` in C11"
+        ),
+        "{why}"
+    );
+    let unit = probe(invariant, Language::Rust).expect("Rust takes an operation named invariant");
+    assert!(
+        unit.contains("fn invariant(&mut self, world: &mut W);")
+            && unit.contains("fn invariant(&self) -> bool {"),
+        "{unit}"
+    );
+}
+
+/// A seam of no abstract state writes no state type, no initial state and no
+/// abstraction function, and keeps the representation invariant; its init
+/// names no initial state, and a seam of no init has none.
+#[test]
+fn a_seam_of_no_state_keeps_its_invariant_alone() {
+    let operation = r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+  </sce:operation>"#;
+    let init = r#"  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+  </sce:init>"#;
+    let with_init = format!("{init}\n{operation}");
+
+    let unit = probe(&with_init, Language::Rust).expect("Rust generates the seam");
+    for absent in ["ProbeState", "fn initial()", "fn abstract_state"] {
+        assert!(!unit.contains(absent), "{absent}:\n{unit}");
+    }
+    assert!(
+        unit.contains("fn init(world: &mut W) -> Result<Self, init_outcome::InitOutcome>;")
+            && unit.contains(
+                "The initialisation: `Ok` with the implementation's state, or the declared"
+            )
+            && unit.contains("pub trait ProbeAbstraction {")
+            && unit.contains("fn invariant(&self) -> bool {"),
+        "{unit}"
+    );
+
+    let header = probe(&with_init, Language::C11).expect("C11 generates the seam");
+    for absent in ["probe_state_t", "probe_initial_state", "probe_abstract("] {
+        assert!(!header.contains(absent), "{absent}:\n{header}");
+    }
+    assert!(
+        header.contains("InitOutcome_t probe_init(probe_t *self, probe_world_t *world);")
+            && header.contains("bool probe_invariant(const probe_t *self);"),
+        "{header}"
+    );
+
+    let unit = probe(operation, Language::Rust).expect("Rust generates the seam");
+    assert!(!unit.contains("fn init("), "{unit}");
+    let header = probe(operation, Language::C11).expect("C11 generates the seam");
+    assert!(!header.contains("probe_init("), "{header}");
+}
