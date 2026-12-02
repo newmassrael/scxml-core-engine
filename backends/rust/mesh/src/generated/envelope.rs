@@ -820,9 +820,9 @@ impl<
 
 /// What a table of `EnvelopeIn`, or of a codec it holds, asks of a
 /// storage profile beside EnvelopeStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait EnvelopeStated:
     EnvelopeStorage

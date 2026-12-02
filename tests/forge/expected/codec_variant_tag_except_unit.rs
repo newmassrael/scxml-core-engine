@@ -27,6 +27,9 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecVariantTagExceptUnit {
 }
 
+// `CodecVariantTagExceptUnit` is not a table of its value's layout (docs/adr/0180, D1):
+// it has no field, so every build reads and writes it by its printed body.
+
 #[allow(dead_code)]
 impl CodecVariantTagExceptUnit {
     /// Construct an instance with every field at its own type's

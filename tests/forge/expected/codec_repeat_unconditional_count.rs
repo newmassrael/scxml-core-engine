@@ -59,21 +59,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::Hol
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecRepeatUnconditionalCountStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecRepeatUnconditionalCountStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecRepeatUnconditionalCountFrom<'f>: CodecRepeatUnconditionalCountStorage {}
+pub trait CodecRepeatUnconditionalCountFrom<'f>: CodecRepeatUnconditionalCountStorage {
+    /// Read a `CodecRepeatUnconditionalCountIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecRepeatUnconditionalCountIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecRepeatUnconditionalCountIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecRepeatUnconditionalCountIn<S> {
+        CodecRepeatUnconditionalCountIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecRepeatUnconditionalCountIn<S>) {
+        CodecRepeatUnconditionalCountIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecRepeatUnconditionalCountIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecRepeatUnconditionalCountStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecRepeatUnconditionalCountStated: CodecRepeatUnconditionalCountStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatUnconditionalCountLinksField> + ::sce_forge_runtime::table::StatesList<CodecRepeatUnconditionalCountWeightsField> {}
 
 impl<S: CodecRepeatUnconditionalCountStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatUnconditionalCountLinksField> + ::sce_forge_runtime::table::StatesList<CodecRepeatUnconditionalCountWeightsField>> CodecRepeatUnconditionalCountStated for S {}
 
+/// What an encode of `CodecRepeatUnconditionalCountIn` asks of a storage profile beside
+/// CodecRepeatUnconditionalCountStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecRepeatUnconditionalCountStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecRepeatUnconditionalCountWrite: CodecRepeatUnconditionalCountStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecRepeatUnconditionalCountIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecRepeatUnconditionalCountIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecRepeatUnconditionalCountWire::encode_source(value, w)
+    }
+}
 /// The group `CodecRepeatUnconditionalCountOptionsH` as `CodecRepeatUnconditionalCountOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -109,6 +153,9 @@ impl<S: CodecRepeatUnconditionalCountStorage> Default for CodecRepeatUncondition
         }
     }
 }
+
+// `CodecRepeatUnconditionalCount` is not a table of its value's layout (docs/adr/0180, D1):
+// a gate decides a group of its fields, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountIn<S> {
@@ -282,7 +329,7 @@ impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountIn<S>
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecRepeatUnconditionalCountWrite {
         CodecRepeatUnconditionalCountWire::encode_source(self, w)
     }
 
@@ -299,7 +346,7 @@ impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountIn<S>
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecRepeatUnconditionalCountWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

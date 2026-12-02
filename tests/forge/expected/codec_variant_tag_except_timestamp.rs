@@ -47,21 +47,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecVariantTagExceptTimestampLe
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecVariantTagExceptTimestampStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecVariantTagExceptTimestampStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecVariantTagExceptTimestampFrom<'f>: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecVariantTagExceptTimestampValueField> {}
+pub trait CodecVariantTagExceptTimestampFrom<'f>: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecVariantTagExceptTimestampValueField> {
+    /// Read a `CodecVariantTagExceptTimestampIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecVariantTagExceptTimestampIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecVariantTagExceptTimestampValueField>> CodecVariantTagExceptTimestampFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecVariantTagExceptTimestampIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecVariantTagExceptTimestampValueField>> CodecVariantTagExceptTimestampFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecVariantTagExceptTimestampIn<S> {
+        CodecVariantTagExceptTimestampIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecVariantTagExceptTimestampIn<S>) {
+        CodecVariantTagExceptTimestampIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecVariantTagExceptTimestampIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecVariantTagExceptTimestampStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecVariantTagExceptTimestampStated: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecVariantTagExceptTimestampValueField> {}
 
 impl<S: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecVariantTagExceptTimestampValueField>> CodecVariantTagExceptTimestampStated for S {}
 
+/// What an encode of `CodecVariantTagExceptTimestampIn` asks of a storage profile beside
+/// CodecVariantTagExceptTimestampStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecVariantTagExceptTimestampStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecVariantTagExceptTimestampWrite: CodecVariantTagExceptTimestampStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptTimestampIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptTimestampIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantTagExceptTimestampWire::encode_source(value, w)
+    }
+}
 // `CodecVariantTagExceptTimestampIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecVariantTagExceptTimestamp<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecVariantTagExceptTimestampOwned<S>` names it
@@ -190,7 +234,7 @@ impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampIn<
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecVariantTagExceptTimestampWrite {
         CodecVariantTagExceptTimestampWire::encode_source(self, w)
     }
 
@@ -207,7 +251,7 @@ impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampIn<
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecVariantTagExceptTimestampWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

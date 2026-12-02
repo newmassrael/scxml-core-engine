@@ -30,6 +30,9 @@ pub struct CodecChainFlagEntry {
     pub wide: CodecChainFlagEntryWide,
 }
 
+// `CodecChainFlagEntry` is not a table of its value's layout (docs/adr/0180, D1):
+// its caller hands it flag inputs, which no table reads, so every build reads and writes it by its printed body.
+
 #[allow(dead_code)]
 impl CodecChainFlagEntry {
     /// Construct an instance with every field at its own type's

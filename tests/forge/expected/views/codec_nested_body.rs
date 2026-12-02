@@ -51,21 +51,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::Hol
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecNestedBodyStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecNestedBodyStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecNestedBodyFrom<'f>: CodecNestedBodyStorage + super::codec_zenoh_locator::CodecZenohLocatorFrom<'f> {}
+pub trait CodecNestedBodyFrom<'f>: CodecNestedBodyStorage + super::codec_zenoh_locator::CodecZenohLocatorFrom<'f> {
+    /// Read a `CodecNestedBodyIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecNestedBodyIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecNestedBodyStorage + super::codec_zenoh_locator::CodecZenohLocatorFrom<'f>> CodecNestedBodyFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecNestedBodyIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecNestedBodyStorage + super::codec_zenoh_locator::CodecZenohLocatorFrom<'f>> CodecNestedBodyFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecNestedBodyIn<S> {
+        CodecNestedBodyIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecNestedBodyIn<S>) {
+        CodecNestedBodyIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecNestedBodyIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecNestedBodyStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecNestedBodyStated: CodecNestedBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecNestedBodyLocsField> + super::codec_zenoh_locator::CodecZenohLocatorStated {}
 
 impl<S: CodecNestedBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecNestedBodyLocsField> + super::codec_zenoh_locator::CodecZenohLocatorStated> CodecNestedBodyStated for S {}
 
+/// What an encode of `CodecNestedBodyIn` asks of a storage profile beside
+/// CodecNestedBodyStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecNestedBodyStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecNestedBodyWrite: CodecNestedBodyStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecNestedBodyIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecNestedBodyStorage> CodecNestedBodyWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecNestedBodyIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecNestedBodyWire::encode_source(value, w)
+    }
+}
 // `CodecNestedBodyIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecNestedBody<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecNestedBodyOwned<S>` names it
@@ -201,7 +245,7 @@ impl<S: CodecNestedBodyStorage> CodecNestedBodyIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecNestedBodyWrite {
         CodecNestedBodyWire::encode_source(self, w)
     }
 
@@ -218,7 +262,7 @@ impl<S: CodecNestedBodyStorage> CodecNestedBodyIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecNestedBodyWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

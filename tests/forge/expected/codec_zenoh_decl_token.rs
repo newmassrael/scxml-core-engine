@@ -40,21 +40,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + super::codec_zenoh_wireexpr::Co
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohDeclTokenStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohDeclTokenStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohDeclTokenFrom<'f>: CodecZenohDeclTokenStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprFrom<'f> {}
+pub trait CodecZenohDeclTokenFrom<'f>: CodecZenohDeclTokenStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprFrom<'f> {
+    /// Read a `CodecZenohDeclTokenIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, n: u8) -> CodecZenohDeclTokenIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohDeclTokenStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprFrom<'f>> CodecZenohDeclTokenFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohDeclTokenIn<Self>, n: u8)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohDeclTokenStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprFrom<'f>> CodecZenohDeclTokenFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, n: u8) -> CodecZenohDeclTokenIn<S> {
+        CodecZenohDeclTokenIn::<S>::read(cursor, n)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohDeclTokenIn<S>, n: u8) {
+        CodecZenohDeclTokenIn::<S>::read_into(cursor, out, n);
+    }
+}
 
 /// What a table of `CodecZenohDeclTokenIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohDeclTokenStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohDeclTokenStated: CodecZenohDeclTokenStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_wireexpr::CodecZenohWireexprStated {}
 
 impl<S: CodecZenohDeclTokenStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_wireexpr::CodecZenohWireexprStated> CodecZenohDeclTokenStated for S {}
 
+/// What an encode of `CodecZenohDeclTokenIn` asks of a storage profile beside
+/// CodecZenohDeclTokenStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohDeclTokenStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohDeclTokenWrite: CodecZenohDeclTokenStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohDeclTokenIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohDeclTokenStorage> CodecZenohDeclTokenWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohDeclTokenIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclTokenWire::encode_source(value, w)
+    }
+}
 // `CodecZenohDeclTokenIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohDeclToken<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohDeclTokenOwned<S>` names it
@@ -83,6 +127,9 @@ impl<S: CodecZenohDeclTokenStorage> Default for CodecZenohDeclTokenIn<S> {
         }
     }
 }
+
+// `CodecZenohDeclToken` is not a table of its value's layout (docs/adr/0180, D1):
+// its caller hands it flag inputs, which no table reads, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecZenohDeclTokenStorage> CodecZenohDeclTokenIn<S> {
@@ -177,7 +224,7 @@ impl<S: CodecZenohDeclTokenStorage> CodecZenohDeclTokenIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohDeclTokenWrite {
         CodecZenohDeclTokenWire::encode_source(self, w)
     }
 
@@ -194,7 +241,7 @@ impl<S: CodecZenohDeclTokenStorage> CodecZenohDeclTokenIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohDeclTokenWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

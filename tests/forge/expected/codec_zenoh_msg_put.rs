@@ -63,21 +63,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::Hol
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohMsgPutStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohMsgPutStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohMsgPutFrom<'f>: CodecZenohMsgPutStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohMsgPutPayloadField> + super::codec_zenoh_timestamp::CodecZenohTimestampFrom<'f> + super::codec_zenoh_encoding::CodecZenohEncodingFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> {}
+pub trait CodecZenohMsgPutFrom<'f>: CodecZenohMsgPutStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohMsgPutPayloadField> + super::codec_zenoh_timestamp::CodecZenohTimestampFrom<'f> + super::codec_zenoh_encoding::CodecZenohEncodingFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> {
+    /// Read a `CodecZenohMsgPutIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohMsgPutIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohMsgPutStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohMsgPutPayloadField> + super::codec_zenoh_timestamp::CodecZenohTimestampFrom<'f> + super::codec_zenoh_encoding::CodecZenohEncodingFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f>> CodecZenohMsgPutFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohMsgPutIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohMsgPutStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohMsgPutPayloadField> + super::codec_zenoh_timestamp::CodecZenohTimestampFrom<'f> + super::codec_zenoh_encoding::CodecZenohEncodingFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f>> CodecZenohMsgPutFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohMsgPutIn<S> {
+        CodecZenohMsgPutIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohMsgPutIn<S>) {
+        CodecZenohMsgPutIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecZenohMsgPutIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohMsgPutStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohMsgPutStated: CodecZenohMsgPutStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohMsgPutExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohMsgPutPayloadField> + super::codec_zenoh_timestamp::CodecZenohTimestampStated + super::codec_zenoh_encoding::CodecZenohEncodingStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated {}
 
 impl<S: CodecZenohMsgPutStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohMsgPutExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecZenohMsgPutPayloadField> + super::codec_zenoh_timestamp::CodecZenohTimestampStated + super::codec_zenoh_encoding::CodecZenohEncodingStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated> CodecZenohMsgPutStated for S {}
 
+/// What an encode of `CodecZenohMsgPutIn` asks of a storage profile beside
+/// CodecZenohMsgPutStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohMsgPutStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohMsgPutWrite: CodecZenohMsgPutStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohMsgPutIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohMsgPutStorage> CodecZenohMsgPutWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohMsgPutIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohMsgPutWire::encode_source(value, w)
+    }
+}
 // `CodecZenohMsgPutIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohMsgPut<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohMsgPutOwned<S>` names it
@@ -117,6 +161,9 @@ impl<S: CodecZenohMsgPutStorage> Default for CodecZenohMsgPutIn<S> {
         }
     }
 }
+
+// `CodecZenohMsgPut` is not a table of its value's layout (docs/adr/0180, D1):
+// the field `extensions` is a chain, which no table states, so every build reads and writes it by its printed body.
 
 /// How the chain `extensions` is read (docs/adr/0136): where it ends, and
 /// how each entry is read, what it carries to the next and the kinds the
@@ -308,7 +355,7 @@ impl<S: CodecZenohMsgPutStorage> CodecZenohMsgPutIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohMsgPutWrite {
         CodecZenohMsgPutWire::encode_source(self, w)
     }
 
@@ -325,7 +372,7 @@ impl<S: CodecZenohMsgPutStorage> CodecZenohMsgPutIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohMsgPutWrite {
         let mut _sce_v: Vec<u8> = Vec::new();
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v

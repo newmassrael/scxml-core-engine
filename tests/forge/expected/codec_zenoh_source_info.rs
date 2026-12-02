@@ -47,21 +47,65 @@ impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecZenohSourceInfoLentStorage 
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside CodecZenohSourceInfoStorage: how it stores each field of that frame.
+/// Where the build reads the value by its table, the profile also states
+/// itself (CodecZenohSourceInfoStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohSourceInfoFrom<'f>: CodecZenohSourceInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohSourceInfoZidField> {}
+pub trait CodecZenohSourceInfoFrom<'f>: CodecZenohSourceInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohSourceInfoZidField> {
+    /// Read a `CodecZenohSourceInfoIn` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohSourceInfoIn<Self>
+    where
+        Self: Sized;
 
-impl<'f, S: CodecZenohSourceInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohSourceInfoZidField>> CodecZenohSourceInfoFrom<'f> for S {}
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohSourceInfoIn<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'f, S: CodecZenohSourceInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohSourceInfoZidField>> CodecZenohSourceInfoFrom<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>) -> CodecZenohSourceInfoIn<S> {
+        CodecZenohSourceInfoIn::<S>::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut ::sce_forge_runtime::codec::SceReader<'f>, out: &mut CodecZenohSourceInfoIn<S>) {
+        CodecZenohSourceInfoIn::<S>::read_into(cursor, out);
+    }
+}
 
 /// What a table of `CodecZenohSourceInfoIn`, or of a codec it holds, asks of a
 /// storage profile beside CodecZenohSourceInfoStorage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait CodecZenohSourceInfoStated: CodecZenohSourceInfoStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohSourceInfoZidField> {}
 
 impl<S: CodecZenohSourceInfoStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohSourceInfoZidField>> CodecZenohSourceInfoStated for S {}
 
+/// What an encode of `CodecZenohSourceInfoIn` asks of a storage profile beside
+/// CodecZenohSourceInfoStorage: where the build writes the value by its table, that
+/// the profile states itself (CodecZenohSourceInfoStated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait CodecZenohSourceInfoWrite: CodecZenohSourceInfoStorage {
+    /// Write `value` into `w` in the form the build gives it: by its table,
+    /// or by its printed body.
+    #[doc(hidden)]
+    fn write_by_form<K: SceSink>(value: &CodecZenohSourceInfoIn<Self>, w: &mut K) -> Result<(), K::Error>
+    where
+        Self: Sized;
+}
+
+impl<S: CodecZenohSourceInfoStorage> CodecZenohSourceInfoWrite for S {
+    #[inline]
+    fn write_by_form<K: SceSink>(value: &CodecZenohSourceInfoIn<S>, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohSourceInfoWire::encode_source(value, w)
+    }
+}
 // `CodecZenohSourceInfoIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohSourceInfo<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohSourceInfoOwned<S>` names it
@@ -211,7 +255,7 @@ impl<S: CodecZenohSourceInfoStorage> CodecZenohSourceInfoIn<S> {
     /// `CodecError::BufferOverflow` from a bounded sink when the destination
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
-    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohSourceInfoWrite {
         CodecZenohSourceInfoWire::encode_source(self, w)
     }
 
@@ -228,7 +272,7 @@ impl<S: CodecZenohSourceInfoStorage> CodecZenohSourceInfoIn<S> {
     /// `no_std` builds without `alloc` only see the sink-based
     /// primary `encode`.
     #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
+    pub fn encode_to_vec(&self) -> Vec<u8> where S: CodecZenohSourceInfoWrite {
         let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
         let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
         _sce_v
