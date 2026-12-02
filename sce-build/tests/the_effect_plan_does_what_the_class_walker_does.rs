@@ -10,18 +10,21 @@
 //! model, as the generator builds them, and the runtime's own row walk is run
 //! over them with a machine that keeps a journal of every call the walk makes
 //! of it (the guards asked and what each answered, every exit, every
-//! transition's content, every entry). From every state the machine can be in
-//! and for every event the machine numbers, the null event among them, the
-//! walk's selection and microstep and the plan's cell are run under every
-//! answer the cell's guards can give, and must agree on the journal, the
-//! configuration they leave and whether the run ended. The entry into the
+//! transition's content, every entry), and whose entry into a `<final>` child
+//! of a compound state raises `done.state.<id>` where the machine numbers it.
+//! From every state the machine can be in and for every event the machine
+//! numbers, the null event among them, the walk's selection and microstep and
+//! the plan's cell are run under every answer the cell's guards can give, and
+//! must agree on the journal, the done events raised, in order, the
+//! configuration they leave and whether the run ended (docs/adr/0168, stage 2,
+//! step 4: the plan says which `<final>` raises which state's done event). The entry into the
 //! initial configuration and the exit of a stopped run are held the same way.
 //! The states and events are finite, so for each document this is a proof and
 //! not a sample.
 
 mod common;
 
-use sce_build::document_tables::DocumentTables;
+use sce_build::document_tables::{DocumentTables, StateKind};
 use sce_build::effect_plan::{is_guarded, Effect, EffectPlan};
 use sce_rust_runtime::helpers::microstep::{
     enter_initial_configuration, exit_interpreter, microstep, select_transitions, Behaviour,
@@ -29,18 +32,20 @@ use sce_rust_runtime::helpers::microstep::{
 };
 use sce_rust_runtime::helpers::tables as rt;
 
-use common::journal_machine::{Answers, Buffers, Call, Hooks, Machine};
+use common::journal_machine::{done_state_events, Answers, Buffers, Call, Hooks, Machine};
 use common::runtime_tables;
 
 /// The most candidates a cell may hold for every answer of its guards to be
 /// run: a cell of `n` is run `2^n` times.
 const MOST_CANDIDATES: usize = 10;
 
-/// What one step did: the journal, the active states afterwards in document
-/// order, and whether the run ended.
+/// What one step did: the journal, the done events it raised in the order
+/// raised, the active states afterwards in document order, and whether the run
+/// ended.
 #[derive(Debug, PartialEq)]
 struct Step {
     journal: Vec<Call>,
+    raised: Vec<u16>,
     active: Vec<u16>,
     ended: bool,
 }
@@ -72,16 +77,48 @@ fn machine_in<'h>(hooks: &'h Hooks, doc: &DocumentTables, state: Option<u16>) ->
 }
 
 /// The hooks of `doc`: every guard as `model` says, answering `answers` in
-/// the order asked, and no state that raises anything (the class has no
-/// `<final>` below the `<scxml>` element).
-fn hooks(model: &sce_build::model::SCXMLModel, doc: &DocumentTables, answers: Vec<bool>) -> Hooks {
+/// the order asked, and each state's entry raising what `raises` says, the
+/// done event of a `<final>` below a state (`done_state_events`).
+fn hooks(
+    model: &sce_build::model::SCXMLModel,
+    doc: &DocumentTables,
+    raises: &[Option<u16>],
+    answers: Vec<bool>,
+) -> Hooks {
     Hooks {
         guarded: (0..doc.transitions.len())
             .map(|transition| is_guarded(model, doc, transition as u16))
             .collect(),
-        raises: vec![None; doc.states.len()],
+        raises: raises.to_vec(),
         answers: Answers::Listed(answers),
     }
+}
+
+/// For each state of `doc`, the number its machine, whose events are
+/// `names`, gives that state's `done.state` event, if it numbers one.
+fn done_numbers(doc: &DocumentTables, names: &[String]) -> Vec<Option<u16>> {
+    doc.states
+        .iter()
+        .map(|row| {
+            let done = format!("done.state.{}", row.id);
+            names
+                .iter()
+                .position(|name| *name == done)
+                .map(|event| event as u16)
+        })
+        .collect()
+}
+
+/// The done events `effect`'s entries raise, in order, as the plan says
+/// which `<final>` raises which state's (`EffectPlan::finals`), numbered
+/// by `done_numbers`.
+fn raised_by(plan: &EffectPlan, effect: &Effect, done_numbers: &[Option<u16>]) -> Vec<u16> {
+    effect
+        .entries
+        .iter()
+        .filter_map(|step| plan.final_entry(step.state)?.done_of)
+        .filter_map(|parent| done_numbers[usize::from(parent)])
+        .collect()
 }
 
 /// The class walker's step: `event` offered to a machine whose atomic state is
@@ -123,6 +160,7 @@ fn walked(
     let active = machine.active(doc.states.len());
     Step {
         journal: machine.journal,
+        raised: machine.internal.into_iter().collect(),
         active,
         ended,
     }
@@ -154,6 +192,7 @@ fn calls(effect: &Effect) -> Vec<Call> {
 fn planned(
     plan: &EffectPlan,
     doc: &DocumentTables,
+    done_numbers: &[Option<u16>],
     state: u16,
     event: u16,
     answers: &[bool],
@@ -175,6 +214,7 @@ fn planned(
             journal.extend(calls(effect));
             return Step {
                 journal,
+                raised: raised_by(plan, effect, done_numbers),
                 active: configuration(doc, effect.next),
                 ended: effect.ends,
             };
@@ -182,6 +222,7 @@ fn planned(
     }
     Step {
         journal,
+        raised: Vec::new(),
         active: configuration(doc, state),
         ended: false,
     }
@@ -219,9 +260,12 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
             .expect("a document of the class fixes its sets");
         let tables = runtime_tables::row_walk(&doc, &paths, &selection, null_event);
         assert_eq!(tables.check(), Ok(()), "{name}: the class walker's tables");
+        let raises = done_state_events(&doc, &names);
+        let done_events = done_numbers(&doc, &names);
         // The runtime answers the tables' part of the class as the plan does:
         // the compiled class, and the reactive one exactly where no state
-        // answers the null event (docs/adr/0168, stage 2).
+        // answers the null event and no `<final>` is below a state
+        // (docs/adr/0168, stage 2).
         assert!(
             tables.compiled_class(),
             "{name}: of the generator's compiled class and not of the runtime's"
@@ -231,14 +275,19 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
             .iter()
             .flat_map(|plan_state| &plan_state.cells)
             .any(|cell| cell.event == null_event);
+        let finals_end_the_run = doc
+            .states
+            .iter()
+            .all(|row| row.kind != StateKind::Final || row.parent.is_none());
         assert_eq!(
             tables.reactive_class(),
-            !eventless,
-            "{name}: of the reactive class exactly where no state answers the null event"
+            !eventless && finals_end_the_run,
+            "{name}: of the reactive class exactly where no state answers the null event and \
+             every <final> ends the run"
         );
 
         // The entry into the initial configuration.
-        let entry_hooks = hooks(&model, &doc, Vec::new());
+        let entry_hooks = hooks(&model, &doc, &raises, Vec::new());
         let mut machine = machine_in(&entry_hooks, &doc, None);
         let mut buffers = Buffers::of(&doc);
         let entered = enter_initial_configuration(&tables, &mut machine, buffers.scratch());
@@ -246,11 +295,13 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         assert_eq!(
             Step {
                 journal: machine.journal,
+                raised: machine.internal.into_iter().collect(),
                 active,
                 ended: entered.ended_in.is_some(),
             },
             Step {
                 journal: calls(&plan.initial),
+                raised: raised_by(&plan, &plan.initial, &done_events),
                 active: configuration(&doc, plan.initial.next),
                 ended: plan.initial.ends,
             },
@@ -260,7 +311,7 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         for plan_state in &plan.states {
             let state = plan_state.state;
             // A stopped run exits every active state, the atomic one first.
-            let stop_hooks = hooks(&model, &doc, Vec::new());
+            let stop_hooks = hooks(&model, &doc, &raises, Vec::new());
             let mut machine = machine_in(&stop_hooks, &doc, Some(state));
             exit_interpreter(&mut machine);
             let stop: Vec<Call> = plan_state
@@ -283,9 +334,9 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
                 for pattern in 0u32..(1 << asked) {
                     let answers: Vec<bool> =
                         (0..asked).map(|bit| (pattern >> bit) & 1 == 1).collect();
-                    let step_hooks = hooks(&model, &doc, answers.clone());
+                    let step_hooks = hooks(&model, &doc, &raises, answers.clone());
                     let walk = walked(&tables, &doc, &step_hooks, state, event);
-                    let plan_step = planned(&plan, &doc, state, event, &answers);
+                    let plan_step = planned(&plan, &doc, &done_events, state, event, &answers);
                     assert_eq!(
                         walk, plan_step,
                         "{name}: state {state}, event {event}, guards answering {answers:?}"

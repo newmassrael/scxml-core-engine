@@ -3216,6 +3216,12 @@ fn rust_candidate_rows(
 /// macrostep to ask, and among its cells, for a delivery of the null event
 /// itself (`null`), and its run keeps the internal
 /// queue and the macrostep's budget, which its content is handed as well.
+/// The entry of a `<final>` whose entry raises a done event or evaluates
+/// `<donedata>` ([`EffectPlan::finals`](crate::effect_plan::EffectPlan::finals))
+/// is a function of the policy whatever its `<onentry>` holds (`final`), and
+/// a machine one of whose top-level `<final>`s carries `<donedata>` keeps the
+/// run's done data in its run (`done_data`), which its content is handed too
+/// (docs/adr/0168, stage 2, step 4).
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
     use crate::effect_plan::{Effect, EffectPlan, PlanCell};
@@ -3233,8 +3239,14 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
 
     let id = |state: u16| tables.states[usize::from(state)].id.as_str();
     let state_of = |state: u16| lowered.states.get(id(state));
+    // A `<final>` whose entry raises a done event or evaluates `<donedata>`
+    // does so in the function of its entry, after its `<onentry>`, as the
+    // engine's entry hook does (docs/adr/0168, stage 2, step 4).
+    let finishes = |state: u16| plan.final_entry(state).is_some();
     let enters = |state: u16| {
-        state_of(state).is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
+        finishes(state)
+            || state_of(state)
+                .is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
     };
     let exits = |state: u16| {
         state_of(state).is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
@@ -3384,6 +3396,19 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
             .map(|number| serde_json::json!({ "number": number, "id": id(number) }))
             .collect()
     };
+    // Each state's entry function, with whether it ends in what a `<final>`'s
+    // entry does after its `<onentry>`.
+    let enter: Vec<serde_json::Value> = (0..tables.states.len())
+        .filter_map(|number| u16::try_from(number).ok())
+        .filter(|&number| enters(number))
+        .map(|number| {
+            serde_json::json!({
+                "number": number,
+                "id": id(number),
+                "final": finishes(number),
+            })
+        })
+        .collect();
     let mut guards: Vec<serde_json::Value> = Vec::new();
     let mut contents: Vec<serde_json::Value> = Vec::new();
     for (number, row) in tables.transitions.iter().enumerate() {
@@ -3410,12 +3435,13 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
     Some(serde_json::json!({
         "timed": plan.keeps_time,
         "macrostep": plan.macrostep,
+        "done_data": plan.keeps_done_data,
         "eventless": eventless,
         "eventless_guarded": eventless_guarded,
         "states": states,
         "effects": effects,
         "initial_effect": initial_effect,
-        "enter": numbered(&enters),
+        "enter": enter,
         "exit": numbered(&exits),
         "initial": numbered(&initial),
         "guards": guards,
