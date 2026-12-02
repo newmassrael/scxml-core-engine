@@ -58,6 +58,9 @@
 // constants of two logs would otherwise be one redeclared name.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 /// The log of `{{ element_type }}` entries: its constants, its typed `publish` and
 /// `read`, and the results they answer with.

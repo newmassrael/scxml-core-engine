@@ -15,6 +15,9 @@
 // every validator of the module.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 public final class {{ struct_name }} {
 {% for pv in prev_vars %}

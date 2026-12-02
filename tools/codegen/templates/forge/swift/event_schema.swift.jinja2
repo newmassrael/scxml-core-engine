@@ -10,6 +10,9 @@
 // Do not edit — regenerate from the source SCXML file.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 {% if document_digest_marker %}
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):

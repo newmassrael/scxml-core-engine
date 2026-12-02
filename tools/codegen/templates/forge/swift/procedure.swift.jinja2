@@ -27,6 +27,9 @@
 {% endif %}
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 public final class {{ class_name }}: ProcedureStateMachine {
     public enum State {

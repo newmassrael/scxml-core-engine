@@ -9,6 +9,9 @@
 // Do not edit — regenerate from the source SCXML file.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 {% if printed and printed.arms %}
 /// The arm of `{{ struct_name }}`'s variant a value holds, each arm's body a source of the arm's

@@ -368,21 +368,30 @@ fn a_path_rust_cannot_name_a_module_by_is_refused() {
     );
 }
 
+/// Every lane names a unit by a path of its own (docs/adr/0174, step 5): a Rust path given to
+/// a lane that spells a package, a module or a header the Rust way is refused by that lane's
+/// rule, before any document is generated. A header path is relative and holds no colon
+/// rule, so the C lanes are not among them.
 #[test]
-fn a_lane_that_names_no_unit_by_its_path_refuses_the_flag_by_name() {
+fn each_lane_refuses_a_path_it_cannot_spell() {
     let tmp = tempfile::tempdir().expect("a scratch directory");
     let (_, algorithm_path) = documents(tmp.path());
-    let out = tmp.path().join("out").to_string_lossy().into_owned();
-    let refused = Command::new(codegen())
-        .args(["--error-format", "json", "generate"])
-        .arg(&algorithm_path)
-        .args(["--language", "swift"])
-        .args(["--output-dir", out.as_str(), "--extern", EXTERN])
-        .output()
-        .expect("run sce-codegen");
-    let refusal = refused_by(&refused, "generate/unsupported-feature");
-    let message = refusal["message"].as_str().unwrap_or_default();
-    assert!(message.contains("docs/adr/0174"), "{refusal}");
+    for language in ["go", "python", "kotlin", "swift"] {
+        let out = tmp.path().join(language).to_string_lossy().into_owned();
+        let refused = Command::new(codegen())
+            .args(["--error-format", "json", "generate"])
+            .arg(&algorithm_path)
+            .args(["--language", language])
+            .args(["--output-dir", out.as_str(), "--extern", EXTERN])
+            .output()
+            .expect("run sce-codegen");
+        let refusal = refused_by(&refused, "generate/extern-path-malformed");
+        let message = refusal["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(&format!("the {language} lane")),
+            "the {language} refusal does not name its lane: {refusal}"
+        );
+    }
 }
 
 #[test]

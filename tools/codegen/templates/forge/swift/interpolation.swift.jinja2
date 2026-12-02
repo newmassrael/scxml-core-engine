@@ -16,6 +16,9 @@
 // cannot hide it.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 public enum {{ struct_name }} {
 {% for axis in axes %}

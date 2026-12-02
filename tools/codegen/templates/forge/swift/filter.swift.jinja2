@@ -14,6 +14,9 @@
 // runtime's classes (`moving_average`) cannot hide it.
 
 import SceForgeRuntime
+{% for line in swift_extern_imports %}
+{{ line }}
+{% endfor %}
 
 public final class {{ struct_name }} {
 {% if filter_type == "moving_average" %}
