@@ -247,10 +247,15 @@ impl{{ variant_lifetime }} Default for {{ struct_name }}Variant{{ variant_lifeti
 // borrows bytes and text from the frame, and `{{ struct_name }}Owned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 {{ codec_owned_derives_attr }}
 pub struct {{ struct_name }}In{{ owned_generics_impl }} {
 {% for field in fields %}
+{% if field.rs_maybe_owned_type is defined %}
+    pub {{ field.id }}: {{ field.rs_maybe_owned_type }},
+{% else %}
     pub {{ field.id }}: {{ field.rs_owned_type if field.rs_owned_type is defined else field.rs_type }},
+{% endif %}
 {% endfor %}
 {% if has_variant %}
     pub body: {{ struct_name }}VariantIn{{ variant_owned_generics_args }},
@@ -359,10 +364,11 @@ impl{{ variant_owned_generics_impl }} Default for {{ struct_name }}VariantIn{{ v
 {% endif %}
 {% else %}
 #[allow(dead_code)]
+#[repr(C)]
 {{ codec_struct_derives_attr }}
 pub struct {{ struct_name }}{{ struct_lifetime }} {
 {% for field in fields %}
-    pub {{ field.id }}: {{ field.rs_type }},
+    pub {{ field.id }}: {{ field.rs_maybe_type if field.rs_maybe_type is defined else field.rs_type }},
 {% endfor %}
 {% if has_variant %}
     pub body: {{ struct_name }}Variant{{ variant_lifetime }},
@@ -747,7 +753,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     // value at any `D` is filled field by field (docs/adr/0077 §7).
     pub fn into_builder<D>(&self, _out: &mut {{ struct_name }}In<{{ runtime_codec }}::Lent<'a, D>>) -> Result<(), CodecError> where D: {{ struct_name }}LentStorage {
 {% for field in fields %}
-        _out.{{ field.id }} = self.{{ field.id }};
+        _out.{{ field.id }} = self.{{ field.id }}{% if field.rs_maybe is defined %}.clone(){% endif %};
 {% endfor %}
         Ok(())
     }

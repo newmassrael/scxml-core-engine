@@ -13107,23 +13107,32 @@ fn rust_owned_field_keys(
 
     let self_ref = place.map_or_else(|| format!("self.{id}"), str::to_string);
     if opt {
+        // A field of the value is held in a `Maybe` on both sides (docs/adr/0180,
+        // D2), read as the `Option` it converts to and held again; an element of
+        // a group is an `Option` on both.
+        let (from, held) = if place.is_none() {
+            (format!("{self_ref}.into_option()"), ".into()")
+        } else {
+            (self_ref.clone(), "")
+        };
         let expr = if let Some(ctor) = &call_path {
             match &ctor.point_free {
-                Some(path) => format!("{self_ref}.map({path}).transpose()?"),
+                Some(path) => format!("{from}.map({path}).transpose()?{held}"),
                 // A closure, not a bare path: the call takes more than the
                 // value `map` supplies (the origin, a conversion of the value).
-                None => format!("{self_ref}.map(|_v| {}).transpose()?", (ctor.call)("_v")),
+                None => format!("{from}.map(|_v| {}).transpose()?{held}", (ctor.call)("_v")),
             }
         } else {
             match &conv {
-                // Option<Copy/owned scalar> moves wholesale — no per-element map.
+                // An absent or present scalar, or a body already owned, moves
+                // whole: no per-element map.
                 Conv::Move => self_ref,
                 _ => {
                     let (inner_expr, fallible) = apply("_v");
                     if fallible {
-                        format!("{self_ref}.map(|_v| {inner_expr}).transpose()?")
+                        format!("{from}.map(|_v| {inner_expr}).transpose()?{held}")
                     } else {
-                        format!("{self_ref}.map(|_v| {inner_expr})")
+                        format!("{from}.map(|_v| {inner_expr}){held}")
                     }
                 }
             }
@@ -13140,6 +13149,18 @@ fn rust_owned_field_keys(
         };
         Ok((inner_ty, expr))
     }
+}
+
+/// The type a positional Rust codec's value and its owned form hold a field
+/// that may be absent in: the runtime's `Maybe` of what `optional`, the
+/// field's `Option`, holds (docs/adr/0180, D2). `core`'s `Option` has a
+/// layout the compiler chooses, so no table can state where its presence lies.
+fn rust_maybe_of_optional(optional: &str) -> String {
+    let present = optional
+        .strip_prefix("Option<")
+        .and_then(|held| held.strip_suffix('>'))
+        .unwrap_or_else(|| panic!("a gated field's Rust type is an Option: {optional}"));
+    format!("{RUNTIME_CODEC}::Maybe<{present}>")
 }
 
 /// What a codec's fields say to the template: the fields as each form holds
@@ -14506,7 +14527,7 @@ const RUST_ARM_NOT_HELD: &str = "cursor.fail(CodecError::PresentIfMismatch)";
 fn place_in_arm(stmt: &str, place: &str) -> String {
     let inserted = replace_call(stmt, &format!("{place}.get_or_insert_with("), "_p");
     let present = inserted.replace(
-        &format!("{place} = None;"),
+        &format!("{place} = {RUST_ABSENT};"),
         &format!("{RUST_ARM_NOT_HELD};"),
     );
     let borrowed = replace_place(&present, &format!("&mut {place}"), "&mut *_p");
@@ -14763,6 +14784,14 @@ fn rust_as_borrowed_field_into_stmt(
         Some((read, write)) => (read.to_string(), write.to_string()),
         None => (format!("self.{id}"), format!("_out.{id}")),
     };
+    // What a match over a field that may be absent reads: a field of the value
+    // lends what its `Maybe` holds (docs/adr/0180, D2), and an element of a
+    // group is an `Option` matched by reference.
+    let present = if by_ref {
+        format!("&{self_ref}")
+    } else {
+        format!("{self_ref}.as_option()")
+    };
 
     // Bounded list (repeat / tlv-chain): owned `Vec` -> borrowed
     // `heapless::Vec<_, N>`, capacity-fallible via the shared projector.
@@ -14794,9 +14823,9 @@ fn rust_as_borrowed_field_into_stmt(
         };
         let stmt = if opt {
             format!(
-                "match &{self_ref} {{\n            \
+                "match {present} {{\n            \
                      Some(_l) => {},\n            \
-                     None => {out_ref} = None,\n        \
+                     None => {out_ref} = {RUST_ABSENT},\n        \
                  }}",
                 project(&format!("{out_ref}.insert(Default::default())"), "_l")
             )
@@ -14814,7 +14843,7 @@ fn rust_as_borrowed_field_into_stmt(
             .expect("parser sets the embed body alias for every embed field");
         if !import_codec_borrowed(imports, alias) {
             // Non-borrowed body is held by value in both forms; we hold
-            // `&self`, so clone. `Option<T>::clone` covers the gated case.
+            // `&self`, so clone. The clone of what holds a gated one covers it.
             return Ok(format!("{out_ref} = {self_ref}.clone();"));
         }
         // The body is projected into the destination field where it will
@@ -14827,9 +14856,9 @@ fn rust_as_borrowed_field_into_stmt(
         };
         let stmt = if opt {
             format!(
-                "match &{self_ref} {{\n            \
+                "match {present} {{\n            \
                      Some(_v) => _v.{call}({out_ref}.insert(Default::default())){q},\n            \
-                     None => {out_ref} = None,\n        \
+                     None => {out_ref} = {RUST_ABSENT},\n        \
                  }}"
             )
         } else {
@@ -14842,18 +14871,20 @@ fn rust_as_borrowed_field_into_stmt(
     // around the profile's container, and lends them with no check
     // (docs/adr/0077 §3, §7). Every other scalar (ints / float / bool / enum)
     // is `Copy`, so reading the field through `&self` yields a copy
-    // (`Option<Copy>` is itself Copy).
-    let lend = |method: &str| {
-        if opt {
-            format!("{self_ref}.as_ref().map({RUNTIME_CODEC}::Bounded::{method})")
-        } else {
-            format!("{self_ref}.{method}()")
+    // (`Option<Copy>` is itself Copy); the `Maybe` a field of the value is
+    // held in is cloned, which copies what it holds.
+    let lend = |method: &str| match (opt, by_ref) {
+        (true, true) => format!("{self_ref}.as_ref().map({RUNTIME_CODEC}::Bounded::{method})"),
+        (true, false) => {
+            format!("{present}.map({RUNTIME_CODEC}::Bounded::{method}).into()")
         }
+        (false, _) => format!("{self_ref}.{method}()"),
     };
     let expr = match f.sce_type {
         SceType::Bytes => lend("as_bytes"),
         SceType::String => lend("as_text"),
         _ if by_ref => format!("*{self_ref}"),
+        _ if opt => format!("{self_ref}.clone()"),
         _ => self_ref,
     };
     Ok(format!("{out_ref} = {expr};"))
@@ -17019,8 +17050,31 @@ fn render_codec(
                     obj.insert("view_rs_type".into(), eager);
                     obj.insert(
                         "view_into_builder_stmt".into(),
-                        rust_view::into_builder_plain(&codec_field_decode_local(&f.id, lang)).into(),
+                        rust_view::into_builder_plain(
+                            &codec_field_decode_local(&f.id, lang),
+                            f.present_if.is_some(),
+                        )
+                        .into(),
                     );
+                }
+                // docs/adr/0180, D2: the value and its owned form hold a field
+                // that may be absent in the runtime's `Maybe`, whose presence a
+                // codec's table states; the view holds it in the `Option` its
+                // type is spelled by, which every key above names.
+                if matches!(lang, crate::generator::Language::Rust) && f.present_if.is_some() {
+                    obj.insert("rs_maybe".into(), true.into());
+                    for (optional, held) in [
+                        ("rs_type", "rs_maybe_type"),
+                        ("rs_owned_type", "rs_maybe_owned_type"),
+                    ] {
+                        let maybe = obj
+                            .get(optional)
+                            .and_then(serde_json::Value::as_str)
+                            .map(rust_maybe_of_optional);
+                        if let Some(maybe) = maybe {
+                            obj.insert(held.into(), maybe.into());
+                        }
+                    }
                 }
                 // docs/adr/0081 §3: a Python value printed from its plan holds no
                 // element the encode derives, holds each byte string and text in
@@ -21578,7 +21632,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                     "if {test} {{\n            \
                          {}\n        \
                      }} else {{\n            \
-                         {RUST_DECODE_OUT}.{id} = None;\n        \
+                         {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
                      }}",
                     into_field("cursor", true)
                 ),
@@ -21587,7 +21641,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                     "if {test} {{\n            \
                          {}\n        \
                      }} else {{\n            \
-                         {RUST_DECODE_OUT}.{id} = None;\n        \
+                         {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
                      }}",
                     within(&sibling, true)
                 ),
@@ -22702,7 +22756,7 @@ fn repeat_streaming_decode_stmt_gated(ctx: RepeatDecodeGated<'_>) -> String {
                 "{head} {{\n            \
                      {bind}{guard}{}\n        \
                  }} else {{\n            \
-                     {RUST_DECODE_OUT}.{id} = None;\n        \
+                     {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
                  }}",
                 rust_noted(&format!(
                     "{RUST_DECODE_OUT}.{id}.{RUST_INSTALL}.{refill}|_vec| {{\n                \
@@ -22724,7 +22778,7 @@ fn repeat_streaming_decode_stmt_gated(ctx: RepeatDecodeGated<'_>) -> String {
                 "if {test} {{\n            \
                      {}\n        \
                  }} else {{\n            \
-                     {RUST_DECODE_OUT}.{id} = None;\n        \
+                     {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
                  }}",
                 rust_noted(&format!(
                     "{RUST_DECODE_OUT}.{id}.{RUST_INSTALL}.{refill}|_vec| {{\n                \
@@ -23179,6 +23233,12 @@ const RUST_LIST_FULL: &str = "_full";
 /// empty one (docs/adr/0128). The fill clears it either way, so a destination
 /// that keeps its list from frame to frame has no whole list written over it.
 const RUST_INSTALL: &str = "get_or_insert_with(Default::default)";
+
+/// What a Rust decode stores in a gated field its gates leave off the wire:
+/// the absent value of what holds it, the runtime's `Maybe` for the value and
+/// its owned form (docs/adr/0180, D2) and the `Option` a view holds it in, so
+/// one statement reads in every form.
+const RUST_ABSENT: &str = "Default::default()";
 
 /// A kind of entry the gates on a chain ask for (docs/adr/0065 §6 R6), as a
 /// Rust chain decode notes it of each entry it reads, held or not: the element
@@ -24384,7 +24444,7 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
                 "if {test} {{\n            \
                      {}\n        \
                  }} else {{\n            \
-                     {RUST_DECODE_OUT}.{id} = None;\n        \
+                     {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
                  }}",
                 rust_noted(&format!(
                     "{RUST_DECODE_OUT}.{id}.{RUST_INSTALL}.{refill}{fill})?;"

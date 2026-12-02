@@ -4173,7 +4173,7 @@ mod tests {
             );
         };
         at(&owned.required.data, 6, 1);
-        at(&owned.optional.as_ref().expect("optional present").data, 8, 2);
+        at(&owned.optional.as_option().expect("optional present").data, 8, 2);
         at(&owned.items[0].data, 11, 1);
         // An empty slice carries nothing to share; this profile copies it.
         assert!(owned.items[1].data.as_slice().is_empty());
@@ -4265,7 +4265,7 @@ mod tests {
         let owned = view.try_into_owned_in_origin::<Mixed>(&frame).expect("project");
 
         // The cookie is the frame's memory at the offset it was read.
-        let cookie = owned.cookie.as_ref().expect("cookie present");
+        let cookie = owned.cookie.as_option().expect("cookie present");
         assert_eq!(cookie.as_slice(), &[0xBA, 0xBE, 0x11, 0x22]);
         assert_eq!(
             cookie.as_slice().as_ptr(),
@@ -4294,7 +4294,7 @@ mod tests {
         let owned = view.try_into_owned_in_origin::<Mixed>(&frame).expect("project");
         assert_eq!(owned.required.data.as_slice().as_ptr(), base.wrapping_add(6));
         assert_eq!(
-            owned.optional.as_ref().expect("optional present").data.as_slice().as_ptr(),
+            owned.optional.as_option().expect("optional present").data.as_slice().as_ptr(),
             base.wrapping_add(8)
         );
         assert_eq!(owned.items[0].data.as_slice().as_ptr(), base.wrapping_add(11));
@@ -4725,7 +4725,7 @@ mod tests {
     use crate::codec_zenoh_msg_del::CodecZenohMsgDelIn;
     use crate::codec_zenoh_query::CodecZenohQueryIn;
     use crate::codec_zenoh_wireexpr::CodecZenohWireexpr;
-    use ::sce_forge_runtime::codec::{CodecError, Heap, SceCursor};
+    use ::sce_forge_runtime::codec::{CodecError, Heap, Maybe, SceCursor};
 
     // The delete and the query hold their bodies at a storage profile, and
     // have no name of a borrowed form.
@@ -4757,8 +4757,8 @@ mod tests {
             assert_eq!(query.encode_to_vec().written(), frame.to_vec(), "{frame:x?}");
         }
         let query = CodecZenohQuery::decode(&mut SceCursor::new(&[0x63, 0x07, 0x00])).expect("decode");
-        assert_eq!(query.consolidation, Some(7));
-        assert_eq!(query.parameters_len, Some(0));
+        assert_eq!(query.consolidation, Maybe::some(7));
+        assert_eq!(query.parameters_len, Maybe::some(0));
         let short = CodecZenohQuery::decode(&mut SceCursor::new(&[0x43, 0x02, 0xAA])).map(|_| ());
         assert_eq!(short, Err(CodecError::NeedMoreBytes));
     }
@@ -4775,10 +4775,10 @@ mod tests {
     #[test]
     fn a_key_expression_reads_and_refuses_its_frames() {
         let plain = CodecZenohWireexpr::decode(&mut SceCursor::new(&[0x05]), 0).expect("decode");
-        assert_eq!((plain.id, plain.suffix_len), (5, None));
+        assert_eq!((plain.id, plain.suffix_len), (5, Maybe::none()));
         let suffixed =
             CodecZenohWireexpr::decode(&mut SceCursor::new(&[0x05, 0x02, b'a', b'b']), 1).expect("decode");
-        assert_eq!((suffixed.id, suffixed.suffix_len), (5, Some(2)));
+        assert_eq!((suffixed.id, suffixed.suffix_len), (5, Maybe::some(2)));
         // A suffix of 70000 bytes is past the bound of 65535.
         let long = CodecZenohWireexpr::decode(&mut SceCursor::new(&[0x05, 0xF0, 0xA2, 0x04]), 1).map(|_| ());
         assert_eq!(long, Err(CodecError::LengthOutOfRange));
@@ -4847,7 +4847,7 @@ fn a_cold_codec_gated_by_a_disjunction_writes_its_frames_back() {
 #[cfg(test)]
 mod tests {
     use crate::codec_cold_disjunction::CodecColdDisjunction;
-    use ::sce_forge_runtime::codec::{CodecError, SceCursor};
+    use ::sce_forge_runtime::codec::{CodecError, Maybe, SceCursor};
 
     /// The bytes of an encode, whether it can refuse a value or not.
     trait Written {
@@ -4877,9 +4877,9 @@ mod tests {
             assert_eq!(again, read, "{frame:x?}");
         }
         let b = CodecColdDisjunction::decode(&mut SceCursor::new(&[0x02, 0x12, 0x34])).expect("decode");
-        assert_eq!((b.extra, b.seq), (None, Some(0x1234)));
+        assert_eq!((b.extra, b.seq), (Maybe::none(), Maybe::some(0x1234)));
         let none = CodecColdDisjunction::decode(&mut SceCursor::new(&[0x00])).expect("decode");
-        assert_eq!((none.extra, none.seq), (None, None));
+        assert_eq!((none.extra, none.seq), (Maybe::none(), Maybe::none()));
         let short = CodecColdDisjunction::decode(&mut SceCursor::new(&[0x02, 0x12])).map(|_| ());
         assert_eq!(short, Err(CodecError::NeedMoreBytes));
     }
@@ -6869,7 +6869,7 @@ mod tests {
     use crate::codec_signed_gated::CodecSignedGated;
     use crate::codec_signed_level::CodecSignedLevel;
     use crate::enum_signed_level::EnumSignedLevel;
-    use ::sce_forge_runtime::codec::{CodecError, SceCursor};
+    use ::sce_forge_runtime::codec::{CodecError, Maybe, SceCursor};
 
     #[test]
     fn a_negative_carrier_is_its_variant_in_a_frame_laid_out_by_byte() {
@@ -6899,8 +6899,8 @@ mod tests {
         let view = CodecSignedGated::decode(&mut cursor).expect("decode with both gated fields");
         assert_eq!(view.level, EnumSignedLevel::Fault);
         assert_eq!(view.step, 127);
-        assert_eq!(view.bias, Some(-300));
-        assert_eq!(view.trim, Some(-2));
+        assert_eq!(view.bias, Maybe::some(-300));
+        assert_eq!(view.trim, Maybe::some(-2));
         assert_eq!(view.encode_to_vec().as_slice(), &frame);
     }
 
@@ -7220,7 +7220,7 @@ mod tests {
     use crate::codec_narrow_bits::CodecNarrowBits;
     use crate::codec_narrow_gated::CodecNarrowGated;
     use crate::enum_narrow_level::EnumNarrowLevel;
-    use ::sce_forge_runtime::codec::SceCursor;
+    use ::sce_forge_runtime::codec::{Maybe, SceCursor};
 
     #[test]
     fn bits_of_one_byte_are_read_into_wider_integers() {
@@ -7240,7 +7240,7 @@ mod tests {
         assert_eq!(view.small, -2i16);
         assert_eq!(view.wide, 0xBEEFu32);
         assert_eq!(view.level, EnumNarrowLevel::Low);
-        assert_eq!(view.mid, Some(-70000i32));
+        assert_eq!(view.mid, Maybe::some(-70000i32));
         assert_eq!(view.encode_to_vec().as_slice(), &frame);
     }
 
@@ -23235,12 +23235,12 @@ mod tests {
     #[test]
     fn the_flag_a_parent_is_given_reaches_every_entry_of_a_gated_chain() {
         let v = forward(&FWD_NARROW, 0);
-        assert_eq!(shapes(v.entries.as_ref().expect("chain")), NARROW_ENTRIES.to_vec());
+        assert_eq!(shapes(v.entries.as_option().expect("chain")), NARROW_ENTRIES.to_vec());
         assert_eq!(CodecChainFlagForwardWire::input_wide(&v), Some(false));
         assert_eq!(v.encode_to_vec(), FWD_NARROW.to_vec());
 
         let v = forward(&WIDE, 1);
-        assert_eq!(shapes(v.entries.as_ref().expect("chain")), WIDE_ENTRIES.to_vec());
+        assert_eq!(shapes(v.entries.as_option().expect("chain")), WIDE_ENTRIES.to_vec());
         assert_eq!(CodecChainFlagForwardWire::input_wide(&v), Some(true));
         assert_eq!(v.encode_to_vec(), WIDE.to_vec());
     }
@@ -23250,8 +23250,8 @@ mod tests {
         // A chain that handed its entries a constant would read both alike.
         let wide = forward(&WIDE, 1);
         let narrow = forward(&WIDE, 0);
-        let wide_first = &wide.entries.as_ref().expect("chain")[0];
-        let narrow_first = &narrow.entries.as_ref().expect("chain")[0];
+        let wide_first = &wide.entries.as_option().expect("chain")[0];
+        let narrow_first = &narrow.entries.as_option().expect("chain")[0];
         assert_eq!(layout(wide_first), (None, Some(0x1234)));
         assert_eq!(layout(narrow_first), (Some(0x12), None));
     }
@@ -23298,11 +23298,11 @@ mod tests {
     #[test]
     fn a_gated_repeat_hands_every_element_the_flag_of_the_parent_carrier() {
         let v = gated(&GATED_NARROW);
-        assert_eq!(shapes(v.entries.as_ref().expect("list")), NARROW_ENTRIES.to_vec());
+        assert_eq!(shapes(v.entries.as_option().expect("list")), NARROW_ENTRIES.to_vec());
         assert_eq!(v.encode_to_vec(), GATED_NARROW.to_vec());
 
         let v = gated(&GATED_WIDE);
-        assert_eq!(shapes(v.entries.as_ref().expect("list")), WIDE_ENTRIES.to_vec());
+        assert_eq!(shapes(v.entries.as_option().expect("list")), WIDE_ENTRIES.to_vec());
         assert_eq!(v.encode_to_vec(), GATED_WIDE.to_vec());
     }
 
@@ -24213,9 +24213,9 @@ mod tests {
         entries
             .iter()
             .map(|e| match e.after_marker {
-                AfterMarker::AfterMarker { long_value } => (e.header, None, Some(long_value), e.tag),
+                AfterMarker::AfterMarker { long_value } => (e.header, None, Some(long_value), e.tag.as_option().copied()),
                 AfterMarker::NotAfterMarker { short_value } => {
-                    (e.header, Some(short_value), None, e.tag)
+                    (e.header, Some(short_value), None, e.tag.as_option().copied())
                 }
             })
             .collect()
@@ -24284,14 +24284,14 @@ mod tests {
     fn a_gated_chain_tells_its_entries_the_same() {
         let v = gated(&G_AFTER);
         assert_eq!(
-            shapes(v.entries.as_ref().expect("chain")),
+            shapes(v.entries.as_option().expect("chain")),
             vec![(0x84, Some(0x11), None, None), (0x03, None, Some(0x1234), None)]
         );
         assert_eq!(v.encode_to_vec(),G_AFTER.to_vec());
 
         let v = gated(&G_TAGGED);
         assert_eq!(
-            shapes(v.entries.as_ref().expect("chain")),
+            shapes(v.entries.as_option().expect("chain")),
             vec![(0x84, Some(0x11), None, Some(0xA1)), (0x03, None, Some(0x1234), Some(0xA2))]
         );
         assert_eq!(v.encode_to_vec(),G_TAGGED.to_vec());
@@ -24303,7 +24303,7 @@ mod tests {
         // entry after it is wide although its byte is not 0x04.
         let v = gated(&G_MIDDLE);
         assert_eq!(
-            shapes(v.entries.as_ref().expect("chain")),
+            shapes(v.entries.as_option().expect("chain")),
             vec![
                 (0x83, Some(0x11), None, None),
                 (0x84, Some(0x22), None, None),
@@ -24360,14 +24360,14 @@ mod tests {
     fn a_gated_chain_that_ends_with_the_frame_is_told_the_same() {
         let v = tail_gated(&G_AFTER);
         assert_eq!(
-            shapes(v.entries.as_ref().expect("chain")),
+            shapes(v.entries.as_option().expect("chain")),
             vec![(0x84, Some(0x11), None, None), (0x03, None, Some(0x1234), None)]
         );
         assert_eq!(v.encode_to_vec(),G_AFTER.to_vec());
 
         let v = tail_gated(&G_MIDDLE);
         assert_eq!(
-            shapes(v.entries.as_ref().expect("chain")),
+            shapes(v.entries.as_option().expect("chain")),
             vec![
                 (0x83, Some(0x11), None, None),
                 (0x84, Some(0x22), None, None),
@@ -24497,7 +24497,7 @@ mod tests {
     use crate::codec_zenoh_value_entry::CodecZenohValueEntryVariantIn as CodecZenohValueEntryVariant;
     use crate::codec_zenoh_value_zbuf::CodecZenohValueZbufIn;
     use crate::codec_zenoh_value_zbuf::CodecZenohValueZbufAfterShm as AfterShm;
-    use ::sce_forge_runtime::codec::{Heap, Lent, SceCursor};
+    use ::sce_forge_runtime::codec::{Heap, Lent, Maybe, SceCursor};
 
     // The chain and the slices state no bound (docs/adr/0077 §7), so the tree
     // names no eager form of these codecs at the default profile; the test
@@ -24539,7 +24539,7 @@ mod tests {
         };
         assert_eq!(*value_len, 1026);
         assert_eq!(*encoding, 0);
-        assert_eq!(z.slice_count, Some(1));
+        assert_eq!(z.slice_count, Maybe::some(1));
         assert_eq!(slices.len(), 1);
         assert_eq!(slices[0].kind, 1);
         assert_eq!(slices[0].len, 7);
@@ -28173,7 +28173,7 @@ fn decode_arm_a_with_suffix_m0_n1() {
     match p.payload.body {
         CodecAxis1EmbedDispVariant::CodecAxis1ArmA(arm) => {
             assert_eq!(arm.version, 0xAA, "ArmA.version");
-            assert_eq!(arm.opt, Some(0x55), "ArmA.opt (N-gated, N=1)");
+            assert_eq!(arm.opt, ::sce_forge_runtime::codec::Maybe::some(0x55), "ArmA.opt (N-gated, N=1)");
         }
         CodecAxis1EmbedDispVariant::CodecAxis1ArmB(_) => {
             panic!("expected ArmA (M=0) but arg-swap selected ArmB");
@@ -28212,7 +28212,7 @@ fn decode_arm_a_no_suffix_m0_n0() {
     match p.payload.body {
         CodecAxis1EmbedDispVariant::CodecAxis1ArmA(arm) => {
             assert_eq!(arm.version, 0xAA);
-            assert_eq!(arm.opt, None);
+            assert_eq!(arm.opt, ::sce_forge_runtime::codec::Maybe::none());
         }
         _ => panic!("expected ArmA"),
     }
@@ -28246,7 +28246,7 @@ fn round_trip_arm_a_with_suffix() {
         payload: CodecAxis1EmbedDisp {
             body: CodecAxis1EmbedDispVariant::CodecAxis1ArmA(CodecAxis1ArmA {
                 version: 0xAA,
-                opt: Some(0x55),
+                opt: ::sce_forge_runtime::codec::Maybe::some(0x55),
             }),
         },
     };
@@ -28258,7 +28258,7 @@ fn round_trip_arm_a_with_suffix() {
     match decoded.payload.body {
         CodecAxis1EmbedDispVariant::CodecAxis1ArmA(arm) => {
             assert_eq!(arm.version, 0xAA);
-            assert_eq!(arm.opt, Some(0x55));
+            assert_eq!(arm.opt, ::sce_forge_runtime::codec::Maybe::some(0x55));
         }
         _ => panic!("round-trip changed variant"),
     }
@@ -28487,9 +28487,9 @@ fn multi_input_round_trip_n1_m0_p1() {
             disp_tag: 0x00u8,
             body: CodecMultiDispVariant::CodecMultiArmA(CodecMultiArmA {
                 x:     0x11u8,
-                opt_n: Some(0x22u8),
-                opt_m: None,
-                opt_p: Some(0x44u8),
+                opt_n: ::sce_forge_runtime::codec::Maybe::some(0x22u8),
+                opt_m: ::sce_forge_runtime::codec::Maybe::none(),
+                opt_p: ::sce_forge_runtime::codec::Maybe::some(0x44u8),
             }),
         },
     };
@@ -28506,9 +28506,9 @@ fn multi_input_round_trip_n1_m0_p1() {
     match decoded.payload.body {
         CodecMultiDispVariant::CodecMultiArmA(arm) => {
             assert_eq!(arm.x,     0x11,         "x");
-            assert_eq!(arm.opt_n, Some(0x22),   "opt_n gated by N=1");
-            assert_eq!(arm.opt_m, None,         "opt_m gated off by M=0");
-            assert_eq!(arm.opt_p, Some(0x44),   "opt_p gated by P=1");
+            assert_eq!(arm.opt_n, ::sce_forge_runtime::codec::Maybe::some(0x22), "opt_n gated by N=1");
+            assert_eq!(arm.opt_m, ::sce_forge_runtime::codec::Maybe::none(), "opt_m gated off by M=0");
+            assert_eq!(arm.opt_p, ::sce_forge_runtime::codec::Maybe::some(0x44), "opt_p gated by P=1");
         }
         _ => panic!("expected ArmA"),
     }
@@ -29851,7 +29851,7 @@ mod tests {
     use crate::codec_enum_gated::CodecEnumGated;
     use crate::enum_session_state::EnumSessionState;
     use crate::enum_uds_nrc::EnumUdsNrc;
-    use ::sce_forge_runtime::codec::{CodecError, SceCursor};
+    use ::sce_forge_runtime::codec::{CodecError, Maybe, SceCursor};
 
     #[test]
     fn the_gated_field_is_absent_when_its_flag_is_clear() {
@@ -29868,7 +29868,7 @@ mod tests {
         let frame = [1u8, 34, 3];
         let mut cursor = SceCursor::new(&frame);
         let view = CodecEnumGated::decode(&mut cursor).expect("decode with the gated field");
-        assert_eq!(view.state, Some(EnumSessionState::ExtendedDiagnostic));
+        assert_eq!(view.state, Maybe::some(EnumSessionState::ExtendedDiagnostic));
         assert_eq!(view.encode_to_vec().as_slice(), &frame);
     }
 

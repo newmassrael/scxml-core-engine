@@ -143,7 +143,7 @@ fn a_gated_chain_within_max_depth_reads_the_payload_that_follows_it() {
 
     let mut cursor = SceCursor::new(&wire);
     let decoded = CodecChainDepthGated::decode(&mut cursor).expect("chain within the cap decodes");
-    assert_eq!(decoded.extensions.as_ref().map(|v| v.len()), Some(2));
+    assert_eq!(decoded.extensions.as_option().map(|v| v.len()), Some(2));
     assert_eq!(decoded.payload_len, 3);
     assert_eq!(decoded.payload, &[0xAA, 0xBB, 0xCC]);
     assert_eq!(cursor.remaining(), 0);
@@ -165,7 +165,7 @@ fn a_gated_chain_filling_max_depth_exactly_still_reaches_the_payload() {
         CodecChainDepthGated::decode(&mut cursor)
             .expect("a one-entry gated chain decodes")
             .extensions
-            .as_ref()
+            .as_option()
             .expect("the Z gate is set")
             .capacity()
     };
@@ -179,7 +179,7 @@ fn a_gated_chain_filling_max_depth_exactly_still_reaches_the_payload() {
 
     let mut cursor = SceCursor::new(&wire);
     let decoded = CodecChainDepthGated::decode(&mut cursor).expect("a full but closed gated chain");
-    let ext = decoded.extensions.as_ref().expect("the Z gate is set");
+    let ext = decoded.extensions.as_option().expect("the Z gate is set");
     assert_eq!(
         ext.len(),
         ext.capacity(),

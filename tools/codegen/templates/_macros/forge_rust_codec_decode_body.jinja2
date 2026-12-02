@@ -113,7 +113,7 @@
             _out.{{ field.id }} = {{ field.assign_expr }};
         }
 {% else %}
-        _out.{{ field.id }} = {{ field.id }};
+        _out.{{ field.id }} = {{ field.id }}{% if field.rs_maybe is defined %}.into(){% endif %};
 {% endif %}
 {% endif %}
 {% endfor %}

@@ -1327,9 +1327,15 @@ pub(super) fn chain_advance(list: &ViewList, entry_binds: &ChainEntryBinds) -> V
 }
 
 /// `into_builder` of a field a view holds as the codec holds it (a number, a
-/// string, bytes, an enum, an optional of those): copied across.
-pub(super) fn into_builder_plain(id: &str) -> String {
-    format!("_out.{id} = self.{id};")
+/// string, bytes, an enum, an optional of those): copied across, a `gated` one
+/// from the `Option` the view holds it in to the `Maybe` the value holds it in
+/// (docs/adr/0180, D2).
+pub(super) fn into_builder_plain(id: &str, gated: bool) -> String {
+    if gated {
+        format!("_out.{id} = self.{id}.into();")
+    } else {
+        format!("_out.{id} = self.{id};")
+    }
 }
 
 /// `into_builder` of an embedded body: the body's view fills the body in the
@@ -1340,7 +1346,7 @@ pub(super) fn into_builder_embed(id: &str, gated: bool) -> String {
         format!(
             "match &self.{id} {{\n            \
                  Some(_b) => _b.into_builder(_out.{id}.insert(Default::default()))?,\n            \
-                 None => _out.{id} = None,\n        \
+                 None => _out.{id} = {RUST_ABSENT},\n        \
              }}"
         )
     } else {
@@ -1369,7 +1375,7 @@ pub(super) fn into_builder_list(id: &str, gated: bool, lawful: bool) -> String {
                      {body}\n                    \
                      Ok(())\n                \
                  }})?,\n            \
-                 None => _out.{id} = None,\n        \
+                 None => _out.{id} = {RUST_ABSENT},\n        \
              }}",
             refill("_l")
         )

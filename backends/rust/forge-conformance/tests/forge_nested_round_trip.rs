@@ -44,7 +44,7 @@ mod nested_codecs {
 use nested_codecs::codec_nested_body::{CodecNestedBody, CodecNestedBodyOwned};
 use nested_codecs::codec_nested_parent::{CodecNestedParent, CodecNestedParentOwned};
 use nested_codecs::codec_zenoh_locator::{CodecZenohLocator, CodecZenohLocatorOwned};
-use sce_forge_runtime::codec::{Bounded, CodecError, Heap, Inline, SceCursor, SceList};
+use sce_forge_runtime::codec::{Bounded, CodecError, Heap, Inline, Maybe, SceCursor, SceList};
 use sce_forge_runtime::heapless::Vec as HeaplessVec;
 use sce_forge_runtime::portable::SceString;
 
@@ -75,7 +75,7 @@ fn parent() -> CodecNestedParent<'static> {
         hdr: 0x01, // has_opt = bit 0 set, kept in sync with optional_body
         m: 1,      // count of body_list, kept in sync with its length
         required_body: body(),
-        optional_body: Some(body()),
+        optional_body: Maybe::some(body()),
         body_list: body_list.into(),
     }
 }
@@ -262,7 +262,7 @@ fn an_owned_list_past_its_bound_is_no_owned_value() {
         hdr: 0,
         m: 4,
         required_body: owned_body(),
-        optional_body: None,
+        optional_body: Maybe::none(),
         body_list: Bounded::new((0..4).map(|_| owned_body()).collect())
             .expect("4 entries are within the bound"),
     };
@@ -329,7 +329,7 @@ fn owned_encode_writes_what_the_projection_writes() {
 fn owned_encode_agrees_with_an_absent_optional_and_a_bounded_sink() {
     let mut absent = parent();
     absent.hdr = 0x00;
-    absent.optional_body = None;
+    absent.optional_body = Maybe::none();
     let owned: CodecNestedParentOwned = absent.try_into_owned().expect("within every bound");
 
     let projected = owned
