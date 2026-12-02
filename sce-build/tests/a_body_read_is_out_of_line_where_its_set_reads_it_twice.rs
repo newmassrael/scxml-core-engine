@@ -27,7 +27,9 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::body_reads::{BodyReadSites, BodyReads, BuildCodecList, InlineDecode};
+use sce_build::forge::body_reads::{
+    BodyReadSites, BodyReads, BuildCodecList, ColdCodecs, InlineDecode,
+};
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -1354,6 +1356,46 @@ fn a_build_names_the_codecs_it_keeps_printed_and_every_other_cold_codec_is_a_tab
             .starts_with("the build names the codec 'codec_zenoh_ext_untit' to be kept printed off its hot path (--printed)"),
         "the refusal does not name the list it was given in: {refusal}"
     );
+}
+
+/// A codec states its layout where the build generates the tables of its cold
+/// codecs and does not keep it printed (docs/adr/0180, D3): a hot codec states
+/// one, so a table that holds it reads it as a row, though its own reads are
+/// printed; a codec kept printed states none; a cold codec is a table and
+/// states one; and a build that prints its cold codecs (`ColdCodecs::Printed`)
+/// states no layout and makes no table. Only a build that names its hot roots
+/// and generates tables states its profiles.
+#[test]
+fn a_codec_states_its_layout_where_its_build_makes_tables_and_does_not_keep_it_printed() {
+    let sites = sites_of(&["codec_zenoh_oam.scxml"], false);
+    let lists = sites
+        .build_lists(["codec_zenoh_ext_entry"], ["codec_zenoh_oam"])
+        .unwrap_or_else(|e| panic!("both lists name codecs of the set: {e}"));
+    let decode = InlineDecode::Codecs(lists);
+
+    let hot = decode.forms("codec_zenoh_ext_entry", &sites);
+    assert!(hot.hot && hot.layouts && !hot.table, "{hot:?}");
+    let kept = decode.forms("codec_zenoh_oam", &sites);
+    assert!(!kept.layouts && !kept.table, "{kept:?}");
+    // No hot root and no codec kept printed: every codec of the set is a table
+    // and states its layout.
+    let none = sites
+        .build_lists(core::iter::empty::<&str>(), core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("two empty lists are a declaration: {e}"));
+    let cold = InlineDecode::Codecs(none).forms("codec_zenoh_ext_unit", &sites);
+    assert!(cold.layouts && cold.table && !cold.hot, "{cold:?}");
+    let tables = cold.with_cold_codecs(ColdCodecs::Tables);
+    assert!(tables.layouts && tables.table, "{tables:?}");
+    let printed = cold.with_cold_codecs(ColdCodecs::Printed);
+    assert!(!printed.layouts && !printed.table, "{printed:?}");
+
+    assert!(decode.states_layouts(ColdCodecs::Tables));
+    assert!(!decode.states_layouts(ColdCodecs::Printed));
+    for unnamed in [InlineDecode::None, InlineDecode::Every] {
+        assert!(!unnamed.states_layouts(ColdCodecs::Tables));
+        let forms = unnamed.forms("codec_zenoh_ext_unit", &sites);
+        assert!(!forms.layouts && !forms.table, "{forms:?}");
+    }
 }
 
 /// A view's decode answers the view its read builds, as one read of the frame:

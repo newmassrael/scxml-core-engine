@@ -1108,7 +1108,7 @@ fn render_rust(
             .join(", ")
             .into(),
     );
-    crate::forge::generator::insert_rust_storage(&mut ctx, &m.name, storage.fields, &[]);
+    crate::forge::generator::insert_rust_storage(&mut ctx, &m.name, storage.fields, &[], false);
     ctx.insert(
         "default_profile_holds".into(),
         crate::forge::generator::codec_inline_holds(m, imports).into(),

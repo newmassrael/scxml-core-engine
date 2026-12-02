@@ -27,8 +27,12 @@ PY
 
 mutation_case "a storage trait asks nothing of the codecs it holds" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''        insert_rust_storage(&mut ctx, &m.name, rust_storage_fields(m), &children);''',
-     r'''        insert_rust_storage(&mut ctx, &m.name, rust_storage_fields(m), &children[..0]);''')
+     r'''            rust_storage_fields(m),
+            &children,
+            laid_out,''',
+     r'''            rust_storage_fields(m),
+            &children[..0],
+            laid_out,''')
 PY
 
 mutation_case "a gated arm's storage trait is a plain supertrait" <<'PY'

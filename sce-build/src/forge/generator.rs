@@ -44,6 +44,7 @@ mod python_source;
 mod python_test_tables;
 mod python_test_template;
 mod rust_source;
+mod rust_table;
 mod rust_test_tables;
 mod rust_test_template;
 mod rust_view;
@@ -614,6 +615,17 @@ pub struct ImportContext {
     /// enrichment.
     #[serde(skip)]
     pub codec_lent_holds: bool,
+
+    /// docs/adr/0180, D3: `true` when the imported codec's Rust value states its
+    /// layout to the runtime's interpreter in the build the generation is for
+    /// ([`rust_codec_laid_out`]): the build generates the tables of its cold
+    /// codecs and does not keep the import printed, and a table states every
+    /// form of it and of every codec it holds. A parent is a table only where
+    /// every codec it holds is laid out, since its table reads each by the
+    /// table of its type. `false` for non-codec imports, on every other
+    /// backend, and for a build that generates no table.
+    #[serde(skip)]
+    pub rust_laid_out: bool,
 
     /// docs/adr/0081 step 4: what a reader knows of the imported codec where
     /// the backend the generation is for prints it from its plan
@@ -2020,6 +2032,7 @@ fn resolve_single_import(
         codec_is_borrowed: false,
         codec_inline_holds: false,
         codec_lent_holds: false,
+        rust_laid_out: false,
         printed: None,
         cpp_unlowered: None,
         python_printed: false,
@@ -12319,6 +12332,25 @@ fn codec_self_borrowed(m: &CodecModel, imports: &[ImportContext]) -> bool {
     m.is_borrowed_with(|alias| import_codec_borrowed(imports, alias))
 }
 
+/// Whether the Rust value of the codec `m`, whose imports are `imports`,
+/// states its layout to the runtime's interpreter in the build `options`
+/// (docs/adr/0180, D3): the build generates the tables of its cold codecs and
+/// does not keep `m` printed, and a table states every form of it and of
+/// every codec it holds. What an importer reads of it
+/// ([`ImportContext::rust_laid_out`]), answered as `m` is generated.
+pub(crate) fn rust_codec_laid_out(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
+) -> bool {
+    options
+        .inline_decode
+        .forms(&m.name, &options.body_reads)
+        .with_cold_codecs(options.cold_codecs)
+        .layouts
+        && rust_table::lower(m, imports).is_ok()
+}
+
 /// Whether the imported codec aliased `alias` has a Rust view with a `<'a>`
 /// lifetime (ADR 0049); reads [`ImportContext::codec_view_is_borrowed`].
 fn import_codec_view_borrowed(imports: &[ImportContext], alias: &str) -> bool {
@@ -12742,6 +12774,13 @@ fn rust_owned_list(m: &CodecModel, f: &CodecField, entry: &str) -> String {
 /// (docs/adr/0077 §7): a byte string with no bound asks nothing of `D`, so the
 /// lent form at `Inline` holds a codec of one.
 ///
+/// Where the codec's value states its layout to the runtime's interpreter
+/// (`stated`, docs/adr/0180, D3), `{Codec}Storage` asks besides that the
+/// profile is stated and states the container of each field, and
+/// `{Codec}From<'f>` that the profile takes a frame of `'f`: what the table's
+/// impls ask, said by the traits every site already names, so a printed parent
+/// holds a table's value as any other.
+///
 /// It also says what `{Codec}Origin` asks, the trait the origin projection
 /// names (`--owned-origin`, [`OWNED_IN_ORIGIN_FN`]) and which only that option
 /// declares: `{Codec}Storage`, an origin profile, a container built from the
@@ -12754,12 +12793,19 @@ pub(crate) fn insert_rust_storage(
     codec: &str,
     fields: Vec<serde_json::Value>,
     children: &[(String, Option<String>)],
+    stated: bool,
 ) {
     let name = filters::to_pascal_case(codec.to_string());
     let derives = "::core::fmt::Debug + Clone + PartialEq".to_string();
     let mut bound = vec![derives.clone()];
     let mut lent_bound = vec![derives];
     let mut from_bound = vec![format!("{name}Storage")];
+    if stated {
+        let profile = format!("{}::StatedProfile", rust_table::RUNTIME_TABLE);
+        bound.push(profile.clone());
+        lent_bound.push(profile);
+        from_bound.push(format!("{}::LendsFor<'f>", rust_table::RUNTIME_TABLE));
+    }
     // The origin is named by `OriginStorage` itself, so a codec with no byte
     // string or text of its own still has the origin's type to take.
     let mut origin_bound = vec![
@@ -12770,8 +12816,17 @@ pub(crate) fn insert_rust_storage(
         let kind = f["kind"].as_str().unwrap_or_default();
         let tag = f["tag"].as_str().unwrap_or_default();
         bound.push(format!("{RUNTIME_CODEC}::Holds{kind}<{tag}>"));
+        if stated {
+            bound.push(format!(
+                "{}::States{kind}<{tag}>",
+                rust_table::RUNTIME_TABLE
+            ));
+        }
         if kind == "List" {
             lent_bound.push(format!("{RUNTIME_CODEC}::HoldsList<{tag}>"));
+            if stated {
+                lent_bound.push(format!("{}::StatesList<{tag}>", rust_table::RUNTIME_TABLE));
+            }
         } else {
             from_bound.push(format!("{RUNTIME_CODEC}::Stores{kind}<'f, {tag}>"));
             origin_bound.push(format!("{RUNTIME_CODEC}::Origin{kind}<{tag}>"));
@@ -12812,6 +12867,7 @@ pub(crate) fn insert_rust_storage(
         }
     }
     ctx.insert("runtime_codec".into(), RUNTIME_CODEC.into());
+    ctx.insert("storage_stated".into(), stated.into());
     ctx.insert("storage_fields".into(), fields.into());
     ctx.insert("storage_gated".into(), gated.into());
     ctx.insert("storage_bound".into(), bound.join(" + ").into());
@@ -19033,7 +19089,73 @@ fn render_codec(
                 )
             })
             .collect();
-        insert_rust_storage(&mut ctx, &m.name, rust_storage_fields(m), &children);
+        // docs/adr/0180, D3: the table of the value's layout, where the build has
+        // the codec state it and a table states every form of it
+        // (`rust_table::lower`). The value's own reads and writes go through
+        // the table where the codec is a table of its build (`table_route`);
+        // a codec the build would make one whose forms no table states stays
+        // printed, and its unit says why (`table_printed`).
+        let layout = if body_read.layouts {
+            Some(rust_table::lower(m, imports))
+        } else {
+            None
+        };
+        let laid_out = matches!(layout, Some(Ok(_)));
+        ctx.insert("table_route".into(), (laid_out && body_read.table).into());
+        match layout {
+            Some(Ok(layout)) => {
+                let (generics, args, lends, profile) = if self_borrowed {
+                    (
+                        format!("<{STORAGE_PARAM}: {storage_trait}>"),
+                        format!("<{STORAGE_PARAM}>"),
+                        format!(
+                            "<'f, {STORAGE_PARAM}: {storage_trait} + {}::LendsFor<'f>>",
+                            rust_table::RUNTIME_TABLE
+                        ),
+                        format!(
+                            "<{STORAGE_PARAM} as {}::StatedProfile>::NAME",
+                            rust_table::RUNTIME_TABLE
+                        ),
+                    )
+                } else {
+                    (
+                        String::new(),
+                        String::new(),
+                        "<'f>".to_string(),
+                        "\"\"".to_string(),
+                    )
+                };
+                let places: Vec<serde_json::Value> = layout
+                    .places
+                    .iter()
+                    .map(|place| serde_json::json!({ "id": place.id, "ty": place.ty }))
+                    .collect();
+                ctx.insert(
+                    "table_layout".into(),
+                    serde_json::json!({
+                        "codec": m.name,
+                        "owned": self_borrowed,
+                        "generics": generics,
+                        "args": args,
+                        "lends": lends,
+                        "profile": profile,
+                        "rows": layout.rows,
+                        "places": places,
+                    }),
+                );
+            }
+            Some(Err(why)) if body_read.table => {
+                ctx.insert("table_printed".into(), why.0.into());
+            }
+            Some(Err(_)) | None => {}
+        }
+        insert_rust_storage(
+            &mut ctx,
+            &m.name,
+            rust_storage_fields(m),
+            &children,
+            laid_out,
+        );
         ctx.insert(
             "default_profile_holds".into(),
             codec_inline_holds(m, imports).into(),
@@ -31847,6 +31969,16 @@ pub(crate) fn render_rust_deployment(
         crate::generator::Language::Rust,
         options,
     )?;
+    // docs/adr/0180, D2: a build that states its codecs' layouts has the
+    // deployment state itself and its lists to their tables.
+    let mut ctx = ctx;
+    ctx.insert(
+        "layouts".into(),
+        options
+            .inline_decode
+            .states_layouts(options.cold_codecs)
+            .into(),
+    );
     LangCtx::new(crate::generator::Language::Rust, &[]).render(&env, "deployment", ctx)
 }
 
@@ -56092,6 +56224,7 @@ mod tests {
             codec_is_borrowed: false,
             codec_inline_holds: false,
             codec_lent_holds: false,
+            rust_laid_out: false,
             printed: None,
             cpp_unlowered: None,
             python_printed: false,
@@ -57049,6 +57182,7 @@ mod tests {
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
                 codec_lent_holds: false,
+                rust_laid_out: false,
                 printed: None,
                 cpp_unlowered: None,
                 python_printed: false,
@@ -57135,6 +57269,7 @@ mod tests {
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
                 codec_lent_holds: false,
+                rust_laid_out: false,
                 printed: None,
                 cpp_unlowered: None,
                 python_printed: false,

@@ -9,11 +9,24 @@
     A child codec compiled under a build feature cannot be a plain supertrait,
     since an attribute does not go on one: it is reached through a trait of its
     own, which asks for nothing in a build without the feature (docs/adr/0072). #}
+{#- How the profile `profile` holds the list `tag` as a codec's table states
+    it (docs/adr/0180, D2): the held form of the container its `HoldsList`
+    names, which is one type constructor over the entries, so the form of
+    `List<()>` is the form of every list of the field. #}
+{%- macro states_list(runtime, profile, tag) %}
+// SAFETY: every list of the field is the container `HoldsList` names above, one
+// type constructor over its entries, held as the list of `()` is.
+unsafe impl ::sce_forge_runtime::table::StatesList<{{ tag }}> for {{ profile }} {
+    const LIST: ::sce_forge_runtime::table::Held = <<{{ profile }} as {{ runtime }}::HoldsList<{{ tag }}>>::List<()> as ::sce_forge_runtime::table::StatedContainer>::HELD;
+}
+{%- endmacro %}
 {#- How the inline profile `profile` holds the field `field`, named by the path
     `tag`: in a container of `field.capacity` whose layout `sce-portable-bytes`
     states, so a codec's table can address it (docs/adr/0180, D2). `Inline` in
-    the tree and a deployment in its own file both answer through this one form. #}
-{%- macro holds(runtime, profile, tag, field) %}
+    the tree and a deployment in its own file both answer through this one form,
+    and where the build states the codec's layout (`stated`), state a list's
+    container to its table beside it (`states_list`). #}
+{%- macro holds(runtime, profile, tag, field, stated) %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
     type List<T> = {{ runtime }}::BoundedList<T, {{ field.capacity }}, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
@@ -23,13 +36,16 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
     type Bytes = {{ runtime }}::SceBytes<{{ field.capacity }}, ::sce_forge_runtime::portable::Inline>;
 {% endif %}
 }
+{% if stated and field.kind == "List" %}
+{{ states_list(runtime, profile, tag) }}
+{% endif %}
 {%- endmacro %}
 {#- How the heap node `profile` holds the field `field` (docs/adr/0077 §7): on
     the heap, to `field.capacity`, what the field holds (the deployment's policy
     limit, or the field's bound where it gives none), and refused past it as an
     inline node refuses past its array; growing where the protocol states no
     bound and the deployment no limit. #}
-{%- macro holds_on_heap(runtime, profile, tag, field) %}
+{%- macro holds_on_heap(runtime, profile, tag, field, stated) %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
 {% if field.capacity is not none %}
@@ -43,8 +59,11 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
     type Bytes = {% if field.capacity is not none %}{{ runtime }}::CappedBytes<{{ field.capacity }}>{% else %}{{ runtime }}::GrowBytes{% endif %};
 {% endif %}
 }
+{% if stated and field.kind == "List" %}
+{{ states_list(runtime, profile, tag) }}
+{% endif %}
 {%- endmacro %}
-{%- macro declare(struct_name, runtime, fields, gated, bound, lent_bound, from_bound) %}
+{%- macro declare(struct_name, runtime, fields, gated, bound, lent_bound, from_bound, stated) %}
 {% for field in fields %}
 /// The field `{{ field.id }}` of `{{ struct_name }}`, which a storage profile
 /// answers for by this type.
@@ -52,7 +71,7 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 pub struct {{ field.tag }};
 
 {% if field.capacity is not none %}
-{{ holds(runtime, runtime ~ "::Inline", field.tag, field) }}
+{{ holds(runtime, runtime ~ "::Inline", field.tag, field, stated) }}
 
 {% else %}
 // `Inline` does not answer for `{{ field.id }}`: the protocol states no bound of

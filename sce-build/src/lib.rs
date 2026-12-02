@@ -9074,6 +9074,29 @@ fn validate_and_enrich_imports(
                     ctx.c11_printed =
                         c11_codec_printed_file(&source.path, &[], options)?.unwrap_or(false);
                 }
+                // docs/adr/0180, D3: whether the import's Rust value states its
+                // layout in this build, so a parent's table reads it by the
+                // table of its type. Read as the import is generated, its own
+                // imports resolved, which carries the answer of each codec it
+                // holds; a build that states no layout of it reads nothing.
+                if matches!(language, generator::Language::Rust)
+                    && options
+                        .inline_decode
+                        .forms(&cm.name, &options.body_reads)
+                        .with_cold_codecs(options.cold_codecs)
+                        .layouts
+                {
+                    ctx.rust_laid_out = read_codec_file_as(
+                        &source.path,
+                        &[],
+                        options,
+                        generator::Language::Rust,
+                        |model, imports, _| {
+                            forge::generator::rust_codec_laid_out(&model, imports, options)
+                        },
+                    )?
+                    .unwrap_or(false);
+                }
                 // ADR 0058: whether the import has a source interface, which
                 // a parent that lists or embeds it is written through.
                 let mut source_visited: HashSet<PathBuf> = HashSet::new();

@@ -4702,6 +4702,22 @@ fn a_set_with_hot_codecs_compiles_with_and_without_views() {
                     "the cold {} printed reads no field out of line with {named} hot",
                     case.cold
                 );
+                assert!(
+                    !files
+                        .iter()
+                        .any(|(_, code)| code.contains("::sce_forge_runtime::table::TableType for")),
+                    "a codec of the set of {named} states its layout with its cold codecs printed"
+                );
+            } else {
+                // A cold codec is a table of its value's layout, or its unit
+                // says why a table does not state it (docs/adr/0180, D1).
+                let code = of(case.cold);
+                assert!(
+                    code.contains("::sce_forge_runtime::table::read_in_place(cursor, _out)")
+                        || code.contains("is printed, not read and written through a table"),
+                    "the cold {} is neither read by its table nor says why it is printed with {named} hot",
+                    case.cold
+                );
             }
             let test_id = format!("{}_{build}", case.test_id);
             if let Err(e) = rustc_run_generated_set(files, &test_id, "build", RustcProfile::Alloc) {
@@ -4916,6 +4932,190 @@ mod tests {
     files.push(("cold_disjunction.rs".to_string(), HARNESS.to_string()));
     rustc_run_generated_set(files, "cold_disjunction_rust", "test", RustcProfile::Alloc)
         .expect("a cold codec gated by a disjunction must read, refuse and write back its frames");
+}
+
+/// A cold codec whose every form a table states is read and written through the
+/// table of its value's layout (docs/adr/0180, D3), at the default profile and
+/// at a deployment's: each frame decodes to the value whose encode is the frame
+/// again, a ZInt its carrier's flag opens, a byte string a length counts, a
+/// list of a codec of its own table a count counts and a text to the frame's end
+/// each read where the printed body reads them, and a frame short, past a bound
+/// or not UTF-8 is refused. The deployment given the build's lists states
+/// itself to the tables, and the set compiles with it.
+#[test]
+fn a_cold_codec_read_by_its_table_writes_its_frames_back_at_each_profile() {
+    const ENTRY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_table_entry">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="value" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+  </datamodel>
+</scxml>
+"#;
+    const RECORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_table_record">
+  <sce:import src="codec_table_entry.scxml" kind="codec" as="codec_table_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="has_id" bit="0"/>
+    </sce:flags>
+    <sce:field id="id" sce:type="uint32" sce:byte="1" sce:bit-size="vle"
+               sce:present-if="header.has_id"/>
+    <sce:field id="key_len" sce:type="uint16" sce:byte="2" sce:bit-size="vle"/>
+    <sce:field id="key" sce:type="bytes" sce:byte="3" sce:bit-size="length-ref"
+               sce:length-field="key_len" sce:max-size="8"/>
+    <sce:field id="count" sce:type="uint8" sce:byte="4" sce:bit-size="8"/>
+    <sce:repeat id="entries" type="codec_table_entry" sce:byte="5"
+                count="count" max-count="4"/>
+    <sce:field id="rest" sce:type="string" sce:byte="6" sce:bit-size="tail"
+               sce:max-size="16"/>
+  </datamodel>
+</scxml>
+"#;
+    const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_table_root">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+    const HARNESS: &str = r#"// Injected by a_cold_codec_read_by_its_table_writes_its_frames_back_at_each_profile.
+#[cfg(test)]
+mod tests {
+    use crate::codec_table_record::{CodecTableRecord, CodecTableRecordIn};
+    use crate::narrow::Narrow;
+    use ::sce_forge_runtime::codec::{CodecError, Maybe, SceCursor, SliceSink};
+
+    /// The bytes of an encode, whether it can refuse a value or not.
+    trait Written {
+        fn written(self) -> Vec<u8>;
+    }
+
+    impl Written for Vec<u8> {
+        fn written(self) -> Vec<u8> {
+            self
+        }
+    }
+
+    impl<E: core::fmt::Debug> Written for Result<Vec<u8>, E> {
+        fn written(self) -> Vec<u8> {
+            self.expect("the value encodes")
+        }
+    }
+
+    const FRAMES: [&[u8]; 3] = [
+        &[0x00, 0x00, 0x00],
+        &[0x01, 0x2A, 0x02, 0xAA, 0xBB, 0x01, 0x07, 0x12, 0x34, b'h', b'i'],
+        &[0x00, 0x00, 0x02, 0x01, 0x00, 0x01, 0x02, 0x00, 0x02],
+    ];
+
+    #[test]
+    fn a_record_writes_its_frame_back_at_the_default_profile() {
+        for frame in FRAMES {
+            let read = CodecTableRecord::decode(&mut SceCursor::new(frame)).expect("decode");
+            let written = read.encode_to_vec().written();
+            assert_eq!(written, frame.to_vec(), "{frame:x?}");
+            let again = CodecTableRecord::decode(&mut SceCursor::new(&written)).expect("decode again");
+            assert_eq!(again, read, "{frame:x?}");
+        }
+    }
+
+    #[test]
+    fn a_record_writes_its_frame_back_at_a_deployment() {
+        for frame in FRAMES {
+            let held = CodecTableRecordIn::<Narrow>::decode(&mut SceCursor::new(frame)).expect("decode");
+            let mut window = [0u8; 64];
+            let mut sink = SliceSink::new(&mut window[..]);
+            held.encode(&mut sink).expect("the frame fits the window");
+            let written = sink.position();
+            assert_eq!(&window[..written], frame, "{frame:x?}");
+        }
+        let frame: &[u8] = &[0x01, 0x2A, 0x02, 0xAA, 0xBB, 0x01, 0x07, 0x12, 0x34, b'h', b'i'];
+        let held = CodecTableRecordIn::<Narrow>::decode(&mut SceCursor::new(frame)).expect("decode");
+        assert_eq!((held.header, held.id, held.key_len, held.count), (0x01, Maybe::some(42), 2, 1));
+        assert_eq!(&held.key[..], &[0xAA, 0xBB][..]);
+        let entries = held.entries.as_slice();
+        assert_eq!((entries.len(), entries[0].kind, entries[0].value), (1, 7, 0x1234));
+        assert_eq!(held.rest.as_str(), "hi");
+    }
+
+    #[test]
+    fn a_record_short_past_a_bound_or_not_utf8_is_refused() {
+        let short = CodecTableRecord::decode(&mut SceCursor::new(&[0x01])).map(|_| ());
+        assert_eq!(short, Err(CodecError::NeedMoreBytes));
+        let short = CodecTableRecord::decode(&mut SceCursor::new(&[0x00, 0x00, 0x01, 0x07])).map(|_| ());
+        assert_eq!(short, Err(CodecError::NeedMoreBytes));
+        let long_key = [0x00, 0x09, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00];
+        assert!(CodecTableRecord::decode(&mut SceCursor::new(&long_key)).is_err());
+        let many = [0x00, 0x00, 0x05, 1, 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5];
+        assert!(CodecTableRecord::decode(&mut SceCursor::new(&many)).is_err());
+        let not_text = [0x00, 0x00, 0x00, 0xFF];
+        assert!(CodecTableRecord::decode(&mut SceCursor::new(&not_text)).is_err());
+    }
+}
+"#;
+    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    let dir = std::env::temp_dir().join(format!("sce_cold_table_rt_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the set");
+    let names = [
+        "codec_table_root.scxml",
+        "codec_table_entry.scxml",
+        "codec_table_record.scxml",
+    ];
+    for (name, text) in names.iter().zip([ROOT, ENTRY, RECORD]) {
+        std::fs::write(dir.join(name), text).expect("a document of the set");
+    }
+    let documents: Vec<String> = names
+        .iter()
+        .map(|name| dir.join(name).display().to_string())
+        .collect();
+    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let hot = sites
+        .hot_codecs(["codec_table_root"])
+        .unwrap_or_else(|e| panic!("codec_table_root is a codec of the set: {e}"));
+    let mut opts = golden_options(sce_build::generator::Language::Rust);
+    opts.inline_decode = InlineDecode::Codecs(hot);
+    opts.body_reads = sites;
+    let files = generate_files_for_codec_set_with(
+        &dir,
+        &names,
+        sce_build::generator::Language::Rust,
+        opts.clone(),
+    );
+    let paths: Vec<std::path::PathBuf> = names.iter().map(|name| dir.join(name)).collect();
+    let refs: Vec<&std::path::Path> = paths.iter().map(|p| p.as_path()).collect();
+    let deployment = sce_build::forge::deployment::RustDeployment {
+        name: "Narrow".to_string(),
+        source: "deploy.yaml".to_string(),
+        ..Default::default()
+    };
+    let stated = sce_build::compile_rust_deployment(&refs, &deployment, &opts);
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut files = files.unwrap_or_else(|e| panic!("the set generates: {e}"));
+    let stated = stated.unwrap_or_else(|e| panic!("the deployment generates: {e:?}"));
+    for (codec, laid_out) in [
+        ("codec_table_entry", "TableType for CodecTableEntry"),
+        ("codec_table_record", "TableType for CodecTableRecordIn<S>"),
+    ] {
+        assert!(
+            files.iter().any(|(file, code)| file.starts_with(codec)
+                && code.contains(laid_out)
+                && code.contains("::sce_forge_runtime::table::read_in_place(cursor, _out)")),
+            "{codec} is not read by the table of its value's layout"
+        );
+    }
+    assert!(
+        stated.files.iter().any(|(_, code)| code
+            .contains("unsafe impl ::sce_forge_runtime::table::StatedProfile for Narrow")),
+        "the deployment does not state itself to the set's tables"
+    );
+    files.extend(stated.files);
+    files.push(("cold_table.rs".to_string(), HARNESS.to_string()));
+    rustc_run_generated_set(files, "cold_table_rust", "test", RustcProfile::Alloc)
+        .expect("a cold codec read by its table must read, refuse and write back its frames");
 }
 
 /// A cold codec with a variant is written by the entry of the arm its value

@@ -45,11 +45,9 @@ PY
 mutation_case "the lent form asks its profile to hold what it borrows" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''        if kind == "List" {
-            lent_bound.push(format!("{RUNTIME_CODEC}::HoldsList<{tag}>"));
-        } else {''',
+            lent_bound.push(format!("{RUNTIME_CODEC}::HoldsList<{tag}>"));''',
      r'''        lent_bound.push(format!("{RUNTIME_CODEC}::Holds{kind}<{tag}>"));
-        if kind == "List" {
-        } else {''')
+        if kind == "List" {''')
 PY
 
 # C11 holds a byte string in an array of its capacity, so one with neither a
