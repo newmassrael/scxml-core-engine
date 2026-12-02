@@ -454,10 +454,11 @@ fn a_list_sent_short_of_its_fields_count_refuses_the_go_send_whole() {
         let delivered = rest
             .find("engine.Raise(meta)")
             .expect("the send delivers its event below the refusal");
+        // A line that is the statement `return`, whatever comment follows it.
         assert!(
             rest[..delivered]
                 .lines()
-                .any(|line| line.trim() == "return"),
+                .any(|line| line.split("//").next().map(str::trim) == Some("return")),
             "the refusal ends the block before the event is delivered:\n{}",
             &rest[..delivered]
         );
