@@ -3,9 +3,18 @@
 (* The laws of Effects.tla over a small domain (docs/adr/0156, D17): the   *)
 (* blocks of two statements over a datamodel of one integer, each          *)
 (* statement an assignment of what an expression answered, a raise or a   *)
-(* call, and a loop over a list of them.                                   *)
+(* call, and a loop over a list of them. Its types are those Effects.tla   *)
+(* reads of the module that extends it: a datamodel of one integer, and    *)
+(* an event and a call each a string.                                      *)
 (***************************************************************************)
 EXTENDS Effects
+
+(*
+  @typeAlias: data = {x: Int};
+  @typeAlias: event = Str;
+  @typeAlias: call = Str;
+*)
+EffectsLawsTypes == TRUE
 
 VARIABLES d,   \* the datamodel a block starts from
           r,   \* what the first statement's expression answers
