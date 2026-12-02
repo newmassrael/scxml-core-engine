@@ -110,13 +110,23 @@ which counts as it did.
 
 | Backend | The text of a `delayexpr` | Heap |
 |---------|-----------------------------|------|
-| C11 | `SCE_FORGE_CONCAT` into a buffer of the summed bound | none, already |
+| C11 | D1 for a count (amended 2026-12-02, below), any other text `SCE_FORGE_CONCAT` into a buffer of the summed bound | none |
 | Rust | D1 for a count, D2 for any other text | none, on both profiles |
 | C++ | `std::string` joins | yes; the C++ machine holds its lists in the standard containers and has no no-heap profile |
 | Go, Kotlin, Python, Swift | the language's string | yes; each runtime has a collector and no no-heap profile |
 | Interpreter | the document's own expression, evaluated | n/a |
 
 Only C11 and the Rust bare-metal profile promise no heap, and both now keep the promise for a delay.
+
+**Amended 2026-12-02: C11 computes the milliseconds too.** The C11 lowering kept every delay as its text, so a
+count joined to its unit was never a count to the build, and the build could not prove it a time
+(`Action::native_delay_ms_total`): a lease whose delay the interval analysis proves always a time was of the compiled
+class on Rust and printed over its tables alone on C11 (docs/adr/0168, stage 2). C11 now takes the seam of D4
+(`computes_delay_ms`): a count is computed by `sce_delay_of_signed_count` or `sce_delay_of_unsigned_count`
+(`backends/c/runtime/include/sce/types.h`), chosen by the sign of the count's type, since C has no one reading of
+every integer type, and any other delay is its text, written as before, read by `sce_delay_of_text`, the one
+reader. `backends/c/tests/unit/delay_count_test.c` holds the count's answer equal to the text's over the table's
+literals as the Rust runtime's test does.
 
 ## Not decided here
 

@@ -18,7 +18,8 @@
     "(sce-build/src/forge/delay_count.rs) is held to this table, and the Rust",
     "runtime holds its reading of a count (helpers::send::delay_of_count)",
     "equal to its reading of the text over each literal with a unit, for",
-    "every value of every integer type."
+    "every value of every integer type, as the C11 runtime holds its own",
+    "(sce_delay_of_signed_count, sce_delay_of_unsigned_count)."
   ],
   "cases": [
     { "literal": "ms", "unit": "ms" },

@@ -2211,6 +2211,9 @@ pub enum DelayMs<'a> {
         count: &'a str,
         /// The unit it counts.
         unit: DelayUnit,
+        /// Whether that type is signed: a target whose language has no one
+        /// reading of every integer type reads the count by its sign.
+        signed: bool,
     },
     /// Any other delay: its text, lent to the one reader
     /// ([`crate::forge::expr::transpile_into_lent`]).
@@ -6642,7 +6645,7 @@ impl StaticTarget for RustTarget {
     fn delay_ms(&self, delay: DelayMs<'_>) -> Option<String> {
         let send = "::sce_rust_runtime::helpers::send";
         Some(match delay {
-            DelayMs::Count { count, unit } => {
+            DelayMs::Count { count, unit, .. } => {
                 let unit = match unit {
                     DelayUnit::Milliseconds => "Milliseconds",
                     DelayUnit::Seconds => "Seconds",
@@ -23737,21 +23740,44 @@ impl StaticTarget for CTarget {
     fn payload_enum_fields(&self) -> bool {
         true
     }
-    // The send template reads the string it computes as a CSS2 time
-    // (`sce_parse_delay_ms`). A string C has no storage to build — a
-    // concatenation — is refused where the expression is lowered.
+    // docs/adr/0134: the send template takes the milliseconds the delay
+    // computes where the send runs, an integer joined to its unit from the
+    // integer by its sign (`sce_delay_of_signed_count`,
+    // `sce_delay_of_unsigned_count`), any other delay its text read by the one
+    // reader (`sce_delay_of_text`), written into a buffer its bounds size where
+    // it joins (`SCE_FORGE_CONCAT`).
     fn lowers_delay_expr(&self) -> bool {
         true
     }
+    fn computes_delay_ms(&self) -> bool {
+        true
+    }
+    fn delay_ms(&self, delay: DelayMs<'_>) -> Option<String> {
+        Some(match delay {
+            DelayMs::Count {
+                count,
+                unit,
+                signed,
+            } => {
+                let unit = match unit {
+                    DelayUnit::Milliseconds => "SCE_DELAY_UNIT_MS",
+                    DelayUnit::Seconds => "SCE_DELAY_UNIT_S",
+                };
+                let sign = if signed { "signed" } else { "unsigned" };
+                format!("sce_delay_of_{sign}_count({count}, {unit})")
+            }
+            DelayMs::Text(text) => format!("sce_delay_of_text({text})"),
+        })
+    }
     // The send template names the event it delivers by the string it computes,
-    // held by a variable or written out; one that joins text is refused for the
-    // reason a delay is.
+    // held by a variable or written out; one that joins text is written into a
+    // buffer its bounds size (`SCE_FORGE_CONCAT`), as a delay's text is.
     fn lowers_event_expr(&self) -> bool {
         true
     }
     // The cancel template hands the scheduler the id it computes
     // (`scheduled_cancel`), held by a variable or written out; one that joins
-    // text is refused for the reason a delay is.
+    // text is written into a buffer its bounds size, as a delay's text is.
     fn lowers_cancel_expr(&self) -> bool {
         true
     }
@@ -27090,12 +27116,14 @@ fn lower_delay_ms(
     };
     let (value, spelled, total) = match crate::forge::delay_count::delay_count(written, ctx) {
         Some(delay) => {
+            let slot = delay.slot();
             let value = rewrites
-                .receiving(&delay.count, ctx, renames, delay.slot())
+                .receiving(&delay.count, ctx, renames, slot)
                 .map_err(refused)?;
             let spelled = target.delay_ms(DelayMs::Count {
                 count: &value.text,
                 unit: delay.unit,
+                signed: matches!(slot, InferredType::Int { signed: true, .. }),
             });
             let total = !value.can_fail && delay.always_a_time();
             (value, spelled, total)
