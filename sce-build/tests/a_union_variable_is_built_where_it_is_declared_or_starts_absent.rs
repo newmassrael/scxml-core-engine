@@ -16,6 +16,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::composed_lowering::{checked_backends, refusing_or_skip};
+use common::rust_policy::put_of;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 
 fn fixtures() -> PathBuf {
@@ -192,9 +193,12 @@ const UNION: &str = "UnionVarsUnionShapeMinimalUnion";
 fn a_rust_machine_starts_a_union_variable_at_the_case_it_builds() {
     let code = rust_machine(&statechart(&format!("{CIRCLE}\n{DOT}\n{LAST}")));
     for line in [
-        format!("let shape: {UNION} = {UNION}::Circle(UnionVarsRadiusRecord {{ radius: "),
-        format!("let mark: {UNION} = {UNION}::Dot;"),
-        format!("let last: Option<{UNION}> = None;"),
+        format!(
+            "{}{UNION}::Circle(UnionVarsRadiusRecord {{ radius: ",
+            put_of("shape")
+        ),
+        format!("{}{UNION}::Dot);", put_of("mark")),
+        format!("{}None);", put_of("last")),
         format!("pub enum {UNION} {{"),
         // Lent to a host by reference, as a record that owns a buffer is.
         format!("pub fn shape(&self) -> &{UNION} {{"),

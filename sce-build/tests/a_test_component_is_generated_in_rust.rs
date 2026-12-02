@@ -25,8 +25,11 @@
 //! `rust-static-datamodel`, which its crate's build script writes) and runs them through
 //! `sce_rust_runtime::test::TestCaseRun`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::rust_policy::put_of;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use sce_build::generator::Language;
@@ -133,7 +136,7 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
         let code = text(name);
         for needle in [
             "test_context: Option<::sce_rust_runtime::test::ComponentContext>,".to_string(),
-            "test_context: None,".to_string(),
+            format!("{}None);", put_of("test_context")),
             "fn test_context(&self) -> &::sce_rust_runtime::test::ComponentContext {".to_string(),
             format!("pub struct {machine}Component {{"),
             format!("machine: Option<Engine<{machine}Policy>>,"),
@@ -152,6 +155,18 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
             code[bound..].contains(MACHINE_STARTS),
             "{name}: the context is bound before the machine starts"
         );
+    }
+}
+
+/// The entry of the tables of `code` that names the event numbered `event` as
+/// one a transition answers: a cell of the candidate rows where the row walk
+/// selects (docs/adr/0135), an entry of the selection rows' events where the
+/// general walk does (docs/adr/0127).
+fn row_naming(code: &str, event: usize) -> String {
+    if code.contains("candidates: Some(CandidateRows {") {
+        format!("CandidateCell::new(EventId({event}), ")
+    } else {
+        format!("TriggerEvent::new(EventId({event}))")
     }
 }
 
@@ -184,8 +199,14 @@ fn each_branch_is_a_transition_on_the_snapshot_event_guarded_by_its_match() {
     );
     // The branches answer the snapshot event: a row of the tables names its
     // number, and the guards are the machine's `guard_holds` (docs/adr/0127).
+    // The rows are the ones the machine's walk reads: the candidate cells of a
+    // document the row walk serves (docs/adr/0135), the selection rows of any
+    // other.
     let snapshot = event_number(&asker, "SceTestSnapshot").expect("the snapshot event is numbered");
-    assert!(asker.contains(&format!("TriggerEvent::new(EventId({snapshot}))")));
+    assert!(
+        asker.contains(&row_naming(&asker, snapshot)),
+        "a row of the tables names the snapshot event's number {snapshot}"
+    );
     assert!(asker.contains("fn guard_holds("));
     assert!(asker.contains("use super::reply_ok;"));
     assert!(asker.contains("use super::request_of;"));
@@ -194,7 +215,7 @@ fn each_branch_is_a_transition_on_the_snapshot_event_guarded_by_its_match() {
     assert!(coordinator.contains("self.test_context().done(\"answerer\")"));
     if let Some(done) = event_number(&coordinator, "DoneInvokeAnswerer") {
         assert!(
-            !coordinator.contains(&format!("TriggerEvent::new(EventId({done}))")),
+            !coordinator.contains(&row_naming(&coordinator, done)),
             "a done branch is read from the snapshot, not from a completion"
         );
     }
@@ -614,7 +635,7 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
     let code = text("param_asker");
     for needle in [
         "/// docs/SCE_TEST_PROFILE.md §11.5: the module parameter `job`, which",
-        "let job: u32 = Default::default();",
+        &format!("{}Default::default());", put_of("job")),
         "fn accept_module_parameters(",
         "given: &::sce_rust_runtime::test::ModuleParameters,",
         "self.job = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"job\")?, \
@@ -639,7 +660,8 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
     );
     // The variable that is no module parameter starts at its `expr`.
     assert!(
-        !code.contains("let answered: u32 = Default::default();"),
+        code.contains(&put_of("answered"))
+            && !code.contains(&format!("{}Default::default());", put_of("answered"))),
         "{code}"
     );
     assert!(
@@ -729,7 +751,7 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
     let code = text_at(&path);
     for needle in [
         "impl ::sce_rust_runtime::saved_state::SavedValue for ColorPickerColorEnum {",
-        "let tint: ColorPickerColorEnum = ColorPickerColorEnum::Red;",
+        &format!("{}ColorPickerColorEnum::Red);", put_of("tint")),
         "self.tint = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"tint\")?, \
          \"tint\")?;",
     ] {
@@ -738,7 +760,7 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
             "color_picker holds `{needle}`:\n{code}"
         );
     }
-    assert!(!code.contains("let tint: ColorPickerColorEnum = Default::default();"));
+    assert!(!code.contains(&format!("{}Default::default());", put_of("tint"))));
 
     let header = generate(&path, Language::Cpp)
         .unwrap_or_else(|e| panic!("color_picker generates on C++: {e:?}"))
