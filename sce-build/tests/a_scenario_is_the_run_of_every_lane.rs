@@ -27,6 +27,8 @@
 
 use std::path::{Path, PathBuf};
 
+use sce_build::formal::coverage::Alteration;
+use sce_build::formal::document_model;
 use sce_build::formal::paths::{judge_replays, Digests};
 use sce_build::formal::replay::judge_dir;
 use sce_build::generator::Language;
@@ -73,4 +75,36 @@ fn every_path_of_the_turnstile_is_the_run_of_every_lane() {
     )
     .unwrap_or_else(|refused| panic!("{refused}"));
     assert!(judged >= lanes.len(), "{judged} runs judged");
+}
+
+/// The model of a document of the fixtures, written under one label so two
+/// documents' models compare by what they say.
+fn model_of(model: &sce_build::model::SCXMLModel) -> String {
+    document_model::write(model, "turnstile.scxml", document_model::Options::default())
+        .unwrap_or_else(|e| panic!("the turnstile's model is written: {e}"))
+        .text
+}
+
+/// docs/adr/0156, D16: the altered turnstile the Rust lane replays the paths
+/// on (backends/rust/tests/tests/a_scenario_of_the_turnstile_is_its_run.rs) is
+/// the turnstile with transition 1 of `unlocked` taken out, as the coverage
+/// judge takes it out, so a path that parts there finds that alteration and no
+/// other. Turns red if the fixture and the alteration say different machines.
+#[test]
+fn the_altered_turnstile_is_the_coverage_judges_alteration_of_it() {
+    let read = |name: &str| {
+        let path = fixtures_dir().join(name);
+        document_model::read_document(path.to_str().expect("a UTF-8 path"), None)
+            .unwrap_or_else(|_| panic!("{} is read", path.display()))
+    };
+    let taken_out = Alteration::TakenOut {
+        state: "unlocked".to_string(),
+        index: 1,
+    }
+    .apply(&read("turnstile.scxml"));
+    assert_eq!(
+        model_of(&read("turnstile_altered.scxml")),
+        model_of(&taken_out)
+    );
+    assert_ne!(model_of(&read("turnstile.scxml")), model_of(&taken_out));
 }

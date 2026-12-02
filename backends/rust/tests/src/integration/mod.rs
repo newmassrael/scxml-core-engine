@@ -54,7 +54,9 @@
 //! fixture (`sce-build/tests/fixtures/formal_properties/turnstile.scxml`,
 //! docs/adr/0115, D15), through which `tests/a_scenario_of_the_turnstile_is_its_run.rs`
 //! replays each scenario TLC gives of it. It belongs to that fixture and to
-//! no channel contract.
+//! no channel contract. `formal_turnstile_altered` is its twin with one
+//! transition taken out (`turnstile_altered.scxml`, docs/adr/0156, D16), on
+//! which the same test holds the turnstile's paths to find the alteration.
 //! `reactive_session` is the seventh: a document of the compiled class
 //! (docs/adr/0159), whose machine only the Rust backend prints as its own
 //! transition body beside `Engine<P>`, so the seven-channel contract has

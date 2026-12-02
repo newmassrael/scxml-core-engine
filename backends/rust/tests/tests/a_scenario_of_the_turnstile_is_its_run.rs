@@ -27,18 +27,22 @@
 // sce-build/tests/fixtures/formal_properties/scenarios`, and the paths the
 // model gives as the turnstile's tests (docs/adr/0156, D16), replayed the same
 // way, by `sce-codegen formal paths --suite
-// sce-build/tests/fixtures/formal_properties/paths`. Recording the lane's
-// runs again, after a change that moves a run on purpose:
+// sce-build/tests/fixtures/formal_properties/paths`. The same paths are
+// replayed on the turnstile with one transition taken out
+// (`turnstile_altered.scxml`), where each that takes it must part. Recording
+// the lane's runs again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 cargo test -p sce-rust-tests --test a_scenario_of_the_turnstile_is_its_run
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use sce_build::formal::replay::{parting, SCENARIO_SUFFIX};
-use sce_build::run_trace::{Input, InputKind, RunTrace as Scenario};
+use sce_build::run_trace::{Input, InputKind, RunTrace as Scenario, Step};
 use sce_rust_runtime::trace_port::{RunTrace, TraceStep};
-use sce_rust_runtime::{Engine, IScriptEngine, SceClock};
+use sce_rust_runtime::{Engine, IScriptEngine, SceClock, StatePolicy};
 use sce_rust_tests::integration::formal_turnstile::TurnstilePolicy;
+use sce_rust_tests::integration::formal_turnstile_altered::TurnstilePolicy as AlteredPolicy;
 
 /// A directory of the turnstile's scenarios and of each lane's run of them:
 /// `scenarios`, a property's, or `paths`, its suite of paths.
@@ -72,9 +76,15 @@ fn scenarios(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// The run the trace port is told when the turnstile is given `inputs`.
 fn replay(name: &str, inputs: &[Input]) -> RunTrace {
+    replay_on(TurnstilePolicy::new(script_engine()), name, inputs)
+}
+
+/// The run the trace port is told when the machine `policy` is of is given
+/// `inputs`.
+fn replay_on<P: StatePolicy>(policy: P, name: &str, inputs: &[Input]) -> RunTrace {
     let trace = Arc::new(Mutex::new(RunTrace::new()));
     let sink = Arc::clone(&trace);
-    let mut engine = Engine::new(TurnstilePolicy::new(script_engine()));
+    let mut engine = Engine::new(policy);
     engine.set_clock(SceClock::Manual(0));
     engine.set_trace_port(move |step: &TraceStep| {
         sink.lock().expect("the trace is not poisoned").push(step);
@@ -240,4 +250,60 @@ fn each_scenario_of_the_turnstile_is_its_run_on_the_rust_lane() {
 #[test]
 fn each_path_of_the_turnstile_is_its_run_on_the_rust_lane() {
     each_scenario_is_its_run(&fixture_dir("paths"), "sce-codegen formal paths --suite");
+}
+
+/// Whether a step of `scenario` takes transition `index` of `source`.
+fn takes(scenario: &Scenario, source: &str, index: u32) -> bool {
+    scenario.steps.iter().any(|step| {
+        let microstep = match step {
+            Step::Eventless(microstep)
+            | Step::Internal { microstep, .. }
+            | Step::External { microstep, .. } => microstep,
+            Step::Start { .. } | Step::Stop { .. } => return false,
+        };
+        microstep
+            .fired
+            .iter()
+            .any(|fired| fired.source == source && fired.index == index)
+    })
+}
+
+/// docs/adr/0156, D16: the paths are tests that find a fault. On the turnstile
+/// with transition 1 of `unlocked` taken out (`turnstile_altered.scxml`, held
+/// to the coverage judge's alteration by
+/// sce-build/tests/a_scenario_is_the_run_of_every_lane.rs), the paths whose
+/// run parts from the model's are exactly those that take that transition, and
+/// there is one, since the suite takes every row. Turns red if the suite has no
+/// path through the push, or if a path that takes it replays the same on a
+/// machine without it.
+#[test]
+fn a_path_through_a_transition_taken_out_parts_on_the_rust_lane() {
+    let dir = fixture_dir("paths");
+    let found = scenarios(&dir);
+    assert!(
+        !found.is_empty(),
+        "{} holds no path: write them with `sce-codegen formal paths --suite`",
+        dir.display()
+    );
+    let mut taking = BTreeSet::new();
+    let mut parting_paths = BTreeSet::new();
+    for (name, path) in found {
+        let text = std::fs::read_to_string(&path).expect("the path is readable");
+        let scenario = Scenario::from_json(&text)
+            .unwrap_or_else(|e| panic!("{} is no scenario: {e}", path.display()));
+        if takes(&scenario, "unlocked", 1) {
+            taking.insert(name.clone());
+        }
+        let trace = replay_on(AlteredPolicy::new(script_engine()), &name, &scenario.inputs);
+        let run =
+            Scenario::from_json(&trace.to_json()).expect("the lane writes the run trace form");
+        if parting(&scenario, &run).is_some() {
+            parting_paths.insert(name);
+        }
+    }
+    assert!(
+        !taking.is_empty(),
+        "no path of the suite takes transition 1 of `unlocked`"
+    );
+    assert_eq!(parting_paths, taking);
 }
