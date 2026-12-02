@@ -2014,7 +2014,7 @@ mod tests {
             plan.final_entry(f1),
             Some(&PlanFinal {
                 state: f1,
-                done_of: None,
+                done_of: Some(state_id(&model, "r1")),
                 donedata: false,
                 completes: Some(state_id(&model, "p")),
             })
