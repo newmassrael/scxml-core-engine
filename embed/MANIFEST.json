@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "2effc90",
+  "embed_version": "fa8aee4",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 828,
+  "symbol_count": 829,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -4990,6 +4990,12 @@
         "CborUnknownVariant",
         "CborUnionEntries"
       ]
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::length_within_bound",
+      "signature": "bool SCE::Forge::length_within_bound(std::size_t, std::uint64_t) noexcept"
     },
     {
       "header": "sce/forge/codec.h",
