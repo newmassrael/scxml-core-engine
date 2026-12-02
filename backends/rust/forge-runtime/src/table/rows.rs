@@ -159,8 +159,9 @@ impl Bound {
     }
 }
 
-/// Where a byte string, a text or a list keeps what it holds: a type whose
-/// layout this runtime or `sce-portable-bytes` states (docs/adr/0180, D2).
+/// Where a list keeps what it holds, and where a byte string or a text keeps
+/// the list of its bytes ([`StringHeld`]): a type whose layout this runtime or
+/// `sce-portable-bytes` states (docs/adr/0180, D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
     /// Lent by the frame or by the sender: a byte string as a
@@ -189,6 +190,36 @@ pub enum Held {
     Span {
         /// How many values a walk starts with: the list's `K`.
         args: u8,
+    },
+}
+
+/// Where a byte string or a text keeps its bytes: a type whose layout this
+/// runtime or `sce-portable-bytes` states (docs/adr/0180, D2), laid out as the
+/// list of its bytes is at the same storage. A view lends its byte strings
+/// and texts from the frame, so no string is a list a view reads: a row holds
+/// one in no form of [`Held::Span`], which has no spelling here.
+///
+/// ```compile_fail
+/// use sce_forge_runtime::table::StringHeld;
+/// const SPAN: StringHeld = StringHeld::Span { args: 1 };
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringHeld {
+    /// Lent by the frame or by the sender: a byte string as a
+    /// [`super::FrameBytes`], a text as a [`super::FrameText`].
+    Frame,
+    /// `SceBytes` or `SceString` at the `Inline` storage, of `capacity`
+    /// bytes (its `N`).
+    Inline {
+        /// The storage's `N`.
+        capacity: usize,
+    },
+    /// `SceBytes` or `SceString` at the `Heap` storage, of at most
+    /// `capacity` bytes (its `N`).
+    #[cfg(feature = "alloc")]
+    Heap {
+        /// The storage's `N`.
+        capacity: usize,
     },
 }
 
@@ -249,6 +280,19 @@ impl Held {
     }
 }
 
+impl StringHeld {
+    /// How the list of the string's bytes is held: at the same storage, of the
+    /// same `N`, which is how the string is laid out.
+    pub(crate) const fn list(self) -> Held {
+        match self {
+            StringHeld::Frame => Held::Frame,
+            StringHeld::Inline { capacity } => Held::Inline { capacity },
+            #[cfg(feature = "alloc")]
+            StringHeld::Heap { capacity } => Held::Heap { capacity },
+        }
+    }
+}
+
 /// How a field is on the wire, and the kind of place it is written into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
@@ -292,7 +336,7 @@ pub enum Form {
         /// The fewest and the most bytes.
         bound: Bound,
         /// Its place.
-        held: Held,
+        held: StringHeld,
     },
     /// A text: [`Form::Bytes`] that are UTF-8, or `InvalidUtf8`.
     Text {
@@ -301,7 +345,7 @@ pub enum Form {
         /// The fewest and the most bytes.
         bound: Bound,
         /// Its place.
-        held: Held,
+        held: StringHeld,
     },
     /// A nested codec, read by its own table into a place of its type, handed
     /// `inputs`; where `length` is stated, it is read within that many bytes.
@@ -353,7 +397,7 @@ impl Form {
             | Form::Bits { into: scalar, .. } => Some(scalar_layout(scalar)),
             Form::Fixed { into: None, .. } | Form::ZInt { into: None, .. } => None,
             Form::Bytes { held, .. } | Form::Text { held, .. } => {
-                match held.layout(Layout::new::<u8>()) {
+                match held.list().layout(Layout::new::<u8>()) {
                     Some(layout) => Some(layout),
                     None => panic!("a byte string's storage is no larger than a type can be"),
                 }
@@ -595,7 +639,7 @@ impl CodecTable {
             }
             match row.form {
                 Form::Bytes { held, .. } | Form::Text { held, .. } => {
-                    owns = owns || held.allocates();
+                    owns = owns || held.list().allocates();
                 }
                 Form::List { held, .. } => {
                     owns = owns || held.allocates();
@@ -894,14 +938,10 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 );
             }
         }
-        Form::Bytes { count, bound, held } | Form::Text { count, bound, held } => {
+        Form::Bytes { count, bound, .. } | Form::Text { count, bound, .. } => {
             assert!(
                 count_valid(count, bound, rows, at),
                 "a byte string's count is read before it, within its bound"
-            );
-            assert!(
-                !matches!(held, Held::Span { .. }),
-                "a byte string or a text is held as a run or a container, not as a list a view reads"
             );
         }
         Form::Nested { length, inputs, .. } => {

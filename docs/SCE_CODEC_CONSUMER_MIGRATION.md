@@ -5007,3 +5007,9 @@ refuses and writes does not change, but for the one refusal the bullet on a view
   of an entry point each. A view read by its table shows its hook nothing, since a table reaches no chain until step
   5. A view whose list's entry is larger than the walker's place for an entry (256 bytes, aligned to 16) does not
   compile in such a build: the build names the codec in `--printed`.
+- **A table states a byte string's or a text's container by `table::StatedString`**, and a list's by
+  `table::StatedContainer` as before: `StatesBytes::BYTES` and `StatesStr::STR` are a `table::StringHeld`, which
+  has no form for a list a view reads, so no row holds a string as one. `SceString` and `FrameText` no longer
+  implement `StatedContainer`; code that named `<SceString<N, S> as StatedContainer>::HELD` names
+  `<SceString<N, S> as StatedString>::HELD`. A profile that answers with `SceBytes`, `SceString` or the frame's
+  runs is stated as before.

@@ -637,7 +637,7 @@ fn read_of(
                     format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}")
                 }
                 TypeStated::View(_) => {
-                    format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD")
+                    format!("<{inner} as {RUNTIME_TABLE}::StatedString>::HELD")
                 }
             };
             Ok((
@@ -1012,14 +1012,12 @@ mod tests {
         assert_eq!(view.rows[..3], owned.rows[..3]);
         let t = RUNTIME_TABLE;
         assert!(
-            view.rows[3].ends_with(&format!("held: <{text} as {t}::StatedContainer>::HELD }})")),
+            view.rows[3].ends_with(&format!("held: <{text} as {t}::StatedString>::HELD }})")),
             "{}",
             view.rows[3]
         );
         assert!(
-            view.rows[4].ends_with(&format!(
-                "held: <{bytes} as {t}::StatedContainer>::HELD }})"
-            )),
+            view.rows[4].ends_with(&format!("held: <{bytes} as {t}::StatedString>::HELD }})")),
             "{}",
             view.rows[4]
         );

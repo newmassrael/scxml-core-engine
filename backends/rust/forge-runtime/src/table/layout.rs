@@ -25,7 +25,7 @@ use core::ptr::NonNull;
 use sce_portable_bytes::Heap;
 use sce_portable_bytes::{BoundedList, Inline, SceString};
 
-use super::rows::{CodecTable, Held, Scalar};
+use super::rows::{CodecTable, Held, Scalar, StringHeld};
 use crate::bounded::Bounded;
 use crate::storage::{HoldsBytes, HoldsList, HoldsStr};
 
@@ -431,11 +431,11 @@ unsafe impl StatedScalar for f64 {
     const SCALAR: Scalar = Scalar::Float { bytes: 8 };
 }
 
-/// A container whose layout this runtime or `sce-portable-bytes` states, and
-/// how a table's row holds it (docs/adr/0180, D2). A profile that answers for a
-/// field with a container of its own implements no such trait, so a table's
-/// layout impl bounded by it does not compile at that profile, whose build
-/// names the codec printed.
+/// A list's container whose layout this runtime or `sce-portable-bytes`
+/// states, and how a table's row holds it (docs/adr/0180, D2). A profile that
+/// answers for a field with a container of its own implements no such trait,
+/// so a table's layout impl bounded by it does not compile at that profile,
+/// whose build names the codec printed.
 ///
 /// # Safety
 ///
@@ -451,21 +451,10 @@ unsafe impl<T, const N: usize> StatedContainer for BoundedList<T, N, Inline> {
     const HELD: Held = Held::Inline { capacity: N };
 }
 
-// SAFETY: a text is its byte string, `#[repr(transparent)]`.
-unsafe impl<const N: usize> StatedContainer for SceString<N, Inline> {
-    const HELD: Held = Held::Inline { capacity: N };
-}
-
 // SAFETY: a heap list is laid out as `sce_portable_bytes::raw` states, of at
 // most `N` elements.
 #[cfg(feature = "alloc")]
 unsafe impl<T, const N: usize> StatedContainer for BoundedList<T, N, Heap> {
-    const HELD: Held = Held::Heap { capacity: N };
-}
-
-// SAFETY: a text is its byte string, `#[repr(transparent)]`.
-#[cfg(feature = "alloc")]
-unsafe impl<const N: usize> StatedContainer for SceString<N, Heap> {
     const HELD: Held = Held::Heap { capacity: N };
 }
 
@@ -474,16 +463,79 @@ unsafe impl<T> StatedContainer for FrameSlice<'_, T> {
     const HELD: Held = Held::Frame;
 }
 
-// SAFETY: a text of a frame is its bytes, `#[repr(C)]`.
-unsafe impl StatedContainer for FrameText<'_> {
-    const HELD: Held = Held::Frame;
-}
-
 // SAFETY: a bounded list is its list, `#[repr(transparent)]`.
 unsafe impl<L: StatedContainer, const MAX: usize, const MIN: usize> StatedContainer
     for Bounded<L, MAX, MIN>
 {
     const HELD: Held = L::HELD;
+}
+
+/// A byte string's or a text's container whose layout this runtime or
+/// `sce-portable-bytes` states, and how a table's row holds it
+/// (docs/adr/0180, D2), as [`StatedContainer`] is for a list. A trait of its
+/// own, so a row holds a string in no form a list alone takes
+/// ([`StringHeld`]): a list's container states no string.
+///
+/// ```
+/// use sce_forge_runtime::table::{FrameText, StatedString};
+/// fn states<S: StatedString>() {}
+/// states::<FrameText<'static>>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use sce_forge_runtime::table::{FrameSlice, StatedString};
+/// fn states<S: StatedString>() {}
+/// states::<FrameSlice<'static, u32>>();
+/// ```
+///
+/// # Safety
+///
+/// [`Self::HELD`] is how the type is laid out: its storage and its `N`.
+pub unsafe trait StatedString {
+    /// How a row holds the type.
+    const HELD: StringHeld;
+}
+
+// SAFETY: a byte string is a list of bytes laid out as
+// `sce_portable_bytes::raw` states, with `N` slots.
+unsafe impl<const N: usize> StatedString for BoundedList<u8, N, Inline> {
+    const HELD: StringHeld = StringHeld::Inline { capacity: N };
+}
+
+// SAFETY: a text is its byte string, `#[repr(transparent)]`.
+unsafe impl<const N: usize> StatedString for SceString<N, Inline> {
+    const HELD: StringHeld = StringHeld::Inline { capacity: N };
+}
+
+// SAFETY: a byte string is a list of bytes laid out as
+// `sce_portable_bytes::raw` states, of at most `N` bytes.
+#[cfg(feature = "alloc")]
+unsafe impl<const N: usize> StatedString for BoundedList<u8, N, Heap> {
+    const HELD: StringHeld = StringHeld::Heap { capacity: N };
+}
+
+// SAFETY: a text is its byte string, `#[repr(transparent)]`.
+#[cfg(feature = "alloc")]
+unsafe impl<const N: usize> StatedString for SceString<N, Heap> {
+    const HELD: StringHeld = StringHeld::Heap { capacity: N };
+}
+
+// SAFETY: a byte string of a frame is a run of bytes, `#[repr(C)]`.
+unsafe impl StatedString for FrameBytes<'_> {
+    const HELD: StringHeld = StringHeld::Frame;
+}
+
+// SAFETY: a text of a frame is its bytes, `#[repr(C)]`.
+unsafe impl StatedString for FrameText<'_> {
+    const HELD: StringHeld = StringHeld::Frame;
+}
+
+// SAFETY: a bounded byte string or text is its container,
+// `#[repr(transparent)]`.
+unsafe impl<S: StatedString, const MAX: usize, const MIN: usize> StatedString
+    for Bounded<S, MAX, MIN>
+{
+    const HELD: StringHeld = S::HELD;
 }
 
 /// A storage profile whose containers a table states, and its name in a
@@ -512,7 +564,8 @@ pub unsafe trait StatedProfile {
 /// # Safety
 ///
 /// A borrow of a frame of the lifetime `'f` is a valid value of every place of a
-/// value at the profile that a table writes as lent ([`Held::Frame`]).
+/// value at the profile that a table writes as lent ([`Held::Frame`],
+/// [`StringHeld::Frame`]).
 pub unsafe trait LendsFor<'f>: StatedProfile {}
 
 /// A profile that holds the byte string `Tag` in a container whose layout is
@@ -523,20 +576,20 @@ pub unsafe trait LendsFor<'f>: StatedProfile {}
 ///
 /// # Safety
 ///
-/// [`Self::BYTES`] is the [`StatedContainer::HELD`] of the container; the
+/// [`Self::BYTES`] is the [`StatedString::HELD`] of the container; the
 /// blanket impl below is the only one.
 pub unsafe trait StatesBytes<Tag>: HoldsBytes<Tag> {
     /// How a row holds the byte string.
-    const BYTES: Held;
+    const BYTES: StringHeld;
 }
 
 // SAFETY: the held form is the container's own.
 unsafe impl<Tag, S> StatesBytes<Tag> for S
 where
     S: HoldsBytes<Tag>,
-    <S as HoldsBytes<Tag>>::Bytes: StatedContainer,
+    <S as HoldsBytes<Tag>>::Bytes: StatedString,
 {
-    const BYTES: Held = <<S as HoldsBytes<Tag>>::Bytes as StatedContainer>::HELD;
+    const BYTES: StringHeld = <<S as HoldsBytes<Tag>>::Bytes as StatedString>::HELD;
 }
 
 /// A profile that holds the text `Tag` in a container whose layout is stated,
@@ -544,20 +597,20 @@ where
 ///
 /// # Safety
 ///
-/// [`Self::STR`] is the [`StatedContainer::HELD`] of the container; the
+/// [`Self::STR`] is the [`StatedString::HELD`] of the container; the
 /// blanket impl below is the only one.
 pub unsafe trait StatesStr<Tag>: HoldsStr<Tag> {
     /// How a row holds the text.
-    const STR: Held;
+    const STR: StringHeld;
 }
 
 // SAFETY: the held form is the container's own.
 unsafe impl<Tag, S> StatesStr<Tag> for S
 where
     S: HoldsStr<Tag>,
-    <S as HoldsStr<Tag>>::Str: StatedContainer,
+    <S as HoldsStr<Tag>>::Str: StatedString,
 {
-    const STR: Held = <<S as HoldsStr<Tag>>::Str as StatedContainer>::HELD;
+    const STR: StringHeld = <<S as HoldsStr<Tag>>::Str as StatedString>::HELD;
 }
 
 /// A profile that holds the list `Tag` in a container whose layout is stated,
@@ -621,8 +674,9 @@ pub unsafe trait TableType: crate::__private::Sealed + Sized {
 }
 
 /// A type a frame of the lifetime `'f` is read into through its table
-/// ([`TableType`]): every place its table writes as lent (`Held::Frame`)
-/// holds a borrow of such a frame for as long as the value is used. It is
+/// ([`TableType`]): every place its table writes as lent (`Held::Frame`,
+/// `StringHeld::Frame`) holds a borrow of such a frame for as long as the
+/// value is used. It is
 /// parameterised by the frame's lifetime, and a type that borrows implements it
 /// for a frame that outlives its own lifetime alone, so a safe read cannot
 /// answer a view that outlives its frame. Implemented by generated code alone,
@@ -721,5 +775,50 @@ mod tests {
             at,
             "the Maybe did not drop its value where it held it"
         );
+    }
+
+    /// A byte string and a text are held as the list of their bytes at their
+    /// storage, of their `N`, which is how their types are laid out and how
+    /// the walker writes and reads them.
+    #[test]
+    fn a_string_is_held_as_the_list_of_its_bytes() {
+        use super::{FrameBytes, FrameText, StatedContainer, StatedString};
+        use crate::bounded::Bounded;
+        use core::alloc::Layout;
+        use sce_portable_bytes::{raw, BoundedList, Inline, SceString};
+
+        let inline = <BoundedList<u8, 8, Inline> as StatedContainer>::HELD;
+        assert_eq!(
+            <BoundedList<u8, 8, Inline> as StatedString>::HELD.list(),
+            inline
+        );
+        assert_eq!(<SceString<8, Inline> as StatedString>::HELD.list(), inline);
+        assert_eq!(
+            raw::inline_layout(Layout::new::<u8>(), 8),
+            Some(Layout::new::<SceString<8, Inline>>()),
+            "a text at the inline storage is laid out as the list of its bytes"
+        );
+        let lent = <FrameBytes<'static> as StatedContainer>::HELD;
+        assert_eq!(<FrameBytes<'static> as StatedString>::HELD.list(), lent);
+        assert_eq!(<FrameText<'static> as StatedString>::HELD.list(), lent);
+        assert_eq!(
+            <Bounded<FrameText<'static>, 6, 1> as StatedString>::HELD.list(),
+            lent
+        );
+        assert_eq!(
+            Layout::new::<FrameText<'static>>(),
+            Layout::new::<FrameBytes<'static>>(),
+            "a text of a frame is laid out as its bytes"
+        );
+        #[cfg(feature = "alloc")]
+        {
+            use sce_portable_bytes::Heap;
+            let heap = <BoundedList<u8, 8, Heap> as StatedContainer>::HELD;
+            assert_eq!(
+                <BoundedList<u8, 8, Heap> as StatedString>::HELD.list(),
+                heap
+            );
+            assert_eq!(<SceString<8, Heap> as StatedString>::HELD.list(), heap);
+        }
     }
 }

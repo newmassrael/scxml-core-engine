@@ -201,8 +201,9 @@ The walker writes only places whose representation is stated, by the language or
   container is written only by the code that owns its invariants. The profile's answer for a list held at `Heap`
   (`GrowVec<T>`, today `alloc::vec::Vec<T>`) becomes `BoundedList<T, { usize::MAX }, Heap>`. A profile that
   answers for a field with a container of its own (ADR 0077 section 7) is one a table cannot address: the codec's
-  layout impl (D3) is bounded by the runtime's `StatedContainer` trait, so such a profile fails to compile at the
-  codec and the profile it names, and its build names the codec printed;
+  layout impl (D3) is bounded by the runtime's `StatedContainer` trait (`StatedString` for a byte string or a
+  text, which no row holds as a list a view reads), so such a profile fails to compile at the codec and the profile
+  it names, and its build names the codec printed;
 - `Bounded` and `Lawful` (ADR 0065 section 6, R8) over a list, `#[repr(C)]`, the law's start beside the list;
 - a view's list or chain: `ListView<'a, W, K>` and `NonEmptyListView`, `#[repr(C)]`, the span as `FrameBytes`,
   the count and the inputs carried;

@@ -366,7 +366,7 @@ const NAMED_ROWS: [CodecRow; 3] = [
         Form::Bytes {
             count: kept(0),
             bound: Bound::most(8),
-            held: <SceBytes<8, Inline> as StatedContainer>::HELD,
+            held: <SceBytes<8, Inline> as StatedString>::HELD,
         },
     ),
     CodecRow::new(
@@ -374,7 +374,7 @@ const NAMED_ROWS: [CodecRow; 3] = [
         Form::Text {
             count: Count::Prefix { bits: 16 },
             bound: Bound::new(1, 6),
-            held: <SceString<6, Inline> as StatedContainer>::HELD,
+            held: <SceString<6, Inline> as StatedString>::HELD,
         },
     ),
 ];
@@ -449,7 +449,7 @@ const SMALL_ROWS: [CodecRow; 3] = [
         Form::Bytes {
             count: kept(0),
             bound: Bound::most(8),
-            held: <SceBytes<2, Inline> as StatedContainer>::HELD,
+            held: <SceBytes<2, Inline> as StatedString>::HELD,
         },
     ),
     CodecRow::new(offset_of!(Small, tail), fixed(1, Order::Big, u8::SCALAR)),
@@ -495,7 +495,7 @@ const NAMED_VIEW_ROWS: [CodecRow; 3] = [
         Form::Bytes {
             count: kept(0),
             bound: Bound::most(8),
-            held: <FrameBytes<'static> as StatedContainer>::HELD,
+            held: <FrameBytes<'static> as StatedString>::HELD,
         },
     ),
     CodecRow::new(
@@ -503,7 +503,7 @@ const NAMED_VIEW_ROWS: [CodecRow; 3] = [
         Form::Text {
             count: Count::Prefix { bits: 16 },
             bound: Bound::new(1, 6),
-            held: <FrameText<'static> as StatedContainer>::HELD,
+            held: <FrameText<'static> as StatedString>::HELD,
         },
     ),
 ];
@@ -1200,7 +1200,7 @@ const SCOUT_ROWS: [CodecRow; 2] = [
                 plus: 1,
             },
             bound: Bound::new(1, 16),
-            held: <SceBytes<16, Inline> as StatedContainer>::HELD,
+            held: <SceBytes<16, Inline> as StatedString>::HELD,
         },
     )
     .gated(
@@ -1819,7 +1819,7 @@ mod heap {
             Form::Text {
                 count: Count::Prefix { bits: 16 },
                 bound: Bound::most(4),
-                held: <SceString<4, Heap> as StatedContainer>::HELD,
+                held: <SceString<4, Heap> as StatedString>::HELD,
             },
         )
     }

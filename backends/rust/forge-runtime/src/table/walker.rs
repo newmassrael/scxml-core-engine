@@ -46,7 +46,7 @@ use super::entry::{NoHook, TableHook};
 use super::layout::{FrameBytes, FrameText};
 use super::rows::{
     Bound, CodecRow, CodecTable, Count, DerivedFrom, Form, Held, Order, Presence, Scalar,
-    KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
+    StringHeld, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
 use super::{Bits, Gate, Source, ROW_INPUTS};
 use crate::codec::{vle_len, widen_usize, CodecError, SceSink};
@@ -859,31 +859,31 @@ unsafe fn write_int(place: NonNull<u8>, bytes: u8, number: u64) {
 /// and holding nothing that needs a drop; a lent one may borrow for `'f`.
 unsafe fn store_bytes<'f>(
     place: NonNull<u8>,
-    held: Held,
+    held: StringHeld,
     bytes: &'f [u8],
     reader: &mut SceReader<'_>,
 ) {
     let string = ListPlace {
         place,
-        held,
+        held: held.list(),
         element: BYTE,
     };
     // SAFETY: the caller's contract; the string is written empty before the
     // bytes are appended through its storage's own function.
     unsafe {
         match held {
-            Held::Frame => place
+            StringHeld::Frame => place
                 .cast::<FrameBytes<'f>>()
                 .as_ptr()
                 .write(FrameBytes::new(bytes)),
-            Held::Inline { capacity } => {
+            StringHeld::Inline { capacity } => {
                 string.init();
                 if raw::inline_append_bytes(place, bytes, capacity).is_err() {
                     reader.note_capacity();
                 }
             }
             #[cfg(feature = "alloc")]
-            Held::Heap { capacity } => {
+            StringHeld::Heap { capacity } => {
                 string.init();
                 if raw::heap_append_bytes(place, bytes, capacity).is_err() {
                     reader.note_capacity();
@@ -900,7 +900,7 @@ unsafe fn store_bytes<'f>(
 /// As [`store_bytes`]'s, of a text.
 unsafe fn store_text<'f>(
     place: NonNull<u8>,
-    held: Held,
+    held: StringHeld,
     text: &'f str,
     reader: &mut SceReader<'_>,
 ) {
@@ -908,7 +908,7 @@ unsafe fn store_text<'f>(
     // holds UTF-8.
     unsafe {
         match held {
-            Held::Frame => place
+            StringHeld::Frame => place
                 .cast::<FrameText<'f>>()
                 .as_ptr()
                 .write(FrameText::new(text)),
@@ -949,7 +949,7 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
             Form::Bytes { held, .. } | Form::Text { held, .. } => {
                 let string = ListPlace {
                     place,
-                    held,
+                    held: held.list(),
                     element: BYTE,
                 };
                 // SAFETY: bytes own nothing; the string is not read again.
@@ -1173,7 +1173,7 @@ unsafe fn own_number(form: Form, place: NonNull<u8>) -> u64 {
             Form::Bytes { held, .. } | Form::Text { held, .. } => {
                 let string = ListPlace {
                     place,
-                    held,
+                    held: held.list(),
                     element: BYTE,
                 };
                 widen_usize(string.entries().1)
@@ -1387,7 +1387,7 @@ unsafe fn emit_row(
         Form::Bytes { count, bound, held } | Form::Text { count, bound, held } => {
             let string = ListPlace {
                 place,
-                held,
+                held: held.list(),
                 element: BYTE,
             };
             // SAFETY: the caller's contract: an initialised byte string.
