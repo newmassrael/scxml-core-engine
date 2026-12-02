@@ -209,22 +209,18 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
         }
     }
     // An input the value says (docs/adr/0065 §6 R4a) is no parameter of the
-    // encode, and a parent hands it none. The arm of the group it decides says
-    // it, read off that arm where a gate or a check reads it ([`said_input`]);
-    // a codec the value holds says one it is handed on to, which no gate or
-    // check of a codec that hands it on reads, so the encode reads it nowhere.
-    // One the field gated on it alone says is not printed yet: a Go broadcast
-    // log reads no flag off its element yet and hands the element's encode
-    // each flag input its codec takes (`broadcast_log.go.jinja2`), and an
-    // element of that shape is what such a log holds
-    // (`broadcast_log_conformance_flagged_event`).
+    // encode, and a parent hands it none. The field gated on it alone says it
+    // by being there, and the arm of the group it decides by the gates that
+    // arm sets: either is read off the value where a gate or a check reads it
+    // ([`said_input`]), and by the function the codec's package declares for
+    // any reader of a value, a broadcast log over it among them
+    // ([`said_readers`]). A codec the value holds says one it is handed on
+    // to, which no gate or check of a codec that hands it on reads, so the
+    // encode reads it nowhere.
     for said in &plan.said {
         let name = &said.input.name;
         match &plan.roles.inputs[name] {
-            InputSource::Group => {}
-            InputSource::Gate { .. } => forms.push(format!(
-                "input '{name}': a flag input the field gated on it alone says"
-            )),
+            InputSource::Group | InputSource::Gate { .. } => {}
             _ if said.read => forms.push(format!(
                 "input '{name}': a flag input a codec the value holds says, read by a gate or \
                  a check"
@@ -2038,6 +2034,7 @@ pub(super) fn render(
     after.push_str(&wire_methods(plan, l, imports, struct_name));
     after.push('\n');
     after.push_str(&encode_source(plan, l, imports, struct_name));
+    after.push_str(&said_readers(plan, l, struct_name));
 
     GoSource {
         before,
@@ -3246,17 +3243,36 @@ fn input_name(name: &str) -> String {
 }
 
 /// The statements, unindented, that read the flag input `input` the value of
-/// `plan` says (docs/adr/0065 §6 R4a) off the arm of the group of `groups` it
-/// decides, which the encode read into [`GoGroup::read_local`], into a `byte`
-/// of the name a handed input's parameter has ([`input_name`]): 1 where the
-/// value holds an arm that sets it ([`group_gate_bit`]), so every gate reads
-/// it as it reads an input the encode is handed. [`positional_forms`] prints
-/// no other input the value says that a gate or a check reads.
-fn said_input(plan: &EncodePlan<'_>, groups: &[GoGroup<'_>], input: &str) -> String {
-    assert!(
-        matches!(plan.roles.inputs.get(input), Some(InputSource::Group)),
-        "`unlowered` prints an input a gate reads only where the group it decides says it"
-    );
+/// `plan` says (docs/adr/0065 §6 R4a) into a `byte` of the name a handed
+/// input's parameter has ([`input_name`]), so every gate reads it as it reads
+/// an input the encode is handed. One the arm of the group of `groups` it
+/// decides says is read off that arm, which the encode read into
+/// [`GoGroup::read_local`]: 1 where the value holds an arm that sets it
+/// ([`group_gate_bit`]). One the field gated on it alone says is what the
+/// codec's own reader of it answers of `owner`, the source ([`said_reader`]).
+/// [`positional_forms`] prints no other input the value says that a gate or a
+/// check reads.
+fn said_input(
+    plan: &EncodePlan<'_>,
+    groups: &[GoGroup<'_>],
+    struct_name: &str,
+    owner: &str,
+    input: &str,
+) -> String {
+    match plan.roles.inputs.get(input) {
+        Some(InputSource::Gate { .. }) => {
+            return format!(
+                "{} := {}({owner})\n",
+                input_name(input),
+                said_reader(struct_name, input)
+            );
+        }
+        Some(InputSource::Group) => {}
+        _ => panic!(
+            "`unlowered` prints an input a gate reads only where the field gated on it alone \
+             or the group it decides says it"
+        ),
+    }
     let gate = GateVar::Input(input.to_string());
     let (g, at) = groups
         .iter()
@@ -3274,6 +3290,81 @@ fn said_input(plan: &EncodePlan<'_>, groups: &[GoGroup<'_>], input: &str) -> Str
         group_gate_bit(g, at, &local),
         input_name(input)
     )
+}
+
+/// The function a printed codec's package declares that reads the flag input
+/// `input` off any source of the codec whose struct is `struct_name`: the
+/// struct's name, `Input` and the input's name in upper camel case, where the
+/// Swift and the Kotlin printers declare `input` and that name as a member of
+/// the codec's type. Go has no such member of a package, so the struct's name
+/// prefixes it, as it prefixes every other name the file declares.
+pub(crate) fn said_reader(struct_name: &str, input: &str) -> String {
+    format!(
+        "{struct_name}Input{}",
+        filters::to_pascal_case(input.to_string())
+    )
+}
+
+/// The functions, one for each flag input the value of `plan` says by its own
+/// elements (docs/adr/0065 §6 R4a), that read it off any source of the codec
+/// whose struct is `struct_name` ([`said_reader`]): 1 or 0 as the field gated
+/// on it alone is there or not (the other way round for a field gated on its
+/// clear state), or as the arm of the group it decides that the source
+/// presents sets it ([`group_gate_bit`]). A reader of a value that hands its
+/// encode none of them, a broadcast log that stores each with the entry among
+/// them, reads them here and not by a rule of its own. An input the value says
+/// through a codec it holds has no function here: that codec's value says it.
+fn said_readers(plan: &EncodePlan<'_>, l: &LangCtx, struct_name: &str) -> String {
+    let groups = go_groups(plan, struct_name);
+    let mut out = String::new();
+    for said in &plan.said {
+        let input = &said.input.name;
+        let (how, body) = match plan.roles.inputs.get(input) {
+            Some(InputSource::Gate { field, when_clear }) => {
+                let (there, absent) = if *when_clear { (0, 1) } else { (1, 0) };
+                (
+                    format!("{there} where the source presents `{field}`, {absent} where it does not"),
+                    format!(
+                        "\tif src.{}().IsPresent() {{\n\t\treturn {there}\n\t}}\n\treturn {absent}\n",
+                        l.codec_field_id(field)
+                    ),
+                )
+            }
+            Some(InputSource::Group) => {
+                let gate = GateVar::Input(input.clone());
+                let Some((g, at)) = groups.iter().find_map(|g| {
+                    g.group
+                        .gates
+                        .iter()
+                        .position(|v| *v == gate)
+                        .map(|at| (g, at))
+                }) else {
+                    continue;
+                };
+                let local = format!("_i{}", filters::to_pascal_case(input.clone()));
+                let bit = group_gate_bit(g, at, &local);
+                let read = g.read_local();
+                let bind = if bit.contains(&read) {
+                    format!("{read} := src.{}()\n", g.method)
+                } else {
+                    String::new()
+                };
+                (
+                    "1 where the arm of the group it decides the source presents sets it"
+                        .to_string(),
+                    indented(&format!("{bind}{bit}return byte({local})\n")),
+                )
+            }
+            _ => continue,
+        };
+        out.push_str(&format!(
+            "\n// {reader} returns the flag input `{input}` a source of {struct_name} says,\n\
+             // which its encode is not handed (docs/adr/0065 §6 R4a): {how}.\n\
+             func {reader}(src {struct_name}Source) byte {{\n{body}}}\n",
+            reader = said_reader(struct_name, input),
+        ));
+    }
+    out
 }
 
 /// The local the encode holds the carrier `id` in as it writes it, its flags
@@ -3466,7 +3557,13 @@ fn encode_source(
     // of the group it decides, under the name a gate reads an input by
     // (docs/adr/0065 §6 R4a); one no gate reads is read nowhere.
     for said in plan.said.iter().filter(|said| said.read) {
-        out.push_str(&indented(&said_input(plan, &groups, &said.input.name)));
+        out.push_str(&indented(&said_input(
+            plan,
+            &groups,
+            struct_name,
+            reads.owner,
+            &said.input.name,
+        )));
     }
     // Each flag the encode derives, by its carrier: the statements that fold
     // it into the carrier's local in place of the bits the value presents.

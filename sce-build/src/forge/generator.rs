@@ -35060,6 +35060,41 @@ fn render_broadcast_log_go(
         options,
     )?;
     let element_alias = go_package_alias(&element_snake);
+    // A printed element's encode reads the flags its value says off the value
+    // (docs/adr/0081 §6), and its package declares a reader of each one its
+    // value says by its own elements (`go_source::said_reader`), so `Publish`
+    // reads those off the element and hands the codec the rest. One its value
+    // says only through a codec it holds, or in some of its values only (R4e),
+    // has no reader there, and the log is refused naming it.
+    let element_printed = options
+        .element_type_go_printed
+        .as_ref()
+        .is_some_and(|printed| printed.contains(&element_snake));
+    if element_printed {
+        let unread = inputs
+            .element
+            .partly_said_flag_inputs
+            .iter()
+            .chain(
+                inputs
+                    .element
+                    .said_flag_inputs
+                    .iter()
+                    .filter(|input| !inputs.element.said_by_own_elements.contains(input)),
+            )
+            .next();
+        if let Some(input) = unread {
+            return Err(ForgeError::from(GenerateError::unsupported(format!(
+                "broadcast-log '{name}': the element '{element}' says its flag input '{input}' \
+                 through a codec it holds or in some of its values only, and the Go element \
+                 declares a reader only of an input its own field or group says, so the Go \
+                 template cannot read it off the element",
+                name = m.name,
+                element = m.element_type,
+            )))
+            .at_line(m.element_type_line));
+        }
+    }
     let tmpl = env.get_template("broadcast_log.go.jinja2").map_err(|e| {
         ForgeError::from(GenerateError::TemplateLoad(format!(
             "broadcast_log.go.jinja2 (go): {e}"
@@ -35072,12 +35107,28 @@ fn render_broadcast_log_go(
         element_import_stmt => format!("\t{element_alias} \"{element_path}\""),
         element_qualified => format!("{element_alias}.{element_pascal}"),
         element_decode => format!("{element_alias}.Decode{element_pascal}"),
+        // The element's reader of each flag input its value says, qualified by
+        // the package it is imported under, by the input's name.
+        said_readers => inputs
+            .element
+            .said_flag_inputs
+            .iter()
+            .map(|input| {
+                (
+                    input.clone(),
+                    format!(
+                        "{element_alias}.{}",
+                        go_source::said_reader(&element_pascal, input)
+                    ),
+                )
+            })
+            .collect::<std::collections::BTreeMap<String, String>>(),
         retention => inputs.retention,
         max_bytes => inputs.max_bytes,
         producers => inputs.producers,
         declared_progress => inputs.declared_progress,
         runtime_dep => "github.com/newmassrael/sce-forge-runtime/broadcastlog",
-        context => broadcast_log_context_value(&inputs.element, 64, false),
+        context => broadcast_log_context_value(&inputs.element, 64, element_printed),
     };
     tmpl.render(ctx).map_err(|e| {
         ForgeError::from(GenerateError::TemplateRender(format!(

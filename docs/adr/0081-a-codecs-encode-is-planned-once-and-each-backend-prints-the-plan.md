@@ -1873,9 +1873,14 @@ old encode, the old encode and its templates are removed in the same landing.
    local of the name a handed input has, where a gate reads it; the decode is handed every input and makes the arm
    the input selects. This prints the body of a ZBuf after a shared memory marker, and so an extension entry whose
    tag leaves out the flag a chain ends it on (docs/adr/0100 §1.1) and whose known arm is that body, which Go had
-   refused by name. An input the one field gated on it alone says stays unlowered: a Go broadcast log reads no
-   flag off its element and hands the element's encode each flag input (`broadcast_log.go.jinja2`), and a log
-   over an element whose Go codec says one does not build until it does.
+   refused by name. An input the one field gated on it alone says stayed unlowered at first: a Go broadcast log
+   read no flag off its element and handed the element's encode each flag input (`broadcast_log.go.jinja2`).
+   *Amended 2026-12-02:* it is printed. The encode reads it off the value where a gate or a check reads it, and
+   the codec's package declares `{Codec}Input{Name}(src {Codec}Source) byte` for each input its value says by a
+   field or a group of its own (`said_readers`), as the Swift and the Kotlin printers declare it as a member. A Go
+   log over a printed element reads each such flag through that function, takes the others in `{Log}GivenFlags`,
+   and refuses by name an element that says a flag only through a codec it holds or in some values only
+   (`ForgeCompileOptions::element_type_go_printed`, `BroadcastLogElementFacts::said_by_own_elements`).
 
    *The C11 interface, decided 2026-11-16 under the rule of 2026-10-26 (the textbook structure, decided without
    asking).* A C11 value presents its elements to its encode through a table of functions, `{codec}_source_t`, one
