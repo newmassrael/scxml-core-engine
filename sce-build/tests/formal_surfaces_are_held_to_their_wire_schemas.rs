@@ -298,6 +298,21 @@ fn the_toolchain_schema_rejects_what_the_judge_refuses() {
     refused("TLAPS given a Rust release", &|v| {
         v["tlaps"]["toolchain"] = serde_json::json!("1.99.1")
     });
+    refused("TLAPS naming no form its output is read in", &|v| {
+        v["tlaps"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("output");
+    });
+    refused("TLAPS naming a form no reader reads", &|v| {
+        v["tlaps"]["output"] = serde_json::json!("json")
+    });
+    refused("TLC naming a form of output", &|v| {
+        v["tlc"]["output"] = serde_json::json!("toolbox")
+    });
+    refused("Verus naming a form of output", &|v| {
+        v["verus"]["output"] = serde_json::json!("toolbox")
+    });
     refused("no Kani", &|v| {
         v.as_object_mut().expect("an object").remove("kani");
     });

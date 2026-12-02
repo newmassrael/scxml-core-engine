@@ -120,12 +120,40 @@ pub struct StormPin {
 /// heaps in it and checks an example proof with them. The last stable release:
 /// the `1.6.0-pre` of the same project is a rolling pre-release whose asset is
 /// replaced, as TLC's `v1.8.0` is.
+///
+/// `output` names the form the pinned release reports what it proved in, which
+/// the judge reads by the one reader of that form (docs/adr/0179, D5): the
+/// release and the reading of its output move together, in this pin, and no
+/// runner reads a release's output by what another release printed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TlapsPin {
     pub version: String,
     pub url: String,
     pub sha256: String,
+    pub output: TlapsOutput,
+}
+
+/// A form tlapm reports what it proved in, as a pin of TLAPS names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TlapsOutput {
+    /// The messages tlapm writes for the TLA+ Toolbox (`--toolbox 0 0`, the
+    /// first version of that protocol, which tlapm writes unless told another):
+    /// blocks of `@!!` lines on the standard error, one for the count of
+    /// obligations and one for each change of an obligation's status, beside
+    /// what `--summary` prints of the proofs a module leaves missing or
+    /// omitted.
+    Toolbox,
+}
+
+impl TlapsOutput {
+    /// The form's name, as the pin spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            TlapsOutput::Toolbox => "toolbox",
+        }
+    }
 }
 
 /// Kani, the bounded model checker of Rust: the release bundle for Linux on x64,
@@ -776,6 +804,29 @@ mod tests {
         );
     }
 
+    /// Turns red if a pin of TLAPS is read without the form of its output, or
+    /// with a form no reader reads, or the pinned release's form is not the
+    /// toolbox's.
+    #[test]
+    fn a_pin_of_tlaps_names_the_form_its_output_is_read_in() {
+        assert_eq!(pinned().tlaps.output, TlapsOutput::Toolbox);
+        assert_eq!(TlapsOutput::Toolbox.name(), "toolbox");
+        let pin = |output: &str| {
+            serde_json::from_str::<TlapsPin>(&format!(
+                "{{\"version\": \"1\", \"url\": \"https://x\", \"sha256\": \"0\"{output}}}"
+            ))
+        };
+        assert!(pin("").is_err(), "a pin of TLAPS names its output");
+        assert!(
+            pin(", \"output\": \"json\"").is_err(),
+            "a form no reader reads"
+        );
+        assert_eq!(
+            pin(", \"output\": \"toolbox\"").expect("read").output,
+            TlapsOutput::Toolbox
+        );
+    }
+
     #[test]
     fn every_pin_is_one_line_of_strings_as_the_installer_and_bx_read_it() {
         let pins: serde_json::Value =
@@ -1123,6 +1174,7 @@ printf 'ISABELLE_HOME_USER=%s/lib/tlaps\nISABELLE_OUTPUT="$ISABELLE_HOME_USER/he
             version: "0.0.0".to_string(),
             url: url_of(&installer),
             sha256: sha256_of(&installer).expect("read"),
+            output: TlapsOutput::Toolbox,
         };
 
         let store = dir.path().join("store");
@@ -1173,6 +1225,7 @@ printf 'ISABELLE_HOME_USER=%s/lib/tlaps\nISABELLE_OUTPUT="$ISABELLE_HOME_USER/he
             version: "0.0.0".to_string(),
             url: url_of(&failing),
             sha256: sha256_of(&failing).expect("read"),
+            output: TlapsOutput::Toolbox,
         };
         let refused = store.join("refused");
         match install_tlaps(&failing_pin, &refused).expect_err("an installer that failed") {
