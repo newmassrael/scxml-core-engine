@@ -490,7 +490,7 @@ fn says(step: &Step, state: &State, encoding: &Encoding) -> bool {
             told == Some(&told_of(said)) && configuration == Some(&set(&said.configuration))
         }
         Step::Internal { event, microstep } | Step::External { event, microstep } => {
-            state.get("currentEvent") == Some(&Value::strings(event.split('.')))
+            state.get("currentEvent") == Some(&document_model::event_state(event))
                 && told == Some(&told_of(microstep))
                 && configuration == Some(&set(&microstep.configuration))
         }
@@ -580,6 +580,7 @@ fn generated(dir: &Path, decl: &ModelDecl) -> Result<Result<JaniModel, String>, 
     let options = document_model::Options {
         module: Some(&decl.module),
         w3c_verdict: decl.w3c_verdict,
+        events: &decl.outside,
     };
     match document_jani::write(&model, &decl.document, options, &decl.environment()) {
         Ok(written) => Ok(Ok(written)),
@@ -1191,7 +1192,7 @@ mod tests {
             super::super::WorkDir::new("test-quantities-outside").expect("a working directory");
         std::fs::write(
             dir.path().join("M.tla"),
-            "---- MODULE M ----\nDocTransitions == <<\n    Transition(\"a\", {<<\"go\">>}, NoCond, <<\"b\">>, NoContent)\n>>\n====\n",
+            "---- MODULE M ----\nDocTransitions == <<\n    Transition(\"a\", {<<\"go\">>}, NoCond, <<\"b\">>, NoContent)\n>>\nDocEventTags == {\"Ev_\", \"Ev_go\"}\n====\n",
         )
         .expect("written");
         std::fs::write(

@@ -361,6 +361,7 @@ pub fn check_run(
             module: &module,
             constants: &constants,
             init: &init,
+            next: "Next",
             invariants: &invariants,
             length,
         })?;

@@ -369,18 +369,21 @@ case "$tool" in
         chmod 0755 "$built/bin/verus"
         ;;
     apalache)
-        # The release's archive, and the standard module Apalache taken out of
-        # its jar into modules/, where TLC reads it for a model that extends it.
+        # The release's archive, and the standard modules Apalache and Variants
+        # taken out of its jar into modules/, where TLC reads them for a model
+        # that extends them.
         tar -xzf "$fetched" -C "$unpacked" || die "tar could not unpack $url"
         built="$unpacked/apalache-$version"
         for needed in bin/apalache-mc lib/apalache.jar; do
             [[ -f "$built/$needed" ]] || die "$url holds no apalache-$version/$needed"
         done
         mkdir -p "$built/modules"
-        module="tla2sany/StandardModules/Apalache.tla"
-        unzip -q -j -o "$built/lib/apalache.jar" "$module" -d "$built/modules" ||
-            die "$url: lib/apalache.jar holds no $module"
-        [[ -f "$built/modules/Apalache.tla" ]] || die "$url: lib/apalache.jar holds no $module"
+        for name in Apalache Variants; do
+            module="tla2sany/StandardModules/$name.tla"
+            unzip -q -j -o "$built/lib/apalache.jar" "$module" -d "$built/modules" ||
+                die "$url: lib/apalache.jar holds no $module"
+            [[ -f "$built/modules/$name.tla" ]] || die "$url: lib/apalache.jar holds no $module"
+        done
         apalache_wrapper >"$built/bin/apalache"
         chmod 0755 "$built/bin/apalache"
         ;;

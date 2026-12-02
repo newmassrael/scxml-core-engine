@@ -44,7 +44,7 @@ pub struct Answer {
 /// One run: the modules of `sources` (every `.tla` there), the semantics the
 /// judge carries (`super::stage_modules`) and `extra` written beside them, `module` read with the CONSTANTS of `constants` (a TLC
 /// configuration that holds nothing else), and `invariants` checked in every
-/// state of every execution of at most `length` steps of `Next` from a state
+/// state of every execution of at most `length` steps of `next` from a state
 /// that satisfies `init`.
 pub struct Run<'a> {
     pub tool: &'a Path,
@@ -55,6 +55,7 @@ pub struct Run<'a> {
     pub module: &'a str,
     pub constants: &'a str,
     pub init: &'a str,
+    pub next: &'a str,
     pub invariants: &'a [String],
     pub length: u32,
 }
@@ -71,7 +72,7 @@ const SETTINGS_FILE: &str = "apalache.json";
 /// configuration it is given and refuses one that names none (a status of
 /// 255), so the configuration names both, and nothing else names them.
 fn config(run: &Run<'_>) -> String {
-    format!("INIT {}\nNEXT Next\n{}", run.init, run.constants)
+    format!("INIT {}\nNEXT {}\n{}", run.init, run.next, run.constants)
 }
 
 /// The argument `--<name>=<value>` for a path.
@@ -184,12 +185,13 @@ mod tests {
             module: "M",
             constants: "CONSTANTS\n    N = 2\n",
             init: "Start",
+            next: "Step",
             invariants: &[],
             length: 1,
         };
         assert_eq!(
             config(&run),
-            "INIT Start\nNEXT Next\nCONSTANTS\n    N = 2\n"
+            "INIT Start\nNEXT Step\nCONSTANTS\n    N = 2\n"
         );
     }
 
@@ -203,6 +205,7 @@ mod tests {
             module: "M",
             constants: "",
             init: "Init",
+            next: "Next",
             invariants: &["Safe".to_string()],
             length: 1,
         };

@@ -438,13 +438,30 @@ pub fn java_program(home: &Path) -> PathBuf {
 /// What a refusal names as the tool when the Java runtime is missing.
 const JAVA: &str = "the Java runtime TLC and Apalache run on";
 
-/// The directory under an unpacked Apalache that holds the standard module
-/// `Apalache`, taken out of the release's jar by `formal install`.
+/// The directory under an unpacked Apalache that holds its standard modules
+/// TLC reads (`APALACHE_LIBRARY`), taken out of the release's jar by
+/// `formal install`.
 const APALACHE_MODULES: &str = "modules";
 
 /// The lowercase hex of a digest's bytes.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The standard modules of the pinned Apalache that TLC does not hold and
+/// reads a model that extends them with: `Apalache`, its operators, and
+/// `Variants`, the tagged values a document's events and calls are
+/// (docs/adr/0156, D17). The installer takes each out of the release's jar.
+pub const APALACHE_LIBRARY: [&str; 2] = ["Apalache", "Variants"];
+
+/// The modules of [`APALACHE_LIBRARY`] the directory `modules` does not hold,
+/// each as its file's name.
+fn missing_library(modules: &Path) -> Vec<String> {
+    APALACHE_LIBRARY
+        .iter()
+        .map(|name| format!("{name}.tla"))
+        .filter(|file| !modules.join(file).is_file())
+        .collect()
 }
 
 /// The lowercase hex sha256 of a file's bytes.
@@ -634,18 +651,23 @@ pub fn admitted_cbmc(pin: &CbmcPin) -> Result<PathBuf, FormalError> {
     Ok(tool)
 }
 
-/// The directory that holds the standard module `Apalache` of the pinned
-/// release, found. TLC reads a model that extends it from there, so the module
-/// both tools read is the one release's (docs/adr/0146, D3).
+/// The directory that holds the standard modules of the pinned release
+/// (`APALACHE_LIBRARY`), found. TLC reads a model that extends them from
+/// there, so the modules both tools read are the one release's
+/// (docs/adr/0146, D3).
 pub fn admitted_apalache_modules(pin: &ApalachePin) -> Result<PathBuf, FormalError> {
-    let modules = apalache_place(pin)?.join(APALACHE_MODULES);
-    if !modules.join("Apalache.tla").is_file() {
+    let place = apalache_place(pin)?;
+    let modules = place.join(APALACHE_MODULES);
+    let missing = missing_library(&modules);
+    if !missing.is_empty() {
         return Err(unavailable(
-            "Apalache's standard module",
+            "Apalache's standard modules",
             format!(
-                "no Apalache.tla in {}, which a model that extends Apalache is read with: \
-                 sce-codegen formal install",
-                modules.display()
+                "no {} in {}, which a model that extends them is read with: remove {} and \
+                 run sce-codegen formal install",
+                missing.join(" or "),
+                modules.display(),
+                place.display()
             ),
         ));
     }
@@ -773,11 +795,27 @@ pub fn install_java(pin: &JavaPin, place: &Path) -> Result<Installed, FormalErro
 
 /// Fetch the pinned Apalache into `place` (`apalache_place`), unless it is
 /// there: the release's archive, admitted by its digest and unpacked, with the
-/// standard module `Apalache` taken out of its jar into `modules/`, where TLC
-/// reads it for a model that extends it, and `bin/apalache`, the release's own
-/// launcher behind a line that answers `--version` with no JVM.
+/// standard modules of [`APALACHE_LIBRARY`] taken out of its jar into
+/// `modules/`, where TLC reads them for a model that extends them, and
+/// `bin/apalache`, the release's own launcher behind a line that answers
+/// `--version` with no JVM. A place that holds the launcher and not every one
+/// of those modules was put there by an earlier installer, and is refused:
+/// the installer puts a tool only where nothing is.
 pub fn install_apalache(pin: &ApalachePin, place: &Path) -> Result<Installed, FormalError> {
     if place.join("bin").join("apalache").is_file() {
+        let missing = missing_library(&place.join(APALACHE_MODULES));
+        if !missing.is_empty() {
+            return Err(unavailable(
+                "Apalache",
+                format!(
+                    "{} holds the release without {} in {APALACHE_MODULES}/, which an earlier \
+                     installer did not take out of its jar: remove it and run sce-codegen \
+                     formal install",
+                    place.display(),
+                    missing.join(" or ")
+                ),
+            ));
+        }
         return Ok(Installed::Present(place.to_path_buf()));
     }
     run_installer("Apalache", "apalache", pin, place)?;
@@ -865,6 +903,19 @@ pub fn install_cbmc(pin: &CbmcPin, place: &Path) -> Result<Installed, FormalErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Turns red if a module of the library is not looked for, or one that is
+    /// there is said to be missing.
+    #[test]
+    fn every_standard_module_of_apalache_tlc_reads_is_looked_for() {
+        let place = super::super::WorkDir::new("apalache-library").expect("a directory");
+        let modules = place.path();
+        assert_eq!(missing_library(modules), ["Apalache.tla", "Variants.tla"]);
+        std::fs::write(modules.join("Apalache.tla"), "").expect("a module");
+        assert_eq!(missing_library(modules), ["Variants.tla"]);
+        std::fs::write(modules.join("Variants.tla"), "").expect("a module");
+        assert_eq!(missing_library(modules), Vec::<String>::new());
+    }
 
     #[test]
     fn the_pins_are_whole_and_of_their_shape() {

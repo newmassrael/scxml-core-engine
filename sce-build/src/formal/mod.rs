@@ -97,6 +97,7 @@ pub mod seam_model;
 pub mod seam_rule;
 pub mod seams;
 pub mod storm;
+pub mod symbolic;
 pub mod theorems;
 pub mod tla_lex;
 pub mod tla_print;

@@ -25,6 +25,11 @@
 //! the state graph TLC writes names the first step no behaviour explains. Any
 //! other answer judged nothing.
 //!
+//! A run TLC accepts is asked of Apalache too (docs/adr/0156, D17): the same
+//! module, every execution of at most as many steps as TLC's behaviour that is
+//! the whole run has. Apalache must find one, so the two tools agree that the
+//! run is a behaviour of the model, and the model is read alike by both.
+//!
 //! A trace that says too little is accepted though the run was wrong (D4), so
 //! the format makes every step say every field its kind has, and the manifest
 //! declares, for every kind of step a recorded run holds, an altered run: one
@@ -51,6 +56,8 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::apalache;
+use super::document_model::{self, DOCUMENT_PREFIX};
 use super::models::{constants_of, files_with, listed, unknown_keys, Report};
 use super::properties::ARRIVAL_SETTLED;
 use super::tlc;
@@ -193,17 +200,17 @@ fn tla_set(names: &[String]) -> String {
     format!("{{{}}}", items.join(", "))
 }
 
-/// An event's name as AppendixD holds it: the sequence of its tokens.
-fn tla_event(name: &str) -> String {
-    tla_sequence(name.split('.').map(tla_string))
-}
-
 fn tla_fired(fired: &[Fired]) -> String {
     tla_sequence(
         fired
             .iter()
             .map(|row| format!("<< {}, {} >>", tla_string(&row.source), row.index)),
     )
+}
+
+/// The event of no name, as a document's module names it.
+fn no_event() -> String {
+    format!("{DOCUMENT_PREFIX}NoEvent")
 }
 
 /// One step as a record of the trace module, with every field, so the
@@ -216,7 +223,7 @@ fn tla_step(step: &Step) -> String {
             entered,
             configuration,
         } => (
-            "NoEvent".to_string(),
+            no_event(),
             None,
             tla_names(entered),
             tla_set(configuration),
@@ -224,7 +231,7 @@ fn tla_step(step: &Step) -> String {
             none(),
         ),
         Step::Eventless(said) => (
-            "NoEvent".to_string(),
+            no_event(),
             Some(said),
             String::new(),
             String::new(),
@@ -232,7 +239,7 @@ fn tla_step(step: &Step) -> String {
             none(),
         ),
         Step::Internal { event, microstep } | Step::External { event, microstep } => (
-            tla_event(event),
+            document_model::event_value(event),
             Some(microstep),
             String::new(),
             String::new(),
@@ -240,7 +247,7 @@ fn tla_step(step: &Step) -> String {
             none(),
         ),
         Step::Stop { exited, outcome } => (
-            "NoEvent".to_string(),
+            no_event(),
             None,
             "<<>>".to_string(),
             "{}".to_string(),
@@ -284,8 +291,11 @@ pub fn trace_module(module: &str, trace: &RunTrace) -> String {
 (***************************************************************************)
 EXTENDS {module}
 
-VARIABLE traceCursor
+VARIABLE
+    \* @type: Int;
+    traceCursor
 
+\* @type: Seq({STEP_TYPE});
 TraceSteps == <<
     {steps}
 >>
@@ -293,11 +303,17 @@ TraceSteps == <<
 \* The row of a transition a step names by its source and its position among
 \* that source's own transitions (docs/adr/0089); 0, which is no row, when the
 \* source has no such transition.
+\* @type: <<Str, Int>> => Int;
 TraceRow(f) ==
     IF f[2] + 1 <= Len(TransitionsOf(f[1])) THEN TransitionsOf(f[1])[f[2] + 1] ELSE 0
 
-RECURSIVE TraceRows(_)
-TraceRows(fs) == IF fs = <<>> THEN <<>> ELSE <<TraceRow(Head(fs))>> \o TraceRows(Tail(fs))
+\* The rows of the transitions a step names, in order: a fold, which TLC and
+\* Apalache both read.
+\* @type: Seq(<<Str, Int>>) => Seq(Int);
+TraceRows(fs) ==
+    LET \* @type: (Seq(Int), <<Str, Int>>) => Seq(Int);
+        Row(rows, f) == Append(rows, TraceRow(f))
+    IN ApaFoldSeqLeft(Row, <<>>, fs)
 
 TraceTold(s) == [exited |-> s.exited, fired |-> TraceRows(s.fired), entered |-> s.entered]
 
@@ -348,6 +364,12 @@ TraceNext ==
         steps = steps.join(",\n    "),
     )
 }
+
+/// The type of a step of the trace module ([`tla_step`]), in Apalache's
+/// notation, so a run of no step, an empty sequence of rows and a tuple of a
+/// source and a position are each read as the one shape they are.
+const STEP_TYPE: &str = "[kind: Str, event: $event, fired: Seq(<<Str, Int>>), exited: Seq(Str), \
+                         entered: Seq(Str), configuration: Set(Str), outcome: Str]";
 
 /// What TLC made of one trace module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -678,6 +700,93 @@ fn judge_assumed(
     Ok((under_arrival(verdict, without), output))
 }
 
+/// The pinned Apalache and the Java runtime it runs on.
+#[derive(Clone, Copy)]
+struct Symbolic<'a> {
+    tool: &'a Path,
+    java_home: &'a Path,
+}
+
+/// The steps of the behaviour TLC printed in `tlc_output` when it found the
+/// whole run (a violation of [`UNFINISHED`]): one fewer than its states.
+fn behaviour_steps(tlc_output: &str) -> Result<usize, String> {
+    let behaviour = super::behaviour::read(tlc_output)?;
+    Ok(behaviour.states.len().saturating_sub(1))
+}
+
+/// What Apalache is asked of `trace`, a run TLC accepted: the trace module
+/// and the modules beside it as TLC read them, its constants, and a search
+/// for a violation of [`UNFINISHED`] over every execution of at most `steps`
+/// steps of `TraceNext` from `TraceInit`, as many as TLC's behaviour that is
+/// the whole run has. Every behaviour of that length is in the search, TLC's
+/// among them, so Apalache must find one (docs/adr/0156, D17).
+fn symbolic_run(
+    decl: &TraceDecl,
+    config_text: &str,
+    trace: &RunTrace,
+    steps: usize,
+) -> (String, Vec<(String, String)>, String, u32) {
+    let (carried, extra, config) = trace_run(decl, config_text, trace);
+    let constants = super::models::constants_config(&config);
+    (
+        carried,
+        extra,
+        constants,
+        u32::try_from(steps).unwrap_or(u32::MAX),
+    )
+}
+
+/// Whether Apalache accepts `trace` as TLC did, `tlc_output` what TLC printed
+/// when it accepted it. None where it does; otherwise why not and what was
+/// printed of it.
+fn apalache_accepts(
+    symbolic: Symbolic<'_>,
+    dir: &Path,
+    decl: &TraceDecl,
+    config_text: &str,
+    trace: &RunTrace,
+    tlc_output: &str,
+) -> Result<Option<(String, String)>, FormalError> {
+    let steps = match behaviour_steps(tlc_output) {
+        Ok(steps) => steps,
+        Err(why) => {
+            return Ok(Some((
+                format!("TLC's behaviour that is the whole run cannot be read: {why}"),
+                tlc_output.to_string(),
+            )))
+        }
+    };
+    let (module, extra, constants, length) = symbolic_run(decl, config_text, trace, steps);
+    let answer = apalache::run(&apalache::Run {
+        tool: symbolic.tool,
+        java_home: symbolic.java_home,
+        sources: dir,
+        extra: &extra,
+        module: &module,
+        constants: &constants,
+        init: "TraceInit",
+        next: "TraceNext",
+        invariants: &[UNFINISHED.to_string()],
+        length,
+    })?;
+    Ok(apalache_judged(answer.status, &decl.module, steps).map(|why| (why, answer.output)))
+}
+
+/// What is wrong with Apalache's answer to a run TLC accepted in `steps`
+/// steps of `module`, or None where it accepted it too.
+fn apalache_judged(status: i32, module: &str, steps: usize) -> Option<String> {
+    match status {
+        apalache::VIOLATED => None,
+        apalache::HOLDS => Some(format!(
+            "TLC accepts the run and Apalache does not: no behaviour of {module} of at most \
+             {steps} steps, as many as TLC's, is the whole run"
+        )),
+        other => Some(format!(
+            "TLC accepts the run and Apalache did not judge it (status {other})"
+        )),
+    }
+}
+
 fn tail_lines(output: &str, count: usize) -> String {
     let lines: Vec<&str> = output.lines().collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
@@ -728,14 +837,21 @@ pub fn check(
     let pins = toolchain::pinned();
     let pin: TlcPin = pins.tlc.clone();
     let jar = toolchain::admitted_tlc(&pin)?;
-    // TLC runs on the pinned Java runtime, never the machine's.
-    let java = toolchain::java_program(&toolchain::admitted_java(&pins.java)?);
+    // TLC and Apalache run on the pinned Java runtime, never the machine's.
+    let java_home = toolchain::admitted_java(&pins.java)?;
+    let java = toolchain::java_program(&java_home);
     // A model beside the traces that extends Apalache is read with the pinned
     // Apalache's module, as the models judge reads it.
     let library = if super::models::modules_extend_apalache(dir) {
         Some(toolchain::admitted_apalache_modules(&pins.apalache)?)
     } else {
         None
+    };
+    // Every run TLC accepts is asked of Apalache too, at the same length.
+    let apalache_tool = toolchain::admitted_apalache(&pins.apalache)?;
+    let symbolic = Symbolic {
+        tool: &apalache_tool,
+        java_home: &java_home,
     };
     let tools = tlc::Tools {
         java: &java,
@@ -754,8 +870,15 @@ pub fn check(
         })?;
         judged_runs += 1;
         let (verdict, output) = judge_assumed(tools, dir, decl, &config_text, &trace, resources)?;
+        let mut shown_output = output.clone();
         let wrong = match verdict {
-            Judged::Accepted => None,
+            Judged::Accepted => {
+                let refused = apalache_accepts(symbolic, dir, decl, &config_text, &trace, &output)?;
+                refused.map(|(why, printed)| {
+                    shown_output = printed;
+                    why
+                })
+            }
             Judged::RefusedAt(at) => Some(format!(
                 "the run of the lane {} is no behaviour of {}: no step of the model explains {}",
                 trace.lane,
@@ -774,13 +897,13 @@ pub fn check(
         };
         match wrong {
             None => (report.out)(&format!(
-                "ok   {name}: a behaviour of {} ({} steps)",
+                "ok   {name}: a behaviour of {} ({} steps), to TLC and to Apalache",
                 decl.module,
                 trace.steps.len()
             )),
             Some(why) => {
                 (report.out)(&format!("FAIL {name}: {why}"));
-                (report.detail)(&tail_lines(&output, 25));
+                (report.detail)(&tail_lines(&shown_output, 25));
                 failures.push(format!("{name}: {why}"));
             }
         }
@@ -853,7 +976,7 @@ mod tests {
 }
 "#;
 
-    const CONFIG: &str = "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    States <- DocStates\nINVARIANTS\n    LegalConfiguration\nPROPERTIES\n    Refines\nCHECK_DEADLOCK FALSE\n";
+    const CONFIG: &str = "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\nINVARIANTS\n    LegalConfiguration\nPROPERTIES\n    Refines\nCHECK_DEADLOCK FALSE\n";
 
     /// The declaration's checks, judged here with no TLC.
     struct Fixture {
@@ -1001,7 +1124,7 @@ mod tests {
 
     /// A generated model's written transitions, for the events a manifest
     /// states may come from outside.
-    const GENERATED: &str = "---- MODULE M ----\nEXTENDS AppendixD\n\nDocTransitions == <<\n    Transition(\"s0\", {<<\"go\", \"on\">>}, NoCond, <<\"pass\">>, NoContent),\n    Initial(Root, <<\"s0\">>, NoContent)\n>>\n====\n";
+    const GENERATED: &str = "---- MODULE M ----\nEXTENDS DocumentTables, Effects\n\nDocTransitions == <<\n    Transition(\"s0\", {<<\"go\", \"on\">>}, NoCond, <<\"pass\">>, NoContent),\n    Initial(Root, <<\"s0\">>, NoContent)\n>>\n\nDocEventTags == {\"Ev_\", \"Ev_go_2eon\"}\n====\n";
 
     /// Turns red if `outside` is not read, a name the model does not know or
     /// a configuration that gives Outside too passes, or a known name is
@@ -1022,8 +1145,8 @@ mod tests {
         fixture.put(
             "M.cfg",
             &CONFIG.replace(
-                "    States <- DocStates\n",
-                "    States <- DocStates\n    Outside = {}\n",
+                "    MaxOutside = 0\n",
+                "    MaxOutside = 0\n    Outside = {}\n",
             ),
         );
         one_problem(
@@ -1053,7 +1176,9 @@ mod tests {
             extra[0].1
         );
         assert!(
-            extra[1].1.contains("OutsideEvents == {<<\"go\", \"on\">>}"),
+            extra[1]
+                .1
+                .contains("OutsideEvents == {Variant(\"Ev_go_2eon\", UNIT)}"),
             "{}",
             extra[1].1
         );
@@ -1115,16 +1240,30 @@ mod tests {
         assert!(module.starts_with("---- MODULE MTrace ----"), "{module}");
         assert!(module.contains("EXTENDS M\n"));
         assert!(module.contains(
-            r#"[kind |-> "start", event |-> NoEvent, fired |-> <<>>, exited |-> <<>>, entered |-> << "s0", "s01" >>, configuration |-> {"s0", "s01"}, outcome |-> None]"#
+            r#"[kind |-> "start", event |-> DocNoEvent, fired |-> <<>>, exited |-> <<>>, entered |-> << "s0", "s01" >>, configuration |-> {"s0", "s01"}, outcome |-> None]"#
         ), "{module}");
         assert!(module.contains(
-            r#"[kind |-> "internal", event |-> << "go", "on" >>, fired |-> << << "s0", 1 >> >>, exited |-> << "s01", "s0" >>, entered |-> << "pass" >>, configuration |-> {"pass"}, outcome |-> None]"#
+            r#"[kind |-> "internal", event |-> Variant("Ev_go_2eon", UNIT), fired |-> << << "s0", 1 >> >>, exited |-> << "s01", "s0" >>, entered |-> << "pass" >>, configuration |-> {"pass"}, outcome |-> None]"#
         ), "{module}");
         assert!(module.contains(
-            r#"[kind |-> "stop", event |-> NoEvent, fired |-> <<>>, exited |-> << "pass" >>, entered |-> <<>>, configuration |-> {}, outcome |-> "pass"]"#
+            r#"[kind |-> "stop", event |-> DocNoEvent, fired |-> <<>>, exited |-> << "pass" >>, entered |-> <<>>, configuration |-> {}, outcome |-> "pass"]"#
         ), "{module}");
         assert!(module.contains(&format!("{UNFINISHED} == traceCursor <= Len(TraceSteps)")));
         assert!(module.trim_end().ends_with("===="));
+        // Apalache reads the module as TLC does: no recursion, the cursor typed.
+        assert!(!module.contains("RECURSIVE"), "{module}");
+        assert!(
+            module.contains("    IN ApaFoldSeqLeft(Row, <<>>, fs)\n"),
+            "{module}"
+        );
+        assert!(
+            module.contains(&format!("\\* @type: Seq({STEP_TYPE});\nTraceSteps == <<\n")),
+            "{module}"
+        );
+        assert!(
+            module.contains("VARIABLE\n    \\* @type: Int;\n    traceCursor\n"),
+            "{module}"
+        );
     }
 
     /// A step names its event by the name it was taken under, which the run
@@ -1146,7 +1285,8 @@ mod tests {
         .expect("a run");
         let module = trace_module("M", &run);
         assert!(
-            module.contains(r#"[kind |-> "internal", event |-> << "request", "new" >>,"#),
+            module
+                .contains(r#"[kind |-> "internal", event |-> Variant("Ev_request_2enew", UNIT),"#),
             "{module}"
         );
         assert!(
@@ -1184,14 +1324,61 @@ mod tests {
     fn a_trace_is_judged_under_the_constants_of_its_model_alone() {
         assert_eq!(
             trace_config(CONFIG),
-            "CONSTANTS\n    Root = \"scxml\"\n    States <- DocStates\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n"
+            "CONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n"
         );
+    }
+
+    /// TLC's behaviour that is the whole run, as TLC prints a violation of
+    /// `TraceUnfinished`: its start and two steps.
+    const ACCEPTED: &str = "Error: Invariant TraceUnfinished is violated.\n\
+        Error: The behavior up to this point is:\n\
+        State 1: <Initial predicate>\n\
+        /\\ traceCursor = 1\n\
+        \n\
+        State 2: <TraceNext line 60, col 5 to line 62, col 40 of module MTrace>\n\
+        /\\ traceCursor = 2\n\
+        \n\
+        State 3: <TraceNext line 60, col 5 to line 62, col 40 of module MTrace>\n\
+        /\\ traceCursor = 3\n\
+        \n\
+        4 states generated, 3 distinct states found, 0 states left on queue.\n";
+
+    /// Apalache is asked of a run TLC accepted for as many steps as TLC's
+    /// behaviour has, from the trace module's start and step, with the
+    /// constants of the run's configuration alone. Turns red if the length is
+    /// not TLC's, or the search starts or steps elsewhere, or reads the
+    /// configuration's other sections.
+    #[test]
+    fn apalache_searches_as_far_as_the_behaviour_tlc_found() {
+        assert_eq!(behaviour_steps(ACCEPTED), Ok(2));
+        assert!(behaviour_steps("Model checking completed. No error has been found.").is_err());
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let decl: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
+        }))
+        .expect("a declaration");
+        let (module, extra, constants, length) = symbolic_run(&decl, CONFIG, &trace, 2);
+        assert_eq!(module, "MTrace");
+        assert_eq!(extra.len(), 1);
+        assert_eq!(length, 2);
+        assert_eq!(constants, "CONSTANTS\nRoot = \"scxml\"\nMaxOutside = 0\n");
+    }
+
+    /// Turns red if Apalache's finding no behaviour that is the whole run, or
+    /// a run it did not judge, passes as its accepting the run.
+    #[test]
+    fn apalache_accepts_a_run_only_by_finding_it() {
+        assert_eq!(apalache_judged(apalache::VIOLATED, "M", 2), None);
+        let refused = apalache_judged(apalache::HOLDS, "M", 2).expect("refused");
+        assert!(refused.contains("Apalache does not"), "{refused}");
+        assert!(refused.contains("at most 2 steps"), "{refused}");
+        let unjudged = apalache_judged(120, "M", 2).expect("no verdict");
+        assert!(unjudged.contains("status 120"), "{unjudged}");
     }
 
     #[test]
     fn a_name_is_a_tla_string() {
         assert_eq!(tla_string(r#"a"b\c"#), r#""a\"b\\c""#);
-        assert_eq!(tla_event("done.state.p0"), r#"<< "done", "state", "p0" >>"#);
     }
 
     fn answer(status: i32, output: &str, graph: Option<&str>) -> tlc::Answer {

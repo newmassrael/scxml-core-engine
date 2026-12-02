@@ -570,10 +570,13 @@ pub fn judge(
     let jar = toolchain::admitted_tlc(&pins.tlc)?;
     let java_home = toolchain::admitted_java(&pins.java)?;
     let java = toolchain::java_program(&java_home);
+    // A document's model reads Appendix D, whose values are the pinned
+    // Apalache's (docs/adr/0156, D17), so TLC is given its standard modules.
+    let library = toolchain::admitted_apalache_modules(&pins.apalache)?;
     let tools = tlc::Tools {
         java: &java,
         jar: &jar,
-        library: None,
+        library: Some(library.as_path()),
     };
     let stage = WorkDir::new("properties")?;
     stage_modules(stage.path(), &written)?;

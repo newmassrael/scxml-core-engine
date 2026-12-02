@@ -170,6 +170,20 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
         v["models"][0]["inductive"] = inductive.clone();
         v["models"][0]["inductive"][0]["types"] = serde_json::json!("Typed, Other");
     });
+    let mut symbolic = whole.clone();
+    symbolic["models"][0]["symbolic"] = serde_json::json!(["M.cfg"]);
+    let found = errors(&schema, &symbolic);
+    assert!(
+        found.is_empty(),
+        "the schema refuses a symbolic run the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("a symbolic run of no configuration", &|v| {
+        v["models"][0]["symbolic"] = serde_json::json!(["M"]);
+    });
+    refused("a symbolic run declared twice", &|v| {
+        v["models"][0]["symbolic"] = serde_json::json!(["M.cfg", "M.cfg"]);
+    });
 }
 
 /// The seams manifest's schema (docs/adr/0170, the amendment of order step 3,

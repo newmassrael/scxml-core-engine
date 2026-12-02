@@ -55,6 +55,7 @@ use serde_json::Value;
 
 use super::document_model::SEMANTICS_MODULES;
 use super::inductive::{self, Inductive};
+use super::symbolic;
 use super::theorems::{self, Theorem};
 use super::tlc;
 use super::toolchain;
@@ -77,6 +78,7 @@ const MODULE_KEYS: &[&str] = &[
     "possible",
     "inductive",
     "theorems",
+    "symbolic",
 ];
 const RUN_KEYS: &[&str] = &[
     "config",
@@ -136,6 +138,11 @@ pub struct Model {
     /// skeleton the judge generates (docs/adr/0179, D3; [`theorems`]).
     #[serde(default)]
     pub theorems: Vec<Theorem>,
+    /// The holding runs whose invariants Apalache checks too, each by its
+    /// configuration, over as many steps as the run records distinct states,
+    /// less one (docs/adr/0156, D17; [`symbolic`]).
+    #[serde(default)]
+    pub symbolic: Vec<String>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -180,7 +187,7 @@ impl RunDecl {
     }
 
     /// The distinct states a holding run records, when it records a count.
-    fn recorded_states(&self) -> Option<u64> {
+    pub(crate) fn recorded_states(&self) -> Option<u64> {
         self.states.as_ref().and_then(Value::as_u64)
     }
 }
@@ -393,13 +400,13 @@ pub(crate) fn parts_taken_out(model: &Model, config_text: &str) -> BTreeSet<Stri
 }
 
 static EXTENDS_APALACHE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:EXTENDS\s+(?:\w+\s*,\s*)*|INSTANCE\s+)Apalache\b")
+    Regex::new(r"\b(?:EXTENDS\s+(?:\w+\s*,\s*)*|INSTANCE\s+)(?:Apalache|Variants)\b")
         .expect("a valid expression")
 });
 
-/// Whether a module, its comments left out, extends or instantiates the
-/// standard module `Apalache`, which TLC does not hold and is given from the
-/// pinned Apalache.
+/// Whether a module, its comments left out, extends or instantiates a
+/// standard module of Apalache's (`toolchain::APALACHE_LIBRARY`), which TLC
+/// does not hold and is given from the pinned Apalache.
 pub fn extends_apalache(text: &str) -> bool {
     let blanked = BLOCK_COMMENT.replace_all(text, " ");
     let code: Vec<&str> = blanked
@@ -409,12 +416,18 @@ pub fn extends_apalache(text: &str) -> bool {
     EXTENDS_APALACHE.is_match(&code.join("\n"))
 }
 
-/// Whether a module of the directory `formal` extends the standard module
-/// `Apalache`: then every TLC run of it is given the pinned Apalache's.
+/// Whether a module a run over the directory `formal` reads extends a
+/// standard module of Apalache's: one of the semantics the judge stages into
+/// every run, or a module of `formal`. Then every TLC run there is given the
+/// pinned Apalache's. The value modules of the semantics extend it
+/// (docs/adr/0156, D17), so every run is.
 pub fn modules_extend_apalache(formal: &Path) -> bool {
-    files_with(formal, "tla")
+    SEMANTICS_MODULES
         .iter()
-        .any(|module| extends_apalache(&read(module)))
+        .any(|(_, text)| extends_apalache(text))
+        || files_with(formal, "tla")
+            .iter()
+            .any(|module| extends_apalache(&read(module)))
 }
 
 /// A state graph: each state with whether its predicate holds, and the steps.
@@ -583,6 +596,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
             problems.push(format!("{name}: no run says the whole protocol holds"));
         }
         problems.extend(inductive::declared(model, formal));
+        problems.extend(symbolic::declared(model, formal));
         let module_text = std::fs::read_to_string(formal.join(format!("{name}.tla"))).ok();
         inductive_configs.extend(inductive::configs(model).map(str::to_string));
         if model.promise.is_some() != model.refines.is_some() {
@@ -976,7 +990,8 @@ pub fn shard_spec(text: &str) -> Result<(usize, usize), String> {
 /// inductive invariant (docs/adr/0115, D3) is a unit named
 /// [`inductive::unit_name`] and weighs one per obligation Apalache checks of it:
 /// its time is the solver's and follows no count the manifest records, and no
-/// run has yet measured it against TLC's.
+/// run has yet measured it against TLC's. A symbolic run (docs/adr/0156, D17)
+/// is a unit named [`symbolic::unit_name`] and weighs one, for the same reason.
 pub fn shard_runs(manifest: &Manifest, count: usize) -> Result<Vec<Vec<(String, String)>>, String> {
     if count < 1 {
         return Err(format!("a plan of {count} shard(s)"));
@@ -999,6 +1014,11 @@ pub fn shard_runs(manifest: &Manifest, count: usize) -> Result<Vec<Vec<(String, 
                 let key = format!("{}/{}", model.module, unit);
                 units.push((weight, key, (model.module.clone(), unit)));
             }
+        }
+        for config in &model.symbolic {
+            let unit = symbolic::unit_name(config);
+            let key = format!("{}/{}", model.module, unit);
+            units.push((1, key, (model.module.clone(), unit)));
         }
     }
     units.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -1326,14 +1346,7 @@ pub fn check(
                     continue;
                 }
                 judged_runs += 1;
-                let tool = match &apalache_tool {
-                    Some(tool) => tool.clone(),
-                    None => {
-                        let found = toolchain::admitted_apalache(&pins.apalache)?;
-                        apalache_tool = Some(found.clone());
-                        found
-                    }
-                };
+                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
                 match inductive::check_run(&tool, &java_home, formal, model, stated, run)? {
                     None => (report.out)(&format!("ok   {unit}: {}", run.expect)),
                     Some((why, output)) => {
@@ -1341,6 +1354,42 @@ pub fn check(
                         (report.detail)(&tail_lines(&output, 25));
                         failures.push(format!("{unit}: {why}"));
                     }
+                }
+            }
+        }
+        for config in &model.symbolic {
+            let unit = symbolic::unit_name(config);
+            if mine
+                .as_ref()
+                .is_some_and(|part| !part.contains(&(model.module.clone(), unit.clone())))
+            {
+                continue;
+            }
+            let Some(run) = model.runs.iter().find(|run| &run.config == config) else {
+                continue;
+            };
+            judged_runs += 1;
+            // A count this judgement recorded is the one the run now has.
+            let states = recorded
+                .iter()
+                .find(|(recorded_config, _)| recorded_config == config)
+                .map(|(_, count)| *count)
+                .or_else(|| run.recorded_states());
+            let Some(length) = states.and_then(symbolic::length_of) else {
+                let why = "the run records no count of distinct states to bound the executions";
+                (report.out)(&format!("FAIL {unit}: {why}"));
+                failures.push(format!("{unit}: {why}"));
+                continue;
+            };
+            let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+            match symbolic::check_run(&tool, &java_home, formal, model, run, length)? {
+                None => (report.out)(&format!(
+                    "ok   {unit}: holds within {length} steps, as TLC finds"
+                )),
+                Some((why, output)) => {
+                    (report.out)(&format!("FAIL {unit}: {why}"));
+                    (report.detail)(&tail_lines(&output, 25));
+                    failures.push(format!("{unit}: {why}"));
                 }
             }
         }
@@ -1365,6 +1414,19 @@ pub fn check(
     }
     (report.out)("every model is as declared");
     Ok(())
+}
+
+/// The pinned Apalache, found once and kept in `found` for the runs after.
+fn apalache_found(
+    found: &mut Option<PathBuf>,
+    pin: &toolchain::ApalachePin,
+) -> Result<PathBuf, FormalError> {
+    if let Some(tool) = found {
+        return Ok(tool.clone());
+    }
+    let tool = toolchain::admitted_apalache(pin)?;
+    *found = Some(tool.clone());
+    Ok(tool)
 }
 
 /// `text` with the distinct states of each named holding run set to the count
@@ -1762,6 +1824,16 @@ mod tests {
             "EXTENDS Naturals\n\\* EXTENDS Apalache\n(* EXTENDS Apalache *)\n"
         ));
         assert!(!extends_apalache("EXTENDS ApalacheLike\n"));
+        assert!(extends_apalache("EXTENDS Integers, Variants\n"));
+    }
+
+    /// The semantics a run stages read Apalache's values, so a run over a
+    /// directory whose own modules extend nothing of Apalache's is given them
+    /// too. Turns red if the semantics are left out of the question.
+    #[test]
+    fn a_run_over_the_semantics_is_given_apalaches_modules() {
+        let empty = crate::formal::WorkDir::new("no-modules").expect("a directory");
+        assert!(modules_extend_apalache(empty.path()));
     }
 
     #[test]
@@ -2121,7 +2193,8 @@ mod tests {
                 {"config": "B_without.cfg", "expect": "violates", "invariant": "Safe"}],
              "inductive": [{"invariant": "Ind", "implies": ["Safe"], "runs": [
                 {"config": "B.cfg", "expect": "holds"},
-                {"config": "B_without.cfg", "expect": "violates", "obligation": "step"}]}]},
+                {"config": "B_without.cfg", "expect": "violates", "obligation": "step"}]}],
+             "symbolic": ["B.cfg"]},
         ]}))
         .expect("a manifest");
         let mut every: Vec<(String, String)> = manifest
@@ -2138,11 +2211,16 @@ mod tests {
                     })
                 })
             }))
+            .chain(manifest.models.iter().flat_map(|m| {
+                m.symbolic
+                    .iter()
+                    .map(|config| (m.module.clone(), symbolic::unit_name(config)))
+            }))
             .collect();
         assert_eq!(
             every.len(),
-            7,
-            "a run of TLC and a run of Apalache at one configuration are two units"
+            8,
+            "a run of TLC and each run of Apalache at one configuration are units of their own"
         );
         every.sort();
         for count in [1, 2, 3, 6] {
