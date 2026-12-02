@@ -28,11 +28,25 @@
 # JVM and no Isabelle, and asks nothing of the Rust release Verus or Kani runs
 # on. The Java runtime's own `bin/java` answers it.
 #
-# What it needs and does not install: curl, sha256sum, tar, unzip (Verus and
-# Apalache), dpkg-deb (Storm and CBMC), make and perl (TLAPS, whose installer
-# builds its Isabelle heaps), and access to the hosts the pins name. CBMC runs
-# gcc to preprocess C, as its package's dependencies say. The Rust release Kani
-# runs on is installed by scripts/install_rust.sh, as the one Verus runs on is.
+# TLAPS is built from the source of one commit of tlaplus/tlapm, which its pin
+# names by its full hash and by the digest of GitHub's archive of it, as tlapm's
+# own build documents (DEVELOPING.md, and its workflow ci.yml): its OCaml
+# packages installed by opam, then `make release`. Everything that build reads
+# is fetched by a pin of its own and admitted by its digest: the opam program,
+# the opam repository at one commit, the packages of the switch exported beside
+# the pins (tlapm-switch.export), and the back ends tlapm's makefiles fetch,
+# which they are given by a `wget` that answers from the pins alone. It is built
+# in a home of its own under the scratch, so nothing of the machine's own opam,
+# dune or Isabelle state is read or written.
+#
+# What it needs and does not install: curl, sha256sum, tar, unzip (Verus,
+# Apalache and TLAPS), dpkg-deb (Storm and CBMC), and access to the hosts the
+# pins name. TLAPS's build needs git (to read the commit an archive records),
+# gzip, make, gcc and g++, patch, pkg-config, the headers of zlib, rsync (opam
+# copies a repository at a path with it), perl's shasum (Isabelle's makefile
+# checks its archive), gawk and time (tlapm's tests). CBMC runs gcc to
+# preprocess C, as its package's dependencies say. The Rust release Kani runs on
+# is installed by scripts/install_rust.sh, as the one Verus runs on is.
 set -euo pipefail
 
 die() {
@@ -58,21 +72,34 @@ esac
 pins="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/toolchain.json"
 [[ -f "$pins" ]] || die "no pins at $pins"
 
-# The tool's pin, the one object the pins hold under its name, and its fields.
-# Each pin is an object of strings with no object inside it, which the unit
-# tests of sce-build/src/formal/toolchain.rs hold the pins to.
-pin="$(grep -oE "\"$tool\": *\\{[^}]*\\}" "$pins" || true)"
-if [[ -z "$pin" || "$pin" == *$'\n'* ]]; then
-    die "$pins holds no one pin of $tool"
-fi
+# A pin, the one object the pins hold under its name, and its fields. Each pin
+# is an object of strings with no object inside it, which the unit tests of
+# sce-build/src/formal/toolchain.rs hold the pins to.
+pin_of() {
+    local found
+    found="$(grep -oE "\"$1\": *\\{[^}]*\\}" "$pins" || true)"
+    if [[ -z "$found" || "$found" == *$'\n'* ]]; then
+        die "$pins holds no one pin of $1"
+    fi
+    printf '%s\n' "$found"
+}
+field_of() {
+    sed -nE "s/.*\"$2\": *\"([^\"]*)\".*/\\1/p" <<<"$1"
+}
+pin="$(pin_of "$tool")"
 field() {
-    sed -nE "s/.*\"$1\": *\"([^\"]*)\".*/\\1/p" <<<"$pin"
+    field_of "$pin" "$1"
 }
 version="$(field version)"
 url="$(field url)"
 sha256="$(field sha256)"
 [[ -n "$version" && -n "$url" ]] || die "the pin of $tool in $pins names no version or no url"
 [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || die "the pin of $tool in $pins names no sha256 of 64 lowercase hex digits"
+if [[ "$tool" == tlaps ]]; then
+    commit="$(field commit)"
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] ||
+        die "the pin of tlaps in $pins names no commit of 40 lowercase hex digits: TLAPS is built from the source of one commit of tlaplus/tlapm, and its pin names that commit's full hash"
+fi
 
 if [[ -L "$place" ]] || [[ -e "$place" && ! -d "$place" ]]; then
     die "$place is there already: a tool is installed into an absent place or an empty directory"
@@ -89,15 +116,48 @@ if [[ -n "$scratch_root" ]]; then
 else
     scratch="$(mktemp -d "$parent/.install-$tool.XXXXXX")"
 fi
-trap 'rm -rf "$scratch"' EXIT
+# Absolute, since a build runs in a directory of the source and is given paths
+# under the scratch.
+scratch="$(cd "$scratch" && pwd)"
+# A build can leave files its owner may not write (opam and dune mark what they
+# install read-only), so the scratch is made writable before it is removed.
+trap 'chmod -R u+w "$scratch" 2>/dev/null || true; rm -rf "$scratch"' EXIT
+
+# Fetch `$2` into `$3` and admit it by the sha256 `$4`, which the pin of `$1`
+# names.
+fetch_admitted() {
+    local key="$1" from="$2" into="$3" pinned="$4" actual
+    curl --fail --silent --show-error --location --retry 3 --output "$into" "$from" ||
+        die "curl could not fetch $from"
+    actual="$(sha256sum "$into")"
+    actual="${actual%% *}"
+    [[ "$actual" == "$pinned" ]] ||
+        die "$from is not the $key this judge pins (sha256 $actual, pinned $pinned)"
+}
+
+# Fetch what the pin of `$1` names into `$2`, admitted by that pin's sha256.
+fetch_pinned() {
+    local key="$1" into="$2" other from pinned
+    other="$(pin_of "$key")"
+    from="$(field_of "$other" url)"
+    pinned="$(field_of "$other" sha256)"
+    [[ -n "$from" ]] || die "the pin of $key in $pins names no url"
+    [[ "$pinned" =~ ^[0-9a-f]{64}$ ]] ||
+        die "the pin of $key in $pins names no sha256 of 64 lowercase hex digits"
+    fetch_admitted "$key" "$from" "$into" "$pinned"
+}
+
+# The commit the gzipped source archive `$1` was made from, as `git archive`
+# records it in the archive's header (GitHub's archive of a commit is one), or
+# nothing where it records none. The archive is decompressed into `$2`, which is
+# then unpacked from.
+recorded_commit() {
+    gzip -dc "$1" >"$2" || die "gzip could not read $1"
+    git get-tar-commit-id <"$2" || true
+}
 
 fetched="$scratch/fetched"
-curl --fail --silent --show-error --location --retry 3 --output "$fetched" "$url" ||
-    die "curl could not fetch $url"
-actual="$(sha256sum "$fetched")"
-actual="${actual%% *}"
-[[ "$actual" == "$sha256" ]] ||
-    die "$url is not the $tool this judge pins (sha256 $actual, pinned $sha256)"
+fetch_admitted "$tool" "$url" "$fetched" "$sha256"
 
 # The program `bin/verus`: Verus run on the Rust release it was built with, at
 # the place scripts/install_rust.sh puts every declared release, with no
@@ -149,19 +209,65 @@ LD_LIBRARY_PATH="\$here/usr/lib" exec "\$here/usr/bin/storm-$version" "\$@"
 EOF
 }
 
-# The program `bin/tlaps`: the release's `bin/tlapm`, with the back ends of the
-# release (Zenon, Isabelle, Z3, LS4) first on the search path, so a back end a
-# machine has of its own is never the one a proof is checked by.
+# The program `bin/tlaps`: the release's `bin/tlapm`, with the back ends its
+# build put beside it (Zenon, Z3, LS4) first on the search path, so a back end a
+# machine has of its own is never the one a proof is checked by. tlapm finds its
+# Isabelle under its own tree.
 tlaps_wrapper() {
     cat <<EOF
 #!/bin/sh
-# Written by install_tool.sh: TLAPS $version, its tlapm run with the back ends of its release.
+# Written by install_tool.sh: TLAPS $version, its tlapm run with the back ends of its build.
 if [ "\$1" = --version ]; then
     echo "tlaps $version"
     exit 0
 fi
 here="\$(dirname "\$(readlink -f "\$0")")/.."
-PATH="\$here/lib/tlaps/bin:\$PATH" exec "\$here/bin/tlapm" "\$@"
+PATH="\$here/lib/tlapm/backends/bin:\$PATH" exec "\$here/bin/tlapm" "\$@"
+EOF
+}
+
+# The URL tlapm's build fetches SANY from (deps/tla2tools.jar/Makefile): the
+# asset of TLA+'s rolling pre-release v1.8.0, which is replaced in place, so no
+# digest pins it (its digest moved between 2026-11-28 and 2026-12-02). The build
+# is given the pinned TLC's jar for it, the one SANY of the toolchain; the judge
+# runs tlapm with its own parser, never `--parser sany`.
+TLAPM_SANY_URL="https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
+
+# The program `wget` tlapm's build runs with: its makefiles fetch the back ends
+# by wget, and this answers each URL from a table of the URL asked and the file a
+# pin admitted for it, and refuses a URL no pin names. So the build fetches
+# nothing by itself, and every byte it is given was admitted by a digest.
+fetcher_program() {
+    cat <<'EOF'
+#!/bin/sh
+# Written by install_tool.sh: the bytes a pin admitted, for each URL tlapm's build asks for.
+table="$(dirname "$(readlink -f "$0")")/table"
+into=.
+url=
+for arg in "$@"; do
+    case "$arg" in
+        --progress=* | -nv | -q) ;;
+        --directory-prefix=*) into="${arg#--directory-prefix=}" ;;
+        -*)
+            echo "wget: install_tool.sh answers no option $arg" >&2
+            exit 2
+            ;;
+        *)
+            if [ -n "$url" ]; then
+                echo "wget: install_tool.sh answers one URL at a time" >&2
+                exit 2
+            fi
+            url="$arg"
+            ;;
+    esac
+done
+file="$(awk -F '\t' -v url="$url" '$1 == url { print $2; exit }' "$table")"
+if [ -z "$file" ]; then
+    echo "wget: tlapm's build asked for $url, which no pin names" >&2
+    exit 8
+fi
+mkdir -p "$into"
+cp "$file" "$into/$(basename "$url")"
 EOF
 }
 
@@ -281,31 +387,87 @@ case "$tool" in
         chmod 0755 "$built/bin/storm"
         ;;
     tlaps)
-        # The release's installer, a program that carries the tree it unpacks,
-        # run as its authors run it: it unpacks bin/tlapm and lib/tlaps/ into
-        # the directory -d names, builds Isabelle's heaps of Pure and TLA+ there
-        # and checks examples/cantor/Cantor1.tla with them, and ends 0 only if
-        # every step did.
-        built="$(cd "$scratch" && pwd)/tlaps"
-        chmod 0755 "$fetched"
-        "$fetched" -d "$built" >"$scratch/installer.log" 2>&1 ||
-            die "the installer of $url did not install it: $(tail -n 20 "$scratch/installer.log")"
-        [[ -f "$built/bin/tlapm" ]] || die "the installer of $url put no bin/tlapm"
-        compgen -G "$built/lib/tlaps/heaps/*/TLA+" >/dev/null ||
-            die "the installer of $url built no heap of TLA+ under lib/tlaps/heaps"
-        # It writes the directory it was given into Isabelle's settings as the
-        # place of the heaps it built. That line is written again relative to
-        # Isabelle's own directory, lib/tlaps/Isabelle, so the heaps are found
-        # where the tree is after it is moved to <place>.
-        settings="$built/lib/tlaps/Isabelle/etc/settings"
-        written="ISABELLE_HOME_USER=$built/lib/tlaps"
-        grep -qxF "$written" "$settings" ||
-            die "$settings does not name the heaps at $built/lib/tlaps by the line its installer writes"
-        awk -v written="$written" '
-            $0 == written { print "ISABELLE_HOME_USER=\"$ISABELLE_HOME/..\""; next }
-            { print }
-        ' "$settings" >"$settings.relocated"
-        mv "$settings.relocated" "$settings"
+        # The source of the commit the pin names, as GitHub archives it, by
+        # `git archive`, which records the commit in the archive's header: the
+        # archive is held to that commit as well as to its digest.
+        recorded="$(recorded_commit "$fetched" "$scratch/source.tar")"
+        [[ "$recorded" == "$commit" ]] ||
+            die "$url holds the source of commit ${recorded:-none recorded}, and the pin of tlaps names $commit"
+        tar -xf "$scratch/source.tar" -C "$unpacked" || die "tar could not unpack $url"
+        rm -f "$scratch/source.tar"
+        source_dir="$unpacked/tlapm-$commit"
+        [[ -f "$source_dir/Makefile" ]] || die "$url holds no tlapm-$commit/Makefile"
+
+        # Every other input of the build, each fetched by its own pin and
+        # admitted by its digest: opam, the opam repository at the commit its pin
+        # names (an archive of that commit, held to it as the source is), and the
+        # back ends tlapm's makefiles fetch.
+        inputs="$scratch/inputs"
+        mkdir "$inputs"
+        fetch_pinned opam "$inputs/opam"
+        chmod 0755 "$inputs/opam"
+        fetch_pinned opam_repository "$inputs/opam-repository.tar.gz"
+        fetch_pinned isabelle "$inputs/isabelle"
+        fetch_pinned z3 "$inputs/z3"
+        fetch_pinned ls4 "$inputs/ls4"
+        fetch_pinned tlc "$inputs/tla2tools.jar"
+        repository_commit="$(field_of "$(pin_of opam_repository)" version)"
+        recorded="$(recorded_commit "$inputs/opam-repository.tar.gz" "$scratch/repository.tar")"
+        [[ "$recorded" == "$repository_commit" ]] ||
+            die "the opam repository fetched holds commit ${recorded:-none recorded}, and its pin names $repository_commit"
+        repository="$scratch/opam-repository"
+        mkdir "$repository"
+        tar -xf "$scratch/repository.tar" -C "$repository" --strip-components=1 ||
+            die "tar could not unpack the opam repository"
+        rm -f "$scratch/repository.tar"
+        # The OCaml packages tlapm is built with: the switch its build was
+        # measured in, exported (tlapm declares its packages and no versions).
+        switch_export="$(dirname "$pins")/tlapm-switch.export"
+        [[ -f "$switch_export" ]] || die "no export of tlapm's opam switch at $switch_export"
+
+        fetcher="$scratch/fetcher"
+        mkdir "$fetcher"
+        {
+            printf '%s\t%s\n' "$(field_of "$(pin_of isabelle)" url)" "$inputs/isabelle"
+            printf '%s\t%s\n' "$(field_of "$(pin_of z3)" url)" "$inputs/z3"
+            printf '%s\t%s\n' "$(field_of "$(pin_of ls4)" url)" "$inputs/ls4"
+            printf '%s\t%s\n' "$TLAPM_SANY_URL" "$inputs/tla2tools.jar"
+        } >"$fetcher/table"
+        fetcher_program >"$fetcher/wget"
+        chmod 0755 "$fetcher/wget"
+
+        # The build, in a home of its own: opam's root, dune's cache and
+        # Isabelle's user directory are under it, and opam asks the system for
+        # no package. The switch is the exported one; `make release` builds tlapm
+        # and its back ends, installs them relocatably, checks the installation's
+        # basic proofs and its relocation, and packs it as a release.
+        home="$scratch/home"
+        mkdir "$home"
+        isolated=(env HOME="$home" OPAMROOT="$home/.opam" XDG_CACHE_HOME="$home/.cache"
+            XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share"
+            OPAMYES=1 OPAMCOLOR=never OPAMNODEPEXTS=1 DUNE_CACHE=disabled)
+        opam="$inputs/opam"
+        log="$scratch/build.log"
+        {
+            "${isolated[@]}" "$opam" init --bare --no-setup --disable-sandboxing pinned "$repository" &&
+                "${isolated[@]}" "$opam" switch create tlapm --empty &&
+                "${isolated[@]}" "$opam" switch import --switch tlapm "$switch_export" &&
+                (cd "$source_dir" && "${isolated[@]}" PATH="$fetcher:$PATH" \
+                    "$opam" exec --switch tlapm -- make release RELEASE_VERSION="$version")
+        } >"$log" 2>&1 ||
+            die "tlapm $commit was not built: $(tail -n 20 "$log")"
+
+        release="$source_dir/_build/tlapm-$version-$(uname -m)-linux-gnu.tar.gz"
+        [[ -f "$release" ]] || die "the build of tlapm $commit made no $release"
+        released="$scratch/released"
+        mkdir "$released"
+        tar -xzf "$release" -C "$released" || die "tar could not unpack $release"
+        built="$released/tlapm"
+        for needed in bin/tlapm lib/tlapm/stdlib/TLAPS.tla lib/tlapm/backends/bin/zenon \
+            lib/tlapm/backends/bin/z3 lib/tlapm/backends/bin/ls4 \
+            lib/tlapm/backends/Isabelle-install/heaps/TLA+; do
+            [[ -e "$built/$needed" ]] || die "the release tlapm $commit built holds no tlapm/$needed"
+        done
         tlaps_wrapper >"$built/bin/tlaps"
         chmod 0755 "$built/bin/tlaps"
         ;;

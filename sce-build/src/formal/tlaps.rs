@@ -1435,6 +1435,7 @@ mod tests {
     fn pin(version: &str) -> TlapsPin {
         TlapsPin {
             version: version.to_string(),
+            commit: "a".repeat(40),
             url: "https://example.org/tlaps.tar.gz".to_string(),
             sha256: "a".repeat(64),
             output: TlapsOutput::Toolbox,

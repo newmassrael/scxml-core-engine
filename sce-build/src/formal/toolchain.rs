@@ -32,7 +32,10 @@
 //! TLAPS, the TLA+ proof system, and Kani, the model checker of Rust, are pinned
 //! as the others are (docs/adr/0146, D3): TLAPS for the theorems of arithmetic
 //! whose size is essential and no bound of a model checker reaches, Kani for
-//! harnesses generated from the contracts of a seam. Kani runs on the Rust
+//! harnesses generated from the contracts of a seam. TLAPS is pinned by its
+//! source (docs/adr/0179, "tlapm is pinned by its source"): the commit of
+//! tlaplus/tlapm and the digest of its archive, and everything its build reads
+//! by a pin of its own ([`TlapsBuild`]). Kani runs on the Rust
 //! release its bundle was built against, kept where `scripts/install_rust.sh`
 //! keeps every declared release, as the one Verus runs on is. CBMC, the model
 //! checker of C, is pinned on its own for the harnesses of C11 seams (ADR 0156,
@@ -114,12 +117,16 @@ pub struct StormPin {
     pub sha256: String,
 }
 
-/// TLAPS, the TLA+ proof system: the release's installer for Linux on x64, a
-/// program that carries the tree it unpacks (`tlapm`, its back ends Zenon,
-/// Isabelle, Z3 and LS4, and the standard modules of proofs), builds Isabelle's
-/// heaps in it and checks an example proof with them. The last stable release:
-/// the `1.6.0-pre` of the same project is a rolling pre-release whose asset is
-/// replaced, as TLC's `v1.8.0` is.
+/// TLAPS, the TLA+ proof system, pinned by its source: `commit` is the full
+/// hash of one commit of tlaplus/tlapm, and `url` and `sha256` GitHub's archive
+/// of that commit and its digest. The archive records the commit it was made
+/// from, and the installer holds it to `commit` as well as to its digest, so the
+/// pin is as reproducible as a release's. A release is not what is pinned: the
+/// last stable one, 1.5.0, cannot parse the standard module `Apalache` every
+/// model here extends through `Values.tla`, and the `1.6.0-pre` after it is a
+/// rolling pre-release whose asset is replaced, as TLC's `v1.8.0` is.
+/// `version` names the line the commit is of and the commit's first twelve hex
+/// digits, so the place the build is kept at is the commit's.
 ///
 /// `output` names the form the pinned release reports what it proved in, which
 /// the judge reads by the one reader of that form (docs/adr/0179, D5): the
@@ -129,9 +136,104 @@ pub struct StormPin {
 #[serde(deny_unknown_fields)]
 pub struct TlapsPin {
     pub version: String,
+    pub commit: String,
     pub url: String,
     pub sha256: String,
     pub output: TlapsOutput,
+}
+
+/// An input of TLAPS's build that is fetched by a pin of its own and admitted
+/// by its digest: the opam program, the opam repository at one commit (whose
+/// `version` is that commit's full hash), and the back ends tlapm's makefiles
+/// fetch, Isabelle, Z3 and LS4. Zenon is not one: its source is in tlapm's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TlapsInputPin {
+    pub version: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+/// The OCaml packages TLAPS is built with, as `opam switch export` writes a
+/// switch: the switch tlapm at the pinned commit was built in on 2026-12-01,
+/// its compiler OCaml 5.5.2 and every package at the version it held. tlapm
+/// names its packages and no versions ("not yet declarative", its
+/// DEVELOPING.md), so this is its lock: opam installs exactly these, from the
+/// opam repository at the commit its pin names, which holds each package's
+/// source digest.
+pub const TLAPM_SWITCH: &str = include_str!("tlapm-switch.export");
+
+/// The name the export is kept under beside the pins, where the installer
+/// reads it.
+const TLAPM_SWITCH_FILE: &str = "tlapm-switch.export";
+
+/// The installer's names of the inputs of TLAPS's build in the pins.
+const TLAPS_INPUTS: [&str; 5] = ["opam", "opam_repository", "isabelle", "z3", "ls4"];
+
+/// Everything TLAPS's build reads (docs/adr/0179, "tlapm is pinned by its
+/// source"): the source of the commit `tlaps` names; `opam`, which installs the
+/// packages of `switch` from `opam_repository`; and the back ends tlapm's
+/// makefiles fetch, given to them from their pins: Isabelle, Z3, LS4, and SANY,
+/// which is the pinned TLC's jar, since what tlapm's build asks for is a rolling
+/// asset no digest pins.
+#[derive(Debug, Clone, Copy)]
+pub struct TlapsBuild<'a> {
+    pub tlaps: &'a TlapsPin,
+    pub opam: &'a TlapsInputPin,
+    pub opam_repository: &'a TlapsInputPin,
+    pub isabelle: &'a TlapsInputPin,
+    pub z3: &'a TlapsInputPin,
+    pub ls4: &'a TlapsInputPin,
+    pub sany: &'a TlcPin,
+    pub switch: &'a str,
+}
+
+impl<'a> TlapsBuild<'a> {
+    /// The inputs fetched by a pin of their own, by their names in the pins.
+    fn inputs(&self) -> [(&'static str, &'a TlapsInputPin); 5] {
+        let [opam, opam_repository, isabelle, z3, ls4] = TLAPS_INPUTS;
+        [
+            (opam, self.opam),
+            (opam_repository, self.opam_repository),
+            (isabelle, self.isabelle),
+            (z3, self.z3),
+            (ls4, self.ls4),
+        ]
+    }
+
+    /// The lowercase hex sha256 of every pin the build reads and of the
+    /// switch's export: what was built is a function of these, so a key of
+    /// what it proved names this digest, and moves with any of them.
+    pub fn digest(&self) -> String {
+        let mut text = format!(
+            "tlaps {} {} {} {} {}\n",
+            self.tlaps.version,
+            self.tlaps.commit,
+            self.tlaps.url,
+            self.tlaps.sha256,
+            self.tlaps.output.name()
+        );
+        for (key, pin) in self.inputs() {
+            text.push_str(&format!(
+                "{key} {} {} {}\n",
+                pin.version, pin.url, pin.sha256
+            ));
+        }
+        text.push_str(&format!(
+            "tlc {} {} {}\n",
+            self.sany.version, self.sany.url, self.sany.sha256
+        ));
+        text.push_str(self.switch);
+        hex(&Sha256::digest(text.as_bytes()))
+    }
+}
+
+/// Whether `commit` is the full hash of a commit: 40 lowercase hex digits.
+fn is_commit(commit: &str) -> bool {
+    commit.len() == 40
+        && commit
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 /// A form tlapm reports what it proved in, as a pin of TLAPS names it.
@@ -193,8 +295,29 @@ pub struct Toolchain {
     pub java: JavaPin,
     pub storm: StormPin,
     pub tlaps: TlapsPin,
+    pub opam: TlapsInputPin,
+    pub opam_repository: TlapsInputPin,
+    pub isabelle: TlapsInputPin,
+    pub z3: TlapsInputPin,
+    pub ls4: TlapsInputPin,
     pub kani: KaniPin,
     pub cbmc: CbmcPin,
+}
+
+impl Toolchain {
+    /// What the pinned TLAPS is built from.
+    pub fn tlaps_build(&self) -> TlapsBuild<'_> {
+        TlapsBuild {
+            tlaps: &self.tlaps,
+            opam: &self.opam,
+            opam_repository: &self.opam_repository,
+            isabelle: &self.isabelle,
+            z3: &self.z3,
+            ls4: &self.ls4,
+            sany: &self.tlc,
+            switch: TLAPM_SWITCH,
+        }
+    }
 }
 
 /// The pins this binary was built with.
@@ -269,6 +392,13 @@ pub fn tlaps_place(pin: &TlapsPin) -> Result<PathBuf, FormalError> {
     Ok(home()?.join(".local").join("tlaps").join(&pin.version))
 }
 
+/// The directory of the standard modules of proofs (`TLAPS.tla` among them)
+/// under the TLAPS whose place is `home`: `lib/tlapm/stdlib`, where tlapm's
+/// relocatable release keeps them.
+pub fn tlaps_library(home: &Path) -> PathBuf {
+    home.join("lib").join("tlapm").join("stdlib")
+}
+
 /// Where the pinned Kani is unpacked: `~/.local/kani/<version>`, the place
 /// `bx.toml` declares for a build machine.
 pub fn kani_place(pin: &KaniPin) -> Result<PathBuf, FormalError> {
@@ -300,16 +430,17 @@ const JAVA: &str = "the Java runtime TLC and Apalache run on";
 /// `Apalache`, taken out of the release's jar by `formal install`.
 const APALACHE_MODULES: &str = "modules";
 
+/// The lowercase hex of a digest's bytes.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The lowercase hex sha256 of a file's bytes.
 pub fn sha256_of(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     std::io::copy(&mut file, &mut hasher)?;
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&hasher.finalize()))
 }
 
 /// The pinned TLC, found and admitted by its digest.
@@ -421,9 +552,10 @@ pub fn admitted_storm(pin: &StormPin) -> Result<PathBuf, FormalError> {
     Ok(tool)
 }
 
-/// The pinned TLAPS, found: the program `bin/tlaps` under the installed
-/// release. It is not admitted by digest here, as Apalache is not: what was
-/// admitted is the installer it was installed by, by `formal install`.
+/// The pinned TLAPS, found: the program `bin/tlaps` under the release its
+/// source was built into. It is not admitted by digest here, as Apalache is
+/// not: what was admitted is the source and every input it was built from, by
+/// `formal install`.
 pub fn admitted_tlaps(pin: &TlapsPin) -> Result<PathBuf, FormalError> {
     let tool = tlaps_place(pin)?.join("bin").join("tlaps");
     if !tool.is_file() {
@@ -525,25 +657,51 @@ pub enum Installed {
 /// where there is no tree.
 pub const INSTALLER: &str = include_str!("install_tool.sh");
 
+/// A pin as the installer reads it: one line of JSON.
+fn pin_line<P: Serialize>(tool: &str, pin: &P) -> Result<String, FormalError> {
+    serde_json::to_string(pin)
+        .map_err(|e| unavailable(tool, format!("cannot write its pin for the installer: {e}")))
+}
+
 /// Install the tool `pin` pins, whose name in the pins is `key` and in a
 /// refusal `tool`, into `place` by the installer, run beside a
 /// `toolchain.json` that holds that pin alone, as it is run beside the tree's
-/// pins. `place` is absent or an empty directory: the installer refuses one
-/// that holds anything, and puts the tool there whole or not at all.
+/// pins.
 fn run_installer<P: Serialize>(
     tool: &str,
     key: &str,
     pin: &P,
     place: &Path,
 ) -> Result<(), FormalError> {
-    let pin = serde_json::to_string(pin)
-        .map_err(|e| unavailable(tool, format!("cannot write its pin for the installer: {e}")))?;
-    let pins = format!("{{\"{key}\": {pin}}}\n");
+    run_installer_with(tool, key, &[(key, pin_line(tool, pin)?)], &[], place)
+}
+
+/// Install the tool whose name in the pins is `key` and in a refusal `tool`
+/// into `place` by the installer, run beside a `toolchain.json` that holds
+/// `pins` (each a name and its pin's line), and beside `files` (each a name
+/// and its text), as it is run beside the tree's pins and the files beside
+/// them. `place` is absent or an empty directory: the installer refuses one
+/// that holds anything, and puts the tool there whole or not at all.
+fn run_installer_with(
+    tool: &str,
+    key: &str,
+    pins: &[(&str, String)],
+    files: &[(&str, &str)],
+    place: &Path,
+) -> Result<(), FormalError> {
+    let lines: Vec<String> = pins
+        .iter()
+        .map(|(name, line)| format!("  \"{name}\": {line}"))
+        .collect();
+    let pins = format!("{{\n{}\n}}\n", lines.join(",\n"));
     let scratch = super::WorkDir::new("install")?;
     for (name, text) in [
         ("install_tool.sh", INSTALLER),
         ("toolchain.json", pins.as_str()),
-    ] {
+    ]
+    .into_iter()
+    .chain(files.iter().copied())
+    {
         let path = scratch.path().join(name);
         std::fs::write(&path, text)
             .map_err(|e| unavailable(tool, format!("cannot write {}: {e}", path.display())))?;
@@ -627,18 +785,41 @@ pub fn install_storm(pin: &StormPin, place: &Path) -> Result<Installed, FormalEr
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
-/// Install the pinned TLAPS into `place` (`tlaps_place`), unless it is
-/// there: the release's installer, admitted by its digest and run as its
-/// authors run it, which unpacks the release, builds Isabelle's heaps and
-/// checks an example proof; the line of Isabelle's settings that names the
-/// heaps is then written relative to Isabelle's own directory, so the tree is
-/// whole where it is moved. `bin/tlaps` is `tlapm` run with the back ends of
-/// its release.
-pub fn install_tlaps(pin: &TlapsPin, place: &Path) -> Result<Installed, FormalError> {
+/// Build the pinned TLAPS into `place` (`tlaps_place`), unless it is there:
+/// the source of the commit its pin names, admitted by its digest and held to
+/// that commit, built as tlapm's own build documents it (its OCaml packages by
+/// opam, then `make release`) from `build`'s inputs alone, each admitted by
+/// its digest, in a home of its own. `make release` checks the installation's
+/// basic proofs and its relocation. `bin/tlaps` is `tlapm` run with the back
+/// ends of its build. A pin that names no full commit is refused before
+/// anything is fetched.
+pub fn install_tlaps(build: &TlapsBuild<'_>, place: &Path) -> Result<Installed, FormalError> {
+    if !is_commit(&build.tlaps.commit) {
+        return Err(unavailable(
+            "TLAPS",
+            format!(
+                "its pin names no commit of 40 lowercase hex digits ({:?}): TLAPS is built \
+                 from the source of one commit of tlaplus/tlapm, and its pin names that \
+                 commit's full hash",
+                build.tlaps.commit
+            ),
+        ));
+    }
     if place.join("bin").join("tlaps").is_file() {
         return Ok(Installed::Present(place.to_path_buf()));
     }
-    run_installer("TLAPS", "tlaps", pin, place)?;
+    let mut pins = vec![("tlaps", pin_line("TLAPS", build.tlaps)?)];
+    for (key, pin) in build.inputs() {
+        pins.push((key, pin_line("TLAPS", pin)?));
+    }
+    pins.push(("tlc", pin_line("TLAPS", build.sany)?));
+    run_installer_with(
+        "TLAPS",
+        "tlaps",
+        &pins,
+        &[(TLAPM_SWITCH_FILE, build.switch)],
+        place,
+    )?;
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
@@ -682,6 +863,15 @@ mod tests {
             ("java", &pins.java.sha256, &pins.java.url),
             ("storm", &pins.storm.sha256, &pins.storm.url),
             ("tlaps", &pins.tlaps.sha256, &pins.tlaps.url),
+            ("opam", &pins.opam.sha256, &pins.opam.url),
+            (
+                "opam_repository",
+                &pins.opam_repository.sha256,
+                &pins.opam_repository.url,
+            ),
+            ("isabelle", &pins.isabelle.sha256, &pins.isabelle.url),
+            ("z3", &pins.z3.sha256, &pins.z3.url),
+            ("ls4", &pins.ls4.sha256, &pins.ls4.url),
             ("kani", &pins.kani.sha256, &pins.kani.url),
             ("cbmc", &pins.cbmc.sha256, &pins.cbmc.url),
         ] {
@@ -718,13 +908,73 @@ mod tests {
              whose program the installer finds as usr/bin/storm-<version>: {}",
             pins.storm.url
         );
+        let commit = &pins.tlaps.commit;
         assert!(
-            pins.tlaps.url.ends_with(&format!(
-                "/tlaps-{}-x86_64-linux-gnu-inst.bin",
-                pins.tlaps.version
-            )),
-            "the TLAPS fetched is the installer for Linux on x64 of the release the pin names: {}",
-            pins.tlaps.url
+            is_commit(commit),
+            "TLAPS is pinned by the full hash of one commit of tlaplus/tlapm: {commit}"
+        );
+        assert_eq!(
+            pins.tlaps.url,
+            format!("https://github.com/tlaplus/tlapm/archive/{commit}.tar.gz"),
+            "the TLAPS fetched is GitHub's archive of the commit the pin names, which \
+             records that commit"
+        );
+        assert!(
+            pins.tlaps.version.ends_with(&format!("+{}", &commit[..12])),
+            "the version names the commit, so the place the build is kept at is the commit's: {}",
+            pins.tlaps.version
+        );
+        assert!(
+            pins.opam
+                .url
+                .ends_with(&format!("/{0}/opam-{0}-x86_64-linux", pins.opam.version)),
+            "the opam fetched is the program for Linux on x64 of the release the pin names: {}",
+            pins.opam.url
+        );
+        assert!(
+            is_commit(&pins.opam_repository.version),
+            "the opam repository is pinned at the full hash of one commit: {}",
+            pins.opam_repository.version
+        );
+        assert_eq!(
+            pins.opam_repository.url,
+            format!(
+                "https://github.com/ocaml/opam-repository/archive/{}.tar.gz",
+                pins.opam_repository.version
+            ),
+            "the opam repository fetched is GitHub's archive of the commit the pin names"
+        );
+        // The URLs tlapm's makefiles ask for: the fetcher answers a URL only
+        // where a pin names it, so these are the URLs of the pinned commit's
+        // deps/isabelle/dune.mk, deps/z3/Makefile and deps/ls4/Makefile.
+        assert_eq!(
+            pins.isabelle.url,
+            format!(
+                "https://isabelle.in.tum.de/website-Isabelle{0}/dist/Isabelle{0}_linux.tar.gz",
+                pins.isabelle.version
+            )
+        );
+        assert_eq!(
+            pins.z3.url,
+            format!(
+                "https://github.com/Z3Prover/z3/releases/download/z3-{0}/z3-{0}-x64-glibc-2.39.zip",
+                pins.z3.version
+            )
+        );
+        assert_eq!(
+            pins.ls4.url,
+            format!(
+                "https://github.com/quickbeam123/ls4/archive/v{}.zip",
+                pins.ls4.version
+            )
+        );
+        assert!(
+            TLAPM_SWITCH.contains("\"ocaml-base-compiler."),
+            "the switch TLAPS is built in names its compiler"
+        );
+        assert!(
+            INSTALLER.contains("\"$tool\" == tlaps"),
+            "the installer refuses a pin of TLAPS without its commit"
         );
         assert!(
             pins.kani.url.ends_with(&format!(
@@ -813,7 +1063,9 @@ mod tests {
         assert_eq!(TlapsOutput::Toolbox.name(), "toolbox");
         let pin = |output: &str| {
             serde_json::from_str::<TlapsPin>(&format!(
-                "{{\"version\": \"1\", \"url\": \"https://x\", \"sha256\": \"0\"{output}}}"
+                "{{\"version\": \"1\", \"commit\": \"{}\", \"url\": \"https://x\", \
+                 \"sha256\": \"0\"{output}}}",
+                "a".repeat(40)
             ))
         };
         assert!(pin("").is_err(), "a pin of TLAPS names its output");
@@ -834,8 +1086,9 @@ mod tests {
         let tools = pins.as_object().expect("the pins are an object of tools");
         assert_eq!(
             tools.len(),
-            8,
-            "TLC, Verus, Apalache, Java, Storm, TLAPS, Kani and CBMC"
+            13,
+            "TLC, Verus, Apalache, Java, Storm, TLAPS and the five inputs of its build, Kani \
+             and CBMC"
         );
         for (key, pin) in tools {
             let fields = pin.as_object().expect("a pin is an object");
@@ -906,6 +1159,19 @@ mod tests {
             "LD_LIBRARY_PATH=\"\\$here/usr/lib\" exec \"\\$here/usr/bin/storm-$version\""
         ));
         assert!(INSTALLER.contains("/apalache-mc\" \"\\$@\""));
+        for line in [
+            "\"$opam\" switch import --switch tlapm \"$switch_export\"",
+            "\"$opam\" exec --switch tlapm -- make release RELEASE_VERSION=\"$version\"",
+            "fetcher_program >\"$fetcher/wget\"",
+            "PATH=\"$fetcher:$PATH\"",
+            "HOME=\"$home\" OPAMROOT=\"$home/.opam\"",
+        ] {
+            assert!(
+                INSTALLER.contains(line),
+                "TLAPS is built by its own release build, in a home of its own, with the \
+                 fetcher of pinned inputs: {line}"
+            );
+        }
     }
 
     /// A file's URL, which curl fetches as it fetches a release's.
@@ -1141,70 +1407,275 @@ mod tests {
         assert!(!refused.exists(), "nothing is put where the judge looks");
     }
 
-    /// An installer shaped as TLAPS's: given `-d <dir>`, it puts `tlapm`, the
-    /// settings of an Isabelle that name the heaps under `<dir>` by the line
-    /// the release's installer writes, and a heap of TLA+, or ends 1 when
-    /// `fail`.
+    /// A git repository under `dir` whose one commit holds `files`, archived
+    /// as GitHub archives a commit: `git archive` of the commit with the prefix
+    /// `<name>-<commit>/`, which records the commit in the archive's header.
+    /// The archive's path and the commit's full hash.
     #[cfg(target_os = "linux")]
-    fn tlaps_installer(path: &Path, fail: bool) {
-        let body = if fail {
-            "#!/bin/sh\necho 'Could not compile Isabelle/TLA+' >&2\nexit 1\n"
-        } else {
-            r#"#!/bin/sh
-[ "$1" = -d ] || exit 2
-d="$2"
-mkdir -p "$d/bin" "$d/lib/tlaps/Isabelle2011-1/etc" "$d/lib/tlaps/heaps/polyml-5.4.0_x86_64-linux"
-ln -s Isabelle2011-1 "$d/lib/tlaps/Isabelle"
-printf '#!/bin/sh\necho "tlapm $*"\n' >"$d/bin/tlapm"
-chmod 0755 "$d/bin/tlapm"
-printf 'ISABELLE_HOME_USER=%s/lib/tlaps\nISABELLE_OUTPUT="$ISABELLE_HOME_USER/heaps"\n' "$d" >"$d/lib/tlaps/Isabelle2011-1/etc/settings"
-: >"$d/lib/tlaps/heaps/polyml-5.4.0_x86_64-linux/TLA+"
-"#
+    fn source_archive(dir: &Path, name: &str, files: &[(&str, &str)]) -> (PathBuf, String) {
+        let repository = dir.join(format!("{name}-repository"));
+        std::fs::create_dir_all(&repository).expect("made");
+        for (path, text) in files {
+            std::fs::write(repository.join(path), text).expect("written");
+        }
+        let hooks = dir.join("no-hooks").display().to_string();
+        let git = |args: &[&str]| -> String {
+            let ran = Command::new("git")
+                .current_dir(repository.as_path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(["-c", "commit.gpgsign=false", "-c"])
+                .arg(format!("core.hooksPath={hooks}"))
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(ran.status.success(), "git {args:?}: {ran:?}");
+            String::from_utf8(ran.stdout)
+                .expect("text")
+                .trim()
+                .to_string()
         };
-        std::fs::write(path, body).expect("written");
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "--no-verify", "-m", "source"]);
+        let commit = git(&["rev-parse", "HEAD"]);
+        let archive = dir.join(format!("{name}.tar.gz"));
+        let prefix = format!("--prefix={name}-{commit}/");
+        let output = archive.display().to_string();
+        git(&["archive", "--format=tar.gz", &prefix, "-o", &output, "HEAD"]);
+        (archive, commit)
     }
 
-    #[test]
+    /// The last part of a URL, the name wget saves it under.
     #[cfg(target_os = "linux")]
-    fn tlaps_is_installed_by_its_installer_and_finds_its_heaps_where_it_is_moved() {
-        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
-        let installer = dir.path().join("tlaps-inst.bin");
-        tlaps_installer(&installer, false);
-        let pin = TlapsPin {
-            version: "0.0.0".to_string(),
-            url: url_of(&installer),
-            sha256: sha256_of(&installer).expect("read"),
+    fn saved_as(url: &str) -> &str {
+        url.rsplit('/').next().unwrap_or(url)
+    }
+
+    /// A makefile whose `release` is shaped as tlapm's: it fetches each back end
+    /// by wget from the URL its own makefiles ask (Isabelle into
+    /// `_build_cache`, SANY from the rolling asset), and `extra` too where it is
+    /// given, and packs a tree as tlapm's release lays it out into
+    /// `_build/tlapm-$(RELEASE_VERSION)-<cpu>-linux-gnu.tar.gz`, with the bytes it was
+    /// given and the home it was built in.
+    #[cfg(target_os = "linux")]
+    fn release_makefile(isabelle: &str, z3: &str, ls4: &str, extra: Option<&str>) -> String {
+        let tree = "_build/tlapm";
+        let backends = "_build/tlapm/lib/tlapm/backends";
+        let mut recipe = vec![
+            format!("wget --progress=dot:giga --directory-prefix=_build_cache {isabelle}"),
+            format!("wget --progress=dot:giga {z3}"),
+            format!("wget --progress=dot:giga {ls4}"),
+            "wget --progress=dot:giga \
+             https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
+                .to_string(),
+        ];
+        if let Some(url) = extra {
+            recipe.push(format!("wget --progress=dot:giga {url}"));
+        }
+        recipe.extend([
+            format!(
+                "mkdir -p {tree}/bin {tree}/lib/tlapm/stdlib {backends}/bin \
+                 {backends}/Isabelle-install/heaps"
+            ),
+            format!("printf '#!/bin/sh\\necho \"tlapm $$*\"\\n' >{tree}/bin/tlapm"),
+            format!("chmod 0755 {tree}/bin/tlapm"),
+            format!("printf 'THEOREM TRUE\\n' >{tree}/lib/tlapm/stdlib/TLAPS.tla"),
+            format!("printf 'zenon\\n' >{backends}/bin/zenon"),
+            format!("cp {} {backends}/bin/z3", saved_as(z3)),
+            format!("cp {} {backends}/bin/ls4", saved_as(ls4)),
+            format!("cp tla2tools.jar {backends}/bin/tla2tools.jar"),
+            format!(
+                "cp _build_cache/{} '{backends}/Isabelle-install/heaps/TLA+'",
+                saved_as(isabelle)
+            ),
+            format!("printf '%s\\n' \"$$HOME\" >{tree}/home"),
+            "cd _build && tar -czf tlapm-$(RELEASE_VERSION)-$$(uname -m)-linux-gnu.tar.gz tlapm"
+                .to_string(),
+        ]);
+        format!("release:\n\t{}\n", recipe.join("\n\t"))
+    }
+
+    /// An opam shaped as the installer runs it: `init` of the repository it is
+    /// given, with its root in the home it is given; `switch`, which reads the
+    /// export it imports; and `exec`, which runs the command after `--`.
+    #[cfg(target_os = "linux")]
+    const OPAM: &str = r#"#!/bin/sh
+case "$1" in
+init)
+    [ "$OPAMROOT" = "$HOME/.opam" ] || exit 3
+    [ -f "$6/repo" ] || exit 6
+    mkdir -p "$OPAMROOT"
+    ;;
+switch)
+    [ -d "$OPAMROOT" ] || exit 4
+    if [ "$2" = import ]; then
+        grep -q '"ocaml-base-compiler.' "$5" || exit 5
+    fi
+    ;;
+exec)
+    shift
+    while [ "$1" != -- ]; do shift; done
+    shift
+    exec "$@"
+    ;;
+*) exit 2 ;;
+esac
+"#;
+
+    /// Everything a build of TLAPS reads, as pins of files and their digests.
+    #[cfg(target_os = "linux")]
+    struct Sources {
+        tlaps: TlapsPin,
+        opam: TlapsInputPin,
+        opam_repository: TlapsInputPin,
+        isabelle: TlapsInputPin,
+        z3: TlapsInputPin,
+        ls4: TlapsInputPin,
+        sany: TlcPin,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Sources {
+        fn build(&self) -> TlapsBuild<'_> {
+            TlapsBuild {
+                tlaps: &self.tlaps,
+                opam: &self.opam,
+                opam_repository: &self.opam_repository,
+                isabelle: &self.isabelle,
+                z3: &self.z3,
+                ls4: &self.ls4,
+                sany: &self.sany,
+                switch: TLAPM_SWITCH,
+            }
+        }
+    }
+
+    /// A pin of the file at `path` as an input of TLAPS's build.
+    #[cfg(target_os = "linux")]
+    fn input_pin(path: &Path, version: &str) -> TlapsInputPin {
+        TlapsInputPin {
+            version: version.to_string(),
+            url: url_of(path),
+            sha256: sha256_of(path).expect("read"),
+        }
+    }
+
+    /// Everything a build of TLAPS reads, made under `dir`: a tlapm source whose
+    /// release build asks for `extra` as well where it is given, an opam, an opam
+    /// repository, and the back ends, Isabelle, Z3, LS4 and SANY.
+    #[cfg(target_os = "linux")]
+    fn sources(dir: &Path, extra: Option<&str>) -> Sources {
+        let inputs = dir.join("inputs");
+        std::fs::create_dir_all(&inputs).expect("made");
+        let file = |name: &str, bytes: &[u8]| {
+            let path = inputs.join(name);
+            std::fs::write(&path, bytes).expect("written");
+            path
+        };
+        let isabelle = input_pin(&file("Isabelle0_linux.tar.gz", b"isabelle"), "0");
+        let z3 = input_pin(&file("z3-0.zip", b"z3"), "0");
+        let ls4 = input_pin(&file("v0.zip", b"ls4"), "0");
+        let sany = file("tla2tools-0.jar", b"sany");
+        let sany = TlcPin {
+            version: "0".to_string(),
+            url: url_of(&sany),
+            sha256: sha256_of(&sany).expect("read"),
+        };
+        let opam = input_pin(&file("opam", OPAM.as_bytes()), "0");
+        let (repository, repository_commit) = source_archive(
+            dir,
+            "opam-repository",
+            &[("repo", "opam-version: \"2.0\"\n")],
+        );
+        let opam_repository = TlapsInputPin {
+            url: url_of(&repository),
+            sha256: sha256_of(&repository).expect("read"),
+            version: repository_commit,
+        };
+        let makefile = release_makefile(&isabelle.url, &z3.url, &ls4.url, extra);
+        let (source, commit) = source_archive(dir, "tlapm", &[("Makefile", &makefile)]);
+        let tlaps = TlapsPin {
+            version: format!("0.0.0+{}", &commit[..12]),
+            url: url_of(&source),
+            sha256: sha256_of(&source).expect("read"),
+            commit,
             output: TlapsOutput::Toolbox,
         };
+        Sources {
+            tlaps,
+            opam,
+            opam_repository,
+            isabelle,
+            z3,
+            ls4,
+            sany,
+        }
+    }
 
+    /// The detail of a refusal of TLAPS as unavailable.
+    #[cfg(target_os = "linux")]
+    fn refused_detail(refused: FormalError) -> String {
+        match refused {
+            FormalError::ToolUnavailable { detail, .. } => detail,
+            other => panic!("refused as unavailable, not {other:?}"),
+        }
+    }
+
+    /// Turns red if TLAPS is not built from the source its pin names by that
+    /// source's own release build, run with the pinned opam in a home of its
+    /// own and given each back end from its pin: if the build reads the
+    /// machine's home, is given bytes other than its pins admitted (SANY the
+    /// pinned TLC's jar), leaves scratch, or `bin/tlaps` does not run its tlapm.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn tlaps_is_built_from_its_pinned_source_with_only_admitted_inputs() {
+        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
+        let sources = sources(dir.path(), None);
         let store = dir.path().join("store");
         let place = store.join("entry");
         std::fs::create_dir_all(&place).expect("the store's empty entry");
         assert_eq!(
-            install_tlaps(&pin, &place).expect("installed"),
+            install_tlaps(&sources.build(), &place).expect("built"),
             Installed::Fetched(place.clone())
         );
-        let settings = std::fs::read_to_string(
-            place
-                .join("lib")
-                .join("tlaps")
-                .join("Isabelle")
-                .join("etc")
-                .join("settings"),
-        )
-        .expect("the settings of its Isabelle");
-        assert_eq!(
-            settings,
-            "ISABELLE_HOME_USER=\"$ISABELLE_HOME/..\"\nISABELLE_OUTPUT=\"$ISABELLE_HOME_USER/heaps\"\n",
-            "the heaps are named relative to Isabelle's own directory, not the scratch \
-             the installer was run in"
-        );
         let tlaps = place.join("bin").join("tlaps");
-        assert_eq!(said(&tlaps, &["--version"]), "tlaps 0.0.0\n");
+        assert_eq!(
+            said(&tlaps, &["--version"]),
+            format!("tlaps {}\n", sources.tlaps.version)
+        );
         assert_eq!(
             said(&tlaps, &["--toolbox", "0", "0", "M.tla"]),
             "tlapm --toolbox 0 0 M.tla\n"
         );
+        assert!(tlaps_library(&place).join("TLAPS.tla").is_file());
+        let backends = place.join("lib").join("tlapm").join("backends");
+        for (installed, given) in [
+            (backends.join("bin").join("z3"), &b"z3"[..]),
+            (backends.join("bin").join("ls4"), &b"ls4"[..]),
+            (backends.join("bin").join("tla2tools.jar"), &b"sany"[..]),
+            (
+                backends.join("Isabelle-install").join("heaps").join("TLA+"),
+                &b"isabelle"[..],
+            ),
+        ] {
+            assert_eq!(
+                std::fs::read(&installed).expect("built"),
+                given,
+                "the build was given what the pin admitted: {}",
+                installed.display()
+            );
+        }
+        let built_in = std::fs::read_to_string(place.join("home")).expect("its home");
+        let built_in = Path::new(built_in.trim());
+        assert_ne!(
+            built_in,
+            home().expect("a home"),
+            "the build runs in a home of its own"
+        );
+        assert!(built_in.ends_with("home"), "{}", built_in.display());
         let beside: Vec<_> = std::fs::read_dir(&store)
             .expect("the store")
             .map(|entry| entry.expect("an entry").file_name())
@@ -1215,28 +1686,121 @@ printf 'ISABELLE_HOME_USER=%s/lib/tlaps\nISABELLE_OUTPUT="$ISABELLE_HOME_USER/he
             "no scratch is left"
         );
         assert_eq!(
-            install_tlaps(&pin, &place).expect("there"),
+            install_tlaps(&sources.build(), &place).expect("there"),
             Installed::Present(place.clone())
         );
+    }
 
-        let failing = dir.path().join("failing-inst.bin");
-        tlaps_installer(&failing, true);
-        let failing_pin = TlapsPin {
-            version: "0.0.0".to_string(),
-            url: url_of(&failing),
-            sha256: sha256_of(&failing).expect("read"),
-            output: TlapsOutput::Toolbox,
-        };
-        let refused = store.join("refused");
-        match install_tlaps(&failing_pin, &refused).expect_err("an installer that failed") {
-            FormalError::ToolUnavailable { detail, .. } => {
-                assert!(
-                    detail.contains("Could not compile Isabelle/TLA+"),
-                    "{detail}"
-                )
-            }
-            other => panic!("refused as unavailable, not {other:?}"),
+    /// Turns red if tlapm's build is given anything for a URL no pin names, or
+    /// fetches it itself, rather than being refused by name with nothing put
+    /// where the judge looks.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_fetch_of_the_build_no_pin_names_is_refused() {
+        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
+        let asked = "https://example.invalid/unpinned.zip";
+        let sources = sources(dir.path(), Some(asked));
+        let place = dir.path().join("store").join("refused");
+        let detail = refused_detail(install_tlaps(&sources.build(), &place).expect_err("unpinned"));
+        assert!(
+            detail.contains(&format!("asked for {asked}, which no pin names")),
+            "{detail}"
+        );
+        assert!(!place.exists(), "nothing is put where the judge looks");
+    }
+
+    /// Turns red if a tlapm source, or an input of its build, whose bytes are
+    /// not the ones its pin's sha256 names is built from, or anything is left
+    /// where the judge looks or beside it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_source_or_input_of_another_digest_is_refused_and_nothing_is_put_in_its_place() {
+        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
+        let store = dir.path().join("store");
+        let place = store.join("refused");
+
+        let mut sources = sources(dir.path(), None);
+        let pinned = std::mem::replace(&mut sources.tlaps.sha256, "0".repeat(64));
+        let detail =
+            refused_detail(install_tlaps(&sources.build(), &place).expect_err("another digest"));
+        assert!(
+            detail.contains("is not the tlaps this judge pins") && detail.contains(&pinned),
+            "{detail}"
+        );
+        assert!(!place.exists(), "nothing is put where the judge looks");
+
+        sources.tlaps.sha256 = pinned;
+        sources.z3.sha256 = "0".repeat(64);
+        let detail =
+            refused_detail(install_tlaps(&sources.build(), &place).expect_err("another Z3"));
+        assert!(detail.contains("is not the z3 this judge pins"), "{detail}");
+        assert!(!place.exists(), "nothing is put where the judge looks");
+        let left: Vec<_> = std::fs::read_dir(&store)
+            .expect("the place's directory")
+            .collect();
+        assert!(left.is_empty(), "the installer's scratch is gone: {left:?}");
+    }
+
+    /// Turns red if a source archive that records another commit than its pin
+    /// names is built from, though its bytes are the pinned ones.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_source_of_another_commit_is_refused() {
+        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
+        let mut sources = sources(dir.path(), None);
+        let made = std::mem::replace(&mut sources.tlaps.commit, "f".repeat(40));
+        let place = dir.path().join("store").join("refused");
+        let detail =
+            refused_detail(install_tlaps(&sources.build(), &place).expect_err("another commit"));
+        assert!(
+            detail.contains(&format!(
+                "holds the source of commit {made}, and the pin of tlaps names {}",
+                "f".repeat(40)
+            )),
+            "{detail}"
+        );
+        assert!(!place.exists(), "nothing is put where the judge looks");
+    }
+
+    /// Turns red if a pin of TLAPS that names no commit, or not a commit's full
+    /// hash, is read, installed or run by the installer as bx runs it, rather
+    /// than refused by name before anything is fetched.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_pin_of_tlaps_without_its_commit_is_refused_by_name() {
+        let without = r#"{"version": "1", "url": "https://x", "sha256": "0", "output": "toolbox"}"#;
+        assert!(
+            serde_json::from_str::<TlapsPin>(without).is_err(),
+            "a pin of TLAPS names its commit"
+        );
+
+        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
+        let mut sources = sources(dir.path(), None);
+        let place = dir.path().join("store").join("refused");
+        let capitals = "A".repeat(40);
+        for commit in ["", "8759f9cb", capitals.as_str()] {
+            sources.tlaps.commit = commit.to_string();
+            let detail =
+                refused_detail(install_tlaps(&sources.build(), &place).expect_err("no commit"));
+            assert!(
+                detail.contains("names no commit of 40 lowercase hex digits"),
+                "{commit:?}: {detail}"
+            );
+            assert!(!place.exists(), "nothing is put where the judge looks");
         }
-        assert!(!refused.exists(), "nothing is put where the judge looks");
+
+        let pin = format!(
+            "{{\"version\":\"1\",\"url\":\"{}\",\"sha256\":\"{}\",\"output\":\"toolbox\"}}",
+            sources.tlaps.url, sources.tlaps.sha256
+        );
+        let detail = refused_detail(
+            run_installer_with("TLAPS", "tlaps", &[("tlaps", pin)], &[], &place)
+                .expect_err("the installer refuses it too"),
+        );
+        assert!(
+            detail.contains("names no commit of 40 lowercase hex digits"),
+            "{detail}"
+        );
+        assert!(!place.exists(), "nothing is put where the judge looks");
     }
 }

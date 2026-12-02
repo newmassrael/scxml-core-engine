@@ -17219,7 +17219,8 @@ enum FormalCommand {
     /// judges look, unless the one pinned is there. TLC and Apalache are
     /// installed with the Java runtime they run on; Storm's package is
     /// unpacked, and the system libraries it asks for are the image's. TLAPS
-    /// is installed by its own installer, which builds Isabelle's heaps; Kani
+    /// is built from the source of the commit its pin names, with every input
+    /// of its build admitted by a pin of its own; Kani
     /// runs on a Rust release `scripts/install_rust.sh` installs, and CBMC's
     /// package is unpacked as Storm's is.
     Install {
@@ -17640,7 +17641,7 @@ fn cmd_formal(judge: FormalCommand) {
             }
             if matches!(tool, FormalTool::All | FormalTool::Tlaps) {
                 let place = toolchain::tlaps_place(&pins.tlaps).unwrap_or_else(|err| leave(err));
-                match toolchain::install_tlaps(&pins.tlaps, &place) {
+                match toolchain::install_tlaps(&pins.tlaps_build(), &place) {
                     Ok(installed) => said(&format!("TLAPS {}", pins.tlaps.version), installed),
                     Err(err) => leave(err),
                 }

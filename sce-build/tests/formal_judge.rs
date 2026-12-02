@@ -769,10 +769,7 @@ fn pinned_tlaps() -> (PathBuf, PathBuf) {
     let pins = toolchain::pinned();
     let tool = toolchain::admitted_tlaps(&pins.tlaps)
         .expect("the pinned TLAPS: sce-codegen formal install");
-    let library = toolchain::tlaps_place(&pins.tlaps)
-        .expect("a home")
-        .join("lib")
-        .join("tlaps");
+    let library = toolchain::tlaps_library(&toolchain::tlaps_place(&pins.tlaps).expect("a home"));
     (tool, library)
 }
 

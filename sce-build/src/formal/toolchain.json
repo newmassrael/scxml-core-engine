@@ -4,7 +4,12 @@
   "apalache": {"version": "0.63.0", "url": "https://github.com/apalache-mc/apalache/releases/download/v0.63.0/apalache-0.63.0.tgz", "sha256": "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df"},
   "java": {"version": "21.0.13.1+2", "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz", "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"},
   "storm": {"version": "2.0.0", "url": "https://github.com/stormchecker/storm/releases/download/2.0.0/storm-2.0.0-debian12-amd64.deb", "sha256": "54d5c0b15c1ae7687897b43d118f62a3b6d7a2d1c30eec69dc760c0c37bf655a"},
-  "tlaps": {"version": "1.5.0", "url": "https://github.com/tlaplus/tlapm/releases/download/202210041448/tlaps-1.5.0-x86_64-linux-gnu-inst.bin", "sha256": "ebb7a3f271bdb564f74cb0a2767ef7b9ff7045621a9be7c50d363a03c2e6f08a", "output": "toolbox"},
+  "tlaps": {"version": "1.6.0-pre+8759f9cb99d3", "commit": "8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0", "url": "https://github.com/tlaplus/tlapm/archive/8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0.tar.gz", "sha256": "6ce0ea91cba94eeee4e16d725d965597a5febc0535dcf0b07979e6282577ca4c", "output": "toolbox"},
+  "opam": {"version": "2.6.1", "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux", "sha256": "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d"},
+  "opam_repository": {"version": "5c72e343eeec9a0b0dff77b43cdaa9653028686c", "url": "https://github.com/ocaml/opam-repository/archive/5c72e343eeec9a0b0dff77b43cdaa9653028686c.tar.gz", "sha256": "13c07b775edcc5edac4587cfd5bc84e91e5bddae28f9132525572877e7f8fa22"},
+  "isabelle": {"version": "2025", "url": "https://isabelle.in.tum.de/website-Isabelle2025/dist/Isabelle2025_linux.tar.gz", "sha256": "3d1d66de371823fe31aa8ae66638f73575bac244f00b31aee1dcb62f38147c56"},
+  "z3": {"version": "5.4.1", "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip", "sha256": "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85"},
+  "ls4": {"version": "1.0", "url": "https://github.com/quickbeam123/ls4/archive/v1.0.zip", "sha256": "2d3fff1637497971cf00287df1a6cbb572769a61d10a86e0d11d34d39a017b1d"},
   "kani": {"version": "0.68.0", "toolchain": "nightly-2026-08-21", "url": "https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-x86_64-unknown-linux-gnu.tar.gz", "sha256": "32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3"},
   "cbmc": {"version": "6.11.0", "url": "https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb", "sha256": "b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8"}
 }

@@ -384,6 +384,28 @@ fn the_toolchain_schema_rejects_what_the_judge_refuses() {
     refused("TLAPS naming a form no reader reads", &|v| {
         v["tlaps"]["output"] = serde_json::json!("json")
     });
+    refused("TLAPS naming no commit of its source", &|v| {
+        v["tlaps"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("commit");
+    });
+    refused("TLAPS naming a commit by less than its full hash", &|v| {
+        v["tlaps"]["commit"] = serde_json::json!("8759f9cb")
+    });
+    refused("TLC naming a commit", &|v| {
+        v["tlc"]["commit"] = serde_json::json!("a".repeat(40))
+    });
+    refused("no opam for TLAPS's build", &|v| {
+        v.as_object_mut().expect("an object").remove("opam");
+    });
+    refused("the opam repository at no commit", &|v| {
+        v["opam_repository"]["version"] = serde_json::json!("master")
+    });
+    refused(
+        "a back end of TLAPS's build naming a form of output",
+        &|v| v["z3"]["output"] = serde_json::json!("toolbox"),
+    );
     refused("TLC naming a form of output", &|v| {
         v["tlc"]["output"] = serde_json::json!("toolbox")
     });

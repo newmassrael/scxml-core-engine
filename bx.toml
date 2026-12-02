@@ -491,21 +491,28 @@ packages = ["libgmpxx4ldbl", "libcln6", "libginac11", "libglpk40", "libz3-4", "l
 needed_by = ["formal-models"]
 
 # TLAPS, the TLA+ proof system, for the theorems of arithmetic whose size is essential (ADR 0156, D9
-# and D13; approved by the owner on 2026-11-28). The installer runs the release's own installer,
-# which unpacks tlapm and its back ends, builds Isabelle's heaps of Pure and TLA+ (with make and
-# perl, which every build machine has) and checks an example proof; it then names the heaps relative
-# to Isabelle's own directory, so the store entry is whole where bx links it. `bin/tlaps` under the
-# entry runs tlapm with the back ends of the release, and answers `--version` by itself, so `check`
-# starts no Isabelle. No gate runs it yet: `needed_by` names the judge ADR 0156 plans, which no run's
-# command line holds, so no run asks a machine for it.
+# and D13; approved by the owner on 2026-11-28), pinned by its source (ADR 0179, "tlapm is pinned by
+# its source", 2026-12-02): the release 1.5.0 cannot parse the standard module `Apalache` every model
+# here extends. The installer fetches GitHub's archive of the commit the pin names, admits it by its
+# digest and by the commit it records, and builds it as tlapm's own build documents: the OCaml
+# packages of tlapm-switch.export by the pinned opam from the pinned opam repository, then `make
+# release`, which builds Isabelle's heaps and the back ends, checks the basic proofs and the
+# relocation, and packs the release unpacked into the entry. Every input is fetched by a pin of its
+# own, the back ends tlapm's makefiles fetch by a `wget` that answers from the pins alone, and the
+# build runs in a home of its own under {scratch}. `packages` are what that build asks of the system.
+# The version names the commit, so a new commit is a new entry. `bin/tlaps` under the entry runs
+# tlapm with the back ends of its build, and answers `--version` by itself, so `check` starts no
+# Isabelle. No gate runs it yet: `needed_by` names the judge ADR 0156 plans, which no run's command
+# line holds, so no run asks a machine for it.
 [platform.linux.tools.tlaps]
 version_file = "sce-build/src/formal/toolchain.json"
-version_pattern = '^  "tlaps": \{"version": "([0-9.]+)"'
+version_pattern = '^  "tlaps": \{"version": "([0-9a-z.+-]+)"'
 path = "~/.local/tlaps/{version}/bin/tlaps"
 check = "tlaps {version}"
 prefix_link = "~/.local/tlaps/{version}"
 install = "bash sce-build/src/formal/install_tool.sh tlaps {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json", "sce-build/src/formal/tlapm-switch.export"]
+packages = ["git", "make", "g++", "patch", "unzip", "pkg-config", "zlib1g-dev", "rsync", "gawk", "time"]
 needed_by = ["formal-arithmetic"]
 
 # KANI, the model checker of Rust, for the harnesses generated from the contracts of a Rust seam
