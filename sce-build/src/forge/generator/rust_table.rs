@@ -80,8 +80,32 @@ enum RowRead {
 }
 
 /// The table of the Rust value of the positional codec `m`, whose imports are
-/// `imports`, or why no table states it.
+/// `imports`, or why no table states it: a codec it holds is read by its table
+/// where its value states its layout in this build.
 pub(crate) fn lower(m: &CodecModel, imports: &[ImportContext]) -> Result<Layout, NotATable> {
+    lower_with(m, imports, &|alias: &str| {
+        imports
+            .iter()
+            .find(|i| i.alias == alias)
+            .is_some_and(|i| i.rust_laid_out)
+    })
+}
+
+/// Why no table states the forms of `m` whatever its build's lists, or `None`
+/// where a table states them once each codec it holds states its own. A codec
+/// it holds is counted as one a table states: one that is not says why in its
+/// own unit, and whether it is one in a build depends on that build's lists.
+pub(crate) fn why_not_a_table(m: &CodecModel, imports: &[ImportContext]) -> Option<NotATable> {
+    lower_with(m, imports, &|_: &str| true).err()
+}
+
+/// [`lower`], a codec it holds, by its alias, read by its table where `held`
+/// says its value states its layout.
+fn lower_with(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    held: &dyn Fn(&str) -> bool,
+) -> Result<Layout, NotATable> {
     let no = |why: String| Err(NotATable(why));
     if m.encoding != CodecEncoding::Positional {
         return no("its encoding is not positional, and a table states a positional codec".into());
@@ -145,7 +169,7 @@ pub(crate) fn lower(m: &CodecModel, imports: &[ImportContext]) -> Result<Layout,
         } else {
             owned.clone()
         };
-        let (read, counted) = read_of(m, imports, &plan, &l, f, &inner)?;
+        let (read, counted) = read_of(m, imports, &plan, &l, f, &inner, held)?;
         if let Some(counted) = &counted {
             let Some(carrier) = index(&counted.field) else {
                 return no(format!("the count of `{}` names no field", f.id));
@@ -428,7 +452,9 @@ fn gate_of(clauses: &[GateClause], slot: &dyn Fn(usize) -> usize) -> String {
 }
 
 /// How the row of the field `f` of `m`, whose place holds `inner` where the
-/// field is present, reads the field, and the number its count is read off.
+/// field is present, reads the field, and the number its count is read off; a
+/// codec the field holds, by its alias, is read by its table where `laid_out`
+/// says its value states its layout.
 fn read_of(
     m: &CodecModel,
     imports: &[ImportContext],
@@ -436,14 +462,9 @@ fn read_of(
     l: &LangCtx,
     f: &CodecField,
     inner: &str,
+    laid_out: &dyn Fn(&str) -> bool,
 ) -> Result<(RowRead, Option<Counted>), NotATable> {
     let no = |why: String| Err(NotATable(why));
-    let laid_out = |alias: &str| {
-        imports
-            .iter()
-            .find(|i| i.alias == alias)
-            .is_some_and(|i| i.rust_laid_out)
-    };
     match &f.bit_size {
         BitSize::Fixed { bits } => {
             let bits = *bits;
@@ -861,24 +882,32 @@ mod tests {
         );
     }
 
-    /// A flag that gates two fields decides a group, which no table states, so
-    /// the codec stays printed and says why.
+    /// A flag that gates two fields the value holds decides a group, which no
+    /// table states, so the codec stays printed and says why, in every build:
+    /// the group is a fact of the codec's shape, asked before any field's row.
     #[test]
     fn a_flag_that_gates_a_group_keeps_the_codec_printed() {
         let grouped = r#"
     <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
       <sce:flag name="p" bit="0"/>
     </sce:flags>
-    <sce:field id="count" sce:type="uint64" sce:byte="1" sce:bit-size="vle"
+    <sce:field id="first" sce:type="uint8" sce:byte="1" sce:bit-size="8"
                sce:present-if="header.p"/>
-    <sce:field id="content" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
-               sce:length-field="count" sce:max-size="64" sce:present-if="header.p"/>"#;
-        assert_eq!(
-            lower(&model_of("", grouped), &[]),
-            Err(NotATable(
-                "a gate decides a group of its fields, which no table states".into()
-            ))
-        );
+    <sce:field id="second" sce:type="uint16" sce:byte="2" sce:bit-size="16"
+               sce:present-if="header.p"/>"#;
+        let why = Err(NotATable(
+            "a gate decides a group of its fields, which no table states".into(),
+        ));
+        let model = model_of("", grouped);
+        assert_eq!(lower(&model, &[]), why);
+        assert_eq!(why_not_a_table(&model, &[]), why.err());
+    }
+
+    /// A codec a table states whatever it holds has no reason to be printed in
+    /// any build, however its build's lists make it.
+    #[test]
+    fn a_codec_a_table_states_has_no_reason_to_be_printed() {
+        assert_eq!(why_not_a_table(&model_of("", FORMS), &[]), None);
     }
 
     /// A codec whose caller hands it flag inputs stays printed: a table reads

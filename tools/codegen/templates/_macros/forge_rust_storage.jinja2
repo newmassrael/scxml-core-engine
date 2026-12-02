@@ -63,7 +63,13 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {{ states_list(runtime, profile, tag) }}
 {% endif %}
 {%- endmacro %}
-{%- macro declare(struct_name, runtime, fields, gated, bound, lent_bound, from_bound, stated_bound, layouts) %}
+{#- `read_form`, where the value is read by a codec's own entry points
+    (`none` elsewhere), says how `{Codec}From<'f>` reads it in the form the
+    build gives it (docs/adr/0180, D2): `value` the value's type, `params` and
+    `args` the read's parameters after its reader and their names, and `routed`
+    whether the build reads it by its table, so that the impl asks of the
+    profile what a table asks and no public signature asks it. #}
+{%- macro declare(struct_name, runtime, fields, gated, bound, lent_bound, from_bound, stated_bound, laid_out, read_form) %}
 {% for field in fields %}
 /// The field `{{ field.id }}` of `{{ struct_name }}`, which a storage profile
 /// answers for by this type.
@@ -71,7 +77,7 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 pub struct {{ field.tag }};
 
 {% if field.capacity is not none %}
-{{ holds(runtime, runtime ~ "::Inline", field.tag, field, layouts) }}
+{{ holds(runtime, runtime ~ "::Inline", field.tag, field, laid_out) }}
 
 {% else %}
 // `Inline` does not answer for `{{ field.id }}`: the protocol states no bound of
@@ -154,16 +160,62 @@ impl<D: {{ lent_bound }}> {{ struct_name }}LentStorage for D {}
 
 /// What a decode of a frame of the lifetime `'f` asks of a storage profile
 /// beside {{ struct_name }}Storage: how it stores each field of that frame.
+{% if read_form %}
+/// Where the build reads the value by its table, the profile also states
+/// itself ({{ struct_name }}Stated, docs/adr/0180, D2).
+#[allow(dead_code)]
+pub trait {{ struct_name }}From<'f>: {{ from_bound }} {
+    /// Read a `{{ read_form.value }}` through `cursor` in the form the build
+    /// gives it: by its table, or by its printed body.
+    #[doc(hidden)]
+    fn read_by_form(cursor: &mut {{ runtime }}::SceReader<'f>{{ read_form.params }}) -> {{ read_form.value }}<Self>
+    where
+        Self: Sized;
+
+    /// [`Self::read_by_form`] into `out`, which the read writes over.
+    #[doc(hidden)]
+    fn read_into_by_form(cursor: &mut {{ runtime }}::SceReader<'f>, out: &mut {{ read_form.value }}<Self>{{ read_form.params }})
+    where
+        Self: Sized;
+}
+
+{% if read_form.routed %}
+impl<'f, S: {{ from_bound }} + {{ struct_name }}Stated + ::sce_forge_runtime::table::LendsFor<'f>> {{ struct_name }}From<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut {{ runtime }}::SceReader<'f>{{ read_form.params }}) -> {{ read_form.value }}<S> {
+        ::sce_forge_runtime::table::read(cursor)
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut {{ runtime }}::SceReader<'f>, out: &mut {{ read_form.value }}<S>{{ read_form.params }}) {
+        ::sce_forge_runtime::table::read_in_place(cursor, out);
+    }
+}
+{% else %}
+impl<'f, S: {{ from_bound }}> {{ struct_name }}From<'f> for S {
+    #[inline]
+    fn read_by_form(cursor: &mut {{ runtime }}::SceReader<'f>{{ read_form.params }}) -> {{ read_form.value }}<S> {
+        {{ read_form.value }}::<S>::read(cursor{{ read_form.args }})
+    }
+
+    #[inline]
+    fn read_into_by_form(cursor: &mut {{ runtime }}::SceReader<'f>, out: &mut {{ read_form.value }}<S>{{ read_form.params }}) {
+        {{ read_form.value }}::<S>::read_into(cursor, out{{ read_form.args }});
+    }
+}
+{% endif %}
+{% else %}
 #[allow(dead_code)]
 pub trait {{ struct_name }}From<'f>: {{ from_bound }} {}
 
 impl<'f, S: {{ from_bound }}> {{ struct_name }}From<'f> for S {}
+{% endif %}
 
 /// What a table of `{{ struct_name }}In`, or of a codec it holds, asks of a
 /// storage profile beside {{ struct_name }}Storage: that the profile and the
-/// container of each field state their layouts (docs/adr/0180, D2). A read or
-/// a write through a table asks it where it is; the profile holds every codec
-/// its build keeps printed without it.
+/// container of each field state their layouts (docs/adr/0180, D2). The impls
+/// that read and write a value by its table ask it, and no public signature
+/// does; the profile holds every codec its build keeps printed without it.
 #[allow(dead_code)]
 pub trait {{ struct_name }}Stated: {{ stated_bound }} {}
 
