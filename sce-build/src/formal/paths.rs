@@ -755,6 +755,11 @@ mod tests {
         ])
     }
 
+    /// A path to the relock, after the coin that arms it.
+    fn to_the_relock() -> RunTrace {
+        run(&[("coin", &[("locked", 0)]), ("relock", &[("unlocked", 2)])])
+    }
+
     /// What `select` chose of the turnstile's traps with `search`, the
     /// traps it searched, and the lines it reported.
     fn chosen_with(
@@ -915,13 +920,16 @@ mod tests {
 
     /// Turns red if a trap the search did not answer, or one that holds where
     /// the bounds could not be read, is taken for a goal not met rather than
-    /// refused as a verdict not given.
+    /// refused as a verdict not given. Every other trap is answered with a
+    /// run that takes its goal, so the one failure is the unanswered trap's.
     #[test]
     fn a_trap_not_answered_is_no_suite() {
         let (chosen, _, _) =
             chosen_with(&Verdict::HoldsOfTheWholeSpace, |operator| match operator {
                 "Row2Trap" => Search::Unanswered("TLC answered 75".to_string()),
-                _ => Search::Found(to_the_second_coin()),
+                "Row3Trap" => Search::Found(to_the_second_coin()),
+                "Row5Trap" => Search::Found(to_the_relock()),
+                other => panic!("{other} is met by a path chosen before it, and is not searched"),
             });
         match chosen {
             Err(FormalError::Verdict { failures, .. }) => {
