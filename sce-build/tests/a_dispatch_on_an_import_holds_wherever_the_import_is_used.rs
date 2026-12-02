@@ -798,3 +798,56 @@ fn c11_prints_a_dispatch_inside_the_tag_as_a_checked_pair_and_an_inner_arm() {
     // The tag's bits are the tag's: no flag inside it is filled from a body.
     assert!(!text.contains("bool _a_header_enc"), "{text}");
 }
+
+/// A codec named by a path relative to the working directory holds the known
+/// arm's inner codec at the file its body imports: the held import is read
+/// against the codec's own directory as every import is, so the relative
+/// directory is not joined to itself (`tests/forge/resources/tests/...`).
+/// The path is from the crate, the directory cargo runs a test in.
+///
+/// Turns red where `known_arm_imports` names the held import by the path
+/// it resolved (`path`) in place of that path read from `base_dir`.
+#[test]
+fn a_known_arm_s_inner_codec_is_held_where_the_codec_is_named_by_a_relative_path() {
+    let name = "codec_variant_tag_except";
+    let relative = PathBuf::from(format!("../tests/forge/resources/{name}.scxml"));
+    assert!(
+        relative.is_relative() && relative.exists(),
+        "{relative:?} from the crate"
+    );
+    for language in [Language::Kotlin, Language::C11] {
+        let output = sce_build::compile_forge_file(
+            &relative,
+            language,
+            &[],
+            &sce_build::ForgeCompileOptions::default(),
+        )
+        .unwrap_or_else(|refused| {
+            panic!(
+                "{name} generates on {language:?} by a relative path: {:?}",
+                refused.error
+            )
+        });
+        assert!(
+            !output.files.is_empty(),
+            "{name} on {language:?} writes a file"
+        );
+    }
+    let header = c11_resource_header(name);
+    let by_relative = sce_build::compile_forge_file(
+        &relative,
+        Language::C11,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .expect("the C11 header by a relative path")
+    .files
+    .into_iter()
+    .find(|(file, _)| *file == format!("{name}.h"))
+    .map(|(_, text)| text);
+    assert_eq!(
+        by_relative.as_deref(),
+        Some(header.as_str()),
+        "the header is the same whichever way the codec is named"
+    );
+}
