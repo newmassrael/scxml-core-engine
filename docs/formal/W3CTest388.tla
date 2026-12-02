@@ -259,44 +259,16 @@ DocExecute(block, data, event, conf) ==
 
 \* Appendix D over the tables (docs/adr/0156, D17).
 INSTANCE AppendixD WITH
-    States <- DocStates,
-    Kind <- DocKind,
-    Parent <- DocParent,
-    DocumentOrder <- DocOrder,
-    HistoryType <- DocHistoryType,
-    Transitions <- DocTransitions,
-    OnEntry <- DocOnEntry,
-    OnExit <- DocOnExit,
-    Data0 <- DocData0,
-    BindData <- DocBindData,
     Guard <- DocGuard,
-    Execute <- DocExecute,
-    EventName <- DocEventName,
-    NoEvent <- DocNoEvent,
-    Done <- DocDone,
-    Structure <- DocStructure
+    Execute <- DocExecute
 
 ASSUME TablesHold
 
 \* Appendix D with every part in, over the same tables: what each part taken
 \* out must break, beside the invariant it names.
 Promise == INSTANCE AppendixD WITH
-    States <- DocStates,
-    Kind <- DocKind,
-    Parent <- DocParent,
-    DocumentOrder <- DocOrder,
-    HistoryType <- DocHistoryType,
-    Transitions <- DocTransitions,
-    OnEntry <- DocOnEntry,
-    OnExit <- DocOnExit,
-    Data0 <- DocData0,
-    BindData <- DocBindData,
     Guard <- DocGuard,
     Execute <- DocExecute,
-    EventName <- DocEventName,
-    NoEvent <- DocNoEvent,
-    Done <- DocDone,
-    Structure <- DocStructure,
     ExitOrder <- TRUE,
     EntryOrder <- TRUE,
     RemoveConflicts <- TRUE,
