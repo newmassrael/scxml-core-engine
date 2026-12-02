@@ -1821,6 +1821,201 @@ mod tests {
         }
     }
 
+    /// A properties document of the turnstile whose body is `body`.
+    fn properties_text(body: &str) -> String {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="turnstile_properties">
+            <sce:machine src="turnstile.scxml"/>
+            {body}
+            </scxml>"#
+        )
+    }
+
+    /// docs/adr/0156, D6: a refinement is read with its promise, its
+    /// specification, each map as written, its prophecies and its clauses,
+    /// and a document that declares one may guarantee nothing more. Turns red
+    /// if a map's cases or its otherwise are dropped or read out of order, if
+    /// `value` is read as an expression, if a prophecy's `when` is lost, or
+    /// if the guarantee stays required beside a refinement.
+    #[test]
+    fn a_refinement_is_read_as_written() {
+        use crate::forge::model::RefinementValue;
+
+        let text = properties_text(
+            r#"<sce:refines req="REF-1" src="TurnstileService.tla" spec="Spec">
+                <sce:map name="open">
+                    <sce:case when="In('unlocked')" expr="true"/>
+                    <sce:case when="In('locked')" value="shut"/>
+                    <sce:otherwise expr="false"/>
+                </sce:map>
+                <sce:map name="paid" expr="coins"/>
+                <sce:prophecy id="opening" predicts="In('unlocked')" when="_event.name == 'coin'"/>
+                <sce:prophecy id="any" predicts="In('locked')"/>
+                <sce:clause action="Pay"/>
+            </sce:refines>"#,
+        );
+        let ForgeDocument::Properties(read) = forge(&text, "turnstile_properties") else {
+            panic!("a properties document");
+        };
+        assert!(read.guarantees.is_empty());
+        let refinement = read.refinement.expect("the refinement is read");
+        assert_eq!(
+            (
+                refinement.req.as_str(),
+                refinement.src.as_str(),
+                refinement.spec.as_str()
+            ),
+            ("REF-1", "TurnstileService.tla", "Spec")
+        );
+        let names: Vec<&str> = refinement
+            .maps
+            .iter()
+            .map(|map| map.name.as_str())
+            .collect();
+        assert_eq!(names, ["open", "paid"]);
+        let open = &refinement.maps[0];
+        let cases: Vec<(&str, &RefinementValue)> = open
+            .cases
+            .iter()
+            .map(|case| (case.when.as_str(), &case.then))
+            .collect();
+        assert_eq!(
+            cases,
+            [
+                ("In('unlocked')", &RefinementValue::Expr("true".to_string())),
+                ("In('locked')", &RefinementValue::Text("shut".to_string())),
+            ]
+        );
+        assert_eq!(open.otherwise, RefinementValue::Expr("false".to_string()));
+        assert!(refinement.maps[1].cases.is_empty());
+        assert_eq!(
+            refinement.maps[1].otherwise,
+            RefinementValue::Expr("coins".to_string())
+        );
+        let prophecies: Vec<(&str, &str, Option<&str>)> = refinement
+            .prophecies
+            .iter()
+            .map(|p| (p.id.as_str(), p.predicts.as_str(), p.when.as_deref()))
+            .collect();
+        assert_eq!(
+            prophecies,
+            [
+                ("opening", "In('unlocked')", Some("_event.name == 'coin'")),
+                ("any", "In('locked')", None),
+            ]
+        );
+        let clauses: Vec<&str> = refinement
+            .clauses
+            .iter()
+            .map(|clause| clause.action.as_str())
+            .collect();
+        assert_eq!(clauses, ["Pay"]);
+    }
+
+    /// docs/adr/0156, D6: a refinement written outside its shape is refused
+    /// by the parser, each with its own diagnostic. Turns red if any of these
+    /// is taken: a second refinement, a req a property states, a map with
+    /// two values, with a value and cases, with cases and no otherwise, an
+    /// otherwise with no case or written twice, a case with no value, no map,
+    /// a name that is no identifier, a name mapped twice, a prophecy or a
+    /// clause declared twice, a missing spec; or a document with neither a
+    /// guarantee nor a refinement.
+    #[test]
+    fn a_refinement_written_otherwise_is_refused() {
+        let refines = |inner: &str| {
+            format!(
+                r#"<sce:refines req="REF-1" src="TurnstileService.tla" spec="Spec">{inner}</sce:refines>"#
+            )
+        };
+        let paid = r#"<sce:map name="paid" expr="coins"/>"#;
+        let guarantee =
+            r#"<sce:guarantee><sce:always req="TURN-1" cond="!In('unlocked')"/></sce:guarantee>"#;
+        let control = properties_text(&format!("{guarantee}{}", refines(paid)));
+        assert!(
+            crate::forge::parser::parse_forge_with_imports(
+                &control,
+                crate::DocumentLabel::symmetric("turnstile_properties"),
+            )
+            .is_ok(),
+            "the control: a guarantee beside a refinement is taken"
+        );
+        let refused = [
+            (
+                format!("{}{}", refines(paid), refines(paid)),
+                "a second refinement",
+            ),
+            (
+                format!(
+                    "{guarantee}{}",
+                    refines(paid).replace(r#"req="REF-1""#, r#"req="TURN-1""#)
+                ),
+                "a req a property states",
+            ),
+            (
+                refines(r#"<sce:map name="paid" expr="coins" value="0"/>"#),
+                "a map with two values",
+            ),
+            (
+                refines(
+                    r#"<sce:map name="paid" expr="coins"><sce:case when="true" expr="1"/></sce:map>"#,
+                ),
+                "a map with a value and cases",
+            ),
+            (
+                refines(r#"<sce:map name="paid"><sce:case when="true" expr="1"/></sce:map>"#),
+                "cases with no otherwise",
+            ),
+            (
+                refines(r#"<sce:map name="paid"><sce:otherwise expr="1"/></sce:map>"#),
+                "an otherwise with no case",
+            ),
+            (
+                refines(
+                    r#"<sce:map name="paid"><sce:case when="true" expr="1"/><sce:otherwise expr="1"/><sce:otherwise expr="2"/></sce:map>"#,
+                ),
+                "two otherwise",
+            ),
+            (
+                refines(
+                    r#"<sce:map name="paid"><sce:case when="true"/><sce:otherwise expr="1"/></sce:map>"#,
+                ),
+                "a case with no value",
+            ),
+            (refines(""), "no map"),
+            (
+                refines(r#"<sce:map name="1paid" expr="coins"/>"#),
+                "a name that is no identifier",
+            ),
+            (refines(&format!("{paid}{paid}")), "a name mapped twice"),
+            (
+                refines(&format!(
+                    r#"{paid}<sce:prophecy id="p" predicts="true"/><sce:prophecy id="p" predicts="true"/>"#
+                )),
+                "a prophecy declared twice",
+            ),
+            (
+                refines(&format!(
+                    r#"{paid}<sce:clause action="Pay"/><sce:clause action="Pay"/>"#
+                )),
+                "a clause declared twice",
+            ),
+            (
+                refines(paid).replace(r#" spec="Spec""#, ""),
+                "a refinement with no spec",
+            ),
+            (String::new(), "neither a guarantee nor a refinement"),
+        ];
+        for (body, what) in refused {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &properties_text(&body),
+                crate::DocumentLabel::symmetric("turnstile_properties"),
+            );
+            assert!(parsed.is_err(), "{what} must be refused");
+        }
+    }
+
     /// docs/adr/0115, D15: an exploration of properties that assume the
     /// environment waits names its events and no most. Turns red if `most` is
     /// required again, or if a written most stops being read.

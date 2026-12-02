@@ -1064,6 +1064,62 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0156, D6: the promise module a machine refines, by its path
+       relative to the properties document, the definition that is its
+       specification, and the map of each of its constants and variables to
+       a value of the observation (Abadi and Lamport 1991): an expression or a
+       text, or cases and an otherwise taken in order. A prophecy is a boolean
+       a map may read (Lamport and Merz 2022); a clause names an action of the
+       promise whose steps are exported. Every child is local, as `map` and
+       `case` name other elements globally, and every attribute is optional
+       and a string here: which are required, what a name may be and how many
+       of an element a refinement holds are the parser's rules
+       (`read_refinement`), held once there so each refusal carries its own
+       diagnostic. -->
+  <xs:element name="refines">
+    <xs:complexType>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="map">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="case" minOccurs="0" maxOccurs="unbounded">
+                <xs:complexType>
+                  <xs:attribute name="when" type="xs:string"/>
+                  <xs:attribute name="expr" type="xs:string"/>
+                  <xs:attribute name="value" type="xs:string"/>
+                </xs:complexType>
+              </xs:element>
+              <xs:element name="otherwise" minOccurs="0" maxOccurs="unbounded">
+                <xs:complexType>
+                  <xs:attribute name="expr" type="xs:string"/>
+                  <xs:attribute name="value" type="xs:string"/>
+                </xs:complexType>
+              </xs:element>
+            </xs:sequence>
+            <xs:attribute name="name" type="xs:string"/>
+            <xs:attribute name="expr" type="xs:string"/>
+            <xs:attribute name="value" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="prophecy">
+          <xs:complexType>
+            <xs:attribute name="id" type="xs:string"/>
+            <xs:attribute name="predicts" type="xs:string"/>
+            <xs:attribute name="when" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="clause">
+          <xs:complexType>
+            <xs:attribute name="action" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:choice>
+      <xs:attribute name="req" type="xs:string"/>
+      <xs:attribute name="src" type="xs:string"/>
+      <xs:attribute name="spec" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <!-- The events that may come from outside, one `event` each, and the
        most that come in one run, which an exploration of properties that
        assume `arrival when="settled"` does not write. `event` is local, as

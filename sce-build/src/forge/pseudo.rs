@@ -349,7 +349,9 @@ use crate::forge::model::{
     SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
     TlvTerminateStrategy, TransformModel, ValidatorModel, WorkerModel,
 };
-use crate::forge::model::{ExplorationModel, PropertiesModel, Property, PropertyForm};
+use crate::forge::model::{
+    ExplorationModel, PropertiesModel, Property, PropertyForm, PropertyRefinement, RefinementValue,
+};
 use crate::forge::model::{HoleKind, InductiveModel, MemberBody, TemplatePart, UnionModel};
 use crate::forge::model::{
     TestCaseModel, TestConfigurationModel, TestMatcher, TestMatcherForm, TestPortTypeModel,
@@ -2263,8 +2265,59 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
                 }
             });
         }
+        if let Some(refinement) = &m.refinement {
+            render_refinement(out, refinement);
+        }
     });
     out.nodes
+}
+
+/// The refinement of [`render_properties`] (docs/adr/0156, D6): the promise
+/// and its specification, one line per map with each case under it, then
+/// each prophecy and each clause. A value is the last of its line.
+fn render_refinement(out: &mut Out<'_>, refinement: &PropertyRefinement) {
+    out.line(&format!(
+        "refines {} {} spec {}",
+        text(&refinement.req),
+        text(&refinement.src),
+        text(&refinement.spec)
+    ));
+    let value = |value: &RefinementValue| match value {
+        RefinementValue::Expr(expr) => format!("expr {}", text(expr)),
+        RefinementValue::Text(written) => format!("value {}", text(written)),
+    };
+    out.nested(|out| {
+        for map in &refinement.maps {
+            if map.cases.is_empty() {
+                out.line(&format!(
+                    "map {} {}",
+                    text(&map.name),
+                    value(&map.otherwise)
+                ));
+                continue;
+            }
+            out.line(&format!("map {}", text(&map.name)));
+            out.nested(|out| {
+                for case in &map.cases {
+                    out.line(&format!("case when {}", text(&case.when)));
+                    out.nested(|out| out.line(&value(&case.then)));
+                }
+                out.line(&format!("otherwise {}", value(&map.otherwise)));
+            });
+        }
+        for prophecy in &refinement.prophecies {
+            out.line(&format!("prophecy {}", text(&prophecy.id)));
+            out.nested(|out| {
+                out.line(&format!("predicts {}", text(&prophecy.predicts)));
+                if let Some(when) = &prophecy.when {
+                    out.line(&format!("when {}", text(when)));
+                }
+            });
+        }
+        for clause in &refinement.clauses {
+            out.line(&format!("clause {}", text(&clause.action)));
+        }
+    });
 }
 
 /// One property of [`render_properties`].

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D6: the turnstile of the properties judge's fixture with
+     one transition altered: a coin unlocks it and is not counted, so the
+     gate opens with nothing paid, which no step of the promise does. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="turnstile_unpaid" initial="locked">
+  <datamodel>
+    <data id="coins" expr="0"/>
+  </datamodel>
+  <state id="locked">
+    <transition event="coin" target="unlocked"/>
+  </state>
+  <state id="unlocked">
+    <onentry>
+      <send event="relock" delay="5s"/>
+    </onentry>
+    <transition event="coin">
+      <assign location="coins" expr="coins + 1"/>
+    </transition>
+    <transition event="push" target="locked"/>
+    <transition event="relock" target="locked"/>
+  </state>
+</scxml>
