@@ -13,7 +13,11 @@
   it, and its host is told the child's 50 ms as the time until the next tick.
   Once the child ended, a send to `#_echo` reaches nobody and raises
   `error.communication`, answered in `talking`; in `idle` nothing answers it,
-  and it is counted as an unhandled error.
+  and it is counted as an unhandled error. On `close` the parent sends `quit`,
+  which the child answers with `quitting` and then `pong`, both reaching its
+  parent's external queue in the same call; `quitting` ends the parent's run in
+  `gone`, cancelling the child, and `pong`, still waiting there, is counted as
+  never looked at.
 
   Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
   which drives the printed body and Engine<P> side by side, by
@@ -51,6 +55,10 @@
               <transition event="poke">
                 <send target="#_parent" event="poked"/>
               </transition>
+              <transition event="quit">
+                <send target="#_parent" event="quitting"/>
+                <send target="#_parent" event="pong"/>
+              </transition>
               <transition event="bye" target="over"/>
             </state>
             <final id="over"/>
@@ -78,7 +86,12 @@
       <transition event="error.communication">
         <sce:action name="unreachable" effect="notice"/>
       </transition>
+      <transition event="close">
+        <send target="#_echo" event="quit"/>
+      </transition>
+      <transition event="quitting" target="gone"/>
       <transition event="leave" target="idle"/>
     </state>
   </state>
+  <final id="gone"/>
 </scxml>

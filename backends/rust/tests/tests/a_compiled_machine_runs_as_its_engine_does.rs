@@ -72,7 +72,8 @@
 // copy of every external event and ticked on its parent's manual clock, whose
 // deadline is its parent's, with sends to it once it ended raising
 // error.communication, answered in one state and counted as unhandled in
-// another; and children started in the order their states were entered. Both
+// another, and whose word ends its parent's run while another of its words
+// waits, counted as never looked at; and children started in the order their states were entered. Both
 // forms run on a manual clock from 0, and after every call they must show the
 // same instant, deadlines and counts besides the host calls. One document
 // whose invocation's argument can fail as its child starts is held to be
@@ -2079,7 +2080,12 @@ fn a_compiled_parent_talks_with_its_child_as_its_engine_does() {
     );
     let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
     let driven = drive("invoke_talk", &engine, &compiled, &inputs);
+    // Every input in each of the three states the walk reaches by the parent's
+    // state: `idle`, `talking` and `gone`, where `quitting` ends the run.
+    // Whether the child has ended is no part of the parent's state, so
+    // `talking` after `finish` is reached by the seeded runs alone.
     assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.host_calls >= 4, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
     assert!(driven.unhandled >= 1, "{driven:?}");
@@ -2129,6 +2135,20 @@ fn a_compiled_parent_talks_with_its_child_as_its_engine_does() {
             Call::Unreachable,
         ]
     );
+
+    // A second run: `close` has the child answer `quitting` and then `pong`,
+    // both queued in the same call. `quitting` ends the run in `gone`, and
+    // `pong`, still waiting, is counted as never looked at.
+    let mut machine = on_manual_clock!(InvokeTalkMachine::new(InvokeTalkPolicy::new(
+        Host::default()
+    )));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    machine.process_event(event("close"));
+    assert_eq!(machine.terminal_state(), Some(InvokeTalkState::Gone));
+    assert_eq!(machine.unseen_external_events(), 1);
+    assert_eq!(machine.discarded_external_events(), 0);
+    assert!(machine.policy().actions().calls().is_empty());
 }
 
 #[test]

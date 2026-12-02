@@ -519,8 +519,8 @@ Recorded as built, before its measurement; it states no verdict.
   (children heard from as they start and as they end, handed an argument and named by the id their start writes;
   cancelled by the exit of their state, after they started and before; talked to, forwarded a copy of every external
   event and ticked, with sends to an ended child raising `error.communication`, answered in one state and unhandled in
-  another; started in the order their states were entered), and holds `invoke_argument_fails` to be printed over its
-  tables.
+  another, and a child's word ending its parent's run while another of its words waits, counted as never looked at;
+  started in the order their states were entered), and holds `invoke_argument_fails` to be printed over its tables.
 
 ##### Why the shell is shared
 
