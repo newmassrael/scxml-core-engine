@@ -570,8 +570,10 @@ fn main() {
     };
 
     // The completion lifted as the engine lifts it: the page opened into the
-    // union, one value of each case.
-    let mut payload = view::ViewPayload::default();
+    // union, one value of each case. The payload holds a page at its bound, so
+    // it is kept in a heap slot and read where it stands, as the engine keeps
+    // and reads its own (docs/adr/0175, D6).
+    let mut payload = Box::<view::ViewPayload>::default();
     if let Err(why) = <view::ViewPolicy as StatePolicy>::lift_event_payload(
         view::ViewEvent::DoneInvokePage,
         &result.wire(),
@@ -579,9 +581,8 @@ fn main() {
     ) {
         panic!("the completion is refused: {why:?}");
     }
-    let read = match payload {
-        view::ViewPayload::DoneInvokePage(read) => read,
-        other => panic!("the completion is lifted into no payload of its event: {other:?}"),
+    let view::ViewPayload::DoneInvokePage(read) = &*payload else {
+        panic!("the completion is lifted into no payload of its event: {payload:?}");
     };
     assert_eq!(read.error.as_str(), "", "the read did not fail");
     assert_eq!(read.horizon, 2, "the horizon is the host's");
