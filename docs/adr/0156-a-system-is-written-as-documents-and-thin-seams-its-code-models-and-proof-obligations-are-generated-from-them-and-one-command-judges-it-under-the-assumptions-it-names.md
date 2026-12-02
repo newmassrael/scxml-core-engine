@@ -9,6 +9,9 @@
   agents write are often flaky, so apply the north star outside the product too), relayed by the same consumer's
   session with two needs, both general: a simulation host that runs generated machines from one seed (D15), and the
   paths of a generated model exported as tests (D16). The Order of work places them.
+- Amended 2026-12-02 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), in building D16 for one machine (order step 3a): what D16 leaves unsaid
+  is decided in "Amended in building D16".
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -915,6 +918,51 @@ is called. Each is decided by the textbook reading named with it.
 7. **Limits.** A fairness of the promise asks TLC for `ENABLED` of an instantiated action; where TLC cannot compute
    it, the run says so and the refinement is not judged. A clause's action takes no parameter; a promise quantifies
    inside one definition instead. The digest of the properties covers every module of the promise.
+
+## Amended in building D16
+
+D16 decides that a machine's paths are chosen by a stated criterion, written as scenarios every lane replays, and
+that a suite of none or a lane that replayed none is refused. Where it is silent, building it for one machine
+(`sce-codegen formal paths`, `sce-build/src/formal/paths.rs`) decided as follows.
+
+1. **The criterion is a set of trap properties.** Each goal (a row of the transition table) has a trap, the invariant
+   that the goal is never met; the run TLC gives of its violation is a path that meets it (Gargantini and Heitmeyer,
+   ESEC/FSE 1999; the survey of Fraser, Wotawa and Ammann, STVR 2009). TLC searches breadth first with one worker, so
+   the run is a shortest one and the same on every machine. The goals are taken in the order of the table, and a goal
+   a path already chosen meets gets no search: the suite is chosen greedily, and is not claimed to be the smallest,
+   since the smallest is a set cover (Karp 1972).
+2. **A path ends where a lane's run ends.** Each lane's harness gives an input once the machine has taken every step
+   it can, and runs it to rest, so a path ends at a quiet state: the machine has settled (Appendix D's `Settled`) or
+   its session has ended. What a path meets is kept by a history variable `met` (Abadi and Lamport, TCS 1991), the
+   goals met since the machine was last quiet, which takes every step and refuses none. It is written into the
+   properties module only when paths are chosen, so the module the properties judge reads is unchanged.
+3. **The paths are drawn under the assumptions.** The search runs over the properties module's `PSpec`, whose
+   arrivals the properties document's assumptions restrict (D1; Abadi and Lamport, TOPLAS 1995), within the
+   exploration of the same machine. So `formal paths` reads the properties document beside the exploration, and a
+   path is a behaviour the environment the document names can give.
+4. **The bound that cut a goal is the one a verdict names.** A trap that holds is the search's answer that no path
+   within the exploration meets the goal: the goal is listed with each bound the search reached (the most events from
+   outside, or a queue's capacity), or as met by no path in the whole space where none was reached (ADR 0115 D15).
+   A trap the search does not answer is `formal/verdict`, and no suite is written.
+5. **The suite is a committed record.** A directory holds `suite.json`
+   (`schemas/sce-formal-paths.v1.schema.json`, pre-release): each goal and what became of it, each path with its
+   length and the goals it meets, and the digests of the machine, the properties and the exploration; and beside it
+   each path as `<name>.scenario.json`, which every lane replays and `replay.rs` judges as it judges D15's
+   scenarios. The record carries no `generator` stamp and no digest of the judge: a stamp would move every committed
+   suite with each change of the generator's sources though no path moved. A judge that would choose other paths is
+   found by writing the suite again and holding it to the committed one, which the formal gate does.
+6. **None is refused by one code.** `formal/no-paths` (exit 1) refuses a selection that came back empty (a machine with
+   no row, or no row any path within the exploration meets), before anything is written; and a lane whose runs of a
+   suite are none. A path one lane did not replay, or replayed otherwise, is `formal/verdict`, as `replay.rs` says.
+7. **The clauses of D6 join as a second kind of goal.** `met` is a record with a field per kind of goal, now `rows`.
+   A clause brought into play adds a field `clauses` and a trap `~(Quiet /\ c \in met.clauses)` per clause; the goal
+   enum of `paths.rs` gains its variant, and the record's goals name their kind. Nothing of the rows' traps, the
+   selection or the record changes.
+8. **Not built here.** The behaviours drawn at random from the model, which D16's Status names, are not chosen by a
+   criterion of coverage, and are left out; so is a deployment's paths, which wait on D15's host.
+
+**Not checked against their texts for this amendment:** Gargantini and Heitmeyer 1999; Fraser, Wotawa and Ammann
+2009; Karp 1972; Yu, Manolios and Lamport, CHARME 1999, for TLC's breadth-first search giving a shortest run.
 
 ## Sources
 

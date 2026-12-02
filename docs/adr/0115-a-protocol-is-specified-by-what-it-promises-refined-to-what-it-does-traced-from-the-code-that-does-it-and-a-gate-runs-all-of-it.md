@@ -35,6 +35,10 @@
 - Amended by: ADR 0162 (2026-11-29): D15's "a real number" with no translation is a binary one; a decimal is
   translated as its integer coefficient where its coefficients stay within TLC's integers, and refused by name
   (`Construct::Decimal`) where they do not.
+- Amended by: ADR 0156 D16 (2026-12-02, the main session under the owner's standing rule): D8's converse gains the
+  paths that take every row of a machine's transition table, chosen by trap properties under D15's assumptions and
+  replayed by every lane as D15's scenarios are; a selection of none, or a lane that replayed none, is refused
+  (`formal/no-paths`).
 - Amended by: ADR 0156 D17 (2026-11-29, accepted with the review's amendments): D7's generator translates a
   `sce-static` document's typed values (integers of every width, enums, records, unions, optional values, lists, texts
   as code points, byte strings, maps in put order, sets), its checked expressions, its statements, its events' data,
