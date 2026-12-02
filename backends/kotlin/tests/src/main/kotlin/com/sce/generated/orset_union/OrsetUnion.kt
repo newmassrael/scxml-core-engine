@@ -21,6 +21,8 @@ import com.sce.generated.orset_entry.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0x24dcea9de13c4f3buL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_24dcea9de13c4f3b: ULong = 0x24dcea9de13c4f3buL
 
 fun orsetUnion(a: List<OrsetEntryPayload>, b: List<OrsetEntryPayload>): com.sce.forge.runtime.AlgorithmResult<List<OrsetEntryPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

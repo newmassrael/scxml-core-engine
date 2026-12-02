@@ -21,6 +21,8 @@ import com.sce.generated.text_slot.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0xbb79893ae8ff05aauL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_bb79893ae8ff05aa: ULong = 0xbb79893ae8ff05aauL
 
 fun slotTitled(title: String, slots: List<TextSlotPayload>): Boolean {
     var found: Boolean = false

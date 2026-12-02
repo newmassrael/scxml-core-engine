@@ -22,6 +22,8 @@ import com.sce.generated.causal_admission.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0x2f8adebf1d7b3f79uL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_2f8adebf1d7b3f79: ULong = 0x2f8adebf1d7b3f79uL
 
 fun causalAdmit(delivered: List<CausalEntryPayload>, dot: CausalEntryPayload, context: List<CausalEntryPayload>): com.sce.forge.runtime.AlgorithmResult<CausalAdmission> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

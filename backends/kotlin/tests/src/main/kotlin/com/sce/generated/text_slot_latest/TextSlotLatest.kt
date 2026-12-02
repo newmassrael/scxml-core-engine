@@ -21,6 +21,8 @@ import com.sce.generated.text_slot.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0xffaa190a07e30df2uL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_ffaa190a07e30df2: ULong = 0xffaa190a07e30df2uL
 
 fun textSlotLatest(a: TextSlotPayload, b: TextSlotPayload): TextSlotPayload {
     var out = TextSlotPayload(slot = a.slot, version = a.version, text = a.text)

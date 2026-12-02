@@ -15,6 +15,12 @@
 
 import SceForgeRuntime
 
+/// The digest of the document this unit is generated from again, by name (docs/adr/0174):
+/// Swift compares no two constants as it compiles, so a unit of another module that names
+/// this one by its path imports this type, which a unit of another revision of the document
+/// does not declare.
+public enum SceDocumentDigest_TextSlotRetitled_8efa6e5bdb979d7a {}
+
 public enum TextSlotRetitled {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
