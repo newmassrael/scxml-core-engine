@@ -74,7 +74,7 @@ void {{ _t }}_compiled_observe_transition(const {{ _t }}_compiled_t *sm,
 {% elif compiled %}
 /* ── docs/adr/0168: the walk printed as the document's own transitions ── */
 /* This document is of the class the C11 backend prints as its own transitions
-   (docs/adr/0168, stage 2): beside the walk over its tables, the machine above
+   (docs/adr/0168, stages 2 and 3): beside the walk over its tables, the machine above
    is printed with a walk of the transitions its plan names
    (c/compiled_walk.jinja2), which runs over the same struct and inside the same
    main event loop. `{{ _t }}_compiled_t` is that struct, and each door
