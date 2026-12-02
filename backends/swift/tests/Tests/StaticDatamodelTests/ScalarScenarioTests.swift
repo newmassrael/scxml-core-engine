@@ -174,6 +174,38 @@ private func cancelExpr() -> Machine {
     )
 }
 
+/// docs/adr/0172, D1 to D4: a lease re-armed lazily. The recording host answers the input
+/// `heard_ms` the value the scenario gave it last, and the machine reads it, and the instant
+/// its turn opened at, from the sample it takes as each turn opens; the replay starts it once
+/// the host holds the scenario's first value.
+private func lease() -> Machine {
+    let host = RecordingStaticLeaseActions()
+    let policy = StaticLeasePolicy(actions: host)
+    return drive(
+        policy,
+        variables: [
+            "lease_ms": { integer(policy.vLeaseMs) },
+            "rearmed": { integer(policy.vRearmed) },
+            "before": { integer(policy.vBefore) },
+            "after": { integer(policy.vAfter) },
+        ],
+        hostCalls: {
+            defer { host.clear() }
+            return host.calls.map { call in
+                switch call {
+                case .hear: return hostCall("hear")
+                }
+            }
+        },
+        input: { name, value in
+            guard name == "heard_ms", case .number(let digits) = value, let heard = UInt64(digits) else {
+                preconditionFailure("static_lease declares one input, `heard_ms`, a uint64, not `\(name)` = \(value)")
+            }
+            host.setHeardMs(heard)
+        }
+    )
+}
+
 private func invoke() -> Machine {
     let policy = StaticInvokePolicy()
     return drive(policy, variables: ["completed": { integer(policy.completed) }])
@@ -1728,6 +1760,14 @@ private func recordBytes() -> Machine {
 
 @Test func aCancelNamesTheSendItRemovesByAComputedId() {
     replay("static_cancel_expr", cancelExpr())
+}
+
+// The lease is armed one lease after the host's word, from the instant the turn opened at;
+// when it comes due late it is re-armed for the same absolute instant, and it expires one
+// lease after the last receipt exactly. A probe reads the input before and after the host's
+// act, both the turn's one sample (docs/adr/0172, D2).
+@Test func aLeaseIsReArmedLazilyFromTheTurnsSample() {
+    replay("static_lease", lease())
 }
 
 @Test func aChildSessionIsStartedDrivenAndEndedByItsParent() {
