@@ -1010,6 +1010,19 @@ where
         self.raise(raised);
     }
 
+    /// Raise `event`, an `error.*` event the processor raises, with the
+    /// `reason` and the `detail` [`EventWithMetadata::platform_error`]
+    /// records, the event built in this call's frame as
+    /// [`EngineState::raise_platform_error`] builds it (docs/adr/0175, D8) and
+    /// queued by [`raise`](Self::raise), which refuses it past the depth of an
+    /// error cascade: the call printed content raises a platform error by. The
+    /// printed body's.
+    #[doc(hidden)]
+    #[cfg_attr(debug_assertions, inline(never))]
+    pub fn raise_platform_error(&mut self, event: E, reason: crate::ErrorReason, detail: &str) {
+        self.raise(EventWithMetadata::platform_error(event, reason, detail));
+    }
+
     /// Whether the macrostep now running was stopped at the budget: the inner
     /// loop takes nothing more until an external event begins the next one.
     /// The printed body's.
@@ -1354,6 +1367,13 @@ where
     /// queue, behind what waits there.
     fn raise_external_with_meta(&mut self, event: SessionEvent<Self>) {
         self.invokes.external.push_back(event);
+    }
+
+    /// An error an invocation raised, built and queued as the run's own.
+    fn raise_platform_error(&mut self, event: E, reason: crate::ErrorReason, detail: &str) {
+        CompiledRun::<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>, C>::raise_platform_error(
+            self, event, reason, detail,
+        );
     }
 
     /// The run's clock, which a child started now reads.
