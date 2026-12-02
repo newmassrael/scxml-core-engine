@@ -1331,7 +1331,7 @@ pub fn check(
                 None => (report.out)(&format!("ok   {}: {}", run.config, run.expect)),
                 Some(why) => {
                     (report.out)(&format!("FAIL {}: {why}", run.config));
-                    (report.detail)(&tail_lines(&output, 25));
+                    (report.detail)(&tlc::reported(&output, 25));
                     failures.push(format!("{}: {why}", run.config));
                 }
             }

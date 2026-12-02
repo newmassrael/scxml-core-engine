@@ -555,11 +555,6 @@ pub fn replay(space: &Space, encoding: &Encoding, trace: &RunTrace) -> Result<Re
     Ok(Replayed::Accepted)
 }
 
-fn tail_lines(output: &str, count: usize) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    lines[lines.len().saturating_sub(count)..].join("\n")
-}
-
 /// The tools a check runs: TLC on the pinned Java runtime, given the
 /// `resources` the judge was, and Storm.
 struct Tools<'a> {
@@ -630,7 +625,7 @@ fn same_graph(
         write_graph: true,
     })?;
     if answer.status != tlc::HOLDS {
-        (report.detail)(&tail_lines(&answer.output, 25));
+        (report.detail)(&tlc::reported(&answer.output, 25));
         return Ok(Err(format!(
             "TLC answered {} where it was to write the graph of {}",
             answer.status, decl.module

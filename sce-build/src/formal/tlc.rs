@@ -128,6 +128,50 @@ pub fn violated_invariants(output: &str) -> Vec<String> {
     found
 }
 
+/// The most lines of one block TLC opens with `Error:` that a report shows.
+const ERROR_BLOCK_LINES: usize = 60;
+
+/// What a report shows of TLC's `output`: its last `count` lines, and before
+/// them each block above those lines that TLC opened with a line `Error:`.
+/// TLC names an error there (what it could not evaluate, and the expressions
+/// it was evaluating when it could not) and prints the behaviour that reached
+/// it after, so the last lines of a run that ended in an error of its own (an
+/// evaluation error, 75; a parse or semantic error, 150 to 153; a failure of
+/// the tool, 255) are that behaviour, and say nothing of the error.
+pub fn reported(output: &str, count: usize) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let tail = lines.len().saturating_sub(count);
+    let mut shown: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < tail {
+        if !lines[at].starts_with("Error:") {
+            at += 1;
+            continue;
+        }
+        let end = (at + 1..tail)
+            .find(|&next| ends_error_block(lines[next]))
+            .unwrap_or(tail)
+            .min(at + ERROR_BLOCK_LINES);
+        shown.extend_from_slice(&lines[at..end]);
+        at = end;
+    }
+    if !shown.is_empty() {
+        shown.push("...");
+    }
+    shown.extend_from_slice(&lines[tail..]);
+    shown.join("\n")
+}
+
+/// Whether `line` begins what follows a block TLC opened with `Error:`: the
+/// next such block, a state of the behaviour it prints, or the counts and
+/// the time it ends with.
+fn ends_error_block(line: &str) -> bool {
+    line.starts_with("Error:")
+        || line.starts_with("State ")
+        || line.contains(" states generated")
+        || line.starts_with("Finished in")
+}
+
 /// Read the workers a judge is given: a count of at least one, or `auto`,
 /// every processor this process may run on
 /// ([`std::thread::available_parallelism`], which reads the processors the
@@ -451,6 +495,61 @@ fn java_command(run: &Run<'_>, work: &Path) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run that ended in an evaluation error: the message, the expressions
+    /// TLC was evaluating, then the behaviour that reached it, longer than
+    /// the lines a report keeps.
+    const EVALUATION_ERROR: &str = "Starting... (2026-12-02 18:27:21)
+Computing initial states...
+Error: TLC threw an unexpected exception.
+This was probably caused by an error in the spec or model.
+The exception was a java.lang.RuntimeException
+: Attempted to apply function:
+<<1, 2>>
+to argument 3, which is not in the domain of the function.
+The error occurred when TLC was evaluating the nested
+expressions at the following positions:
+0. Line 26, column 9 to line 29, column 22 in M
+1. Line 103, column 31 to line 103, column 110 in Checked
+
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\\ x = 1
+/\\ y = 2
+State 2: <Next line 9, col 1 to line 9, col 20 of module M>
+/\\ x = 2
+/\\ y = 3
+67 states generated, 67 distinct states found, 67 states left on queue.
+Finished in 01s at (2026-12-02 18:27:22)";
+
+    /// Turns red if the report of a run that ended in an error of TLC's own
+    /// is its last lines alone (the behaviour, which says nothing of the
+    /// error), or the report of a run with no error gains anything.
+    #[test]
+    fn a_report_carries_the_error_tlc_named_above_its_last_lines() {
+        let shown = reported(EVALUATION_ERROR, 4);
+        for expected in [
+            "Error: TLC threw an unexpected exception.",
+            "to argument 3, which is not in the domain of the function.",
+            "The error occurred when TLC was evaluating the nested",
+            "1. Line 103, column 31 to line 103, column 110 in Checked",
+            "Error: The behavior up to this point is:",
+            "...\n/\\ x = 2\n/\\ y = 3\n67 states generated",
+        ] {
+            assert!(shown.contains(expected), "missing {expected:?} in\n{shown}");
+        }
+        assert!(!shown.contains("State 1:"), "{shown}");
+        assert!(!shown.contains("Computing initial states"), "{shown}");
+        let held = "Model checking completed. No error has been found.\n\
+                    9 states generated, 5 distinct states found, 0 states left on queue.\n\
+                    Finished in 00s";
+        assert_eq!(
+            reported(held, 2),
+            "9 states generated, 5 distinct states found, 0 states left on queue.\nFinished in 00s"
+        );
+        let long = format!("Error: x\n{}\nend", "a\n".repeat(100));
+        assert_eq!(reported(&long, 1).lines().count(), ERROR_BLOCK_LINES + 2);
+    }
 
     #[test]
     fn the_workers_are_a_count_and_never_tlcs_auto() {
