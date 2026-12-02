@@ -584,12 +584,13 @@ fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
          codec named, its fields aside"
     );
 
-    // The ZInt extension is cold and read by the walker over its table
-    // (docs/adr/0155); its one call is placed by its sites as any body read.
+    // The ZInt extension is cold and read by the runtime's one interpreter over
+    // the table of its value's layout (docs/adr/0180, D3); its one call is
+    // placed by its sites as any body read.
     let code = rust_with("codec_zenoh_ext_zint", &options);
     let (before, body) = eager_body_read("codec_zenoh_ext_zint", &code);
     assert!(
-        body.contains("::read_table(cursor, &CODEC_ZENOH_EXT_ZINT_FIELDS, "),
+        body.contains("::sce_forge_runtime::table::read_in_place(cursor, _out);"),
         "codec_zenoh_ext_zint is cold and not read by its table:\n{body}"
     );
     assert_eq!(
@@ -928,8 +929,9 @@ fn a_body_within_a_length_is_read_held_in_place_at_a_hot_site() {
 /// of line (docs/adr/0173 decision 3): the forms held in place are printed for
 /// hot bodies alone, a cold scan of a hot entry's chain reads by the list's one
 /// walk, and no golden of a build that names none moves (docs/adr/0140). A cold
-/// codec read by the walker over the table of its fields declares what it
-/// declares with no codec named, and only its read differs (docs/adr/0155).
+/// codec read through the table of its value's layout declares what it
+/// declares with no codec named, and only its reads and writes differ
+/// (docs/adr/0180, D2 and D3).
 #[test]
 fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
     let declarations = |code: &str| -> Vec<String> {
@@ -954,7 +956,7 @@ fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
             "codec_zenoh_wireexpr",
         ] {
             let (code, plain) = (rust_with(name, &hot), rust_with(name, &cold));
-            if code.contains("::read_table(cursor, &") {
+            if code.contains("::sce_forge_runtime::table::read") {
                 assert_eq!(
                     declarations(&code),
                     declarations(&plain),
