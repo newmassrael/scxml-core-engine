@@ -20,8 +20,11 @@
 //! `backends/rust/tests/tests/a_union_payload_is_read_by_its_tag.rs` over the
 //! committed machine.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::rust_policy::put_of;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 
 fn fixture() -> PathBuf {
@@ -150,8 +153,11 @@ fn a_union_variable_is_written_where_its_case_is_proven_and_taken_whole() {
     holds(
         &code,
         &[
-            &format!("let built: {UNION} = {UNION}::Rect(StaticUnionRectRecord {{ width: "),
-            &format!("let kept: Option<{UNION}> = None;"),
+            &format!(
+                "{}{UNION}::Rect(StaticUnionRectRecord {{ width: ",
+                put_of("built")
+            ),
+            &format!("{}None);", put_of("kept")),
             "self.built.proven_rect_mut().width = ",
             "self.built.proven_rect().width",
             "self.kept = Some(ev.one.clone());",

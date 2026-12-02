@@ -3771,7 +3771,10 @@ fn a_rust_machine_hands_its_seed_to_an_algorithm_that_builds_a_map() {
         );
     }
     assert!(
-        machine.contains("sce_algorithm_seed: sce_map_seeds.draw(),"),
+        machine.contains(&format!(
+            "{}sce_map_seeds.draw());",
+            common::rust_policy::put_of("sce_algorithm_seed")
+        )),
         "the machine draws its algorithms' seed where it is built:\n{machine}"
     );
 }
