@@ -31,6 +31,10 @@
 //!   parameters, and each with a run that shows it can fail ([`inductive`],
 //!   ADR 0115, D3). Apalache judges them; a model that extends the standard
 //!   module `Apalache` is read by TLC with the pinned Apalache's.
+//! - A module may state THEOREMS, each an invariant proved by TLAPS for every
+//!   size on a skeleton the judge generates ([`theorems`], ADR 0179). This
+//!   judge holds their declaration to the modules beside the manifest; the
+//!   judge of theorems (`sce-codegen formal theorems`) runs tlapm.
 //!
 //! The manifest is complete in both directions: every configuration and module
 //! beside it is declared, every PART of a model (a constant whose value switches
@@ -51,6 +55,7 @@ use serde_json::Value;
 
 use super::document_model::SEMANTICS_MODULES;
 use super::inductive::{self, Inductive};
+use super::theorems::{self, Theorem};
 use super::tlc;
 use super::toolchain;
 use super::FormalError;
@@ -71,6 +76,7 @@ const MODULE_KEYS: &[&str] = &[
     "no_progress",
     "possible",
     "inductive",
+    "theorems",
 ];
 const RUN_KEYS: &[&str] = &[
     "config",
@@ -126,6 +132,10 @@ pub struct Model {
     /// length of execution (docs/adr/0115, D3; [`inductive`]).
     #[serde(default)]
     pub inductive: Vec<Inductive>,
+    /// The theorems of the model, each proved by TLAPS for every size on the
+    /// skeleton the judge generates (docs/adr/0179, D3; [`theorems`]).
+    #[serde(default)]
+    pub theorems: Vec<Theorem>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -564,7 +574,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
             {
                 problems.push(format!("{name}: an abstract module nothing refines"));
             }
-            if !model.inductive.is_empty() {
+            if !model.inductive.is_empty() || !model.theorems.is_empty() {
                 problems.push(format!(
                     "{name}: an abstract module has no step to prove an invariant of; what refines it has"
                 ));
@@ -815,13 +825,21 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .collect();
+    problems.extend(theorems::declared(manifest, formal));
     let declared_modules: BTreeSet<&str> = modules.iter().copied().collect();
+    // The assumptions and the lemmas of a theorem are declared by the theorem
+    // that names them; a module of its skeleton is generated, never beside the
+    // manifest (`theorems::declared`).
+    let proof_modules = theorems::declared_modules(manifest);
     // A module of the semantics is the judge's, which it stages into every
     // run: the manifest may declare it (as what a model refines), and need
     // not (`document_model::SEMANTICS_MODULES`).
     let semantics: BTreeSet<&str> = SEMANTICS_MODULES.iter().map(|(name, _)| *name).collect();
     for stem in &on_disk_stems {
-        if !declared_modules.contains(stem.as_str()) && !semantics.contains(stem.as_str()) {
+        if !declared_modules.contains(stem.as_str())
+            && !semantics.contains(stem.as_str())
+            && !proof_modules.contains(stem)
+        {
             problems.push(format!(
                 "{stem}.tla: a module the manifest does not declare"
             ));

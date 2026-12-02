@@ -192,7 +192,7 @@ pub fn answer_judged(run: &InductiveRun, obligation: Obligation, status: i32) ->
     }
 }
 
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     let mut chars = text.chars();
     chars
         .next()

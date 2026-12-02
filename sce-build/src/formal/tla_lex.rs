@@ -194,6 +194,9 @@ pub struct Module {
     pub extends: Vec<String>,
     /// The modules it instantiates.
     pub instances: Vec<String>,
+    /// The module each definition `P == INSTANCE M ..` instantiates, by the
+    /// name it defines, so `P!Init` is read as `M`'s `Init`.
+    pub instantiated: BTreeMap<String, String>,
     /// The operators it defines, by name.
     pub definitions: BTreeMap<String, Definition>,
     /// The names it gives its theorems and assumptions (`THEOREM T == ..`,
@@ -335,6 +338,13 @@ pub fn read(text: &str) -> Module {
                     if introduced.is_some_and(|w| NAMING_A_FACT.contains(&w)) {
                         module.facts.insert(name);
                     } else {
+                        if let (Some("INSTANCE"), Some(instantiated)) =
+                            (word(outer.get(at + 1)), word(outer.get(at + 2)))
+                        {
+                            module
+                                .instantiated
+                                .insert(name.clone(), instantiated.to_string());
+                        }
                         module.definitions.entry(name).or_insert(Definition {
                             arity,
                             line: outer[named_at].line,
@@ -421,6 +431,57 @@ fn defined_before(words: &[&Lexeme], at: usize) -> Option<(String, usize, usize)
         }
         _ => word(Some(words[before])).map(|name| (name.to_string(), 0, before)),
     }
+}
+
+/// The words that open a theorem.
+const THEOREM_WORDS: &[&str] = &["THEOREM", "LEMMA", "PROPOSITION", "COROLLARY"];
+
+/// The words a step label stands after when it is cited and does not begin a
+/// step: `BY <1>1,\n  <1>2`.
+const CITING: &[&str] = &["BY", "USE", "HIDE", "DEF", "DEFS"];
+
+/// Where a line of a module stands in its proofs: the theorem it is part of,
+/// by its name (or the line it opens on, where it has none), and the last step
+/// begun at or before the line, by its label.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Place {
+    pub theorem: Option<String>,
+    pub step: Option<String>,
+}
+
+/// The place of `line` in the proofs of `text`, which names an obligation a
+/// prover reports by its line: a label begins a step where it is the first
+/// word of its line and is not cited by the word before it.
+pub fn place_of(text: &str, line: usize) -> Place {
+    let words = lex(text);
+    let mut place = Place::default();
+    for (at, lexeme) in words.iter().enumerate() {
+        if lexeme.line > line {
+            break;
+        }
+        match &lexeme.token {
+            Token::Word(w) if THEOREM_WORDS.contains(&w.as_str()) => {
+                place.theorem = match (word(words.get(at + 1)), symbol(words.get(at + 2))) {
+                    (Some(name), Some("==")) => Some(name.to_string()),
+                    _ => Some(format!("at line {}", lexeme.line)),
+                };
+                place.step = None;
+            }
+            Token::Label(label) => {
+                let before = at.checked_sub(1).map(|b| &words[b]);
+                let begins = before.is_none_or(|before| {
+                    before.line < lexeme.line
+                        && symbol(Some(before)) != Some(",")
+                        && !word(Some(before)).is_some_and(|w| CITING.contains(&w))
+                });
+                if begins {
+                    place.step = Some(label.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    place
 }
 
 /// The modules `start` reads, itself first, by `EXTENDS` and `INSTANCE`,
@@ -515,6 +576,45 @@ mod tests {
         assert_eq!(omissions, [("OMITTED", 22), ("AXIOM", 24)]);
         let assumptions: Vec<usize> = module.assumptions.iter().map(|t| t.line).collect();
         assert_eq!(assumptions, [16, 17]);
+    }
+
+    /// Turns red if a definition by `INSTANCE` is not read as the module it
+    /// instantiates, or one by another expression is.
+    #[test]
+    fn a_definition_by_instance_names_the_module_it_instantiates() {
+        let module = read(MODEL);
+        assert_eq!(
+            module.instantiated,
+            BTreeMap::from([("Inst".to_string(), "Other".to_string())])
+        );
+    }
+
+    /// Turns red if a line is placed in another theorem than the one it is
+    /// part of, or in a step that a citation names and that does not begin
+    /// there.
+    #[test]
+    fn a_line_is_placed_in_its_theorem_and_its_step() {
+        let text = "---- MODULE P ----\n\
+            THEOREM First == TRUE\n\
+            <1>1. TRUE\n  OBVIOUS\n\
+            <1>2. QED\n  BY <1>1,\n     <1>1\n\
+            LEMMA TRUE\n\
+            <1>1. QED OBVIOUS\n\
+            ====\n";
+        let at = |line: usize| {
+            let place = place_of(text, line);
+            (place.theorem, place.step)
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(at(1), (None, None));
+        assert_eq!(at(2), (some("First"), None));
+        assert_eq!(at(4), (some("First"), some("<1>1.")));
+        assert_eq!(
+            at(7),
+            (some("First"), some("<1>2.")),
+            "a cited label begins no step"
+        );
+        assert_eq!(at(9), (some("at line 8"), some("<1>1.")));
     }
 
     #[test]

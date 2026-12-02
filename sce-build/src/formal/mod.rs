@@ -13,6 +13,9 @@
 //! - [`models`]: the judge of a models manifest (ADR 0115, D5 and D9).
 //! - [`inductive`]: the inductive invariants a models manifest declares, and
 //!   their judgement for every length of execution (ADR 0115, D3).
+//! - [`theorems`]: the theorems a models manifest declares, each proved by
+//!   TLAPS for every size, and what the judge refuses of them before tlapm
+//!   runs (ADR 0179, D3 and D4).
 //! - [`proofs`]: the judge of a proofs manifest, by Verus (ADR 0115, D10 and D13).
 //! - [`isolation`]: the judge of what changes a check, commit by commit over
 //!   the ranges it is given (ADR 0115, D11).
@@ -68,6 +71,7 @@ pub mod properties;
 pub mod quantities;
 pub mod replay;
 pub mod storm;
+pub mod theorems;
 pub mod tla_lex;
 pub mod tla_print;
 pub mod tla_value;
