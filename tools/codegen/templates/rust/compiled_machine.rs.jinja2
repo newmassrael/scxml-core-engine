@@ -64,6 +64,16 @@
     policy's content functions is handed the run as `engine`, so a `<raise>`
     and a `<send>` to `#_internal` queue their event on it as the engine's do.
 
+    A `<final>` whose entry raises a `done.state` event or evaluates
+    `<donedata>` (`function.final` of `compiled.enter`, docs/adr/0168, stage
+    2, step 4) does so in the function of its entry, after its `<onentry>`,
+    by the one body the engine's entry hook includes
+    (rust/final_entry.rs.jinja2): the done event is raised on the run's
+    internal queue after whatever the `<onentry>` raised, and a top-level
+    `<final>`'s done data is kept in the run (`compiled.done_data`), in the
+    slot of the policy's own type, which the run answers as
+    `donedata_at_final`, the engine's name.
+
     A host names the machine by the alias, whichever form it is, and the
     constant beside it says which.
 #}
@@ -73,11 +83,13 @@
 {% set compiled_event_data = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::EventData<'_>" %}
 {% set timed = compiled and compiled.timed %}
 {% set macrostep = compiled and compiled.macrostep %}
-{% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if macrostep else "")) %}
-{% set run_queue = (", ::sce_rust_runtime::CompiledQueue<" ~ compiled_policy ~ ">" if macrostep else "") %}
-{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ ">" %}
-{% set engine_param = (", engine: &mut " ~ compiled_run if (timed or macrostep) else "") %}
-{% set engine_arg = ("&mut self.run" if (timed or macrostep) else "") %}
+{% set done_data = compiled and compiled.done_data %}
+{% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if (macrostep or done_data) else "")) %}
+{% set run_queue = (", ::sce_rust_runtime::CompiledQueue<" ~ compiled_policy ~ ">" if macrostep else (", ::sce_rust_runtime::Unqueued" if done_data else "")) %}
+{% set run_done = (", <" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::DoneData" if done_data else "") %}
+{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ run_done ~ ">" %}
+{% set engine_param = (", engine: &mut " ~ compiled_run if (timed or macrostep or done_data) else "") %}
+{% set engine_arg = ("&mut self.run" if (timed or macrostep or done_data) else "") %}
 
 // ======================================================================
 // The machine a host names (docs/adr/0159)
@@ -101,6 +113,10 @@ pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}
 // completes a macrostep hands each content function its run as `engine`,
 // which arms and cancels on its delayed-send queue and raises on its internal
 // queue (docs/adr/0168, stage 2).
+{% if done_data %}
+// A top-level <final>'s entry keeps its done data in the run it is handed
+// (docs/adr/0168, stage 2, step 4).
+{% endif %}
 impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% for function in compiled.enter %}
     fn sce_enter_{{ function.number }}(&mut self{{ engine_param }}) {
@@ -116,6 +132,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
         }
 {% endfor %}
+{% if function.final %}
+{% with state = model.states[function.id] %}{% include 'final_entry.rs.jinja2' %}{% endwith %}
+{% endif %}
     }
 
 {% endfor %}
@@ -205,6 +224,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// `macrostep-diagnostics` feature `truncated_macrosteps` and
 /// `last_truncated_macrostep_state`, as `Engine` answers them.
 {% endif %}
+{% if done_data %}
+///
+/// A top-level `<final>` of its document carries `<donedata>`, which its
+/// entry evaluates and keeps in the run (docs/adr/0168, stage 2, step 4):
+/// through `Deref` it answers `donedata_at_final` as `Engine` answers it.
+{% endif %}
 pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
     run: {{ compiled_run }},
@@ -214,9 +239,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% if macrostep %}
     /// Held when a machine is built: the document of a compiled machine that
     /// completes a macrostep is of the compiled class the runtime answers from
-    /// the tables (the row walk, every `<final>` a child of the `<scxml>`
-    /// element) and the policy (an internal queue of a proven depth, no
-    /// invocation), and takes no reactive turn (docs/adr/0148; docs/adr/0168,
+    /// the tables (the row walk) and the policy (an internal queue of a proven
+    /// depth, no invocation), and takes no reactive turn (docs/adr/0148; docs/adr/0168,
     /// stage 2), so the generator's class and the runtime's cannot part in
     /// silence.
     const CLASS: () = assert!(

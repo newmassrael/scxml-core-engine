@@ -17,7 +17,7 @@
 use std::collections::VecDeque;
 use std::mem::MaybeUninit;
 
-use sce_build::document_tables::DocumentTables;
+use sce_build::document_tables::{DocumentTables, StateKind};
 use sce_rust_runtime::helpers::microstep::{Behaviour, Scratch, WalkStep};
 use sce_rust_runtime::helpers::run_store::RunStoreMut;
 use sce_rust_runtime::helpers::state_set::Word;
@@ -174,6 +174,28 @@ impl Behaviour for Machine<'_> {
     fn execute_history_default_content(&mut self, _history: rt::HistoryId) {
         panic!("a document of the class has no <history>")
     }
+}
+
+/// For each state of `doc`, the event its entry raises: `done.state.<parent>`
+/// for a `<final>` child of a compound state, as the machine whose events are
+/// `names` numbers that event among them, and `None` where it numbers none.
+pub fn done_state_events(doc: &DocumentTables, names: &[String]) -> Vec<Option<u16>> {
+    doc.states
+        .iter()
+        .map(|row| {
+            let parent = row.parent?;
+            if row.kind != StateKind::Final
+                || doc.states[usize::from(parent)].kind != StateKind::Compound
+            {
+                return None;
+            }
+            let done = format!("done.state.{}", doc.states[usize::from(parent)].id);
+            names
+                .iter()
+                .position(|name| *name == done)
+                .map(|event| event as u16)
+        })
+        .collect()
 }
 
 /// The buffers a call into the procedures borrows, of the document's sizes.

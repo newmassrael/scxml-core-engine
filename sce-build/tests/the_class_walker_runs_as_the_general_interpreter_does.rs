@@ -27,14 +27,14 @@
 
 mod common;
 
-use sce_build::document_tables::{DocumentTables, StateKind};
+use sce_build::document_tables::DocumentTables;
 use sce_rust_runtime::helpers::microstep::{
     enter_initial_configuration, exit_interpreter, microstep, select_transitions, Entered, Scratch,
     SliceVec,
 };
 use sce_rust_runtime::helpers::tables as rt;
 
-use common::journal_machine::{Answers, Buffers, Call, Hooks, Machine, Rng};
+use common::journal_machine::{done_state_events, Answers, Buffers, Call, Hooks, Machine, Rng};
 use common::runtime_tables;
 
 /// The seeds each document is run with.
@@ -173,28 +173,6 @@ fn run(
         journal: runner.machine.journal,
         ended,
     }
-}
-
-/// For each state of `doc`, the event its entry raises: `done.state.<id>` of
-/// its parent, for a `<final>` child of a compound state whose machine
-/// numbers that event among `names`.
-fn done_state_events(doc: &DocumentTables, names: &[String]) -> Vec<Option<u16>> {
-    doc.states
-        .iter()
-        .map(|row| {
-            let parent = row.parent?;
-            if row.kind != StateKind::Final
-                || doc.states[usize::from(parent)].kind != StateKind::Compound
-            {
-                return None;
-            }
-            let done = format!("done.state.{}", doc.states[usize::from(parent)].id);
-            names
-                .iter()
-                .position(|name| *name == done)
-                .map(|event| event as u16)
-        })
-        .collect()
 }
 
 #[test]

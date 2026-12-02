@@ -14,7 +14,9 @@
 //! D's main loop one microstep per external event, and any other completes
 //! each macrostep on its eventless transitions and the events it raised for
 //! itself, whose queue has a depth the generator proved
-//! ([`crate::internal_queue_bound`], docs/adr/0168, stage 2). Where every
+//! ([`crate::internal_queue_bound`], docs/adr/0168, stage 2), the
+//! `done.state` events of a `<final>` below a state among them (step 4).
+//! Where every
 //! executable content is one a printed body runs with no engine and every
 //! guard is one the machine's policy answers without an engine, reading at
 //! most the typed payload of the event its transition takes, the data
@@ -37,7 +39,7 @@
 
 use crate::document_tables::{DocumentTables, PathStep, Selection, StateKind, TransitionOrigin};
 use crate::internal_queue_bound::InternalQueueBound;
-use crate::model::{Action, SCXMLModel, State, Transition};
+use crate::model::{Action, Datamodel, DoneData, DoneDataContent, SCXMLModel, State, Transition};
 
 /// The machine of a document of the compiled class, as its printed body takes
 /// each event.
@@ -69,6 +71,33 @@ pub struct EffectPlan {
     /// and the macrostep's budget; any other is of the reactive class
     /// (docs/adr/0148) and keeps neither.
     pub macrostep: bool,
+    /// Every `<final>` whose entry does more than its `<onentry>`, in
+    /// document order (docs/adr/0168, stage 2, step 4): what Appendix D's
+    /// enterStates does after a `<final>`'s onentry, which the printed body
+    /// does in the same function as it, after it.
+    pub finals: Vec<PlanFinal>,
+    /// Whether the run keeps the done data of a top-level `<final>`: one of
+    /// them carries `<donedata>`, which its entry evaluates and keeps for the
+    /// host and for a parent that lifts it onto `done.invoke.<id>`, in the
+    /// slot of the policy's own type the engine keeps it in.
+    pub keeps_done_data: bool,
+}
+
+/// A `<final>` whose entry does more than its `<onentry>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanFinal {
+    /// Its `StateId`.
+    pub state: u16,
+    /// The `StateId` of the compound state whose `done.state` event its entry
+    /// raises on the internal queue after its `<onentry>`, carrying its
+    /// `<donedata>`'s payload when it has one: its parent, for a `<final>`
+    /// below a state whose `done.state` event the machine numbers. `None` for
+    /// a child of the `<scxml>` element, whose entry ends the run.
+    pub done_of: Option<u16>,
+    /// Whether it carries `<donedata>`, evaluated as it is entered: the data
+    /// of the done event it raises, or, for a child of the `<scxml>` element,
+    /// the run's done data.
+    pub donedata: bool,
 }
 
 /// One state the machine can be in.
@@ -140,12 +169,6 @@ pub enum OutsideClass {
          of more than one target or a set that is not one path down the tree (docs/adr/0125)"
     )]
     NotRowWalk,
-    /// A `<final>` whose entry raises `done.state`.
-    #[error("<final> `{state}` is not a child of the <scxml> element (docs/adr/0148)")]
-    NestedFinal {
-        /// The `<final>`.
-        state: String,
-    },
     /// No depth is proven for the internal queue (docs/adr/0076): what the
     /// document raises for itself is not bounded by the analysis.
     #[error("no depth is proven for its internal queue (docs/adr/0076)")]
@@ -178,10 +201,24 @@ pub enum OutsideClass {
          reaches the engine"
     )]
     EventBinding,
-    /// A state holds data of its own or `<donedata>`.
-    #[error("state `{state}` holds data of its own or <donedata>")]
+    /// A state holds data of its own.
+    #[error("state `{state}` holds data of its own")]
     StateData {
         /// The state.
+        state: String,
+    },
+    /// A `<final>`'s `<donedata>` can fail, which raises `error.execution`
+    /// on the internal queue as the `<final>` is entered: a `<param>` or a
+    /// `<content expr>` whose value the static data model does not prove it
+    /// computes, a `<param>` with an empty location, or content a script
+    /// engine evaluates (docs/adr/0168, stage 2, step 4).
+    #[error(
+        "the <donedata> of <final> `{state}` can fail: a <param> or a <content expr> whose \
+         value is not proven to be computed, a <param> with an empty location, or content a \
+         script engine evaluates"
+    )]
+    DoneData {
+        /// The `<final>`.
         state: String,
     },
     /// Executable content a printed body does not run: content that can fail,
@@ -220,10 +257,11 @@ impl EffectPlan {
     /// document is not of the compiled class.
     ///
     /// The class is judged here and nowhere else. Its tables' part is the one
-    /// [`DocumentTables::compiled_class`] of the runtime answers (the row walk,
-    /// and every `<final>` a child of the `<scxml>` element), and its model's
-    /// part is the policy's (an internal queue of a proven depth, no
-    /// invocation) and what a printed body can run with no engine
+    /// [`DocumentTables::compiled_class`] of the runtime answers (the row
+    /// walk), and its model's part is the policy's (an internal queue of a
+    /// proven depth, the `done.state` events of a `<final>` below a state
+    /// among what it holds, and no invocation) and what a printed body can run
+    /// with no engine
     /// ([`admitted`]): every executable content one that cannot fail and
     /// reaches nothing but the machine's own variables, its host's calls without
     /// arguments, its own delayed-send queue and its own internal queue, and
@@ -237,7 +275,11 @@ impl EffectPlan {
     /// class as well: the printed body opens each turn as the engine does, and
     /// its policy takes the sample there (docs/adr/0172, D5). A compiled machine
     /// asserts the runtime's answer as it is built, so the two cannot part in
-    /// silence.
+    /// silence. A `<final>`'s `<donedata>` is of the class where it cannot
+    /// fail ([`donedata_admitted`]): the printed entry of the `<final>`
+    /// evaluates it as the engine's hook does, after its `<onentry>`, and hands
+    /// it to the `done.state` event it raises or keeps it as the run's done
+    /// data (docs/adr/0168, stage 2, step 4).
     ///
     /// [`DocumentTables::compiled_class`]: sce_rust_runtime::helpers::tables::DocumentTables::compiled_class
     pub fn of(
@@ -247,15 +289,6 @@ impl EffectPlan {
         null_event: u16,
     ) -> Result<Self, OutsideClass> {
         let paths = tables.entry_paths().ok_or(OutsideClass::NotRowWalk)?;
-        if let Some(row) = tables
-            .states
-            .iter()
-            .find(|row| row.kind == StateKind::Final && row.parent.is_some())
-        {
-            return Err(OutsideClass::NestedFinal {
-                state: row.id.clone(),
-            });
-        }
         let cells = tables.candidates(selection, null_event);
         let internal_depth = judge_model(model)?;
         let eventless = cells
@@ -309,12 +342,18 @@ impl EffectPlan {
                 stop_exits: active_from(tables, state),
             });
         }
+        let finals = finals_of(model, tables)?;
+        let keeps_done_data = finals
+            .iter()
+            .any(|plan_final| plan_final.donedata && plan_final.done_of.is_none());
         Ok(Self {
             initial,
             states,
             effects,
             keeps_time: keeps_time(model),
             macrostep: eventless || internal_depth > 0,
+            finals,
+            keeps_done_data,
         })
     }
 
@@ -322,6 +361,49 @@ impl EffectPlan {
     pub fn state(&self, state: u16) -> Option<&PlanState> {
         self.states.iter().find(|plan| plan.state == state)
     }
+
+    /// The `<final>` whose `StateId` is `state`, when its entry does more
+    /// than its `<onentry>`.
+    pub fn final_entry(&self, state: u16) -> Option<&PlanFinal> {
+        self.finals.iter().find(|plan| plan.state == state)
+    }
+}
+
+/// Every `<final>` of `tables` whose entry does more than its `<onentry>`
+/// ([`EffectPlan::finals`]), read from `model` as the template that writes
+/// the engine's entry hook reads it: a `<final>` below a state raises its
+/// parent's `done.state` event where the machine numbers that event, and one
+/// that carries `<donedata>` evaluates it.
+fn finals_of(model: &SCXMLModel, tables: &DocumentTables) -> Result<Vec<PlanFinal>, OutsideClass> {
+    let mut finals: Vec<PlanFinal> = Vec::new();
+    for (number, row) in tables.states.iter().enumerate() {
+        if row.kind != StateKind::Final {
+            continue;
+        }
+        let state = u16::try_from(number).map_err(|_| OutsideClass::NotRowWalk)?;
+        let done_of = row.parent.filter(|&parent| {
+            tables
+                .states
+                .get(usize::from(parent))
+                .is_some_and(|parent_row| {
+                    model
+                        .events
+                        .contains(format!("done.state.{}", parent_row.id).as_str())
+                })
+        });
+        let donedata = model
+            .states
+            .get(&row.id)
+            .is_some_and(|written| written.donedata.is_some());
+        if done_of.is_some() || donedata {
+            finals.push(PlanFinal {
+                state,
+                done_of,
+                donedata,
+            });
+        }
+    }
+    Ok(finals)
 }
 
 /// Whether the transition `transition` of `tables` carries a guard, read from
@@ -478,8 +560,15 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
         if !state.invokes.is_empty() {
             return Err(OutsideClass::Invocation { state: id() });
         }
-        if !state.datamodel.is_empty() || state.donedata.is_some() {
+        if !state.datamodel.is_empty() {
             return Err(OutsideClass::StateData { state: id() });
+        }
+        if state
+            .donedata
+            .as_ref()
+            .is_some_and(|done| !donedata_admitted(done, model.datamodel))
+        {
+            return Err(OutsideClass::DoneData { state: id() });
         }
         if !state.on_sample_blocks.is_empty() {
             return Err(OutsideClass::Samples);
@@ -584,6 +673,41 @@ fn admitted(action: &Action) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `done`, a `<final>`'s `<donedata>` in a document of the data
+/// model `datamodel`, is one the entry of its `<final>` evaluates with no
+/// engine and that cannot fail (docs/adr/0168, stage 2, step 4), each through
+/// the template the engine's entry hook is written from:
+///
+/// - every `<param>` a value the static lowering wrote as native code and
+///   proved computed (`DoneDataParam::native_value`, not `native_fails`);
+/// - a `<content expr>` the lowering wrote as one value and proved computed
+///   (`DoneData::native_content_value`, not `native_content_value_fails`);
+/// - inline `<content>`, the text the build finished
+///   (`DoneData::native_content`), or, in a data model that evaluates no
+///   expression, the text as written, which the engine reads as it stands.
+///
+/// Any other `<donedata>` raises `error.execution` where a value cannot be
+/// computed (a `<param>` with an empty location among them), or asks a script
+/// engine, and is refused by name ([`OutsideClass::DoneData`]).
+fn donedata_admitted(done: &DoneData, datamodel: Datamodel) -> bool {
+    let params = done
+        .params
+        .iter()
+        .all(|param| !param.native_value.is_empty() && !param.native_fails);
+    let content = if !done.native_content.is_empty() {
+        true
+    } else if !done.native_content_value.is_empty() {
+        !done.native_content_value_fails
+    } else {
+        match done.content {
+            DoneDataContent::None => true,
+            DoneDataContent::InlineText(_) => datamodel != Datamodel::EcmaScript,
+            DoneDataContent::Expression(_) => false,
+        }
+    };
+    params && content
 }
 
 /// Whether `action` is a `<send>` of a named event to the machine's own
@@ -1064,18 +1188,143 @@ mod tests {
         );
     }
 
+    /// StateIds: idle 0, work 1, first 2, finished 3.
+    const DONE: &str = r#"
+        <state id="idle"><transition event="go" target="work"/></state>
+        <state id="work" initial="first">
+            <state id="first"><transition event="finish" target="finished"/></state>
+            <final id="finished"/>
+            <transition event="done.state.work" target="idle"/>
+        </state>"#;
+
+    #[test]
+    fn a_final_below_a_state_raises_its_parents_done_event_in_the_class() {
+        let model = model_of(DONE);
+        let plan = plan_of(&model).expect("of the class");
+        assert_eq!(
+            plan.finals,
+            [PlanFinal {
+                state: 3,
+                done_of: Some(1),
+                donedata: false,
+            }]
+        );
+        assert_eq!(plan.final_entry(3), Some(&plan.finals[0]));
+        assert!(
+            plan.macrostep,
+            "the done event is taken off the internal queue in the macrostep"
+        );
+        assert!(!plan.keeps_done_data);
+        // Entering the final: its entry raises the done event, which its
+        // ancestor's transition takes from the final, exiting it and `work`.
+        let finish = effect(&plan, 2, event(&model, "finish"), 0);
+        assert_eq!(finish.entries, [step(3, false)]);
+        assert_eq!((finish.next, finish.ends), (3, false));
+        let done = effect(&plan, 3, event(&model, "done.state.work"), 0);
+        assert_eq!(done.exits, [3, 1]);
+        assert_eq!(done.next, 0);
+    }
+
+    /// The model of a document whose `idle` state's `go` enters `done`, a
+    /// top-level `<final>` (StateId 1), carrying `donedata`, as the static
+    /// lowering leaves it.
+    fn with_donedata(donedata: DoneData) -> SCXMLModel {
+        let mut model = model_of(
+            r#"<state id="idle"><transition event="go" target="done"/></state><final id="done"/>"#,
+        );
+        model.states.get_mut("done").expect("done").donedata = Some(donedata);
+        model
+    }
+
+    #[test]
+    fn a_donedata_that_cannot_fail_is_of_the_class_and_kept_for_the_run() {
+        let param = |native_fails: bool| crate::model::DoneDataParam {
+            name: "n".to_string(),
+            native_value: "ScriptValue::Integer(i64::from(self.n))".to_string(),
+            native_fails,
+            ..crate::model::DoneDataParam::default()
+        };
+        let admitted = [
+            DoneData {
+                params: vec![param(false), param(false)],
+                ..DoneData::default()
+            },
+            DoneData {
+                content: DoneDataContent::InlineText("finished".to_string()),
+                ..DoneData::default()
+            },
+            DoneData {
+                content: DoneDataContent::InlineText("finished".to_string()),
+                native_content: "\"finished\"".to_string(),
+                ..DoneData::default()
+            },
+            DoneData {
+                native_content_value: "ScriptValue::Integer(i64::from(self.n))".to_string(),
+                ..DoneData::default()
+            },
+        ];
+        for donedata in admitted {
+            let plan = plan_of(&with_donedata(donedata.clone()))
+                .unwrap_or_else(|refused| panic!("{donedata:?}: {refused}"));
+            assert!(plan.keeps_done_data, "{donedata:?}");
+            assert_eq!(
+                plan.finals,
+                [PlanFinal {
+                    state: 1,
+                    done_of: None,
+                    donedata: true,
+                }]
+            );
+        }
+        let refused = [
+            DoneData {
+                params: vec![param(false), param(true)],
+                ..DoneData::default()
+            },
+            DoneData {
+                params: vec![crate::model::DoneDataParam {
+                    name: "n".to_string(),
+                    location: Some(String::new()),
+                    ..crate::model::DoneDataParam::default()
+                }],
+                ..DoneData::default()
+            },
+            DoneData {
+                native_content_value: "ScriptValue::Integer(i64::from(self.n))".to_string(),
+                native_content_value_fails: true,
+                ..DoneData::default()
+            },
+            DoneData {
+                content: DoneDataContent::Expression("n".to_string()),
+                ..DoneData::default()
+            },
+        ];
+        for donedata in refused {
+            assert_eq!(
+                plan_of(&with_donedata(donedata.clone())).expect_err("it can fail"),
+                OutsideClass::DoneData {
+                    state: "done".to_string()
+                },
+                "{donedata:?}"
+            );
+        }
+        // Inline text is an expression an ECMAScript data model evaluates.
+        let mut evaluated = with_donedata(DoneData {
+            content: DoneDataContent::InlineText("finished".to_string()),
+            ..DoneData::default()
+        });
+        evaluated.datamodel = Datamodel::EcmaScript;
+        assert_eq!(
+            plan_of(&evaluated).expect_err("a script engine evaluates it"),
+            OutsideClass::DoneData {
+                state: "done".to_string()
+            }
+        );
+    }
+
     #[test]
     fn a_document_outside_the_class_is_refused_with_its_reason() {
         let refused = |body: &str| plan_of(&model_of(body)).expect_err("outside the class");
-        assert_eq!(
-            refused(
-                r#"<state id="idle"><state id="inner"><transition event="go" target="end"/></state>
-                   <final id="end"/></state>"#
-            ),
-            OutsideClass::NestedFinal {
-                state: "end".to_string()
-            }
-        );
         // An error event the document raises for itself, which the engine
         // counts and cuts off while an error is answered.
         assert_eq!(
