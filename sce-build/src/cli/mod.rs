@@ -17398,13 +17398,8 @@ fn cmd_formal(judge: FormalCommand) {
             deployments,
             schedules,
         } => {
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
-            if let Err(err) = crate::formal::schedules::check(&deployments, &schedules, &mut report)
+            if let Err(err) =
+                judged(|report| crate::formal::schedules::check(&deployments, &schedules, report))
             {
                 leave(err);
             }
