@@ -974,6 +974,150 @@ fn told<P: StatePolicy>(
     published(&save(engine))
 }
 
+/// docs/adr/0183: a statechart keeps a person's password as the hash its host
+/// makes of it, and later asks its host whether an attempt is that password.
+/// The host computes and compares; the machine holds the password only until
+/// the request it hands it to has started, and keeps the PHC string.
+#[test]
+fn a_machine_hashes_a_password_and_later_verifies_an_attempt_against_it() {
+    use sce_rust_host_features::password::{Cost, PasswordPolicy, PASSWORD_HASH};
+    use sce_rust_host_features::Begun;
+    use sce_rust_scenarios::integration::static_datamodel::static_host_password_sm::{
+        StaticHostPasswordPersist as _, StaticHostPasswordPolicy,
+    };
+    // Costs Argon2id computes in a moment, so the case judges the machine and
+    // its host rather than the hash, which `sce-rust-crypto` holds to its known
+    // answers.
+    const MADE: Cost = Cost {
+        memory_kib: 256,
+        passes: 2,
+        lanes: 1,
+    };
+    const RAISED: Cost = Cost {
+        memory_kib: 512,
+        ..MADE
+    };
+    // One hash or verification at a time, so a held one fills the bound.
+    let policy = |cost| PasswordPolicy::new(cost, Cost::CEILING, 1).expect("a policy it computes");
+    let random = Arc::new(Mutex::new(ScriptedRandom::new()));
+    random.lock().expect("the random source").set(&[0x11; 16]);
+    let mut reference = ReferenceHost::new(
+        Box::new(ScriptedClock::new()) as Box<dyn ClockSource + Send>,
+        Scripted(Arc::default()),
+    );
+    reference.set_random_source(Box::new(Arc::clone(&random)));
+    reference.set_password_policy(policy(MADE));
+    let host: Shared<Scripted> = Arc::new(Mutex::new(reference));
+    let mut engine = Engine::new(StaticHostPasswordPolicy::new());
+    serve(&mut engine, &host);
+    engine.set_clock(SceClock::Manual(0));
+    engine.initialize().expect("the machine starts");
+    settle(&mut engine);
+    // A closure that captures nothing, so each call takes a copy of it.
+    let save = |engine: &Engine<StaticHostPasswordPolicy>| engine.save_at(0).expect("saves");
+    let right = json!({ "password": "correct horse battery staple" });
+    let wrong = json!({ "password": "correct horse battery stapler" });
+
+    // A person the machine keeps no hash of: the host verifies against the
+    // empty hash, which costs a verification and is not valid.
+    let unknown = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(unknown["outcome"], "done", "{unknown}");
+    assert_eq!(unknown["valid"], false, "{unknown}");
+    assert_eq!(unknown["rehash"], false, "{unknown}");
+
+    // The password is hashed under the salt the host drew, at its cost, and
+    // the machine keeps the PHC string and not the password.
+    let set = told(&mut engine, save, "host.password.hash.request", &right);
+    assert_eq!(set["outcome"], "done", "{set}");
+    let kept = set["account"]["hash"]
+        .as_str()
+        .expect("the hash is text")
+        .to_string();
+    assert!(
+        kept.starts_with("$argon2id$v=19$m=256,t=2,p=1$EREREREREREREREREREREQ$"),
+        "{kept}"
+    );
+    assert_eq!(
+        set["given"]["password"], "",
+        "the password is cleared: {set}"
+    );
+    let starts = host.lock().expect("the host").take_starts();
+    assert_eq!(starts.len(), 2, "the two starts so far");
+    assert!(
+        starts
+            .iter()
+            .all(|start| start.params["password"] == "sce-secret"),
+        "a start records no password"
+    );
+
+    // The right attempt is valid, a wrong one is not, and neither stays.
+    let valid = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(valid["outcome"], "done", "{valid}");
+    assert_eq!(valid["valid"], true, "{valid}");
+    assert_eq!(valid["rehash"], false, "{valid}");
+    assert_eq!(valid["attempt"]["password"], "", "the attempt is cleared");
+    let invalid = told(&mut engine, save, "password.attempt", &wrong);
+    assert_eq!(invalid["outcome"], "done", "{invalid}");
+    assert_eq!(invalid["valid"], false, "{invalid}");
+
+    // The host's cost moved: the right attempt is valid and its hash is to be
+    // made again, which the machine does by hashing the password once more.
+    host.lock()
+        .expect("the host")
+        .set_password_policy(policy(RAISED));
+    let moved = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(moved["valid"], true, "{moved}");
+    assert_eq!(moved["rehash"], true, "{moved}");
+    let again = told(&mut engine, save, "host.password.hash.request", &right);
+    assert_eq!(again["outcome"], "done", "{again}");
+    assert!(
+        again["account"]["hash"]
+            .as_str()
+            .is_some_and(|hash| hash.starts_with("$argon2id$v=19$m=512,t=2,p=1$")),
+        "{again}"
+    );
+    let current = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(current["valid"], true, "{current}");
+    assert_eq!(current["rehash"], false, "{current}");
+
+    // A hash in flight elsewhere fills the bound: the attempt fails `busy` at
+    // once, and is verified once that hash is done.
+    let params: Params = [("password".to_string(), "other".to_string())]
+        .into_iter()
+        .collect();
+    let held = host
+        .lock()
+        .expect("the host")
+        .begin(PASSWORD_HASH, &Invocation::new("other", "held", 1), &params)
+        .expect("a standard type");
+    assert!(
+        matches!(held, Begun::Started(_)),
+        "the hash is computed later"
+    );
+    let busy = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(busy["outcome"], "busy", "{busy}");
+    drop(held);
+    let freed = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(freed["outcome"], "done", "{freed}");
+    assert_eq!(freed["valid"], true, "{freed}");
+
+    // A stored hash the host cannot use is not valid, and is no failure.
+    let broken = told(
+        &mut engine,
+        save,
+        "password.account",
+        &json!({ "hash": "$argon2id$v=19$m=512,t=2,p=1$AAAA$AAAA" }),
+    );
+    assert_eq!(
+        broken["account"]["hash"], "$argon2id$v=19$m=512,t=2,p=1$AAAA$AAAA",
+        "{broken}"
+    );
+    let unusable = told(&mut engine, save, "password.attempt", &right);
+    assert_eq!(unusable["outcome"], "done", "{unusable}");
+    assert_eq!(unusable["valid"], false, "{unusable}");
+    assert_eq!(unusable["rehash"], false, "{unusable}");
+}
+
 /// docs/adr/0109, D17: the signing and sealing machine built with its records'
 /// bounds moved (`static_datamodel_large`, built with `--limit
 /// cose_payload=8192` and its neighbours) signs a payload at the moved bound and
