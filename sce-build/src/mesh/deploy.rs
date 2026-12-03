@@ -7589,6 +7589,11 @@ fn validate_outbound_buffer(cfg: &DeployConfig) -> Result<(), DeployError> {
 ///   sessions, so no one session could keep the sequence.
 /// * A binding with `delivery: causal`: its causal layer is one replica of a
 ///   group, and a pool would be as many replicas as it holds sessions.
+/// * A binding with `receipt: durable`, its own or another machine's to it,
+///   other than an `https` binding the pool accepts
+///   ([`pooled_durable_refusal`]): every session sends under the machine's
+///   one name from a router of its own, and durable receipt keeps one stream
+///   per peer name, so the sessions would number one stream twice.
 ///
 /// What needs the machine's document (the key field of its requests) is
 /// checked where the machine is generated, by
@@ -7596,6 +7601,16 @@ fn validate_outbound_buffer(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// order, and a machine's bindings in target order, so the refusal reported
 /// first is the same on every run.
 fn validate_sessions(cfg: &DeployConfig) -> Result<(), DeployError> {
+    let machines: BTreeMap<&str, &MachineConfig> = cfg
+        .topology
+        .values()
+        .flat_map(|device| {
+            device
+                .machines
+                .iter()
+                .map(|(name, machine)| (name.as_str(), machine))
+        })
+        .collect();
     let mut by_machine: BTreeMap<&str, (&SessionsConfig, &MachineConfig)> = BTreeMap::new();
     for device in cfg.topology.values() {
         for (machine_name, machine) in &device.machines {
@@ -7651,8 +7666,54 @@ fn validate_sessions(cfg: &DeployConfig) -> Result<(), DeployError> {
                 ));
             }
         }
+        if let Some(reason) = pooled_durable_refusal(&machines, machine) {
+            return refuse(reason);
+        }
     }
     Ok(())
+}
+
+/// Why the keyed pool `pool` cannot keep a binding under `receipt: durable` that it is an
+/// end of, if it cannot (SCE_MESH.md sections 10.11 and 14.4; docs/adr/0109, D10).
+///
+/// A router keeps durable receipt per peer name: one counter numbers what it sends a peer, and
+/// one mark tells a repeat of what the peer sent it. Every session of a pool has a router of its
+/// own and sends under the machine's one name, so two sessions sending to one peer number from
+/// the same first number, and the peer takes the second session's envelopes for repeats of the
+/// first's; one stream sent to a pool is spread over its sessions, none of which sees its
+/// numbers one after another. Durable receipt is kept for a pool where neither a session's
+/// counter nor its mark is the stream's: on an `https` binding the pool accepts, whose outbox
+/// the store numbers for each client whatever session appended to it, and whose exchanges the
+/// server answers once a durable checkpoint holds what they carried. The pool accepts where its
+/// own binding declares `listen:` and where the binding of the machine at the other end
+/// declares `url:`. Walks machines in name order, and a machine's bindings in target order.
+fn pooled_durable_refusal(machines: &BTreeMap<&str, &MachineConfig>, pool: &str) -> Option<String> {
+    for (&name, &machine) in machines {
+        let mut durable: Vec<(&TargetId, &BindingConfig)> = machine
+            .bindings
+            .iter()
+            .filter(|(target, binding)| {
+                binding.receipt == ReceiptMode::Durable && (name == pool || target.name() == pool)
+            })
+            .collect();
+        durable.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        let accepting = if name == pool { "listen" } else { "url" };
+        for (target, binding) in durable {
+            if binding.transport != "https" || !binding.extra.contains_key(accepting) {
+                return Some(format!(
+                    "binding '{}' of machine '{name}' declares `receipt: durable` on transport \
+                     '{}', which a keyed pool keeps only on an `https` binding it accepts, whose \
+                     outbox the store numbers for each client whatever session wrote to it; on \
+                     any other binding each session numbers its own stream under the machine's \
+                     one name, so the other end would drop one session's envelopes as repeats \
+                     of another's",
+                    target.as_str(),
+                    binding.transport
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// Walk every machine that declares `instances: open` (docs/adr/0113, D1 and
@@ -9914,6 +9975,12 @@ topology:
                 "",
                 "`delivery: causal`",
             ),
+            (
+                client,
+                ", receipt: durable",
+                "",
+                "a keyed pool keeps only on an `https` binding it accepts",
+            ),
         ] {
             match parse_deploy_str(&keyed(sessions, binding, lines)) {
                 Err(DeployError::InvalidSessions { machine, reason }) => {
@@ -10116,6 +10183,52 @@ topology:
                 other => panic!(
                     "{rooms_extra}{rooms_binding}{phone_extra}{phone_binding}: expected \
                      ReceiptWithoutPersistence, got {other:?}"
+                ),
+            }
+        }
+    }
+
+    /// docs/adr/0109, D10 (SCE_MESH.md sections 10.11 and 14.4): a keyed pool keeps durable
+    /// receipt only on an `https` binding it accepts, where the store numbers each client's
+    /// outbox whatever session wrote to it and the server acknowledges by the exchange. A durable
+    /// binding the pool dials, whichever of its two machines declares it, is refused naming the
+    /// pool (`mesh/deploy-invalid-sessions`): each session would number its own stream under the
+    /// machine's one name, and the other end drop one session's envelopes as repeats of another's.
+    /// Red if the refusal is lost, or if it refuses the side the pool accepts.
+    #[test]
+    fn a_keyed_pool_keeps_durable_receipt_only_on_an_https_binding_it_accepts() {
+        let pool = "        sessions: { key_from: client, idle_ms: 1000 }\n";
+        let checkpoint = "        persistence: checkpoint\n";
+        for (rooms_binding, phone_binding) in [
+            (", receipt: durable", ""),
+            ("", ", receipt: durable"),
+            (", receipt: durable", ", receipt: durable"),
+        ] {
+            assert!(
+                parse_deploy_str(&joined(pool, rooms_binding, checkpoint, phone_binding)).is_ok(),
+                "the pool `rooms` accepts the link: {rooms_binding} / {phone_binding}"
+            );
+        }
+        for (rooms_binding, phone_binding, named) in [
+            (
+                "",
+                ", receipt: durable",
+                "binding '#rooms' of machine 'phone'",
+            ),
+            (
+                ", receipt: durable",
+                "",
+                "binding '#phone' of machine 'rooms'",
+            ),
+        ] {
+            match parse_deploy_str(&joined(checkpoint, rooms_binding, pool, phone_binding)) {
+                Err(DeployError::InvalidSessions { machine, reason }) => {
+                    assert_eq!(machine, "phone", "the pool, which dials, is named");
+                    assert!(reason.contains(named), "{reason}");
+                    assert!(reason.contains("on transport 'https'"), "{reason}");
+                }
+                other => panic!(
+                    "{rooms_binding} / {phone_binding}: expected InvalidSessions, got {other:?}"
                 ),
             }
         }

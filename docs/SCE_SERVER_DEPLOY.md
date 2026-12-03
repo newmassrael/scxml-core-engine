@@ -288,7 +288,8 @@ machine handles must declare as a `string[N]` of at most 256 bytes or as an inte
 is the empty key, and every input it takes is that session's, a request a client sends and an entry of each journal
 and observed stream it follows alike, so a read model of the whole deployment needs no field shared by the entries it
 follows (docs/adr/0114, D4, amended 2026-11-28). The block stands beside no `server:` block, no binding with `ordering:
-required` and no binding with `delivery: causal` (`mesh/deploy-invalid-sessions`). Only the Rust host core serves it;
+required`, no binding with `delivery: causal`, and no binding under `receipt: durable` but an `https` binding the
+pool accepts, whose outbox the store numbers whatever session wrote to it (`mesh/deploy-invalid-sessions`). Only the Rust host core serves it;
 every other backend refuses it (`mesh/codegen-keyed-pool-unsupported`).
 
 `position_from` (ADR 0116, D5) is for a machine that follows journals (`follows:`): it names the field of a request's
