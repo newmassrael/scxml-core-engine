@@ -280,7 +280,7 @@
 //!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
-//!       known <id> repeat <last|refuse> (one per identity, after admit)
+//!       known <id> repeat <last|refuse> [keep <field>] (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
 //!       flag <name> bit <n> width <n> [value <v>]
@@ -4709,12 +4709,16 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
             ));
             for known in &admission.known {
                 out.line(&format!(
-                    "known {} repeat {}",
+                    "known {} repeat {}{}",
                     crate::source_literal::as_written(&known.id_text, known.id),
                     match known.repeat {
                         TlvRepeat::Last => "last",
                         TlvRepeat::Refuse => "refuse",
-                    }
+                    },
+                    known
+                        .keep
+                        .as_deref()
+                        .map_or_else(String::new, |field| format!(" keep {}", text(field)))
                 ));
             }
         }

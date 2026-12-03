@@ -6867,6 +6867,7 @@ fn parse_codec(
     // field may follow it. Reject the contradictory layout at parse time
     // rather than emitting a codec that silently fails to decode.
     validate_codec_tail_is_last(&fields, label, &datamodel)?;
+    validate_codec_chain_keeps(&fields, label, &datamodel)?;
     validate_codec_bytes_is_variable(&fields, label, &datamodel)?;
     validate_codec_bit_layout(&fields, default_endian, label, &datamodel)?;
 
@@ -9447,10 +9448,26 @@ fn parse_tlv_admission(
                 },
             ));
         }
+        // The field the view keeps the entry in is a name of the codec's
+        // own, judged against its fields once they are read
+        // (`validate_codec_chain_keeps`).
+        let keep = match child.attribute("keep").map(str::trim) {
+            None => None,
+            Some(field) if is_ident(field) => Some(field.to_string()),
+            Some(field) => {
+                return Err(refuse_known(
+                    "keep",
+                    field,
+                    "a non-empty identifier: the field of the codec's view that keeps the \
+                     last entry of this identity",
+                ));
+            }
+        };
         known.push(TlvKnown {
             id,
             id_text: raw.trim().to_string(),
             repeat,
+            keep,
             line: Some(row_of(child)),
         });
     }
@@ -10010,6 +10027,63 @@ fn validate_codec_tail_is_last(
                     ),
                 },
             ));
+        }
+    }
+    Ok(())
+}
+
+/// Each field a chain's `<sce:known keep="...">` names is a field of the
+/// codec's view of its own (docs/adr/0180, D6): no field of the codec, nor the
+/// body of its variant, has its name in any backend's spelling, and no two
+/// identities are kept in one field.
+fn validate_codec_chain_keeps(
+    fields: &[CodecField],
+    label: DocumentLabel<'_>,
+    datamodel: &roxmltree::Node,
+) -> Result<(), Located<ForgeError>> {
+    let spelled = |name: &str| crate::filters::to_snake_case(name.to_string());
+    let mut kept: Vec<String> = Vec::new();
+    for chain in fields {
+        let BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } = &chain.bit_size
+        else {
+            continue;
+        };
+        for known in &admission.known {
+            let Some(keep) = &known.keep else {
+                continue;
+            };
+            let named = spelled(keep);
+            let clash = if fields.iter().any(|f| spelled(&f.id) == named) || named == "body" {
+                Some("a field of the codec has this name")
+            } else if kept.contains(&named) {
+                Some("another identity is kept in a field of this name")
+            } else {
+                None
+            };
+            if let Some(clash) = clash {
+                return Err(located(
+                    &field_element(datamodel, &chain.id),
+                    label.diagnostic_label,
+                    ValidationError::AttributeRuleViolated {
+                        element: format!(
+                            "<sce:known id='{}'> of the chain '{}' in codec '{}'",
+                            crate::source_literal::as_written(&known.id_text, known.id),
+                            chain.id,
+                            label.identifier
+                        ),
+                        attr: "keep".into(),
+                        value: keep.clone(),
+                        rule: format!(
+                            "the name of a field the codec's view adds to keep the entry in, \
+                             and {clash}"
+                        ),
+                    },
+                ));
+            }
+            kept.push(named);
         }
     }
     Ok(())

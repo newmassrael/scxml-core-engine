@@ -448,6 +448,19 @@ fn lower_with(
         }
         None => Vec::new(),
     };
+    // The fields a view keeps the entries of its chains in are no rows: the
+    // walk of the chain writes them (docs/adr/0180, D6). Each is a place of the
+    // value all the same, which the table's type names.
+    if let TypeStated::View(_) = stated {
+        for f in &m.fields {
+            for kept in rust_view::kept_fields(f, imports) {
+                places.push(Place {
+                    ty: kept.ty(),
+                    id: kept.id,
+                });
+            }
+        }
+    }
     Ok(Layout {
         rows,
         places,
@@ -844,13 +857,38 @@ fn read_of(
                     filters::to_upper_snake_case(f.id.clone())
                 )
             });
+            let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
+            // The view keeps the entry of each known identity the document
+            // names a field for (docs/adr/0180, D6), at the place of that
+            // field, which its admission names; the owned type keeps none.
+            let kept = match stated {
+                TypeStated::View(_) => rust_view::kept_fields(f, imports),
+                TypeStated::Owned => Vec::new(),
+            };
+            if let (true, false, Some(admitted)) =
+                (scan.admits(), kept.is_empty(), rule.get_mut("admit"))
+            {
+                let fields: Vec<serde_json::Value> = kept
+                    .iter()
+                    .map(|k| {
+                        serde_json::json!({
+                            "id": format!("{:#x}", k.identity),
+                            "field": k.id,
+                            "ty": k.ty(),
+                        })
+                    })
+                    .collect();
+                admitted["kept"] = serde_json::Value::Array(fields);
+                admitted["kept_name"] =
+                    format!("LAYOUT_{}_KEPT", filters::to_upper_snake_case(f.id.clone())).into();
+            }
             Ok((
                 RowRead::Chain {
                     entry,
                     held,
                     scan: format!("Self::{name}"),
                     admit,
-                    rule: scan.context(&name, (m.name.as_str(), f.id.as_str())),
+                    rule,
                 },
                 None,
             ))

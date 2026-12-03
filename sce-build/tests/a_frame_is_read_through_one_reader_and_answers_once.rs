@@ -342,7 +342,8 @@ const CHAINS_SCANNED: [&str; 3] = [
 /// data (docs/adr/0173), which count by the same rule
 /// (`chain::tests::a_scan_counts_an_entry_only_where_its_read_was_whole`,
 /// `chain::tests::a_scan_by_a_table_counts_an_entry_only_where_its_read_was_whole`),
-/// and prints no count of its own.
+/// and prints no count of its own: the count it answers is the list's
+/// (`ChainScanned`, docs/adr/0180, D6).
 #[test]
 fn a_scan_counts_the_entries_it_read_whole() {
     for name in SCANNED.into_iter().chain(CHAINS_SCANNED) {
@@ -359,10 +360,10 @@ fn a_scan_counts_the_entries_it_read_whole() {
         if CHAINS_SCANNED.contains(&name) {
             assert!(
                 counts.is_empty()
-                    && (code.contains("let _count = ::sce_forge_runtime::codec::walk_chain::<")
-                        || code.contains(
-                            "let _count = ::sce_forge_runtime::codec::walk_chain_with::<"
-                        )),
+                    && code
+                        .contains("let ::sce_forge_runtime::codec::ChainScanned { count: _count, ")
+                    && (code.contains("} = ::sce_forge_runtime::codec::walk_chain::<")
+                        || code.contains("} = ::sce_forge_runtime::codec::walk_chain_with::<")),
                 "{name}'s chain is not scanned by the runtime's count:\n{code}"
             );
             continue;

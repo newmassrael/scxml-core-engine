@@ -54,10 +54,27 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
 
 {% endfor %}
 {% for chain in table.chains %}
+{% if chain.admit and chain.admit.kept %}
+    /// The fields the view keeps the entry of a known identity of the chain
+    /// `{{ chain.field }}` in (docs/adr/0180, D6): each identity, the place of
+    /// its field and of the entry within the field's `Maybe`.
+    const {{ chain.admit.kept_name }}: &'static [::sce_forge_runtime::codec::KeptEntry] = &[
+{% for kept in chain.admit.kept %}
+        ::sce_forge_runtime::codec::KeptEntry {
+            id: {{ kept.id }},
+            at: ::core::mem::offset_of!(Self, {{ kept.field }}),
+            value_at: <{{ kept.ty }}>::VALUE_OFFSET,
+        },
+{% endfor %}
+    ];
+
+{% endif %}
 {% if chain.admit %}
     /// What the chain `{{ chain.field }}` admits of the entries it reads
-    /// (docs/adr/0173 decision 5), which the table's read judges each entry by.
-    const {{ chain.admit.name }}: &'static ::sce_forge_runtime::codec::ChainAdmit = &{{ chain_admit_new(chain.admit) | indent(4) }};
+    /// (docs/adr/0173 decision 5), which the table's read judges each entry by{% if chain.admit.kept %},
+    /// and where the view keeps the entries it names a field for{% endif %}.
+    const {{ chain.admit.name }}: &'static ::sce_forge_runtime::codec::ChainAdmit = &{{ chain_admit_new(chain.admit) | indent(4) }}{% if chain.admit.kept %}
+    .keeping(Self::{{ chain.admit.kept_name }}){% endif %};
 
 {% endif %}
     /// How the table scans the chain `{{ chain.field }}` (docs/adr/0180, D4):

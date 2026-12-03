@@ -2719,6 +2719,11 @@ pub struct TlvKnown {
     pub id_text: String,
     /// What a second entry of this identity does.
     pub repeat: TlvRepeat,
+    /// The field the codec's view keeps the entry of this identity in
+    /// (`keep="<field>"`, docs/adr/0180, D6): the last entry of it the chain
+    /// holds, and none where it holds none. `None` where the view keeps none.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub keep: Option<String>,
     /// 1-based row of the `<sce:known>` element. Skipped from serialization, as every `line` on
     /// this model is.
     #[serde(skip)]

@@ -900,6 +900,27 @@ impl ViewList<'_> {
         }
     }
 
+    /// Whether the list is held as its first entry and the list after it: an
+    /// always-present list of one entry or more (`list_type`), whose scan
+    /// keeps the first entry it reads ([`Self::build`]).
+    fn headed(&self) -> bool {
+        self.field.present_if.is_none() && crate::forge::codec_totality::list_least(self.field) > 0
+    }
+
+    /// What the scan of a list held as its first entry and the list after it
+    /// opens with ([`Self::headed`]): the first entry it keeps, none before it
+    /// reads one, and for a repeat, whose scan is its own lines, where that
+    /// entry ends; a chain's scan answers where ([`tlv_chain_decode_stmt`]).
+    fn keeping_first(&self) -> &'static str {
+        if !self.headed() {
+            ""
+        } else if self.field.is_tlv_chain() {
+            "let mut _first = None;\n            "
+        } else {
+            "let mut _first = None;\n            let mut _first_end = 0;\n            "
+        }
+    }
+
     /// What the runtime's scan of a chain hands each entry it counts to.
     fn judge(&self) -> &'static str {
         if self.law.is_some() {
@@ -939,12 +960,12 @@ impl ViewList<'_> {
     fn build(&self) -> String {
         let list = format!("ListView::new(_rest, _count, [{}])", self.start_args());
         // An always-present list of one entry or more is its first entry and
-        // the list after it (`list_type`); the scan has read that first entry.
-        let bounded = if self.field.present_if.is_none()
-            && crate::forge::codec_totality::list_least(self.field) > 0
-        {
+        // the list after it (`list_type`): the first entry the scan read and
+        // kept (`_first`), and the bytes past where it ended (`_first_end`),
+        // so no entry is read again (docs/adr/0180, D6).
+        let bounded = if self.headed() {
             format!(
-                "{RUNTIME_CODEC}::NonEmptyListView::from_scan({list}).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements))"
+                "{RUNTIME_CODEC}::NonEmptyListView::scanned({list}, _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements))"
             )
         } else {
             format!("Bounded::new({list}).ok_or(CodecError::TooManyElements)")
@@ -1030,15 +1051,33 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
         // A list held to a law hands each entry it counts to the judgement of
         // it, as the runtime's scan of a chain does (docs/adr/0065 §6 R8).
         let call = format!("{entry}::read_with{held}(cursor{decode_arg}, _hook)");
-        let read = if list.law.is_some() {
+        // A list held as its first entry and the list after it keeps the first
+        // entry it reads whole, and where it ended, so the list is made of them
+        // and the entry is not read again (docs/adr/0180, D6).
+        let step = if list.law.is_some() {
+            format!("\n{indent}        _law.step(&_e);")
+        } else {
+            String::new()
+        };
+        let first = if list.headed() {
             format!(
-                "let _e = {call};\n{indent}    \
-                 if !cursor.failed() {{\n{indent}        \
-                     _law.step(&_e);\n{indent}    \
+                "\n{indent}        \
+                 if _first.is_none() {{\n{indent}            \
+                     _first_end = _rest.len() - cursor.remaining();\n{indent}            \
+                     _first = Some(_e);\n{indent}        \
                  }}"
             )
         } else {
+            String::new()
+        };
+        let read = if step.is_empty() && first.is_empty() {
             format!("{call};")
+        } else {
+            format!(
+                "let _e = {call};\n{indent}    \
+                 if !cursor.failed() {{{step}{first}\n{indent}    \
+                 }}"
+            )
         };
         // A list the protocol bounds by nothing is bounded by what its count
         // holds (`VIEW_LIST_MOST`).
@@ -1059,7 +1098,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
              }}"
         )
     };
-    let judging = list.judging();
+    let judging = format!("{}{}", list.judging(), list.keeping_first());
     let value = list.value();
     match &field.present_if {
         None => {
@@ -1143,6 +1182,185 @@ pub(super) struct ViewChain<'a> {
     pub walk: &'a str,
     /// How the scan reads the chain's rule.
     pub by: ScanBy<'a>,
+    /// What the scan notes of each entry it counts beside the count.
+    pub notes: ChainNotes<'a>,
+}
+
+/// What a view's scan of a chain notes of the entries it counts, beside the
+/// count, as it reads them (docs/adr/0180, D6): the kinds the gates on the
+/// chain ask for, the entries the view keeps, and the first entry of a list
+/// held as its first entry and the list after it. The scan is the one read of
+/// the chain in the view's read, the hook shown each entry, so what the read
+/// derives of the chain after it, a later gate, the refinement of a group, a
+/// kept entry, is what the scan noted, and no read of the chain without the
+/// hook follows it.
+pub(super) struct ChainNotes<'a> {
+    /// The local the notes are held in, `_notes_{chain}`, where the gates ask
+    /// for a kind ([`chain_notes_local`]).
+    pub local: String,
+    /// Each kind the gates ask for, in the order the notes hold them: the
+    /// local a later gate reads it by, and its test of an entry (`_e`).
+    pub kinds: Vec<(String, String)>,
+    /// The fields the view keeps an entry of the chain in ([`kept_fields`]).
+    pub kept: Vec<KeptField>,
+    /// The chain's admission, by the `static` the view's scan reads it by, and
+    /// the place of the carrier an entry's identity is read off, where the view
+    /// keeps an entry of the chain.
+    pub admit: Option<(String, u8)>,
+    /// The entry's view, as the scan's function names it.
+    pub entry: &'a str,
+}
+
+/// The local a view's read holds what its scan of the chain `chain` noted of
+/// the kinds of its entries in ([`ChainNotes`]).
+pub(super) fn chain_notes_local(chain: &str) -> String {
+    format!(
+        "_notes_{}",
+        codec_field_local_name(chain, crate::generator::Language::Rust)
+    )
+}
+
+/// A field a view keeps the entry of a known identity of one of its chains in
+/// (`keep="<field>"`, docs/adr/0180, D6): its name, the identity, and the
+/// entry's view, by its unit's module as a table's row names it. The field is
+/// a `Maybe` of the entry ([`Self::ty`]), which holds the last entry of the
+/// identity the chain holds, and none where it holds none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct KeptField {
+    pub id: String,
+    pub identity: u64,
+    pub entry: String,
+}
+
+impl KeptField {
+    /// The type of the field: a `Maybe` of the entry's view.
+    pub(super) fn ty(&self) -> String {
+        format!("{RUNTIME_CODEC}::Maybe<{}>", self.entry)
+    }
+}
+
+/// The fields a view keeps an entry of the chain `chain` in ([`KeptField`]),
+/// in the order its admission states them; none for a chain that states no
+/// admission or keeps no entry.
+pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<KeptField> {
+    let BitSize::TlvChain {
+        admission: Some(admission),
+        ..
+    } = &chain.bit_size
+    else {
+        return Vec::new();
+    };
+    let alias = crate::forge::codec_totality::child_alias(chain).unwrap_or_default();
+    let Some(import) = imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == "codec")
+    else {
+        return Vec::new();
+    };
+    let entry = format!(
+        "{}::{}",
+        import.module,
+        view_type(imports, alias, &import.type_name)
+    );
+    admission
+        .known
+        .iter()
+        .filter_map(|known| {
+            let keep = known.keep.as_ref()?;
+            Some(KeptField {
+                id: codec_field_local_name(keep, crate::generator::Language::Rust),
+                identity: known.id,
+                entry: entry.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The fields the view of codec `m` keeps an entry of its chains in, every
+/// chain's in wire order ([`kept_fields`]): what the view declares after its
+/// wire's fields, each `{ id, ty }`.
+pub(super) fn kept_fields_context(m: &CodecModel, imports: &[ImportContext]) -> serde_json::Value {
+    let kept: Vec<serde_json::Value> = m
+        .fields
+        .iter()
+        .flat_map(|f| kept_fields(f, imports))
+        .map(|kept| serde_json::json!({ "id": kept.id, "ty": kept.ty() }))
+        .collect();
+    serde_json::Value::Array(kept)
+}
+
+impl ChainNotes<'_> {
+    /// What the scan hands each entry it counts to: the law's judgement of the
+    /// list, where it has one, and what it notes, by one function that does
+    /// both ([`Noting`](sce_forge_runtime::codec::Noting)); `plain`, the
+    /// judgement alone, where it notes nothing.
+    fn judge(&self, plain: &str, law: bool, headed: bool) -> String {
+        let mut steps: Vec<String> = Vec::new();
+        if law {
+            steps.push(format!("{RUNTIME_CODEC}::Judge::judge(&mut _law, _e);"));
+        }
+        if !self.kinds.is_empty() {
+            let tests: Vec<&str> = self.kinds.iter().map(|(_, test)| test.as_str()).collect();
+            steps.push(format!("{}.note([{}]);", self.local, tests.join(", ")));
+        }
+        if headed {
+            steps.push(
+                "if _first.is_none() {\n                    \
+                     _first = Some(_e.clone());\n                \
+                 }"
+                .to_string(),
+            );
+        }
+        if let (Some((admit, carrier)), false) = (&self.admit, self.kept.is_empty()) {
+            steps.push(format!(
+                "let _id = {admit}.identity({RUNTIME_CODEC}::EntryCarriers::carrier(_e, {carrier}));"
+            ));
+            for kept in &self.kept {
+                steps.push(format!(
+                    "if _id == {:#x} {{\n                    \
+                         _kept_{}.set(_e.clone());\n                \
+                     }}",
+                    kept.identity, kept.id
+                ));
+            }
+        }
+        if steps.is_empty() {
+            return plain.to_string();
+        }
+        format!(
+            "&mut {RUNTIME_CODEC}::Noting(|_e: &{}| {{\n                {}\n            }})",
+            self.entry,
+            steps.join("\n                ")
+        )
+    }
+
+    /// `stmt`, the view's statement of the chain, with the notes and the kept
+    /// entries it fills declared before it, none noted, and each later gate's
+    /// local taken from the notes after it: an absent chain notes none.
+    pub(super) fn around(&self, stmt: String) -> String {
+        let mut before = String::new();
+        if !self.kinds.is_empty() {
+            before.push_str(&format!(
+                "let mut {} = {RUNTIME_CODEC}::ChainNotes::<{}>::new();\n        ",
+                self.local,
+                self.kinds.len()
+            ));
+        }
+        for kept in &self.kept {
+            before.push_str(&format!(
+                "let mut _kept_{}: {} = {RUNTIME_CODEC}::Maybe::none();\n        ",
+                kept.id,
+                kept.ty()
+            ));
+        }
+        let after: String = self
+            .kinds
+            .iter()
+            .enumerate()
+            .map(|(at, (has, _))| format!("\n        let {has} = {}.has({at});", self.local))
+            .collect();
+        format!("{before}{stmt}{after}")
+    }
 }
 
 /// How a view's scan of a chain reads the chain's rule (docs/adr/0173 decision 4).
@@ -1492,25 +1710,33 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     use crate::generator::Language;
     let field = list.field;
     let id = list.id();
-    let ViewChain { walk, by } = *chain;
+    let ViewChain { walk, by, notes } = chain;
     let value = list.value();
     let inputs = list.inputs.len();
-    let call = match by {
+    let headed = list.headed();
+    let judge = notes.judge(list.judge(), list.law.is_some(), headed);
+    let call = match *by {
         ScanBy::Table(table) => format!(
             "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
-            judge = list.judge(),
         ),
         ScanBy::Rule(rule) => format!(
             "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
-            judge = list.judge(),
         ),
     };
-    let judging = list.judging();
+    // The scan answers how many entries it counted and, for a list held as its
+    // first entry and the list after it, where the first ended
+    // (`ChainScanned`, docs/adr/0180, D6).
+    let first_end = if headed {
+        "first_end: _first_end"
+    } else {
+        ".."
+    };
+    let judging = format!("{}{}", list.judging(), list.keeping_first());
     let scan = format!(
         "let _rest = cursor.rest();\n            \
-         {judging}let _count = {call};\n            \
+         {judging}let {RUNTIME_CODEC}::ChainScanned {{ count: _count, {first_end} }} = {call};\n            \
          _out.{id} = {value};"
     );
     match &field.present_if {

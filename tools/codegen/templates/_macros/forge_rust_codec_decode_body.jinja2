@@ -68,7 +68,9 @@
 {% set decode_variant_enum = struct_name ~ ('ViewVariant' if view_decode else ('VariantIn' if emit_owned else 'Variant')) %}
 {#- The value a view is: a struct literal of its fields, each the local its
     statement read it into, a field that may be absent held as the runtime's
-    `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by. A group's
+    `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by,
+    and each entry it keeps of a chain, as the chain's scan kept it
+    (`view_kept`, docs/adr/0180, D6). A group's
     construction holds what the gates the reads found say of its elements, which
     a frame the reader refused need not, so a refused frame is the view's
     default; the verdict is the reader's. #}
@@ -91,6 +93,9 @@
 {% else %}
             {{ field.id }},
 {% endif %}
+{% endfor %}
+{% for kept in view_kept %}
+            {{ kept.id }}: _kept_{{ kept.id }},
 {% endfor %}
 {% if with_body %}
             body,

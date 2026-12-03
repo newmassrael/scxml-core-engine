@@ -10141,6 +10141,13 @@
           "minimum": 0.0,
           "type": "integer"
         },
+        "keep": {
+          "description": "The field the codec's view keeps the entry of this identity in (`keep=\"<field>\"`, docs/adr/0180, D6): the last entry of it the chain holds, and none where it holds none. `None` where the view keeps none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "repeat": {
           "allOf": [
             {

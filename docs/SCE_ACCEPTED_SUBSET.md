@@ -12181,9 +12181,12 @@ A `<sce:tlv-chain>` may state which entries it admits (SCE_FORGE.md §4.6.5):
 `unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`, a one-bit
 flag of the carrier its `entry-id` reads, and one `<sce:known id repeat>` per
 identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
+A `<sce:known>` may name a field the codec's view keeps the last entry of that
+identity in, `keep="<field>"` (ADR 0180, D6).
 
 - **Accepted** on the Rust backend, which judges each entry in a view's read
-  before the chain's hook is shown it; the eager decode reads every entry.
+  before the chain's hook is shown it; the eager decode reads every entry. A
+  view keeps each entry `keep` names as its one scan of the chain reads it.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`. On Rust, a chain that
   states admission and whose scan is no table (it carries a test of the entry
@@ -12193,7 +12196,9 @@ identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
   or the head without `mandatory-flag` or `entry-id`),
   `codec/chain-known-id-duplicate`, `codec/chain-mandatory-flag-not-carrier-bit`
   and `codec/chain-known-id-outside-identity`; a malformed value is
-  `validation/attribute-rule-violated` or `validation/invalid-attribute`.
+  `validation/attribute-rule-violated` or `validation/invalid-attribute`, as
+  is a `keep` that names a field of the codec, `body`, or the field another
+  identity is kept in.
 
 ## Appendix — `DiagnosticCode` index (639 codes)
 

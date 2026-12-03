@@ -8,7 +8,9 @@
      0x1 and 0x2, the second refused where it repeats. A participant's read of
      the frame refuses an entry of another identity marked M, reads past one not
      marked M without showing it to its hook, and refuses a second entry of
-     0x2; the eager decode, an observer's read, reads every frame whole.
+     0x2; the eager decode, an observer's read, reads every frame whole. The
+     view keeps the last entry of 0x1 in ext_one and the entry of 0x2 in
+     ext_two (keep, docs/adr/0180 D6), as its scan reads them.
 
        byte 0  : kind    (uint8)
        byte 1..: extensions, each laid out as codec_chain_admit_entry says,
@@ -24,8 +26,8 @@
                    max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M">
-      <sce:known id="0x1"/>
-      <sce:known id="0x2" repeat="refuse"/>
+      <sce:known id="0x1" keep="ext_one"/>
+      <sce:known id="0x2" repeat="refuse" keep="ext_two"/>
     </sce:tlv-chain>
     <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
   </datamodel>

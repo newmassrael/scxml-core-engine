@@ -21,6 +21,10 @@
 //! - a view read with no hook reads as a participant too;
 //! - a view read with a hook that reads as an observer (`ADMITS` false) is
 //!   shown every entry and reads every frame whole.
+//!
+//! The view keeps the last entry of 0x1 in `ext_one` and the entry of 0x2 in
+//! `ext_two` (`<sce:known keep>`, docs/adr/0180, D6), from the one scan of
+//! the chain each read makes.
 
 mod codecs {
     pub mod codec_chain_admit_entry {
@@ -105,6 +109,25 @@ fn place(v: &Value) -> usize {
     v.as_u64()
         .and_then(|p| usize::try_from(p).ok())
         .expect("a place")
+}
+
+/// The identity of an entry by its header: the flags Z and M left out, as the
+/// chain's admission reads it.
+fn identity(header: u8) -> u8 {
+    header & 0x6f
+}
+
+/// Hold the entries `view` keeps to the last entry of each kept identity
+/// among `headers`, the headers of the entries its read read whole.
+fn assert_kept(view: &CodecChainAdmitView<'_>, headers: &[u8], note: &str) {
+    for (kept, id) in [(&view.ext_one, 1), (&view.ext_two, 2)] {
+        let last = headers.iter().rev().copied().find(|&h| identity(h) == id);
+        assert_eq!(
+            kept.as_option().map(|entry| entry.header),
+            last,
+            "{note}: the view keeps another entry of the identity {id}"
+        );
+    }
 }
 
 /// The cases of `codec_chain_admit` in the corpus.
@@ -205,6 +228,46 @@ fn a_participant_is_shown_what_the_chain_admits_and_refuses_what_it_does_not() {
                 assert_eq!(cursor.remaining(), case.frame.len(), "{}", case.note);
             }
         }
+    }
+}
+
+#[test]
+fn a_participants_read_keeps_the_last_entry_of_each_kept_identity() {
+    let mut kept_both = false;
+    for case in cases().into_iter().filter(|case| case.refused.is_none()) {
+        let mut hook = Participant::default();
+        let mut view = CodecChainAdmitView::default();
+        let mut cursor = SceCursor::new(&case.frame);
+        assert_eq!(
+            CodecChainAdmitView::decode_with(&mut cursor, &mut view, &mut hook),
+            Ok(()),
+            "{}",
+            case.note
+        );
+        assert_kept(&view, &case.headers, &case.note);
+        kept_both |= view.ext_one.is_some() && view.ext_two.is_some();
+        // A read with no hook keeps the same entries.
+        let mut cursor = SceCursor::new(&case.frame);
+        let bare = CodecChainAdmitView::decode(&mut cursor)
+            .unwrap_or_else(|e| panic!("{}: the read refused {e:?}", case.note));
+        assert_kept(&bare, &case.headers, &case.note);
+    }
+    assert!(kept_both, "no case keeps an entry of both identities");
+}
+
+#[test]
+fn an_observers_read_keeps_the_last_entry_of_each_kept_identity_of_every_frame() {
+    for case in cases() {
+        let mut hook = Observer::default();
+        let mut view = CodecChainAdmitView::default();
+        let mut cursor = SceCursor::new(&case.frame);
+        assert_eq!(
+            CodecChainAdmitView::decode_with(&mut cursor, &mut view, &mut hook),
+            Ok(()),
+            "{}",
+            case.note
+        );
+        assert_kept(&view, &case.headers, &case.note);
     }
 }
 

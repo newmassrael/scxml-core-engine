@@ -5197,3 +5197,26 @@ what becomes of what the request carried. A generated router changes nothing for
   the generated router gives it to `RetryingDispatcher::refusedBack`, which ends a retry of the id still pending and
   raises row 3 with the refused send counted. A host that builds `Https::Client` itself and sets no `refused` gets
   row 2 through `fault`, as one that sets no `unsent` does.
+
+## A Rust view keeps the entry of a known identity in a field, and reads each chain once (ADR 0180, step 6, D6)
+
+Landing: the commits that add this section; the Rust goldens and generated trees are regenerated after them. What a
+codec reads, refuses and writes does not change.
+
+- **`<sce:known id="..." keep="<field>"/>` names a field of the codec's view** that holds the last entry of that
+  identity the chain held, a `Maybe` of the entry's view (`.as_option()`), none where the chain held none. A
+  consumer that kept an entry by identity in its hook reads the field after the read instead; the hook is shown each
+  entry as before. The name may not be one of the codec's fields, `body`, or another kept identity's
+  (`validation/attribute-rule-violated`). Go, Python, Kotlin, Swift, C++ and C11 refuse such a document by name,
+  as they refuse a chain's admission.
+- **`walk_chain` and `walk_chain_with` answer `ChainScanned { count, first_end }`** where they answered the count:
+  a caller that wrote a call by hand reads `.count`. They hand each entry they count to their judge, which a
+  printed view's read now makes with `law::Noting`, a function over the entry.
+- **`NonEmptyListView::from_scan(list)` is `NonEmptyListView::scanned(list, first, first_end)`**: the first
+  entry the scan kept and where it ended, which the scan answers, so the list is not read again.
+- **`membership::place_first_in` is `membership::place_noted`**, and `Chain::from_scan` is new: both refine a
+  view's chain by what its scan noted (`ChainNotes`), not by walking the list. Each membership's key type
+  implements `NotedKey`, its place among the kinds the scan notes. `Chain::new`, `place_first` and `OfKind` are
+  as before, for a list a value holds.
+- **`ChainAdmit` gains `keeping` and `identity`, and `KeptEntry`**, by which a view's table states where it
+  keeps each entry.

@@ -7,9 +7,12 @@
 //! values of, and one `<sce:known>` per identity; each part without the head,
 //! and the head without a part, is refused, as is an identity known twice, a
 //! mark that is no one-bit flag of the carrier the identity is read from, and
-//! an identity no entry has. The Rust backend prints the admission into the
-//! chain's scan table; every other backend refuses the codec by name, and so
-//! does the conformance schedule. What a participant's read does with it, frame
+//! an identity no entry has. A known identity may name a field its entry is
+//! kept in (`keep`, docs/adr/0180, D6), which the codec's view adds; a name
+//! a field of the codec or another kept identity has is refused. The Rust
+//! backend prints the admission into the chain's scan table and the kept
+//! entries into the one scan of the chain; every other backend refuses the
+//! codec by name, the keep first, and so does the conformance schedule. What a participant's read does with it, frame
 //! by frame, is held by `chain::tests` in the runtime and by
 //! `backends/rust/forge-conformance/tests/forge_chain_admission.rs` over the
 //! corpus.
@@ -297,12 +300,137 @@ fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
 }
 
 #[test]
-fn every_backend_but_rust_refuses_an_admission_by_name_and_the_schedule_reads_it() {
+fn a_known_identity_reads_the_field_its_entry_is_kept_in() {
+    let xml = chain(
+        &format!("{IDENTITY} {ADMITS}"),
+        r#"<sce:known id="0x1" keep="first_ext"/><sce:known id="0x2" repeat="refuse"/>"#,
+    );
+    let model =
+        match sce_build::forge::parser::parse_forge(&xml, DocumentLabel::symmetric("push_message"))
+        {
+            Ok(Some(ForgeDocument::Codec(m))) => m,
+            Ok(_) => panic!("the chain is a codec"),
+            Err(located) => panic!("the chain parses: {:?}", located.error),
+        };
+    let BitSize::TlvChain {
+        admission: Some(admission),
+        ..
+    } = &model
+        .fields
+        .iter()
+        .find(|f| f.id == "exts")
+        .expect("the codec holds the chain")
+        .bit_size
+    else {
+        panic!("the chain states its admission");
+    };
+    let kept: Vec<(u64, Option<&str>)> = admission
+        .known
+        .iter()
+        .map(|k| (k.id, k.keep.as_deref()))
+        .collect();
+    assert_eq!(kept, vec![(1, Some("first_ext")), (2, None)]);
+}
+
+#[test]
+fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
+    for (children, value, clash) in [
+        (
+            r#"<sce:known id="0x1" keep="kind"/>"#,
+            "kind",
+            "a field of the codec has this name",
+        ),
+        (
+            r#"<sce:known id="0x1" keep="body"/>"#,
+            "body",
+            "a field of the codec has this name",
+        ),
+        (
+            r#"<sce:known id="0x1" keep="ext"/><sce:known id="0x2" keep="ext"/>"#,
+            "ext",
+            "another identity is kept in a field of this name",
+        ),
+    ] {
+        match validation(&chain(&format!("{IDENTITY} {ADMITS}"), children)) {
+            ValidationError::AttributeRuleViolated {
+                attr,
+                value: said,
+                rule,
+                ..
+            } => {
+                assert_eq!((attr.as_str(), said.as_str()), ("keep", value));
+                assert!(rule.ends_with(clash), "{rule}");
+            }
+            other => panic!("expected an attribute rule refusal of keep, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
+    let code = rust_of_admitted_chain();
+    let runtime = "::sce_forge_runtime::codec::";
+    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
+    for said in [
+        format!("pub ext_one: {runtime}Maybe<{entry}>,"),
+        format!("pub ext_two: {runtime}Maybe<{entry}>,"),
+        format!("let mut _kept_ext_one: {runtime}Maybe<{entry}> = {runtime}Maybe::none();"),
+        format!(
+            "let _id = CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.identity(\
+             {runtime}EntryCarriers::carrier(_e, 0));"
+        ),
+        "if _id == 0x1 { _kept_ext_one.set(_e.clone()); }".to_string(),
+        "if _id == 0x2 { _kept_ext_two.set(_e.clone()); }".to_string(),
+        "ext_one: _kept_ext_one,".to_string(),
+        "ext_two: _kept_ext_two,".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "codec_chain_admit does not print `{said}`:\n{code}"
+        );
+    }
+}
+
+#[test]
+fn every_backend_but_rust_refuses_an_admission_by_name() {
+    let xml = chain(
+        &format!("{IDENTITY} {ADMITS}"),
+        r#"<sce:known id="0x1"/><sce:known id="0x2" repeat="refuse"/>"#,
+    );
+    for (lang, options) in non_rust() {
+        let refused = sce_build::compile_forge_with_imports(
+            &xml,
+            DocumentLabel::symmetric("push_message"),
+            lang,
+            &resources(),
+            &options,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{lang:?} wrote a chain's admission it does not judge"));
+        match refused.error {
+            ForgeError::Generate(boxed) => match *boxed {
+                GenerateError::UnsupportedFeature { detail, .. } => assert_eq!(
+                    detail,
+                    format!(
+                        "codec 'push_message': the <sce:tlv-chain id='exts' \
+                         unknown-mandatory=\"refuse\">, which states which entries the chain \
+                         admits, has no {lang:?} lowering yet"
+                    ),
+                ),
+                other => panic!("expected generate/unsupported-feature, got {other:?}"),
+            },
+            other => panic!("expected generate/unsupported-feature, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn every_backend_but_rust_refuses_a_keep_by_name_and_the_schedule_reads_it() {
     let admitted = resources().join("codec_chain_admit.scxml");
     for (lang, options) in non_rust() {
         let refused = sce_build::compile_forge_file(&admitted, lang, &[], &options)
             .err()
-            .unwrap_or_else(|| panic!("{lang:?} wrote a chain's admission it does not judge"));
+            .unwrap_or_else(|| panic!("{lang:?} wrote a chain's keep it does not lower"));
         let detail = match refused.error {
             ForgeError::Generate(boxed) => match *boxed {
                 GenerateError::UnsupportedFeature { detail, .. } => detail,
@@ -313,9 +441,9 @@ fn every_backend_but_rust_refuses_an_admission_by_name_and_the_schedule_reads_it
         assert_eq!(
             detail,
             format!(
-                "codec 'codec_chain_admit': the <sce:tlv-chain id='extensions' \
-                 unknown-mandatory=\"refuse\">, which states which entries the chain admits, \
-                 has no {lang:?} lowering yet"
+                "codec 'codec_chain_admit': the <sce:known id='0x1' keep='ext_one'> of the \
+                 <sce:tlv-chain id='extensions'>, which keeps an entry of the chain in a field \
+                 of the view, has no {lang:?} lowering yet"
             ),
         );
         let scheduled = sce_build::codec_construct_refusal_file(&admitted, &[], &options, lang)

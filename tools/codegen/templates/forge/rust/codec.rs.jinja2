@@ -982,6 +982,11 @@ pub struct {{ struct_name }}View{{ view_lifetime }} {
 {% for field in fields %}
     pub {{ field.id }}: {{ field.view_maybe_type if field.view_maybe_type is defined else field.view_rs_type }},
 {% endfor %}
+{# docs/adr/0180, D6: the entry of a known identity of a chain the document
+   names a field for (`keep`), the last the chain holds, none where it holds none. #}
+{% for kept in view_kept %}
+    pub {{ kept.id }}: {{ kept.ty }},
+{% endfor %}
 {% if has_variant %}
     pub body: {{ struct_name }}ViewVariant{{ view_variant_lifetime }},
 {% endif %}
@@ -993,6 +998,9 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
         Self {
 {% for field in fields %}
             {{ field.id }}: {% if field.rs_flag_default_literal is defined %}{{ field.rs_flag_default_literal }}{% else %}Default::default(){% endif %},
+{% endfor %}
+{% for kept in view_kept %}
+            {{ kept.id }}: Default::default(),
 {% endfor %}
 {% if has_variant %}
             body: {{ struct_name }}ViewVariant::default(),

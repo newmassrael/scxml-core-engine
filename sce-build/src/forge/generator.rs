@@ -13535,26 +13535,40 @@ fn rust_group_storage(
             };
             let bare = group.member_is_bare();
             let (held, _) = group.kinds_in(arm);
+            // A view's read refines the chain by what its one hooked scan of
+            // it noted (docs/adr/0180, D6), and reads none of its entries
+            // again; the eager decode refines the list it holds.
+            let notes = rust_view::chain_notes_local(&f.id);
+            let noted = chain_has_values(&m.fields, &f.id).len();
             if bare && !held.is_empty() {
                 let key = key_type(&struct_name, &f.id, held[0]);
-                let door = if view {
-                    "place_first_in"
-                } else {
-                    "place_first"
-                };
                 return from_list(&|list: &str| {
-                    format!(
-                        "{RUNTIME_CODEC}::{door}::<_, {key}, {bound}>({list}).map_err(|_| CodecError::PresentIfMismatch)"
-                    )
+                    if view {
+                        format!(
+                            "{RUNTIME_CODEC}::place_noted::<_, {key}, {bound}, {noted}>({list}, &{notes}).map_err(|_| CodecError::PresentIfMismatch)"
+                        )
+                    } else {
+                        format!(
+                            "{RUNTIME_CODEC}::place_first::<_, {key}, {bound}>({list}).map_err(|_| CodecError::PresentIfMismatch)"
+                        )
+                    }
                 });
             }
             let refined = |list: &str| {
-                let list = if view && bare {
-                    format!("{RUNTIME_CODEC}::Without::whole({list})")
+                if view {
+                    let list = if bare {
+                        format!("{RUNTIME_CODEC}::Without::whole({list})")
+                    } else {
+                        list.to_string()
+                    };
+                    format!(
+                        "{RUNTIME_CODEC}::Chain::from_scan({list}, &{notes}).ok_or(CodecError::PresentIfMismatch)"
+                    )
                 } else {
-                    list.to_string()
-                };
-                format!("{RUNTIME_CODEC}::Chain::new({list}).ok_or(CodecError::PresentIfMismatch)")
+                    format!(
+                        "{RUNTIME_CODEC}::Chain::new({list}).ok_or(CodecError::PresentIfMismatch)"
+                    )
+                }
             };
             if chain_optional_in(group, f, arm) {
                 format!(
@@ -16440,20 +16454,46 @@ fn render_codec(
                                 )
                                 .into(),
                             );
-                            let view_stmt = rust_view::tlv_chain_decode_stmt(
-                                &view_list,
-                                &rust_view::ViewChain {
-                                    walk: &scan.name,
-                                    by: match scan_plan {
-                                        Ok(_) => rust_view::ScanBy::Table(&scan_table),
-                                        Err(_) => rust_view::ScanBy::Rule(&chain_rule),
-                                    },
-                                },
+                            // docs/adr/0180, D6: the scan is the one read of the
+                            // chain in the view's read, so what the read asks of
+                            // the chain after it, a later gate's kind, a kept
+                            // entry, the first entry of a list of one entry or
+                            // more, is noted as the scan counts each entry.
+                            let kept = rust_view::kept_fields(f, imports);
+                            let admit = match &scan_plan {
+                                Ok(plan) if !kept.is_empty() => Some((
+                                    format!("{}_ADMIT", scan_table.trim_end_matches("_SCAN")),
+                                    plan.carrier(),
+                                )),
+                                _ => None,
+                            };
+                            let entry_view = format!(
+                                "{}::{}",
+                                entry_import.module,
+                                rust_view::view_type(imports, alias, &entry_import.type_name)
                             );
+                            let notes = rust_view::ChainNotes {
+                                local: rust_view::chain_notes_local(&f.id),
+                                kinds: kinds
+                                    .iter()
+                                    .map(|kind| (kind.has.clone(), kind.of_any.clone()))
+                                    .collect(),
+                                kept,
+                                admit,
+                                entry: &entry_view,
+                            };
+                            let view_chain = rust_view::ViewChain {
+                                walk: &scan.name,
+                                by: match scan_plan {
+                                    Ok(_) => rust_view::ScanBy::Table(&scan_table),
+                                    Err(_) => rust_view::ScanBy::Rule(&chain_rule),
+                                },
+                                notes,
+                            };
+                            let view_stmt = rust_view::tlv_chain_decode_stmt(&view_list, &view_chain);
                             obj.insert(
                                 "view_tlv_chain_decode_stmt".into(),
-                                with_chain_has_decls(view_stmt, f, &m.fields, &chain_masks, lang, None)
-                                    .into(),
+                                view_chain.notes.around(view_stmt).into(),
                             );
                         }
                         if field_encode_blocks {
@@ -19151,6 +19191,12 @@ fn render_codec(
             ctx.insert(
                 "view_entry_carriers".into(),
                 rust_view::entry_carriers_context(&m.fields),
+            );
+            // docs/adr/0180, D6: the fields the view keeps an entry of its
+            // chains in, after the wire's.
+            ctx.insert(
+                "view_kept".into(),
+                rust_view::kept_fields_context(m, imports),
             );
             // The names a view's code may name bare: the runtime's list and its
             // bound where the codec holds a list, and the view of each codec it
@@ -30442,15 +30488,37 @@ pub(crate) fn codec_construct_refusal(
 
 /// [`codec_construct_refusal`] of a chain of `m` that states which entries it
 /// admits (docs/adr/0173 decision 5), the first in wire order.
+///
+/// A chain whose admission names a field the view keeps an entry in
+/// (`keep="<field>"`, docs/adr/0180, D6) is refused by that `<sce:known>`,
+/// the first such in the order the admission states them: no other backend
+/// has a view that keeps it.
 fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
     m.fields.iter().find_map(|f| match &f.bit_size {
         BitSize::TlvChain {
-            admission: Some(_), ..
-        } => Some(format!(
-            "codec '{}': the <sce:tlv-chain id='{}' unknown-mandatory=\"refuse\">, which \
-             states which entries the chain admits, has no {lang:?} lowering yet",
-            m.name, f.id
-        )),
+            admission: Some(admission),
+            ..
+        } => Some(
+            match admission
+                .known
+                .iter()
+                .find_map(|known| known.keep.as_ref().map(|keep| (known, keep)))
+            {
+                Some((known, keep)) => format!(
+                    "codec '{}': the <sce:known id='{}' keep='{keep}'> of the <sce:tlv-chain \
+                     id='{}'>, which keeps an entry of the chain in a field of the view, has no \
+                     {lang:?} lowering yet",
+                    m.name,
+                    crate::source_literal::as_written(&known.id_text, format!("{:#x}", known.id)),
+                    f.id
+                ),
+                None => format!(
+                    "codec '{}': the <sce:tlv-chain id='{}' unknown-mandatory=\"refuse\">, which \
+                     states which entries the chain admits, has no {lang:?} lowering yet",
+                    m.name, f.id
+                ),
+            },
+        ),
         _ => None,
     })
 }

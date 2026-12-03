@@ -1149,7 +1149,8 @@ terminate entry-flag more
 /// author listed them. The other shape of identifier — a single flag — is the
 /// whole-output case above, and carries no such line. The chain's admission
 /// (docs/adr/0173 decision 5) follows the identifier it reads: its head on one
-/// line, then one line per identity it knows, each as the author wrote it.
+/// line, then one line per identity it knows, each as the author wrote it,
+/// with the field its view keeps the entry in where it names one.
 #[test]
 fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_each() {
     let chain = CodecField {
@@ -1177,12 +1178,14 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                         id: 1,
                         id_text: "0x1".to_string(),
                         repeat: TlvRepeat::Last,
+                        keep: None,
                         line: None,
                     },
                     TlvKnown {
                         id: 34,
                         id_text: String::new(),
                         repeat: TlvRepeat::Refuse,
+                        keep: Some("session".to_string()),
                         line: None,
                     },
                 ],
@@ -1230,7 +1233,7 @@ terminate entry-flag Z
     entry-id-except header.M
     admit unknown-mandatory refuse mandatory-flag header.M
     known 0x1 repeat last
-    known 34 repeat refuse
+    known 34 repeat refuse keep session
 "
     );
 }

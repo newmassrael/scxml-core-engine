@@ -3950,6 +3950,12 @@ impl<'a> Plan<'a> {
         let key_ty = key_type(self.name(), chain_id, key);
         let entry_trait = format!("super::{}::{}Source", import.namespace, import.type_name);
         let test = format!("{} == {key}u64", self.entry_identifier(chain, "entry"));
+        // The kind's place among the kinds a view's scan of the chain notes
+        // (docs/adr/0180, D6), the order its gates' locals are read in.
+        let noted = chain_has_values(&self.m().fields, chain_id)
+            .iter()
+            .position(|value| *value == key)
+            .expect("a membership's kind is one a gate on its chain asks for");
         let what = if group.member_is_bare() {
             "which is all of its value (docs/adr/0065 §6 R6a)"
         } else {
@@ -3965,6 +3971,9 @@ impl<'a> Plan<'a> {
              \x20   fn matches(entry: &E) -> bool {{\n\
              \x20       {test}\n\
              \x20   }}\n\
+             }}\n\n\
+             impl {RUNTIME_CODEC}::NotedKey for {key_ty} {{\n\
+             \x20   const AT: usize = {noted};\n\
              }}\n\n"
         )
     }

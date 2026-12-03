@@ -559,13 +559,28 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     }
     let code = rust_of("codec_chain_prev_carrier");
     let body = flat(view_read("codec_chain_prev_carrier", &code));
+    // The list is one entry or more, held as its first entry and the list
+    // after it: the scan's one function judges each entry by the law and keeps
+    // the first, and the list is made of it and of where the scan says it
+    // ended, so no entry is read again (docs/adr/0180, D6).
     let said = format!(
-        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, &mut _law);"
+        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, &mut {RUNTIME}Noting(|_e: &"
     );
     assert!(
         body.contains(&said),
         "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
     );
+    for noted in [
+        format!("{RUNTIME}Judge::judge(&mut _law, _e);"),
+        "_first = Some(_e.clone());".to_string(),
+        format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
+        format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
+    ] {
+        assert!(
+            body.contains(&noted),
+            "codec_chain_prev_carrier's scan does not note `{noted}`:\n{body}"
+        );
+    }
     // The list's law is judged by the scan as it reads each entry, and the list
     // is held to it from that judgement: no read of the list again, by a walk
     // of its own, to check it (docs/adr/0065 §6 R8).
@@ -589,4 +604,94 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
         flat(&code).contains(&said),
         "codec_chain_prev_carrier's scan does not read its end off the chain's rule:\n{code}"
     );
+}
+
+/// A chain inside a read with a hook is read once, by the scan that shows each
+/// entry to the hook (docs/adr/0180, D6): what the read derives of the chain
+/// after it, a later gate (a field after a marker entry among them), the arm of
+/// a group its kinds decide, the entry a bare membership places, the first
+/// entry of a list of one or more and an entry the view keeps, is what that
+/// scan noted. No constructor that walks the list again, and no read of the
+/// chain without the hook, is printed in the view's read.
+#[test]
+fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
+    // Each codec, the chain the gates after it ask of, and what its read
+    // builds of the scan's notes.
+    let cases: [(&str, Option<&str>, &[&str]); 6] = [
+        (
+            "codec_chain_has_marker",
+            Some("extensions"),
+            &["place_noted::<", "&_notes_extensions)"],
+        ),
+        (
+            "codec_chain_has_envelope",
+            Some("extensions"),
+            &["Chain::from_scan(", "&_notes_extensions)"],
+        ),
+        (
+            "codec_chain_has_tagged",
+            Some("entries"),
+            &["Chain::from_scan(", "&_notes_entries)"],
+        ),
+        ("codec_chain_has_input", Some("entries"), &[]),
+        (
+            "codec_chain_admit",
+            None,
+            &["_kept_ext_one.set(_e.clone());", "ext_one: _kept_ext_one,"],
+        ),
+        (
+            "codec_chain_prev_carrier",
+            None,
+            &["NonEmptyListView::scanned(", "_first, _first_end)"],
+        ),
+    ];
+    for (name, gated, built) in cases {
+        let code = rust_of(name);
+        let body = flat(view_read(name, &code));
+        let scans = body.matches(&format!("{RUNTIME}walk_chain::<")).count()
+            + body
+                .matches(&format!("{RUNTIME}walk_chain_with::<"))
+                .count();
+        assert_eq!(
+            scans, 1,
+            "{name}'s view does not read its chain by one scan:\n{body}"
+        );
+        assert!(
+            body.contains("_hook"),
+            "{name}'s view does not show its chain to its hook:\n{body}"
+        );
+        for walked in [
+            "Chain::new(",
+            "Placed::new(",
+            "place_first(",
+            "place_first::<",
+            "place_first_in",
+            "first_of_kind",
+            "NonEmptyListView::from_scan(",
+            "each_in(",
+            "none_in(",
+            ".iter()",
+            "read_chain_into",
+            "decode_chain_in",
+        ] {
+            assert!(
+                !body.contains(walked),
+                "{name}'s hooked read reads its chain again (`{walked}`):\n{body}"
+            );
+        }
+        if let Some(chain) = gated {
+            let noted = format!("= _notes_{chain}.has(0);");
+            assert!(
+                body.contains(&format!("let mut _notes_{chain} = {RUNTIME}ChainNotes::<"))
+                    && body.contains(&noted),
+                "{name}'s gates after the chain do not read what its scan noted:\n{body}"
+            );
+        }
+        for said in built {
+            assert!(
+                body.contains(said),
+                "{name}'s read does not build `{said}` of its scan:\n{body}"
+            );
+        }
+    }
 }

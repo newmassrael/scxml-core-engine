@@ -71,6 +71,20 @@
   field is a table of no row, so a codec that holds one is a table as it is with any other body; the hook trait's
   answers and `{Codec}TableHook` are declared in every build, the same items whichever codecs it names hot (D2), and a
   view no table of its build reads answers by the codecs it hands its hook to alone.
+- Step 6, D6 built (2026-12-03): `<sce:known keep="<field>">` (`schemas/sce-forge-ext.xsd`, where `<sce:known>` is
+  declared, and the forge AST's `TlvKnown.keep`) names a field the view adds, a `Maybe` of the entry's view, which a
+  name of a field of the codec or of another kept identity may not be. A view read by its table keeps the entry in
+  the walk, by the `KeptEntry` places its `ChainAdmit` carries (`ChainAdmit::keeping`); a printed view keeps it in
+  the one scan of the chain. Where the text left a shape open the code reads it this way: the printed scan hands each
+  entry it counts to one function (`Noting`), which judges the list's law, notes the kinds the later gates and the
+  group ask for (`ChainNotes`), keeps the first entry of a list of one entry or more and the kept entries; the scan
+  answers its count and where its first entry ended (`ChainScanned`); a group's chain is refined by those notes
+  (`Chain::from_scan`, `place_noted`) and a list of one entry or more is made of the kept first entry
+  (`NonEmptyListView::scanned`), so a hooked read walks no chain twice. `Chain::new`, `Placed::new` and the lists'
+  `OfKind` stay for what reads a list a value holds and no scan: the eager read, a value made by default and a
+  projection from one form to another. Every other backend refuses a document that states `keep`, naming the
+  `<sce:known>`, before the admission it refuses. A known identity whose entry is kept under `repeat="last"` is
+  kept as the last read whole, whether or not a participant's hook was shown it.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value

@@ -61,7 +61,8 @@ const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "../tests/forge/resources/codec_chain_admit.scxml",
-        r#"the <sce:tlv-chain id='extensions' unknown-mandatory=\"refuse\">, which states which entries the chain admits, has no Swift lowering yet"#,
+        "the <sce:known id='0x1' keep='ext_one'> of the <sce:tlv-chain id='extensions'>, which \
+         keeps an entry of the chain in a field of the view, has no Swift lowering yet",
     ),
     (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",

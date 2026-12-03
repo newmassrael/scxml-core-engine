@@ -3043,6 +3043,18 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                         why: "`known` needs `<id> repeat <last|refuse>`".to_string(),
                     });
                 };
+                let keep = match (kw.get(4).copied(), kw.get(5).copied(), kw.get(6)) {
+                    (None, ..) => None,
+                    (Some("keep"), Some(field), None) => Some(undo(field, k.number)?),
+                    _ => {
+                        return Err(ParseError {
+                            line: k.number,
+                            why: "`known` ends with `repeat <last|refuse>` or with \
+                                  `keep <field>` after it"
+                                .to_string(),
+                        })
+                    }
+                };
                 let id = crate::source_literal::read_unsigned(value).ok_or_else(|| ParseError {
                     line: k.number,
                     why: format!("`{value}` is not an unsigned number"),
@@ -3061,6 +3073,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     id,
                     id_text: (*value).to_string(),
                     repeat,
+                    keep,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
                 });
