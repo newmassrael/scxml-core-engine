@@ -45,8 +45,8 @@ edit("tools/codegen/templates/forge/rust/codec.rs.jinja2",
      r'''{% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},''',
-     r'''    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},''')
+    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},''',
+     r'''    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},''')
 PY
 
 mutation_case "the builder's variant enum puts the cfg after the arm, on the next one" <<'PY'
@@ -54,8 +54,8 @@ edit("tools/codegen/templates/forge/rust/codec.rs.jinja2",
      r'''{% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},''',
-     r'''    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},
+    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},''',
+     r'''    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}''')
@@ -79,8 +79,8 @@ edit("tools/codegen/templates/forge/rust/codec.rs.jinja2",
      r'''{% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},''',
-     r'''    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},''')
+    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},''',
+     r'''    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},''')
 PY
 
 mutation_case "an import only a gated arm uses loses its cfg" <<'PY'

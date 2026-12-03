@@ -19216,7 +19216,15 @@ fn render_codec(
         // docs/adr/0180, D1: why no table states the codec, said from what the
         // codec is whatever the build's lists, a codec it holds counted as one
         // a table states, since one that is not says why in its own unit.
-        if let Some(why) = rust_table::why_not_a_table(m, imports) {
+        let shape_refused = rust_table::why_not_a_table(m, imports);
+        // docs/adr/0180, D2, D4: a variant's enum is laid out for a table
+        // wherever a table can state the codec, whether or not this build
+        // reads it by one, so the build's lists change no type's layout.
+        ctx.insert(
+            "variant_laid_out".into(),
+            (m.variant.is_some() && shape_refused.is_none()).into(),
+        );
+        if let Some(why) = shape_refused {
             ctx.insert("table_printed".into(), why.0.into());
         }
         // docs/adr/0180, D2: a read asks of the profile what `{Codec}From<'f>`

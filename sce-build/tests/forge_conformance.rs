@@ -5582,6 +5582,29 @@ fn public_declarations(code: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The layout of the types of a generated module, in order: each `#[repr(..)]`
+/// it writes and each arm of an enum written with its discriminant
+/// (`Name(Body) = 0,`), as written. A type's layout is part of its public face
+/// (docs/adr/0180, D2), so naming a codec hot changes none of them.
+fn layout_declarations(code: &str) -> Vec<&str> {
+    code.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("#[repr(") || states_a_discriminant(line))
+        .collect()
+}
+
+/// Whether `line`, trimmed, is an arm of an enum written with its
+/// discriminant: `Name(Body) = 0,` or the close of a struct arm, `} = 2,`.
+fn states_a_discriminant(line: &str) -> bool {
+    line.strip_suffix(',')
+        .and_then(|arm| arm.rsplit_once(" = "))
+        .is_some_and(|(arm, discriminant)| {
+            !discriminant.is_empty()
+                && discriminant.chars().all(|c| c.is_ascii_digit())
+                && (arm == "}" || arm.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
+        })
+}
+
 /// Whether `line`, trimmed, declares a `pub` field: `pub name: Type,`.
 fn declares_a_pub_field(line: &str) -> bool {
     line.strip_prefix("pub ")
@@ -5595,15 +5618,19 @@ fn declares_a_pub_field(line: &str) -> bool {
 /// place, never what a type is (docs/adr/0140): each set generated with a codec
 /// named hot declares, file by file and in the same order, every `pub` struct,
 /// enum, union, trait, type alias and field the set generated with none named
-/// declares, in the same text. A list of a hot view names its entry's one walk
-/// as the same list of a cold view does, and the walks and the chain rules held
-/// in place a hot body's form held in place reads by are visible to the modules
-/// of the set alone, or to their own module.
+/// declares, in the same text, and lays each out alike: the same `#[repr(..)]`
+/// and the same discriminants of a variant's enum (docs/adr/0180, D2). A list
+/// of a hot view names its entry's one walk as the same list of a cold view
+/// does, and the walks and the chain rules held in place a hot body's form
+/// held in place reads by are visible to the modules of the set alone, or to
+/// their own module.
 #[test]
 fn a_set_with_hot_codecs_declares_the_public_types_of_the_set_with_none() {
     // A set without lists (the key expression's) still compares its types; the
-    // floor is that some set with views declares a list, so a walk is compared.
+    // floor is that some set with views declares a list, so a walk is compared,
+    // and that some set lays out a variant's enum, so a layout is compared.
     let mut lists_compared = false;
+    let mut variants_compared = false;
     for case in &HOT_SETS {
         let named = case.named;
         let cold = generate_hot_set(case, &[]);
@@ -5621,17 +5648,29 @@ fn a_set_with_hot_codecs_declares_the_public_types_of_the_set_with_none() {
                     .any(|declaration| declaration.contains("ListView<"))
             });
         }
+        variants_compared |= cold
+            .iter()
+            .any(|(_, code)| layout_declarations(code).contains(&"#[repr(C, u8)]"));
         for ((file, plain), (_, held)) in cold.iter().zip(&hot) {
             assert_eq!(
                 public_declarations(plain),
                 public_declarations(held),
                 "{file}: a public type or field differs with {named} named hot"
             );
+            assert_eq!(
+                layout_declarations(plain),
+                layout_declarations(held),
+                "{file}: the layout of a type differs with {named} named hot"
+            );
         }
     }
     assert!(
         lists_compared,
         "no set with views declares a list, so no walk was compared"
+    );
+    assert!(
+        variants_compared,
+        "no set lays out a variant's enum where it names no codec hot, so no layout was compared"
     );
 }
 

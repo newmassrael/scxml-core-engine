@@ -175,10 +175,12 @@ impl ::sce_forge_runtime::codec::UnknownTag for {{ unknown.type_name }} {
 // alongside its catch-all body.
 #[allow(dead_code)]
 {{ codec_variant_enum_derives_attr }}
-{% if table_layout is defined %}
+{% if variant_laid_out %}
 {# docs/adr/0180, D4: a table reads the enum by its layout, the discriminant of
    each arm its place among the arms, the default arm last, whichever arms a
-   build holds. #}
+   build holds. The layout is the type's wherever a table can state the codec
+   (`variant_laid_out`), whether or not this build reads it by its table, so
+   naming a codec hot changes no type (D2). #}
 #[repr(C, u8)]
 {% endif %}
 pub enum {{ struct_name }}Variant{{ variant_lifetime }} {
@@ -189,16 +191,16 @@ pub enum {{ struct_name }}Variant{{ variant_lifetime }} {
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},
+    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_pair %}
-    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }}>){% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }}>){% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }},
-    }{% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
+    }{% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
 }
@@ -360,7 +362,7 @@ impl{{ owned_generics_impl }} Default for {{ struct_name }}In{{ owned_generics_a
 #[allow(clippy::large_enum_variant)]
 #[allow(dead_code)]
 {{ codec_owned_variant_derives_attr }}
-{% if table_layout is defined %}
+{% if variant_laid_out %}
 {# docs/adr/0180, D4: a table reads the enum by its layout, as it reads the
    enum of a value that takes no profile. #}
 #[repr(C, u8)]
@@ -370,16 +372,16 @@ pub enum {{ struct_name }}VariantIn{{ variant_owned_generics_impl }} {
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},
+    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_pair %}
-    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.owned_body_type }}>){% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.owned_body_type }}>){% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.owned_body_type }},
-    }{% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
+    }{% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
 }
@@ -883,7 +885,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% if has_variant %}
 #[allow(dead_code)]
 {{ codec_variant_enum_derives_attr }}
-{% if view_table_layout is defined %}
+{% if variant_laid_out %}
 {# docs/adr/0180, D4: the view's table reads the enum by its layout, as the
    value's does. #}
 #[repr(C, u8)]
@@ -893,16 +895,16 @@ pub enum {{ struct_name }}ViewVariant{{ view_variant_lifetime }} {
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.view_body_type }}{{ arm.view_body_lifetime }}){% if view_table_layout is defined %} = {{ loop.index0 }}{% endif %},
+    {{ arm.variant_name }}({{ arm.view_body_type }}{{ arm.view_body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_pair %}
-    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }}>){% if view_table_layout is defined %} = {{ variant.arms | length }}{% endif %},
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }}>){% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }},
-    }{% if view_table_layout is defined %} = {{ variant.arms | length }}{% endif %},
+    }{% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
 }
