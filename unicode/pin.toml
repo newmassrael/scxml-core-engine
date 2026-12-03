@@ -18,6 +18,14 @@ icu4x = "2.2.0"
 unicode = "17.0.0"
 cldr = "48.2.0"
 
+# The most NFKC multiplies the UTF-8 length of a text at the pinned Unicode version, rounded up
+# (docs/adr/0188, D1): U+FDFA, three bytes, is 33 in NFKC. No stability policy keeps it for a later
+# version, so a move of the pin may move it, and with it the bound of every `nfkc` result.
+# `sce_rust_regexp::NFKC_GROWTH` is the same number, which the build reads; a test of that crate
+# computes it from the data, and `the_unicode_pin_names_the_data_the_lock_holds` holds this one to it.
+[normalization]
+nfkc_growth = 11
+
 # The conformance data of the normal forms at the pinned Unicode version (docs/adr/0188, D7),
 # beside this file. `published_sha256` is the file the Unicode Consortium publishes at
 # https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt; the committed file is that one

@@ -7,7 +7,9 @@
 //! reads moves only with the pin, never with a refresh of the lock.
 //!
 //! The conformance data of the normal forms is part of the pin (docs/adr/0188, D7): the committed
-//! `unicode/NormalizationTest.txt` is the file the pin hashes, of the Unicode version it names.
+//! `unicode/NormalizationTest.txt` is the file the pin hashes, of the Unicode version it names, and
+//! the growth of NFKC the pin names is the one the runtime bounds a normal form by (docs/adr/0188,
+//! D1).
 
 use sha2::{Digest, Sha256};
 
@@ -121,5 +123,21 @@ fn the_conformance_data_is_the_file_the_pin_hashes_of_the_version_it_names() {
         header,
         Some(format!("# NormalizationTest-{unicode}.txt").as_str()),
         "unicode/NormalizationTest.txt is the conformance data of Unicode {unicode}"
+    );
+}
+
+#[test]
+fn the_pins_nfkc_growth_is_the_one_the_runtime_bounds_a_normal_form_by() {
+    let pin = table(PIN, "unicode/pin.toml");
+    let growth = pin
+        .get("normalization")
+        .and_then(|normalization| normalization.get("nfkc_growth"))
+        .and_then(toml::Value::as_integer)
+        .expect("unicode/pin.toml names [normalization] nfkc_growth");
+    assert_eq!(
+        usize::try_from(growth).ok(),
+        Some(sce_rust_regexp::NFKC_GROWTH),
+        "unicode/pin.toml names an NFKC growth of {growth}, and sce_rust_regexp::NFKC_GROWTH is {}",
+        sce_rust_regexp::NFKC_GROWTH
     );
 }

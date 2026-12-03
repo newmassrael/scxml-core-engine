@@ -35,7 +35,7 @@ build = []
 # The General_Category of a code point, from ICU4X's compiled data at the version
 # `unicode/pin.toml` names (docs/adr/0158, D6).
 icu_properties.workspace = true
-# The normal forms of a text (docs/adr/0149, D5), by ICU4X's composing normaliser over the compiled
+# The normal forms of a text (docs/adr/0149, D5; docs/adr/0188, D1), by ICU4X's composing normaliser over the compiled
 # data of the same version. Its buffer of the combining marks after one starter spills to the heap
 # only past seventeen of them, which the crate's `alloc` serves.
 icu_normalizer.workspace = true

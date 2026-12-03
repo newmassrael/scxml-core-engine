@@ -7,22 +7,29 @@
 //! The data is `unicode/NormalizationTest.txt` of the version the pin names. Each line of it holds
 //! five columns, c1 to c5 (a source, its NFC, NFD, NFKC and NFKD), and the invariants of its header
 //! are the conformance of an implementation: for NFC, c2 is NFC(c1), NFC(c2) and NFC(c3), and c4 is
-//! NFC(c4) and NFC(c5); every code point assigned in the version and not listed in part 1 is its
-//! own normal form.
+//! NFC(c4) and NFC(c5); for NFKC, c4 is NFKC of every column; every code point assigned in the
+//! version and not listed in part 1 is its own normal form.
 //!
 //! A bound of growth is a bound on a whole text, which no table of lines can show. It is shown from
 //! the two facts it rests on: the decomposition of a text is the decompositions of its code points
 //! put in canonical order, so the decomposition of no text grows past the most one code point
 //! grows; and canonical composition replaces two code points by one never longer in UTF-8 than the
 //! two. Both are checked over every scalar value of the data.
+//!
+//! A text is stabilised when none of its code points is unassigned (docs/adr/0188, D2); the test of
+//! one is held to the code points it names and to the law that the NFKC of a stabilised text is
+//! stabilised. The laws the model reads of the normal forms (docs/adr/0188, D3) are held on every
+//! column of the data.
 
 use std::collections::BTreeSet;
 
 use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
 use icu_normalizer::DecomposingNormalizerBorrowed;
-use icu_properties::props::GeneralCategory;
-use icu_properties::CodePointMapData;
-use sce_rust_regexp::{is_nfc, nfc, NFC_GROWTH, UNICODE_VERSION};
+use icu_properties::props::{GeneralCategory, NoncharacterCodePoint};
+use icu_properties::{CodePointMapData, CodePointSetData};
+use sce_rust_regexp::{
+    is_nfc, is_nfkc, is_stabilized, nfc, nfkc, NFC_GROWTH, NFKC_GROWTH, UNICODE_VERSION,
+};
 
 const DATA: &str = include_str!("../../../../unicode/NormalizationTest.txt");
 
@@ -109,6 +116,12 @@ fn assigned() -> impl Iterator<Item = char> {
 fn nfc_of(text: &str) -> String {
     let mut out = String::new();
     nfc(text, &mut out).expect("a String takes every write");
+    out
+}
+
+fn nfkc_of(text: &str) -> String {
+    let mut out = String::new();
+    nfkc(text, &mut out).expect("a String takes every write");
     out
 }
 
@@ -240,6 +253,136 @@ fn nfc_grows_a_text_at_most_three_times() {
                 "line {}: NFC(c{}) grows past NFC_GROWTH",
                 line.number,
                 column + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn the_nfkc_conformance_data_of_the_pinned_unicode_passes() {
+    let lines = lines();
+    assert!(lines.len() >= 20_000, "{} data lines", lines.len());
+    for line in &lines {
+        let c4 = &line.columns[3];
+        for (column, source) in line.columns.iter().enumerate() {
+            assert_eq!(
+                &nfkc_of(source),
+                c4,
+                "line {}: NFKC(c{}) is c4",
+                line.number,
+                column + 1
+            );
+            assert_eq!(
+                is_nfkc(source),
+                nfkc_of(source) == *source,
+                "line {}: is_nfkc(c{}) is whether NFKC leaves it as it is",
+                line.number,
+                column + 1
+            );
+        }
+    }
+
+    let listed = listed(&lines);
+    for c in assigned().filter(|c| !listed.contains(c)) {
+        let own = c.to_string();
+        assert_eq!(
+            nfkc_of(&own),
+            own,
+            "U+{:04X} is not in part 1, so NFKC leaves it",
+            u32::from(c)
+        );
+        assert!(
+            is_nfkc(&own),
+            "U+{:04X} is not in part 1, so it is in NFKC",
+            u32::from(c)
+        );
+    }
+}
+
+#[test]
+fn nfkc_grows_a_text_at_most_its_pinned_factor() {
+    // The compatibility decomposition of a text is its code points' in canonical order, and the
+    // canonical composition that follows never lengthens it (held in
+    // nfc_grows_a_text_at_most_three_times), so no text's NFKC grows past the most one code point
+    // grows under NFKD.
+    assert_eq!(
+        largest_growth(DecomposingNormalizerBorrowed::new_nfkd()),
+        NFKC_GROWTH,
+        "the most one code point grows under NFKD is NFKC_GROWTH"
+    );
+    // The bound is reached: U+FDFA, three bytes, is eighteen code points of 33 bytes in NFKC.
+    assert_eq!(nfkc_of("\u{FDFA}").chars().count(), 18);
+    assert_eq!(nfkc_of("\u{FDFA}").len(), NFKC_GROWTH * "\u{FDFA}".len());
+    for line in lines() {
+        for (column, source) in line.columns.iter().enumerate() {
+            assert!(
+                nfkc_of(source).len() <= NFKC_GROWTH * source.len(),
+                "line {}: NFKC(c{}) grows past NFKC_GROWTH",
+                line.number,
+                column + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn a_text_with_a_reserved_code_point_is_not_stabilized() {
+    // U+0378 is unassigned in the Greek block; a later version may assign it a decomposition.
+    assert!(!is_stabilized("\u{378}"));
+    assert!(!is_stabilized("a\u{378}"));
+    assert!(!is_stabilized("\u{378}a"));
+    // A noncharacter is Cn too, and designated permanently: it never gains a decomposition.
+    assert!(is_stabilized("\u{FDD0}"));
+    assert!(is_stabilized("\u{10FFFF}"));
+    // Assigned code points of every kind: letters, a compatibility character, private use.
+    assert!(is_stabilized(""));
+    assert!(is_stabilized("pass word 7"));
+    assert!(is_stabilized("\u{FF50}\u{FB01}\u{2126}\u{FDFA}\u{E000}"));
+
+    // The noncharacters are U+FDD0 to U+FDEF and the last two code points of every plane, 66 in
+    // all (the Unicode Standard, section 23.7), and the data says so.
+    let noncharacter = CodePointSetData::new::<NoncharacterCodePoint>();
+    let by_rule = |c: u32| (0xFDD0..=0xFDEF).contains(&c) || c & 0xFFFE == 0xFFFE;
+    let mut count = 0;
+    for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+        let code = u32::from(c);
+        assert_eq!(
+            noncharacter.contains(c),
+            by_rule(code),
+            "U+{code:04X} is a noncharacter exactly when the rule says so"
+        );
+        if by_rule(code) {
+            count += 1;
+            assert!(is_stabilized(c.encode_utf8(&mut [0; 4])));
+        }
+    }
+    assert_eq!(count, 66);
+
+    // Every code point part 1 lists is assigned, so stabilised, and so is its NFKC.
+    for line in lines() {
+        for (column, source) in line.columns.iter().enumerate() {
+            assert!(
+                is_stabilized(source) && is_stabilized(&nfkc_of(source)),
+                "line {}: c{} and its NFKC are stabilised",
+                line.number,
+                column + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn the_laws_the_model_reads_hold_on_every_line() {
+    for line in lines() {
+        for (column, source) in line.columns.iter().enumerate() {
+            let k = nfkc_of(source);
+            let at = format!("line {}, c{}", line.number, column + 1);
+            assert_eq!(nfkc_of(&k), k, "{at}: NFKC is idempotent");
+            assert_eq!(nfc_of(&k), k, "{at}: the NFC of an NFKC is itself");
+            assert_eq!(nfkc_of(&nfc_of(source)), k, "{at}: NFKC after NFC is NFKC");
+            assert!(
+                is_nfkc(&k) && is_nfc(&k),
+                "{at}: an NFKC is in NFKC and NFC"
             );
         }
     }

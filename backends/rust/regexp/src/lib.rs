@@ -61,9 +61,10 @@
 //!
 //! # The normal forms of a text
 //!
-//! [`nfc`] writes the NFC of a text into a sink the caller holds and [`is_nfc`] tests whether a
-//! text is in it (docs/adr/0149, D5), by ICU4X's composing normaliser over the data of the same
-//! pin. A unit that calls one declares the Unicode version it was built against and asserts it
+//! [`nfc`] and [`nfkc`] write the NFC and the NFKC of a text into a sink the caller holds, and
+//! [`is_nfc`] and [`is_nfkc`] test whether a text is in them (docs/adr/0149, D5; docs/adr/0188,
+//! D1), by ICU4X's composing normaliser over the data of the same pin; [`is_stabilized`] tests
+//! whether no later version would normalise a text otherwise (docs/adr/0188, D2). A unit that calls one declares the Unicode version it was built against and asserts it
 //! as a unit that prints an automaton does.
 
 #![no_std]
@@ -93,7 +94,7 @@ pub use automaton::{Dfa, Lookahead, PastBound, Printed};
 #[cfg(feature = "build")]
 pub use bytes::{Compiled, Expanded, Refused, Step, Test};
 pub use nfa::{Class, Range, State};
-pub use normal::{is_nfc, nfc, NFC_GROWTH};
+pub use normal::{is_nfc, is_nfkc, is_stabilized, nfc, nfkc, NFC_GROWTH, NFKC_GROWTH};
 pub use printed::{Scratch, Thompson};
 #[cfg(feature = "build")]
 pub use reach::{Grammar, Relation, Summaries, Symbol};
