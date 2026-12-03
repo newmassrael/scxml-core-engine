@@ -5648,7 +5648,7 @@ pub type Extensions<'a> = Bounded<ListView<'a, CodecZenohExtEntryWalk, 0>, { usi
 
 /// The extensions of the hot put, by the type the consumer names.
 pub fn put_extensions<'v, 'a>(put: &'v CodecZenohMsgPutView<'a>) -> Option<&'v Extensions<'a>> {
-    put.extensions.as_ref()
+    put.extensions.as_option()
 }
 
 /// The put holding the extensions the cold delete holds.
@@ -5667,8 +5667,8 @@ pub fn count(list: &ListView<'_, CodecZenohExtEntryWalk, 0>) -> usize {
 
 /// How many extensions the hot put and the cold delete hold together.
 pub fn extensions_of_both(put: &CodecZenohMsgPutView<'_>, del: &CodecZenohMsgDelView<'_>) -> usize {
-    let put = put.extensions.as_ref().map_or(0, |list| count(list));
-    let del = del.extensions.as_ref().map_or(0, |list| count(list));
+    let put = put.extensions.as_option().map_or(0, |list| count(list));
+    let del = del.extensions.as_option().map_or(0, |list| count(list));
     put + del
 }
 "#;
