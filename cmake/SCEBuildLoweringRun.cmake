@@ -71,20 +71,15 @@ if(SCE_LOWERING_NIGHTLY_BIN)
     list(APPEND _cargo_args -Z build-std=std,panic_abort)
 endif()
 # The rustc is the release of the cargo the including module found, named by
-# its path, never the `rustc` a search finds. A wrapper (sccache, which a build
-# machine's run sets as RUSTC_WRAPPER) runs the compiler from its own server,
-# outside this directory: a rustup proxy run there does not read
-# rust-toolchain.toml and takes the account's default release, which built
-# into this target/ beside the pinned one until each refused the other's
-# crates (E0514, 2026-11-27). The release is named to a rustup proxy as well,
-# for a cargo that is one.
-get_filename_component(_cargo_bin "${SCE_CARGO}" DIRECTORY)
-if(EXISTS "${_cargo_bin}/rustc")
-    list(APPEND _cargo_env "RUSTC=${_cargo_bin}/rustc")
+# its path, and that release is named to a rustup proxy, but for the nightly's
+# own cargo, which is none (cmake/SCECargoEnv.cmake says why).
+include("${CMAKE_CURRENT_LIST_DIR}/SCECargoEnv.cmake")
+set(_cargo_release "${SCE_LOWERING_RUST_RELEASE}")
+if(SCE_LOWERING_NIGHTLY_BIN)
+    set(_cargo_release "")
 endif()
-if(SCE_LOWERING_RUST_RELEASE AND NOT SCE_LOWERING_NIGHTLY_BIN)
-    list(APPEND _cargo_env "RUSTUP_TOOLCHAIN=${SCE_LOWERING_RUST_RELEASE}")
-endif()
+sce_cargo_env(_cargo_pin "${SCE_CARGO}" "${_cargo_release}")
+list(APPEND _cargo_env ${_cargo_pin})
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env ${_cargo_env} "${SCE_CARGO}" ${_cargo_args}

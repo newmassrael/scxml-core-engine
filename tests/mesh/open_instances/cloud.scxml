@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The server of tests/mesh/open_instances/phone.scxml. Only the Rust host
+     core serves an open machine, and the test's server is the Rust program
+     https_open_instances, so no router is generated for it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="cloud" initial="serving">
+  <state id="serving">
+    <transition event="service.request.look" target="serving"/>
+    <transition event="service.request.wait" target="serving"/>
+  </state>
+</scxml>

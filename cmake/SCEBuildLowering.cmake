@@ -121,6 +121,12 @@ if(NOT _sce_cargo_found STREQUAL _sce_rust_release)
         "cargo first on PATH.")
 endif()
 
+# The release SCE_CARGO is of, for every other cargo this tree runs: the
+# cross-language test of tests/cmake/mesh_https.cmake runs one, in the
+# environment cmake/SCECargoEnv.cmake gives it.
+set(SCE_RUST_RELEASE "${_sce_rust_release}" CACHE INTERNAL
+    "The Rust release rust-toolchain.toml pins, which SCE_CARGO is of")
+
 # Release, deliberately, and unlike the generator. The generator's cost is
 # process start-up, so a debug build of it is free; this one is compiled
 # INTO the engine and its per-call cost is the number the D1 ledger

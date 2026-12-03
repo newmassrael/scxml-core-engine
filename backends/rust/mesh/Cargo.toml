@@ -37,6 +37,18 @@ required-features = ["wss"]
 name = "https_echo"
 required-features = ["https"]
 
+# A server of the HTTPS binding for the instances of an open machine, under `bearer`, `install`
+# or `key`, whose standard input ends an instance's incarnation, and the cross-language test that
+# runs a Rust and a C++ instance against it (docs/adr/0181, step 7; ctest
+# `mesh_https_open_instance_cross_language`, tests/mesh/open_instances/run.cmake).
+[[example]]
+name = "https_open_instances"
+required-features = ["https"]
+
+[[example]]
+name = "https_open_instances_cross_language"
+required-features = ["https"]
+
 # What a Mesh envelope costs to cross a Zenoh network, through whatever routers lie between a device
 # and the server: `cargo run --release --features zenoh --example zenoh_probe -- server|client ...`.
 [[example]]

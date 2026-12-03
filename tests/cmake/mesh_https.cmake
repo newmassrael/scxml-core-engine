@@ -23,6 +23,11 @@
 #       The generated router of an instance of an open machine (docs/adr/0181
 #       D3, D8 and D9), and of the same machine running once, with its client
 #       over a transport the test scripts: every platform.
+#   mesh_https_open_instance_cross_language
+#       A Rust instance of an open machine and the generated C++ one, each
+#       against the Rust server of sce-rust-mesh (docs/adr/0181, step 7),
+#       under bearer, install and, where libsodium was found, key: where the
+#       build found cargo and built the libcurl adapter.
 #   mesh_https_signature_verification
 #       The client's message signatures (mesh/transports/HttpsSignature.h,
 #       docs/adr/0109 D9) against a signing server in this process, on
@@ -238,4 +243,68 @@ if(TARGET sce_mesh_https_curl OR TARGET sce_mesh_https_winhttp)
         message(STATUS "SCE: OpenSSL was not found; the Mesh https adapters' conformance kit is not built, "
                        "so no adapter conformance test is registered")
     endif()
+endif()
+
+# The cross-language test of an instance of an open machine (docs/adr/0181,
+# step 7): a Rust instance and the generated C++ one (tests/mesh/open_instances,
+# the router of `phone` from each deploy_<authenticator>.yaml) run one scenario
+# each against the Rust server of sce-rust-mesh's example
+# https_open_instances, and what the server saw and what each instance was told
+# are held to one list (the example https_open_instances_cross_language,
+# backends/rust/mesh/examples). Registered where the build found
+# cargo as cmake/SCEBuildLowering.cmake finds it and built the libcurl adapter
+# the C++ instance carries its exchanges on; under `key` only where libsodium
+# was found, whose crypto signs its requests.
+if(SCE_CARGO AND SCE_RUST_RELEASE AND TARGET sce_mesh_https_curl)
+    set(_SCE_OPEN_INSTANCES "")
+    foreach(_SCE_OPEN_AUTH bearer install key)
+        if(_SCE_OPEN_AUTH STREQUAL "key" AND NOT TARGET sce_host_cose)
+            continue()
+        endif()
+        set(_SCE_OPEN_TARGET mesh_https_open_instance_${_SCE_OPEN_AUTH})
+        set(_SCE_OPEN_OUT "${CMAKE_CURRENT_BINARY_DIR}/${_SCE_OPEN_TARGET}_generated")
+        sce_mesh_fixture_generations(_SCE_OPEN_HEADERS
+            OUTPUT_DIR "${_SCE_OPEN_OUT}"
+            MACHINES phone
+            SOURCE_DIR "${MESH_TEST_DIR}/open_instances"
+            DEPLOY "${MESH_TEST_DIR}/open_instances/deploy_${_SCE_OPEN_AUTH}.yaml"
+            LABEL "Mesh https open instance (${_SCE_OPEN_AUTH})")
+        add_executable(${_SCE_OPEN_TARGET}
+            ${MESH_TEST_DIR}/open_instances/OpenInstance.cpp
+            ${_SCE_OPEN_HEADERS}
+        )
+        target_include_directories(${_SCE_OPEN_TARGET}
+            PRIVATE
+                ${CMAKE_SOURCE_DIR}/sce/include
+                "${_SCE_OPEN_OUT}"
+                ${MESH_TEST_DIR}
+        )
+        target_link_libraries(${_SCE_OPEN_TARGET}
+            PRIVATE
+                sce_base
+                sce_mesh_common
+                sce_mesh_https_curl
+                Threads::Threads
+        )
+        if(_SCE_OPEN_AUTH STREQUAL "key")
+            target_link_libraries(${_SCE_OPEN_TARGET} PRIVATE sce_host_cose)
+            target_compile_definitions(${_SCE_OPEN_TARGET} PRIVATE SCE_OPEN_INSTANCE_SIGNS)
+        endif()
+        target_compile_features(${_SCE_OPEN_TARGET} PRIVATE cxx_std_17)
+        apply_sce_test_policies(${_SCE_OPEN_TARGET})
+        string(TOUPPER "${_SCE_OPEN_AUTH}" _SCE_OPEN_UPPER)
+        list(APPEND _SCE_OPEN_INSTANCES "-DSCE_OPEN_INSTANCE_${_SCE_OPEN_UPPER}=$<TARGET_FILE:${_SCE_OPEN_TARGET}>")
+    endforeach()
+    add_test(NAME mesh_https_open_instance_cross_language
+             COMMAND "${CMAKE_COMMAND}"
+                     "-DSCE_SOURCE_ROOT=${CMAKE_SOURCE_DIR}"
+                     "-DSCE_CARGO=${SCE_CARGO}"
+                     "-DSCE_RUST_RELEASE=${SCE_RUST_RELEASE}"
+                     ${_SCE_OPEN_INSTANCES}
+                     -P "${MESH_TEST_DIR}/open_instances/run.cmake")
+    # Its first run builds sce-rust-mesh's https programs.
+    set_tests_properties(mesh_https_open_instance_cross_language PROPERTIES TIMEOUT 1800)
+else()
+    message(STATUS "SCE: mesh_https_open_instance_cross_language is not registered: it needs the cargo "
+                   "cmake/SCEBuildLowering.cmake finds and the libcurl adapter (cmake/SCEMeshHttps.cmake)")
 endif()

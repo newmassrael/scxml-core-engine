@@ -1,0 +1,22 @@
+# The deployment the C++ instance of the cross-language test of an instance of
+# an open machine (docs/adr/0181, step 7) is generated from, under `key`.
+# Its url names the server as a device's deployment does, by one address; the
+# test's instance carries each exchange to the port the test's server was
+# given (OpenInstance.cpp). Only the router of `phone` is generated: `cloud`
+# is served by the Rust program https_open_instances, on the same terms.
+version: "1.0"
+topology:
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        instances: open
+        members: { lease_ms: 600000, provisional_ms: 600000, max_instances: 8 }
+        bindings:
+          "#cloud": { transport: https, url: "http://localhost/api", authenticator: key, hold_ms: 200 }
+  datacenter:
+    machines:
+      cloud:
+        source: cloud.scxml
+        bindings:
+          "#phone": { transport: https, listen: "127.0.0.1:8443", authenticator: key, max_hold_ms: 200, mailbox: 64, fresh_ms: 2000 }

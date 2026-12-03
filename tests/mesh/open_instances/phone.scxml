@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The machine of the C++ instance of the cross-language test of an
+     instance of an open machine (docs/adr/0181, step 7): two requests to its
+     server, one the server answers and one it leaves waiting until the
+     instance's incarnation ends. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="phone" initial="idle">
+  <state id="idle">
+    <transition event="look" target="looking">
+      <send target="#cloud" event="service.request.look"/>
+    </transition>
+    <transition event="wait" target="waiting">
+      <send target="#cloud" event="service.request.wait"/>
+    </transition>
+  </state>
+  <state id="looking">
+    <transition event="service.response.look" target="idle"/>
+  </state>
+  <state id="waiting">
+    <transition event="service.response.wait" target="idle"/>
+    <transition event="error.communication" target="idle"/>
+  </state>
+</scxml>
