@@ -70,6 +70,29 @@ pub struct TransportFailure {
 pub trait Transport: Send {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure>;
 
+    /// Move envelope bytes to `peer`, the attempts made to send them before
+    /// this one being `attempts` (§mesh-16.7 row 3). The endpoint transmits
+    /// every envelope through this, a new one with no attempts made.
+    ///
+    /// A transport that answers a transmission at once, as it took it or
+    /// failed it, keeps nothing of `attempts`: the endpoint counts the
+    /// failure it is answered. One that takes the bytes into a queue of its
+    /// own and may hand them back later, unsent ([`crate::link::LinkEvent::Unsent`]:
+    /// the WebSocket link that closed before writing them, the HTTPS exchange
+    /// that did not deliver them), keeps `attempts` with them and hands them
+    /// back with the bytes, so that the endpoint counts on from them and a
+    /// send its peer keeps refusing runs out of its retries. A transport that
+    /// wraps another hands `attempts` on to it.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
+        let _ = attempts;
+        self.transmit(peer, bytes)
+    }
+
     /// Move envelope bytes to one member of the group the causal peer `peer`
     /// is: the machine `member` of its view, whose `causalVector` they answer
     /// (docs/adr/0085, section 3.4). The member must read them as it reads
@@ -975,10 +998,21 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
 
     /// A transmission the transport accepted and then could not complete —
     /// an envelope still queued on a link that closed (SCE_MESH.md
-    /// §mesh-18.3). It is that envelope's first failed send: sent again on
-    /// the binding's schedule, or given up as its row.
-    pub fn transmit_failed(&mut self, peer: &str, bytes: Vec<u8>, failure: TransportFailure) {
-        self.after_failure(peer.to_string(), bytes, Attempts::default(), failure);
+    /// §mesh-18.3), or one an HTTPS exchange did not deliver (SCE_MESH.md
+    /// section 22.4).
+    /// `attempts` are the attempts made before the one that failed, as the
+    /// transport was handed them ([`Transport::transmit_attempt`]): the
+    /// failure is counted on from them, and the envelope is sent again on the
+    /// binding's schedule or given up as its row, so a send its peer keeps
+    /// refusing is given up after the policy's last retry.
+    pub fn transmit_failed(
+        &mut self,
+        peer: &str,
+        bytes: Vec<u8>,
+        attempts: Attempts,
+        failure: TransportFailure,
+    ) {
+        self.after_failure(peer.to_string(), bytes, attempts, failure);
     }
 
     /// What the engine must now be told, in the order it arose.
@@ -1087,7 +1121,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// `attempts`. A failure waits out the binding's backoff or is given up
     /// as its row.
     fn transmit(&mut self, peer: String, bytes: Vec<u8>, attempts: Attempts) {
-        if let Err(failure) = self.transport.transmit(&peer, &bytes) {
+        if let Err(failure) = self.transport.transmit_attempt(&peer, &bytes, attempts) {
             self.after_failure(peer, bytes, attempts, failure);
         }
     }
@@ -1361,7 +1395,7 @@ mod tests {
         let mut hmi = endpoint("ecu", "hmi", Some(retry));
         hmi.send(&send("note", "s-1"));
         let (_, bytes) = hmi.transport.sent.pop().expect("sent at once");
-        hmi.transmit_failed("hmi", bytes.clone(), failure(true));
+        hmi.transmit_failed("hmi", bytes.clone(), Attempts::default(), failure(true));
         assert!(!hmi.is_quiet(), "a retry waits out its backoff");
         deliver(
             &mut hmi,
@@ -1648,7 +1682,7 @@ mod tests {
         // The response that would have carried it was lost.
         deliver(
             &mut ecu,
-            LinkEvent::Unsent("hmi".to_string(), request.clone()),
+            LinkEvent::Unsent("hmi".to_string(), request.clone(), Attempts::default()),
         );
         deliver(
             &mut ecu,
@@ -2030,6 +2064,51 @@ mod tests {
             events[0].metadata.data,
             r#"{"errorName":"communication","reason":"deliveryExhausted","target":"hmi","transport":"wss","transport_error":"reset","attempts":2}"#
         );
+    }
+
+    /// §mesh-16.7 row 3 for a link that queues: each envelope it hands back
+    /// unsent comes with the attempts the endpoint gave it, and the endpoint
+    /// counts the failure on from them, so a send the link hands back every
+    /// time is given up after the policy's last retry, three attempts made,
+    /// and is not sent again. Red if a hand-back is counted as the envelope's
+    /// first failure: the send then goes again at the first backoff forever.
+    #[test]
+    fn a_send_the_link_hands_back_every_time_runs_out_of_retries() {
+        use crate::link::{deliver, LinkEvent};
+
+        let policy = RetryPolicy {
+            max_retries: 2,
+            initial_backoff_ms: 10,
+            backoff_multiplier: 1.0,
+            max_backoff_ms: 10,
+            jitter_pct: 0,
+        };
+        let mut ecu = endpoint("ecu", "hmi", Some(policy));
+        ecu.send(&send("go", "s-1"));
+        for attempt in 0..3_u32 {
+            let (_, bytes) = ecu.transport.sent.pop().expect("a transmission");
+            let attempts = ecu.transport.attempts.pop().expect("its attempts");
+            assert_eq!(attempts.made(), attempt, "the attempts made before it");
+            deliver(
+                &mut ecu,
+                LinkEvent::Unsent("hmi".to_string(), bytes, attempts),
+            );
+            ecu.environment.now += 10;
+            ecu.tick();
+        }
+        let events = raised(&mut ecu);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(
+            events[0]
+                .metadata
+                .data
+                .contains(r#""reason":"deliveryExhausted""#)
+                && events[0].metadata.data.contains(r#""attempts":3"#),
+            "{}",
+            events[0].metadata.data
+        );
+        assert!(ecu.transport.sent.is_empty(), "not sent again");
+        assert!(ecu.is_quiet());
     }
 
     #[test]

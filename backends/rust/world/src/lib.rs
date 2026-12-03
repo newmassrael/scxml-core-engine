@@ -104,6 +104,7 @@ use sce_rust_mesh::endpoint::{
     self, Admission, CausalVerdict, Endpoint, EngineCall, Environment, Sealer, SharedEndpoint,
     Transport, TransportFailure,
 };
+use sce_rust_mesh::outbound::Attempts;
 use sce_rust_mesh::router::Router;
 use sce_rust_runtime::{Engine, HostSendRequest, HostSendResponse, SceClock, StatePolicy};
 
@@ -296,10 +297,12 @@ struct Flight {
     due_ms: i64,
     seq: u64,
     bytes: Vec<u8>,
-    /// Whether it is one copy of what was published to a topic or a group. A copy
-    /// cut in flight is lost, as a datagram is: the publisher sent to the topic, not
-    /// to this receiver, and has nothing to send again to it.
-    topic: bool,
+    /// What a cut in flight fails back to the sender: for a transmission to a peer, the
+    /// attempts made to send it before this one, which the sender's endpoint counts on
+    /// from (SCE_MESH.md section 16.7 row 3). `None` for one copy of what was published to
+    /// a topic or a group, which a cut loses, as a datagram is lost: the publisher sent to
+    /// the topic, not to this receiver, and has nothing to send again to it.
+    back: Option<Attempts>,
 }
 
 /// What one direction of a link does.
@@ -401,9 +404,17 @@ impl NetState {
 
     /// Put one envelope on the link from `from` to `to`, as the link treats it: lost,
     /// delivered once, or delivered twice, each after its latency and a jitter drawn
-    /// from the seed. `via` is the binding the receiver knows it by, and `topic` is
-    /// whether it is a copy of what was published to a topic or a group.
-    fn carry(&mut self, now: i64, from: &str, to: &str, via: &str, bytes: &[u8], topic: bool) {
+    /// from the seed. `via` is the binding the receiver knows it by, and `back` is what a
+    /// cut fails back to the sender ([`Flight::back`]).
+    fn carry(
+        &mut self,
+        now: i64,
+        from: &str,
+        to: &str,
+        via: &str,
+        bytes: &[u8],
+        back: Option<Attempts>,
+    ) {
         let direction = (from.to_string(), to.to_string());
         // Only a topic gets here with a link that is missing or down: a transmission to
         // a peer is refused before it, so the link is there and up.
@@ -440,7 +451,7 @@ impl NetState {
                 due_ms,
                 seq,
                 bytes: bytes.to_vec(),
-                topic,
+                back,
             });
             let fate = if copy == 0 {
                 Fate::Sent { due_ms }
@@ -454,6 +465,17 @@ impl NetState {
 
 impl Transport for SimTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+        self.transmit_attempt(peer, bytes, Attempts::default())
+    }
+
+    /// A transmission to a peer is queued as a flight with its attempts, which a cut fails
+    /// back with it; a copy published to a topic or a group keeps none.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
         let now = self.clock.now_ms();
         let mut net = self.net.lock();
         // A group the sender is a member of is a topic every member publishes to: each
@@ -466,7 +488,7 @@ impl Transport for SimTransport {
             .cloned();
         if let Some(members) = members {
             for member in members.iter().filter(|member| **member != self.from) {
-                net.carry(now, &self.from, member, peer, bytes, true);
+                net.carry(now, &self.from, member, peer, bytes, None);
             }
             return Ok(());
         }
@@ -478,7 +500,7 @@ impl Transport for SimTransport {
             // refused and nothing is sent again, since what is published to a topic
             // is not addressed to anyone in particular.
             for subscriber in subscribers {
-                net.carry(now, &self.from, &subscriber, &self.from, bytes, true);
+                net.carry(now, &self.from, &subscriber, &self.from, bytes, None);
             }
             return Ok(());
         }
@@ -498,7 +520,7 @@ impl Transport for SimTransport {
                 queue_full: None,
             });
         }
-        net.carry(now, &self.from, peer, &self.from, bytes, false);
+        net.carry(now, &self.from, peer, &self.from, bytes, Some(attempts));
         Ok(())
     }
 
@@ -529,7 +551,7 @@ impl Transport for SimTransport {
                 queue_full: None,
             });
         }
-        net.carry(now, &self.from, member, peer, bytes, true);
+        net.carry(now, &self.from, member, peer, bytes, None);
         Ok(())
     }
 }
@@ -897,10 +919,11 @@ trait Participant {
         refused
     }
 
-    fn transmit_failed(&mut self, peer: &str, bytes: Vec<u8>) {
+    fn transmit_failed(&mut self, peer: &str, bytes: Vec<u8>, attempts: Attempts) {
         self.lock_endpoint().transmit_failed(
             peer,
             bytes,
+            attempts,
             TransportFailure {
                 retryable: true,
                 message: Some(format!(
@@ -1463,9 +1486,12 @@ impl World {
         };
         self.tell_not_ready(a, b);
         self.tell_not_ready(b, a);
-        for flight in cut.into_iter().filter(|flight| !flight.topic) {
+        for flight in cut {
+            let Some(attempts) = flight.back else {
+                continue;
+            };
             let (from, to, bytes) = (flight.from, flight.to, flight.bytes);
-            self.with_actor(&from, |actor| actor.transmit_failed(&to, bytes));
+            self.with_actor(&from, |actor| actor.transmit_failed(&to, bytes, attempts));
         }
     }
 

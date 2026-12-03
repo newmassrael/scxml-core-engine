@@ -38,6 +38,7 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::endpoint::{Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
+use crate::outbound::Attempts;
 
 /// The path segment before the version and the client's name (§mesh-18.1).
 pub const PATH_ROOT: &str = "/sce-mesh/";
@@ -85,12 +86,21 @@ struct Writer {
 }
 
 /// A message queued for a link: what goes on the wire, and the envelope the host is told back
-/// when the link closes before writing it. An answer to one member of a causal group is told
-/// back as nothing: it is never sent again nor raised, since the member's next vector asks again
+/// when the link closes before writing it, with the attempts made to send it before this one
+/// (SCE_MESH.md section 16.7 row 3). An answer to one member of a causal group is told back as
+/// nothing: it is never sent again nor raised, since the member's next vector asks again
 /// (docs/adr/0085, section 3.4).
 struct Outgoing {
     message: Vec<u8>,
     unsent: Option<Vec<u8>>,
+    attempts: Attempts,
+}
+
+/// What the host is told of a queued message when the link to `peer` closed before writing it:
+/// its envelope `unsent`, with the `attempts` it was queued with, or nothing for an answer to
+/// one member.
+fn told_back(peer: &str, unsent: Option<Vec<u8>>, attempts: Attempts) -> Option<LinkEvent> {
+    unsent.map(|envelope| LinkEvent::Unsent(peer.to_string(), envelope, attempts))
 }
 
 impl WssTransport {
@@ -135,12 +145,15 @@ impl WssTransport {
     /// Queue `envelope` for the link to `peer`, written as that link's version writes it
     /// (§mesh-18.2): under `bare` as it is, under `framed` in a link frame for `member` alone or,
     /// when it is `None`, for every other member of the group the node at the other end
-    /// realises. A link of `bare` has no place for a member, and is refused one.
+    /// realises. A link of `bare` has no place for a member, and is refused one. `attempts` are
+    /// the attempts made to send it before this one, told back with it when the link closes
+    /// before writing it.
     fn queue(
         &self,
         peer: &str,
         member: Option<&str>,
         envelope: &[u8],
+        attempts: Attempts,
     ) -> Result<(), TransportFailure> {
         let links = self
             .links
@@ -179,6 +192,7 @@ impl WssTransport {
         let outgoing = Outgoing {
             message,
             unsent: member.is_none().then(|| envelope.to_vec()),
+            attempts,
         };
         writer.queue.send(outgoing).map_err(|_| TransportFailure {
             retryable: true,
@@ -190,7 +204,18 @@ impl WssTransport {
 
 impl Transport for WssTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.queue(peer, None, bytes)
+        self.queue(peer, None, bytes, Attempts::default())
+    }
+
+    /// Queued with its attempts, which the link tells back with it when it closes before writing
+    /// it (§mesh-18.3), so that the endpoint counts on from them.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
+        self.queue(peer, None, bytes, attempts)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group `peer` is
@@ -203,7 +228,7 @@ impl Transport for WssTransport {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.queue(peer, Some(member), bytes)
+        self.queue(peer, Some(member), bytes, Attempts::default())
     }
 }
 
@@ -448,12 +473,12 @@ async fn run<S>(
     let reason = loop {
         tokio::select! {
             queued = outgoing.recv() => {
-                let Some(Outgoing { message, unsent }) = queued else {
+                let Some(Outgoing { message, unsent, attempts }) = queued else {
                     break "the link was replaced by a newer one".to_string();
                 };
                 if let Err(error) = sink.send(Message::Binary(message.into())).await {
-                    if let Some(envelope) = unsent {
-                        let _ = events.send(LinkEvent::Unsent(peer.clone(), envelope));
+                    if let Some(event) = told_back(&peer, unsent, attempts) {
+                        let _ = events.send(event);
                     }
                     break alloc::format!("write failed: {error}");
                 }
@@ -492,9 +517,12 @@ async fn run<S>(
 
     transport.close(&peer, id);
     outgoing.close();
-    while let Ok(Outgoing { unsent, .. }) = outgoing.try_recv() {
-        if let Some(envelope) = unsent {
-            let _ = events.send(LinkEvent::Unsent(peer.clone(), envelope));
+    while let Ok(Outgoing {
+        unsent, attempts, ..
+    }) = outgoing.try_recv()
+    {
+        if let Some(event) = told_back(&peer, unsent, attempts) {
+            let _ = events.send(event);
         }
     }
     let _ = events.send(LinkEvent::Lost(peer, reason));
@@ -505,6 +533,7 @@ mod tests {
     use super::*;
     use crate::endpoint::{Endpoint, Environment};
     use crate::inbound::Delivery;
+    use crate::outbound::RetryPolicy;
     use crate::router::{PeerConfig, Responders, Router};
     use sce_rust_runtime::HostSendRequest;
     use tokio::net::TcpListener;
@@ -552,6 +581,16 @@ mod tests {
         peer: &'static str,
         transport: WssTransport,
     ) -> Endpoint<WssTransport, Counting> {
+        retrying(machine, peer, transport, None)
+    }
+
+    /// [`endpoint`], with the binding's retry policy `retry`.
+    fn retrying(
+        machine: &str,
+        peer: &'static str,
+        transport: WssTransport,
+        retry: Option<RetryPolicy>,
+    ) -> Endpoint<WssTransport, Counting> {
         let mut router = Router::new(machine, 8, 50).unwrap();
         router.add_peer(
             peer,
@@ -561,7 +600,7 @@ mod tests {
                     max_pending: 8,
                     max_age_ms: 0,
                 }),
-                retry: None,
+                retry,
                 stamp_sequence: false,
                 delivery: Delivery {
                     dedup: true,
@@ -638,6 +677,70 @@ mod tests {
             })
         );
         assert_eq!(queued.unsent, Some(b"change".to_vec()));
+    }
+
+    /// What the endpoint queued for `link` next, ticking it until a retry it waits out is made.
+    fn next_queued(
+        endpoint: &mut Endpoint<WssTransport, Counting>,
+        link: &mut mpsc::UnboundedReceiver<Outgoing>,
+    ) -> Outgoing {
+        for _ in 0..1_000 {
+            if let Ok(queued) = link.try_recv() {
+                return queued;
+            }
+            endpoint.tick();
+        }
+        panic!("nothing was queued for the link");
+    }
+
+    /// SCE_MESH.md section 16.7 row 3 on links that close before writing what was queued
+    /// (§mesh-18.3): each envelope is told back with the attempts the endpoint queued it with,
+    /// the endpoint counts the failure on from them, and a send every link closes on is given up
+    /// after the policy's last retry, three attempts made, and is not queued again. Red if a link
+    /// tells an envelope back as one never tried: the send then goes again at the first backoff
+    /// for as long as links close on it, and the row is never raised.
+    #[test]
+    fn a_send_every_link_closes_on_runs_out_of_its_retries() {
+        let transport = WssTransport::new();
+        let policy = RetryPolicy {
+            max_retries: 2,
+            initial_backoff_ms: 10,
+            backoff_multiplier: 1.0,
+            max_backoff_ms: 10,
+            jitter_pct: 0,
+        };
+        let mut client = retrying("client", "server", transport.clone(), Some(policy));
+        let (_, mut link) = transport.open("server", LinkVersion::Framed);
+        deliver(&mut client, LinkEvent::Ready("server".to_string()));
+        client.send(&send("go"));
+        for attempt in 0..3_u32 {
+            let Outgoing {
+                unsent, attempts, ..
+            } = next_queued(&mut client, &mut link);
+            assert_eq!(attempts.made(), attempt, "the attempts made before it");
+            let told = told_back("server", unsent, attempts).expect("the envelope is told back");
+            deliver(&mut client, told);
+        }
+        for _ in 0..1_000 {
+            client.tick();
+        }
+        assert!(
+            link.try_recv().is_err(),
+            "queued again after it was given up"
+        );
+        let events = raised(&mut client);
+        let [event] = events.as_slice() else {
+            panic!("expected one row, got {events:?}");
+        };
+        assert!(
+            event
+                .metadata
+                .data
+                .contains(r#""reason":"deliveryExhausted""#)
+                && event.metadata.data.contains(r#""attempts":3"#),
+            "{}",
+            event.metadata.data
+        );
     }
 
     /// §mesh-18.2: a link of version `bare` carries each envelope as it is and has no place for a

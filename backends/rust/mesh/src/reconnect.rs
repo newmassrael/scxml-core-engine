@@ -35,6 +35,7 @@ use crate::inbox::{
     check_machine_name, open_into, ClientError, ZenohClient, ZenohError, ZenohEvents,
 };
 use crate::link::LinkEvent;
+use crate::outbound::Attempts;
 
 /// How a new client is made each time a session has to be opened: the first, and every one after
 /// an end. The factory knows the router; a harness or a host makes one that dials it.
@@ -228,6 +229,19 @@ impl Transport for ReconnectingTransport {
         // supervisor opens a session with the lock free and takes it only to swap one in or out.
         match locked(&self.slot).as_mut() {
             Some(transport) => transport.transmit(peer, bytes),
+            None => Err(reopening()),
+        }
+    }
+
+    /// The current session's transmission, its attempts handed on, under the same lock.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
+        match locked(&self.slot).as_mut() {
+            Some(transport) => transport.transmit_attempt(peer, bytes, attempts),
             None => Err(reopening()),
         }
     }

@@ -227,6 +227,7 @@ use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
 use crate::health::Health;
 use crate::inbound::ConfigError;
+use crate::outbound::Attempts;
 use crate::outbox::Outboxes;
 use crate::peers::{instance_of, KeyFrom, Machine, Sessions};
 use crate::router::{payload_text, within, RouterError, Standing};
@@ -452,6 +453,17 @@ pub struct SessionTransport<T> {
 
 impl<T: Transport> Transport for SessionTransport<T> {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+        self.transmit_attempt(peer, bytes, Attempts::default())
+    }
+
+    /// The pool's own transport's transmission, its attempts handed on, after the request it
+    /// carries is noted and unless a durable outbox keeps it.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
         if let Some(wire_id) = request_id(bytes) {
             lock(&self.replies).insert(wire_id, self.key.clone());
         }
@@ -466,7 +478,7 @@ impl<T: Transport> Transport for SessionTransport<T> {
         {
             return Ok(());
         }
-        lock(&self.inner).transmit(peer, bytes)
+        lock(&self.inner).transmit_attempt(peer, bytes, attempts)
     }
 
     /// The pool's own transport's way to one member (docs/adr/0085, section 3.4). A pooled machine

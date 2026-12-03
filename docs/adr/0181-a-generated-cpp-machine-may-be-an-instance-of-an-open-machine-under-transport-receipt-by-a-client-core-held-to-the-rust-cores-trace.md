@@ -5,6 +5,9 @@
   foundations, cost ignored; decided rather than asked). Nothing of it is built. Each step of "Order of work" lands
   alone, with the tests that fail without it, in the lane it names.
 - Amended (2026-12-03) with step 5: the C++ client's own behaviours listed in D7, and step 10, which ends the first.
+- Amended (2026-12-03) with D12: an envelope a link hands back keeps its count of attempts, in Rust on every binding
+  that hands one back, and in the C++ router and client of step 10. It amends ADR 0107 (the retry policy under which
+  the `https` client's hand-back is sent again) and SCE_MESH.md §18.3 and §22.4.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. The requirement: per-device clients generated
   for C++, whose number and names are not known when the system is deployed, reach a server whose Mesh core is Rust's.
@@ -314,6 +317,24 @@ Every wire surface this record touches stays `pre-release` (`SCE_WIRE_CONTRACTS.
 profile, the envelope and its key 21. Nothing is added to any of them; C++ comes to write what the Rust instance writes.
 A C++ closed client's bytes do not change (the closed vector of D7, byte for byte), and the server sees from a C++
 instance only what it sees from a Rust instance that posts bare.
+
+### D12. An envelope handed back keeps its count of attempts
+
+A transport that takes an envelope into a queue of its own and may hand it back unsent (the WebSocket link that
+closed before writing it, the `https` exchange that did not deliver it, and the client core's outbox before them)
+answers the core's transmission at once, so the core cannot count a later hand-back unless the count travels with the
+envelope. Before this record it did not: the Rust core took each hand-back for the envelope's first failure
+(`Endpoint::transmit_failed` with `Attempts::default()`), and a send its server kept refusing, or each link closed
+on, went again at the first backoff for as long as that lasted, and row 3 was never raised.
+
+The count travels with the envelope both ways. The core hands the transport the attempts made before each
+transmission (`Transport::transmit_attempt`; a transport that answers at once keeps nothing of them), the transport
+keeps them with what it queued, and hands them back with the envelope (`LinkEvent::Unsent`), from which the core
+counts the failure on. Every Rust transport that queues carries them (`wss`, the `https` client and its core's
+outbox, the simulated network of `sce-rust-world`), and every one that wraps another hands them on (the pool's
+session transport, the reconnecting Zenoh transport). The C++ router and client of step 10 do the same, so the C++
+core's own retry policy (D7's first exception) is not needed to end the loop. The trace corpus records the attempts a
+transmission carries and a hand-back returns, so the C++ core is held to carrying them as it is held to the rest.
 
 ### Not in scope
 

@@ -58,6 +58,7 @@ use super::{
 };
 use crate::frame::{self, LinkVersion, Unframed};
 use crate::generated::envelope::Envelope;
+use crate::outbound::Attempts;
 use crate::reconnect::Backoff;
 use sce_forge_runtime::codec::SceCursor;
 
@@ -108,10 +109,8 @@ pub(super) enum Lane {
 pub(super) enum Input {
     /// The shell started: it carries out what it is asked from now on.
     Started,
-    /// The core of the machine transmitted an envelope to the server: the link frame an exchange
-    /// carries it in (SCE_MESH.md section 22.2), which the shell made, for every other member of
-    /// the group the server realises or for one alone.
-    Transmitted(Vec<u8>),
+    /// The core of the machine transmitted an envelope to the server.
+    Transmitted(Transmission),
     /// [`Task::Draw`] is done: what was drawn, or `None` when the random source gave nothing.
     Drawn(Lane, Option<Drawn>),
     /// [`Task::Sign`] is done: the fields that sign the request, or `None` when they could not be
@@ -125,6 +124,18 @@ pub(super) enum Input {
     Held(Received),
     /// The client stops.
     Stop,
+}
+
+/// An envelope the core of the machine transmitted to the server: the link frame an exchange
+/// carries it in (SCE_MESH.md section 22.2), which the shell made, for every other member of the
+/// group the server realises or for one alone, and the attempts the core made to send it before
+/// this one (section 16.7 row 3). The client keeps the attempts with the frame and hands them back
+/// with its envelope when an exchange did not deliver it ([`LinkEvent::Unsent`]), so that the
+/// core counts on from them; it counts nothing itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Transmission {
+    pub(super) message: Vec<u8>,
+    pub(super) attempts: Attempts,
 }
 
 /// What a lane's request needs that a core without a random source and a clock cannot make.
@@ -243,21 +254,30 @@ fn number_of(message: &[u8]) -> Option<u64> {
         .and_then(|envelope| envelope.sequence_no)
 }
 
-/// What of the messages an exchange carried the host is told back (unsent, carried, fenced): the
-/// envelope of each frame for the group, and bytes that are no frame as they are. An answer to one
+/// What of a message an exchange carried the host is told back (unsent, carried, fenced): the
+/// envelope of a frame for the group, and bytes that are no frame as they are. An answer to one
 /// member of a causal group is not told back: it is never sent again nor raised, since the
 /// member's next vector asks again (docs/adr/0085, section 3.4).
-fn told_back(messages: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    messages
+fn told_of(message: Vec<u8>) -> Option<Vec<u8>> {
+    match frame::unframe(&message) {
+        Ok(Unframed {
+            member: Some(_), ..
+        }) => None,
+        Ok(Unframed { envelope, .. }) => Some(envelope.to_vec()),
+        Err(_) => Some(message),
+    }
+}
+
+/// What of the messages an exchange carried the host is told back, each as [`told_of`] says.
+fn told_back(messages: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
+    messages.into_iter().filter_map(told_of).collect()
+}
+
+/// The messages of `transmissions`, in order.
+fn messages(transmissions: Vec<Transmission>) -> impl Iterator<Item = Vec<u8>> {
+    transmissions
         .into_iter()
-        .filter_map(|message| match frame::unframe(&message) {
-            Ok(Unframed {
-                member: Some(_), ..
-            }) => None,
-            Ok(Unframed { envelope, .. }) => Some(envelope.to_vec()),
-            Err(_) => Some(message),
-        })
-        .collect()
+        .map(|transmission| transmission.message)
 }
 
 /// One of the profile's checks of a signed answer: `verify_response` of a `200`, `verify_refusal`
@@ -287,7 +307,7 @@ fn epoch_text(epoch: u128) -> String {
 /// An exchange from the moment its lane began it: the envelopes its request carries, and what the
 /// request was sent with.
 struct Exchange {
-    carried: Vec<Vec<u8>>,
+    carried: Vec<Transmission>,
     sent: Sent,
 }
 
@@ -336,7 +356,7 @@ enum Then {
 pub(super) struct ClientCore {
     settings: CoreSettings,
     /// What the core of the machine transmitted and no exchange has carried yet, oldest first.
-    outbox: VecDeque<Vec<u8>>,
+    outbox: VecDeque<Transmission>,
     /// Where the client stands in its server's mailbox, which every request acknowledges.
     mailbox: Mailbox,
     ready: bool,
@@ -404,7 +424,7 @@ impl ClientCore {
         let mut effects = Vec::new();
         match input {
             Input::Started => self.start(&mut effects),
-            Input::Transmitted(envelope) => self.transmit(envelope, &mut effects),
+            Input::Transmitted(transmission) => self.transmit(transmission, &mut effects),
             Input::Drawn(lane, drawn) => self.take_drawn(lane, drawn, &mut effects),
             Input::Signed(lane, fields) => self.take_signed(lane, fields, &mut effects),
             Input::Answered(lane, outcome) => self.take_answer(lane, outcome, &mut effects),
@@ -428,12 +448,12 @@ impl ClientCore {
 
     /// What the core of the machine transmits waits for the send lane's next exchange. A client
     /// that stopped hands it back.
-    fn transmit(&mut self, envelope: Vec<u8>, effects: &mut Vec<Effect>) {
+    fn transmit(&mut self, transmission: Transmission, effects: &mut Vec<Effect>) {
         if self.stopped {
-            self.hand_back(alloc::vec![envelope], effects);
+            self.hand_back(alloc::vec![transmission], effects);
             return;
         }
-        self.outbox.push_back(envelope);
+        self.outbox.push_back(transmission);
         if matches!(self.send.phase, Phase::Idle) {
             self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
         }
@@ -465,7 +485,7 @@ impl ClientCore {
             return;
         }
         self.stopped = true;
-        let left: Vec<Vec<u8>> = self.outbox.drain(..).collect();
+        let left: Vec<Transmission> = self.outbox.drain(..).collect();
         self.hand_back(left, effects);
         // A request waiting on the server can be answered only by an exchange this client makes,
         // and it makes none from now on: the link is lost whether or not it was ready.
@@ -547,7 +567,11 @@ impl ClientCore {
         let request = HttpsRequest {
             url: self.settings.url.clone(),
             headers,
-            body: join_sequence(carried.iter().map(Vec::as_slice)),
+            body: join_sequence(
+                carried
+                    .iter()
+                    .map(|transmission| transmission.message.as_slice()),
+            ),
             timeout: hold.saturating_add(self.settings.exchange_timeout),
         };
         let exchange = Exchange {
@@ -574,17 +598,21 @@ impl ClientCore {
 
     /// The envelopes the next exchange carries, oldest first: as many as its bound holds, and at
     /// least one.
-    fn take_outbox(&mut self) -> Vec<Vec<u8>> {
+    fn take_outbox(&mut self) -> Vec<Transmission> {
         let mut carried = Vec::new();
         let mut size = 0usize;
-        while let Some(length) = self.outbox.front().map(Vec::len) {
+        while let Some(length) = self
+            .outbox
+            .front()
+            .map(|transmission| transmission.message.len())
+        {
             let grown = size.saturating_add(length);
             if !carried.is_empty() && grown > self.settings.max_body_bytes {
                 break;
             }
             size = grown;
-            if let Some(envelope) = self.outbox.pop_front() {
-                carried.push(envelope);
+            if let Some(transmission) = self.outbox.pop_front() {
+                carried.push(transmission);
             }
         }
         carried
@@ -733,9 +761,11 @@ impl ClientCore {
                 // docs/adr/0113, D5: a `200` the client took covers what its exchange carried,
                 // which the server keeps the answer to, so the low-water mark may pass it.
                 if let Some(membership) = self.membership.as_mut() {
-                    membership
-                        .uncovered
-                        .retain(|envelope| !carried.contains(envelope));
+                    membership.uncovered.retain(|envelope| {
+                        !carried
+                            .iter()
+                            .any(|transmission| transmission.message == *envelope)
+                    });
                 }
                 // docs/adr/0117, D4: the present value of the freshness step, which the next
                 // request signs.
@@ -750,7 +780,7 @@ impl ClientCore {
                 // a durable checkpoint holds what the request carried, which is the binding's
                 // acknowledgement of it: the host's core holds it no more.
                 if self.settings.durable {
-                    let carried = told_back(carried);
+                    let carried = told_back(messages(carried));
                     if !carried.is_empty() {
                         effects.push(Effect::Tell(LinkEvent::Carried(
                             self.settings.server.clone(),
@@ -773,8 +803,8 @@ impl ClientCore {
             // §mesh-22.4: load shed is neither a failure nor a lost server. What the request
             // carried goes again after at least the wait `Retry-After` asks for.
             Ok(response) if matches!(response.status, 429 | 503) => {
-                for envelope in carried.into_iter().rev() {
-                    self.outbox.push_front(envelope);
+                for transmission in carried.into_iter().rev() {
+                    self.outbox.push_front(transmission);
                 }
                 let backed_off = self.back_off(lane);
                 let asked = response
@@ -903,7 +933,7 @@ impl ClientCore {
     fn distrust(
         &mut self,
         lane: Lane,
-        carried: Vec<Vec<u8>>,
+        carried: Vec<Transmission>,
         why: String,
         effects: &mut Vec<Effect>,
     ) -> Then {
@@ -945,7 +975,7 @@ impl ClientCore {
     fn take_refusal(
         &mut self,
         lane: Lane,
-        carried: Vec<Vec<u8>>,
+        carried: Vec<Transmission>,
         sent: &Sent,
         response: &HttpsResponse,
         effects: &mut Vec<Effect>,
@@ -957,8 +987,8 @@ impl ClientCore {
             self.hand_back(carried, effects);
             return Then::Wait(self.back_off(lane));
         }
-        for envelope in carried.into_iter().rev() {
-            self.outbox.push_front(envelope);
+        for transmission in carried.into_iter().rev() {
+            self.outbox.push_front(transmission);
         }
         if self.fresh.again_at_once(sent.fresh) {
             Then::Continue
@@ -974,23 +1004,27 @@ impl ClientCore {
     /// docs/formal/OpenInstances.tla). What the exchange carries is among the uncovered, so it
     /// carries no number below its own mark; and since a `200` covers only what the server took
     /// in, whose answer it keeps, the mark passes nothing whose answer is lost.
-    fn carrying(&mut self, carried: &[Vec<u8>]) -> u64 {
+    fn carrying(&mut self, carried: &[Transmission]) -> u64 {
         let Some(membership) = self.membership.as_mut() else {
             return 1;
         };
-        for envelope in carried {
-            if let Some(number) = number_of(envelope) {
+        for Transmission { message, .. } in carried {
+            if let Some(number) = number_of(message) {
                 membership.next = membership.next.max(number.saturating_add(1));
             }
-            if !membership.uncovered.contains(envelope) {
-                membership.uncovered.push(envelope.clone());
+            if !membership.uncovered.contains(message) {
+                membership.uncovered.push(message.clone());
             }
         }
         membership
             .uncovered
             .iter()
-            .chain(self.outbox.iter())
             .map(Vec::as_slice)
+            .chain(
+                self.outbox
+                    .iter()
+                    .map(|transmission| transmission.message.as_slice()),
+            )
             .filter_map(number_of)
             .min()
             .unwrap_or(membership.next)
@@ -1047,7 +1081,7 @@ impl ClientCore {
     fn take_fence(
         &mut self,
         lane: Lane,
-        carried: Vec<Vec<u8>>,
+        carried: Vec<Transmission>,
         sent: &Sent,
         response: &HttpsResponse,
         effects: &mut Vec<Effect>,
@@ -1068,7 +1102,7 @@ impl ClientCore {
         membership.incarnation = None;
         membership.nonce = None;
         let mut unknown = mem::take(&mut membership.uncovered);
-        for envelope in carried.into_iter().chain(self.outbox.drain(..)) {
+        for envelope in messages(carried).chain(self.outbox.drain(..).map(|left| left.message)) {
             if !unknown.contains(&envelope) {
                 unknown.push(envelope);
             }
@@ -1081,13 +1115,17 @@ impl ClientCore {
         Then::Continue
     }
 
-    /// The envelopes were not sent: hand them back, oldest first.
-    fn hand_back(&self, envelopes: Vec<Vec<u8>>, effects: &mut Vec<Effect>) {
-        for envelope in told_back(envelopes) {
-            effects.push(Effect::Tell(LinkEvent::Unsent(
-                self.settings.server.clone(),
-                envelope,
-            )));
+    /// The envelopes were not sent: hand them back, oldest first, each with the attempts it was
+    /// transmitted with.
+    fn hand_back(&self, transmissions: Vec<Transmission>, effects: &mut Vec<Effect>) {
+        for Transmission { message, attempts } in transmissions {
+            if let Some(envelope) = told_of(message) {
+                effects.push(Effect::Tell(LinkEvent::Unsent(
+                    self.settings.server.clone(),
+                    envelope,
+                    attempts,
+                )));
+            }
         }
     }
 
@@ -1257,6 +1295,14 @@ mod tests {
         Input::Answered(lane, Err(HttpsFailure::Connect))
     }
 
+    /// The core of the machine transmitted `message`, a new envelope: no attempt made before.
+    fn transmitted(message: Vec<u8>) -> Input {
+        Input::Transmitted(Transmission {
+            message,
+            attempts: Attempts::default(),
+        })
+    }
+
     /// A nonce and a moment drawn for a request of `lane`.
     fn drawn(lane: Lane, nonce: &str) -> Input {
         Input::Drawn(
@@ -1273,7 +1319,11 @@ mod tests {
     }
 
     fn unsent(envelope: &[u8]) -> Effect {
-        told(LinkEvent::Unsent("cloud".to_string(), envelope.to_vec()))
+        told(LinkEvent::Unsent(
+            "cloud".to_string(),
+            envelope.to_vec(),
+            Attempts::default(),
+        ))
     }
 
     fn arrived(envelope: &[u8]) -> Effect {
@@ -1359,15 +1409,12 @@ mod tests {
             ..settings()
         });
         assert_eq!(
-            core.step(Input::Transmitted(alloc::vec![1, 2, 3])),
+            core.step(transmitted(alloc::vec![1, 2, 3])),
             [wait_ms(Lane::Send, 0)]
         );
-        assert_eq!(core.step(Input::Transmitted(alloc::vec![4])), NOTHING);
-        assert_eq!(core.step(Input::Transmitted(alloc::vec![5])), NOTHING);
-        assert_eq!(
-            core.step(Input::Transmitted(alloc::vec![6, 7, 8, 9, 10])),
-            NOTHING
-        );
+        assert_eq!(core.step(transmitted(alloc::vec![4])), NOTHING);
+        assert_eq!(core.step(transmitted(alloc::vec![5])), NOTHING);
+        assert_eq!(core.step(transmitted(alloc::vec![6, 7, 8, 9, 10])), NOTHING);
         let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
         assert_eq!(
             core.step(Input::Woken(Lane::Send)),
@@ -1389,7 +1436,7 @@ mod tests {
             "nothing to carry"
         );
         assert_eq!(
-            core.step(Input::Transmitted(alloc::vec![11])),
+            core.step(transmitted(alloc::vec![11])),
             [wait_ms(Lane::Send, 0)]
         );
     }
@@ -1401,11 +1448,11 @@ mod tests {
     #[test]
     fn a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked() {
         let mut core = ready(settings());
-        core.step(Input::Transmitted(alloc::vec![1]));
-        core.step(Input::Transmitted(alloc::vec![2]));
+        core.step(transmitted(alloc::vec![1]));
+        core.step(transmitted(alloc::vec![2]));
         let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
         assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[1, 2])]);
-        assert_eq!(core.step(Input::Transmitted(alloc::vec![3])), NOTHING);
+        assert_eq!(core.step(transmitted(alloc::vec![3])), NOTHING);
         assert_eq!(
             core.step(answered(Lane::Send, status(503, &[("Retry-After", "2")]))),
             [
@@ -1414,7 +1461,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            core.step(Input::Transmitted(alloc::vec![4])),
+            core.step(transmitted(alloc::vec![4])),
             NOTHING,
             "the lane waits out what it was asked"
         );
@@ -1447,7 +1494,7 @@ mod tests {
     #[test]
     fn a_lanes_backoff_grows_with_its_failures_and_starts_over_at_a_200() {
         let mut core = begun(settings());
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         for ms in [250, 500, 1000, 1000] {
             assert_eq!(
                 core.step(failed(Lane::Poll)),
@@ -1560,7 +1607,7 @@ mod tests {
             ],
             "no Ready, no envelope"
         );
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         assert_eq!(
             core.step(Input::Woken(Lane::Send)),
             [Effect::Ask(Lane::Send, Task::Draw)]
@@ -1613,7 +1660,7 @@ mod tests {
     #[test]
     fn a_request_is_drawn_for_and_signed_before_it_is_carried() {
         let mut core = begun(signing());
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         assert_eq!(
             core.step(Input::Woken(Lane::Send)),
             [Effect::Ask(Lane::Send, Task::Draw)]
@@ -1659,7 +1706,7 @@ mod tests {
         core.step(drawn(Lane::Poll, "n1"));
         core.step(Input::Signed(Lane::Poll, Some(Vec::new())));
         core.step(answered(Lane::Poll, ok(None, &[])));
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         core.step(Input::Woken(Lane::Send));
         assert_eq!(
             core.step(Input::Drawn(Lane::Send, None)),
@@ -1698,13 +1745,53 @@ mod tests {
         );
     }
 
+    /// Section 16.7 row 3: an envelope is handed back with the attempts it was transmitted with,
+    /// and keeps them while it waits in the outbox to go again after load shed, so that the core
+    /// of the machine counts on from them; one transmitted new is handed back as never tried. Red
+    /// if `hand_back` tells an envelope back as one never tried, or a shed envelope loses its
+    /// count.
+    #[test]
+    fn an_envelope_is_handed_back_with_the_attempts_it_was_transmitted_with() {
+        let mut core = ready(settings());
+        let tried = Attempts::resumed(2, Some(20));
+        let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
+        assert_eq!(
+            core.step(Input::Transmitted(Transmission {
+                message: alloc::vec![1],
+                attempts: tried,
+            })),
+            [wait_ms(Lane::Send, 0)]
+        );
+        core.step(transmitted(alloc::vec![2]));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[1, 2])]);
+        core.step(answered(Lane::Send, status(503, &[("Retry-After", "1")])));
+        assert_eq!(
+            core.step(Input::Woken(Lane::Send)),
+            [sent(&[1, 2])],
+            "shed, and carried again"
+        );
+        let effects = core.step(answered(Lane::Send, status(401, &[])));
+        assert_eq!(
+            effects[..3],
+            [
+                counted(ExchangeOutcome::Unauthorized),
+                told(LinkEvent::Unsent(
+                    "cloud".to_string(),
+                    alloc::vec![1],
+                    tried
+                )),
+                unsent(&[2]),
+            ]
+        );
+    }
+
     /// A failure at the transport interrupts a ready link once, on whichever lane, hands back what
     /// was carried, and the next `200` makes it ready again; a status the server answered leaves
     /// it ready. Red if `take_outcome` tells every failure, or a status ends readiness.
     #[test]
     fn a_link_is_interrupted_once_per_edge_and_only_by_the_transport() {
         let mut core = ready(settings());
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         core.step(Input::Woken(Lane::Send));
         assert_eq!(
             core.step(failed(Lane::Poll)),
@@ -1797,7 +1884,7 @@ mod tests {
             "never above the mark"
         );
 
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         core.step(Input::Woken(Lane::Send));
         assert_eq!(
             core.step(answered(Lane::Send, ok(None, &[]))),
@@ -1842,8 +1929,8 @@ mod tests {
     #[test]
     fn a_stop_hands_back_the_outbox_and_tells_the_server_lost_once() {
         let mut core = begun(settings());
-        core.step(Input::Transmitted(alloc::vec![1]));
-        core.step(Input::Transmitted(alloc::vec![2]));
+        core.step(transmitted(alloc::vec![1]));
+        core.step(transmitted(alloc::vec![2]));
         assert!(!core.stopped());
         assert_eq!(
             core.step(Input::Stop),
@@ -1858,7 +1945,7 @@ mod tests {
         assert_eq!(core.step(Input::Stop), NOTHING);
         assert_eq!(core.step(Input::Woken(Lane::Send)), NOTHING);
         assert_eq!(
-            core.step(Input::Transmitted(alloc::vec![3])),
+            core.step(transmitted(alloc::vec![3])),
             [unsent(&[3])],
             "taken by no exchange, and not lost unseen"
         );
@@ -1881,7 +1968,7 @@ mod tests {
     #[test]
     fn an_answer_after_a_stop_is_taken_nothing_of() {
         let mut core = begun(settings());
-        core.step(Input::Transmitted(alloc::vec![1]));
+        core.step(transmitted(alloc::vec![1]));
         core.step(Input::Woken(Lane::Send));
         assert_eq!(core.step(Input::Stop), [lost()], "both lanes in flight");
         assert_eq!(
@@ -1909,7 +1996,7 @@ mod tests {
     #[test]
     fn a_request_being_made_at_a_stop_is_carried_and_is_the_last() {
         let mut core = begun(signing());
-        core.step(Input::Transmitted(alloc::vec![1]));
+        core.step(transmitted(alloc::vec![1]));
         core.step(Input::Woken(Lane::Send));
         assert_eq!(core.step(Input::Stop), [lost()]);
         core.step(drawn(Lane::Send, "n1"));
@@ -1966,13 +2053,13 @@ mod tests {
         let inputs = [
             Input::Started,
             Input::Woken(Lane::Poll),
-            Input::Transmitted(alloc::vec![1]),
+            transmitted(alloc::vec![1]),
             drawn(Lane::Poll, "n1"),
             Input::Woken(Lane::Send),
             Input::Signed(Lane::Poll, Some(Vec::new())),
             Input::Drawn(Lane::Send, None),
             answered(Lane::Poll, ok(Some(1), &[0x01, 0x02])),
-            Input::Transmitted(alloc::vec![2]),
+            transmitted(alloc::vec![2]),
             Input::Held(Received {
                 epoch: Some(EPOCH.to_string()),
                 number: 1,
@@ -2234,7 +2321,7 @@ mod tests {
             "the value refused is the one held: the lane waits"
         );
 
-        core.step(Input::Transmitted(alloc::vec![9]));
+        core.step(transmitted(alloc::vec![9]));
         assert_eq!(
             core.step(Input::Woken(Lane::Send)),
             [Effect::Ask(Lane::Send, Task::Draw)]
@@ -2455,7 +2542,7 @@ mod tests {
         );
         let five = numbered(5);
         assert_eq!(
-            core.step(Input::Transmitted(five.clone())),
+            core.step(transmitted(five.clone())),
             [wait_ms(Lane::Send, 0)]
         );
         assert_eq!(
@@ -2531,12 +2618,12 @@ mod tests {
     fn a_fence_tells_what_was_not_acknowledged_and_the_instance_joins_anew() {
         let mut core = joined();
         let (five, six, seven) = (numbered(5), numbered(6), numbered(7));
-        core.step(Input::Transmitted(five.clone()));
+        core.step(transmitted(five.clone()));
         assert_eq!(
             core.step(Input::Woken(Lane::Send)),
             [carry(Lane::Send, under(7, 5, None, 0, &five))]
         );
-        assert_eq!(core.step(Input::Transmitted(six.clone())), NOTHING);
+        assert_eq!(core.step(transmitted(six.clone())), NOTHING);
         assert_eq!(
             core.step(answered(Lane::Send, status(412, &[]))),
             [
@@ -2557,7 +2644,7 @@ mod tests {
             [carry(Lane::Poll, join("j2", 0, None))]
         );
         assert_eq!(
-            core.step(Input::Transmitted(seven.clone())),
+            core.step(transmitted(seven.clone())),
             [wait_ms(Lane::Send, 0)]
         );
         assert_eq!(core.step(Input::Woken(Lane::Send)), NOTHING);
@@ -2644,7 +2731,7 @@ mod tests {
     /// The tests above that drive the core by its steps alone, each a scenario of the trace corpus
     /// (docs/adr/0181, D7). One that reads what the core holds between steps
     /// (`take`, `at`) drives no step and is none of them.
-    const SCENARIOS: [(&str, fn()); 22] = [
+    const SCENARIOS: [(&str, fn()); 23] = [
         (
             "a_poll_is_held_and_the_next_acknowledges_what_it_brought",
             a_poll_is_held_and_the_next_acknowledges_what_it_brought,
@@ -2656,6 +2743,10 @@ mod tests {
         (
             "a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked",
             a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked,
+        ),
+        (
+            "an_envelope_is_handed_back_with_the_attempts_it_was_transmitted_with",
+            an_envelope_is_handed_back_with_the_attempts_it_was_transmitted_with,
         ),
         (
             "a_lanes_backoff_grows_with_its_failures_and_starts_over_at_a_200",

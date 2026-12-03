@@ -58,13 +58,14 @@ use sce_rust_crypto::random::RandomSource;
 
 use super::client::{base_is_allowed, ClientSettings};
 use super::client_core::{
-    ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Received, Task, Wait,
+    ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Received, Task, Transmission, Wait,
 };
 use super::signature::{
     draw_nonce, normalize_target_uri, RequestKey, UnsignedRequest, NONCE_BYTES,
 };
 use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent, PATH_PREFIX};
 use crate::frame;
+use crate::outbound::Attempts;
 use crate::reconnect::Backoff;
 
 /// Why a browser client was not made, or an input was not taken.
@@ -184,13 +185,19 @@ impl BrowserClient {
 
     /// The node gives the server `envelope`, which its store holds already, in a link frame for
     /// the group the server realises (SCE_MESH.md section 22.2). One larger than a frame holds is
-    /// handed back unsent at once.
+    /// handed back unsent at once. The node's binding is durable (section 10.11): its store sends
+    /// again what was not acknowledged, and no retry policy counts attempts of it, so every
+    /// envelope is given as one never tried.
     pub fn transmitted(&mut self, envelope: &[u8]) -> String {
         match frame::frame(envelope, None) {
-            Ok(message) => self.run(Input::Transmitted(message)),
+            Ok(message) => self.run(Input::Transmitted(Transmission {
+                message,
+                attempts: Attempts::default(),
+            })),
             Err(_) => Value::Array(alloc::vec![told(LinkEvent::Unsent(
                 self.server.clone(),
                 envelope.to_vec(),
+                Attempts::default(),
             ))])
             .to_string(),
         }
@@ -591,7 +598,7 @@ fn told(event: LinkEvent) -> Value {
         LinkEvent::Received(peer, envelope) | LinkEvent::Addressed(peer, _, envelope) => {
             json!({ "tell": "arrived", "peer": peer, "envelope": STANDARD.encode(envelope) })
         }
-        LinkEvent::Unsent(peer, envelope) => {
+        LinkEvent::Unsent(peer, envelope, _) => {
             json!({ "tell": "unsent", "peer": peer, "envelope": STANDARD.encode(envelope) })
         }
         LinkEvent::Lost(peer, words) => json!({ "tell": "lost", "peer": peer, "words": words }),

@@ -9,6 +9,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::endpoint::{Environment, Transport, TransportFailure};
+use crate::outbound::Attempts;
 
 /// A transport that records what it sent and fails as told.
 #[derive(Default)]
@@ -17,6 +18,10 @@ pub(crate) struct Recorder {
     /// What it sent one member of a group: the group, the member and the bytes.
     pub sent_to: Vec<(String, String, Vec<u8>)>,
     pub failures: VecDeque<TransportFailure>,
+    /// The attempts made before each transmission it took, as the endpoint
+    /// handed them, in the order it took them: what a link that queues hands
+    /// back with an envelope it did not write.
+    pub attempts: Vec<Attempts>,
 }
 
 impl Transport for Recorder {
@@ -25,6 +30,17 @@ impl Transport for Recorder {
             return Err(failure);
         }
         self.sent.push((peer.to_string(), bytes.to_vec()));
+        Ok(())
+    }
+
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
+        self.transmit(peer, bytes)?;
+        self.attempts.push(attempts);
         Ok(())
     }
 

@@ -29,9 +29,10 @@ use serde_json::{json, Value};
 use super::client_core::{CoreSettings, Drawn, Effect, Input, Lane, Task, Wait};
 use super::{split_sequence, HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent};
 use crate::frame::envelope_of;
+use crate::outbound::Attempts;
 
 /// What the file says of itself.
-const ABOUT: [&str; 9] = [
+const ABOUT: [&str; 10] = [
     "The runs of the Rust client core's own tests (docs/adr/0181, D7): for each",
     "test, every core it made, as the settings it was made with and each input",
     "it was given with the effects that input gave. Written by the Rust test",
@@ -40,7 +41,8 @@ const ABOUT: [&str; 9] = [
     "the tests drive the core through; replayed by the C++ core's test",
     "(tests/mesh/HttpsClientCoreCorpusTest.cpp). Bytes are lowercase hexadecimal,",
     "a body the list of the envelopes it carries, a duration in milliseconds and",
-    "a moment drawn in seconds since the Unix epoch.",
+    "a moment drawn in seconds since the Unix epoch, and the attempts carried with",
+    "an envelope as the sends made and the wait last chosen, in milliseconds.",
 ];
 
 thread_local! {
@@ -206,6 +208,11 @@ fn settings_of(settings: &CoreSettings) -> Value {
     })
 }
 
+/// The attempts made to send an envelope before, which the core carries and hands back with it.
+fn attempts_of(attempts: &Attempts) -> Value {
+    json!({ "made": attempts.made(), "last_backoff_ms": attempts.last_backoff_ms() })
+}
+
 fn drawn_of(drawn: &Drawn) -> Value {
     json!({ "nonce": drawn.nonce, "moment_s": drawn.moment.as_secs() })
 }
@@ -231,9 +238,11 @@ fn failure_of(failure: &HttpsFailure) -> Value {
 fn input_of(input: &Input) -> Value {
     match input {
         Input::Started => json!({ "kind": "started" }),
-        Input::Transmitted(message) => {
-            json!({ "kind": "transmitted", "message": hex(&envelope_of(message)) })
-        }
+        Input::Transmitted(transmission) => json!({
+            "kind": "transmitted",
+            "message": hex(&envelope_of(&transmission.message)),
+            "attempts": attempts_of(&transmission.attempts),
+        }),
         Input::Drawn(lane, drawn) => json!({
             "kind": "drawn",
             "lane": lane_of(*lane),
@@ -309,9 +318,11 @@ fn event_of(event: &LinkEvent) -> Value {
             "member": member,
             "message": hex(&envelope_of(message)),
         }),
-        LinkEvent::Unsent(_, message) => {
-            json!({ "kind": "unsent", "message": hex(&envelope_of(message)) })
-        }
+        LinkEvent::Unsent(_, message, attempts) => json!({
+            "kind": "unsent",
+            "message": hex(&envelope_of(message)),
+            "attempts": attempts_of(attempts),
+        }),
         LinkEvent::Lost(_, words) => json!({ "kind": "lost", "words": words }),
         LinkEvent::Interrupted(_, words) => json!({ "kind": "interrupted", "words": words }),
         LinkEvent::Restarted(_) => json!({ "kind": "restarted" }),

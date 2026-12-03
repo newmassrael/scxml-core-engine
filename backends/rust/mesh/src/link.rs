@@ -19,6 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::endpoint::{Endpoint, Environment, Transport, TransportFailure};
+use crate::outbound::Attempts;
 
 /// What a link tells its host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +34,11 @@ pub enum LinkEvent {
     /// ([`crate::relay::GroupRelay`]). An endpoint forwards nothing, and takes it only when
     /// `member` is its own machine.
     Addressed(String, String, Vec<u8>),
-    /// An envelope queued for `peer` that the link closed before writing.
-    Unsent(String, Vec<u8>),
+    /// An envelope queued for `peer` that the link closed before writing, or that an HTTPS
+    /// exchange did not deliver, with the attempts made to send it before the one that failed: the
+    /// ones the endpoint handed the transport with it ([`Transport::transmit_attempt`]), so that
+    /// the endpoint counts the failure on from them (SCE_MESH.md section 16.7 row 3).
+    Unsent(String, Vec<u8>, Attempts),
     /// The link to `peer` closed, failed, or stopped answering; the words say which. What `peer`
     /// held for this machine cannot reach it any more, so a request waiting on `peer` is lost.
     Lost(String, String),
@@ -74,9 +78,10 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
         LinkEvent::Addressed(peer, member, bytes) => {
             endpoint.receive_addressed(&peer, &member, bytes);
         }
-        LinkEvent::Unsent(peer, bytes) => endpoint.transmit_failed(
+        LinkEvent::Unsent(peer, bytes, attempts) => endpoint.transmit_failed(
             &peer,
             bytes,
+            attempts,
             TransportFailure {
                 retryable: true,
                 message: Some("the link closed before the envelope was written".to_string()),

@@ -18,8 +18,9 @@
 //!
 //! The binding keeps no decision of the core's. What it hands its host is [`LinkEvent`]s: the
 //! server is ready (from the first exchange answered `200`), bytes arrived, an envelope the
-//! exchange could not deliver (handed back as [`LinkEvent::Unsent`], which the core sends again
-//! under the binding's retry policy or raises as SCE_MESH.md section 16.7 row 2 or row 3), the
+//! exchange could not deliver (handed back as [`LinkEvent::Unsent`] with the attempts the core
+//! transmitted it with, which the core counts on from as it sends it again under the binding's
+//! retry policy or raises it as SCE_MESH.md section 16.7 row 2 or row 3), the
 //! link was interrupted (an exchange failed at the transport, while the server keeps the mailbox
 //! and so every reply in it), the server started again without the mailbox (a response of a new
 //! incarnation), and the server was lost (the client stopped, and takes nothing in any more).
@@ -44,11 +45,14 @@ use sce_rust_crypto::random::SystemRandom;
 use sce_rust_metrics::{Counter, Metrics};
 
 pub use super::client_core::Received;
-use super::client_core::{ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Task, Wait};
+use super::client_core::{
+    ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Task, Transmission, Wait,
+};
 use super::signature::{draw_nonce, normalize_target_uri, RequestSigner};
 use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_PREFIX};
 use crate::endpoint::{Transport, TransportFailure};
 use crate::frame;
+use crate::outbound::Attempts;
 use crate::peers::{is_instance_id, HttpsAuthenticator, Peer, PeerLink, Receipt};
 use crate::reconnect::Backoff;
 
@@ -267,7 +271,18 @@ impl Transport for HttpsClientTransport {
     /// An envelope for the group the server realises, or for the server's own machine: carried in
     /// a link frame that names no member (SCE_MESH.md section 22.2).
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.carry(peer, None, bytes)
+        self.carry(peer, None, bytes, Attempts::default())
+    }
+
+    /// Carried with its attempts, which the client hands back with it when an exchange did not
+    /// deliver it (SCE_MESH.md section 22.4), so that the endpoint counts on from them.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        bytes: &[u8],
+        attempts: Attempts,
+    ) -> Result<(), TransportFailure> {
+        self.carry(peer, None, bytes, attempts)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group the server realises
@@ -279,18 +294,20 @@ impl Transport for HttpsClientTransport {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.carry(peer, Some(member), bytes)
+        self.carry(peer, Some(member), bytes, Attempts::default())
     }
 }
 
 impl HttpsClientTransport {
     /// Carry `envelope` to the server `peer` in a link frame for `member` alone, or, when it is
     /// `None`, for every other member of the group the server realises (SCE_MESH.md section 22.2).
+    /// `attempts` are the attempts made to send it before this one, handed back with it.
     fn carry(
         &self,
         peer: &str,
         member: Option<&str>,
         envelope: &[u8],
+        attempts: Attempts,
     ) -> Result<(), TransportFailure> {
         if peer != self.shared.server {
             return Err(TransportFailure {
@@ -314,7 +331,10 @@ impl HttpsClientTransport {
                 queue_full: None,
             });
         }
-        self.shared.step(&mut state, Input::Transmitted(message));
+        self.shared.step(
+            &mut state,
+            Input::Transmitted(Transmission { message, attempts }),
+        );
         Ok(())
     }
 }
@@ -1060,7 +1080,7 @@ mod tests {
         transport.transmit("cloud", &[0x09]).unwrap();
         assert_eq!(
             next(&rx),
-            LinkEvent::Unsent("cloud".to_string(), alloc::vec![0x09])
+            LinkEvent::Unsent("cloud".to_string(), alloc::vec![0x09], Attempts::default())
         );
         assert!(
             rx.recv_timeout(Duration::from_millis(100)).is_err(),
