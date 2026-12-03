@@ -329,6 +329,10 @@ fn a_storage_trait_asks_for_a_gated_arm_where_the_arm_is_compiled() {
 /// asked for through a trait of its own that asks for nothing in a build
 /// without the feature, as the storage trait asks for its storage
 /// (docs/adr/0171). An arm every build compiles is a plain supertrait.
+///
+/// Each of the two traits declares the answers a table's read asks of a hook
+/// in every build (docs/adr/0180, D2): the one where the arm is compiled hands
+/// them to the arm's hook trait, the one without the feature answers none.
 #[test]
 fn a_hook_trait_asks_for_a_gated_arms_hook_where_the_arm_is_compiled() {
     let code = generate(
@@ -345,7 +349,7 @@ fn a_hook_trait_asks_for_a_gated_arms_hook_where_the_arm_is_compiled() {
             .iter()
             .position(|l| {
                 l.starts_with("pub trait CodecZenohRequestGatedHook")
-                    && l.ends_with(&format!(": {hook} {{}}"))
+                    && l.ends_with(&format!(": {hook} {{"))
             })
             .unwrap_or_else(|| panic!("no gated trait asks for {hook}"));
         // The attribute, then the `dead_code` allowance, then the trait.
@@ -359,12 +363,29 @@ fn a_hook_trait_asks_for_a_gated_arms_hook_where_the_arm_is_compiled() {
             .split('<')
             .next()
             .expect("the trait has a name");
-        let empty = format!("pub trait {helper}<'f> {{}}");
+        let answers = |from: usize| -> String {
+            let end = from
+                + lines[from..]
+                    .iter()
+                    .position(|l| *l == "}")
+                    .expect("the trait's body ends");
+            lines[from..end].join("\n")
+        };
+        let asks = format!("<Self as {hook}>::table_admits(self, entry)");
+        assert!(
+            answers(at).contains(&asks),
+            "{helper} does not hand a table's question to {child}'s hook trait"
+        );
+        let empty = format!("pub trait {helper}<'f> {{");
         let off = lines
             .iter()
             .position(|l| *l == empty)
-            .unwrap_or_else(|| panic!("no empty trait `{empty}` for a build without it"));
+            .unwrap_or_else(|| panic!("no trait `{empty}` for a build without it"));
         assert_eq!(lines[off - 2].trim(), CFG_OFF, "`{empty}` is not gated off");
+        assert!(
+            !answers(off).contains(&hook),
+            "{helper} asks for {child}'s hook trait in a build without it"
+        );
         let whole = lines
             .iter()
             .find(|l| l.starts_with("pub trait CodecZenohRequestHook<'f>:"))

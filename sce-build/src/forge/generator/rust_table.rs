@@ -1494,7 +1494,8 @@ mod tests {
         codec_named("codec_laid", inputs, body)
     }
 
-    /// [`model_of`] of the codec named `name`.
+    /// [`model_of`] of the codec named `name`: its document's name, which
+    /// names its types, as a document's stem does.
     fn codec_named(name: &str, inputs: &str, body: &str) -> CodecModel {
         let xml = format!(
             r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -1507,7 +1508,7 @@ mod tests {
 </scxml>"##
         );
         let label = DocumentLabel {
-            identifier: "laid",
+            identifier: name,
             diagnostic_label: ".scxml-fixture",
         };
         match parse_forge(&xml, label) {
