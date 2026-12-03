@@ -7,6 +7,8 @@
 //! item's range, and an element of a list of records is never read by index:
 //! that read of its own is no refusal of the body, which is judged all the
 //! same, a list parameter's walk and a list buffer's alike, on every backend.
+//! A record is appended and returned by the name that holds it, which is no
+//! value either: the body around it is judged.
 
 use std::path::{Path, PathBuf};
 
@@ -76,6 +78,22 @@ fn kept() -> String {
     )
 }
 
+/// The same sum, kept in a record the body returns by its name.
+fn held() -> String {
+    over_items(
+        "held",
+        "record:Item",
+        r#"<sce:var name="total" type="uint8" init="0"/>
+    <sce:foreach item="it" in="items">
+      <sce:assign target="total" expr="total + it.n"/>
+    </sce:foreach>
+    <sce:var name="sum" type="record:Item">
+      <sce:set name="n" expr="total"/>
+    </sce:var>
+    <sce:return expr="sum"/>"#,
+    )
+}
+
 /// A directory that holds [`ITEM`] and `document` as `<name>.scxml`, and the
 /// document's path.
 fn written(name: &str, document: &str) -> (tempfile::TempDir, PathBuf) {
@@ -103,6 +121,7 @@ fn an_overflow_in_a_walk_of_a_list_of_records_is_refused() {
     for (name, document, sum) in [
         ("summed", summed(), "`total + it.n`"),
         ("kept", kept(), "`total + o.n`"),
+        ("held", held(), "`total + it.n`"),
     ] {
         let (_dir, path) = written(name, &document);
         for &language in Language::ALL {

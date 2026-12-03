@@ -150,6 +150,10 @@ pub(crate) fn judge(
         ret: ret
             .and_then(AlgorithmValueType::scalar)
             .map(InferredType::from_sce_type),
+        returns_by_name: matches!(
+            ret,
+            Some(AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. })
+        ),
         collections,
         arrays: arrays.clone(),
         found: Vec::new(),
@@ -376,6 +380,10 @@ struct Analysis<'c, 'a> {
     /// The declared return type, when it is a scalar — the place a returned
     /// value is stored in.
     ret: Option<InferredType>,
+    /// Whether the declared return is a record or a union, which a return
+    /// hands back by the name that holds it (SCE_FORGE.md §4.12;
+    /// docs/adr/0092): no value, and nothing in it to judge.
+    returns_by_name: bool,
     /// Every `bytes` or `list<T>` name in scope, sorted — what `0` is at most
     /// the length of.
     collections: Vec<String>,
@@ -538,7 +546,21 @@ impl Analysis<'_, '_> {
                     }
                     _ => None,
                 };
-                let value = self.stored(expr, expr_spelling.as_ref(), env, place);
+                // A record or a union is appended by the name that holds it
+                // (SCE_FORGE.md §4.12; docs/adr/0099), which is no value: there
+                // is nothing in it to judge, and the typed pipeline, which
+                // refuses a record used as a value, would leave the whole body
+                // unjudged.
+                let by_name = matches!(
+                    self.declared_type(target),
+                    Some(InferredType::List(elem) | InferredType::ListBuffer(elem))
+                        if elem.is_record() || elem.union_alias().is_some()
+                );
+                let value = if by_name {
+                    None
+                } else {
+                    self.stored(expr, expr_spelling.as_ref(), env, place)
+                };
                 // An integer appended to a text buffer is the code point it names,
                 // which fails where it is no Unicode scalar value
                 // (docs/adr/0184, D3): one the range does not prove a scalar value
@@ -613,11 +635,14 @@ impl Analysis<'_, '_> {
                 // (SCE_FORGE.md §4.12; docs/adr/0184, D3): there is nothing in it
                 // to judge, and the typed pipeline, which refuses a buffer used
                 // as a value, would leave the whole body unjudged.
-                if let Some(e) = expr.as_deref().filter(|e| {
-                    !self
-                        .declared_type(e.trim())
-                        .is_some_and(InferredType::is_buffer)
-                }) {
+                // A record or a union is returned by name as well.
+                let by_name = |e: &&str| {
+                    self.returns_by_name
+                        || self
+                            .declared_type(e.trim())
+                            .is_some_and(InferredType::is_buffer)
+                };
+                if let Some(e) = expr.as_deref().filter(|e| !by_name(e)) {
                     self.stored(e, expr_spelling.as_ref(), env, self.ret);
                 }
                 *env = Env::dead();
@@ -1788,6 +1813,7 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
     let analysis = Analysis {
         ctx,
         ret: None,
+        returns_by_name: false,
         collections: Vec::new(),
         arrays: BTreeMap::new(),
         found: Vec::new(),
