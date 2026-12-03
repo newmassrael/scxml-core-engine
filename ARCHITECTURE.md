@@ -839,7 +839,7 @@ does not share, defined once and loaded by every engine:
 
 | Backend | Embedding Mechanism | When |
 |---------|-------------------|------|
-| C++ | CMake `EmbedLuaScript.cmake` → `ecma_semantics_lua.h` | Compile-time |
+| C++ | CMake `EmbedText.cmake` → `ecma_semantics_lua.h` | Compile-time |
 | Rust | `include_str!` in `sce-rust-lua` | Compile-time |
 | Kotlin | Gradle `copyEcmaSemantics` → `/scripting/ecma_semantics.lua` | Runtime (lazy) |
 | Go | `//go:embed ecma_semantics.lua` in `backends/go/lua/` | Compile-time |
@@ -862,7 +862,7 @@ fail. Do NOT reintroduce per-engine copies of these operators.
 
 | Backend | Embedding Mechanism | When |
 |---------|-------------------|------|
-| C++ | CMake `EmbedLuaScript.cmake` → `json_builtins_lua.h` string literal | Compile-time |
+| C++ | CMake `EmbedText.cmake` → `json_builtins_lua.h` string literal | Compile-time |
 | Rust | `include_str!("../../../../sce/include/scripting/json_builtins.lua")` | Compile-time |
 | Kotlin | Gradle `copyJsonBuiltins` → classpath resource `/scripting/json_builtins.lua` | Runtime (lazy) |
 | Go | `//go:embed json_builtins.lua` in `backends/go/lua/` | Compile-time |

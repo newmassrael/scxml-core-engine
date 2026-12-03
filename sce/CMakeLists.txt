@@ -306,10 +306,12 @@ if(SCE_HAS_SCRIPTING)
     add_custom_command(
         OUTPUT "${_JSON_LUA_HDR}"
         COMMAND ${CMAKE_COMMAND}
-            -D "LUA_SRC=${_JSON_LUA_SRC}"
+            -D "TEXT_SRC=${_JSON_LUA_SRC}"
             -D "HDR_OUT=${_JSON_LUA_HDR}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedLuaScript.cmake"
-        DEPENDS "${_JSON_LUA_SRC}"
+            -D "VAR_NAME=JSON_BUILTINS_LUA"
+            -D "DELIMITER=LUA"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedText.cmake"
+        DEPENDS "${_JSON_LUA_SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedText.cmake"
         COMMENT "Embedding json_builtins.lua as C++ string literal"
     )
     add_custom_target(json_builtins_header DEPENDS "${_JSON_LUA_HDR}")
@@ -325,10 +327,12 @@ if(SCE_HAS_SCRIPTING)
     add_custom_command(
         OUTPUT "${_ECMA_LUA_HDR}"
         COMMAND ${CMAKE_COMMAND}
-            -D "LUA_SRC=${_ECMA_LUA_SRC}"
+            -D "TEXT_SRC=${_ECMA_LUA_SRC}"
             -D "HDR_OUT=${_ECMA_LUA_HDR}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedLuaScript.cmake"
-        DEPENDS "${_ECMA_LUA_SRC}"
+            -D "VAR_NAME=ECMA_SEMANTICS_LUA"
+            -D "DELIMITER=LUA"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedText.cmake"
+        DEPENDS "${_ECMA_LUA_SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedText.cmake"
         COMMENT "Embedding ecma_semantics.lua as C++ string literal"
     )
     add_custom_target(ecma_semantics_header DEPENDS "${_ECMA_LUA_HDR}")
