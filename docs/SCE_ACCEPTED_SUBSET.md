@@ -144,6 +144,35 @@ silence was in this repository: a `<send expr="_event.data"/>` whose data
 was never sent, and three W3C fixtures whose converter wrote a condition
 as `expr` on a `<transition>`.
 
+**A child of a W3C element is one the Recommendation's content model admits
+there, or is refused.** The parsers ask each element for its children by
+name, and the same `lax` wrapper takes any child, so one written where no
+reader asks was dropped with everything inside it. Reported 2026-12-03: a
+`<transition>` written as a child of `<scxml>` built with exit 0 from
+`generate`, the `<assign>` it held never ran, and the surface listed no
+input for its event. `scxml_content_model` holds each element's "Children"
+section: which children it takes, how many of each (one `<datamodel>` in the
+root or a state, one `<donedata>` in a `<final>`, one `<transition>` in an
+`<initial>` or `<history>`), the two it takes one of (the `<content>` and
+`<param>` of a `<send>` or a `<donedata>`), and the order an `<if>` keeps
+(`<else>` after every `<elseif>`). The table is held to the specification
+ledger by `an_scxml_child_outside_its_content_model_is_refused`. Both
+parsers run it before any reader asks for a child, and refuse the document
+as `validation/unexpected-child-element`, one record per child at its tag:
+`actual` is the tag as written, `message` names the parent, what it takes
+and the elements that do take the child, and `fix` is `replace_one_of` with
+the nearest spellings only where the name is no SCXML element at all
+(`<trnsition>`), since a known element in the wrong place is moved, not
+renamed. Only the SCXML namespace is judged: an element of another namespace
+is admitted wherever the schema's `##other` wildcard stands, and SCE's are
+judged by the read ledger above and by the reader of executable content. SCE's
+native blocks, `<cpp>` and `<kt>` in a `<script>`, are admitted, one per
+`<script>`, which is all its reader takes. The children of `<data>`,
+`<assign>` and `<content>` are a value and are not judged, and a child that
+is missing (an `<initial>` with no `<transition>`) is not this rule's.
+Measured 2026-12-03 over the committed documents (`git ls-files '*.scxml'`):
+none holds such a child.
+
 This was never the comment-encoding problem §2.10 describes, and the
 repair is not an encoder. The comments are already safe: the
 generator encodes every value a template writes into one, ids and
@@ -10650,9 +10679,12 @@ W3C SCXML §4.2: an `<onentry>`, `<onexit>`, `<transition>`, `<foreach>` or
 holds its `<elseif>` and `<else>`. An element of the SCXML namespace anywhere
 else in such a body (an `<onentry>` inside a `<transition>`, a `<state>`
 inside an `<onexit>`, a misspelt `<asign>`, an `<elseif>` outside an `<if>`)
-is refused with `validation/unexpected-child-element`: `message` names the
-holding element and the stray child, `fix.candidates` is the closed set of
-executable content, and the position is the stray element's. An element of
+is refused with `validation/unexpected-child-element` by the content-model
+rule of §1 (*A child of a W3C element is one the Recommendation's content
+model admits there*), before any block is read: `message` names the holding
+element, the stray child and the closed set of executable content, the
+position is the stray element's, and `fix.candidates` carries the nearest
+spelling for a name that is no SCXML element (`<asign>`). An element of
 another namespace is not SCXML's and is skipped as §4.10 leaves to the
 platform, and `<sce:action>` is read. ⚠ Before this rule the stray element was
 skipped with everything inside it and no diagnostic: a document that wrote
