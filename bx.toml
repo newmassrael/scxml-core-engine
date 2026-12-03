@@ -444,7 +444,8 @@ install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/
 needed_by = ["formal-proofs"]
 
 # APALACHE, the symbolic checker of level 3 (`scripts/gates/formal-models.sh`: the inductive invariants
-# of a models manifest, docs/adr/0115 D3; `scripts/gates/formal-traces.sh` gives TLC its module),
+# of a models manifest, docs/adr/0115 D3; `scripts/gates/formal-symbolic.sh`: its symbolic runs,
+# docs/adr/0156 D17; `scripts/gates/formal-traces.sh` gives TLC its module),
 # approved by the owner on 2026-11-27. The installer takes the standard module `Apalache` out of the
 # release's jar into `modules/`, where TLC reads it for a model that extends it. `bin/apalache` under
 # the entry runs the release's own launcher; it answers `--version` by itself, so `check` starts no
@@ -458,12 +459,12 @@ check = "apalache {version}"
 prefix_link = "~/.local/apalache/{version}"
 install = "bash sce-build/src/formal/install_tool.sh apalache {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-models", "formal-traces"]
+needed_by = ["formal-models", "formal-symbolic", "formal-traces"]
 
 # THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JRE for Linux on x64, the pin `java`.
 # The entry is the runtime's own tree, whose `bin/java` the judge runs by its path, never a `java` a
 # search path finds; its `--version` names the release, so `check` is left to its default, the
-# version itself. It is needed by the units of the two gates that run TLC and Apalache.
+# version itself. It is needed by the units of the three gates that run TLC and Apalache.
 [platform.linux.tools.jre]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "java": \{"version": "([0-9.+]+)"'
@@ -471,7 +472,7 @@ path = "~/.local/jre/{version}/bin/java"
 prefix_link = "~/.local/jre/{version}"
 install = "bash sce-build/src/formal/install_tool.sh java {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-models", "formal-traces"]
+needed_by = ["formal-models", "formal-symbolic", "formal-traces"]
 
 # STORM, the probabilistic checker of the level of quantity (`scripts/gates/formal-models.sh`: the
 # second encoding of a document's model held to its TLA+ model, docs/adr/0119 D4). The installer
