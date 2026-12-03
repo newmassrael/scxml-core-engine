@@ -5220,3 +5220,53 @@ codec reads, refuses and writes does not change.
   as before, for a list a value holds.
 - **`ChainAdmit` gains `keeping` and `identity`, and `KeptEntry`**, by which a view's table states where it
   keeps each entry.
+
+## A Rust codec's encode reads its own forms, and a consumer's type fills the parts (ADR 0180, step 6, D5)
+
+Landing: the commits that add this section; the Rust goldens and generated trees are regenerated after them. The
+bytes every encode writes do not change. A consumer regenerates its Rust codecs. A CBOR or a content-line codec is
+unchanged.
+
+- **`{Codec}Source` presents each field in the type `{Codec}Parts` holds it in**, in an `Option` where a gate
+  leaves it out and as the member of its group where a gate decides it with others:
+  - a byte string is `Bounded<FrameRun<'_>, MAX, MIN>`, where it was `Bounded<impl ByteRun, MAX, MIN>`;
+  - an embedded body is the body's parts, `{Body}Parts`, where it was any source of the body;
+  - a list is `Bounded<FrameSlice<'_, {Entry}Parts>, MAX>`, the entries' parts in a slice, where it was a
+    `BoundedIter` over sources of the entries;
+  - the arm of a variant (`body()`) is `{Codec}PartsBody<'_>`;
+  - a number, a flag and a text are as before.
+
+  A consumer's `impl {Codec}Source for T` fails with `E0053` (an incompatible type for the trait) at each accessor
+  whose type moved: return the parts' type. A value held in a `Bytes` is `Bounded::lent(&bytes)`; a list of the
+  entries' parts is `Bounded::new(FrameSlice::new(&entries[..]))`.
+
+  ```rust
+  impl CodecRepeatBasicSource for Fragments {
+      fn frags(&self) -> Bounded<FrameSlice<'_, CodecRepeatElemParts>, 32> {
+          Bounded::new(FrameSlice::new(&self.0[..])).expect("the sender holds at most 32")
+      }
+  }
+  ```
+
+- **`{Codec}Parts::of(&src)` is the one way a consumer's value reaches the encode**: it reads each accessor once
+  into the parts, and the parts' `encode(w)` writes them. `{Codec}Wire::encode_source(src, w)` is gone: write
+  `{Codec}Parts::of(&src).encode(&mut sink)`. `{Codec}EnvelopeParts::of` makes the envelope's parts from any
+  `{Codec}EnvelopeSource` likewise.
+- **The codec's own forms are written through `{Codec}Wire::encode_form`**, over `{Codec}Form`, a trait the
+  documentation hides and the runtime's `__private::Form` seals: the owned value, the view and the parts implement
+  it, and no type of a consumer's can. `{Codec}Wire::measure`, `write_window`, `tag_of` and `input_{i}` take a
+  form of the codec's own: hand them `{Codec}Parts::of(&src)` where they took a consumer's type. A function of a
+  consumer's own bounded by `S: {Codec}Source` that called `encode_source` takes the parts instead.
+- **The writers are renamed**: `write_source`, `write_source_in` and `count_source` of a printed codec are
+  `write_printed`, `write_printed_in` and `count_printed`, and a codec read by its table has none, each of its
+  forms written by its table. `{Codec}VariantSource`, the arm a form holds, is `{Codec}VariantForm`.
+- **An arm's entry is handed parts**: `encode_{arm}(&envelope, &body, w)` takes the envelope's parts
+  (`{Codec}EnvelopeParts`) and the parts of the arm's body, where it took any source of each, and `count_{arm}` is
+  generic over nothing. A sender that made the envelope's parts already, as the example of ADR 0171 decision 2
+  does, makes the body's parts where it made the body.
+- **`Gathered` is gone, and `FrameRun` holds a run of slices**: `FrameRun::new(&[FrameBytes::new(first),
+  FrameBytes::new(second)])` holds the slices in order, `FrameRun::one(&bytes)` one slice and `FrameRun::empty()`
+  none; `Bounded::new` holds a run to the field's bound by its bytes, as it held a `Gathered`. A consumer that
+  wrote `Gathered::new(&[first, second])` writes `FrameRun::new` over the slices as `FrameBytes`. Two runs are
+  compared by their bytes, as two `Gathered` were. A codec whose parts were read from its source presented one
+  slice (ADR 0171, decision 7); every codec now presents a run.

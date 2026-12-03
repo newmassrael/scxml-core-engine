@@ -85,6 +85,20 @@
   projection from one form to another. Every other backend refuses a document that states `keep`, naming the
   `<sce:known>`, before the admission it refuses. A known identity whose entry is kept under `repeat="last"` is
   kept as the last read whole, whether or not a participant's hook was shown it.
+- Step 6, D5 built (2026-12-03): a positional codec's parts, `{Codec}Parts<'a>`, are `#[repr(C)]` with each gated
+  field a `Maybe`, and carry a table of their own (`TableForm::Parts`), which the encode alone reads: a number or a
+  flag at its place, a byte string as `Bounded<FrameRun<'a>, ..>` (a row of `Form::Run`, written and never read), a
+  text as `FrameText`, a body's parts in place, a list's entries as `FrameSlice<'a, T>` of their parts and an arm as
+  the variant's parts (`{Codec}PartsBody`); a number the encode derives (a length, a count) is a row of no place.
+  `{Codec}Source` presents each field in the type the parts hold it in, and a consumer's value reaches the encode
+  by filling the parts (`{Codec}Parts::of`); `{Codec}Parts::encode` and `{Codec}Wire::encode_form` take the place
+  of `encode_source`. An arm's entry is handed the envelope's parts and the parts of the arm's body, and writes from
+  that one form. Where the text left a shape open the code reads it this way: the printed form writes the codec's own
+  three types (the owned value at a profile, the view, the parts) through one body over `{Codec}Form`, a trait the
+  runtime's `__private::Form` seals and the documentation hides, so no writer is generic over a consumer's type; a
+  codec read by its table has no printed writer, each of its forms written by its table; the runtime's `FrameRun`
+  holds the slices of a run and `Gathered` is removed (ADR 0171 decision 7). D5 is stated for positional codecs: a
+  CBOR or a content-line codec, which no table states, keeps the writer over its source it had.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
@@ -383,6 +397,12 @@ ADR 0058's source trait (`{Codec}Source`, a value that presents its fields) stay
 is presented through, and it is presented by filling the parts (`{Codec}Parts::of`, which the amendment of 2026-11-25
 made for flat codecs, for every positional codec): the copy is the source type's, and the writer is the one
 `encode`. No writer generic over a source remains, in either form.
+
+As built, the printed form writes the codec's own three types, the owned value, the view and the parts, through one
+body over a sealed trait (`{Codec}Form`, whose supertrait is the runtime's `__private::Form`), and the table form
+writes each by its table; no writer is generic over a consumer's type, and `{Codec}Parts::of` is the one function a
+source bounds. The parts hold a byte string as a `FrameRun`, the slices a sender lends in order, so a field that lies
+in several places is written from where it lies (ADR 0171 decision 7).
 
 ### D6. The entries a consumer keeps are the walk's, by row
 
