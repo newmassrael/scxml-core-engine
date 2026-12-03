@@ -17001,9 +17001,16 @@ enum FormalCommand {
         #[arg(long)]
         only: Option<String>,
         /// `k/N`: check the k-th of N parts of the runs, spread by their
-        /// recorded weight (ADR 0120, D3).
+        /// recorded weight (ADR 0120, D3), of the units `--units` takes.
         #[arg(long, value_parser = crate::formal::models::shard_spec)]
         shard: Option<(usize, usize)>,
+        /// Which units to check: `all`; `runs`, the runs TLC searches and the
+        /// inductive runs; or `symbolic`, the symbolic runs alone, each
+        /// bounded by the depth its run records (docs/adr/0156, D17). A
+        /// symbolic run costs what the solver takes at its bound, not what
+        /// its run's count of states says, so a lane checks it apart.
+        #[arg(long, value_enum, default_value_t = FormalUnits::All)]
+        units: FormalUnits,
         /// The processors the judge is given, a count or `auto` (every one
         /// this process may run on): TLC's `-workers` and the processors its
         /// virtual machine sees, one run at a time.
@@ -17300,6 +17307,27 @@ enum FormalCommand {
     },
 }
 
+/// The units of a models manifest `formal models --units` checks.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum FormalUnits {
+    /// Every run, inductive run and symbolic run.
+    All,
+    /// The runs TLC searches and the inductive runs Apalache checks.
+    Runs,
+    /// The symbolic runs alone (docs/adr/0156, D17).
+    Symbolic,
+}
+
+impl From<FormalUnits> for crate::formal::models::Units {
+    fn from(units: FormalUnits) -> Self {
+        match units {
+            FormalUnits::All => Self::All,
+            FormalUnits::Runs => Self::Runs,
+            FormalUnits::Symbolic => Self::Symbolic,
+        }
+    }
+}
+
 /// A tool `formal install` fetches.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum FormalTool {
@@ -17422,6 +17450,7 @@ fn cmd_formal(judge: FormalCommand) {
             manifest,
             only,
             shard,
+            units,
             workers,
             memory,
             record,
@@ -17434,9 +17463,17 @@ fn cmd_formal(judge: FormalCommand) {
                             .to_string(),
                 });
             }
+            if record && matches!(units, FormalUnits::Symbolic) {
+                cli_exit(CliError::Usage {
+                    detail: "formal models: --record writes what TLC's searches measured, and \
+                             --units symbolic runs none of them"
+                        .to_string(),
+                });
+            }
             let options = models::Options {
                 only: only.as_deref(),
                 shard,
+                units: units.into(),
                 resources: crate::formal::tlc::Resources { workers, memory },
                 record,
             };

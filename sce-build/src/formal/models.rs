@@ -45,7 +45,10 @@
 //!
 //! In shards (ADR 0120, D3), `--shard k/N` checks the k-th of N parts of the runs,
 //! spread by their recorded weight ([`shard_runs`]); every part checks the
-//! manifest whole, and the parts are every run once.
+//! manifest whole, and the parts are every run once. A judgement may take one
+//! kind of unit alone ([`Units`]): the runs and the inductive runs, or the
+//! symbolic runs, whose cost is the solver's at their bound and follows no count
+//! the manifest records, so a lane judges them apart (docs/adr/0156, D17).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -1046,7 +1049,103 @@ pub fn shard_spec(text: &str) -> Result<(usize, usize), String> {
     Ok((index, count))
 }
 
-/// The runs of each of `count` shards, as (module, configuration) pairs.
+/// A unit of a judgement as the shards and the report name it: its model's
+/// module, and the run's configuration or the unit's name
+/// ([`inductive::unit_name`], [`symbolic::unit_name`]).
+pub type UnitName = (String, String);
+
+/// Which units of a manifest a judgement takes.
+///
+/// A symbolic run (docs/adr/0156, D17) costs what the SMT solver takes at its
+/// bound, which follows neither the count of states nor the depth its run
+/// records: measured 2026-12-04 on a build machine, one core each, the TLC
+/// search of each run a symbolic run names took about a second, and Apalache
+/// at the bound about 95 minutes for `W3CTest388Flat` (8 steps) and under one
+/// for `ExitMomentFlat` (2 steps). So a lane judges the symbolic runs apart
+/// from the others, each part with a ceiling of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Units {
+    /// Every unit: the runs, the inductive runs and the symbolic runs.
+    All,
+    /// The runs TLC searches and the inductive runs Apalache checks.
+    Runs,
+    /// The symbolic runs alone, each bounded by the depth its run records in
+    /// the manifest, since no search of this judgement measures one.
+    Symbolic,
+}
+
+impl Units {
+    /// Whether the judgement takes the runs and the inductive runs.
+    pub fn takes_runs(self) -> bool {
+        matches!(self, Units::All | Units::Runs)
+    }
+
+    /// Whether the judgement takes the symbolic runs.
+    pub fn takes_symbolic(self) -> bool {
+        matches!(self, Units::All | Units::Symbolic)
+    }
+}
+
+/// Every unit of `manifest` a judgement of `units` takes, each with its weight
+/// ([`shard_runs`] says how a unit is weighed) and the key that orders units
+/// of one weight.
+fn units_of(manifest: &Manifest, units: Units) -> Vec<(u64, String, UnitName)> {
+    let mut taken: Vec<(u64, String, UnitName)> = Vec::new();
+    for model in &manifest.models {
+        if units.takes_runs() {
+            for run in &model.runs {
+                let mut weight = 1;
+                if run.holds() {
+                    weight = (run.recorded_states().unwrap_or(0) / 1000).max(1);
+                    weight *=
+                        1 + u64::from(run.promise.is_some()) + u64::from(run.possible.is_some());
+                }
+                let key = format!("{}/{}", model.module, run.config);
+                taken.push((weight, key, (model.module.clone(), run.config.clone())));
+            }
+            for stated in &model.inductive {
+                for run in &stated.runs {
+                    let unit = inductive::unit_name(&stated.invariant, &run.config);
+                    let weight = inductive::obligations(run).len().max(1) as u64;
+                    let key = format!("{}/{}", model.module, unit);
+                    taken.push((weight, key, (model.module.clone(), unit)));
+                }
+            }
+        }
+        if units.takes_symbolic() {
+            for symbolic_run in &model.symbolic {
+                let unit = symbolic_run.unit();
+                let key = format!("{}/{}", model.module, unit);
+                taken.push((1, key, (model.module.clone(), unit)));
+            }
+        }
+    }
+    taken
+}
+
+/// The units a judgement takes: every unit of `units`, or of them the part
+/// `shard` (`(k, N)`) names where it names one.
+fn taken_units(
+    manifest: &Manifest,
+    units: Units,
+    shard: Option<(usize, usize)>,
+) -> Result<BTreeSet<UnitName>, String> {
+    let Some((index, count)) = shard else {
+        return Ok(units_of(manifest, units)
+            .into_iter()
+            .map(|(_, _, unit)| unit)
+            .collect());
+    };
+    let plan = shard_runs(manifest, count, units)?;
+    let part = index
+        .checked_sub(1)
+        .and_then(|at| plan.get(at))
+        .ok_or_else(|| format!("no part {index} of a plan of {count} shard(s)"))?;
+    Ok(part.iter().cloned().collect())
+}
+
+/// The units of `units` each of `count` shards takes, as (module, unit)
+/// pairs ([`UnitName`]).
 ///
 /// Largest first, each to the shard whose load after taking it is least; of
 /// equals, the one holding the fewest runs, then the lowest-numbered (Graham's
@@ -1062,41 +1161,27 @@ pub fn shard_spec(text: &str) -> Result<(usize, usize), String> {
 /// [`inductive::unit_name`] and weighs one per obligation Apalache checks of it:
 /// its time is the solver's and follows no count the manifest records, and no
 /// run has yet measured it against TLC's. A symbolic run (docs/adr/0156, D17)
-/// is a unit named [`symbolic::unit_name`] and weighs one, for the same reason.
-pub fn shard_runs(manifest: &Manifest, count: usize) -> Result<Vec<Vec<(String, String)>>, String> {
+/// is a unit named [`symbolic::unit_name`] and weighs one, for the same reason;
+/// the plan of the symbolic runs alone (`Units::Symbolic`) is then one part per
+/// run where there are as many parts as runs.
+///
+/// The plan is of the units `units` takes alone, so the parts of one kind
+/// hold no unit of the other, and the parts of `Units::Runs` and those of
+/// `Units::Symbolic` are every unit of `Units::All` once between them.
+pub fn shard_runs(
+    manifest: &Manifest,
+    count: usize,
+    units: Units,
+) -> Result<Vec<Vec<UnitName>>, String> {
     if count < 1 {
         return Err(format!("a plan of {count} shard(s)"));
     }
-    let mut units: Vec<(u64, String, (String, String))> = Vec::new();
-    for model in &manifest.models {
-        for run in &model.runs {
-            let mut weight = 1;
-            if run.holds() {
-                weight = (run.recorded_states().unwrap_or(0) / 1000).max(1);
-                weight *= 1 + u64::from(run.promise.is_some()) + u64::from(run.possible.is_some());
-            }
-            let key = format!("{}/{}", model.module, run.config);
-            units.push((weight, key, (model.module.clone(), run.config.clone())));
-        }
-        for stated in &model.inductive {
-            for run in &stated.runs {
-                let unit = inductive::unit_name(&stated.invariant, &run.config);
-                let weight = inductive::obligations(run).len().max(1) as u64;
-                let key = format!("{}/{}", model.module, unit);
-                units.push((weight, key, (model.module.clone(), unit)));
-            }
-        }
-        for symbolic_run in &model.symbolic {
-            let unit = symbolic_run.unit();
-            let key = format!("{}/{}", model.module, unit);
-            units.push((1, key, (model.module.clone(), unit)));
-        }
-    }
-    units.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut weighed = units_of(manifest, units);
+    weighed.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut loads = vec![0u64; count];
     let mut held = vec![0usize; count];
-    let mut shards: Vec<Vec<(String, String)>> = vec![Vec::new(); count];
-    for (weight, _, unit) in units {
+    let mut shards: Vec<Vec<UnitName>> = vec![Vec::new(); count];
+    for (weight, _, unit) in weighed {
         let best = (0..count)
             .min_by_key(|&s| (loads[s] + weight, held[s], s))
             .expect("at least one shard");
@@ -1168,6 +1253,9 @@ pub fn reported<T, E>(
 pub struct Options<'a> {
     pub only: Option<&'a str>,
     pub shard: Option<(usize, usize)>,
+    /// Which units the judgement takes, and of which a shard is a part. A
+    /// record is of TLC's searches, so it is asked with the runs.
+    pub units: Units,
     /// The processors and memory the judge was given: each run of TLC is
     /// given them all, and runs one after another, so no more are ever busy
     /// at once.
@@ -1291,19 +1379,15 @@ pub fn check(
             problems,
         });
     }
-    let mine: Option<BTreeSet<(String, String)>> = match options.shard {
-        Some((index, count)) => {
-            let plan =
-                shard_runs(&manifest, count).map_err(|problem| FormalError::Declaration {
-                    manifest: shown.clone(),
-                    problems: vec![problem],
-                })?;
-            let part: BTreeSet<(String, String)> = plan[index - 1].iter().cloned().collect();
-            (report.out)(&format!("shard {index} of {count}, {} run(s)", part.len()));
-            Some(part)
+    let mine = taken_units(&manifest, options.units, options.shard).map_err(|problem| {
+        FormalError::Declaration {
+            manifest: shown.clone(),
+            problems: vec![problem],
         }
-        None => None,
-    };
+    })?;
+    if let Some((index, count)) = options.shard {
+        (report.out)(&format!("shard {index} of {count}, {} run(s)", mine.len()));
+    }
     let pins = toolchain::pinned();
     let jar = toolchain::admitted_tlc(&pins.tlc)?;
     // TLC and Apalache run on the pinned Java runtime, never the machine's.
@@ -1330,10 +1414,7 @@ pub fn check(
             continue;
         }
         for run in &model.runs {
-            if mine
-                .as_ref()
-                .is_some_and(|part| !part.contains(&(model.module.clone(), run.config.clone())))
-            {
+            if !mine.contains(&(model.module.clone(), run.config.clone())) {
                 continue;
             }
             judged_runs += 1;
@@ -1418,10 +1499,7 @@ pub fn check(
         for stated in &model.inductive {
             for run in &stated.runs {
                 let unit = inductive::unit_name(&stated.invariant, &run.config);
-                if mine
-                    .as_ref()
-                    .is_some_and(|part| !part.contains(&(model.module.clone(), unit.clone())))
-                {
+                if !mine.contains(&(model.module.clone(), unit.clone())) {
                     continue;
                 }
                 judged_runs += 1;
@@ -1438,10 +1516,7 @@ pub fn check(
         }
         for symbolic_run in &model.symbolic {
             let unit = symbolic_run.unit();
-            if mine
-                .as_ref()
-                .is_some_and(|part| !part.contains(&(model.module.clone(), unit.clone())))
-            {
+            if !mine.contains(&(model.module.clone(), unit.clone())) {
                 continue;
             }
             let Some(run) = model
@@ -1452,13 +1527,7 @@ pub fn check(
                 continue;
             };
             judged_runs += 1;
-            // A depth this judgement recorded is the one the run now has.
-            let depth = recorded
-                .iter()
-                .find(|(recorded_config, _)| recorded_config == symbolic_run.run())
-                .and_then(|(_, measured)| measured.depth)
-                .or_else(|| run.recorded_depth());
-            let Some(length) = depth.and_then(symbolic::length_of) else {
+            let Some(length) = symbolic_length(run, &recorded) else {
                 let why = "the run records no depth of its search to bound the executions";
                 (report.out)(&format!("FAIL {unit}: {why}"));
                 failures.push(format!("{unit}: {why}"));
@@ -1511,6 +1580,21 @@ fn apalache_found(
     let tool = toolchain::admitted_apalache(pin)?;
     *found = Some(tool.clone());
     Ok(tool)
+}
+
+/// The steps Apalache searches a symbolic run of `run` to: the depth of the
+/// run's search less one ([`symbolic::length_of`]), the depth this judgement
+/// recorded of it where it recorded one, which is the one the run now has, else
+/// the one the manifest records. None where neither is, which the judge
+/// refuses and never guesses. A judgement of the symbolic runs alone
+/// (`Units::Symbolic`) searches no run of TLC, so it reads the manifest's.
+fn symbolic_length(run: &RunDecl, recorded: &[(String, Measured)]) -> Option<u32> {
+    recorded
+        .iter()
+        .find(|(config, _)| *config == run.config)
+        .and_then(|(_, measured)| measured.depth)
+        .or_else(|| run.recorded_depth())
+        .and_then(symbolic::length_of)
 }
 
 /// What TLC's complete search of a holding run measured, which `--record`
@@ -2506,25 +2590,129 @@ mod tests {
         );
         every.sort();
         for count in [1, 2, 3, 6] {
-            let parts = shard_runs(&manifest, count).expect("a plan");
+            let parts = shard_runs(&manifest, count, Units::All).expect("a plan");
             assert_eq!(parts.len(), count);
             let mut all: Vec<(String, String)> = parts.iter().flatten().cloned().collect();
             all.sort();
             assert_eq!(all, every, "{count}");
             assert_eq!(
                 parts,
-                shard_runs(&manifest, count).expect("a plan"),
+                shard_runs(&manifest, count, Units::All).expect("a plan"),
                 "the same manifest, another plan"
             );
         }
         // A.cfg weighs its 9000 states twice, more than the rest together.
-        let plan = shard_runs(&manifest, 2).expect("a plan");
+        let plan = shard_runs(&manifest, 2, Units::All).expect("a plan");
         let heaviest = plan
             .iter()
             .find(|part| part.contains(&("A".to_string(), "A.cfg".to_string())))
             .expect("placed");
         assert_eq!(heaviest, &vec![("A".to_string(), "A.cfg".to_string())]);
-        assert!(shard_runs(&manifest, 0).is_err());
+        assert!(shard_runs(&manifest, 0, Units::All).is_err());
+    }
+
+    /// A manifest with a run, an inductive run and a symbolic run of each kind
+    /// the judge knows, the symbolic runs of two models.
+    fn manifest_of_every_kind() -> Manifest {
+        serde_json::from_value(json!({"models": [
+            {"module": "A", "runs": [
+                {"config": "A.cfg", "expect": "holds", "states": 9000, "depth": 4},
+                {"config": "A_without.cfg", "expect": "violates", "invariant": "Safe"}],
+             "symbolic": ["A.cfg"]},
+            {"module": "B", "runs": [
+                {"config": "B.cfg", "expect": "holds", "states": 4000},
+                {"config": "B_live.cfg", "expect": "holds", "states": 3000, "depth": 6},
+                {"config": "B_without.cfg", "expect": "violates", "invariant": "Safe"}],
+             "inductive": [{"invariant": "Ind", "implies": ["Safe"], "runs": [
+                {"config": "B.cfg", "expect": "holds"},
+                {"config": "B_without.cfg", "expect": "violates", "obligation": "step"}]}],
+             "symbolic": [{"run": "B_live.cfg", "module": "BFlat", "config": "BFlat.cfg"}]},
+        ]}))
+        .expect("a manifest")
+    }
+
+    /// docs/adr/0156, D17: the symbolic runs are judged apart from the rest.
+    /// Turns red if a part of the runs (`--units runs`) holds a symbolic run,
+    /// a part of the symbolic runs holds anything else, a part of either kind
+    /// misses a unit of it or holds one twice, or the two kinds together are
+    /// not every unit of a whole judgement once.
+    #[test]
+    fn the_parts_of_each_kind_hold_its_units_once_and_none_of_the_other() {
+        let manifest = manifest_of_every_kind();
+        let symbolic: BTreeSet<UnitName> = [
+            ("A".to_string(), symbolic::unit_name("A.cfg")),
+            ("B".to_string(), symbolic::unit_name("BFlat.cfg")),
+        ]
+        .into_iter()
+        .collect();
+        let all = taken_units(&manifest, Units::All, None).expect("the units");
+        assert_eq!(all.len(), 9, "five runs, two inductive runs, two symbolic");
+        assert!(symbolic.is_subset(&all));
+        let runs: BTreeSet<UnitName> = all.difference(&symbolic).cloned().collect();
+        for (units, expected) in [(Units::Runs, &runs), (Units::Symbolic, &symbolic)] {
+            assert_eq!(
+                &taken_units(&manifest, units, None).expect("the units"),
+                expected,
+                "{units:?}"
+            );
+            for count in [1, 2, 3] {
+                let parts = shard_runs(&manifest, count, units).expect("a plan");
+                assert_eq!(parts.len(), count);
+                let held: Vec<UnitName> = parts.iter().flatten().cloned().collect();
+                let once: BTreeSet<UnitName> = held.iter().cloned().collect();
+                assert_eq!(held.len(), once.len(), "{units:?} {count}: a unit twice");
+                assert_eq!(&once, expected, "{units:?} {count}");
+                for index in 1..=count {
+                    let part = taken_units(&manifest, units, Some((index, count))).expect("a part");
+                    assert_eq!(
+                        part,
+                        parts[index - 1].iter().cloned().collect::<BTreeSet<_>>(),
+                        "{units:?}"
+                    );
+                }
+            }
+        }
+        let mut both: Vec<UnitName> = [Units::Runs, Units::Symbolic]
+            .into_iter()
+            .flat_map(|units| shard_runs(&manifest, 2, units).expect("a plan"))
+            .flatten()
+            .collect();
+        both.sort();
+        assert_eq!(both, all.into_iter().collect::<Vec<_>>());
+        // As many parts as symbolic runs: one each.
+        let one_each = shard_runs(&manifest, 2, Units::Symbolic).expect("a plan");
+        assert!(one_each.iter().all(|part| part.len() == 1), "{one_each:?}");
+        assert!(taken_units(&manifest, Units::Symbolic, Some((3, 2))).is_err());
+        assert!(taken_units(&manifest, Units::Symbolic, Some((0, 2))).is_err());
+    }
+
+    /// docs/adr/0156, D17: a symbolic run judged alone reads the depth its run
+    /// records, since that judgement searches no run of TLC; one judged with
+    /// its run reads the depth this judgement recorded where it recorded one.
+    /// Turns red if a run that records no depth is given a length (a guessed
+    /// bound) when nothing was recorded, the length is not the depth less one,
+    /// or a depth just recorded loses to the one the manifest held.
+    #[test]
+    fn a_symbolic_run_judged_alone_reads_its_runs_recorded_depth() {
+        let manifest = manifest_of_every_kind();
+        let alone = taken_units(&manifest, Units::Symbolic, None).expect("the units");
+        assert!(
+            manifest
+                .models
+                .iter()
+                .flat_map(|m| m.runs.iter().map(|r| (m.module.clone(), r.config.clone())))
+                .all(|unit| !alone.contains(&unit)),
+            "a judgement of the symbolic runs alone searches a run of TLC"
+        );
+        let recorded = run(json!({"config": "M.cfg", "expect": "holds", "states": 9, "depth": 9}));
+        let unrecorded = run(json!({"config": "M.cfg", "expect": "holds", "states": 9}));
+        assert_eq!(symbolic_length(&recorded, &[]), Some(8));
+        assert_eq!(symbolic_length(&unrecorded, &[]), None);
+        let measured_now = [("M.cfg".to_string(), measured(9, Some(5)))];
+        assert_eq!(symbolic_length(&recorded, &measured_now), Some(4));
+        assert_eq!(symbolic_length(&unrecorded, &measured_now), Some(4));
+        let of_another = [("Other.cfg".to_string(), measured(9, Some(5)))];
+        assert_eq!(symbolic_length(&unrecorded, &of_another), None);
     }
 
     #[test]
