@@ -1933,6 +1933,8 @@ mod tests {
         ));
         manifest["models"][0]["symbolic"] =
             json!([{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]);
+        // The run a symbolic run names records the depth that bounds it.
+        manifest["models"][0]["runs"][0]["depth"] = json!(4);
         assert_eq!(f.declared(&manifest), Vec::<String>::new());
     }
 
