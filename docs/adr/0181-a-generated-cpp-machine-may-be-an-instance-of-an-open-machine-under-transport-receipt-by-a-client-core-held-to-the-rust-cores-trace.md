@@ -6,8 +6,10 @@
   alone, with the tests that fail without it, in the lane it names.
 - Amended (2026-12-03) with step 5: the C++ client's own behaviours listed in D7, and step 10, which ends the first.
 - Amended (2026-12-03) with D12: an envelope a link hands back keeps its count of attempts, in Rust on every binding
-  that hands one back, and in the C++ router and client of step 10. It amends ADR 0107 (the retry policy under which
-  the `https` client's hand-back is sent again) and SCE_MESH.md §18.3 and §22.4.
+  that hands one back, in the C++ router and client of step 10, and in the Kotlin and Swift endpoints and their
+  WebSocket clients; Go, Python and C11 have no Mesh endpoint that retries, so none of them resets a count. It
+  amends ADR 0107 (the retry policy under which the `https` client's hand-back is sent again) and SCE_MESH.md §18.3
+  and §22.4.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. The requirement: per-device clients generated
   for C++, whose number and names are not known when the system is deployed, reach a server whose Mesh core is Rust's.
@@ -337,7 +339,11 @@ keeps them with what it queued, and hands them back with the envelope (`LinkEven
 counts the failure on. Every Rust transport that queues carries them (`wss`, the `https` client and its core's
 outbox, the simulated network of `sce-rust-world`), and every one that wraps another hands them on (the pool's
 session transport, the reconnecting Zenoh transport). The C++ router and client of step 10 do the same, so the C++
-core's own retry policy (D7's first exception) is not needed to end the loop. The trace corpus records the attempts a
+core's own retry policy (D7's first exception) is not needed to end the loop. The Kotlin and Swift endpoints took each
+hand-back for a first failure in the same way, and carry the count as Rust's does (`transmitAttempt`, `Unsent` with
+its attempts, `transmitFailed` resuming them; Swift's `Attempts` becomes a value, as Rust's is), their WebSocket
+clients keeping it with each frame they queue. Go, Python and C11 have no Mesh endpoint with a retry policy, so there
+is no count there to lose. The trace corpus records the attempts a
 transmission carries and a hand-back returns, so the C++ core is held to carrying them as it is held to the rest.
 
 ### Not in scope
