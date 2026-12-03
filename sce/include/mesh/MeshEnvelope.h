@@ -110,6 +110,13 @@ struct MeshEnvelope {
     /// `CausalVector` that names one, and on no other envelope.
     std::optional<std::array<uint8_t, 16>> causal_partner;
 
+    /// The instance of an open machine that sent the envelope (CBOR key 21;
+    /// docs/adr/0113, D1; docs/adr/0181): with `source`, the machine, it is
+    /// the pair a server keys the sender's window and mailbox on. A text of at
+    /// most 64 bytes on the wire; absent on an envelope of a machine that is
+    /// not open.
+    std::optional<std::string> instance;
+
     bool operator==(const MeshEnvelope &other) const noexcept {
         return id == other.id && source == other.source && type == other.type && pattern == other.pattern &&
                datacontenttype == other.datacontenttype && data == other.data && subject == other.subject &&
@@ -118,7 +125,8 @@ struct MeshEnvelope {
                deadline_unix_ms == other.deadline_unix_ms && qos == other.qos && sequence_no == other.sequence_no &&
                routing_id == other.routing_id && parallel_id == other.parallel_id && region_id == other.region_id &&
                child_session_id == other.child_session_id && causal_epoch == other.causal_epoch &&
-               causal_vector == other.causal_vector && causal_partner == other.causal_partner;
+               causal_vector == other.causal_vector && causal_partner == other.causal_partner &&
+               instance == other.instance;
     }
 };
 

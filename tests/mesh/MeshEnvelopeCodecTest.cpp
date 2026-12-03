@@ -570,38 +570,101 @@ TEST(MeshEnvelopeCodecTest, InvokeErrorRoundTrip) {
     EXPECT_EQ(env, decoded);
 }
 
-// ── An instance of an open machine (docs/adr/0113) ───────────────────
+// ── An instance of an open machine (docs/adr/0113, D1; docs/adr/0181) ──
 
-TEST(MeshEnvelopeCodecTest, AnInstanceIsSkippedAndHeldToItsBound) {
-    // Key 21 names an instance of a machine that runs as an open set of them,
-    // which this router serves none of: the entry is skipped and the rest of
-    // the envelope read, as with a key it does not know, and an envelope
-    // written here carries none. The bound is the wire's, so a longer one is
-    // no envelope. Red if the key is numbered otherwise, or its bound is not
-    // held.
-    const MeshEnvelope env = minimalEnvelope();
-    const auto plain = SCE::Mesh::encodeEnvelope(env);
-    ASSERT_FALSE(plain.empty());
-    ASSERT_EQ(plain[0], 0xA6);  // the six required entries alone
+namespace {
 
-    const auto withInstance = [&plain](std::size_t length) {
-        std::vector<uint8_t> wire = plain;
-        wire[0] = 0xA7;
-        // Key 21, then a text head of one length byte.
-        for (const uint8_t byte : {uint8_t{0x15}, uint8_t{0x78}, static_cast<uint8_t>(length)}) {
-            wire.push_back(byte);
-        }
-        wire.insert(wire.end(), length, 'a');
-        return wire;
-    };
+/// The envelope the Rust codec's test of key 21 writes
+/// (backends/rust/forge-conformance/tests/forge_cbor_codec.rs,
+/// `an_instance_is_key_21_of_the_mesh_envelope_and_absent_from_every_other`):
+/// id 00..0f, source "phone", type "evt", the default pattern and payload
+/// codec, no payload.
+MeshEnvelope phoneEnvelope() {
+    MeshEnvelope env{};
+    for (std::size_t i = 0; i < env.id.size(); ++i) {
+        env.id[i] = static_cast<uint8_t>(i);
+    }
+    env.source = "phone";
+    env.type = "evt";
+    env.pattern = PatternKind::FireForget;
+    env.datacontenttype = PayloadCodec::None;
+    return env;
+}
 
-    const auto longest = withInstance(64);
+/// The bytes the Rust codec writes for phoneEnvelope() with no instance: the
+/// six required entries alone.
+std::vector<uint8_t> phoneBytes() {
+    std::vector<uint8_t> wire = {0xA6, 0x00, 0x50};
+    for (uint8_t i = 0; i < 16; ++i) {
+        wire.push_back(i);
+    }
+    for (const uint8_t byte :
+         {uint8_t{0x01}, uint8_t{0x65}, uint8_t{'p'}, uint8_t{'h'}, uint8_t{'o'}, uint8_t{'n'}, uint8_t{'e'},
+          uint8_t{0x02}, uint8_t{0x63}, uint8_t{'e'}, uint8_t{'v'}, uint8_t{'t'}, uint8_t{0x03}, uint8_t{0x01},
+          uint8_t{0x04}, uint8_t{0x00}, uint8_t{0x05}, uint8_t{0x40}}) {
+        wire.push_back(byte);
+    }
+    return wire;
+}
+
+/// The same bytes with `instance` as key 21 after every other entry, as the
+/// Rust codec writes them.
+std::vector<uint8_t> phoneBytesOf(const std::string &instance) {
+    std::vector<uint8_t> wire = phoneBytes();
+    wire[0] = 0xA7;
+    wire.push_back(0x15);
+    if (instance.size() <= 23) {
+        wire.push_back(static_cast<uint8_t>(0x60 | instance.size()));
+    } else {
+        wire.push_back(0x78);
+        wire.push_back(static_cast<uint8_t>(instance.size()));
+    }
+    wire.insert(wire.end(), instance.begin(), instance.end());
+    return wire;
+}
+
+}  // namespace
+
+TEST(MeshEnvelopeCodecTest, AnEnvelopeOfNoInstanceIsTheBytesItWasBefore) {
+    // Every envelope of a machine that is not open writes no key 21, and
+    // reads back with no instance. Red if an absent instance is written.
+    const MeshEnvelope env = phoneEnvelope();
+    const auto bytes = SCE::Mesh::encodeEnvelope(env);
+    EXPECT_EQ(bytes, phoneBytes());
     MeshEnvelope decoded;
-    ASSERT_TRUE(SCE::Mesh::decodeEnvelope(longest.data(), longest.size(), decoded));
+    ASSERT_TRUE(SCE::Mesh::decodeEnvelope(bytes.data(), bytes.size(), decoded));
+    EXPECT_FALSE(decoded.instance.has_value());
     EXPECT_EQ(env, decoded);
-    EXPECT_EQ(SCE::Mesh::encodeEnvelope(decoded), plain);
+}
 
-    const auto past = withInstance(65);
+TEST(MeshEnvelopeCodecTest, AnInstanceIsKey21AsARustInstanceWritesIt) {
+    // The bytes the Rust codec's test holds its encoder to, for the same
+    // instances: written here byte for byte, and read back with the instance.
+    // Red if the C++ codec drops the instance on either half, numbers the key
+    // otherwise, or writes it elsewhere than after every other entry.
+    const std::array<std::string, 3> instances = {std::string("a"), std::string("Z-9_.b"), std::string(64, 'x')};
+    for (const auto &instance : instances) {
+        SCOPED_TRACE(instance);
+        MeshEnvelope env = phoneEnvelope();
+        env.instance = instance;
+        const auto expected = phoneBytesOf(instance);
+        EXPECT_EQ(SCE::Mesh::encodeEnvelope(env), expected);
+        MeshEnvelope decoded;
+        ASSERT_TRUE(SCE::Mesh::decodeEnvelope(expected.data(), expected.size(), decoded));
+        ASSERT_TRUE(decoded.instance.has_value());
+        EXPECT_EQ(*decoded.instance, instance);
+        EXPECT_EQ(env, decoded);
+    }
+}
+
+TEST(MeshEnvelopeCodecTest, AnInstancePastItsBoundIsNoEnvelope) {
+    // The bound is the wire's, 64 bytes: an envelope that names a longer
+    // instance is not written, and one read is no envelope. Red if the bound
+    // is not held on either half.
+    MeshEnvelope env = phoneEnvelope();
+    env.instance = std::string(65, 'x');
+    EXPECT_TRUE(SCE::Mesh::encodeEnvelope(env).empty());
+    const auto past = phoneBytesOf(std::string(65, 'x'));
     MeshEnvelope refused;
     EXPECT_FALSE(SCE::Mesh::decodeEnvelope(past.data(), past.size(), refused));
 }
