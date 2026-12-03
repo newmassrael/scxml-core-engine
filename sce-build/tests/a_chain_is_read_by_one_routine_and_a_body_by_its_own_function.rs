@@ -643,7 +643,11 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
         (
             "codec_chain_admit",
             None,
-            &["_kept_ext_one.set(_e.clone());", "ext_one: _kept_ext_one,"],
+            &[
+                "if _id == 0x1 { self.kept_ext_one.set(_e.clone()); }",
+                "kept_ext_one: &mut _kept_ext_one",
+                "ext_one: _kept_ext_one,",
+            ],
         ),
         (
             "codec_chain_prev_carrier",

@@ -379,8 +379,12 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
             "let _id = CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.identity(\
              {runtime}EntryCarriers::carrier(_e, 0));"
         ),
-        "if _id == 0x1 { _kept_ext_one.set(_e.clone()); }".to_string(),
-        "if _id == 0x2 { _kept_ext_two.set(_e.clone()); }".to_string(),
+        // The scan's judge keeps each entry by the id that names it, in the
+        // local its read hands the judge.
+        "if _id == 0x1 { self.kept_ext_one.set(_e.clone()); }".to_string(),
+        "if _id == 0x2 { self.kept_ext_two.set(_e.clone()); }".to_string(),
+        "kept_ext_one: &mut _kept_ext_one".to_string(),
+        "kept_ext_two: &mut _kept_ext_two".to_string(),
         "ext_one: _kept_ext_one,".to_string(),
         "ext_two: _kept_ext_two,".to_string(),
     ] {
