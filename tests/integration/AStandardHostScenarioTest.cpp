@@ -394,8 +394,8 @@ TEST(AStandardHostScenario, EverySequenceOfOutcomeClassesIsReadAsItsClassesSay) 
     for (const auto &deferred : table.at("deferred")) {
         codes.insert(deferred.at("code").get<std::string>());
     }
-    // The fifteen codes, notInLanguage the last (docs/adr/0185, section D5).
-    EXPECT_EQ(codes.size(), 15u) << "every refusal code is reached or deferred";
+    // The sixteen codes, notInLanguage the last (docs/adr/0185, section D5).
+    EXPECT_EQ(codes.size(), 16u) << "every refusal code is reached or deferred";
 }
 
 namespace {
@@ -408,7 +408,7 @@ constexpr const char *kHarnessScenarios[] = {"static_model_harness_accepted", "s
                                              "static_model_harness_not_offered", "static_model_harness_repaired",
                                              "static_model_harness_timeout"};
 
-/// The codes of the application's own checks, after the fifteen of the lift its enum repeats
+/// The codes of the application's own checks, after the sixteen of the lift its enum repeats
 /// (enum_harness_code.scxml), each named for the class that reaches it.
 constexpr const char *kApplicationCodes[] = {"notOffered"};
 
@@ -637,7 +637,7 @@ TEST(AStandardHostScenario, EverySequenceOfOutcomeClassesTakesEveryRowOfTheRefer
             expectedCodes.insert(cls.at("expect").at("why").at("code").get<std::string>());
         }
     }
-    EXPECT_EQ(expectedCodes.size(), 16u) << "the fifteen lift codes and the application's own";
+    EXPECT_EQ(expectedCodes.size(), 17u) << "the sixteen lift codes and the application's own";
     std::string neverReached;
     for (const auto &code : expectedCodes) {
         if (codes.count(code) == 0 && deferred.count(code) == 0) {
