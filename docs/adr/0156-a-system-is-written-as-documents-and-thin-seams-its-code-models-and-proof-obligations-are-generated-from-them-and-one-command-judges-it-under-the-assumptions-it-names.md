@@ -1071,8 +1071,8 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     generator is a red run of the document. The parts are constants of the flat module that the reference reads by name,
     so a run that takes one out takes it out of both, and the promise sees it. Apalache reads the flat module alone: a
     model's `symbolic` names a run and the module and the configuration Apalache reads in its place, which gives the
-    run's constants and checks no invariant the run does not (item 7), and a recorded run is judged over the flat
-    module, which TLC and Apalache both read. `ExitMoment` has its flat module written by hand in the generator's form,
+    run's constants and checks no invariant the run does not (item 7), and a recorded run's `symbolic`
+    (`docs/formal/traces.json`) names the same of it, TLC replaying the run over the document's module. `ExitMoment` has its flat module written by hand in the generator's form,
     `ExitMomentFlat.tla`, and states `MomentRead` there, so Apalache checks it.
 
 ## Sources
