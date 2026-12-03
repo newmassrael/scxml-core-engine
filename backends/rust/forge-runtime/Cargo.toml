@@ -31,6 +31,12 @@ default = []
 # adds the Heap storage of the shared collections (`sce_portable_bytes::Heap`)
 # beside the Inline one; a type that names Inline is inline in every build.
 alloc = ["sce-portable-bytes/alloc"]
+# Compile `grammar::text`, the reader of a text by a grammar (docs/adr/0163,
+# D6), which walks the scanners the build prints with `sce-rust-regexp`. That
+# crate needs Rust 1.87 (its `icu_properties`), past this crate's 1.85, so only
+# a machine that reads a text by a grammar asks for it, and its build declares
+# the newer Rust.
+grammar-text = ["dep:sce-rust-regexp"]
 
 [dependencies]
 # Fixed-capacity storage, `#![no_std]` and heap-free: the backing of a
@@ -50,11 +56,19 @@ sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 # a text and the spelling of a float the `grammar::json` printer writes through,
 # `no_std` with no heap, so no feature.
 sce-json-text = { path = "../json-text" }
+# The walks a text grammar's scanners are read with (`grammar-text`): the
+# longest match, and Reps's table taken up from one token to the next. `no_std`
+# with no heap, without the build's operations.
+sce-rust-regexp = { path = "../regexp", optional = true }
 
 [dev-dependencies]
 # The reader the shared tables of tests/json_text are read with in the printer's
 # test. A test's only: the printer under test writes with no heap.
 serde_json = "1"
+# The reader of a text by a grammar under test, and the build's operations its
+# test makes the scanners of a plan with, as the build does.
+sce-forge-runtime = { path = ".", features = ["grammar-text"] }
+sce-rust-regexp = { path = "../regexp", features = ["build"] }
 
 # The `queue` module's memory-model checker (SCE Protocol-Synthesis RFC
 # §synth-5-P, verification layer 3). Present only when the crate is compiled
