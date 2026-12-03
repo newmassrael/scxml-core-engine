@@ -708,11 +708,12 @@ makes D8's second bullet concrete. The callers of the C11 and C++ lanes wait for
    host-run invocation of a type of its own, which completes from any thread.
 7. **The generated seam unit** (Rust) gains three items: `<Seam>Fault`, the breach of item 5 (`Contract {
    operation, clause }`, `Timeout { operation, within_us, took_us }`); `<Seam>Calls`, an object-safe trait with one
-   method per operation whose parameters and result are values, which answers `Result<_, <Seam>Fault>`; and
+   method per operation, which answers `Result<_, <Seam>Fault>`; and
    `<Seam>Caller<T, W, C>`, the one implementation of `<Seam>Calls`, holding a body `T: <Seam><W>`, its world `W`
    and a clock `C: FnMut() -> u64` of microseconds, which checks item 5 around each call. `<Seam>Calls` is sealed, so
-   every call a machine makes through it is checked. An operation over a handle is not in it: a handle is the
-   world's, and only a body's own code holds one.
+   every call a machine makes through it is checked. Every operation is in it: its parameters and its result are
+   values, since a handle stands only in a world call's parameters and result (the amendment of order step 2, item
+   2); a handle is the world's, and only a body's own code holds one.
 8. **A host operation through a seam** is `<sce:action name="<alias>.<operation>">` of an operation with no result
    (D8; ADR 0156 line 841), one `<sce:arg name>` per parameter, by its name, each typed by its parameter. A breach of
    item 5 raises `error.seam.contract` or `error.seam.timeout` on the internal queue, as every error of executable

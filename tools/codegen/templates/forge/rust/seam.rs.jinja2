@@ -128,10 +128,10 @@ mod {{ sealed_module }} {
 }
 
 /// The operations of the seam `{{ seam_name }}` as a machine calls them
-/// (docs/adr/0170, the amendment of order step 6, item 7): each operation whose
-/// parameters and result are values, checked at the call by
-/// [`{{ caller_type }}`], its one implementation. An operation over a handle is
-/// not one: a handle is the world's, and only a body's own code holds one.
+/// (docs/adr/0170, the amendment of order step 6, item 7): every operation, each
+/// checked at the call by [`{{ caller_type }}`], its one implementation. An
+/// operation's parameters and result are values; a handle is the world's, and
+/// only a body's own code holds one.
 pub trait {{ calls_trait }}: {{ sealed_module }}::Sealed {
 {% for item in call_items %}
 {% if not loop.first %}

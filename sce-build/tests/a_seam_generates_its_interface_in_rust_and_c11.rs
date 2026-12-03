@@ -22,8 +22,8 @@
 //! - The Rust unit's checked caller (docs/adr/0170, the amendment of order
 //!   step 6, items 5 and 7) checks the clauses that read only an operation's
 //!   parameters and result, and the time it returns within, and leaves the
-//!   clauses over the abstract state or the world to the body's proof; an
-//!   operation over a handle is no call.
+//!   clauses over the abstract state or the world to the body's proof. Every
+//!   operation is a call, since a handle stands in no operation.
 
 use std::path::{Path, PathBuf};
 
@@ -364,15 +364,18 @@ fn a_call_checks_the_clauses_over_its_parameters_and_result() {
     );
 }
 
-/// An operation over a handle is no call a machine makes: the handle is the
-/// world's, so the checked calls hold only the operations of values.
+/// Every operation is a call a machine makes, one of no result among them: an
+/// operation's parameters and result are values, since a handle stands only
+/// in a world call's, and an operation over one is refused where it is read.
+/// Red if the checked calls leave an operation out, or if a handle is read as
+/// a parameter of an operation.
 #[test]
-fn an_operation_over_a_handle_is_no_call() {
+fn every_operation_is_a_call_and_a_handle_stands_in_none() {
     let operations = r#"  <sce:world>
     <sce:handle name="frame_buffer"/>
   </sce:world>
   <sce:operation name="give_back">
-    <sce:param name="buffer" type="handle:frame_buffer"/>
+    <sce:param name="count" type="uint8"/>
   </sce:operation>
   <sce:operation name="count" result="uint8"/>"#;
     let source = probe(operations, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
@@ -381,12 +384,24 @@ fn an_operation_over_a_handle_is_no_call() {
         .nth(1)
         .and_then(|rest| rest.split("\n}\n").next())
         .unwrap_or_else(|| panic!("no checked calls:\n{source}"));
+    for call in [
+        "fn give_back(&mut self, count: u8) -> Result<(), ProbeFault>;",
+        "fn count(&mut self) -> Result<u8, ProbeFault>;",
+    ] {
+        assert!(
+            calls.contains(call),
+            "the operation is a call, `{call}`:\n{calls}"
+        );
+    }
+    let over_a_handle = r#"  <sce:world>
+    <sce:handle name="frame_buffer"/>
+  </sce:world>
+  <sce:operation name="give_back">
+    <sce:param name="buffer" type="handle:frame_buffer"/>
+  </sce:operation>"#;
+    let refused = refusal(over_a_handle, Language::Rust);
     assert!(
-        calls.contains("fn count(&mut self) -> Result<u8, ProbeFault>;"),
-        "the operation of a value is a call:\n{calls}"
-    );
-    assert!(
-        !calls.contains("fn give_back("),
-        "the operation over a handle is a call:\n{calls}"
+        refused.contains("`handle:frame_buffer` is no type a seam takes here"),
+        "the handle is refused as a type of the operation:\n{refused}"
     );
 }

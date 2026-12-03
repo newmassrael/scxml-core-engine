@@ -494,16 +494,12 @@ pub(crate) fn seam_rust_names(m: &SeamModel, imports: &[ImportContext]) -> SeamR
 /// implementation (docs/adr/0170, the amendment of order step 6, item 7).
 const SEALED_MODULE: &str = "sce_sealed";
 
-/// Whether a machine calls `ty` across the seam: a value, which the caller
-/// passes and answers as it is; a handle is the world's alone.
-fn crosses_a_call(ty: &SeamType) -> bool {
-    ty.value().is_some()
-}
-
-/// The operations of `m` a machine calls (the amendment of order step 6,
-/// item 7), each as the checked caller writes it: its parameters, its result,
-/// the clauses checked before and after the body runs and the time it returns
-/// within.
+/// The operations of `m` as a machine calls them (the amendment of order
+/// step 6, item 7), each as the checked caller writes it: its parameters, its
+/// result, the clauses checked before and after the body runs and the time it
+/// returns within. Every operation is one: its parameters and its result are
+/// values, since a handle stands only in a world call (the amendment of order
+/// step 2, item 2), and the parser refuses one anywhere else.
 fn caller_items(
     m: &SeamModel,
     l: &LangCtx,
@@ -517,10 +513,7 @@ fn caller_items(
         m.state.iter().map(|f| f.name.as_str()).collect();
     let no_fields = BTreeMap::new();
     let mut items = Vec::new();
-    for op in m.operations.iter().filter(|op| {
-        op.params.iter().all(|p| crosses_a_call(&p.sce_type))
-            && op.result.iter().all(crosses_a_call)
-    }) {
+    for op in &m.operations {
         let what = format!("the operation `{}`", op.name);
         let mut scope = Scope::new(m, Language::Rust);
         for (local, role) in [
