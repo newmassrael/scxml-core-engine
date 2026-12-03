@@ -648,8 +648,16 @@ impl ComposedSpelling for RustComposed<'_> {
             (RustCarrier::Json, SceType::Uint64 | SceType::Int64) => {
                 format!("{RUST_PAYLOAD}::quote(&{}.to_string())", held.text)
             }
-            // A number other than a 64-bit integer, and a truth value, as
-            // written.
+            // A float by its own width's shortest digits in ECMAScript's
+            // notation (ARCHITECTURE.md, "JSON Number Text"; docs/adr/0163,
+            // D9), which `Display` does not write.
+            (RustCarrier::Json, SceType::Float32) => {
+                format!("{RUST_PAYLOAD}::float32_json({})", rust_copied(held))
+            }
+            (RustCarrier::Json, SceType::Float64) => {
+                format!("{RUST_PAYLOAD}::float64_json({})", rust_copied(held))
+            }
+            // An integer of up to 32 bits, and a truth value, as written.
             (RustCarrier::Json, _) => format!("{}.to_string()", held.text),
             // As a scalar param is: a narrow integer widened to `i64` and a
             // `float` to `f64`, both exactly.
@@ -1606,6 +1614,14 @@ mod tests {
         assert_eq!(
             write("int64", Held::place("x.n")),
             format!("{p}::quote(&x.n.to_string())")
+        );
+        assert_eq!(
+            write("float32", Held::place("x.r")),
+            format!("{p}::float32_json(x.r)")
+        );
+        assert_eq!(
+            write("float64", Held::reference("h")),
+            format!("{p}::float64_json(*h)")
         );
         assert_eq!(
             write("string[8]", Held::place("x.s")),

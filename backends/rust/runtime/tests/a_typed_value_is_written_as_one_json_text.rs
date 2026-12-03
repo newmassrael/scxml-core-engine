@@ -11,7 +11,7 @@
 //!   `sce-build/src/forge/generator.rs`): one `format_args!` of the fields in
 //!   declared order, through `payload_wire`;
 //! - the inject seam of a composed schema (`RustCarrier::Json`): the runtime's
-//!   `record_json`, each number written by `to_string()`;
+//!   `record_json`, an integer written by `to_string()`;
 //! - a `<send>`'s composed param (`RustCarrier::ScriptValue`): the parameter
 //!   writer, a `float32` widened to `f64` first.
 //!
@@ -24,19 +24,21 @@
 
 use std::collections::BTreeMap;
 
-use sce_rust_runtime::event_payload::{record_json, PayloadFields, RefusalCode};
+use sce_rust_runtime::event_payload::{float32_json, float64_json, record_json, PayloadFields};
 use sce_rust_runtime::helpers::event_data::build_json_from_typed_params;
 use sce_rust_runtime::{payload_wire, ScriptValue};
 
 /// The entry seam's text of a record whose schema declares `b` before `a`, in
 /// the shape the generator writes it: the fields in declared order, each after
-/// `", "`, a number as `Display` writes it.
+/// `", "`, an integer as `Display` writes it and a float as the runtime's
+/// writer of its width does.
 fn entry_seam<B: std::fmt::Display, A: std::fmt::Display>(b: B, a: A) -> String {
     payload_wire(format_args!("{{\"b\":{}, \"a\":{}}}", b, a))
 }
 
 /// The composed seam's text of the same record: `record_json` over the members
-/// the generator hands it in declared order, each number by `to_string()`.
+/// the generator hands it in declared order, an integer by `to_string()` and a
+/// float by the runtime's writer of its width.
 fn composed_seam(b: String, a: String) -> String {
     record_json(vec![("b", b), ("a", a)])
 }
@@ -70,40 +72,36 @@ fn the_send_param_writes_its_object_in_the_order_of_its_bytes() {
 }
 
 #[test]
-fn the_seams_write_a_float32_by_display_until_step_3() {
-    // `Display` writes the binary32's own shortest digits, and never an
-    // exponent: `f32::MAX` is thirty-nine digits where ECMAScript's notation
-    // writes `3.4028235e+38`, and the values that are not finite are words that
-    // are not JSON.
+fn the_seams_write_a_float32_by_its_own_shortest_digits() {
+    // The generated seams write a float by the runtime's writer of its width
+    // (docs/adr/0163, D9): ECMAScript's notation, either zero `0`, and `null`
+    // for a value that is not finite, which JSON has no spelling for.
     for (value, written) in [
         (0.1_f32, "0.1"),
-        (f32::MAX, "340282350000000000000000000000000000000"),
-        (-0.0_f32, "-0"),
-        (f32::NAN, "NaN"),
+        (f32::MAX, "3.4028235e+38"),
+        (-0.0_f32, "0"),
+        (f32::NAN, "null"),
     ] {
         assert_eq!(
-            entry_seam(value, 1_u32),
+            entry_seam(float32_json(value), 1_u32),
             format!("{{\"b\":{written}, \"a\":1}}")
         );
         assert_eq!(
-            composed_seam(value.to_string(), 1_u32.to_string()),
+            composed_seam(float32_json(value), 1_u32.to_string()),
             format!("{{\"a\":1,\"b\":{written}}}")
         );
     }
 }
 
 #[test]
-fn the_seams_write_a_float64_by_display_until_step_3() {
-    for (value, written) in [
-        (1e21_f64, "1000000000000000000000"),
-        (1e-7_f64, "0.0000001"),
-    ] {
+fn the_seams_write_a_float64_by_ecmascripts_notation() {
+    for (value, written) in [(1e21_f64, "1e+21"), (1e-7_f64, "1e-7")] {
         assert_eq!(
-            entry_seam(value, 1_u32),
+            entry_seam(float64_json(value), 1_u32),
             format!("{{\"b\":{written}, \"a\":1}}")
         );
         assert_eq!(
-            composed_seam(value.to_string(), 1_u32.to_string()),
+            composed_seam(float64_json(value), 1_u32.to_string()),
             format!("{{\"a\":1,\"b\":{written}}}")
         );
     }
@@ -137,12 +135,13 @@ fn the_send_param_writes_a_float64_by_ecmascripts_notation() {
 }
 
 #[test]
-fn the_lift_refuses_the_shortest_spelling_of_the_largest_single_until_step_3() {
-    // `3.4028235e38` is the binary32 `f32::MAX` by its own shortest digits; read
-    // through a binary64 it is past `f32::MAX`, and refused.
-    let refusal = PayloadFields::decode(r#"{"x":3.4028235e38}"#)
+fn the_lift_reads_the_shortest_spelling_of_the_largest_single_as_it() {
+    // `3.4028235e38` is the binary32 `f32::MAX` by its own shortest digits, above
+    // it as a real and below the overflow threshold, so a decimal rounded once
+    // into binary32 reads it back (docs/adr/0163, D9).
+    let read = PayloadFields::decode(r#"{"x":3.4028235e38}"#)
         .expect("one JSON object")
         .float32("x")
-        .expect_err("read through a binary64, past the largest single");
-    assert_eq!(refusal.code(), RefusalCode::OutOfRange);
+        .expect("rounded once, the largest single");
+    assert_eq!(read, f32::MAX);
 }

@@ -7329,6 +7329,11 @@ fn rust_record_wire_of(
                     .collect();
                 format!("::sce_rust_runtime::event_payload::quote(match {held} {{ {arms}}})")
             }
+            // A float by its own width's shortest digits in ECMAScript's
+            // notation (ARCHITECTURE.md, "JSON Number Text"; docs/adr/0163,
+            // D9), which `Display` does not write.
+            SceType::Float32 => format!("::sce_rust_runtime::event_payload::float32_json({held})"),
+            SceType::Float64 => format!("::sce_rust_runtime::event_payload::float64_json({held})"),
             _ => held.to_string(),
         };
         // A 64-bit integer crosses as the text of its digits.
@@ -7340,11 +7345,13 @@ fn rust_record_wire_of(
             // integer are the present value's own.
             EntryType::Optional { .. } => {
                 let written = crate::forge::rust_optional::payload_written(&held, &|v| {
-                    let text = present(v);
                     match f.sce_type.present_type() {
-                        SceType::Bytes | SceType::String | SceType::Enum(_) => text,
-                        _ if wide => format!("format!(\"\\\"{{}}\\\"\", {text})"),
-                        _ => format!("{text}.to_string()"),
+                        SceType::Bytes | SceType::String | SceType::Enum(_) => present(v),
+                        // The present value is lent: a float's writer takes
+                        // the value itself.
+                        SceType::Float32 | SceType::Float64 => present(&format!("*{v}")),
+                        _ if wide => format!("format!(\"\\\"{{}}\\\"\", {})", present(v)),
+                        _ => format!("{}.to_string()", present(v)),
                     }
                 });
                 ("{}", written)

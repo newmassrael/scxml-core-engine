@@ -21,7 +21,19 @@
     "`text`, the one spelling every writer writes for it and every reader reads",
     "back to it (negative zero aside, which is written `0`). A value that is not",
     "finite has no row. The rule is stated once, in ARCHITECTURE.md, 'JSON",
-    "Number Text', and the binary64 cases are tests/json_text/real_text.json."
+    "Number Text', and the binary64 cases are tests/json_text/real_text.json.",
+    "",
+    "`reading` holds what only a reader is held to (docs/adr/0163, D9): each a",
+    "`text` a lift reads in a field of `float32`, and the `bits` it reads to, or",
+    "`refused`, the code of its refusal. The decimal is rounded once, correctly,",
+    "into binary32, to nearest with ties to even, never through a binary64 first:",
+    "1.000000059604644775390625000001 is just above the midpoint of 1 and the",
+    "binary32 after it, so it reads as the one after, where through a binary64 it",
+    "is the midpoint and reads as 1. A decimal whose magnitude is at least",
+    "2^128 - 2^103 (340282356779733661637539395458142568448), the overflow",
+    "threshold of IEEE 754-2019 section 4.3.1, is refused `outOfRange`; one below",
+    "it reads as the largest binary32, so its shortest spelling 3.4028235e38,",
+    "which is above it as a real, is read as it."
   ],
   "cases": [
     { "name": "zero", "bits": "00000000", "text": "0" },
@@ -55,5 +67,18 @@
     { "name": "the smallest normal binary32", "bits": "00800000", "text": "1.1754944e-38" },
     { "name": "the largest subnormal binary32", "bits": "007FFFFF", "text": "1.1754942e-38" },
     { "name": "the smallest subnormal binary32", "bits": "00000001", "text": "1e-45" }
+  ],
+  "reading": [
+    { "name": "a tenth", "text": "0.1", "bits": "3DCCCCCD" },
+    { "name": "negative zero is read as negative zero", "text": "-0", "bits": "80000000" },
+    { "name": "rounded once, just above a midpoint is the binary32 above it", "text": "1.000000059604644775390625000001", "bits": "3F800001" },
+    { "name": "the midpoint itself is rounded to the even one", "text": "1.000000059604644775390625", "bits": "3F800000" },
+    { "name": "the shortest spelling of the largest binary32", "text": "3.4028235e38", "bits": "7F7FFFFF" },
+    { "name": "the shortest spelling of the least binary32", "text": "-3.4028235e38", "bits": "FF7FFFFF" },
+    { "name": "one below the overflow threshold", "text": "340282356779733661637539395458142568447", "bits": "7F7FFFFF" },
+    { "name": "the overflow threshold", "text": "340282356779733661637539395458142568448", "refused": "outOfRange" },
+    { "name": "past the threshold", "text": "3.5e38", "refused": "outOfRange" },
+    { "name": "past the threshold below zero", "text": "-1e39", "refused": "outOfRange" },
+    { "name": "the smallest subnormal binary32", "text": "1e-45", "bits": "00000001" }
   ]
 }

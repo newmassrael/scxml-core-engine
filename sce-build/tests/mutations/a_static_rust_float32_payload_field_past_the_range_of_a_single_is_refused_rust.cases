@@ -5,9 +5,11 @@
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_static_rust_float32_payload_field_past_the_range_of_a_single_is_refused_rust.cases`.
 #
-# The runtime read the field by parsing its text to an `f32`, which is infinity
-# for `1e39`: the machine held infinity where C, Python and the Interpreter
-# refuse the delivery. `static_record_real32` sends 1e39 and expects the record
+# The runtime once read the field by parsing its text to an `f32` and kept
+# the infinity that gives for `1e39`: the machine held infinity where C, Python
+# and the Interpreter refuse the delivery. It parses the text to an `f32` still,
+# since the decimal is rounded once into binary32 (docs/adr/0163, D9), and
+# refuses the infinity past the overflow threshold. `static_record_real32` sends 1e39 and expects the record
 # untouched and `errors` at 1, and `a_float32_payload_field_is_the_single_nearest_the_number.rs`
 # pins the reader itself. The case below takes the refusal away and leaves a
 # runtime that still reads the single:
@@ -23,6 +25,6 @@ mutation_oracles backends/rust/tests/tests/static_scenarios.rs sce-build/tests/f
 
 mutation_case "a number past the range of a single is read" <<'PY'
 edit("backends/rust/runtime/src/event_payload.rs",
-     "        if wide.abs() > f64::from(f32::MAX) {",
-     "        if false && wide.abs() > f64::from(f32::MAX) {")
+     "        if !single.is_finite() {",
+     "        if false && !single.is_finite() {")
 PY

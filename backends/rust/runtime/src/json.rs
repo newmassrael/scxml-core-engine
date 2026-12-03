@@ -248,6 +248,19 @@ pub fn number_text(value: f64) -> String {
     out
 }
 
+/// A 32-bit float as [`number_text`] spells a 64-bit one, from the binary32's
+/// own shortest digits and not those of the binary64 that holds the same value
+/// (docs/adr/0163, D9), written by [`sce_json_text::write_f32`]: `0.1_f32` is
+/// `0.1`, where `number_text(f64::from(0.1_f32))` is `0.10000000149011612`.
+/// A value that is not finite is spelled as [`number_text`] spells it; a JSON
+/// writer tests [`f32::is_finite`] before it calls this.
+/// tests/json_text/float32_text.json holds the cases.
+pub fn float32_text(value: f32) -> String {
+    let mut out = String::new();
+    sce_json_text::write_f32(&mut out, value).unwrap_or_else(|never| match never {});
+    out
+}
+
 struct Reader<'a> {
     text: &'a str,
     at: usize,

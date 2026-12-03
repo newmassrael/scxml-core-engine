@@ -929,18 +929,26 @@ impl<'a> PayloadValue<'a> {
     /// A 32-bit fractional value: the binary32 nearest the number the payload
     /// carries.
     ///
-    /// A JSON number is a double wherever it is read, so the single is the one
-    /// nearest that double — every engine rounds once, from the same double —
-    /// and a number past the largest single does not fit the field, as a whole
-    /// number past its width does not. Parsing the text to an `f32` directly
-    /// would round from the text instead, and give infinity for `1e39`.
+    /// The decimal the text spells is rounded once, correctly, into binary32,
+    /// to nearest with ties to even (docs/adr/0163, D9): read through a binary64
+    /// first, a text near a midpoint of two singles is rounded twice and can
+    /// land on the other one (`1.000000059604644775390625000001` is `1 +
+    /// 2^-23` rounded once and `1` rounded twice). A decimal whose magnitude is
+    /// at least `2^128 - 2^103`, the binary32 overflow threshold of IEEE
+    /// 754-2019 section 4.3.1, rounds to an infinity no runtime holds, and does
+    /// not fit the field, as a whole number past its width does not; one below
+    /// it reads as the largest single, so `3.4028235e38`, the shortest spelling
+    /// of `f32::MAX`, is read as it. tests/json_text/float32_text.json holds the
+    /// reading cases.
     pub fn float32(&self) -> Result<f32, PayloadRefusal> {
         let text = self.number()?;
-        let wide: f64 = text.parse().map_err(|_| self.not_a_real(text))?;
-        if wide.abs() > f64::from(f32::MAX) {
+        // `str::parse` rounds the whole decimal once into the format
+        // (Clinger 1990), and gives an infinity past the threshold.
+        let single: f32 = text.parse().map_err(|_| self.not_a_real(text))?;
+        if !single.is_finite() {
             return Err(self.past_width(text));
         }
-        Ok(wide as f32)
+        Ok(single)
     }
 
     /// A 64-bit fractional value. A number past the largest double (`1e999`)
@@ -1239,6 +1247,31 @@ pub fn bytes_as_payload_text(bytes: &[u8]) -> String {
 /// runtime's one writer ([`crate::json::quote`]).
 pub fn quote(text: &str) -> String {
     crate::json::quote(text)
+}
+
+/// The JSON spelling of one `float32`, for the inject seam's `data`
+/// (ARCHITECTURE.md, "JSON Number Text"): the binary32's own shortest digits,
+/// placed by ECMAScript's notation (docs/adr/0163, D9; [`crate::json::float32_text`]),
+/// either zero `0`, and `null` for a value that is not finite, which JSON
+/// has no spelling for.
+pub fn float32_json(value: f32) -> String {
+    if value.is_finite() {
+        crate::json::float32_text(value)
+    } else {
+        "null".to_string()
+    }
+}
+
+/// The JSON spelling of one `float64`, for the inject seam's `data`
+/// (ARCHITECTURE.md, "JSON Number Text"): its shortest digits placed by
+/// ECMAScript's notation ([`crate::json::number_text`]), either zero `0`, and
+/// `null` for a value that is not finite.
+pub fn float64_json(value: f64) -> String {
+    if value.is_finite() {
+        crate::json::number_text(value)
+    } else {
+        "null".to_string()
+    }
 }
 
 /// The JSON spelling of one optional value, for the inject seam's `data`
