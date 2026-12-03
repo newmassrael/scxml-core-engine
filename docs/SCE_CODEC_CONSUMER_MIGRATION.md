@@ -5014,3 +5014,33 @@ refuses and writes does not change, but for the one refusal the bullet on a view
   implement `StatedContainer`; code that named `<SceString<N, S> as StatedContainer>::HELD` names
   `<SceString<N, S> as StatedString>::HELD`. A profile that answers with `SceBytes`, `SceString` or the frame's
   runs is stated as before.
+
+## A Rust codec's chains and variants are rows of its table (ADR 0180, step 5)
+
+Landing: the commits that add this section; the Rust goldens and generated trees are regenerated after them. A build
+that gives `--inline-decode-for` now reads and writes by its table a codec with a chain, a variant or a field padded
+to its offset, which it kept printed before. What a codec reads, refuses and writes does not change.
+
+- **A variant's enum is `#[repr(C, u8)]` where the build lays its codec out**, each arm's discriminant written out,
+  the default arm last; the owned enum, the borrowed one and the view's alike. Code that matched the enum reads it as
+  before; code that cast an arm to an integer reads the discriminant the attribute fixes. `{Codec}UnknownTag` is
+  `#[repr(transparent)]` over its integer in every build.
+- **A body its caller's tag dispatches is read by `table::read_handed` and `table::read_in_place_handed`**, new
+  entry points that hand a table the values its caller gives it, here the tag. The codec's read keeps its `tag: u8`
+  parameter, so no call a consumer wrote changes.
+- **A view read by its table shows each chain entry to its hook**, where it showed nothing in step 4: its read hands
+  the table `{Codec}TableHook`, an adapter over the hook, and `{Codec}Hook<'f>` gains two hidden provided methods,
+  `table_admits` and `show_table_entry`, by which it answers for each entry type it is a `ChainHook` of. A hook
+  implements the `ChainHook`s it did; an `ADMITS` of false is an observer whose entries no admission judges, as
+  in the printed read. `table::TableHook` gains the provided method `admits`, true where a hook judges, which
+  `table::ChainHookOf` answers by its `ChainHook`'s `ADMITS`.
+- **The owned value's read judges no chain entry by what its chain admits**, as its printed eager read judges
+  none; the view's read judges each.
+- **`view::NonEmptyListView` is `#[repr(C)]` and implements `table::StatedContainer`**, its first entry held in
+  place. Its methods are as before.
+- **The reasons a unit gives for a codec no table states change**: a chain and a variant are no longer reasons. A
+  codec stays printed for a variant whose tag is a byte its arm's body reads again, a variant of more than 255 arms,
+  an arm a value made by default holds under a build feature, a body its caller's tag dispatches that a field or a
+  list holds or that no row hands a tag, an arm whose body is handed bits the encode derives from that body's arm, a
+  chain whose rule is read off a field of its entry that is no number every entry holds, or an arm whose codec, or
+  the codec that arm holds, states no layout.
