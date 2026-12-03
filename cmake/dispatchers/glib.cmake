@@ -1,5 +1,8 @@
 # GLib Event Dispatcher CMake Configuration
 # Provides optional GLib event dispatcher for SCE
+#
+# Included by the top-level CMakeLists.txt, whose SCE_SOURCE_DIR names SCE's
+# tree whichever project is at the top of the build.
 
 option(SCE_DISPATCHER_GLIB "Build GLib event dispatcher" OFF)
 
@@ -14,12 +17,12 @@ if(SCE_DISPATCHER_GLIB)
 
     # Create GLib dispatcher library
     add_library(sce_glib_dispatcher
-        ${CMAKE_SOURCE_DIR}/sce/src/dispatchers/GLibDispatcher.cpp
+        ${SCE_SOURCE_DIR}/sce/src/dispatchers/GLibDispatcher.cpp
     )
 
     target_include_directories(sce_glib_dispatcher
         PUBLIC
-            ${CMAKE_SOURCE_DIR}/sce/include
+            ${SCE_SOURCE_DIR}/sce/include
             ${GLIB_INCLUDE_DIRS}
     )
 

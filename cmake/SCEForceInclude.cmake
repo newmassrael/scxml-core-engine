@@ -2,7 +2,7 @@
 # A header read ahead of every source file of a target, in the spelling of the
 # command line that compiles it.
 #
-#   include(${CMAKE_SOURCE_DIR}/cmake/SCEForceInclude.cmake)
+#   include(<SCE's tree>/cmake/SCEForceInclude.cmake)
 #   sce_force_include(<target> <PRIVATE|PUBLIC|INTERFACE> <header>...)
 #
 # GCC and Clang take `-include <header>`; MSVC takes `/FI<header>`, and so does

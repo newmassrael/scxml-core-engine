@@ -252,7 +252,10 @@ set(SCE_CODEGEN_PLAN_JOBS "" CACHE STRING
 
 # _sce_codegen_plan_cache_dir(<VAR>)
 #
-#   Where the answers of this build tree's plans are kept.
+#   Where the answers of this build tree's plans are kept: one directory at the
+#   top of the build (CMAKE_BINARY_DIR), whichever project is there, since the
+#   generations of a project that builds SCE as a subproject are asked and
+#   settled with SCE's own.
 function(_sce_codegen_plan_cache_dir VAR)
     set(${VAR} "${CMAKE_BINARY_DIR}/sce-codegen-plans" PARENT_SCOPE)
 endfunction()
@@ -757,7 +760,9 @@ endfunction()
 
 # Once per configure, before any plan is asked: bring up to date what the last
 # configure asked for, and settle the cache when the configure ends. A script
-# (`cmake -P`) has no configure to end.
+# (`cmake -P`) has no configure to end. The configure ends with the top-level
+# directory (CMAKE_SOURCE_DIR), whichever project it is: a project that builds
+# SCE as a subproject declares its own generations after SCE's directory ends.
 if(NOT CMAKE_SCRIPT_MODE_FILE)
     _sce_codegen_plan_refresh()
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" ID_VAR _SCE_CODEGEN_PLAN_SETTLE_CALL

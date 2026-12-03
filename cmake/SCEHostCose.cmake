@@ -11,6 +11,9 @@
 # states SCE_HOST_COSE=1 to what links it. The rest of the standard host
 # (host/StandardHost.h) needs none of it, so a build without libsodium builds
 # everything else; its reference host serves none of the COSE operations.
+#
+# Included by the top-level CMakeLists.txt, whose SCE_SOURCE_DIR names SCE's
+# tree whichever project is at the top of the build.
 include_guard(GLOBAL)
 
 set(SCE_HOST_COSE "AUTO" CACHE STRING
@@ -38,7 +41,7 @@ if(NOT _sce_host_cose_mode STREQUAL "OFF")
     if(sodium_FOUND)
         add_library(sce_host_cose INTERFACE)
         add_library(SCE::host_cose ALIAS sce_host_cose)
-        target_include_directories(sce_host_cose INTERFACE "${PROJECT_SOURCE_DIR}/sce/include")
+        target_include_directories(sce_host_cose INTERFACE "${SCE_SOURCE_DIR}/sce/include")
         target_link_libraries(sce_host_cose INTERFACE sodium::sodium)
         target_compile_definitions(sce_host_cose INTERFACE SCE_HOST_COSE=1)
         target_compile_features(sce_host_cose INTERFACE cxx_std_17)

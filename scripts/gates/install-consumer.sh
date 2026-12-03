@@ -4,7 +4,8 @@
 #
 # Mirrors: install-consumer.yml
 #
-# An installed SCE builds what its own generator writes.
+# An installed SCE builds what its own generator writes, and so does an SCE a
+# project builds as a subproject.
 #
 # The install exports `sce-codegen`, its templates and `SCECodegen.cmake`, so a
 # consumer of an installed tree generates C++ with it, and that C++ includes the
@@ -30,6 +31,13 @@
 #      Three include each tier's headers; the fourth generates a statechart
 #      with the INSTALLED SCECodegen.cmake and sce-codegen, links SCE::sce_base
 #      alone, compiles at C++17 with warnings as errors, and runs.
+#   4. `tests/subproject_consumer/run.sh`: a project that adds the checkout
+#      with add_subdirectory (README.md, "Method 2"), configured with the
+#      options of a project that reported it could not: SCE's CMake named its
+#      own tree by the top of the build, which is that project's. It links the
+#      reference host's COSE operations, the Forge C++ runtime and sce_base,
+#      generates a machine in its own directory, and runs; its configure
+#      refuses SCE's development targets and SCE's own build options in it.
 #
 # The generator formats the C++ it writes with clang-format of major 19 and
 # refuses without it (docs/SCE_CODEGEN_DETERMINISM.md section 9); the installed
@@ -65,3 +73,7 @@ sce_gate_build "$BUILD_DIR" \
 sce_gate_step "installing to a scratch prefix and building the consumer probes against it"
 bash tests/install_tree_consumer/run.sh "$SCE_REPO_ROOT" "$BUILD_DIR" \
     || sce_gate_fail "an installed SCE does not serve its consumer (the failing probe and its output are above)"
+
+sce_gate_step "configuring, building and running a project that adds SCE with add_subdirectory"
+bash tests/subproject_consumer/run.sh "$SCE_REPO_ROOT" "$CODEGEN" \
+    || sce_gate_fail "SCE does not serve a project that builds it as a subproject (the failing step and its output are above)"

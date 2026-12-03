@@ -27,6 +27,9 @@
 # headers (the root CMakeLists excludes `transports/https`), and a host on an
 # installed SCE implements the port on its own stack or builds SCE as a
 # subproject.
+#
+# Included by the top-level CMakeLists.txt, whose SCE_SOURCE_DIR names SCE's
+# tree whichever project is at the top of the build.
 include_guard(GLOBAL)
 
 set(SCE_MESH_HTTPS_CURL "AUTO" CACHE STRING
@@ -67,11 +70,11 @@ if(NOT _sce_https_curl_mode STREQUAL "OFF")
     find_package(CURL 7.68 QUIET)
     if(TARGET CURL::libcurl)
         add_library(sce_mesh_https_curl STATIC
-            "${PROJECT_SOURCE_DIR}/sce/src/mesh/https/CurlHttpsTransport.cpp"
+            "${SCE_SOURCE_DIR}/sce/src/mesh/https/CurlHttpsTransport.cpp"
         )
         add_library(SCE::mesh_https_curl ALIAS sce_mesh_https_curl)
         target_include_directories(sce_mesh_https_curl PUBLIC
-            "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/sce/include>"
+            "$<BUILD_INTERFACE:${SCE_SOURCE_DIR}/sce/include>"
         )
         target_link_libraries(sce_mesh_https_curl PRIVATE CURL::libcurl)
         target_compile_definitions(sce_mesh_https_curl INTERFACE SCE_MESH_HTTPS_CURL=1)
@@ -94,11 +97,11 @@ endif()
 if(NOT _sce_https_winhttp_mode STREQUAL "OFF")
     if(WIN32)
         add_library(sce_mesh_https_winhttp STATIC
-            "${PROJECT_SOURCE_DIR}/sce/src/mesh/https/WinHttpHttpsTransport.cpp"
+            "${SCE_SOURCE_DIR}/sce/src/mesh/https/WinHttpHttpsTransport.cpp"
         )
         add_library(SCE::mesh_https_winhttp ALIAS sce_mesh_https_winhttp)
         target_include_directories(sce_mesh_https_winhttp PUBLIC
-            "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/sce/include>"
+            "$<BUILD_INTERFACE:${SCE_SOURCE_DIR}/sce/include>"
         )
         target_link_libraries(sce_mesh_https_winhttp PRIVATE winhttp crypt32)
         target_compile_definitions(sce_mesh_https_winhttp INTERFACE SCE_MESH_HTTPS_WINHTTP=1)

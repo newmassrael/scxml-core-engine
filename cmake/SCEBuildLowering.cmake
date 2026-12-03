@@ -127,9 +127,15 @@ endif()
 # reports (577ns parsed against 1085ns rewritten). A debug build would
 # make the engine slower than the rewriter it is replacing and the
 # comparison meaningless.
-set(_SCE_LOWERING_STAMP "${CMAKE_BINARY_DIR}/sce_lowering_build.stamp")
-set(_SCE_LOWERING_PATHFILE "${CMAKE_BINARY_DIR}/sce_lowering_path.txt")
-set(_SCE_LOWERING_NATIVELIBSFILE "${CMAKE_BINARY_DIR}/sce_lowering_native_libs.txt")
+#
+# What this module writes goes to the binary directory of the directory that
+# includes it first: SCE's own sce/ where SCE builds its scripting tier, the JNI
+# library's in the Kotlin tree. Not the top of the build, which in a project
+# that builds SCE as a subproject is that project's directory.
+set(_SCE_LOWERING_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+set(_SCE_LOWERING_STAMP "${_SCE_LOWERING_BINARY_DIR}/sce_lowering_build.stamp")
+set(_SCE_LOWERING_PATHFILE "${_SCE_LOWERING_BINARY_DIR}/sce_lowering_path.txt")
+set(_SCE_LOWERING_NATIVELIBSFILE "${_SCE_LOWERING_BINARY_DIR}/sce_lowering_native_libs.txt")
 
 # `--no-default-features` drops `xsd`, whose libxml2 the lowering entry
 # points cannot reach. Keeping it would make every C++ consumer inherit a
@@ -150,7 +156,7 @@ set(_SCE_LOWERING_TARGET_DIR "")
 set(_SCE_LOWERING_NIGHTLY_BIN "")
 if(EMSCRIPTEN)
     set(_SCE_LOWERING_TARGET "wasm32-unknown-emscripten")
-    set(_SCE_LOWERING_TARGET_DIR "${CMAKE_BINARY_DIR}/sce_lowering_cargo")
+    set(_SCE_LOWERING_TARGET_DIR "${_SCE_LOWERING_BINARY_DIR}/sce_lowering_cargo")
     if(SCE_WASM_THREADS)
         file(STRINGS "${_SCE_LOWERING_ROOT}/scripts/lib/rust_toolchains.sh" _pin
              REGEX "^SCE_RUST_NIGHTLY=\"nightly-[0-9-]+\"$")

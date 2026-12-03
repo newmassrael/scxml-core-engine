@@ -2,12 +2,13 @@
 # A vendored upstream project, added with its own CMakeLists.txt, is built with
 # the warning flags its authors chose, not with this repository's.
 #
-#   include(${CMAKE_SOURCE_DIR}/cmake/SCEVendoredSubdirectory.cmake)
+#   include(<SCE's tree>/cmake/SCEVendoredSubdirectory.cmake)
 #   sce_add_vendored_subdirectory(<source_dir> <binary_dir> [EXCLUDE_FROM_ALL] [SYSTEM])
 #
 # Why. The top-level CMakeLists.txt holds this repository's code to
-# `-Wall -Wextra -pedantic -Werror` (`/W4 /WX` on MSVC) with add_compile_options,
-# and a directory property reaches every directory added below it. A vendored
+# `-Wall -Wextra -pedantic` (`/W4` on MSVC), and to `-Werror` (`/WX`) where SCE
+# is the project being built, with add_compile_options, and a directory
+# property reaches every directory added below it. A vendored
 # project therefore compiled under -Werror with warning classes its authors never
 # build with, and any new compiler or C library could stop the build in code
 # this repository does not own. That happened on 2026-11-06: on GCC 15.2 and

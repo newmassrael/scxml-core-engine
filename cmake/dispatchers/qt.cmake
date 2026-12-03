@@ -1,5 +1,8 @@
 # Qt Event Dispatcher CMake Configuration
 # Provides optional Qt5/Qt6 event dispatcher for SCE
+#
+# Included by the top-level CMakeLists.txt, whose SCE_SOURCE_DIR names SCE's
+# tree whichever project is at the top of the build.
 
 option(SCE_DISPATCHER_QT "Build Qt event dispatcher" OFF)
 
@@ -21,12 +24,12 @@ if(SCE_DISPATCHER_QT)
 
     # Create Qt dispatcher library
     add_library(sce_qt_dispatcher
-        ${CMAKE_SOURCE_DIR}/sce/src/dispatchers/QtDispatcher.cpp
+        ${SCE_SOURCE_DIR}/sce/src/dispatchers/QtDispatcher.cpp
     )
 
     target_include_directories(sce_qt_dispatcher
         PUBLIC
-            ${CMAKE_SOURCE_DIR}/sce/include
+            ${SCE_SOURCE_DIR}/sce/include
     )
 
     target_link_libraries(sce_qt_dispatcher

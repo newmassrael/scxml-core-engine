@@ -14,6 +14,9 @@
 # libcurl: the distribution's, with its CA bundle, TLS library and security
 # fixes, is the HTTP client this transport stands for. The rest of the
 # standard host (host/StandardHost.h) needs none of it.
+#
+# Included by the top-level CMakeLists.txt, whose SCE_SOURCE_DIR names SCE's
+# tree whichever project is at the top of the build.
 include_guard(GLOBAL)
 
 set(SCE_HOST_HTTP_CURL "AUTO" CACHE STRING
@@ -37,7 +40,7 @@ if(NOT _sce_host_http_mode STREQUAL "OFF")
     if(TARGET CURL::libcurl)
         add_library(sce_host_http_curl INTERFACE)
         add_library(SCE::host_http_curl ALIAS sce_host_http_curl)
-        target_include_directories(sce_host_http_curl INTERFACE "${PROJECT_SOURCE_DIR}/sce/include")
+        target_include_directories(sce_host_http_curl INTERFACE "${SCE_SOURCE_DIR}/sce/include")
         target_link_libraries(sce_host_http_curl INTERFACE CURL::libcurl)
         if(WIN32)
             # getaddrinfo, for the system resolver beside the transport.

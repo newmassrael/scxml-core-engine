@@ -643,7 +643,10 @@ set(_SCE_DIGEST_LISTING "${_SCE_DIGEST_DIR}/inputs.txt")
 file(GLOB_RECURSE _sce_digest_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES false
     RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/*")
 # A build tree placed inside this directory holds outputs, the header among
-# them, and a digest of its own output would never settle.
+# them, and a digest of its own output would never settle. The build tree is
+# the whole build's (CMAKE_BINARY_DIR), whichever project is at its top: every
+# output of it lies below that directory, and this directory is also added by
+# projects that do not add SCE's top-level CMakeLists.txt.
 file(RELATIVE_PATH _sce_digest_build_tree "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 if(_sce_digest_build_tree AND NOT _sce_digest_build_tree MATCHES "^\\.\\./"
    AND NOT IS_ABSOLUTE "${_sce_digest_build_tree}")

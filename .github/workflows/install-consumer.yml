@@ -12,6 +12,11 @@ name: Install-tree consumer
 # test was opt-in and run by no lane while the install could not compile the
 # generated C++ at all; this file is the lane.
 #
+# The same gate builds and runs a project that adds the checkout with
+# add_subdirectory (tests/subproject_consumer), the other way README.md offers
+# to consume SCE: it stopped at CMake's generate step while SCE's CMake named
+# its own tree by the top of the build, which is the consuming project's.
+#
 # ## Duration
 #
 # STAND-IN: the lane has no run of its own yet. `LANES` in
@@ -81,6 +86,7 @@ on:
       - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
       - 'tests/mesh/mesh_target_cases.json'
       - 'tests/install_tree_consumer/**'
+      - 'tests/subproject_consumer/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/install-consumer.sh'
@@ -148,6 +154,7 @@ on:
       - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
       - 'tests/mesh/mesh_target_cases.json'
       - 'tests/install_tree_consumer/**'
+      - 'tests/subproject_consumer/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/install-consumer.sh'

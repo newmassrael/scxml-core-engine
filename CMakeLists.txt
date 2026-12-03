@@ -28,11 +28,44 @@ endif()
 project(SCXMLCoreEngine VERSION 1.0.0 LANGUAGES C CXX)
 
 # =============================================================================
+# SCE's own tree, and whether SCE is the project being built
+# =============================================================================
+# A project may build SCE as one of its own directories (README.md, "Method 2:
+# add_subdirectory"; FetchContent does the same). CMAKE_SOURCE_DIR and
+# CMAKE_BINARY_DIR then name THAT project's root, so this file and the
+# directories it adds name SCE's tree by SCE_SOURCE_DIR and SCE_BINARY_DIR. A
+# module in cmake/ that another project also includes names the tree by its
+# own location instead.
+#
+# SCE_IS_TOP_LEVEL holds whether SCE is the project being built, which is what
+# PROJECT_IS_TOP_LEVEL says from CMake 3.21, asked here without it under the
+# 3.20 above. What belongs to SCE's own development is done only then: the
+# rules for its build directory, the default build type, the compiler cache and
+# the linker, the layout of debug information, the build-path maps, the
+# sanitizers, warnings as errors, the tests, the examples, the TXML converter
+# and the visualizer's deployment. A project that builds SCE as a subproject
+# makes those choices for itself, and its own options of those names
+# (BUILD_TESTS, BUILD_EXAMPLES, ENABLE_TSAN) are left to it. SCE then declares
+# its libraries and sce_add_state_machine(), and compiles its own directories
+# with its warnings and at the standard it is written in.
+set(SCE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(SCE_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(SCE_IS_TOP_LEVEL TRUE)
+else()
+    set(SCE_IS_TOP_LEVEL FALSE)
+    message(STATUS "SCE: built as a subproject of ${CMAKE_PROJECT_NAME}; its tests, examples "
+                   "and development tools are not declared")
+endif()
+
+# =============================================================================
 # Build Directory Validation
 # =============================================================================
 
-# Prevent in-source builds
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+# Prevent in-source builds. These rules are SCE's own build's (SCE_IS_TOP_LEVEL):
+# a project that builds SCE as a subproject names and places its build
+# directory by its own.
+if(SCE_IS_TOP_LEVEL AND SCE_SOURCE_DIR STREQUAL SCE_BINARY_DIR)
     message(FATAL_ERROR 
         "
 ❌ ERROR: In-source builds are not allowed!
@@ -52,8 +85,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
 endif()
 
 # Validate build directory name
-get_filename_component(BUILD_DIR_NAME "${CMAKE_BINARY_DIR}" NAME)
-if(NOT BUILD_DIR_NAME MATCHES "^(build|build_.*)$")
+get_filename_component(BUILD_DIR_NAME "${SCE_BINARY_DIR}" NAME)
+if(SCE_IS_TOP_LEVEL AND NOT BUILD_DIR_NAME MATCHES "^(build|build_.*)$")
     message(FATAL_ERROR
         "
 ❌ ERROR: Please use standard build directory name!
@@ -82,10 +115,13 @@ if(NOT BUILD_DIR_NAME MATCHES "^(build|build_.*)$")
 ")
 endif()
 
-message(STATUS "Building in correct directory: ${BUILD_DIR_NAME}")
+if(SCE_IS_TOP_LEVEL)
+    message(STATUS "Building in correct directory: ${BUILD_DIR_NAME}")
+endif()
 
-# Set default build type to Debug if not specified
-if(NOT CMAKE_BUILD_TYPE)
+# Set default build type to Debug if not specified. The build type is a cache
+# entry of the whole build, so only SCE's own build sets its default.
+if(SCE_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Choose the type of build (Debug or Release)" FORCE)
 endif()
 
@@ -108,18 +144,23 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # through sccache that way (.github/actions/compile-cache), and a variable set
 # here would hide it behind a ccache the image happens to carry. A language
 # handed none compiles through ccache when it is installed.
+#
+# SCE's own build only (SCE_IS_TOP_LEVEL): a project that builds SCE as a
+# subproject compiles SCE's directories through the launcher it chose.
 
-find_program(CCACHE_PROGRAM ccache)
-foreach(lang C CXX)
-    if(CMAKE_${lang}_COMPILER_LAUNCHER)
-        message(STATUS "${lang} compiles through ${CMAKE_${lang}_COMPILER_LAUNCHER}")
-    elseif(CCACHE_PROGRAM)
-        set(CMAKE_${lang}_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
-        message(STATUS "${lang} compiles through ccache for faster rebuilds")
-    else()
-        message(STATUS "ccache not found for ${lang}, consider installing: sudo apt install ccache")
-    endif()
-endforeach()
+if(SCE_IS_TOP_LEVEL)
+    find_program(CCACHE_PROGRAM ccache)
+    foreach(lang C CXX)
+        if(CMAKE_${lang}_COMPILER_LAUNCHER)
+            message(STATUS "${lang} compiles through ${CMAKE_${lang}_COMPILER_LAUNCHER}")
+        elseif(CCACHE_PROGRAM)
+            set(CMAKE_${lang}_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+            message(STATUS "${lang} compiles through ccache for faster rebuilds")
+        else()
+            message(STATUS "ccache not found for ${lang}, consider installing: sudo apt install ccache")
+        endif()
+    endforeach()
+endif()
 
 # =============================================================================
 # Linker Configuration - Use lld for faster linking
@@ -136,11 +177,16 @@ endforeach()
 # the search is theirs: MSVC links with its own link.exe, which reads the option
 # as one it does not know, and the LLVM a Windows machine carries would be found
 # here and handed to it.
-if(NOT MSVC)
+#
+# SCE's own build only (SCE_IS_TOP_LEVEL): a project that builds SCE as a
+# subproject links with the linker it chose.
+if(SCE_IS_TOP_LEVEL AND NOT MSVC)
     find_program(LLD_LINKER NAMES ld.lld lld)
 endif()
 
-if(MSVC)
+if(NOT SCE_IS_TOP_LEVEL)
+    # The linker of the project that builds SCE as a subproject.
+elseif(MSVC)
     message(STATUS "Linking with the MSVC linker")
 elseif(LLD_LINKER)
     # Use lld for all linking
@@ -187,9 +233,12 @@ endif()
 # in the build tree, which is where the compiler writes them. gdb reads them
 # through the skeleton unit; a build tree moved without its .dwo files loses
 # variable and type detail, so this is a build-tree setting, not a shipping one.
-option(SCE_SPLIT_DWARF "Keep DWARF in .dwo files instead of copying it into every binary" ON)
+#
+# The layout of SCE's own build tree (SCE_IS_TOP_LEVEL): a project that builds
+# SCE as a subproject lays out the debug information of its build itself.
+option(SCE_SPLIT_DWARF "Keep DWARF in .dwo files instead of copying it into every binary (SCE's own build)" ON)
 
-if(SCE_SPLIT_DWARF AND CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+if(SCE_IS_TOP_LEVEL AND SCE_SPLIT_DWARF AND CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
     include(CheckCXXCompilerFlag)
     check_cxx_compiler_flag("-gsplit-dwarf" SCE_HAS_SPLIT_DWARF)
     if(SCE_HAS_SPLIT_DWARF)
@@ -230,7 +279,9 @@ endif()
 # `scripts/gates/cpp-suite.sh` asserts the emitted binaries actually carry
 # .gdb_index and no pubnames. A flag that stops reaching the link is exactly
 # the kind of change that leaves every test green.
-if(LLD_LINKER AND CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+#
+# SCE's own build only (SCE_IS_TOP_LEVEL), as the linker it is an option of.
+if(SCE_IS_TOP_LEVEL AND LLD_LINKER AND CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
     add_link_options(-Wl,--gdb-index)
     message(STATUS "✅ .gdb_index enabled (pubname tables consumed at link, ~48% smaller binaries)")
 endif()
@@ -268,7 +319,11 @@ endif()
 # A debugger is pointed at the source tree for the sources (`directory`). What
 # reads a path at run time derives none from __FILE__: the W3C runner finds its
 # report script in the tree it runs in (tests/w3c/W3CTestRunner.cpp).
-file(RELATIVE_PATH _SCE_WAY_UP "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
+#
+# The maps are SCE's own build's (SCE_IS_TOP_LEVEL). A project that builds SCE
+# as a subproject places its build tree, and decides what its objects name,
+# itself: the way up from its build tree is to its own sources, not to SCE's.
+file(RELATIVE_PATH _SCE_WAY_UP "${SCE_BINARY_DIR}" "${SCE_SOURCE_DIR}")
 if(_SCE_WAY_UP MATCHES "^\\.\\.(/\\.\\.)*$")
     set(_SCE_BUILD_INSIDE_SOURCE TRUE)
 else()
@@ -276,7 +331,9 @@ else()
 endif()
 include(CheckCCompilerFlag)
 include(CheckCXXCompilerFlag)
-if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+if(NOT SCE_IS_TOP_LEVEL)
+    message(STATUS "Build paths: kept (SCE is built as a subproject of ${CMAKE_PROJECT_NAME})")
+elseif(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     check_c_compiler_flag("-fcanon-prefix-map" SCE_C_HAS_CANON_PREFIX_MAP)
     check_cxx_compiler_flag("-fcanon-prefix-map" SCE_CXX_HAS_CANON_PREFIX_MAP)
     if(SCE_C_HAS_CANON_PREFIX_MAP AND SCE_CXX_HAS_CANON_PREFIX_MAP
@@ -292,7 +349,7 @@ elseif(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_ID MATCHES "Cl
     check_c_compiler_flag("-ffile-prefix-map=/a=/b" SCE_C_HAS_FILE_PREFIX_MAP)
     check_cxx_compiler_flag("-ffile-prefix-map=/a=/b" SCE_CXX_HAS_FILE_PREFIX_MAP)
     if(SCE_C_HAS_FILE_PREFIX_MAP AND SCE_CXX_HAS_FILE_PREFIX_MAP)
-        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=>")
+        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${SCE_SOURCE_DIR}/=>")
     endif()
 endif()
 
@@ -301,9 +358,16 @@ endif()
 # scripts/build_tsan.sh). No container is required — TSAN is a compiler
 # instrumentation and the tests skip the HTTP paths that are incompatible
 # with it via SCE::Test::Utils::isThreadSanitizerBuild().
-option(ENABLE_TSAN "Enable ThreadSanitizer instead of AddressSanitizer (Debug only)" OFF)
+#
+# The sanitizers are SCE's own build's (SCE_IS_TOP_LEVEL). A sanitizer is a
+# setting of the whole program: the archives SCE builds, compiled with one,
+# would not link into a program of a project that builds SCE as a subproject
+# without it, and that project's ENABLE_TSAN, when it has one, is its own.
+if(SCE_IS_TOP_LEVEL)
+    option(ENABLE_TSAN "Enable ThreadSanitizer instead of AddressSanitizer (Debug only)" OFF)
+endif()
 
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(SCE_IS_TOP_LEVEL AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         if(ENABLE_TSAN)
             message(STATUS "Enabling ThreadSanitizer for Debug build")
@@ -394,9 +458,15 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Avoids cpp-httplib CMake zstd integration issues
 set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "Disable zstd compression support" FORCE)
 
-# Compilation options
+# Compilation options. The warnings are SCE's for its own directories wherever it
+# is built; treating them as errors is its own build's (SCE_IS_TOP_LEVEL), since
+# a compiler SCE was never built with can warn where it did not, and a project
+# that builds SCE as a subproject would then stop on SCE's code.
 if(MSVC)
-    add_compile_options(/W4 /WX)  # /WX: treat warnings as errors
+    add_compile_options(/W4)
+    if(SCE_IS_TOP_LEVEL)
+        add_compile_options(/WX)  # /WX: treat warnings as errors
+    endif()
     # The sources are UTF-8, which cl reads in the system's code page unless told:
     # a comment's em dash is then a warning (C4819, an error under /WX) on a
     # machine set to another one, and a string literal's bytes change with it.
@@ -408,7 +478,10 @@ if(MSVC)
     # which only it has (C4996). The portable names are the ones this tree calls.
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 else()
-    add_compile_options(-Wall -Wextra -pedantic -Werror)  # -Werror: treat warnings as errors
+    add_compile_options(-Wall -Wextra -pedantic)
+    if(SCE_IS_TOP_LEVEL)
+        add_compile_options(-Werror)  # -Werror: treat warnings as errors
+    endif()
 endif()
 
 # Modular Architecture - Add subdirectories
@@ -427,14 +500,20 @@ add_subdirectory(backends/c/runtime)       # C11 heapless runtime (RFC §5.J.1)
 add_subdirectory(backends/c/sim)           # C11 simulation host (docs/adr/0178)
 
 # Tools - TXML conversion (code generation is handled by sce-codegen Rust binary)
-# TXML converter (Native builds only - requires filesystem operations)
-if(NOT EMSCRIPTEN)
+# TXML converter (Native builds only - requires filesystem operations). It
+# converts the W3C suite's TXML documents, which is SCE's own development, so
+# only SCE's own build declares it.
+if(SCE_IS_TOP_LEVEL AND NOT EMSCRIPTEN)
     add_subdirectory(tools/txml_converter)  # TXML to SCXML converter tool
 endif()
 
-# Test build option (enabled by default)
-option(BUILD_TESTS "Build the tests" ON)
-if(BUILD_TESTS)
+# Test build option (enabled by default). SCE's tests are its own build's: a
+# project that builds SCE as a subproject gets none of them, and its own
+# BUILD_TESTS is left to it.
+if(SCE_IS_TOP_LEVEL)
+    option(BUILD_TESTS "Build the tests" ON)
+endif()
+if(SCE_IS_TOP_LEVEL AND BUILD_TESTS)
     enable_testing()
 
     # §scxml-C-2-3: where the W3C BasicHTTP fixture listener answers.
@@ -521,8 +600,13 @@ endif()
 # the engine in a host process (its own threads, timers and terminal), which is
 # what it demonstrates. The emscripten tree declares only what a gate builds
 # and runs there (see backends/c/tests above).
-option(BUILD_EXAMPLES "Build the examples" ON)
-if(BUILD_EXAMPLES AND NOT EMSCRIPTEN)
+#
+# SCE's own build's too, as its tests are: a project that builds SCE as a
+# subproject gets none of them, and its own BUILD_EXAMPLES is left to it.
+if(SCE_IS_TOP_LEVEL)
+    option(BUILD_EXAMPLES "Build the examples" ON)
+endif()
+if(SCE_IS_TOP_LEVEL AND BUILD_EXAMPLES AND NOT EMSCRIPTEN)
     add_subdirectory(examples/cmake_function)
     add_subdirectory(examples/traffic_light)
     add_subdirectory(examples/smart_light)
@@ -562,56 +646,61 @@ endif()
 # Deploy visualizer to project root matching GitHub Pages structure
 # Automatic deployment: Runs during build if web/visualizer/ doesn't exist
 # Manual deployment: cmake --build build --target deploy-visualizer-local
+#
+# SCE's own build only (SCE_IS_TOP_LEVEL): the deployment writes into SCE's
+# source tree, and the visualizer it deploys is a target of SCE's tests.
 
-# Automatic deployment strategy:
-# EMSCRIPTEN builds always deploy WASM files after visualizer target builds
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/web/visualizer")
-    if(EMSCRIPTEN)
-        message(STATUS "Visualizer directory not found, will create during EMSCRIPTEN build")
+if(SCE_IS_TOP_LEVEL)
+    # Automatic deployment strategy:
+    # EMSCRIPTEN builds always deploy WASM files after visualizer target builds
+    if(NOT EXISTS "${SCE_SOURCE_DIR}/web/visualizer")
+        if(EMSCRIPTEN)
+            message(STATUS "Visualizer directory not found, will create during EMSCRIPTEN build")
+        else()
+            message(STATUS "Visualizer deployment skipped: web/visualizer/ source directory not found")
+        endif()
     else()
-        message(STATUS "Visualizer deployment skipped: web/visualizer/ source directory not found")
+        if(EMSCRIPTEN)
+            message(STATUS "WASM files will be automatically deployed to web/visualizer/ after build")
+        endif()
     endif()
-else()
+
+    # Deployment target: Copy WASM build outputs to web/visualizer/ source directory
+    # web/visualizer/ contains both source files (tracked in git) and build outputs (gitignored)
+    set(VISUALIZER_DIR "${SCE_SOURCE_DIR}/web/visualizer")
+    set(VISUALIZER_WASM_FILE "${VISUALIZER_DIR}/visualizer.wasm")
+    set(VISUALIZER_JS_FILE "${VISUALIZER_DIR}/visualizer.js")
+
     if(EMSCRIPTEN)
-        message(STATUS "WASM files will be automatically deployed to web/visualizer/ after build")
+        # EMSCRIPTEN: Build WASM and copy directly to web/visualizer/
+        # Manual deployment target (always available)
+        add_custom_target(deploy-visualizer-local
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${SCE_BINARY_DIR}/tests/visualizer.wasm
+                    ${VISUALIZER_WASM_FILE}
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${SCE_BINARY_DIR}/tests/visualizer.js
+                    ${VISUALIZER_JS_FILE}
+            COMMAND ${CMAKE_COMMAND} -E create_symlink
+                    visualizer.html
+                    ${VISUALIZER_DIR}/index.html
+            DEPENDS visualizer
+            WORKING_DIRECTORY ${SCE_SOURCE_DIR}
+            COMMENT "Deploying WASM files to web/visualizer/"
+            VERBATIM
+        )
+    else()
+        # Non-EMSCRIPTEN: WASM files should be pre-built or obtained from CI
+        add_custom_target(deploy-visualizer-local
+            COMMAND ${CMAKE_COMMAND} -E echo "Non-EMSCRIPTEN build: WASM files should be pre-built or obtained from CI"
+            COMMAND ${CMAKE_COMMAND} -E create_symlink
+                    visualizer.html
+                    ${VISUALIZER_DIR}/index.html
+            WORKING_DIRECTORY ${SCE_SOURCE_DIR}
+            COMMENT "Visualizer source files in place, WASM pre-built or from CI"
+            VERBATIM
+        )
     endif()
-endif()
-
-# Deployment target: Copy WASM build outputs to web/visualizer/ source directory
-# web/visualizer/ contains both source files (tracked in git) and build outputs (gitignored)
-set(VISUALIZER_DIR "${CMAKE_SOURCE_DIR}/web/visualizer")
-set(VISUALIZER_WASM_FILE "${VISUALIZER_DIR}/visualizer.wasm")
-set(VISUALIZER_JS_FILE "${VISUALIZER_DIR}/visualizer.js")
-
-if(EMSCRIPTEN)
-    # EMSCRIPTEN: Build WASM and copy directly to web/visualizer/
-    # Manual deployment target (always available)
-    add_custom_target(deploy-visualizer-local
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${CMAKE_CURRENT_BINARY_DIR}/tests/visualizer.wasm
-                ${VISUALIZER_WASM_FILE}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${CMAKE_CURRENT_BINARY_DIR}/tests/visualizer.js
-                ${VISUALIZER_JS_FILE}
-        COMMAND ${CMAKE_COMMAND} -E create_symlink
-                visualizer.html
-                ${VISUALIZER_DIR}/index.html
-        DEPENDS visualizer
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-        COMMENT "Deploying WASM files to web/visualizer/"
-        VERBATIM
-    )
-else()
-    # Non-EMSCRIPTEN: WASM files should be pre-built or obtained from CI
-    add_custom_target(deploy-visualizer-local
-        COMMAND ${CMAKE_COMMAND} -E echo "Non-EMSCRIPTEN build: WASM files should be pre-built or obtained from CI"
-        COMMAND ${CMAKE_COMMAND} -E create_symlink
-                visualizer.html
-                ${VISUALIZER_DIR}/index.html
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-        COMMENT "Visualizer source files in place, WASM pre-built or from CI"
-        VERBATIM
-    )
 endif()
 
 # =============================================================================
@@ -711,8 +800,8 @@ install(TARGETS sce_runtime
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT Runtime
 )
 
-# Install txml-converter (Native builds only)
-if(NOT EMSCRIPTEN)
+# Install txml-converter (Native builds only), where this build declared it
+if(TARGET txml-converter)
     install(TARGETS txml-converter
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Runtime
     )
