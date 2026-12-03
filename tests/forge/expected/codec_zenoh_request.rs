@@ -325,7 +325,7 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestIn<S> {
         let rid = cursor.read_vle_u64();
         CodecZenohWireexprOwned::<S>::read_into(cursor, &mut _out.keyexpr, (header >> 5) & 0x1);
         if (header & 0x80u8) != 0 {
-            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohRequestExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -1180,7 +1180,7 @@ impl<'a> CodecZenohRequestView<'a> {
         _out.rid = self.rid;
         self.keyexpr.into_builder(&mut _out.keyexpr)?;
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
+            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -1426,7 +1426,7 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestOwned<S> {
         _out.rid = self.rid;
         self.keyexpr.as_borrowed_into(&mut _out.keyexpr);
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.extensions = Default::default(),
         }
         self.body.try_as_borrowed_into(&mut _out.body)?;
