@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! An SCXML child its parent's content model does not admit is refused, in
-//! both pipelines and at the command line, rather than dropped.
+//! both pipelines and at the command line, rather than dropped; and so is an
+//! element that lacks a child its content model requires.
 //!
 //! # What was wrong
 //!
@@ -15,14 +16,21 @@
 //!
 //! # What is held
 //!
-//! * The table `sce_build::scxml_content_model::CONTENT_MODELS` is the
-//!   Recommendation's "Children" section, element by element, read from the
-//!   specification the ledger holds (`docs/spec/scxml/.atomic/epub`) and not
-//!   from a copy kept here; the pairs it makes exclusive and the order it
-//!   keeps are each the specification's own words.
+//! * The table `sce_build::scxml_content_model::content_models` reads, from
+//!   `sce/src/parsing/scxml_content_model.json`, the file the Interpreter's
+//!   parser reads too, is the Recommendation's "Children" section, element
+//!   by element, read from the specification the ledger holds
+//!   (`docs/spec/scxml/.atomic/epub`) and not from a copy kept here; the
+//!   pairs it makes exclusive, the order it keeps and the children of which
+//!   it requires one are each the specification's own words.
 //! * Every document this repository commits, the W3C conformance documents
-//!   among them, holds no such child: the check refuses nothing the tree
-//!   writes.
+//!   among them, keeps its content model, but for the cross-producer
+//!   fixtures written to be refused, each by the record it is written for:
+//!   the check refuses nothing else the tree writes.
+//! * An `<initial>` that holds no `<transition>`, and a statechart whose
+//!   root holds no state, are refused at their own tag, with the codes the
+//!   wire gives a lacked element and an empty collection; a declaration's
+//!   root, which holds no state, is not.
 //! * The document that was reported is refused at the `<transition>`, through
 //!   the statechart parser and through the binary; the forge parser refuses
 //!   the same; and every element the table defines refuses one child it does
@@ -37,7 +45,7 @@ use std::process::Command;
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::parser::SCXMLParser;
 use sce_build::scxml_content_model::{
-    content_model, outside_content_model, Child, Children, Occurs, Origin, CONTENT_MODELS,
+    content_model, content_models, outside_content_model, Child, Children, Occurs, Origin, Role,
 };
 use sce_build::{DocumentLabel, Pipeline};
 
@@ -171,9 +179,9 @@ fn the_table_is_the_recommendations_children_section_for_every_element() {
         } else {
             "listed children"
         };
-        let (held_kind, listed): (&str, &[Child]) = match model.children {
-            Children::Only(listed) => ("listed children", listed),
-            Children::ExecutableContentAnd(listed) => ("executable content", listed),
+        let (held_kind, listed): (&str, &[Child]) = match &model.children {
+            Children::Only(listed) => ("listed children", listed.as_slice()),
+            Children::ExecutableContentAnd(listed) => ("executable content", listed.as_slice()),
             Children::Value => ("value", &[]),
         };
         if held_kind != kind {
@@ -186,12 +194,7 @@ fn the_table_is_the_recommendations_children_section_for_every_element() {
         let held: BTreeMap<String, String> = listed
             .iter()
             .filter(|child| child.origin == Origin::Recommendation)
-            .map(|child| {
-                (
-                    child.name.to_string(),
-                    occurs_word(child.occurs).to_string(),
-                )
-            })
+            .map(|child| (child.name.clone(), occurs_word(child.occurs).to_string()))
             .collect();
         if held != written {
             wrong.push(format!(
@@ -199,8 +202,8 @@ fn the_table_is_the_recommendations_children_section_for_every_element() {
             ));
         }
     }
-    for model in CONTENT_MODELS {
-        if !spec.contains_key(model.element) {
+    for model in content_models() {
+        if !spec.contains_key(model.element.as_str()) {
             wrong.push(format!(
                 "  <{}>: in the table, not in the specification",
                 model.element
@@ -222,13 +225,13 @@ fn the_table_is_the_recommendations_children_section_for_every_element() {
             .unwrap_or_default()
             .to_string()
     };
-    let exclusive: Vec<(&str, &str, &str)> = CONTENT_MODELS
+    let exclusive: Vec<(&str, &str, &str)> = content_models()
         .iter()
         .flat_map(|model| {
             model
                 .exclusive
                 .iter()
-                .map(move |&(a, b)| (model.element, a, b))
+                .map(move |(a, b)| (model.element.as_str(), a.as_str(), b.as_str()))
         })
         .collect();
     assert_eq!(
@@ -249,13 +252,13 @@ fn the_table_is_the_recommendations_children_section_for_every_element() {
         "{}",
         text("send")
     );
-    let before: Vec<(&str, &str, &str)> = CONTENT_MODELS
+    let before: Vec<(&str, &str, &str)> = content_models()
         .iter()
         .flat_map(|model| {
             model
                 .before
                 .iter()
-                .map(move |&(a, b)| (model.element, a, b))
+                .map(move |(a, b)| (model.element.as_str(), a.as_str(), b.as_str()))
         })
         .collect();
     assert_eq!(before, vec![("if", "elseif", "else")]);
@@ -264,17 +267,61 @@ fn the_table_is_the_recommendations_children_section_for_every_element() {
         "{}",
         text("if")
     );
+
+    // The one element that requires one child among several, and the
+    // sentence that requires it. A child required alone is the "Occurs once"
+    // of its own item, compared with the list above.
+    let holds_one_of: Vec<(&str, Vec<&str>)> = content_models()
+        .iter()
+        .filter(|model| !model.holds_one_of.is_empty())
+        .map(|model| {
+            (
+                model.element.as_str(),
+                model.holds_one_of.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        holds_one_of,
+        vec![("scxml", vec!["state", "parallel", "final"])]
+    );
+    assert!(
+        text("scxml").contains(
+            "A conformant SCXML document MUST have at least one <state>, <parallel> or <final> child."
+        ),
+        "{}",
+        text("scxml")
+    );
 }
 
+/// The committed documents written to be refused, each with the one record
+/// it is written for: the cross-producer fixtures that hold both engines to
+/// the same refusal. Repository-relative, as git stores them.
+const REFUSED_ON_PURPOSE: &[(&str, &str)] = &[
+    (
+        "tests/parsing/fixtures/cross_producer/semantic_initial_without_transition/main.scxml",
+        "<initial> holds no <transition>, and it takes exactly one",
+    ),
+    (
+        "tests/parsing/fixtures/cross_producer/semantic_no_states/main.scxml",
+        "<scxml> holds no <state>, <parallel> or <final>, and a statechart's <scxml> holds at least one of them",
+    ),
+    (
+        "tests/parsing/fixtures/cross_producer/semantic_outside_content_model/main.scxml",
+        "<transition> is not a child of <scxml>",
+    ),
+];
+
 #[test]
-fn no_document_this_tree_commits_holds_a_child_outside_its_content_model() {
+fn no_document_this_tree_commits_breaks_its_content_model_but_those_written_to() {
+    let root = common::repository::root();
     let documents = common::repository::files_git_tracks(&["*.scxml"]);
     assert!(
         documents.len() > 600,
         "found only {} committed SCXML documents; an empty sweep passes for the wrong reason",
         documents.len()
     );
-    let (mut read, mut found) = (0usize, Vec::new());
+    let (mut read, mut found) = (0usize, BTreeMap::<String, Vec<String>>::new());
     for path in &documents {
         let Ok(text) = std::fs::read_to_string(path) else {
             continue;
@@ -283,21 +330,48 @@ fn no_document_this_tree_commits_holds_a_child_outside_its_content_model() {
             continue;
         };
         read += 1;
-        for outside in outside_content_model(&document.root_element()) {
-            found.push(format!(
-                "  {}:{}: {}",
-                path.display(),
+        // The root's role is the pipeline's that reads the document: a
+        // statechart's root holds its states, a declaration's holds none.
+        let role = match sce_build::classify_document(&text) {
+            Pipeline::Scxml => Role::Statechart,
+            Pipeline::Forge => Role::Declaration,
+        };
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        for outside in outside_content_model(&document.root_element(), role) {
+            found.entry(relative.clone()).or_default().push(format!(
+                "{}: {}",
                 outside.row,
                 outside.message()
             ));
         }
     }
     assert!(read > 600, "only {read} committed document(s) parse as XML");
+
+    let mut wrong = Vec::new();
+    for (path, said) in REFUSED_ON_PURPOSE {
+        match found.remove(*path) {
+            Some(records) if records.len() == 1 && records[0].contains(said) => {}
+            Some(records) => wrong.push(format!(
+                "  {path}: written to be refused once, as \"{said}\", and refused as {records:?}"
+            )),
+            None => wrong.push(format!(
+                "  {path}: written to be refused, as \"{said}\", and not refused (or not committed)"
+            )),
+        }
+    }
+    for (path, records) in &found {
+        for record in records {
+            wrong.push(format!("  {path}:{record}"));
+        }
+    }
     assert!(
-        found.is_empty(),
-        "the tree commits {} child element(s) outside their content model:\n{}",
-        found.len(),
-        found.join("\n")
+        wrong.is_empty(),
+        "the tree's documents and their content models disagree:\n{}",
+        wrong.join("\n")
     );
 }
 
@@ -355,6 +429,78 @@ fn the_transition_under_the_root_is_refused_where_it_is_written() {
     );
 }
 
+/// An `<initial>` written with no `<transition>`: §scxml-3.6.2's "Occurs
+/// once" is one at least as well as one at most.
+const INITIAL_WITHOUT_TRANSITION: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p">
+  <state id="p">
+    <initial/>
+    <state id="c"/>
+  </state>
+</scxml>
+"#;
+
+/// A statechart whose root holds no state: §scxml-3.2.2's "at least one".
+const ROOT_WITHOUT_STATE: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0">
+  <datamodel/>
+</scxml>
+"#;
+
+#[test]
+fn an_element_lacking_a_child_it_requires_is_refused_at_its_own_tag() {
+    for (document, code, line, col, said) in [
+        (
+            INITIAL_WITHOUT_TRANSITION,
+            "\"validation/missing-element\"",
+            4,
+            6,
+            "<initial> holds no <transition>, and it takes exactly one",
+        ),
+        (
+            ROOT_WITHOUT_STATE,
+            "\"validation/empty-collection\"",
+            2,
+            2,
+            "<scxml> holds no <state>, <parallel> or <final>, and a statechart's <scxml> holds at \
+             least one of them",
+        ),
+    ] {
+        let outcome = SCXMLParser::new().parse_string(document, "lacking");
+        let Err(refusal) = outcome else {
+            panic!("the document is built, not refused: {document}");
+        };
+        let (got_code, actual, got_line, got_col, message) = record_of(&refusal);
+        assert_eq!(
+            (got_code.as_str(), actual, got_line, got_col),
+            (code, None, Some(line), Some(col)),
+            "{message}"
+        );
+        assert_eq!(message, said);
+    }
+}
+
+/// A declaration of another `sce:kind` wears the `<scxml>` root and holds no
+/// state, and the forge parser does not ask it for one.
+#[test]
+fn a_declaration_root_holding_no_state_is_read() {
+    let path = common::repository::root().join("tests/forge/resources/codec_cbor_map.scxml");
+    let text = std::fs::read_to_string(&path).expect("the fixture reads");
+    assert!(
+        !text.contains("<state") && !text.contains("<parallel") && !text.contains("<final"),
+        "the fixture holds a state, so it proves nothing here"
+    );
+    let outcome = sce_build::forge::parser::parse_forge_with_imports(
+        &text,
+        DocumentLabel::symmetric("codec_cbor_map"),
+    );
+    assert!(
+        matches!(outcome, Ok(Some(_))),
+        "a declaration holding no state is refused or not read: {:?}",
+        outcome.err()
+    );
+}
+
 /// A document in which `parent` stands where its own parent takes it, and
 /// holds `inner`, so the only child out of place is `inner`.
 fn placed(parent: &str, inner: &str) -> String {
@@ -397,15 +543,15 @@ fn placed(parent: &str, inner: &str) -> String {
 fn every_element_refuses_one_child_it_does_not_take_at_that_child() {
     let mut judged = 0usize;
     let mut wrong = Vec::new();
-    for model in CONTENT_MODELS {
-        if model.children == Children::Value {
+    for model in content_models() {
+        if matches!(model.children, Children::Value) {
             continue;
         }
         let probe = ["donedata", "transition"]
             .into_iter()
             .find(|name| model.occurs(name).is_none())
             .expect("every element that is not a value refuses one of the two");
-        let text = placed(model.element, &format!("<{probe}/>"));
+        let text = placed(&model.element, &format!("<{probe}/>"));
         let at = text
             .rfind(&format!("<{probe}"))
             .expect("the probe is written");

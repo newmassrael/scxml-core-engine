@@ -25,8 +25,9 @@ use std::path::{Path, PathBuf};
 /// The rest are files outside this package that the generator compiles in,
 /// so an edit to one changes what it emits: the harnesses and base classes
 /// `w3c_suite.rs` writes beside the W3C machines, the runtimes' policy
-/// sources and the script helpers a backend embeds, and the default
-/// formatting style. They are named one by one because the directories that
+/// sources and the script helpers a backend embeds, the SCXML content model
+/// the Interpreter's parser reads as well (`crate::scxml_content_model`), and
+/// the default formatting style. They are named one by one because the directories that
 /// hold them hold much else the generator never reads;
 /// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the
 /// compiler's own list of what the binary read and fails on a file missing
@@ -66,6 +67,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "sce/include/scripting/ecma_semantics.lua",
     "sce/include/scripting/json_builtins.lua",
     "sce/include/static/StaticExecutionEngine.h",
+    "sce/src/parsing/scxml_content_model.json",
     "tools/codegen/default.clang-format",
 ];
 

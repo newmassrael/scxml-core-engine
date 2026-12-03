@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Cross-producer fixture: a <transition> written as a child of <scxml>,
+  which takes none. Before the content model was judged, the parsers
+  asked each element for its children by name and the <transition> was
+  never read: dropped, with what it held. Both producers refuse it at the
+  <transition> tag: key_fragments are ("scxml", "transition", the row of
+  the tag), and `actual` is the tag as written.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a">
+  <transition event="go" target="a"/>
+  <state id="a"/>
+</scxml>

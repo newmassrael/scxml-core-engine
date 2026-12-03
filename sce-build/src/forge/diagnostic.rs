@@ -208,10 +208,11 @@ pub(crate) fn forge_to_diagnostics<T: SingleDiagnostic>(
     vec![outer.to_single_diagnostic()]
 }
 
-/// One record per SCXML child outside its content model, each at the child's
-/// tag, by the rule [`unknown_scxml_diagnostics`] follows: what the records
-/// share comes from `base`, and what differs per child is its payload, its
-/// message and its row, so the `id` is recomputed from those.
+/// One record per breach of an SCXML element's content model, each at the tag
+/// it stands at (the child's, or the element's when it lacks a child), by the
+/// rule [`unknown_scxml_diagnostics`] follows: what the records share comes
+/// from `base`, and what differs per breach is its payload, its message and
+/// its row, so the `id` is recomputed from those.
 fn outside_content_model_diagnostics(
     base: &Diagnostic,
     outside: &[crate::scxml_content_model::OutsideContentModel],
@@ -243,38 +244,68 @@ fn outside_content_model_diagnostics(
         .collect()
 }
 
-/// The payload of one SCXML child outside its content model: the child's tag
-/// as written is `actual`. Only a name SCXML does not define has a repair
-/// that can be applied without judgement, the nearest spelling the parent
-/// takes; a known element in the wrong place is moved, and where to is the
-/// author's choice among the parents the message names, so it carries none.
-/// The row is a key fragment, so two misplaced siblings of one name are two
-/// records.
+/// The payload of one breach of an SCXML element's content model.
+///
+/// A child written where it is not admitted is
+/// `validation/unexpected-child-element`, its tag as written `actual`. Only a
+/// name SCXML does not define has a repair that can be applied without
+/// judgement, the nearest spelling the parent takes; a known element in the
+/// wrong place is moved, and where to is the author's choice among the
+/// parents the message names, so it carries none.
+///
+/// A child the element lacks is `validation/missing-element` when it takes
+/// exactly one of that name, and `validation/empty-collection` when a
+/// statechart's root holds none of its states: nothing is written, so there
+/// is no `actual`, and what to write is the author's, so there is no `fix`.
+/// The names it lacks, spelled as they would be written, ride the key.
+///
+/// The row is a key fragment, so two breaches of one name are two records.
 fn outside_content_model_payload(
     outside: &crate::scxml_content_model::OutsideContentModel,
 ) -> DiagnosticPayload {
-    let fix = match &outside.breach {
-        crate::scxml_content_model::Breach::Unknown { near } if !near.is_empty() => {
-            Some(Fix::ReplaceOneOf {
-                candidates: near
-                    .iter()
-                    .map(|name| outside.spelled_as_written(name))
-                    .collect(),
-            })
-        }
-        _ => None,
-    };
-    DiagnosticPayload {
-        code: DiagnosticCode::ValidationUnexpectedChildElement,
+    use crate::scxml_content_model::Breach;
+    let row = outside.row.to_string();
+    let lacking = |code: DiagnosticCode, names: String| DiagnosticPayload {
+        code,
         stage: Stage::Validation,
         expected: None,
-        actual: Some(outside.child.clone()),
-        fix,
-        key_fragments: vec![
-            outside.parent.clone(),
-            outside.child.clone(),
-            outside.row.to_string(),
-        ],
+        actual: None,
+        fix: None,
+        key_fragments: vec![outside.parent.clone(), names, row.clone()],
+    };
+    match &outside.breach {
+        Breach::Absent { child } => lacking(
+            DiagnosticCode::ValidationMissingElement,
+            outside.spelled_as_written(child),
+        ),
+        Breach::NoneOf { children } => lacking(
+            DiagnosticCode::ValidationEmptyCollection,
+            children
+                .iter()
+                .map(|name| outside.spelled_as_written(name))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        breach => {
+            let fix = match breach {
+                Breach::Unknown { near } if !near.is_empty() => Some(Fix::ReplaceOneOf {
+                    candidates: near
+                        .iter()
+                        .map(|name| outside.spelled_as_written(name))
+                        .collect(),
+                }),
+                _ => None,
+            };
+            let child = outside.child.clone().unwrap_or_default();
+            DiagnosticPayload {
+                code: DiagnosticCode::ValidationUnexpectedChildElement,
+                stage: Stage::Validation,
+                expected: None,
+                actual: Some(child.clone()),
+                fix,
+                key_fragments: vec![outside.parent.clone(), child, row],
+            }
+        }
     }
 }
 
@@ -17370,7 +17401,7 @@ mod tests {
                 ValidationError::OutsideScxmlContentModel(vec![
                     crate::scxml_content_model::OutsideContentModel {
                         parent: "state".into(),
-                        child: "trnsition".into(),
+                        child: Some("trnsition".into()),
                         row: 4,
                         col: 6,
                         takes: [
@@ -17395,6 +17426,47 @@ mod tests {
                 ])
                 .into(),
                 r#"{"v":1,"id":"fnv1a:477c47294128d2d3","code":"validation/unexpected-child-element","stage":"validation","message":"<trnsition> is not an element of SCXML, and <state> takes no child of that name (it takes onentry, onexit, transition, initial, state, parallel, final, history, datamodel, invoke); did you mean <transition>","actual":"trnsition","fix":{"kind":"replace_one_of","candidates":["transition"]}}"#,
+            ),
+            (
+                // A child the element takes exactly one of, and lacks: the
+                // record stands at the element's tag, names nothing written,
+                // and offers no repair.
+                "forge/scxml-child-absent-from-content-model",
+                ValidationError::OutsideScxmlContentModel(vec![
+                    crate::scxml_content_model::OutsideContentModel {
+                        parent: "initial".into(),
+                        child: None,
+                        row: 3,
+                        col: 4,
+                        takes: vec!["transition".into()],
+                        breach: crate::scxml_content_model::Breach::Absent {
+                            child: "transition".into(),
+                        },
+                    },
+                ])
+                .into(),
+                r#"{"v":1,"id":"fnv1a:9eb208a393b687be","code":"validation/missing-element","stage":"validation","message":"<initial> holds no <transition>, and it takes exactly one"}"#,
+            ),
+            (
+                // A statechart's root that holds no state.
+                "forge/scxml-root-holds-no-state",
+                ValidationError::OutsideScxmlContentModel(vec![
+                    crate::scxml_content_model::OutsideContentModel {
+                        parent: "scxml".into(),
+                        child: None,
+                        row: 1,
+                        col: 2,
+                        takes: ["state", "parallel", "final", "datamodel", "script"]
+                            .iter()
+                            .map(|name| name.to_string())
+                            .collect(),
+                        breach: crate::scxml_content_model::Breach::NoneOf {
+                            children: vec!["state".into(), "parallel".into(), "final".into()],
+                        },
+                    },
+                ])
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8f564f3d8780d43f","code":"validation/empty-collection","stage":"validation","message":"<scxml> holds no <state>, <parallel> or <final>, and a statechart's <scxml> holds at least one of them"}"#,
             ),
             (
                 "forge/sce-attribute-unread",

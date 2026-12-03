@@ -525,7 +525,12 @@ pub fn parse_forge_with_imports_and_plugin(
     // `<data>` in it) are held to the content model the statechart parser
     // holds them to, before any kind reader asks for a child by name:
     // `crate::scxml_content_model` says what a child written elsewhere cost.
-    crate::scxml_content_model::refuse_outside_content_model(&root, diag)?;
+    // The root is a declaration's, which holds no state.
+    crate::scxml_content_model::refuse_outside_content_model(
+        &root,
+        diag,
+        crate::scxml_content_model::Role::Declaration,
+    )?;
 
     // Placed here for the same reason as the line above: every forge
     // parse funnels through this function, so one call covers every
