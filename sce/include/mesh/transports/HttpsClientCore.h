@@ -14,7 +14,7 @@
 // other. A message is an envelope's CBOR bytes, as the Rust core's is a link
 // message: the C++ client's link is of version 1, bare (docs/adr/0181, D1),
 // and the shell encodes what the router sends and decodes what the core hands
-// on. tests/mesh/https_client_core_corpus.json holds the runs of the Rust
+// on. tests/mesh_corpora/https_client_core_corpus.json holds the runs of the Rust
 // core's own tests, which the Rust core writes and HttpsClientCoreCorpusTest
 // replays here.
 //

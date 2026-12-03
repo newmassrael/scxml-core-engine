@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The rules of the freshness step ([`super::fresh_step`]) and the reading of a value's step
-//! ([`super::freshness::step_of`]) over a bounded domain, as `tests/mesh/https_fresh_step_corpus.json`
+//! ([`super::freshness::step_of`]) over a bounded domain, as `tests/mesh_corpora/https_fresh_step_corpus.json`
 //! holds them for the C++ restatement (`SCE::Mesh::Https::FreshStep`,
 //! `tests/mesh/HttpsFreshStepTest.cpp`; docs/adr/0181, D6). The rules are proved by Verus and the
 //! restatement is not: it is held to them by this file, which is exhaustive below its bounds, so a
@@ -192,7 +192,7 @@ fn corpus() -> Value {
 /// The file the corpus is kept in.
 fn corpus_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/mesh/https_fresh_step_corpus.json")
+        .join("../../../tests/mesh_corpora/https_fresh_step_corpus.json")
 }
 
 /// The file holds what the rules answer, section by section. Red when a rule of

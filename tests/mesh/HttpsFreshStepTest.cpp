@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The C++ restatement of the freshness step (mesh/transports/HttpsFreshStep.h;
-// docs/adr/0181, D6) against tests/mesh/https_fresh_step_corpus.json, which
+// docs/adr/0181, D6) against tests/mesh_corpora/https_fresh_step_corpus.json, which
 // the Rust rules it restates write (backends/rust/mesh/src/https/
 // fresh_step_corpus.rs): every case of the corpus, each answered as the Rust
 // rule answered it.

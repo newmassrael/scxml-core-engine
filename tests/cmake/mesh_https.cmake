@@ -13,10 +13,10 @@
 #   mesh_https_fresh_step_verification
 #       The C++ rules of the freshness step (mesh/transports/HttpsFreshStep.h,
 #       docs/adr/0181 D6) against the corpus the Rust rules write
-#       (tests/mesh/https_fresh_step_corpus.json): every platform.
+#       (tests/mesh_corpora/https_fresh_step_corpus.json): every platform.
 #   mesh_https_client_core_corpus_verification
 #       The client's core held to the Rust core's trace
-#       (tests/mesh/https_client_core_corpus.json, docs/adr/0181 D7) and to
+#       (tests/mesh_corpora/https_client_core_corpus.json, docs/adr/0181 D7) and to
 #       the status table both cores read (tests/mesh/https_status_classes.json,
 #       D13), on libsodium for the runs that sign and verify: where the build
 #       found it.
@@ -108,7 +108,7 @@ target_link_libraries(mesh_https_fresh_step_test
 )
 target_compile_definitions(mesh_https_fresh_step_test
     PRIVATE
-        SCE_HTTPS_FRESH_STEP_CORPUS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh/https_fresh_step_corpus.json"
+        SCE_HTTPS_FRESH_STEP_CORPUS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh_corpora/https_fresh_step_corpus.json"
 )
 apply_sce_test_policies(mesh_https_fresh_step_test)
 add_test(NAME mesh_https_fresh_step_verification COMMAND mesh_https_fresh_step_test)
@@ -191,7 +191,7 @@ if(TARGET sce_host_cose)
     )
     target_compile_definitions(mesh_https_client_core_corpus_test
         PRIVATE
-            SCE_HTTPS_CLIENT_CORE_CORPUS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh/https_client_core_corpus.json"
+            SCE_HTTPS_CLIENT_CORE_CORPUS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh_corpora/https_client_core_corpus.json"
             SCE_HTTPS_STATUS_CLASSES_PATH="${CMAKE_SOURCE_DIR}/tests/mesh/https_status_classes.json"
     )
     apply_sce_test_policies(mesh_https_client_core_corpus_test)

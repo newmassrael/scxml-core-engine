@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The C++ client core (mesh/transports/HttpsClientCore.h) held to the Rust
-// core's trace (docs/adr/0181, D7): tests/mesh/https_client_core_corpus.json
+// core's trace (docs/adr/0181, D7): tests/mesh_corpora/https_client_core_corpus.json
 // holds, for each of the Rust core's own tests, every core it made, as the
 // settings it was made with and each input with the effects it gave. Each run
 // the C++ core serves is replayed here, input by input, and the effects the

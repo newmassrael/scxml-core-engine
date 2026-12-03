@@ -3165,7 +3165,7 @@ mod tests {
         ),
     ];
 
-    /// `tests/mesh/https_client_core_corpus.json` holds the runs of every scenario as the core
+    /// `tests/mesh_corpora/https_client_core_corpus.json` holds the runs of every scenario as the core
     /// takes them now, which the C++ core is held to (tests/mesh/HttpsClientCoreCorpusTest.cpp).
     /// Red when a step of the core changes and the file is not written again; under
     /// `UPDATE_GOLDEN` it writes the file.

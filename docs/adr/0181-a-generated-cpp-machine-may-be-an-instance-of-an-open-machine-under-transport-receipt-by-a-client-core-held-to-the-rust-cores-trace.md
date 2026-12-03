@@ -200,7 +200,7 @@ does (`take_fresh`, `take_refusal`).
 
 The restatement is not proved; it is held to the proved functions. A Rust test enumerates them over a bounded domain
 (every `present` and `step` below a bound, every sequence of `give` up to a length, each with its answers), writes
-`tests/mesh/https_fresh_step_corpus.json` under `UPDATE_GOLDEN`, and otherwise fails when the file differs from what the
+`tests/mesh_corpora/https_fresh_step_corpus.json` under `UPDATE_GOLDEN`, and otherwise fails when the file differs from what the
 functions answer: the repository's form of a golden (`sce-build/tests/forge_conformance.rs`). A C++ test reads the file
 and answers every case. Below its bound the domain is exhaustive, so a C++ rule that differs anywhere in it is red.
 
@@ -214,7 +214,7 @@ of one is a trace of the other. Duplication across the two languages is held to 
 sides:
 
 - **The trace corpus.** A Rust test runs each scenario of the Rust core's own tests, writes the inputs of each run and
-  the effects each gave to `tests/mesh/https_client_core_corpus.json` under `UPDATE_GOLDEN`, and otherwise fails when
+  the effects each gave to `tests/mesh_corpora/https_client_core_corpus.json` under `UPDATE_GOLDEN`, and otherwise fails when
   the core's trace differs from the file. A C++ test replays every run: it feeds the inputs to `ClientCore` and compares
   the effects. The corpus records a body's messages as the envelopes they carry and a request's path with its version
   left to the version, since a Rust core's exchange is framed and a C++ one bare (D1): the frame of an envelope that

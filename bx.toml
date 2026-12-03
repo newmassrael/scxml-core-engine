@@ -2702,3 +2702,38 @@ cache = true
 [land]
 order = "conflicts"
 reach = ["prepush"]
+
+# The https client core's two trace corpora are what the Rust core does, written by its own tests
+# (UPDATE_GOLDEN=1), and the C++ core is held to them by its replay tests (ADR 0181). The tests
+# link libsodium through sce-rust-crypto, so they are run where a build machine has it and the two
+# files come back to the tree as this action's outputs.
+[actions.regen-mesh-https-corpora]
+run = 'env UPDATE_GOLDEN=1 cargo test -p sce-rust-mesh --features https --lib -- https::client_core::tests::the_trace_corpus_is_what_these_tests_drive_the_core_through https::fresh_step_corpus'
+inputs = [
+    ".cargo/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "backends/rust/*/Cargo.toml",
+    "backends/rust/mesh/**",
+    "backends/rust/forge-runtime/**",
+    "backends/rust/portable-bytes/**",
+    "backends/rust/runtime/**",
+    "backends/rust/session-store/**",
+    "backends/rust/metrics/**",
+    "backends/rust/crypto/**",
+    "backends/rust/decimal/**",
+    "backends/rust/json-text/**",
+    "sce-build-wasm/Cargo.toml",
+    "sce-revision/Cargo.toml",
+    "sce-specs/Cargo.toml",
+    "sce-ttcn3-validator/Cargo.toml",
+    "sce-build/Cargo.toml",
+    "tests/mesh/https_status_classes.json",
+    "tests/mesh/instance_ids.json",
+    "tests/mesh/https_signature_cross_language.json",
+]
+outputs = [
+    "tests/mesh_corpora/https_client_core_corpus.json",
+    "tests/mesh_corpora/https_fresh_step_corpus.json",
+]

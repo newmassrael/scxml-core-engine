@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The trace of the client's core ([`super::client_core`]) as its own tests drive it, as
-//! `tests/mesh/https_client_core_corpus.json` holds it for the C++ restatement
+//! `tests/mesh_corpora/https_client_core_corpus.json` holds it for the C++ restatement
 //! (`SCE::Mesh::Https::ClientCore`, `tests/mesh/HttpsClientCoreCorpusTest.cpp`; docs/adr/0181,
 //! D7). A step is a function of the core and its input alone, so the inputs of a run with the
 //! effects each gave are the run; a C++ core given the same inputs gives the same effects, or is
@@ -93,7 +93,7 @@ fn corpus(scenarios: &[(&str, fn())]) -> Value {
 /// The file the corpus is kept in.
 fn corpus_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/mesh/https_client_core_corpus.json")
+        .join("../../../tests/mesh_corpora/https_client_core_corpus.json")
 }
 
 /// Write the corpus of `scenarios` under `UPDATE_GOLDEN`; otherwise fail, naming the first

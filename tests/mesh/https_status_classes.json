@@ -7,7 +7,7 @@
     "https::client_core::tests::every_status_is_of_the_class_the_shared_vector_gives",
     "and the C++ core's HttpsClientCoreCorpus.EveryStatusIsOfTheClassTheSharedVectorGives",
     "(tests/mesh/HttpsClientCoreCorpusTest.cpp). What each class does is in the",
-    "classes below; the trace corpus (tests/mesh/https_client_core_corpus.json) holds",
+    "classes below; the trace corpus (tests/mesh_corpora/https_client_core_corpus.json) holds",
     "both cores to doing it."
   ],
   "classes": {

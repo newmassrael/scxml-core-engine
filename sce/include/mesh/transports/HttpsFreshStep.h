@@ -7,7 +7,7 @@
 // once, and which step the text of a value names. Each function restates one
 // of the Rust host core's (backends/rust/mesh/src/https/fresh_step.rs, proved
 // by Verus, and freshness::step_of), and is held to it by the corpus
-// tests/mesh/https_fresh_step_corpus.json, which the Rust rules write and
+// tests/mesh_corpora/https_fresh_step_corpus.json, which the Rust rules write and
 // tests/mesh/HttpsFreshStepTest.cpp replays. The restatement is not proved:
 // below the corpus's bounds the domain is exhaustive, so a rule here that
 // differs anywhere in it is red there.
