@@ -1118,6 +1118,153 @@ fn a_machine_hashes_a_password_and_later_verifies_an_attempt_against_it() {
     assert_eq!(unusable["rehash"], false, "{unusable}");
 }
 
+/// docs/adr/0188, D8 over docs/adr/0183: a statechart hands its host the NFKC
+/// of a password, and of each attempt at it, so a password typed in another
+/// form of the same characters verifies: full-width letters and the
+/// ideographic space, a ligature, the ohm sign for the capital omega. A text
+/// holding a code point the pinned data leaves unassigned is refused before
+/// anything is hashed, and so is a normal form past the request's 1024 bytes.
+/// Turns red if either path hands its host the text as typed (an
+/// `nfkc(_event.data.password)` of sce-build/tests/fixtures/normal_forms/
+/// password_nfkc.scxml made the bare payload), or if `is_stabilized` answers
+/// true of an unassigned code point.
+#[test]
+fn a_machine_hashes_and_verifies_the_nfkc_of_a_password() {
+    use sce_rust_host_features::password::{Cost, PasswordPolicy};
+    use sce_rust_scenarios::integration::static_datamodel::password_nfkc_sm::{
+        PasswordNfkcPersist as _, PasswordNfkcPolicy,
+    };
+    // A cost Argon2id computes in a moment, as the case above takes.
+    const MADE: Cost = Cost {
+        memory_kib: 256,
+        passes: 2,
+        lanes: 1,
+    };
+    /// The full-width form of a text of lower-case letters and spaces.
+    fn full_width(text: &str) -> String {
+        text.chars()
+            .map(|c| match c {
+                'a'..='z' => char::from_u32(0xFF41 + (c as u32 - 'a' as u32)).expect("a letter"),
+                ' ' => '\u{3000}',
+                other => panic!("`{other}` has no full-width form here"),
+            })
+            .collect()
+    }
+    let random = Arc::new(Mutex::new(ScriptedRandom::new()));
+    random.lock().expect("the random source").set(&[0x11; 16]);
+    let mut reference = ReferenceHost::new(
+        Box::new(ScriptedClock::new()) as Box<dyn ClockSource + Send>,
+        Scripted(Arc::default()),
+    );
+    reference.set_random_source(Box::new(Arc::clone(&random)));
+    reference.set_password_policy(
+        PasswordPolicy::new(MADE, Cost::CEILING, 1).expect("a policy it computes"),
+    );
+    let host: Shared<Scripted> = Arc::new(Mutex::new(reference));
+    let mut engine = Engine::new(PasswordNfkcPolicy::new());
+    serve(&mut engine, &host);
+    engine.set_clock(SceClock::Manual(0));
+    engine.initialize().expect("the machine starts");
+    settle(&mut engine);
+    let save = |engine: &Engine<PasswordNfkcPolicy>| engine.save_at(0).expect("saves");
+    let password = |text: &str| json!({ "password": text });
+
+    // A password set as typed in ASCII verifies when typed in full width,
+    // and a wrong one typed so does not.
+    let set = told(
+        &mut engine,
+        save,
+        "password.set",
+        &password("correct horse battery staple"),
+    );
+    assert_eq!(set["outcome"], "done", "{set}");
+    assert!(
+        set["account"]["hash"]
+            .as_str()
+            .is_some_and(|hash| hash.starts_with("$argon2id$v=19$m=256,t=2,p=1$")),
+        "{set}"
+    );
+    assert_eq!(
+        set["normal"]["password"], "",
+        "the normal form is cleared: {set}"
+    );
+    assert_eq!(
+        set["given"]["password"], "",
+        "the request is cleared: {set}"
+    );
+    let wide = told(
+        &mut engine,
+        save,
+        "password.attempt",
+        &password(&full_width("correct horse battery staple")),
+    );
+    assert_eq!(wide["outcome"], "done", "{wide}");
+    assert_eq!(wide["valid"], true, "{wide}");
+    assert_eq!(wide["normal"]["password"], "", "{wide}");
+    let wrong = told(
+        &mut engine,
+        save,
+        "password.attempt",
+        &password(&full_width("correct horse battery stapler")),
+    );
+    assert_eq!(wrong["outcome"], "done", "{wrong}");
+    assert_eq!(wrong["valid"], false, "{wrong}");
+
+    // A password set with the ohm sign and a ligature is hashed as the omega
+    // and the letters, so the plain text verifies.
+    let marked = told(
+        &mut engine,
+        save,
+        "password.set",
+        &password("\u{2126} \u{FB01}ne"),
+    );
+    assert_eq!(marked["outcome"], "done", "{marked}");
+    let plain = told(
+        &mut engine,
+        save,
+        "password.attempt",
+        &password("\u{3A9} fine"),
+    );
+    assert_eq!(plain["outcome"], "done", "{plain}");
+    assert_eq!(plain["valid"], true, "{plain}");
+    let starts = host.lock().expect("the host").take_starts();
+    assert_eq!(
+        starts.len(),
+        5,
+        "each set and attempt so far reached the host"
+    );
+
+    // An unassigned code point: the password is refused and the hash kept is
+    // the one before; the attempt answers not valid. Neither reaches the host.
+    let kept = marked["account"]["hash"].clone();
+    let unstable = told(&mut engine, save, "password.set", &password("fine\u{378}"));
+    assert_eq!(unstable["outcome"], "unstable", "{unstable}");
+    assert_eq!(unstable["account"]["hash"], kept, "{unstable}");
+    let doubtful = told(
+        &mut engine,
+        save,
+        "password.attempt",
+        &password("fine\u{378}"),
+    );
+    assert_eq!(doubtful["outcome"], "unstable", "{doubtful}");
+    assert_eq!(doubtful["valid"], false, "{doubtful}");
+
+    // Eighty-five of the character NFKC grows the most: 255 bytes typed, 2805
+    // normalised, past the request's 1024, refused before the host and cleared.
+    let long = "\u{FDFA}".repeat(85);
+    let past = told(&mut engine, save, "password.set", &password(&long));
+    assert_eq!(past["outcome"], "too_long", "{past}");
+    assert_eq!(past["account"]["hash"], kept, "{past}");
+    assert_eq!(past["normal"]["password"], "", "{past}");
+    let past_attempt = told(&mut engine, save, "password.attempt", &password(&long));
+    assert_eq!(past_attempt["outcome"], "too_long", "{past_attempt}");
+    assert_eq!(past_attempt["valid"], false, "{past_attempt}");
+    assert!(
+        host.lock().expect("the host").take_starts().is_empty(),
+        "a refused text reaches no host"
+    );
+}
+
 /// docs/adr/0109, D17: the signing and sealing machine built with its records'
 /// bounds moved (`static_datamodel_large`, built with `--limit
 /// cose_payload=8192` and its neighbours) signs a payload at the moved bound and

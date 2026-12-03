@@ -38,6 +38,11 @@ sce-forge-runtime = { path = "../forge-runtime" }
 # An algorithm that returns a list answers in the owned list this leaf crate
 # holds, which a machine that assigns one names by path.
 sce-portable-bytes = { path = "../portable-bytes" }
+# A machine that normalises a text, or tests whether one is normalised or
+# stabilised, calls the normal forms of the pinned Unicode data this crate
+# holds, and asserts at compile time that it holds the version the machine was
+# built against (docs/adr/0188, D5). `no_std`, so a wasm32 build takes it.
+sce-rust-regexp = { path = "../regexp" }
 # `float_roundtrip` makes a JSON real parse to the nearest double, as the
 # conformance harness's own parse does (backends/rust/forge-conformance).
 serde_json = { version = "1", features = ["float_roundtrip"] }

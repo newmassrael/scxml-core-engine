@@ -36,6 +36,11 @@ sce-forge-runtime = { path = "../forge-runtime" }
 # An algorithm that returns a list answers in the owned list this leaf crate
 # holds, which the static machines that assign one name by path.
 sce-portable-bytes = { path = "../portable-bytes" }
+# A machine that normalises a text, or tests whether one is normalised or
+# stabilised, calls the normal forms of the pinned Unicode data this crate
+# holds, and asserts at compile time that it holds the version the machine was
+# built against (docs/adr/0188, D5).
+sce-rust-regexp = { path = "../regexp" }
 linkme = { workspace = true }
 # No `log` entry, deliberately. Nothing hand-written here calls it — the
 # line existed only because generated machines emitted a bare `log::error!`

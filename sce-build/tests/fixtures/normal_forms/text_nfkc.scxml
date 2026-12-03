@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0149, D5; docs/adr/0188): a machine that
+  normalises the text an event hands it and tests it by the pinned Unicode
+  data, a fixture of the Rust lane alone. Every other lane refuses the five
+  operations by name before its emitter is reached (docs/adr/0188, D5), so the
+  machine is generated into the Rust tree by a generation of its own and
+  driven by backends/rust/scenarios/tests/a_text_is_normalised_by_the_pinned_unicode_data.rs.
+
+  `text.given` hands it `text`, at most 64 bytes:
+
+    composed     its NFC, in a place of 192 bytes, three times 64: proven to fit
+    compatible   its NFKC, in a place of 704 bytes, eleven times 64: proven to fit
+    short        its NFKC again, in a place of 16 bytes: a checked store, which
+                 raises error.execution past 16 and ends the block, so
+                 `short` keeps what it held and `refused` counts the failure
+    in_nfc, in_nfkc, stabilized   whether the text is in NFC, in NFKC, and
+                 whether none of its code points is unassigned
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="text_nfkc">
+  <sce:import kind="event-schema" src="schema_nfkc_text.scxml" as="Given"/>
+  <datamodel>
+    <data id="composed" sce:type="string[192]" expr="''" sce:direction="out"/>
+    <data id="compatible" sce:type="string[704]" expr="''" sce:direction="out"/>
+    <data id="short" sce:type="string[16]" expr="''" sce:direction="out"/>
+    <data id="in_nfc" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="in_nfkc" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="stabilized" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="refused" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="text.given">
+      <assign location="in_nfc" expr="is_nfc(_event.data.text)"/>
+      <assign location="in_nfkc" expr="is_nfkc(_event.data.text)"/>
+      <assign location="stabilized" expr="is_stabilized(_event.data.text)"/>
+      <assign location="composed" expr="nfc(_event.data.text)"/>
+      <assign location="compatible" expr="nfkc(_event.data.text)"/>
+      <assign location="short" expr="nfkc(_event.data.text)"/>
+    </transition>
+    <transition event="error.execution">
+      <assign location="refused" expr="refused + 1"/>
+    </transition>
+  </state>
+</scxml>

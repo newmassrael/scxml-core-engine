@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The text `text_nfkc.scxml` normalises and tests: at most 64 bytes, so its NFC
+  is at most 192 and its NFKC at most 704 (docs/adr/0188, D6).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_nfkc_text"
+       sce:event-name="text.given">
+  <datamodel>
+    <data id="text" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

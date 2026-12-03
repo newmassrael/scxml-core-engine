@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The NFKC of a password or an attempt, which `password_nfkc.scxml` holds
+  between normalising it and handing it to its host: 2816 bytes, the 256 of
+  the text times the growth of NFKC at the pinned Unicode version, so the
+  normal form is proven to fit (docs/adr/0188, D6 and D8), and marked secret.
+  No event of this name is raised; the schema is the record's.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_nfkc_normal"
+       sce:event-name="password.normal">
+  <datamodel>
+    <data id="password" sce:type="string[2816]" sce:direction="in" sce:sensitivity="secret"/>
+  </datamodel>
+</scxml>

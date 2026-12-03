@@ -124,6 +124,33 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
+# Unicode data, a lane only Rust serves (every other lane refuses the five
+# operations by name), so their own directory, apart from the static_datamodel
+# fixtures every backend generates. text_nfkc writes a text's NFC and NFKC
+# into places proven to hold them and a third that does not, and tests it;
+# backends/rust/scenarios/tests/a_text_is_normalised_by_the_pinned_unicode_data.rs
+# drives it. password_nfkc hands a password's NFKC to the password host
+# features (docs/adr/0183); backends/rust/scenarios/tests/host_features.rs
+# drives it.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/normal_forms/text_nfkc.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/normal_forms/password_nfkc.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
 # tests/a_test_template_matches_its_values.rs matches against values (§11.4,
 # §11.9), with the records, enums and unions they name; the components

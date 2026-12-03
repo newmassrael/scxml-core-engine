@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A person's attempt at the password `password_nfkc.scxml` keeps the hash of,
+  normalised as the password was before it is verified: bounded and marked as
+  the password is.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_nfkc_attempt"
+       sce:event-name="password.attempt">
+  <datamodel>
+    <data id="password" sce:type="string[256]" sce:direction="in" sce:sensitivity="secret"/>
+  </datamodel>
+</scxml>
