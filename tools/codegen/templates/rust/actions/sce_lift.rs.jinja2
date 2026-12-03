@@ -1,9 +1,14 @@
 {# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
 {# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
 
-{# docs/adr/0087, section 2.1: read a text into a record of a schema, or keep
-   why it is not one as a refusal record. The statement is lowered ahead of the
-   template by `forge::static_lowering` and stored on `action.native_code`; it
-   raises nothing and cannot fail, so it ends no block. #}
+{# docs/adr/0087, section 2.1: read a text into a record of a schema, or by the
+   grammar of a text codec (docs/adr/0163, D12), or keep why it is not one as a
+   refusal record. The statement is lowered ahead of the template by
+   `forge::static_lowering` and stored on `action.native_code`; it raises
+   nothing and cannot fail, so it ends no block. #}
+{% if action.lift_codec %}
+// docs/adr/0163: <sce:lift text="{{ action.lift_text }}" codec="{{ action.lift_codec }}">
+{% else %}
 // docs/adr/0087: <sce:lift text="{{ action.lift_text }}" schema="{{ action.lift_schema }}">
+{% endif %}
 {{ action.native_code | rust_in_predicate }}

@@ -4596,24 +4596,35 @@ fn parse_scxml_action_body(
         a.action_type = "sce_append".to_string();
         a.location = undo(target, line.number)?;
         a.expr = undo(expr, line.number)?;
-    } else if let Some([text, schema, location, refusal]) =
+    } else if let Some(([text, read, location, refusal], by_codec)) =
         t.strip_prefix("lift ").and_then(|rest| {
-            // `lift <text> as <schema> into <location> else <refusal>`: each part is
-            // one name or path with no space in it (docs/adr/0087, section 2.1), so
-            // the keywords between them are where they split.
-            let (text, rest) = rest.split_once(" as ")?;
-            let (schema, rest) = rest.split_once(" into ")?;
+            // `lift <text> as <schema> into <location> else <refusal>`, or `by
+            // <codec>` in place of `as <schema>` (docs/adr/0163, D12): each part
+            // is one name or path with no space in it (docs/adr/0087, section
+            // 2.1), so the keywords between them are where they split.
+            let (text, rest, by_codec) = match rest.split_once(" as ") {
+                Some((text, rest)) => (text, rest, false),
+                None => {
+                    let (text, rest) = rest.split_once(" by ")?;
+                    (text, rest, true)
+                }
+            };
+            let (read, rest) = rest.split_once(" into ")?;
             let (location, refusal) = rest.split_once(" else ")?;
-            let parts = [text, schema, location, refusal];
+            let parts = [text, read, location, refusal];
             parts
                 .iter()
                 .all(|part| !part.is_empty() && !part.contains(' '))
-                .then_some(parts)
+                .then_some((parts, by_codec))
         })
     {
         a.action_type = "sce_lift".to_string();
         a.lift_text = undo(text, line.number)?;
-        a.lift_schema = undo(schema, line.number)?;
+        if by_codec {
+            a.lift_codec = undo(read, line.number)?;
+        } else {
+            a.lift_schema = undo(read, line.number)?;
+        }
         a.location = undo(location, line.number)?;
         a.lift_refusal = undo(refusal, line.number)?;
     } else if let Some((value, schema, location, refusal)) =

@@ -4191,10 +4191,19 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
         ]),
         // docs/adr/0087, section 2.1: each of the four is one name or path, with
         // no space in it, so each keyword selects the one after it.
-        "sce_lift" => out.line(&format!(
+        "sce_lift" if a.lift_codec.is_empty() => out.line(&format!(
             "lift {} as {} into {} else {}",
             text(&a.lift_text),
             text(&a.lift_schema),
+            text(&a.location),
+            text(&a.lift_refusal)
+        )),
+        // docs/adr/0163, D12: a lift by a text codec names the codec after `by`
+        // where a lift by schema names the schema after `as`.
+        "sce_lift" => out.line(&format!(
+            "lift {} by {} into {} else {}",
+            text(&a.lift_text),
+            text(&a.lift_codec),
             text(&a.location),
             text(&a.lift_refusal)
         )),
