@@ -258,7 +258,7 @@ fn two_lists_of_one_count_whose_second_is_lawful_are_paired_by_value() {
     assert_contains(
         name,
         &body,
-        "weights.get_or_insert_with(Default::default).refill_from(",
+        "weights.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(",
     );
     assert_contains(name, &body, "_out.head_h = cursor.settle(");
     assert_contains(name, &body, "links_weights: _m0");
@@ -330,4 +330,24 @@ fn a_decode_past_a_capacity_reads_its_frame_once() {
         "let mut _found_extensions = [false; ",
     );
     assert_contains("codec_chain_has_envelope", &body, "&mut _found_extensions)");
+}
+
+/// A gated list is installed empty where the value holds none and filled
+/// where it lies. Its `Default` is its fewest entries, built whole in the
+/// frame of the read and moved into the place, which the fill then empties:
+/// a whole list in the read's frame for a list of one entry or more
+/// (`scripts/codec_frame_probe.sh`).
+#[test]
+fn a_gated_list_is_installed_empty_before_it_is_filled_in_place() {
+    let name = "codec_tlv_chain_present_if_basic";
+    let body = eager_decode(name);
+    assert_contains(
+        name,
+        &body,
+        "_out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(",
+    );
+    assert!(
+        !body.contains("get_or_insert_with(Default::default)"),
+        "{name} installs a gated list as its default:\n{body}"
+    );
 }

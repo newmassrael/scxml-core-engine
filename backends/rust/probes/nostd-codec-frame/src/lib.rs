@@ -27,9 +27,10 @@
 //! frame that holds the arm, or the value, is refused by the same length.
 //!
 //! Three more write a gated list where a value holds it (`maybe`), through the
-//! three `Maybe` writes generated code calls on one: `get_or_insert_with` a
-//! read fills a list through, and `insert` and `set`. A write that took the
-//! list through its own frame, on the way in or out, holds a whole list there.
+//! three `Maybe` writes generated code calls on one: `get_or_insert_with` of
+//! the runtime's `Unfilled`, the empty chain a read installs before it fills
+//! it, and `insert` and `set`. A write that took the list through its own
+//! frame, on the way in or out, holds a whole list there.
 //!
 //! Two more entry points take a lent value into an owned one
 //! (`try_into_owned_in`), the chain codec's and the paired one's, and are read
@@ -50,8 +51,8 @@ use core::ffi::c_void;
 use core::mem::size_of;
 
 use sce_forge_runtime::codec::{
-    CodecError, Copying, HoldsBytes, HoldsList, Lent, Maybe, SceBytes, SceCursor, SceSink,
-    SliceSink,
+    Bounded, CodecError, Copying, HoldsBytes, HoldsList, Lent, Maybe, SceBytes, SceCursor,
+    SliceSink, Unfilled,
 };
 
 // The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
@@ -221,6 +222,10 @@ pub static SCE_CODEC_FRAME_PAIRED_LIST: [u8; size_of::<PairedList>()] =
 /// decode fills, and the `maybe` entry points write.
 type GatedList = Maybe<ResponseList>;
 
+/// A gated extension chain of one entry or more, as a reply holds it: the
+/// place a lent reply decode installs a chain in and fills it.
+type GatedChain = Maybe<Bounded<ResponseList, { usize::MAX }, 1>>;
+
 /// One inline list a gated list holds, as the length of this symbol: the
 /// ceiling of each write of a gated list.
 #[no_mangle]
@@ -351,16 +356,19 @@ pub unsafe extern "C" fn sce_codec_frame_reply_encode(
     }
 }
 
-/// Fill the gated list at `out` where it holds none, as a generated read
-/// does (`get_or_insert_with(Default::default)`), and answer its length.
+/// Install an empty chain in the gated chain at `out` where it holds none, as
+/// a generated read does before it fills the chain where it lies
+/// (`get_or_insert_with(Unfilled::unfilled)`), and answer its length. A chain
+/// holds one entry or more, so its `Default` is a list of one entry, which an
+/// install that made it would build whole in this frame and move.
 ///
 /// # Safety
 ///
-/// `out` points at a gated list of a response at the deployment [`Kit`].
+/// `out` points at a gated chain of a reply at the deployment [`Kit`].
 #[no_mangle]
 pub unsafe extern "C" fn sce_codec_frame_maybe_fill(out: *mut c_void) -> usize {
-    let out = &mut *out.cast::<GatedList>();
-    out.get_or_insert_with(Default::default).len()
+    let out = &mut *out.cast::<GatedChain>();
+    out.get_or_insert_with(Unfilled::unfilled).len()
 }
 
 /// Hold an empty list in the gated list at `out`, the list it held dropped,

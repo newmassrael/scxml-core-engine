@@ -31,7 +31,7 @@
 use core::marker::PhantomData;
 use core::ops::Deref;
 
-use crate::bounded::{Bounded, BoundedIter, Counted, Entries, Fewest};
+use crate::bounded::{Bounded, BoundedIter, Counted, Entries, Fewest, Unfilled};
 use crate::codec::CodecError;
 use crate::membership::Key;
 use crate::storage::{HeldList, SceList};
@@ -478,8 +478,9 @@ impl<L, A: Law, const MAX: usize, const MIN: usize> Lawful<Bounded<L, MAX, MIN>,
     /// hold what `fill` left to the law: a decode reads each entry under the
     /// state the law is in, so the entries it reads follow it.
     ///
-    /// On `Err` the list is its default, so it still follows its law, whatever
-    /// `fill` left. A list read past its capacity keeps the entries it held,
+    /// On `Err` the list holds its default entries, written where it lies, and
+    /// the start they follow from, so it still follows its law, whatever `fill`
+    /// left. A list read past its capacity keeps the entries it held,
     /// the first ones the frame gave, and they are held to the law, so a frame
     /// whose entries break it before the capacity is refused for that, as it
     /// is on a profile that holds more (docs/adr/0077 §7); held to it, they
@@ -500,9 +501,25 @@ impl<L, A: Law, const MAX: usize, const MIN: usize> Lawful<Bounded<L, MAX, MIN>,
             read => read,
         };
         if !matches!(filled, Ok(()) | Err(CodecError::CapacityExceeded)) {
-            *self = Self::default();
+            self.list.hold_fewest::<T>();
+            self.start = <Bounded<L, MAX, MIN> as Follows<A>>::start_of_first(&self.list);
         }
         filled
+    }
+}
+
+/// An empty list a fill follows ([`Unfilled`]), from the start an empty list
+/// follows from; [`Self::refill_from`] gives it the start the value says.
+impl<L: Unfilled + Follows<A>, A: Law> Unfilled for Lawful<L, A> {
+    #[inline]
+    fn unfilled() -> Self {
+        let list = L::unfilled();
+        let start = list.start_of_first();
+        Self {
+            start,
+            list,
+            law: PhantomData,
+        }
     }
 }
 
@@ -845,5 +862,28 @@ mod tests {
         assert_eq!(filled, Ok(()));
         assert!(list.start());
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn an_install_holds_no_entry_and_takes_the_start_its_fill_gives() {
+        let mut gated: crate::table::Maybe<Lawful<Bounded<List<Entry, 4>, 4, 1>, Every>> =
+            crate::table::Maybe::none();
+        let installed = gated.get_or_insert_with(Unfilled::unfilled);
+        assert_eq!(installed.len(), 0);
+        let filled = installed.refill_from(true, |v| {
+            v.push(e(true, 1)).map_err(|_| CodecError::TooManyElements)
+        });
+        assert_eq!(filled, Ok(()));
+        let held = gated.as_option().expect("the install holds the list");
+        assert!(held.start());
+        assert_eq!(held.len(), 1);
+    }
+
+    #[test]
+    fn a_refused_fill_of_a_list_of_one_entry_or_more_leaves_its_default() {
+        let mut list: Lawful<Bounded<List<Entry, 4>, 4, 1>, Every> = Unfilled::unfilled();
+        let filled = list.refill_from(true, |_| Ok(()));
+        assert_eq!(filled, Err(CodecError::NeedMoreBytes));
+        assert_eq!(list, Lawful::default());
     }
 }

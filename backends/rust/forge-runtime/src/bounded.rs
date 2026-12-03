@@ -260,6 +260,31 @@ impl<L: Fewest, const MAX: usize, const MIN: usize> Default for Bounded<L, MAX, 
     }
 }
 
+/// What a decode installs where a gated list held none, to fill it at once
+/// where it lies: an empty list whatever its fewest, of which only the count
+/// is written into the place. Every generated install is followed by its fill
+/// ([`Bounded::refill`], [`crate::law::Lawful::refill_from`]), which leaves the
+/// list inside its bounds whatever it answers, so the value is outside them
+/// only between the two calls.
+///
+/// [`Default`] is the fewest entries, built whole and returned: a list of one
+/// entry or more made that way is a whole list in the frame of the read that
+/// installs it, which the fill then empties (`scripts/codec_frame_probe.sh`).
+#[doc(hidden)]
+pub trait Unfilled {
+    /// The empty list a fill follows.
+    fn unfilled() -> Self;
+}
+
+impl<L: crate::storage::HeldList, const MAX: usize, const MIN: usize> Unfilled
+    for Bounded<L, MAX, MIN>
+{
+    #[inline]
+    fn unfilled() -> Self {
+        Self(<L as crate::storage::SceList<L::Entry>>::empty())
+    }
+}
+
 #[cfg(feature = "alloc")]
 impl<T: Default> Fewest for alloc::vec::Vec<T> {
     fn fewest<const MIN: usize>() -> Self {
@@ -456,14 +481,25 @@ impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
             Err(_) => false,
         };
         if !kept {
-            self.0.clear();
-            for _ in 0..MIN {
-                if self.0.try_push(T::default()).is_err() {
-                    unreachable!("a list's capacity holds its fewest entries");
-                }
-            }
+            self.hold_fewest::<T>();
         }
         filled
+    }
+
+    /// Hold the fewest entries the bounds admit, each the entry's default,
+    /// each written into the list where it lies: what a refused fill leaves,
+    /// which a list made by [`Default`] and moved in would hold in the frame
+    /// that made it.
+    pub(crate) fn hold_fewest<T: Default>(&mut self)
+    where
+        L: crate::storage::SceList<T>,
+    {
+        self.0.clear();
+        for _ in 0..MIN {
+            if self.0.try_push(T::default()).is_err() {
+                unreachable!("a list's capacity holds its fewest entries");
+            }
+        }
     }
 }
 
@@ -1851,6 +1887,30 @@ mod tests {
             Err(crate::codec::CodecError::InvalidUtf8)
         );
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn an_install_holds_no_entry_until_its_fill_and_the_fill_its_bounds() {
+        let mut gated: crate::table::Maybe<Bounded<List<u8, 4>, 4, 1>> =
+            crate::table::Maybe::none();
+        let installed = gated.get_or_insert_with(Unfilled::unfilled);
+        assert!(installed.is_empty());
+        installed
+            .refill(|v| {
+                v.push(5)
+                    .map_err(|_| unreachable!("a list of four holds one"))
+            })
+            .expect("one entry lies inside the bounds");
+        assert_eq!(gated.as_option().map(|l| l.as_slice()), Some(&[5u8][..]));
+        // A fill that leaves none after an install leaves the fewest default
+        // entries, as it does after any list.
+        let mut cut: crate::table::Maybe<Bounded<List<u8, 4>, 4, 1>> = crate::table::Maybe::none();
+        assert_eq!(
+            cut.get_or_insert_with(Unfilled::unfilled)
+                .refill(|_| Ok(())),
+            Err(crate::codec::CodecError::NeedMoreBytes)
+        );
+        assert_eq!(cut.as_option().map(|l| l.as_slice()), Some(&[0u8][..]));
     }
 
     /// A source whose entries are not the same on each walk: one entry on the

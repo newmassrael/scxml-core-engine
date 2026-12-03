@@ -14903,7 +14903,7 @@ fn rust_as_borrowed_field_into_stmt(
                      Some(_l) => {},\n            \
                      None => {out_ref} = {RUST_ABSENT},\n        \
                  }}",
-                project(&format!("{out_ref}.insert(Default::default())"), "_l")
+                project(&format!("{out_ref}.{RUST_INSTALL}"), "_l")
             )
         } else {
             format!("{};", project(&out_ref, &self_ref))
@@ -23376,11 +23376,16 @@ const CPP_INVALID_UTF8: &str = "return ::SCE::Forge::CodecError::InvalidUtf8;";
 /// reader (docs/adr/0128).
 const RUST_LIST_FULL: &str = "_full";
 
-/// How a storing Rust decode makes a gated list present before it fills it in
-/// place: the list the destination holds already, or, where it holds none, an
-/// empty one (docs/adr/0128). The fill clears it either way, so a destination
-/// that keeps its list from frame to frame has no whole list written over it.
-const RUST_INSTALL: &str = "get_or_insert_with(Default::default)";
+/// How a storing Rust decode, and a projection or a view's `into_builder` that
+/// fills a gated list, makes it present before it fills it in place: the list
+/// the destination holds already, or, where it holds none, an empty one
+/// (docs/adr/0128). The fill clears it either way, so a destination that keeps
+/// its list from frame to frame has no whole list written over it. The empty
+/// list is the runtime's `Unfilled`, whose count alone is written into the
+/// place, and not the list's `Default`: that is its fewest entries, built
+/// whole and moved in, a whole list in the frame of the read for a list of one
+/// entry or more (`scripts/codec_frame_probe.sh`).
+const RUST_INSTALL: &str = "get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled)";
 
 /// What a Rust decode stores in a gated field its gates leave off the wire:
 /// the absent value of what holds it, the runtime's `Maybe` for the value and

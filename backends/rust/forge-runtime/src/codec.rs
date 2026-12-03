@@ -336,7 +336,7 @@ pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};
 // (docs/adr/0065 §6 R5), spelled from the same path.
 pub use crate::bounded::{
     try_collect_bounded, Aligned, Bounded, BoundedIter, ByteRun, Bytes, Counted, Entries, Fewest,
-    FromEntries, Gathered, Text,
+    FromEntries, Gathered, Text, Unfilled,
 };
 pub use crate::membership::{
     place_first, place_first_in, Chain, Key, Kinds, OfKind, Placed, SkipAt, Slot, Slots, Without,

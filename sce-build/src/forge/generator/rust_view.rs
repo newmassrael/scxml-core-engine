@@ -1374,7 +1374,7 @@ pub(super) fn into_builder_list(id: &str, gated: bool, lawful: bool) -> String {
         let body = fill("                    ", "_l");
         format!(
             "match &self.{id} {{\n            \
-                 Some(_l) => _out.{id}.insert(Default::default()).{}|_vec| {{\n                    \
+                 Some(_l) => _out.{id}.{RUST_INSTALL}.{}|_vec| {{\n                    \
                      {body}\n                    \
                      Ok(())\n                \
                  }})?,\n            \
