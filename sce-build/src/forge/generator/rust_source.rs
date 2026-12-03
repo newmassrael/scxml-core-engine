@@ -5260,16 +5260,17 @@ impl<'a> Plan<'a> {
     }
 
     /// The write methods of the impl of the form trait for `form` (`None` for
-    /// the parts), by the form the build gives the codec: the owned value by
-    /// what its profile's `{Codec}Write` chooses, and every other by the
-    /// codec's table where the build reads it by one (docs/adr/0180, D5) and
-    /// by its printed body where it prints it.
+    /// the parts), by the form the build gives the codec: by the codec's table
+    /// where the build reads it by one (docs/adr/0180, D5), the owned value's
+    /// through its profile's `{Codec}Write`, which states the profile to the
+    /// table; and by its printed body where it prints it, which asks nothing
+    /// of a table, so a printed codec's write names no table's.
     fn form_writes(&self, form: Option<Form>) -> String {
         let params = self.input_params();
         let args = self.input_args();
         let result = self.write_result("K");
         let (name, over_param, over_arg) = self.write_names();
-        let body = if form == Some(Form::Owned) {
+        let body = if form == Some(Form::Owned) && self.input.table_route {
             format!(
                 "<S as {}Write>::write_by_form(self, w{args}{over_arg})",
                 self.name()

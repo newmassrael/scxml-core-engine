@@ -3732,7 +3732,10 @@ fn forge_a_chain_entry_writes_its_wire_from_its_parts_rust() {
 }
 
 /// An entry that takes a flag input is handed it by each caller, so it keeps
-/// the one printed writer over its forms and lowers nothing.
+/// the one printed writer over its forms and lowers nothing: no form of it is
+/// read into its parts on the way to its wire. Its parts are still what a
+/// consumer's value is made into (`{Codec}Parts::of`, docs/adr/0180 D5); that
+/// is the consumer's way in, not a lowering of the forms a chain hands it.
 #[test]
 fn forge_an_entry_with_an_input_keeps_its_generic_writer_rust() {
     let entry = render_golden_rust("codec_chain_flag_entry");
@@ -3741,8 +3744,12 @@ fn forge_an_entry_with_an_input_keeps_its_generic_writer_rust() {
         "codec_chain_flag_entry has no write_printed_in:\n{entry}"
     );
     assert!(
-        !entry.contains("write_parts_in") && !entry.contains("pub fn of<"),
+        !entry.contains("write_parts_in") && !entry.contains("fn lowered<"),
         "codec_chain_flag_entry lowers a source it cannot:\n{entry}"
+    );
+    assert!(
+        entry.contains("pub fn of<S: CodecChainFlagEntrySource + ?Sized>"),
+        "codec_chain_flag_entry makes no parts of a consumer's value:\n{entry}"
     );
 }
 
@@ -5264,8 +5271,9 @@ mod tests {
     );
     assert_eq!(
         impl_of(holder, "impl<S: ", "> CodecTableHolderWrite for S {"),
-        "impl<S: CodecTableHolderStorage> CodecTableHolderWrite for S {",
-        "the printed holder's write asks what only a table asks"
+        "impl<S: CodecTableHolderStorage + super::codec_table_record::CodecTableRecordWrite> CodecTableHolderWrite for S {",
+        "the printed holder's write asks what only a table asks, or not the write of \
+         the record it holds, the same trait in every build (docs/adr/0180, D5)"
     );
     let holder_stated = holder
         .lines()
@@ -5345,8 +5353,10 @@ fn a_cold_variant_decodes_and_writes_back_its_frames() {
 #[cfg(test)]
 mod tests {
     use crate::codec_cold_arm_number::CodecColdArmNumber;
-    use crate::codec_cold_arm_pair::CodecColdArmPair;
-    use crate::codec_cold_variant::{CodecColdVariant, CodecColdVariantVariant, CodecColdVariantWire};
+    use crate::codec_cold_arm_pair::{CodecColdArmPair, CodecColdArmPairParts};
+    use crate::codec_cold_variant::{
+        CodecColdVariant, CodecColdVariantEnvelopeParts, CodecColdVariantVariant, CodecColdVariantWire,
+    };
     use ::sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
 
     /// The bytes of an encode, whether it can refuse a value or not.
@@ -5389,9 +5399,12 @@ mod tests {
     fn an_arms_entry_writes_the_frame_of_a_value_that_holds_the_arm() {
         let frame: &[u8] = &[0x52, 0x07, 0x09, 0xAC, 0x02];
         let value = CodecColdVariant::decode(&mut SceCursor::new(frame)).expect("decode");
-        let pair = CodecColdArmPair { first: 9, second: 300 };
+        // The sender fills the parts of the fields beside the arm and of the
+        // arm's body (docs/adr/0180, D5).
+        let envelope = CodecColdVariantEnvelopeParts { header: value.header, id: value.id };
+        let pair = CodecColdArmPairParts { first: 9, second: 300 };
         let mut bytes = Vec::new();
-        let Ok(()) = CodecColdVariantWire::encode_codec_cold_arm_pair(&value, &pair, &mut VecSink::new(&mut bytes));
+        let Ok(()) = CodecColdVariantWire::encode_codec_cold_arm_pair(&envelope, &pair, &mut VecSink::new(&mut bytes));
         assert_eq!(bytes, frame.to_vec());
     }
 }
@@ -9336,8 +9349,12 @@ mod tests {
         .find(|(name, _)| name.contains("codec_open_bytes"))
         .expect("the codec's file")
         .1;
+    // The parts a sender fills hold it as a run of slices with no bound in
+    // bytes (docs/adr/0180, D5).
     assert!(
-        codec.contains("Bytes<'a, { usize::MAX }>"),
+        codec.contains(
+            "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, { usize::MAX }>"
+        ),
         "a byte string with no bound has one shape: {codec}"
     );
     assert!(
@@ -9470,7 +9487,7 @@ const OPEN_GATED_BYTES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// A gated byte string with no bound generates on every backend that grows,
-/// and in Rust as `Bytes<'a, { usize::MAX }>` and compiles; only C11, which holds it in an
+/// and in Rust, where its parts hold it as `Bounded<FrameRun<'a>, { usize::MAX }>`, compiles; only C11, which holds it in an
 /// array, asks for a capacity. The gated read once asked C11's question of its
 /// array on every backend and panicked on a field it had no number for.
 #[test]
@@ -9495,9 +9512,12 @@ fn a_gated_byte_string_with_no_bound_generates_on_every_backend_that_grows() {
     let code = &rust.files[0].1;
     // The gate decides the payload and the length together, so the value holds
     // them as the arms of one sum (docs/adr/0065 §6 R4b), the payload in it
-    // with no bound.
+    // with no bound, which the parts hold as a run of slices (docs/adr/0180,
+    // D5).
     assert!(
-        code.contains("::sce_forge_runtime::codec::Bytes<'a, { usize::MAX }>"),
+        code.contains(
+            "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, { usize::MAX }>"
+        ),
         "{code}"
     );
     rustc_run_generated_set(rust.files, "open_gated_bytes", "build", RustcProfile::Alloc)
