@@ -19,6 +19,11 @@
 //! - A seam of no abstract state has no state type, no initial state and no
 //!   abstraction function, and keeps its representation invariant; a seam of
 //!   no init has no init.
+//! - The Rust unit's checked caller (docs/adr/0170, the amendment of order
+//!   step 6, items 5 and 7) checks the clauses that read only an operation's
+//!   parameters and result, and the time it returns within, and leaves the
+//!   clauses over the abstract state or the world to the body's proof; an
+//!   operation over a handle is no call.
 
 use std::path::{Path, PathBuf};
 
@@ -319,4 +324,69 @@ fn a_seam_of_no_state_keeps_its_invariant_alone() {
     assert!(!unit.contains("fn init("), "{unit}");
     let header = probe(operation, Language::C11).expect("C11 generates the seam");
     assert!(!header.contains("probe_init("), "{header}");
+}
+
+/// A caller checks each clause that reads only the operation's parameters and
+/// its result, before the body runs for a precondition and after for a
+/// postcondition, and the time the call took; a clause over the abstract state
+/// is the body's proof's, and is not checked at the call.
+#[test]
+fn a_call_checks_the_clauses_over_its_parameters_and_result() {
+    let operation = r#"  <sce:state>
+    <sce:field name="held" type="uint16" initial="0"/>
+  </sce:state>
+  <sce:operation name="reserve" result="uint16">
+    <sce:param name="wanted" type="uint16"/>
+    <sce:returns within="500us"/>
+    <sce:require cond="wanted &gt; 0"/>
+    <sce:ensure cond="result &lt;= wanted"/>
+    <sce:ensure cond="held === old(held) + result"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    for expected in [
+        "pub trait ProbeCalls: sce_sealed::Sealed {",
+        "fn reserve(&mut self, wanted: u16) -> Result<u16, ProbeFault>;",
+        "if !((wanted as i128) > 0i128) {",
+        "clause: \"requires wanted > 0\",",
+        "if sce_took > 500 {",
+        "if !((result as i128) <= (wanted as i128)) {",
+        "clause: \"ensures result <= wanted\",",
+        "impl<T, W, C> ProbeCalls for ProbeCaller<T, W, C>",
+    ] {
+        assert!(
+            source.contains(expected),
+            "the caller lacks `{expected}`:\n{source}"
+        );
+    }
+    assert!(
+        !source.contains("ensures held"),
+        "a clause over the abstract state is checked at the call:\n{source}"
+    );
+}
+
+/// An operation over a handle is no call a machine makes: the handle is the
+/// world's, so the checked calls hold only the operations of values.
+#[test]
+fn an_operation_over_a_handle_is_no_call() {
+    let operations = r#"  <sce:world>
+    <sce:handle name="frame_buffer"/>
+  </sce:world>
+  <sce:operation name="give_back">
+    <sce:param name="buffer" type="handle:frame_buffer"/>
+  </sce:operation>
+  <sce:operation name="count" result="uint8"/>"#;
+    let source = probe(operations, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    let calls = source
+        .split("pub trait ProbeCalls")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .unwrap_or_else(|| panic!("no checked calls:\n{source}"));
+    assert!(
+        calls.contains("fn count(&mut self) -> Result<u8, ProbeFault>;"),
+        "the operation of a value is a call:\n{calls}"
+    );
+    assert!(
+        !calls.contains("fn give_back("),
+        "the operation over a handle is a call:\n{calls}"
+    );
 }

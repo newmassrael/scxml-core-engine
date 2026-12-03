@@ -104,7 +104,7 @@ const LOCAL_NAMES: &[(&str, &str)] = &[
 /// What a contract's value is in the harness, which decides how a name of it
 /// is read and how two of it are compared.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Shape {
+pub(super) enum Shape {
     Bool,
     Int,
     Enum,
@@ -128,7 +128,7 @@ impl Shape {
         }
     }
 
-    fn of(ty: &SeamType) -> Self {
+    pub(super) fn of(ty: &SeamType) -> Self {
         match ty.value() {
             Some(value) => Shape::of_value(value),
             None => Shape::Handle,
@@ -147,7 +147,7 @@ impl Shape {
 
 /// A name a contract reads: its Rust identifier and its shape.
 #[derive(Debug, Clone)]
-struct Named {
+pub(super) struct Named {
     ident: String,
     shape: Shape,
 }
@@ -155,7 +155,7 @@ struct Named {
 /// Where the names of one contract are read: the fields it reads bare, after
 /// the call (`now`) and inside `old` (`then`); the world state's fields as
 /// `world.<field>` likewise; its parameters; and its result.
-struct Reading<'r> {
+pub(super) struct Reading<'r> {
     bare: &'r BTreeMap<String, Named>,
     bare_now: &'r str,
     bare_then: &'r str,
@@ -166,11 +166,35 @@ struct Reading<'r> {
     result: Option<Shape>,
 }
 
-/// The translation of a contract's condition into Rust.
-struct Translator<'t> {
+impl<'r> Reading<'r> {
+    /// The names a clause checked at a call reads (docs/adr/0170, the amendment
+    /// of order step 6, item 5): the operation's parameters, as `params` holds
+    /// them, and its result, of `result`'s shape where it answers one. No field
+    /// is read, so `none`, the empty map, stands for both kinds of field.
+    pub(super) fn at_the_call(
+        params: BTreeMap<String, Named>,
+        result: Option<Shape>,
+        none: &'r BTreeMap<String, Named>,
+    ) -> Self {
+        Self {
+            bare: none,
+            bare_now: "",
+            bare_then: "",
+            world: none,
+            world_now: "",
+            world_then: "",
+            params,
+            result,
+        }
+    }
+}
+
+/// The translation of a contract's condition into Rust. `enums` are the
+/// aliases of the seam's enumerations, whose variants a condition names.
+pub(super) struct Translator<'t> {
     m: &'t SeamModel,
     l: &'t LangCtx,
-    enums: &'t BTreeMap<String, Enumeration>,
+    enums: &'t BTreeSet<String>,
 }
 
 /// A translated expression: its Rust text and its shape.
@@ -179,9 +203,15 @@ struct Term {
     shape: Shape,
 }
 
-impl Translator<'_> {
+impl<'t> Translator<'t> {
+    /// The translation of the contracts of `m`, its enumerations' variants
+    /// named as `l` names them.
+    pub(super) fn new(m: &'t SeamModel, l: &'t LangCtx, enums: &'t BTreeSet<String>) -> Self {
+        Self { m, l, enums }
+    }
+
     /// `clause` as one Rust condition.
-    fn condition(
+    pub(super) fn condition(
         &self,
         clause: &ContractClause,
         reading: &Reading<'_>,
@@ -275,7 +305,7 @@ impl Translator<'_> {
                     )),
                     None => Err(self.untranslated(node, cond, &format!("`world.{property}`"))),
                 },
-                ExprKind::Ident(alias) if self.enums.contains_key(alias) => Ok(Term {
+                ExprKind::Ident(alias) if self.enums.contains(alias) => Ok(Term {
                     code: variant(self.l, alias, property),
                     shape: Shape::Enum,
                 }),
@@ -383,7 +413,7 @@ impl Translator<'_> {
     /// The fields `clauses` name outside `old`, of `fields` read bare and of
     /// the world: what a world call chooses anew, and what an operation's frame
     /// leaves out.
-    fn named(
+    pub(super) fn named(
         &self,
         clauses: &[ContractClause],
         fields: &BTreeSet<&str>,
@@ -403,7 +433,7 @@ impl Translator<'_> {
                 &tree,
                 fields,
                 &params,
-                &|alias| self.enums.contains_key(alias),
+                &|alias| self.enums.contains(alias),
                 &mut bare,
                 &mut world,
             );
@@ -424,7 +454,7 @@ fn message(text: String) -> String {
 }
 
 /// A contract's condition on one line, as a message quotes it.
-fn quoted(clause: &ContractClause) -> String {
+pub(super) fn quoted(clause: &ContractClause) -> String {
     clause.cond.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -445,7 +475,7 @@ fn shapes(fields: &[SeamField]) -> BTreeMap<String, Named> {
 }
 
 /// The parameters `params` by their document names, each taken in `scope`.
-fn param_shapes(
+pub(super) fn param_shapes(
     params: &[SeamParam],
     scope: &mut Scope<'_>,
     of: &str,
@@ -513,7 +543,8 @@ pub(super) fn render_seam_harness_rust(
     let operations_trait = names.operations_trait();
     let state_type = names.state_type();
     let abstraction_trait = names.abstraction_trait();
-    let translator = Translator { m, l: &l, enums };
+    let enum_aliases: BTreeSet<String> = enums.keys().cloned().collect();
+    let translator = Translator::new(m, &l, &enum_aliases);
 
     // The module's names: the seam's unit's, brought in whole, the units of its
     // enumerations, and the harness's own.

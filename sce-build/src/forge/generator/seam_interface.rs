@@ -18,6 +18,7 @@
 //! | the operations | the trait `<Seam><W>`, `init` among them | `<seam>_init` and `<seam>_<operation>` |
 //! | the abstract state | the struct `<Seam>State` | `<seam>_state_t` |
 //! | the abstraction | the trait `<Seam>Abstraction` | `<seam>_abstract` and `<seam>_invariant` |
+//! | the checked call | `<Seam>Calls`, `<Seam>Caller` and `<Seam>Fault` | (docs/adr/0170, order step 4) |
 //!
 //! A handle is an abstract type (Mitchell and Plotkin, "Abstract types have
 //! existential type", 1988): the world chooses its representation, and a body,
@@ -281,8 +282,13 @@ pub(super) struct RustNames {
 
 impl RustNames {
     pub(super) fn of(m: &SeamModel) -> Self {
+        Self::named(&m.name)
+    }
+
+    /// The names of the interface of the seam whose document is named `name`.
+    pub(super) fn named(name: &str) -> Self {
         Self {
-            pascal: filters::to_pascal_case(m.name.clone()),
+            pascal: filters::to_pascal_case(name.to_string()),
         }
     }
 
@@ -304,6 +310,22 @@ impl RustNames {
     /// The trait of the abstraction, `<Seam>Abstraction`.
     pub(super) fn abstraction_trait(&self) -> String {
         format!("{}Abstraction", self.pascal)
+    }
+
+    /// The breach of a call, `<Seam>Fault` (docs/adr/0170, the amendment of
+    /// order step 6, item 7).
+    pub(super) fn fault_type(&self) -> String {
+        format!("{}Fault", self.pascal)
+    }
+
+    /// The trait of the checked calls, `<Seam>Calls`.
+    pub(super) fn calls_trait(&self) -> String {
+        format!("{}Calls", self.pascal)
+    }
+
+    /// The checked caller, `<Seam>Caller`.
+    pub(super) fn caller_type(&self) -> String {
+        format!("{}Caller", self.pascal)
     }
 
     /// The associated type of the world's trait a handle named `handle` is.
@@ -459,6 +481,102 @@ pub(crate) fn seam_rust_names(m: &SeamModel, imports: &[ImportContext]) -> SeamR
     }
 }
 
+/// The module that seals `<Seam>Calls`, so that the checked caller is its one
+/// implementation (docs/adr/0170, the amendment of order step 6, item 7).
+const SEALED_MODULE: &str = "sce_sealed";
+
+/// Whether a machine calls `ty` across the seam: a value, which the caller
+/// passes and answers as it is; a handle is the world's alone.
+fn crosses_a_call(ty: &SeamType) -> bool {
+    ty.value().is_some()
+}
+
+/// The operations of `m` a machine calls (the amendment of order step 6,
+/// item 7), each as the checked caller writes it: its parameters, its result,
+/// the clauses checked before and after the body runs and the time it returns
+/// within.
+fn caller_items(
+    m: &SeamModel,
+    l: &LangCtx,
+    names: &RustNames,
+) -> Result<Vec<serde_json::Value>, ForgeError> {
+    use super::seam_harness::{param_shapes, quoted, Reading, Shape, Translator};
+    let enum_aliases: std::collections::BTreeSet<String> =
+        m.enum_aliases().into_iter().map(str::to_string).collect();
+    let translator = Translator::new(m, l, &enum_aliases);
+    let state_names: std::collections::BTreeSet<&str> =
+        m.state.iter().map(|f| f.name.as_str()).collect();
+    let no_fields = BTreeMap::new();
+    let mut items = Vec::new();
+    for op in m.operations.iter().filter(|op| {
+        op.params.iter().all(|p| crosses_a_call(&p.sce_type))
+            && op.result.iter().all(crosses_a_call)
+    }) {
+        let what = format!("the operation `{}`", op.name);
+        let mut scope = Scope::new(m, Language::Rust);
+        for (local, role) in [
+            ("self", "the caller"),
+            (crate::forge::contract::RESULT, "the call's result"),
+            ("sce_started", "the time the call began"),
+            ("sce_took", "the time the call took"),
+        ] {
+            scope.hold(local, role.to_string());
+        }
+        let shapes = param_shapes(&op.params, &mut scope, &what)?;
+        let spelled = names.params(l, &op.params, &mut Scope::new(m, Language::Rust), &what)?;
+        let checked = |clauses: &[ContractClause], word: &str, result: Option<Shape>| {
+            let reading = Reading::at_the_call(shapes.clone(), result, &no_fields);
+            let mut checks = Vec::new();
+            for clause in clauses {
+                // A clause that reads the abstract state or the world is the
+                // body's proof's (D4), and is not checked at the call.
+                let (bare, world) =
+                    translator.named(std::slice::from_ref(clause), &state_names, &op.params)?;
+                if !bare.is_empty() || !world.is_empty() {
+                    continue;
+                }
+                checks.push(serde_json::json!({
+                    "rust": translator.condition(clause, &reading)?,
+                    "clause": format!("{:?}", format!("{word} {}", quoted(clause))),
+                }));
+            }
+            Ok::<_, ForgeError>(checks)
+        };
+        let requires = checked(&op.requires, "requires", None)?;
+        let ensures = checked(&op.ensures, "ensures", op.result.as_ref().map(Shape::of))?;
+        items.push(serde_json::json!({
+            "doc": rust_doc(&[vec![format!(
+                "The operation `{}`, checked at the call: a breach of a clause that \
+                 reads only its parameters and its result{} is a [`{}`].",
+                op.name,
+                if op.returns_within_us.is_some() {
+                    ", or a return later than it is due,"
+                } else {
+                    ""
+                },
+                names.fault_type()
+            )]]),
+            "ident": snake(&op.name),
+            "operation": format!("{:?}", op.name),
+            "params": spelled,
+            "arguments": op
+                .params
+                .iter()
+                .map(|p| format!(", {}", snake(&p.name)))
+                .collect::<String>(),
+            "has_result": op.result.is_some(),
+            "returns": op
+                .result
+                .as_ref()
+                .map_or_else(|| "()".to_string(), |ty| names.slot(l, ty)),
+            "requires": requires,
+            "ensures": ensures,
+            "within_us": op.returns_within_us,
+        }));
+    }
+    Ok(items)
+}
+
 /// An item of a trait: its documentation lines and its declaration.
 fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
     serde_json::json!({ "doc": doc, "decl": decl })
@@ -493,6 +611,16 @@ pub(super) fn render_seam_rust(
     module.take(
         &abstraction_trait,
         "the trait of the abstraction".to_string(),
+    )?;
+    let fault_type = names.fault_type();
+    let calls_trait = names.calls_trait();
+    let caller_type = names.caller_type();
+    module.take(&fault_type, "the breach of a call".to_string())?;
+    module.take(&calls_trait, "the trait of the checked calls".to_string())?;
+    module.take(&caller_type, "the checked caller".to_string())?;
+    module.take(
+        SEALED_MODULE,
+        "the module that seals the checked calls".to_string(),
     )?;
     let mut byte_strings = Vec::with_capacity(bounds.len());
     for bound in &bounds {
@@ -642,6 +770,14 @@ pub(super) fn render_seam_rust(
     );
     ctx.insert("state_fields".into(), serde_json::json!(state_fields));
     ctx.insert("abstraction_trait".into(), abstraction_trait.into());
+    ctx.insert("fault_type".into(), fault_type.into());
+    ctx.insert("calls_trait".into(), calls_trait.into());
+    ctx.insert("caller_type".into(), caller_type.into());
+    ctx.insert("sealed_module".into(), SEALED_MODULE.into());
+    ctx.insert(
+        "call_items".into(),
+        serde_json::json!(caller_items(m, &l, &names)?),
+    );
     l.render(env, "seam", ctx)
 }
 
