@@ -182,7 +182,7 @@ fn a_lane_that_serves_no_normal_form_refuses_one_by_name() {
             "bool",
             "is_stabilized(name)",
             "is_stabilized",
-            "docs/adr/0188, D1",
+            "docs/adr/0188, D2",
         ),
     ] {
         let document = statechart(out_type, call);

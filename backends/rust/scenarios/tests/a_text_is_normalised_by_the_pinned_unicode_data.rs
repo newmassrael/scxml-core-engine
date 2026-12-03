@@ -105,7 +105,7 @@ fn the_longest_nfkc_is_held_in_its_proven_place_and_refused_by_a_shorter_one() {
 
 /// A code point the pinned data leaves unassigned makes a text unstabilised,
 /// and both forms keep it; a noncharacter is assigned to no character either,
-/// and is stabilised all the same (docs/adr/0188, D3). Turns red if
+/// and is stabilised all the same (docs/adr/0188, D2). Turns red if
 /// `is_stabilized` reads the General_Category alone (the noncharacter test in
 /// backends/rust/regexp/src/normal.rs), or reads no General_Category.
 #[test]

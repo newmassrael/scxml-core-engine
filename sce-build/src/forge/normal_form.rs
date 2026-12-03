@@ -85,7 +85,8 @@ impl NormalForm {
     pub(crate) fn record(self) -> &'static str {
         match self {
             NormalForm::Nfc | NormalForm::IsNfc => "docs/adr/0149, D5",
-            NormalForm::Nfkc | NormalForm::IsNfkc | NormalForm::IsStabilized => "docs/adr/0188, D1",
+            NormalForm::Nfkc | NormalForm::IsNfkc => "docs/adr/0188, D1",
+            NormalForm::IsStabilized => "docs/adr/0188, D2",
         }
     }
 }
