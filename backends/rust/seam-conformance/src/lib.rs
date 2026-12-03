@@ -20,4 +20,6 @@
 
 #![no_std]
 
+pub mod generated;
+
 pub mod stock_bodies;
