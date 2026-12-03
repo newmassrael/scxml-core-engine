@@ -25,6 +25,10 @@
 //   { tell: "arrived", peer, envelope, mark } envelope a Uint8Array; report what was kept with
 //                                             node.held(mark)
 //   { tell: "carried", count }                the server holds that many more accepted envelopes
+//   { tell: "refused", peer, envelope, status }
+//                                             the server refused an accepted envelope for good, by
+//                                             a status asking again does not change; the store
+//                                             let it go, and no page carries it again
 //
 // The lock is a convenience of one storage bucket and no fence (D5): a page may go on as the node
 // after another took the lock, and what must be one is therefore the store's. In this module that
@@ -509,6 +513,8 @@ class BrowserNode {
         });
       case "carried":
         return this.#carried(effect.envelopes.map(fromBase64));
+      case "refused":
+        return this.#refused(effect);
       case "unsent": {
         // What the page accepted stays the node's to carry until its server holds it (D6): it
         // goes to the core again, which carries it after the lane's wait. A node that stops
@@ -538,6 +544,26 @@ class BrowserNode {
     for (const number of released) this.#given.delete(number);
     this.#storeTask(() => this.#store.release(released)).then((done) => {
       if (done) this.#publish({ tell: "carried", count: released.length });
+    });
+  }
+
+  /**
+   * The server refused `envelope` for good (ADR 0181, D13): it is a dead letter. The store lets
+   * the oldest accepted one it is go, so no page carries it again, and once that is written the
+   * node publishes the refusal, once.
+   */
+  #refused({ peer, envelope, status }) {
+    const bytes = fromBase64(envelope);
+    const released = [];
+    for (const [number, given] of this.#given) {
+      if (sameBytes(given, bytes)) {
+        released.push(number);
+        break;
+      }
+    }
+    for (const number of released) this.#given.delete(number);
+    this.#storeTask(() => this.#store.release(released)).then((done) => {
+      if (done) this.#publish({ tell: "refused", peer, envelope: bytes, status });
     });
   }
 
