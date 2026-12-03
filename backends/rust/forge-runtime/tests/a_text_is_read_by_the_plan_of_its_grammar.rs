@@ -235,7 +235,7 @@ fn plan(tabulate: impl Fn(usize, &[Terminal]) -> bool) -> Plan<u32> {
             (Some(table), ends)
         };
         let tabulation = match table {
-            Some(table) if tabulate(at, *terminals) => {
+            Some(table) if tabulate(at, terminals) => {
                 let tabulated = Tabulated {
                     states_before,
                     index,
