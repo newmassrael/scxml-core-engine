@@ -1,7 +1,8 @@
 # ADR 0184 — An algorithm writes the text or byte string it returns into storage its caller holds
 
-- Status: Proposed (2026-12-03), under the owner's standing rule: the most long-term correct, textbook structure, cost
-  ignored, decided rather than asked. The first step, the refusal by name on every lane, is built (`d07a088702d`).
+- Status: Accepted (2026-12-03), under the owner's standing order to decide: the most long-term correct, textbook
+  structure, cost ignored, decided rather than asked. The first step, the refusal by name on every lane, is built
+  (`a9b19d1b7eb`).
 - Date: 2026-12-03
 - Extends:
   - ADR 0082 (an algorithm writes its list into storage its caller holds), whose destination this carries from a list
@@ -57,7 +58,7 @@ survey of the tree on 2026-12-03 found the following.
   lanes and C11 refuses it. The standard library's one text-building algorithm returns its ASCII text as `bytes[46]`
   (`stdlib/merge/hlc_text.scxml`) for that reason.
 
-Since `d07a088702d` every lane and the Interpreter refuse such a call by name
+Since `a9b19d1b7eb` every lane and the Interpreter refuse such a call by name
 (`static_lowering::text_call_unlowered`), where the lane's lowering of the document begins:
 "`F(…)`: an imported algorithm that returns a text has no rust lowering of the call yet".
 
@@ -106,7 +107,7 @@ whole texts and encoded scalar values holds UTF-8 with no check of the whole.
   machine holds it to `M` where it takes it, with the capacity failure every lane raises for a list past its bound.
   The Interpreter writes the call into the document's `<assign>` and holds it to the bound through its library. Each
   lane joins `ALGORITHM_TEXT_CALL_BACKENDS` in the change that gives it those spellings; until then it refuses the
-  call by the refusal of `d07a088702d`.
+  call by the refusal of `a9b19d1b7eb`.
 
 ### D2. A byte string parameter is lent as a view
 
@@ -181,7 +182,7 @@ bound a deployment chooses is read by name (ADR 0050). No attribute beside the t
 Each a commit with its test.
 
 1. The refusal by name on every lane and the Interpreter, and the probe of each lane
-   (`sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs`). Built: `d07a088702d`.
+   (`sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs`). Built: `a9b19d1b7eb`.
 2. This record.
 3. D1 on Rust, the algorithm's side: a text return written into the caller's destination, `SceString`'s `clear`
    and `assign_str`, an algorithm body's call of such an algorithm refused by name on Rust.
