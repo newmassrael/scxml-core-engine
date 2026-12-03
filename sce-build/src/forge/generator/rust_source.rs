@@ -1875,7 +1875,8 @@ struct Child {
     /// takes, as a field of a parent's parts names it.
     parts_type: String,
     /// Whether its parts are lowered from any form of it
-    /// ([`parts_of_source`]).
+    /// ([`parts_of_source`]): where the build prints it, whose own write
+    /// reads every form into them (`Plan::lowers_to_parts`).
     parts_of: bool,
 }
 
@@ -2514,7 +2515,9 @@ impl<'a> Plan<'a> {
             ),
             overrides_path: format!("super::{}::{}Overrides", import.namespace, import.type_name),
             parts_type: format!("super::{}::{}", import.namespace, parts_type_of(import)),
-            parts_of: import.codec_parts_of,
+            // A codec read by its table reads no form into its parts, so a
+            // parent lowers only a body the build prints.
+            parts_of: import.codec_parts_of && !import.rust_laid_out,
         })
     }
 
@@ -5206,9 +5209,13 @@ impl<'a> Plan<'a> {
 
     /// The write methods the form trait declares (docs/adr/0180, D5): the
     /// write of the value by the form the build gives the codec, with the
-    /// flags a parent sets where it has any, the count of its bytes, and, for
-    /// a codec whose printed body writes its parts alone, the value read into
-    /// them ([`Self::reads_into_parts`]).
+    /// flags a parent sets where it has any, and, for a codec whose printed
+    /// body writes its parts alone, the value read into them
+    /// ([`Self::lowers_to_parts`]). Each is one a printed body of the unit
+    /// calls: the codec's encode writes every form by `write_form`, and its
+    /// own printed write reads a form into its parts by `lowered`. A parent
+    /// that counts a body it holds counts its `write_form` into a sink that
+    /// counts (`measure_encoded`), so the trait carries no count of its own.
     fn form_write_items(&self) -> String {
         let params = self.input_params();
         let args = self.input_args();
@@ -5220,7 +5227,7 @@ impl<'a> Plan<'a> {
                    \x20   /// through this, whatever form the value is in.\n";
         if self.overridable().is_empty() {
             out.push_str(&format!(
-                "{doc}\x20   fn write_form<K: SceSink>(&self, w: &mut K{params}) -> {result};\n\n"
+                "{doc}\x20   fn write_form<K: SceSink>(&self, w: &mut K{params}) -> {result};\n"
             ));
         } else {
             let overrides = self.overrides_name();
@@ -5232,21 +5239,10 @@ impl<'a> Plan<'a> {
                  \x20   #[inline]\n\
                  \x20   fn write_form<K: SceSink>(&self, w: &mut K{params}) -> {result} {{\n\
                  \x20       self.write_form_in(w{args}, &{overrides}::default())\n\
-                 \x20   }}\n\n"
+                 \x20   }}\n"
             ));
         }
-        let (ret, run, answer) =
-            counted(&format!("self.write_form(&mut _c{args})"), self.may_fail());
-        out.push_str(&format!(
-            "\x20   /// The bytes [`Self::write_form`] writes, counted with nothing written.\n\
-             \x20   #[inline]\n\
-             \x20   fn count_form(&self{params}) -> {ret} {{\n\
-             \x20       let mut _c = ::sce_forge_runtime::codec::CountSink::new();\n\
-             \x20       {run}\n\
-             \x20       {answer}\n\
-             \x20   }}\n"
-        ));
-        if self.reads_into_parts() {
+        if self.lowers_to_parts() {
             out.push_str(&format!(
                 "\n\x20   /// The value read into the parts ([`{parts}`]), handed to `then`: the\n\
                  \x20   /// one form the printed body of a codec that lowers its values writes\n\
@@ -5290,7 +5286,7 @@ impl<'a> Plan<'a> {
              \x20       {body}\n\
              \x20   }}\n"
         );
-        if self.reads_into_parts() {
+        if self.lowers_to_parts() {
             out.push_str(&self.lowered_impl(form));
         }
         out
@@ -5345,7 +5341,7 @@ impl<'a> Plan<'a> {
     /// `lowered` of the form `form` (`None` for the parts, which are what it
     /// makes): the value's fields as the parts hold them, a byte string lent
     /// as the run of its one slice, and each body of its variant read into
-    /// the body's own parts, handed to `then` ([`Self::reads_into_parts`]).
+    /// the body's own parts, handed to `then` ([`Self::lowers_to_parts`]).
     fn lowered_impl(&self, form: Option<Form>) -> String {
         let head = format!(
             "\x20   fn lowered<R>(&self, then: impl FnOnce(&{}) -> R) -> R {{\n",
@@ -5504,7 +5500,7 @@ impl<'a> Plan<'a> {
         let mut writes = format!(
             "    #[inline]\n    fn {name}<K: SceSink>(&self, w: &mut K{params}{over_param}) -> {result} {{\n        (**self).{name}(w{args}{over_arg})\n    }}\n"
         );
-        if self.reads_into_parts() {
+        if self.lowers_to_parts() {
             writes.push_str(&format!(
                 "    fn lowered<R>(&self, then: impl FnOnce(&{}) -> R) -> R {{\n        (**self).lowered(then)\n    }}\n",
                 self.parts_anon()
@@ -5880,6 +5876,9 @@ impl<'a> Plan<'a> {
         let args = self.input_args();
         let inline = write_attribute(self.input.inline_encode);
         let result = self.write_result("K");
+        if self.lowers_to_parts() {
+            return self.lowered_write_functions(body);
+        }
         if self.overridable().is_empty() {
             return format!(
                 "\x20   /// [`Self::encode_form`] without the guard a parent has already made.\n\
@@ -5891,9 +5890,6 @@ impl<'a> Plan<'a> {
             );
         }
         let overrides = self.overrides_name();
-        if self.lowers_to_parts() {
-            return self.lowered_write_functions(body);
-        }
         format!(
             "\x20   /// [`Self::encode_form`] without the guard a parent has already made.\n\
              \x20   #[doc(hidden)]\n\
@@ -5911,43 +5907,68 @@ impl<'a> Plan<'a> {
         )
     }
 
-    /// Whether `write_printed_in` writes whatever form it is handed from the
-    /// codec's parts alone ([`Self::lowered_write_functions`]): a codec a chain
-    /// writes, with flags a parent sets, whose fields are numbers, text and
-    /// bytes, none gated, and whose variant's arms, if it has one, are codecs
-    /// whose parts are made from any form of them ([`parts_of_source`]). A chain
-    /// writes its entries from whatever form the parent's value holds them in,
-    /// the builder, the parts or the view, and each form was a copy of the
-    /// whole writer. A codec written inline (`Input::inline_encode`) has the
-    /// same structure, its parts writer marked to be inlined (docs/adr/0061: the
-    /// option changes the marks alone).
+    /// Whether the printed write reads whatever form it is handed into the
+    /// codec's parts once and writes the wire from them alone
+    /// ([`Self::lowered_write_functions`]): on the printed route, a codec whose
+    /// parts are made from any form of it ([`parts_of_source`]), which a parent
+    /// whose variant holds it lowers too, and a codec a chain writes, with flags
+    /// a parent sets, whose fields are numbers, text and bytes, none gated, and
+    /// whose variant's arms, if it has one, are codecs of the first kind. A
+    /// chain writes its entries from whatever form the parent's value holds
+    /// them in, the owned value, the view or the parts, and each form was a copy
+    /// of the whole writer (docs/adr/0058, amendment of 2026-11-25). A codec
+    /// written inline (`Input::inline_encode`) has the same structure, its
+    /// parts writer marked to be inlined (docs/adr/0061: the option changes the
+    /// marks alone). A codec read by its table writes every form by its table,
+    /// and reads none into its parts. The form trait's `lowered` is printed
+    /// for such a codec alone, whose own write calls it, so a parent that
+    /// lowers a body finds it and no unit prints it uncalled.
     fn lowers_to_parts(&self) -> bool {
-        !self.overridable().is_empty()
-            && self.m().flag_inputs.is_empty()
-            && self.encode.roles.groups.is_empty()
-            && self.m().fields.iter().all(flat_field)
-            && self.arms().iter().all(|arm| arm.child.parts_of)
+        !self.input.table_route
+            && (parts_of_source(self.m())
+                || (!self.overridable().is_empty()
+                    && self.m().flag_inputs.is_empty()
+                    && self.encode.roles.groups.is_empty()
+                    && self.m().fields.iter().all(flat_field)
+                    && self.arms().iter().all(|arm| arm.child.parts_of)))
     }
 
-    /// Whether a form of this codec is read into its parts (`lowered` of its
-    /// form trait): by its own write ([`Self::lowers_to_parts`]) or by a
-    /// parent's that lowers its variant's bodies ([`parts_of_source`]).
-    fn reads_into_parts(&self) -> bool {
-        parts_of_source(self.m()) || self.lowers_to_parts()
-    }
-
-    /// `write_printed` and `write_printed_in` of a codec that lowers what it
-    /// is handed ([`Self::lowers_to_parts`]): `write_printed_in` reads `src`
-    /// once into `{Codec}Parts` (`lowered` of its form), each body of its
-    /// variant into the body's own parts, and hands them to `write_parts_in`,
-    /// which writes the wire with `body`. The writer is then one function for
-    /// each sink, whatever the forms of the value.
+    /// `write_printed` (and `write_printed_in` where a parent sets a flag) of
+    /// a codec that lowers what it is handed ([`Self::lowers_to_parts`]): it
+    /// reads `src` once into `{Codec}Parts` (`lowered` of its form), each
+    /// body of its variant into the body's own parts, and hands them to the
+    /// parts writer, `write_parts` (`write_parts_in` with the flags), which
+    /// writes the wire with `body`. The writer is then one function for each
+    /// sink, whatever the forms of the value.
     fn lowered_write_functions(&self, body: &str) -> String {
         let form = &self.trait_name;
+        let params = self.input_params();
+        let args = self.input_args();
         let result = self.write_result("K");
-        let overrides = self.overrides_name();
         let parts = self.parts_anon();
         let inline = write_attribute(self.input.inline_encode);
+        if self.overridable().is_empty() {
+            // A codec no parent sets a flag of: its parts writer is marked as
+            // the build marks every write, and is one function for each sink
+            // whatever form it is handed.
+            return format!(
+                "\x20   /// [`Self::encode_form`] without the guard a parent has already made.\n\
+                 \x20   /// `src` is read once into its parts, whatever form it is in, and the\n\
+                 \x20   /// wire is written from that one form (`write_parts`).\n\
+                 \x20   #[doc(hidden)]\n\
+                 {inline}\
+                 \x20   pub fn write_printed<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K{params}) -> {result} {{\n\
+                 \x20       src.lowered(|_p| Self::write_parts(_p, w{args}))\n\
+                 \x20   }}\n\n\
+                 \x20   /// The wire of `src`, the one form every form of this codec is read\n\
+                 \x20   /// into: one writer for each sink, however many forms are written.\n\
+                 {inline}\
+                 \x20   fn write_parts<K: SceSink>(src: &{parts}, w: &mut K{params}) -> {result} {{\n\
+                 {body}\
+                 \x20   }}\n"
+            );
+        }
+        let overrides = self.overrides_name();
         // Out of line unless the build asks every write inlined: inlined into
         // `write_printed_in`, the writer is copied into each form of the value.
         let parts_mark = if self.input.inline_encode {
@@ -5959,8 +5980,8 @@ impl<'a> Plan<'a> {
             "\x20   /// [`Self::encode_form`] without the guard a parent has already made.\n\
              \x20   #[doc(hidden)]\n\
              {inline}\
-             \x20   pub fn write_printed<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\
-             \x20       Self::write_printed_in(src, w, &{overrides}::default())\n\
+             \x20   pub fn write_printed<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K{params}) -> {result} {{\n\
+             \x20       Self::write_printed_in(src, w{args}, &{overrides}::default())\n\
              \x20   }}\n\n\
              \x20   /// [`Self::write_printed`] with the flags a parent sets in place of the\n\
              \x20   /// ones `src` holds. `src` is read once into its parts, whatever form\n\
@@ -5968,15 +5989,15 @@ impl<'a> Plan<'a> {
              \x20   /// (`write_parts_in`).\n\
              \x20   #[doc(hidden)]\n\
              {inline}\
-             \x20   pub fn write_printed_in<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &{overrides}) -> {result} {{\n\
-             \x20       src.lowered(|_p| Self::write_parts_in(_p, w, over))\n\
+             \x20   pub fn write_printed_in<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
+             \x20       src.lowered(|_p| Self::write_parts_in(_p, w{args}, over))\n\
              \x20   }}\n\n\
              \x20   /// The wire of `src`, the one form every form of this codec is read\n\
              \x20   /// into: one writer for each sink, however many forms are written. It is\n\
              \x20   /// out of line unless every write is asked inlined (`--inline-encode`):\n\
              \x20   /// inlined into `write_printed_in`, it is copied into each form.\n\
              \x20   {parts_mark}\n\
-             \x20   fn write_parts_in<K: SceSink>(src: &{parts}, w: &mut K, over: &{overrides}) -> {result} {{\n\
+             \x20   fn write_parts_in<K: SceSink>(src: &{parts}, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
              {body}\
              \x20   }}\n"
         )
@@ -7015,17 +7036,17 @@ impl<'a> Plan<'a> {
         let child = self.child_of_plan(codec);
         let size = format!("_s_{}", self.accessor(body));
         let args = self.thread_args(codec, derived);
-        // The body's own count (`count_form` of its form trait): with nothing to
-        // handle for a body that cannot refuse, and its refusal passed on for one
-        // that can.
+        // The body's own write (`write_form` of its form trait) into a sink that
+        // counts: with nothing to handle for a body that cannot refuse, and its
+        // refusal passed on for one that can.
+        let write = format!("{}::write_form(_v, &mut _c{args})", child.trait_path);
+        let write = if refuses {
+            format!("{write}{};", self.child_write(codec, &body.id))
+        } else {
+            format!("let Ok(()) = {write};")
+        };
         let count = format!(
-            "{}::count_form(_v{args}){}",
-            child.trait_path,
-            if refuses {
-                self.child_write(codec, &body.id)
-            } else {
-                ""
-            }
+            "{{ let mut _c = ::sce_forge_runtime::codec::CountSink::new(); {write} _c.len() }}"
         );
         let read = self.read_src(body);
         lines.push(if body.present_if.is_some() {

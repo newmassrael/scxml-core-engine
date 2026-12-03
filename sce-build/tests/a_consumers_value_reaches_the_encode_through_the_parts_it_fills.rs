@@ -285,3 +285,124 @@ fn a_table_codec_whose_encode_refuses_records_each_refusal_its_table_makes() {
         "codec_present_if_checked is not written by its table alone:\n{code}"
     );
 }
+
+/// The codecs whose form traits once declared a method no writer of their
+/// unit called: a flat codec, a list and its entry, chains and their
+/// entries, a body and its holder, the arms of a variant and the entry that
+/// lowers them, and an entry each caller hands a flag.
+const UNITS: [&str; 20] = [
+    "codec_chain_flag_entry",
+    "codec_chain_prev_carrier",
+    "codec_chain_prev_entry",
+    "codec_chain_prev_gated",
+    "codec_repeat_basic",
+    "codec_repeat_elem",
+    "codec_repeat_flag_carrier",
+    "codec_tlv_chain_basic",
+    "codec_tlv_entry",
+    "codec_until_eof_basic",
+    "codec_repeat_unconditional_count",
+    "codec_zenoh_locator",
+    "codec_nested_body",
+    "codec_nested_parent",
+    "codec_zenoh_ext_unit",
+    "codec_zenoh_ext_zint",
+    "codec_zenoh_ext_zbuf",
+    "codec_zenoh_ext_entry",
+    "codec_chain_has_slice",
+    "codec_chain_has_envelope",
+];
+
+/// The file of the codec `name` alone, generated under `options`: the unit
+/// a build compiles its form trait in.
+fn unit_with(name: &str, options: &ForgeCompileOptions) -> String {
+    let path = resource_dir().join(format!("{name}.scxml"));
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
+    sce_build::compile_forge_with_imports(
+        &source,
+        DocumentLabel::symmetric(name),
+        Language::Rust,
+        &resource_dir(),
+        options,
+    )
+    .unwrap_or_else(|e| panic!("{name} generates for Rust: {e}"))
+    .files
+    .into_iter()
+    .find(|(file, _)| file.contains(name))
+    .unwrap_or_else(|| panic!("{name} generates a file of its own"))
+    .1
+}
+
+/// The methods each form trait of `code` declares, by the trait's name: the
+/// items of `pub trait {Codec}Form` and `pub trait {Codec}EnvelopeForm`.
+fn form_methods(code: &str) -> Vec<(String, String)> {
+    items(code, "pub trait ")
+        .into_iter()
+        .filter_map(|item| {
+            let name: String = item["pub trait ".len()..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            name.ends_with("Form").then_some((name, item))
+        })
+        .flat_map(|(name, item)| {
+            item.lines()
+                .filter_map(|line| line.strip_prefix("    fn "))
+                .map(|rest| {
+                    rest.chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect::<String>()
+                })
+                .map(|method| (name.clone(), method))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Every method a form trait declares is called by a printed body of the
+/// codec's own unit, with views and without: a method only a parent's unit
+/// called is dead code in every unit that holds the codec and not the
+/// parent, which a build that denies warnings refuses. A parent counts a body
+/// it holds by the body's `write_form` into a sink that counts, and a codec
+/// has `lowered` where its own write reads its forms into its parts.
+///
+/// Turns red where `form_write_items` of `rust_source.rs` declares a count
+/// of the form again, or `lowered` for a codec whose own write does not
+/// lower (`lowers_to_parts`), as for every codec a parent may lower.
+#[test]
+fn every_method_a_form_trait_declares_is_called_in_its_unit() {
+    for views in [false, true] {
+        let options = ForgeCompileOptions {
+            views,
+            ..ForgeCompileOptions::default()
+        };
+        for name in UNITS {
+            let code = unit_with(name, &options);
+            // A reference forwards each method to the value it names, which
+            // is no call of the method's own.
+            let calls = code.replace("(**self).", "");
+            let methods = form_methods(&code);
+            assert!(
+                !methods.is_empty(),
+                "{name} declares no form trait (views: {views}):\n{code}"
+            );
+            for (form, method) in methods {
+                assert!(
+                    calls.contains(&format!(".{method}("))
+                        || calls.contains(&format!("::{method}(")),
+                    "{form}::{method} of {name} is called by nothing in its unit (views: {views}):\n{code}"
+                );
+            }
+        }
+        // A codec a parent may lower lowers its own writes, so the `lowered`
+        // a parent calls is one its unit calls too.
+        for name in ["codec_zenoh_ext_zint", "codec_repeat_elem"] {
+            let code = unit_with(name, &options);
+            assert!(
+                code.contains("src.lowered(|_p| Self::write_parts(_p, w))"),
+                "{name}, whose parts are made from any form, does not write from them (views: {views}):\n{code}"
+            );
+        }
+    }
+}

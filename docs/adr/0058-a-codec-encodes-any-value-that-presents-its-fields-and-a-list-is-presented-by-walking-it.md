@@ -311,3 +311,8 @@ written inline (`--inline-encode`, ADR 0061) has the same structure, with `write
 in place of `#[inline(never)]`, so that option still changes the marks alone. A codec with a list, an embedded body,
 a gated field or a flag input keeps the generic writer, since a source does not make its parts without a slice or a
 binding of its own.
+
+ADR 0180 D5 carries this to every printed codec whose parts are made from any form of it: its write reads the form
+into its parts and calls one parts writer, `write_parts` (`write_parts_in` where a parent sets a flag), and a
+`write_parts` is marked as the build marks every write. A parent lowers a body through the body's own `lowered`, which
+the body's write calls too, so no unit holds it uncalled.

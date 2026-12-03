@@ -100,8 +100,13 @@
   holds the slices of a run and `Gathered` is removed (ADR 0171 decision 7); an arm whose body is parts makes the
   table that holds the variant one no frame is read into (`CodecTable::decodable`), as a list lent by its sender does;
   an entry each caller hands a flag input keeps the one printed writer over its forms and reads none of them into its
-  parts, which a consumer still fills by `{Codec}Parts::of`. D5 is stated for positional codecs: a
-  CBOR or a content-line codec, which no table states, keeps the writer over its source it had.
+  parts, which a consumer still fills by `{Codec}Parts::of`. The form trait declares only what a printed body of the
+  codec's own unit calls: a parent counts a body it holds by the body's `write_form` into a sink that counts, and a
+  printed codec whose parts are made from any form of it reads each form into them (`lowered`) and writes the wire from
+  them alone, which carries ADR 0058's amendment of 2026-11-25 from a chain's entries to every codec a parent may lower;
+  a codec read by its table reads no form into its parts, so a parent lowers only a body the build prints. D5 is
+  stated for positional codecs: a CBOR or a content-line codec, which no table states, keeps the writer over its
+  source it had.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
