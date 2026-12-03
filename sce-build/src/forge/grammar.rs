@@ -801,8 +801,8 @@ impl Conversion {
                         continue;
                     }
                     let to: Key = (read.step(state, byte), edge.to, written + out.len());
-                    if !parent.contains_key(&to) {
-                        parent.insert(to, Some((key, byte)));
+                    if let std::collections::btree_map::Entry::Vacant(slot) = parent.entry(to) {
+                        slot.insert(Some((key, byte)));
                         queue.push(to);
                     }
                 }
@@ -1257,8 +1257,8 @@ impl Follows<'_> {
                 ));
             }
             for (to, edge) in reached {
-                if !parent.contains_key(&to) {
-                    parent.insert(to, Some((reading, edge)));
+                if let std::collections::btree_map::Entry::Vacant(slot) = parent.entry(to) {
+                    slot.insert(Some((reading, edge)));
                     queue.push(to);
                 }
             }
