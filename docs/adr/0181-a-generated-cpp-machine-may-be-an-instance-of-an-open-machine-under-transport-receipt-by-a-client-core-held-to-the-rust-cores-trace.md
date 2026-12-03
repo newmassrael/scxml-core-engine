@@ -4,6 +4,7 @@
   scope (transport receipt; durable receipt not needed now). Proposed the same day, under the owner's standing rule (the most long-term correct structure, textbook in its
   foundations, cost ignored; decided rather than asked). Nothing of it is built. Each step of "Order of work" lands
   alone, with the tests that fail without it, in the lane it names.
+- Amended (2026-12-03) with step 5: the C++ client's own behaviours listed in D7, and step 10, which ends the first.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. The requirement: per-device clients generated
   for C++, whose number and names are not known when the system is deployed, reach a server whose Mesh core is Rust's.
@@ -221,6 +222,23 @@ sides:
   of `TABLE` is not covered, carried and not carried, by some case, so a row added in Rust without its case is red
   before C++ is asked to follow.
 
+**What the C++ client keeps of its own.** Three behaviours of the closed C++ client have no counterpart in the Rust
+core, and the generated C++ router relies on each. The C++ core keeps them as settings of its own
+(`CoreSettings::retry`, `tellsRefusedName` and `bearer`), every one off in every run of the corpus, so the replay
+compares the Rust core's behaviour and nothing else; the closed client is brought to the Rust core's everywhere else
+(step 5). Each is a listed exception with an end:
+
+1. **The retry policy** (deploy.yaml `retry:`, §16.7 row 3). The Rust core hands back what no `200` took
+   (`LinkEvent::Unsent`), and its router sends it again under the policy; the generated C++ router hands the policy to
+   its client, whose core puts back what may go again and raises row 3 for what may not. It ends with step 10.
+2. **Row 10 for a name the server refused.** The Rust core hands back what a `401` answered and tells nothing more;
+   the C++ core tells its router row 10 once per run of refusals, which the generated router raises. It ends when the
+   Rust core tells a refused name, or the C++ router reads one from what was handed back.
+3. **A bearer token read for each exchange.** The Rust core's `Authorization` is fixed when its client starts; the
+   C++ core asks its shell to draw the token with each exchange (`Credentials::bearerToken`), so a token the host
+   renews is used at once. It ends when the Rust core reads its credential per exchange, or the C++ router restarts
+   its client on a renewed token.
+
 The models stand. The protocol of an instance (`docs/formal/OpenInstances.tla`, ADR 0113 D8) and of freshness
 (`docs/formal/Freshness.tla`) does not change, and the C++ core is held to the Rust core's trace, which ADR 0115 D13
 holds to them. No proof is restated in C++.
@@ -359,6 +377,12 @@ each step commits whole.
    highest carried, 1 while nothing carried is numbered); the fence and `ClientEvents::fenced`; `Credentials` by pair,
    with its section of the migration guide; the trace corpus and its writer; the corpus of ids. Tests: the Rust writers
    (`workspace-tests`), the C++ replays and the ids (`cpp-suite`).
+   The closed client takes the Rust core's behaviour wherever the two part, each change named in the landing: the
+   first poll after a wait of no time; the headers in the Rust core's order, with no `Accept`; a send bounded by the
+   binding's `max_body_bytes` rather than a count, and a `413` handed back as any refusal is; readiness ended only
+   when the client was ready; a stop that hands back what waits and tells the server lost; an envelope that does not
+   decode handed on for the router to raise; a dated `Retry-After` waited until; a `200` that names no incarnation
+   taken nothing of. D7's exceptions stay.
 6. **The generator and the template** (D8, the router's half of D9). Tests: `sce-build/tests/mesh_error_format_json.rs`
    as D10 says (`workspace-tests`); a generated C++ instance router against a scripted client, a fence and a restart
    back to back, red if a fenced request is sent again, and the router's refusals of an id missing, malformed or not
@@ -381,9 +405,12 @@ each step commits whole.
    covers `sce-mesh-epoch` when it carries it, as the table says, and the C++ implementation of every row), the
    paragraph of key 21; `docs/SCE_ACCEPTED_SUBSET.md` §2.8; `docs/SCE_SERVER_DEPLOY.md` section 0; ADR 0113, ADR 0117
    and ADR 0109.
+10. **Retry in the C++ router.** The generated C++ router sends again under `retry:` what its client hands back, as the
+    Rust router does, and the C++ core's retry policy goes (D7's first exception). Tests: the router's retry cases
+    against a scripted client (`cpp-suite`); the corpus replay unchanged, since no run of it retries.
 
 Step 3 needs step 2. Step 5 needs steps 1 to 4, step 6 needs step 5, and step 7 needs step 6; step 8 may land after step
-5.
+5, and step 10 after step 6.
 
 ## Risks
 
