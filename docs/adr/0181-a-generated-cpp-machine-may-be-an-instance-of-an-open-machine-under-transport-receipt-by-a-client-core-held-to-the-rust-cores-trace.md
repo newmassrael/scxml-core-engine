@@ -1,6 +1,7 @@
 # ADR 0181 — A generated C++ machine may be an instance of an open machine: it joins, is fenced and joins again under transport receipt, by a client core held to the Rust core's trace
 
-- Status: Proposed (2026-12-03), under the owner's standing rule (the most long-term correct structure, textbook in its
+- Status: Accepted (2026-12-03) by the main session under the owner's standing rule, after the requester confirmed the
+  scope (transport receipt; durable receipt not needed now). Proposed the same day, under the owner's standing rule (the most long-term correct structure, textbook in its
   foundations, cost ignored; decided rather than asked). Nothing of it is built. Each step of "Order of work" lands
   alone, with the tests that fail without it, in the lane it names.
 - Date: 2026-12-03
