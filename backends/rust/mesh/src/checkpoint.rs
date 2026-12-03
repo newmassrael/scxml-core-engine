@@ -2140,6 +2140,68 @@ mod tests {
         );
     }
 
+    /// Durable receipt keeps one stream per peer name in each router, and
+    /// every session of a keyed pool sends under its machine's one name from
+    /// a router of its own (`peers::Machine::router`). Two such senders, each
+    /// with its own ids, number from the same first number: the receiver
+    /// takes the second's envelope for a repeat of the first's and drops it,
+    /// and its acknowledgement then releases the second's envelope, which it
+    /// never took in, so the second sender holds nothing to send again and
+    /// the envelope is lost. This is why the deployment keeps a pool's
+    /// durable receipt to an `https` binding the pool accepts, whose outbox
+    /// the store numbers whatever session wrote to it, and refuses it on any
+    /// other (`mesh/deploy-invalid-sessions`). Red once a durable stream is
+    /// told apart by its sending session, when that refusal can be narrowed.
+    #[test]
+    fn two_senders_under_one_name_share_one_durable_stream_and_one_loses_its_envelope() {
+        fn number(bytes: &[u8]) -> Option<u64> {
+            Envelope::decode(&mut SceCursor::new(bytes))
+                .unwrap()
+                .sequence_no
+        }
+        // Two sessions of one pool: the same machine, `ecu`, and ids told
+        // apart as two lives' are.
+        let mut first = durable_sender(0, 0, true);
+        let mut second = durable_sender(1, 0, true);
+        let mut hmi = durable_receiver();
+        first.send(&note("a"));
+        second.send(&note("b"));
+        for sender in [&mut first, &mut second] {
+            sender.checkpoint(1, saved(&[], Vec::new()), false).unwrap();
+            sender.durable(1);
+        }
+        let a = sent(&mut first);
+        let b = sent(&mut second);
+        assert_eq!((a.len(), b.len()), (1, 1), "each released its one envelope");
+        assert_ne!(a[0], b[0], "two envelopes");
+        assert_eq!(
+            (number(&a[0]), number(&b[0])),
+            (Some(1), Some(1)),
+            "each sender numbers from the stream's first number"
+        );
+
+        hmi.receive("ecu", a[0].clone());
+        assert_eq!(names(&mut hmi), ["a"]);
+        hmi.receive("ecu", b[0].clone());
+        assert!(
+            hmi.take_calls().is_empty(),
+            "the second sender's envelope is dropped as a repeat by its number"
+        );
+
+        hmi.checkpoint(1, saved(&[], Vec::new()), false).unwrap();
+        hmi.durable(1);
+        let receipts = sent(&mut hmi);
+        assert_eq!(receipts.len(), 1);
+        second.receive("hmi", receipts[0].clone());
+        second.environment_mut().now = 1_000;
+        second.tick();
+        assert!(
+            sent(&mut second).is_empty(),
+            "the acknowledgement released `b`, so it is never sent again"
+        );
+        assert!(second.is_quiet(), "the second sender holds nothing of `b`");
+    }
+
     /// On a durable ordered stream a gap is an envelope its sender still
     /// holds: it is never timed out, and what follows it waits for it.
     #[test]
