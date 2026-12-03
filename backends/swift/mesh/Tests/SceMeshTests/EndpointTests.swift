@@ -31,11 +31,29 @@ private final class Recorder: Transport {
         return nil
     }
 
+    /// What it sent with the attempts the endpoint handed it, until `handBack`.
+    private var queued: [(peer: String, bytes: [UInt8], attempts: Attempts)] = []
+
+    /// The sends made before each it sent, as the endpoint handed them, in order.
+    var made: [UInt32] = []
+
+    func transmitAttempt(peer: String, bytes: [UInt8], attempts: Attempts) -> TransportFailure? {
+        let failure = transmit(peer: peer, bytes: bytes)
+        if failure == nil {
+            queued.append((peer, bytes, attempts))
+            made.append(attempts.made)
+        }
+        return failure
+    }
+
     /// Hand back, as a link that closed before writing them, what it sent and has not handed back,
-    /// oldest first: the events a queueing transport tells.
+    /// oldest first, each with the attempts it was handed: the events a queueing transport tells.
     func handBack() -> [LinkEvent] {
-        defer { sent.removeAll() }
-        return sent.map { LinkEvent.unsent(peer: $0.peer, bytes: $0.bytes) }
+        defer {
+            queued.removeAll()
+            sent.removeAll()
+        }
+        return queued.map { LinkEvent.unsent(peer: $0.peer, bytes: $0.bytes, attempts: $0.attempts) }
     }
 }
 
@@ -300,6 +318,7 @@ private final class Host {
             #"{"errorName":"communication","reason":"deliveryExhausted","target":"hmi","transport":"wss","#
             + #""transport_error":"the link closed before the envelope was written","attempts":3}"#
         #expect(try ecu.takeEvents().map(\.metadata.data) == [exhausted])
+        #expect(ecu.transport.made == [0, 1, 2], "each send is handed the sends made before it")
         #expect(ecu.transport.sent.isEmpty, "sent again past the last retry")
         ecu.environment.now += 10_000
         ecu.endpoint.tick()

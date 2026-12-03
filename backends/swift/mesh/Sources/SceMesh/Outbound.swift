@@ -148,8 +148,10 @@ public enum AfterFailure: Equatable, Sendable {
     case giveUp(Signal)
 }
 
-/// One envelope's retry history: the sends made and the wait last chosen before jitter.
-public final class Attempts {
+/// One envelope's retry history: the sends made and the wait last chosen before jitter. A value, as the
+/// Rust core's is, since it travels with the envelope: to a transport that takes it into a queue of its
+/// own, and back with it should the transport not send it (docs/adr/0181, D12).
+public struct Attempts: Equatable, Sendable {
     /// Sends made so far.
     public private(set) var made: UInt32 = 0
     private var lastBackoffMs: Int64?
@@ -159,7 +161,7 @@ public final class Attempts {
     /// The send just made failed. `retryable` is the transport's reading of its failure; `draw` is a
     /// non-negative number the host drew uniformly for jitter, so two backends given the same draw
     /// wait the same time.
-    public func afterFailure(
+    public mutating func afterFailure(
         policy: RetryPolicy?, retryable: Bool, transportError: String?, draw: Int64
     ) throws -> AfterFailure {
         made += 1

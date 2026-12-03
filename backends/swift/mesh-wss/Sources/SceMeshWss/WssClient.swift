@@ -53,6 +53,10 @@ public struct WssConfiguration: Sendable {
     public init() {}
 }
 
+/// An envelope a closing link tells back, and the sends of it made before the one it left on
+/// (docs/adr/0181, D12).
+private typealias Left = (bytes: [UInt8], attempts: Attempts)
+
 /// One link to the server machine `server` at `base` (a `ws://` or `wss://` URL before the binding's
 /// path), as the machine `own`.
 ///
@@ -73,9 +77,10 @@ public final class WssClient: Transport, @unchecked Sendable {
         var keepalive: RepeatedTask?
         var nextSequence: UInt64 = 0
         /// What was handed to the socket and not yet written, oldest first: the envelope a closing link
-        /// tells back unsent, `nil` for an answer to one member of a causal group, which is never sent
-        /// again nor raised (docs/adr/0085, section 3.4).
-        var handed: [(sequence: UInt64, unsent: [UInt8]?)] = []
+        /// tells back unsent with the sends of it made before (docs/adr/0181, D12), `nil` for an answer
+        /// to one member of a causal group, which is never sent again nor raised (docs/adr/0085, section
+        /// 3.4).
+        var handed: [(sequence: UInt64, unsent: Left?)] = []
     }
 
     private let host: String
@@ -164,7 +169,13 @@ public final class WssClient: Transport, @unchecked Sendable {
     /// An envelope for the server, or for every other member of the group it realises: a frame that names
     /// no member.
     public func transmit(peer: String, bytes: [UInt8]) -> TransportFailure? {
-        send(peer: peer, member: nil, envelope: bytes)
+        transmitAttempt(peer: peer, bytes: bytes, attempts: Attempts())
+    }
+
+    /// As `transmit`, with the sends of the envelope made before this one, which a closing link tells
+    /// back with it (docs/adr/0181, D12).
+    public func transmitAttempt(peer: String, bytes: [UInt8], attempts: Attempts) -> TransportFailure? {
+        send(peer: peer, member: nil, envelope: bytes, attempts: attempts)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group the server realises
@@ -172,11 +183,12 @@ public final class WssClient: Transport, @unchecked Sendable {
     /// dialled by the group's name, in a link frame that names the member (§mesh-18.2). The relay forwards
     /// it over that member's link alone, and the member reads it under the group's name.
     public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
-        send(peer: peer, member: member, envelope: bytes)
+        send(peer: peer, member: member, envelope: bytes, attempts: nil)
     }
 
-    /// Write `envelope` on the link in a frame for `member` alone, or for the group when it is `nil`.
-    private func send(peer: String, member: String?, envelope: [UInt8]) -> TransportFailure? {
+    /// Write `envelope` on the link in a frame for `member` alone, or for the group when it is `nil`;
+    /// `attempts` are what a closing link tells back with an envelope for the group.
+    private func send(peer: String, member: String?, envelope: [UInt8], attempts: Attempts?) -> TransportFailure? {
         guard let message = LinkFrames.frame(envelope, member: member) else {
             return TransportFailure(
                 retryable: false, message: "the envelope to \(peer) is larger than a link frame holds")
@@ -187,7 +199,11 @@ public final class WssClient: Transport, @unchecked Sendable {
             }
             let sequence = state.nextSequence
             state.nextSequence += 1
-            state.handed.append((sequence, member == nil ? envelope : nil))
+            var unsent: Left?
+            if member == nil, let attempts = attempts {
+                unsent = (bytes: envelope, attempts: attempts)
+            }
+            state.handed.append((sequence, unsent))
             return (channel, sequence, state.generation)
         }
         guard let handed else {
@@ -213,7 +229,7 @@ public final class WssClient: Transport, @unchecked Sendable {
     /// The link ended, or never opened (the upgrade was refused, the dial failed): report what it
     /// left unwritten, then the loss, once per dial.
     private func lost(_ generation: Int, _ reason: String) {
-        let ended = state.withLockedValue { state -> (unsent: [[UInt8]], channel: (any Channel)?)? in
+        let ended = state.withLockedValue { state -> (unsent: [Left], channel: (any Channel)?)? in
             guard state.generation == generation, state.active else {
                 return nil
             }
@@ -229,8 +245,8 @@ public final class WssClient: Transport, @unchecked Sendable {
         }
         guard let ended else { return }
         ended.channel?.close(promise: nil)
-        for bytes in ended.unsent {
-            events(.unsent(peer: server, bytes: bytes))
+        for left in ended.unsent {
+            events(.unsent(peer: server, bytes: left.bytes, attempts: left.attempts))
         }
         events(.lost(peer: server, reason: reason))
     }

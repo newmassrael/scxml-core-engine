@@ -52,6 +52,20 @@ public protocol Transport: AnyObject {
     /// sends what `peer` carries, and says so: a member they were not meant for takes a change it holds
     /// as delivered already, so only the cost differs, never what a copy holds.
     func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure?
+
+    /// Move envelope bytes to `peer` as `transmit` does, with `attempts`, the sends of them made before
+    /// this one (docs/adr/0181, D12). A transport that answers at once keeps nothing of them and need not
+    /// say otherwise. One that takes the bytes into a queue of its own keeps them with what it queued and
+    /// hands them back with the bytes in `LinkEvent.unsent` should it not send them, so that the
+    /// endpoint counts that failure on from them rather than as a first one.
+    func transmitAttempt(peer: String, bytes: [UInt8], attempts: Attempts) -> TransportFailure?
+}
+
+extension Transport {
+    /// A transport that answers at once: `transmit`, the attempts kept nowhere.
+    public func transmitAttempt(peer: String, bytes: [UInt8], attempts: Attempts) -> TransportFailure? {
+        transmit(peer: peer, bytes: bytes)
+    }
 }
 
 /// What the core leaves to the host: the time, and the randomness an envelope id and a retry's jitter
@@ -380,22 +394,26 @@ public final class Endpoint {
         }
     }
 
-    /// A transmission the transport accepted and then could not complete: an envelope still queued on
-    /// a link that closed (SCE_MESH.md §mesh-18.3). It is that envelope's first failed send: sent again
-    /// on the binding's schedule, or given up as its row.
-    public func transmitFailed(peer: String, bytes: [UInt8], failure: TransportFailure) {
-        afterFailure(peer, bytes, Attempts(), failure)
+    /// A transmission the transport accepted and then could not complete (an envelope still queued on a
+    /// link that closed, SCE_MESH.md §mesh-18.3) with `attempts`, the sends of it made before this one,
+    /// as the transport was handed them (`Transport.transmitAttempt`). The failure is counted on from
+    /// them (docs/adr/0181, D12): sent again on the binding's schedule, or given up as its row once the
+    /// policy's retries are spent.
+    public func transmitFailed(peer: String, bytes: [UInt8], attempts: Attempts, failure: TransportFailure) {
+        afterFailure(peer, bytes, attempts, failure)
     }
 
-    /// Transmit `bytes` to `peer`; a failure waits out the binding's backoff or is given up as its row.
+    /// Transmit `bytes` to `peer`, handing the transport the sends of them made before; a failure waits
+    /// out the binding's backoff or is given up as its row.
     private func transmit(_ peer: String, _ bytes: [UInt8], _ attempts: Attempts) {
-        guard let failure = transport.transmit(peer: peer, bytes: bytes) else {
+        guard let failure = transport.transmitAttempt(peer: peer, bytes: bytes, attempts: attempts) else {
             return
         }
         afterFailure(peer, bytes, attempts, failure)
     }
 
-    private func afterFailure(_ peer: String, _ bytes: [UInt8], _ attempts: Attempts, _ failure: TransportFailure) {
+    private func afterFailure(_ peer: String, _ bytes: [UInt8], _ prior: Attempts, _ failure: TransportFailure) {
+        var attempts = prior
         let decided: AfterFailure
         do {
             decided = try attempts.afterFailure(

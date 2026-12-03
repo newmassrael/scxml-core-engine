@@ -50,31 +50,39 @@ import Testing
         maxRetries: 2, initialBackoffMs: 100, backoffMultiplier: 2.0, maxBackoffMs: 150, jitterPct: 0)
 
     @Test func withoutAPolicyTheFirstFailureIsFinal() throws {
-        let attempts = Attempts()
-        #expect(
-            try attempts.afterFailure(policy: nil, retryable: true, transportError: "reset", draw: 0)
-                == .giveUp(.sendFailed(transportError: "reset")))
+        var attempts = Attempts()
+        let decided = try attempts.afterFailure(policy: nil, retryable: true, transportError: "reset", draw: 0)
+        #expect(decided == .giveUp(.sendFailed(transportError: "reset")))
     }
 
     @Test func theBackoffGrowsToItsCapAndThenTheRetriesRunOut() throws {
-        let attempts = Attempts()
-        #expect(
-            try attempts.afterFailure(policy: policy, retryable: true, transportError: nil, draw: 0)
-                == .retryIn(waitMs: 100))
-        #expect(
-            try attempts.afterFailure(policy: policy, retryable: true, transportError: nil, draw: 0)
-                == .retryIn(waitMs: 150))
-        #expect(
-            try attempts.afterFailure(policy: policy, retryable: true, transportError: "gone", draw: 0)
-                == .giveUp(.deliveryExhausted(attempts: 3, transportError: "gone")))
+        var attempts = Attempts()
+        let first = try attempts.afterFailure(policy: policy, retryable: true, transportError: nil, draw: 0)
+        #expect(first == .retryIn(waitMs: 100))
+        let second = try attempts.afterFailure(policy: policy, retryable: true, transportError: nil, draw: 0)
+        #expect(second == .retryIn(waitMs: 150))
+        let third = try attempts.afterFailure(policy: policy, retryable: true, transportError: "gone", draw: 0)
+        #expect(third == .giveUp(.deliveryExhausted(attempts: 3, transportError: "gone")))
         #expect(attempts.made == 3)
     }
 
     @Test func aTerminalFailureIsNotRetried() throws {
-        let attempts = Attempts()
-        #expect(
-            try attempts.afterFailure(policy: policy, retryable: false, transportError: nil, draw: 0)
-                == .giveUp(.deliveryExhausted(attempts: 1, transportError: nil)))
+        var attempts = Attempts()
+        let decided = try attempts.afterFailure(policy: policy, retryable: false, transportError: nil, draw: 0)
+        #expect(decided == .giveUp(.deliveryExhausted(attempts: 1, transportError: nil)))
+    }
+
+    /// docs/adr/0181, D12: the history is a value, so the copy a transport keeps with what it queued is
+    /// the history as it was handed, whatever the endpoint counts after. Red if `Attempts` is a
+    /// reference again, shared between the endpoint and what the transport keeps.
+    @Test func aCopyKeepsTheHistoryItWasMadeFrom() throws {
+        var attempts = Attempts()
+        _ = try attempts.afterFailure(policy: policy, retryable: true, transportError: nil, draw: 0)
+        let kept = attempts
+        _ = try attempts.afterFailure(policy: policy, retryable: true, transportError: nil, draw: 0)
+        #expect(kept.made == 1)
+        #expect(attempts.made == 2)
+        #expect(kept != attempts)
     }
 }
 

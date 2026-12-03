@@ -14,8 +14,10 @@ public enum LinkEvent: Equatable, Sendable {
     /// A binary message from `peer`: one envelope's bytes.
     case received(peer: String, bytes: [UInt8])
 
-    /// An envelope queued for `peer` that the link closed before writing.
-    case unsent(peer: String, bytes: [UInt8])
+    /// An envelope queued for `peer` that the link closed before writing, with `attempts`, the sends of
+    /// it made before, as the endpoint handed them to the transport (`Transport.transmitAttempt`), so
+    /// that it counts this failure on from them (docs/adr/0181, D12).
+    case unsent(peer: String, bytes: [UInt8], attempts: Attempts)
 
     /// The link to `peer` closed, failed, or stopped answering pings; `reason` says which.
     case lost(peer: String, reason: String)
@@ -28,9 +30,9 @@ public func deliver(_ event: LinkEvent, to endpoint: Endpoint) {
         endpoint.peerReady(peer)
     case let .received(peer, bytes):
         endpoint.receive(peer: peer, bytes: bytes)
-    case let .unsent(peer, bytes):
+    case let .unsent(peer, bytes, attempts):
         endpoint.transmitFailed(
-            peer: peer, bytes: bytes,
+            peer: peer, bytes: bytes, attempts: attempts,
             failure: TransportFailure(retryable: true, message: "the link closed before the envelope was written"))
     case let .lost(peer, _):
         endpoint.peerNotReady(peer)
