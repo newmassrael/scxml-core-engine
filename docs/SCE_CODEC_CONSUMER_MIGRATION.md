@@ -5184,8 +5184,15 @@ what becomes of what the request carried. A generated router changes nothing for
   the credential as it then stands, that send counted; a second `401` of it is final. A binding without `retry:`
   therefore makes two sends before row 2.
 - **Rust: `LinkEvent::Refused(peer, envelope, attempts, status)`** is told for each envelope a final status refused.
-  The link gives it to the endpoint as a failure that is not retried. A host that matches `LinkEvent` exhaustively
-  adds its arm.
+  The link gives it to `Endpoint::peer_refused`, a failure that is not retried; a host that hands link events to its
+  endpoint itself calls that rather than `transmit_failed`. A host that matches `LinkEvent` exhaustively adds its
+  arm.
+- **A refused envelope under `receipt: durable` is a dead letter.** The Rust endpoint holds it no more and raises its
+  row once, where it was held and sent again for as long as its server refused it; a restore from a checkpoint sealed
+  after the refusal does not send it again.
+- **The browser node publishes `{ tell: "refused", peer, envelope, status }`** once its store let the envelope go,
+  where it published `{ tell: "refused", peer }` and kept the envelope to carry again. A page that keeps what it sent
+  until it is carried drops it on this event.
 - **C++: `ClientEvents::refused`** (`MeshEnvelope`, `RetryAttempts`, the words `HTTP <status>`) is told the same;
   the generated router gives it to `RetryingDispatcher::refusedBack`, which ends a retry of the id still pending and
   raises row 3 with the refused send counted. A host that builds `Https::Client` itself and sets no `refused` gets

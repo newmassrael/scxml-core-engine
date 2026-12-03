@@ -12,8 +12,9 @@
   and §22.4.
 - Amended (2026-12-03) with D13: a status the server answered is of one class, which says what becomes of what the
   request carried, held by one shared vector in Rust and C++, the two lanes with an `https` Mesh client; Kotlin and
-  Swift have WebSocket alone, and Go, Python and C11 no Mesh endpoint. It amends SCE_MESH.md §22.4 and step 5 of this
-  record (a `413`).
+  Swift have WebSocket alone, and Go, Python and C11 no Mesh endpoint. An envelope refused for good is a dead letter,
+  under durable receipt and in the browser node's store as well. It amends SCE_MESH.md §10.11 and §22.4 and step 5 of
+  this record (a `413`).
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. The requirement: per-device clients generated
   for C++, whose number and names are not known when the system is deployed, reach a server whose Mesh core is Rust's.
@@ -386,11 +387,22 @@ makes a 5xx a failure of the server, which may pass. Each status is therefore of
   again for as long as the credential is wrong. The core sends it once more whatever the policy, as a hand-back of
   the core's own; a binding without `retry:` therefore makes two sends of an envelope a credential refuses. The C++
   core tells its router row 10 once per run of refusals before that send, as D7's second exception keeps.
-- **The routers.** Rust's link gives a `Refused` to `Endpoint::transmit_failed` as not retryable, with the words
-  `HTTP <status>`, which ends in row 3 counted on from the attempts, or row 2. The generated C++ router is told it by
-  `ClientEvents::refused` and gives it to `RetryingDispatcher::refusedBack`, which ends a retry of the id still
-  pending and raises row 3 the same way; a C++ host that sets no `refused` gets row 2 through `fault`. The browser
-  node's core tells its script `refused` with the peer, the envelope and the status (open question 4).
+- **The routers.** Rust's link gives a `Refused` to `Endpoint::peer_refused`, with the words `HTTP <status>`, as a
+  failure that is not retried, which ends in row 3 counted on from the attempts, or row 2. The generated C++ router
+  is told it by `ClientEvents::refused` and gives it to `RetryingDispatcher::refusedBack`, which ends a retry of the
+  id still pending and raises row 3 the same way; a C++ host that sets no `refused` gets row 2 through `fault`. The
+  browser node's core tells its script `refused` with the peer, the envelope and the status.
+- **A refused envelope is a dead letter wherever it is kept.** A final status refuses the envelope for good, so
+  nothing keeps it to send again; without this, every keeper below sent it again forever and the row was never
+  raised, the defect this record removes from the retry policy. Under `receipt: durable` in Rust the endpoint
+  (`Endpoint::peer_refused`) has the router hold the envelope no more (`Router::refused`, by its sequence number, as
+  an acknowledgement does) and raises its row once, row 3 counted on from its attempts or row 2 without a policy. The
+  row and the envelope's leaving are applied together and sealed into the same checkpoint, so a restore from it
+  neither sends the envelope nor raises the row again, and a restore from one sealed before the refusal sends the
+  envelope once more, whose refusal is then the one row of that history: the refusal is one transaction with what
+  records it. The browser node's script releases the envelope from its store on `refused` and, once that write is
+  complete, publishes `{tell: "refused", peer, envelope, status}` to its pages once, so no page carries it again.
+  SCE_MESH.md §10.11 gains the rule.
 - **Attempts carried across hand-backs** stay as D12 has them: every class that sends an envelope again carries its
   attempts, and `Attempts` (`outbound/gate.rs`) and its proof do not change.
 
@@ -495,7 +507,10 @@ each step commits whole.
     `HttpsClientCoreCorpus.EveryStatusIsOfTheClassTheSharedVectorGives`; the cores' tests of a final status, a
     refused credential and a `413`; the Rust client's and the C++ instance router's sends given up after one exchange
     (`404`), after one counted retry (`401`) and after the policy's retries (`408`, `500`, `502`); and
-    `RetryingDispatcherTest.ARefusalIsRowThreeAtOnceWithTheRefusedSendCounted`.
+    `RetryingDispatcherTest.ARefusalIsRowThreeAtOnceWithTheRefusedSendCounted`; the dead letter under durable receipt,
+    with a restore after the refusal and one from before it (`checkpoint.rs`,
+    `a_durable_envelope_refused_for_good_leaves_as_a_dead_letter`), and the browser node's kit case "what its server
+    refused for good leaves the store".
 
 Step 3 needs step 2. Step 5 needs steps 1 to 4, step 6 needs step 5, and step 7 needs step 6; step 8 may land after step
 5, step 10 after step 6, and step 11 after step 10.
@@ -531,11 +546,3 @@ Step 3 needs step 2. Step 5 needs steps 1 to 4, step 6 needs step 5, and step 7 
    would generate it on every backend, which widens backends no consumer asked for; it is decided when a consumer has
    such a machine.
 2. The durable receipt of the generated C++ router (D2): the owner's, in a record of its own.
-3. A refusal under `receipt: durable` in Rust (D13). The endpoint keeps a durable envelope until it is acknowledged
-   and does not give it up on a failed transmission, so a refused one stays in the store and is sent again on the
-   store's schedule. Whether a final status ends a durable send, and as which row, is decided with the durable
-   receipt's own record, not here.
-4. A refusal in the browser node (D13). Its script publishes `refused` to the page with the peer, and the envelope
-   stays in the node's store, which keeps what the page accepted until its server holds it, so the page that speaks
-   next carries it again. Whether the node releases a refused envelope, and tells the page which, is the browser
-   binding's decision.
