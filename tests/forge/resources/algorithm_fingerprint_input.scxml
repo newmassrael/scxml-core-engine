@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  algorithm_fingerprint_input — the bytes a device fingerprint is the digest
+  of (sce:std/hash/sha256): the device's machine id and the facts it states of
+  itself (event_schema_device_facts), framed so that two different sets of
+  facts are never the same bytes (docs/adr/0187, D2).
+
+  The framing: a tag that names it, "device/1"; then each field of variable
+  length as its length in bytes, two bytes, most significant first, followed
+  by its bytes (a text's UTF-8 bytes, appended whole: SCE_FORGE.md §4.12,
+  byte-buffer-build), in the order machine id, host name, OS name, OS
+  version; then the core count in two bytes and the memory in eight, most
+  significant first. Each length says where its field ends, so the reader of
+  the bytes reads back every field, and two inputs whose fields only move a
+  boundary ("ab" and "c", "a" and "bc") differ. The framing is the
+  consumer's, as the fields are: SCE writes the steps, and this document is
+  their worked example, held by its cases to an independent model.
+
+  A machine id is at most 64 bytes; a longer one fails `precondition`.
+
+  An empty machine id, empty texts, no core and no memory: "device/1" and
+  eighteen zero bytes · a host name "é" is framed as 0, 2, 195, 169.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="algorithm_fingerprint_input" version="1.0">
+  <sce:import kind="event-schema" src="event_schema_device_facts.scxml" as="Facts"/>
+  <sce:signature>
+    <sce:param name="machineId" type="bytes"/>
+    <sce:param name="facts" type="record:Facts"/>
+    <sce:return type="bytes[473]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:require cond="len(machineId) &lt;= 64"/>
+    <sce:var name="out" type="bytes[473]"/>
+    <sce:append target="out" expr="'device/1'"/>
+    <sce:var name="idLen" type="uint32" init="len(machineId)"/>
+    <sce:var name="idHigh" type="uint8" init="(idLen &gt;&gt; 8) &amp; 255"/>
+    <sce:var name="idLow" type="uint8" init="idLen &amp; 255"/>
+    <sce:append target="out" expr="idHigh"/>
+    <sce:append target="out" expr="idLow"/>
+    <sce:append target="out" expr="machineId"/>
+    <sce:var name="hostLen" type="uint32" init="len(facts.hostName)"/>
+    <sce:var name="hostHigh" type="uint8" init="(hostLen &gt;&gt; 8) &amp; 255"/>
+    <sce:var name="hostLow" type="uint8" init="hostLen &amp; 255"/>
+    <sce:append target="out" expr="hostHigh"/>
+    <sce:append target="out" expr="hostLow"/>
+    <sce:append target="out" expr="facts.hostName"/>
+    <sce:var name="osLen" type="uint32" init="len(facts.osName)"/>
+    <sce:var name="osHigh" type="uint8" init="(osLen &gt;&gt; 8) &amp; 255"/>
+    <sce:var name="osLow" type="uint8" init="osLen &amp; 255"/>
+    <sce:append target="out" expr="osHigh"/>
+    <sce:append target="out" expr="osLow"/>
+    <sce:append target="out" expr="facts.osName"/>
+    <sce:var name="versionLen" type="uint32" init="len(facts.osVersion)"/>
+    <sce:var name="versionHigh" type="uint8" init="(versionLen &gt;&gt; 8) &amp; 255"/>
+    <sce:var name="versionLow" type="uint8" init="versionLen &amp; 255"/>
+    <sce:append target="out" expr="versionHigh"/>
+    <sce:append target="out" expr="versionLow"/>
+    <sce:append target="out" expr="facts.osVersion"/>
+    <sce:var name="cores" type="uint16" init="facts.cores"/>
+    <sce:var name="coresHigh" type="uint8" init="(cores &gt;&gt; 8) &amp; 255"/>
+    <sce:var name="coresLow" type="uint8" init="cores &amp; 255"/>
+    <sce:append target="out" expr="coresHigh"/>
+    <sce:append target="out" expr="coresLow"/>
+    <!-- The memory, eight bytes, the most significant first. -->
+    <sce:var name="memory" type="uint64" init="facts.memory"/>
+    <sce:var name="k" type="uint64" init="0"/>
+    <sce:while cond="k &lt; 8" max-iter="8">
+      <sce:var name="part" type="uint8" init="(memory &gt;&gt; (8 * (7 - k))) &amp; 255"/>
+      <sce:append target="out" expr="part"/>
+      <sce:assign target="k" expr="k + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

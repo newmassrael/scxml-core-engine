@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What a device says of itself, beside its machine id: its host name, the name
+  and version of its operating system, its core count and its memory in
+  bytes. The record type algorithm_fingerprint_input takes (SCE_FORGE.md
+  §4.12). A host name is bounded by the 255 bytes POSIX lets one be
+  (_POSIX_HOST_NAME_MAX), an OS name and its version by 64 each.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_schema_device_facts"
+       sce:event-name="device.facts">
+  <datamodel>
+    <data id="hostName" sce:type="string[255]" sce:direction="in"/>
+    <data id="osName" sce:type="string[64]" sce:direction="in"/>
+    <data id="osVersion" sce:type="string[64]" sce:direction="in"/>
+    <data id="cores" sce:type="uint16" sce:direction="in"/>
+    <data id="memory" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

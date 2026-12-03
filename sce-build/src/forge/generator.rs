@@ -49330,27 +49330,74 @@ fn lower_algorithm_stmt(
                 return Ok(());
             }
             // The RHS static type selects the operation: a `bytes` value
-            // extends the buffer, a `uint8` value pushes one byte. A wider
-            // integer would silently truncate, so it is rejected — the author
-            // narrows it explicitly. (An untyped integer literal coerces to a
-            // byte and is accepted.)
+            // extends the buffer, a `string` extends it by the text's UTF-8
+            // bytes (docs/adr/0187, D1), and a `uint8` value pushes one byte. A
+            // wider integer would silently truncate, so it is rejected — the
+            // author narrows it explicitly. (An untyped integer literal coerces
+            // to a byte and is accepted.)
             let rhs_is_bytes = matches!(rhs_ty, InferredType::Bytes);
+            let rhs_is_text = matches!(rhs_ty, InferredType::Str);
             let rhs_is_byte = matches!(rhs_ty, InferredType::UntypedInt)
                 || matches!(rhs_ty, InferredType::Int { bits, .. } if bits <= 8);
-            if !rhs_is_bytes && !rhs_is_byte {
+            if !rhs_is_bytes && !rhs_is_text && !rhs_is_byte {
                 // The value appended, as written, is what the author narrows.
                 let at = rhs_site.locate(Some(0..rhs.trim().len()));
                 let refusal: ForgeError =
                     crate::forge::error::ValidationError::AlgorithmAppendTypeMismatch {
                         target: target.clone(),
-                        takes: vec!["uint8".to_string(), "bytes".to_string()],
+                        takes: BYTE_BUFFER_TAKES.iter().map(|t| t.to_string()).collect(),
                         got: rhs_ty.describe(),
                         observed: at.observed(),
                     }
                     .into();
                 return Err(at.place(refusal));
             }
-            let line = if rhs_is_bytes {
+            let line = if rhs_is_text {
+                let e = expr::transpile_typed(
+                    rhs,
+                    l.expr_target(),
+                    type_ctx,
+                    renames,
+                    InferredType::Str,
+                )
+                .map_err(|refusal| rhs_site.place(refusal))?;
+                // Each backend reads the text's own UTF-8 encoding, which is what
+                // every backend holds a text in or encodes it to, so the bytes
+                // appended are the ones `len` of the text counts.
+                match lang {
+                    Language::Rust => {
+                        format!("{pad}{local}.extend_from_slice(str::as_bytes(&({e})))?;\n")
+                    }
+                    Language::Cpp => format!(
+                        "{pad}{{\n\
+                         {pad}    const std::string &__src = {e};\n\
+                         {pad}    for (const char __c : __src) {{\n\
+                         {pad}        {local}.push_back(static_cast<std::uint8_t>(__c));\n\
+                         {pad}    }}\n\
+                         {pad}}}\n"
+                    ),
+                    Language::Go => format!("{pad}{local} = append({local}, ({e})...)\n"),
+                    Language::Python => format!("{pad}{local}.extend(({e}).encode(\"utf-8\"))\n"),
+                    Language::Kotlin => {
+                        format!("{pad}{local}.addAll(({e}).encodeToByteArray())\n")
+                    }
+                    Language::C11 => {
+                        let n = cap_n;
+                        let overflow = channel.c11_capacity_exceeded();
+                        // The text is read to the zero that ends it, once.
+                        format!(
+                            "{pad}{{\n\
+                             {pad}    const char *__src = {e};\n\
+                             {pad}    for (; *__src != '\\0'; ++__src) {{\n\
+                             {pad}        if ({local}.len < {n}u) {{ {local}.bytes[{local}.len++] = (uint8_t)*__src; }}\n\
+                             {pad}        else {{ {overflow} }}\n\
+                             {pad}    }}\n\
+                             {pad}}}\n"
+                        )
+                    }
+                    Language::Swift => format!("{pad}{local}.append(contentsOf: ({e}).utf8)\n"),
+                }
+            } else if rhs_is_bytes {
                 let e = expr::transpile_typed(
                     rhs,
                     l.expr_target(),
@@ -51882,6 +51929,11 @@ const RUST_TEXT_DESTINATION: &str = "sce_text_out";
 /// `algorithm/append-type-mismatch` reports them: a text, and an unsigned
 /// integer of at most 32 bits, the code point it names.
 const TEXT_BUFFER_TAKES: [&str; 4] = ["string", "uint8", "uint16", "uint32"];
+
+/// What a byte buffer takes, as `algorithm/append-type-mismatch` reports it: a
+/// byte, a byte string, whose bytes it appends, and a text, whose UTF-8 bytes it
+/// appends (docs/adr/0187, D1).
+const BYTE_BUFFER_TAKES: [&str; 3] = ["uint8", "bytes", "string"];
 
 /// The name of the C11 parameter a `may-fail` algorithm that returns a list or
 /// bytes records its failure into, the caller's own record (docs/adr/0082). The

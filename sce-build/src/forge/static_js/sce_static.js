@@ -1008,6 +1008,35 @@
     return bytes;
   }
 
+  /* The UTF-8 bytes of a string, as numbers, which is how an algorithm holds a
+     byte string: the encoding utf8Length() counts, a surrogate pair four bytes
+     and a surrogate alone the three bytes of U+FFFD, as every encoder of the
+     WHATWG Encoding Standard writes it (docs/adr/0187, D1). */
+  function utf8Bytes(value) {
+    if (typeof value !== 'string') {
+      fail('expected a string, read ' + String(value));
+    }
+    var bytes = [];
+    for (var i = 0; i < value.length; i++) {
+      var unit = value.charCodeAt(i);
+      if (unit < 0x80) {
+        bytes.push(unit);
+      } else if (unit < 0x800) {
+        bytes.push(0xC0 | (unit >> 6), 0x80 | (unit & 0x3F));
+      } else if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < value.length && value.charCodeAt(i + 1) >= 0xDC00 && value.charCodeAt(i + 1) <= 0xDFFF) {
+        var point = 0x10000 + ((unit - 0xD800) << 10) + (value.charCodeAt(i + 1) - 0xDC00);
+        bytes.push(0xF0 | (point >> 18), 0x80 | ((point >> 12) & 0x3F), 0x80 | ((point >> 6) & 0x3F), 0x80 | (point & 0x3F));
+        i++;
+      } else {
+        if (unit >= 0xD800 && unit <= 0xDFFF) {
+          unit = 0xFFFD;
+        }
+        bytes.push(0xE0 | (unit >> 12), 0x80 | ((unit >> 6) & 0x3F), 0x80 | (unit & 0x3F));
+      }
+    }
+    return bytes;
+  }
+
   /* A map or a set a statechart holds (docs/adr/0108), as this engine holds
      it: the array of its entries in the order their keys were first put (D2),
      each the pair [key, value] of a map and the key itself of a set. That is
@@ -1273,6 +1302,7 @@
     mapRemove: mapRemove,
     mapUpdate: mapUpdate,
     utf8Length: utf8Length,
+    utf8Bytes: utf8Bytes,
     bounded: function (value, capacity) {
       var bytes = utf8Length(value);
       if (bytes > capacity) {

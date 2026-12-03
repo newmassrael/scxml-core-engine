@@ -2522,9 +2522,10 @@ pub enum ValidationError {
 
     /// SCE byte-buffer-build (SCE_FORGE.md §4.12): the static type of an
     /// `<sce:append expr>` is none its buffer takes. A byte buffer takes a
-    /// `uint8` (single-byte push) or `bytes` (extend): appending a wider
-    /// integer would silently truncate, so the author must narrow it to a
-    /// `uint8` first. A text buffer takes a text or the code point an unsigned
+    /// `uint8` (single-byte push), `bytes` (extend) or a `string`, whose
+    /// UTF-8 bytes extend it (docs/adr/0187, D1): appending a wider integer
+    /// would silently truncate, so the author must narrow it to a `uint8`
+    /// first. A text buffer takes a text or the code point an unsigned
     /// integer of at most 32 bits names (docs/adr/0184, D3). `takes` names the
     /// types the buffer takes, which the wire reports as `expected`; `got`
     /// names the inferred type; `observed` is the appended expression as
@@ -2539,9 +2540,10 @@ pub enum ValidationError {
     )]
     AlgorithmAppendTypeMismatch {
         target: String,
-        /// The types the buffer takes: `uint8` and `bytes` for a byte buffer,
-        /// a `string` and an unsigned integer of at most 32 bits, the code
-        /// point it names, for a text buffer (docs/adr/0184, D3).
+        /// The types the buffer takes: `uint8`, `bytes` and `string` for a
+        /// byte buffer (docs/adr/0187, D1), a `string` and an unsigned integer
+        /// of at most 32 bits, the code point it names, for a text buffer
+        /// (docs/adr/0184, D3).
         takes: Vec<String>,
         got: String,
         observed: Option<String>,

@@ -2178,6 +2178,32 @@ def murmur3_32(data: list, seed: int):
     return ("ok", h ^ (h >> 16))
 
 
+#: The tag `algorithm_fingerprint_input` writes first, and the most bytes of
+#: machine id it takes.
+FINGERPRINT_TAG = "device/1"
+FINGERPRINT_ID_BOUND = 64
+
+
+def fingerprint_input(machine_id: list, facts: dict):
+    """algorithm_fingerprint_input — the framing its comment states, written with
+    `int.to_bytes` and `str.encode` rather than as the document's byte-at-a-time
+    appends: the tag, each field of variable length as its two-byte big-endian
+    length and its bytes, then the core count in two bytes and the memory in
+    eight. A machine id past its bound fails `precondition`."""
+    if len(machine_id) > FINGERPRINT_ID_BOUND:
+        return ("fails", "precondition")
+    out = FINGERPRINT_TAG.encode("utf-8")
+    for field in (
+        bytes(machine_id),
+        facts["hostName"].encode("utf-8"),
+        facts["osName"].encode("utf-8"),
+        facts["osVersion"].encode("utf-8"),
+    ):
+        out += len(field).to_bytes(2, "big") + field
+    out += facts["cores"].to_bytes(2, "big") + facts["memory"].to_bytes(8, "big")
+    return ("ok", list(out))
+
+
 def retry_next_backoff(prev_ms: int, multiplier: float, max_ms: int):
     """sce:std/mesh/retry_next_backoff. An integer meets a real as a real
     (SCE_FORGE.md 3.4: "an integer as a real"), so both integers are converted
@@ -3410,6 +3436,39 @@ def murmur_args(rng: SplitMix64):
         data = [rng.between(32, 126) for _ in range(length)]
     seed = rng.pick(SEED_EDGES) if rng.below(2) else rng.between(0, U32_MAX)
     return [data, seed]
+
+
+#: The `sce:max-size` of each text of `event_schema_device_facts`, in UTF-8 bytes.
+DEVICE_TEXT_BOUNDS = {"hostName": 255, "osName": 64, "osVersion": 64}
+
+
+def device_text(rng: SplitMix64, bound: int) -> str:
+    """A text its field's bound holds: empty, of one byte, at the bound or one
+    under it, or of any length between, its characters of every encoded width."""
+    if rng.below(2):
+        return text_of_size(rng, rng.pick([0, 1, bound - 1, bound]))
+    return text_of_size(rng, rng.between(0, bound))
+
+
+def fingerprint_args(rng: SplitMix64) -> list:
+    """A machine id at its bound, one past it, empty or of any length up to it,
+    and facts whose texts reach their bounds and whose numbers reach the ends of
+    their widths."""
+    if rng.below(3):
+        length = rng.pick([0, 1, 16, 63, 64, 65])
+    else:
+        length = rng.between(0, FINGERPRINT_ID_BOUND)
+    machine_id = [rng.between(0, 255) for _ in range(length)]
+    facts = {name: device_text(rng, bound) for name, bound in DEVICE_TEXT_BOUNDS.items()}
+    if rng.below(2):
+        facts["cores"] = rng.pick([0, 1, 255, 256, U16_MAX])
+    else:
+        facts["cores"] = rng.between(0, U16_MAX)
+    if rng.below(2):
+        facts["memory"] = rng.pick([0, 255, 256, 2**32, 2**56 - 1, 2**56, U64_MAX])
+    else:
+        facts["memory"] = rng.between(0, U64_MAX)
+    return [machine_id, facts]
 
 
 #: Where UTF-8's rules change their mind: the first and last scalar value of
@@ -4901,6 +4960,7 @@ FIXTURES = {
     "hlc_text": (lambda args: hlc_text(*args), text_args, 300, 0xE110_000F),
     "gcra_admit": (lambda args: gcra_admit(*args), gcra_args, 400, 0xE110_0010),
     "murmur3_32": (lambda args: murmur3_32(*args), murmur_args, 300, 0xE110_0011),
+    "algorithm_fingerprint_input": (lambda args: fingerprint_input(*args), fingerprint_args, 300, 0xE110_0090),
     "retry_next_backoff": (lambda args: retry_next_backoff(*args), backoff_args, 400, 0xE110_0012),
     "retry_jittered": (lambda args: retry_jittered(*args), jitter_args, 400, 0xE110_0013),
     "retry_exhausted": (lambda args: retry_exhausted(*args), exhausted_args, 150, 0xE110_0014),

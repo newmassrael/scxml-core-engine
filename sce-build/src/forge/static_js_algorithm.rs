@@ -1000,7 +1000,8 @@ impl Body<'_> {
                     ));
                 };
                 let element = match buffer.element {
-                    // A `bytes` value extends the buffer and a byte is
+                    // A `bytes` value extends the buffer, a text extends it
+                    // by its UTF-8 bytes (docs/adr/0187, D1), and a byte is
                     // pushed, as the expression's own type says.
                     BufferElement::Byte => {
                         let rhs = expr::infer_expr_type(expr, self.ctx)
@@ -1010,6 +1011,14 @@ impl Body<'_> {
                                 "{target} = {RUNTIME_GLOBAL}.extend({target}, {}, {});",
                                 buffer.capacity,
                                 lowered(expr, InferredType::Bytes)?
+                            ));
+                        }
+                        if matches!(rhs, InferredType::Str) {
+                            return Ok(format!(
+                                "{target} = {RUNTIME_GLOBAL}.extend({target}, {}, \
+                                 {RUNTIME_GLOBAL}.utf8Bytes({}));",
+                                buffer.capacity,
+                                lowered(expr, InferredType::Str)?
                             ));
                         }
                         lowered(

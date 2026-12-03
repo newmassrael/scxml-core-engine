@@ -23868,7 +23868,7 @@ mod tests {
 
             // ── `expected` carries non-repair metadata ────────
             // `algorithm/append-type-mismatch`: `expected` is the fixed
-            // accepted RHS type set ("uint8 or bytes"); the narrowing
+            // accepted RHS type set ("uint8 or bytes or string"); the narrowing
             // repair is author-domain, no structured `Fix`.
             // `expression/namespace-not-callable`: `expected` is the
             // namespace's callable members. A repair means choosing one
