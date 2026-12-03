@@ -390,7 +390,7 @@ TraceNext ==
     \/ /\ traceCursor <= Len(TraceSteps)
        /\ TraceStep(TraceSteps[traceCursor])
        /\ traceCursor' = traceCursor + 1
-    \/ /\ \/ \E i \in 1..Len(delayed) : Due(i)
+    \/ /\ \/ \E i \in 1..DelayedCapacity : Due(i)
           \/ \E e \in Outside : Arrive(e)
        /\ UNCHANGED traceCursor
 

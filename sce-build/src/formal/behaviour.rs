@@ -13,10 +13,10 @@
 //! names each kind of step by an action of its own (`PStart`, ..., `PArrive`,
 //! `PDueAny`), so the action says which step of Appendix D a state was
 //! reached by, and its variables say what the step did: `told`, `active`
-//! (the configuration, as the characteristic function the machine's flat
+//! (the configuration, as the record of one flag a state the machine's flat
 //! module holds it as, docs/adr/0156, D17), `currentEvent` and `outcome` as
 //! a lane's trace port tells them, and the external queue an event from the
-//! environment joined.
+//! environment joined, a record of slots.
 //!
 //! The run is written in the run trace format, with the events the
 //! environment put on the queue as its inputs and the cycle it ends in, if any
@@ -28,6 +28,7 @@
 use std::collections::BTreeMap;
 
 use super::document_flat::ACTIVE;
+use super::document_model::state_of_field;
 use crate::run_trace::{Fired, Input, InputKind, Microstep, RunTrace, Step};
 
 /// The lane a scenario names: the model made the run, and no lane did.
@@ -316,35 +317,25 @@ impl Reading<'_> {
             .ok_or_else(|| self.refuse(&format!("`told.{field}` is no sequence of states"), found))
     }
 
-    /// The configuration: each state `active` maps to TRUE, in the order TLC
-    /// prints them. TLC prints a function of strings as a record, or as its
-    /// pairs; the function of no state as the empty sequence.
+    /// The configuration: the state of each field of `active` that holds
+    /// TRUE, read back from the field's name
+    /// (`document_model::state_of_field`), in the order of the states' ids.
     fn configuration(&self) -> Result<Vec<String>, String> {
         let active = self.value(ACTIVE)?;
-        let refused = || self.refuse("`active` is no function of the states to booleans", &active);
-        let pairs: Vec<(String, &Value)> = match &active {
-            Value::Record(fields) => fields
-                .iter()
-                .map(|(state, held)| (state.clone(), held))
-                .collect(),
-            Value::Function(pairs) => pairs
-                .iter()
-                .map(|(state, held)| match state {
-                    Value::Str(state) => Ok((state.clone(), held)),
-                    _ => Err(refused()),
-                })
-                .collect::<Result<_, _>>()?,
-            Value::Seq(items) if items.is_empty() => Vec::new(),
-            _ => return Err(refused()),
+        let refused = || self.refuse("`active` is no record of a flag of each state", &active);
+        let Value::Record(fields) = &active else {
+            return Err(refused());
         };
         let mut configuration = Vec::new();
-        for (state, held) in pairs {
+        for (field, held) in fields {
+            let state = state_of_field(field).ok_or_else(refused)?;
             match held {
                 Value::Bool(true) => configuration.push(state),
                 Value::Bool(false) => {}
                 _ => return Err(refused()),
             }
         }
+        configuration.sort();
         Ok(configuration)
     }
 
@@ -397,16 +388,23 @@ impl Reading<'_> {
         }
     }
 
-    /// The event the environment put last on the external queue.
+    /// The event the environment put last on the external queue: the one in
+    /// the slot its count names, of the record of slots the flat module
+    /// holds it as. A queue given more than its capacity holds no last event.
     fn last_queued(&self) -> Result<String, String> {
         let queue = self.value("externalQueue")?;
-        match &queue {
-            Value::Seq(events) => events
-                .last()
-                .and_then(event_name)
-                .ok_or_else(|| self.refuse("the external queue ends in no event", &queue)),
-            _ => Err(self.refuse("`externalQueue` is no sequence", &queue)),
+        if field_of(&queue, "over") != Some(&Value::Bool(false)) {
+            return Err(self.refuse(
+                "`externalQueue` is no record of slots within its capacity",
+                &queue,
+            ));
         }
+        let Some(Value::Int(count)) = field_of(&queue, "len") else {
+            return Err(self.refuse("`externalQueue` holds no count", &queue));
+        };
+        field_of(&queue, &format!("s{count}"))
+            .and_then(event_name)
+            .ok_or_else(|| self.refuse("the external queue ends in no event", &queue))
     }
 }
 
@@ -645,19 +643,21 @@ impl Cursor<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::document_model::state_field;
     use super::*;
 
     /// The turnstile's states, the domain of `active`.
     const STATES: [&str; 2] = ["locked", "unlocked"];
 
     /// `active` as TLC prints it where the states `held` are active: a
-    /// function of strings, as a record.
+    /// record of one flag a state.
     fn active(held: &[&str]) -> String {
         let pairs: Vec<String> = STATES
             .iter()
             .map(|state| {
                 format!(
-                    "{state} |-> {}",
+                    "{} |-> {}",
+                    state_field(state),
                     if held.contains(state) {
                         "TRUE"
                     } else {
@@ -680,6 +680,19 @@ mod tests {
              /\\ outcome = \"<none>\"\n\
              /\\ told = {told}\n\n",
             active(held)
+        )
+    }
+
+    /// The external queue as TLC prints it where it holds `events`: a record
+    /// of its count, its overflow and two slots, the slots past the count
+    /// holding the event of no name.
+    fn queue(events: &[&str]) -> String {
+        let slot = |at: usize| events.get(at).copied().unwrap_or(NO_EVENT);
+        format!(
+            "[len |-> {}, over |-> FALSE, s1 |-> {}, s2 |-> {}]",
+            events.len(),
+            slot(0),
+            slot(1)
         )
     }
 
@@ -717,21 +730,21 @@ mod tests {
             NO_TOLD,
             &[],
             NO_EVENT,
-            "<<>>",
+            &queue(&[]),
         ));
         text.push_str(&state(
             "2: <PStart line 40, col 1 to line 40, col 48 of module turnstileProperties>",
             "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>]",
             &["locked"],
             NO_EVENT,
-            "<<>>",
+            &queue(&[]),
         ));
         text.push_str(&state(
             "3: <PArrive line 50, col 1 to line 50, col 80 of module turnstileProperties>",
             NO_TOLD,
             &["locked"],
             NO_EVENT,
-            "<<[Ev_coin |-> \"U_OF_UNIT\"]>>",
+            &queue(&["[Ev_coin |-> \"U_OF_UNIT\"]"]),
         ));
         // A value TLC breaks over lines, as it does a long one.
         text.push_str(&state(
@@ -739,14 +752,14 @@ mod tests {
             "[ exited |-> <<\"locked\">>,\n  fired |-> <<1>>,\n  entered |-> <<\"unlocked\">> ]",
             &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
-            "<<>>",
+            &queue(&[]),
         ));
         text.push_str(&state(
             "5: <PDueAny line 52, col 1 to line 52, col 40 of module turnstileProperties>",
             "[exited |-> <<\"locked\">>, fired |-> <<1>>, entered |-> <<\"unlocked\">>]",
             &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
-            "<<[Ev_relock |-> \"U_OF_UNIT\"]>>",
+            &queue(&["[Ev_relock |-> \"U_OF_UNIT\"]"]),
         ));
         text.push_str("6 states generated, 5 distinct states found, 0 states left on queue.\n");
         text
@@ -926,12 +939,14 @@ mod tests {
         }
     }
 
-    /// The configuration is read from `active`, as TLC prints a function of
-    /// strings: a record, or its pairs. Turns red if a state the function maps
-    /// to FALSE is read as active, or a value that is no function of the
-    /// states to booleans (the set the configuration once was) is read at all.
+    /// The configuration is read from `active`, the record of one flag a
+    /// state, each state by its field's name read back, in the order of the
+    /// ids. Turns red if a state whose flag is FALSE is read as active, a
+    /// field is read as another state than the one it names, or a value that
+    /// is no such record (the set or the function of strings the
+    /// configuration once was, a field that names no state) is read at all.
     #[test]
-    fn the_configuration_is_read_from_its_characteristic_function() {
+    fn the_configuration_is_read_from_its_record() {
         let configuration = |active: &str| {
             let text = format!(
                 "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
@@ -945,15 +960,52 @@ mod tests {
             reading.configuration()
         };
         assert_eq!(
-            configuration("[locked |-> FALSE, unlocked |-> TRUE]"),
+            configuration("[s_locked |-> FALSE, s_unlocked |-> TRUE]"),
             Ok(vec!["unlocked".to_string()])
         );
         assert_eq!(
-            configuration("(\"locked\" :> TRUE @@ \"unlocked\" :> TRUE)"),
-            Ok(vec!["locked".to_string(), "unlocked".to_string()])
+            configuration("[s_unlocked |-> TRUE, s_a__b |-> TRUE, s_locked |-> TRUE]"),
+            Ok(vec![
+                "a_b".to_string(),
+                "locked".to_string(),
+                "unlocked".to_string()
+            ])
         );
-        assert_eq!(configuration("<<>>"), Ok(Vec::new()));
+        assert!(configuration("(\"locked\" :> TRUE @@ \"unlocked\" :> TRUE)").is_err());
+        assert!(configuration("[locked |-> TRUE]").is_err());
+        assert!(configuration("<<>>").is_err());
         assert!(configuration("{\"locked\"}").is_err());
-        assert!(configuration("[locked |-> 1]").is_err());
+        assert!(configuration("[s_locked |-> 1]").is_err());
+    }
+
+    /// The event the environment put last on the external queue is read from
+    /// the slot the queue's count names. Turns red if another slot is read
+    /// (the first, or the last of the record), or a queue given more than
+    /// its capacity is read as though it held its events.
+    #[test]
+    fn the_last_event_queued_is_in_the_slot_its_count_names() {
+        let last = |queue: &str| {
+            let text = format!(
+                "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
+                 State 1: <Initial predicate>\n/\\ externalQueue = {queue}\n\n"
+            );
+            let behaviour = read(&text).expect("a behaviour");
+            let reading = Reading {
+                state: &behaviour.states[0],
+                place: 1,
+            };
+            reading.last_queued()
+        };
+        let coin = "[Ev_coin |-> \"U_OF_UNIT\"]";
+        let push = "[Ev_push |-> \"U_OF_UNIT\"]";
+        assert_eq!(last(&queue(&[coin, push])), Ok("push".to_string()));
+        assert_eq!(last(&queue(&[coin])), Ok("coin".to_string()));
+        assert!(
+            last(&queue(&[])).is_err(),
+            "an empty queue ends in no event"
+        );
+        let over = queue(&[coin, push]).replace("over |-> FALSE", "over |-> TRUE");
+        assert!(last(&over).is_err(), "{over}");
+        assert!(last(&format!("<<{coin}>>")).is_err());
     }
 }

@@ -1607,11 +1607,11 @@ mod tests {
         let output = "Error: Invariant G is violated.\n\
                       Error: The behavior up to this point is:\n\
                       State 1: <Initial predicate>\n\
-                      /\\ active = [a |-> FALSE]\n\
+                      /\\ active = [s_a |-> FALSE]\n\
                       /\\ told = [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>]\n\
                       \n\
                       State 2: <PStart line 1, col 1 to line 1, col 9 of module M>\n\
-                      /\\ active = [a |-> TRUE]\n\
+                      /\\ active = [s_a |-> TRUE]\n\
                       /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>]\n\
                       \n";
         match with_scenario(violated, output, &[]) {

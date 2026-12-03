@@ -1123,7 +1123,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          AtRest == phase = \"exit\" \\/ (phase = \"loop\" /\\ MacrostepDone(Machine))\n\n\
          \\* The event the macrostep a step of the interpreter is in took: the one it\n\
          \\* takes from the external queue, none when the interpreter starts.\n\
-         Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE IF CanExternal THEN Head(externalQueue) ELSE taking\n\n\
+         Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE IF CanExternal THEN externalQueue.s1 ELSE taking\n\n\
          Observe ==\n    \
          IF AtRest'\n    \
          THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
@@ -1174,7 +1174,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          PDue(i) == Due(i){meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
-         PDueAny == \\E i \\in 1..Len(delayed) : PDue(i)\n\n\
+         PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n\n\
          PNext ==\n    \
          \\/ PStep\n    \
          \\/ PDueAny\n    \
@@ -1265,10 +1265,10 @@ fn capacities_text(capacities: &[Capacity]) -> String {
     }
     text.push_str(
         "\n\\* The queues are within their capacities.\n\
-         InCapacity == Len(delayed) <= PropDelayedCapacity /\\ Len(externalQueue) <= PropQueueCapacity\n\n\
+         InCapacity == delayed.len <= PropDelayedCapacity /\\ externalQueue.len <= PropQueueCapacity\n\n\
          \\* Whether the step of the interpreter r is the result of passes a capacity.\n\
-         DelayedPassed(r) == Len(r.m.delayed) > PropDelayedCapacity\n\n\
-         QueuePassed(r) == Len(r.m.extq) > PropQueueCapacity\n\n\
+         DelayedPassed(r) == r.m.delayed.len > PropDelayedCapacity\n\n\
+         QueuePassed(r) == r.m.extq.len > PropQueueCapacity\n\n\
          \\* A step of the interpreter the machine could take now would pass what\n\
          \\* Passed says.\n\
          StepPasses(Passed(_)) ==\n    \
@@ -2470,7 +2470,7 @@ mod tests {
             "PropOutside == {Variant(\"Ev_coin\", UNIT), Variant(\"Ev_push\", UNIT)}\n",
             "PropDelayedCapacity == 2 \\* no sce:scheduler-capacity declared: a bound of the search\n",
             "PropQueueCapacity == 2 \\* no sce:capacity declared: a bound of the search\n",
-            "InCapacity == Len(delayed) <= PropDelayedCapacity /\\ Len(externalQueue) <= PropQueueCapacity\n",
+            "InCapacity == delayed.len <= PropDelayedCapacity /\\ externalQueue.len <= PropQueueCapacity\n",
             "    \\/ CanExternal /\\ Passed(ExternalResult)\n",
             "DelayedKept == ~StepPasses(DelayedPassed)\n",
             "QueueKept == ~StepPasses(QueuePassed)\n",
@@ -2677,7 +2677,7 @@ mod tests {
             "PExternal == External /\\ taking' = Taking /\\ Observe\n",
             "PStop == Stop /\\ taking' = Taking /\\ Observe\n",
             "PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n",
-            "PDueAny == \\E i \\in 1..Len(delayed) : PDue(i)\n",
+            "PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n",
             "    \\/ PDueAny\n    \\/ \\E e \\in Outside : PArrive(e)\n",
             "TimeGoesOn == WF_pvars(PDueAny)\n",
         ] {
