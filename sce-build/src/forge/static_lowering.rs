@@ -2272,27 +2272,33 @@ impl<'a> RefusalPlace<'a> {
     }
 
     /// The members of a record of it, each field's identifier with its value,
-    /// in the schema's order: `code`, `path` and `bound` as given. `None` for a
-    /// field the standard refusal record does not declare, which the judge
-    /// refused.
+    /// in the schema's order: `code`, `path` and `bound` as given, and
+    /// `offset` as given for a statement through a text codec, absent for any
+    /// other (docs/adr/0163, D12). `None` for a field the standard refusal
+    /// record does not declare, which the judge refused.
     pub fn members(
         &self,
         target: &dyn StaticTarget,
         code: &str,
         path: &str,
         bound: &str,
+        offset: Option<&str>,
     ) -> Option<Vec<(String, String)>> {
         self.schema
             .fields
             .iter()
             .map(|field| {
-                let value = match field.id.as_str() {
-                    "code" => code,
-                    "path" => path,
-                    "bound" => bound,
+                let value = match (field.id.as_str(), offset) {
+                    ("code", _) => code.to_string(),
+                    ("path", _) => path.to_string(),
+                    ("bound", _) => bound.to_string(),
+                    (crate::forge::lift::REFUSAL_OFFSET_FIELD, Some(offset)) => offset.to_string(),
+                    (crate::forge::lift::REFUSAL_OFFSET_FIELD, None) => {
+                        target.optional_none(&target.scalar_type(&SceType::Uint32))?
+                    }
                     _ => return None,
                 };
-                Some((target.record_field(&field.id), value.to_string()))
+                Some((target.record_field(&field.id), value))
             })
             .collect()
     }
@@ -2391,9 +2397,10 @@ impl<'a> LiftStatement<'a> {
     }
 
     /// The members of a refusal record, each field's identifier with its
-    /// value, in the schema's order: `code`, `path` and `bound` as given. `None`
-    /// for a field the standard refusal record does not declare, which the
-    /// judge refused.
+    /// value, in the schema's order: `code`, `path` and `bound` as given, and
+    /// `offset` absent, which a lift by schema never writes (docs/adr/0163,
+    /// D12). `None` for a field the standard refusal record does not declare,
+    /// which the judge refused.
     pub fn refusal_members(
         &self,
         target: &dyn StaticTarget,
@@ -2401,7 +2408,8 @@ impl<'a> LiftStatement<'a> {
         path: &str,
         bound: &str,
     ) -> Option<Vec<(String, String)>> {
-        self.refusal_place().members(target, code, path, bound)
+        self.refusal_place()
+            .members(target, code, path, bound, None)
     }
 }
 
@@ -7738,11 +7746,13 @@ impl StaticTarget for RustTarget {
             crate::forge::composed_lowering::RUST_STORAGE,
         );
         // The bound a text past it broke is the location's, which a `u32` holds.
+        // A print writes no offset (docs/adr/0185, D12 as it amends 0163).
         let members = refusal.members(
             self,
             &code,
             &path,
             "sce_refusal.bound().and_then(|bound| u32::try_from(bound).ok())",
+            None,
         )?;
         let record = self.record_value(&self.record_type(print.machine, refusal.alias), &members);
         // The way to the place a refusal names, a step per level of the type.
