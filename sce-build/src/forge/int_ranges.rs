@@ -365,6 +365,25 @@ impl Env {
         *entry = *entry || strict;
     }
 
+    /// Every name at most the length of `collection`, now below it: the
+    /// collection grew by one element.
+    fn below_len_now_strict(&mut self, collection: &str) {
+        for ((_, c), strict) in self.below_len.iter_mut() {
+            if c == collection {
+                *strict = true;
+            }
+        }
+    }
+
+    /// Everything known against the length of `collection`, dropped: it is
+    /// declared again, empty, and no name is related to it yet.
+    fn forget_collection(&mut self, collection: &str) {
+        self.below_len.retain(|(_, c), _| c != collection);
+        self.length_of.retain(|_, c| c != collection);
+        self.same_len
+            .retain(|(a, b)| a != collection && b != collection);
+    }
+
     /// Everything known about `name` against a length, dropped: it holds a
     /// new value.
     fn forget_relations(&mut self, name: &str) {
@@ -466,7 +485,13 @@ impl Analysis<'_, '_> {
                 self.store(env, name, scalar_range(sce_type), value);
                 match init.as_deref() {
                     Some(e) => self.relate_store(env, name, e),
-                    None => env.forget_relations(name),
+                    // A buffer, declared empty: a relation to the length it had
+                    // where it was declared before (a loop's earlier round)
+                    // says nothing of the length it has now.
+                    None => {
+                        env.forget_relations(name);
+                        env.forget_collection(name);
+                    }
                 }
             }
             // A union local is built as a record local is, its tag among the
@@ -537,8 +562,8 @@ impl Analysis<'_, '_> {
                 ..
             } => {
                 // A `list<T>` element lands in `T`; a byte buffer takes a
-                // `uint8` or a `bytes`, and a wider value is refused where
-                // the append is lowered.
+                // `uint8`, a `bytes` or a `string`, and a wider value is
+                // refused where the append is lowered.
                 let target = target.trim();
                 let place = match self.declared_type(target) {
                     Some(InferredType::List(elem) | InferredType::ListBuffer(elem)) => {
@@ -585,7 +610,20 @@ impl Analysis<'_, '_> {
                 }
                 // The buffer grew: what was below its length still is, but a
                 // name that held its length now holds less, and an equal
-                // length no longer is one.
+                // length no longer is one. An append of one element (a list's
+                // element, or a byte a byte buffer takes) grows it by exactly
+                // one, so a name at most its length before is below it after:
+                // the append either wrote the element or ended the body.
+                let one_element = match self.declared_type(target) {
+                    Some(InferredType::List(_) | InferredType::ListBuffer(_)) => true,
+                    Some(InferredType::BytesBuffer) => self.typed(expr, None).is_some_and(|tree| {
+                        matches!(tree.ty, InferredType::Int { .. } | InferredType::UntypedInt)
+                    }),
+                    _ => false,
+                };
+                if one_element {
+                    env.below_len_now_strict(target);
+                }
                 env.length_of.retain(|_, c| c != target);
                 env.same_len.retain(|(a, b)| a != target && b != target);
             }
@@ -1370,8 +1408,10 @@ impl Analysis<'_, '_> {
     }
 
     /// What the value of `node` is against each collection's length: `len(c)`
-    /// is it, `0` is at most every one, a name carries its own facts, and
-    /// `y + 1` is at most a length `y` was below.
+    /// is it, `0` is at most every one, a name carries its own facts, `y + 1`
+    /// is at most a length `y` was below, and `y - k`, `k` a literal of at
+    /// least 1, is below a length `y` was at most (whether it is at least 0
+    /// is its range's to say, which an index asks too).
     fn length_relations(&self, node: &TypedExpr, env: &Env) -> Vec<(String, LengthRelation)> {
         if let Some(c) = length_call(node) {
             return vec![(c, LengthRelation::Is)];
@@ -1418,6 +1458,26 @@ impl Analysis<'_, '_> {
                     .filter(|((n, _), strict)| *n == y && **strict)
                     .map(|((_, c), _)| (c.clone(), LengthRelation::Below(false)))
                     .collect()
+            }
+            ExprKind::Binary {
+                op: BinOp::Sub,
+                left,
+                right,
+            } => {
+                let at_least_one = matches!(&right.kind, ExprKind::NumberLit(t) if integer_literal(t).is_some_and(|k| k.lo >= 1));
+                let Some(y) = name_of(left).filter(|_| at_least_one) else {
+                    return Vec::new();
+                };
+                let mut out: Vec<(String, LengthRelation)> = env
+                    .below_len
+                    .iter()
+                    .filter(|((n, _), _)| *n == y)
+                    .map(|((_, c), _)| (c.clone(), LengthRelation::Below(true)))
+                    .collect();
+                if let Some(c) = env.length_of.get(&y) {
+                    out.push((c.clone(), LengthRelation::Below(true)));
+                }
+                out
             }
             _ => Vec::new(),
         }
@@ -2341,6 +2401,120 @@ mod tests {
             &body
         )
         .is_empty());
+    }
+
+    /// The message schedule of SHA-256 (FIPS 180-4, section 6.2.2, step 1):
+    /// each round appends one word to the list it reads back, so the round's
+    /// counter is at most the list's length where the round starts, and a word
+    /// read a literal number of rounds back is inside it. The proof needs both
+    /// steps: an append of one element makes a name at most the length below
+    /// it, and `t - k` is below a length `t` is at most.
+    #[test]
+    fn a_word_read_back_from_a_list_one_round_appends_to_is_proven() {
+        let words =
+            crate::forge::types::ListElem::of(&SceType::Uint32).expect("uint32 is a list element");
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        let append = |target: &str| AlgorithmStmt::Append {
+            target: target.into(),
+            target_spelling: None,
+            expr: "x".into(),
+            expr_spelling: None,
+        };
+        let schedule = |back: &str, appended: &str| {
+            let mut ctx = TypeCtx::new();
+            for (name, ty) in [
+                ("x", SceType::Uint32),
+                ("t", SceType::Uint32),
+                ("s", SceType::Uint32),
+                ("back", SceType::Uint32),
+            ] {
+                ctx.insert_var(name, InferredType::from_sce_type(&ty));
+            }
+            ctx.insert_var("w", InferredType::ListBuffer(words.clone()));
+            ctx.insert_var("other", InferredType::ListBuffer(words.clone()));
+            let params = vec![("x".to_string(), u32t())];
+            let body = [
+                var("t", u32t(), "0"),
+                var("s", u32t(), "0"),
+                while_(
+                    "t < 64",
+                    64,
+                    vec![
+                        if_(
+                            "t >= 16",
+                            vec![var("back", u32t(), back), assign("s", "s ^ w[back]")],
+                        ),
+                        append(appended),
+                        assign("t", "t + 1"),
+                    ],
+                ),
+                ret("s"),
+            ];
+            hazards(&params, None, &body, &ctx, &BTreeMap::new())
+                .expect("the body types")
+                .into_iter()
+                .map(|h| (h.expr, h.kind))
+                .collect::<Vec<_>>()
+        };
+        assert!(schedule("t - 16", "w").is_empty());
+        assert!(schedule("t - 1", "w").is_empty());
+        assert_eq!(
+            schedule("t", "w"),
+            vec![("s ^ w[back]".to_string(), HazardKind::IndexOutOfRange)],
+            "the counter itself is at most the length, not below it"
+        );
+        assert_eq!(
+            schedule("t - 16", "other"),
+            vec![("s ^ w[back]".to_string(), HazardKind::IndexOutOfRange)],
+            "a list the round does not append to does not grow with the counter"
+        );
+    }
+
+    /// A buffer declared again (in a loop's next round) is empty: what was
+    /// known below its length in the round before is not known of it now.
+    #[test]
+    fn a_buffer_declared_again_forgets_what_was_below_its_length() {
+        let words =
+            crate::forge::types::ListElem::of(&SceType::Uint32).expect("uint32 is a list element");
+        let list = AlgorithmValueType::algorithm_from_attr("list<uint32>[8]")
+            .expect("a list of uint32 is an algorithm's local");
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        let mut ctx = TypeCtx::new();
+        for name in ["x", "i", "s"] {
+            ctx.insert_var(name, InferredType::from_sce_type(&SceType::Uint32));
+        }
+        ctx.insert_var("w", InferredType::ListBuffer(words));
+        let params = vec![("x".to_string(), u32t())];
+        let declared = AlgorithmStmt::Var {
+            name: "w".into(),
+            name_spelling: None,
+            sce_type: list,
+            init: None,
+            init_spelling: None,
+            capacity_spelling: None,
+        };
+        let body = [
+            declared.clone(),
+            AlgorithmStmt::Append {
+                target: "w".into(),
+                target_spelling: None,
+                expr: "x".into(),
+                expr_spelling: None,
+            },
+            var("i", u32t(), "0"),
+            var("s", u32t(), "0"),
+            if_("i < len(w)", vec![declared, assign("s", "w[i]")]),
+            ret("s"),
+        ];
+        let found: Vec<_> = hazards(&params, None, &body, &ctx, &BTreeMap::new())
+            .expect("the body types")
+            .into_iter()
+            .map(|h| (h.expr, h.kind))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("w[i]".to_string(), HazardKind::IndexOutOfRange)]
+        );
     }
 
     /// Two collections a guard showed equally long share what is below one.
