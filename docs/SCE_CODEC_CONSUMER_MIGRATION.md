@@ -5273,3 +5273,19 @@ unchanged.
 - **A CBOR or content-line codec's encode is `encode_form` too**: `{Codec}::encode_source(src, w)` of a CBOR codec
   and `{Codec}Wire::encode_source(src, w)` of a content-line codec are `encode_form`, so every codec's encode has
   one name. They still take any `{Codec}Source`, as no table states either; a call renames, and nothing else moves.
+
+## A text is read into a value by its codec's grammar, and a refusal says where (ADR 0163, D12)
+
+Landing: the commits that add this section. A statechart reads a text with `<sce:lift codec="Alias">` by the grammar of
+an imported text codec on Rust; every other lane and the Interpreter refuse it by name
+(`codegen/text-codec-not-served`). A lift by a schema reads JSON as before.
+
+- **A new refusal code, `unexpected` (17).** `sce:std/lift/refusal_code.scxml` declares it in its third revision: where
+  a reader by a grammar stands, the text holds nothing it reads there. No JSON lift answers it. A host that matches the
+  refusal code exhaustively, in Rust (`Code`), C++ (`RefusalCode`) or any other runtime, adds its arm; 15, 16 and 18
+  are still no code's.
+- **The refusal record's second revision has `offset`** (`optional<uint32>`), the byte offset in the text of the place
+  refused, given by a lift that reads a text by a grammar and absent from every other refusal. A host that reads the
+  record by its fields reads it as optional; one that builds the record itself leaves it absent.
+- **Rust: `sce_forge_runtime::grammar::json::Step` is `sce_forge_runtime::grammar::Step`**, re-exported at its old path, so
+  a host that names either compiles unchanged. A print's pointer is written as before.
