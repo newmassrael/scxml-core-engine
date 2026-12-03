@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 52cbafa6d8110362d55536413a7d0d3f7641e0d452361ee7f289330cfaa0e331
+// source-hash: d6b79611feb248e0d2e61aad1ea5383d999b05836574067773cff50fa72b5b8e
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -2924,6 +2924,40 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(returned == expected, "algorithm_bytes_squeeze")
     }}
 
+// MARK: - algorithm: algorithm_fingerprint_input
+
+@Test func algorithmFingerprintInputMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_fingerprint_input") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleBytes(args[0])
+        let arg1 = EventSchemaDeviceFactsPayload(
+            hostName: try oracleText(args[1].member("hostName")),
+            osName: try oracleText(args[1].member("osName")),
+            osVersion: try oracleText(args[1].member("osVersion")),
+            cores: try oracleInteger(args[1].member("cores"), as: UInt16.self),
+            memory: try oracleInteger(args[1].member("memory"), as: UInt64.self)
+        )
+        let outcome = Result { try AlgorithmFingerprintInput.algorithmFingerprintInput(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "algorithm_fingerprint_input")
+            case .failure(let error):
+                Issue.record("algorithm_fingerprint_input: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("algorithm_fingerprint_input: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("algorithm_fingerprint_input: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleBytes(testCase.member("expected"))
+        #expect(returned == expected, "algorithm_fingerprint_input")
+    }}
+
 // MARK: - algorithm: algorithm_checked_narrow
 
 @Test func algorithmCheckedNarrowMatchesReference() throws {
@@ -4165,6 +4199,18 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let returned = Murmur332.murmur332(arg0, arg1)
         let expected = try oracleInteger(testCase.member("expected"), as: UInt32.self)
         #expect(returned == expected, "murmur3_32")
+    }}
+
+// MARK: - algorithm: sha256
+
+@Test func sha256MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "sha256") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleBytes(args[0])
+        let returned = Sha256.sha256(arg0)
+        let expected = try oracleBytes(testCase.member("expected"))
+        #expect(returned == expected, "sha256")
     }}
 
 // MARK: - algorithm: ordering_drain
@@ -16052,6 +16098,43 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     #expect(try oracleText(fields[2].member("name")) == "nodeId", "event_schema_hlc field 2 name")
     let expected2 = try oracleNumberText(fields[2].member("value"))
     #expect(String(payload.nodeId) == expected2, "event_schema_hlc.nodeId")
+}
+
+// MARK: - event-schema: event_schema_device_facts
+
+@Test func eventSchemaDeviceFactsMatchesReference() throws {
+
+    let spec = try oracleSpec("event_schemas", "event_schema_device_facts")
+    let fields = try oracleArray(spec.member("fields"))
+
+    // Count first: a payload that gained or lost a field without the manifest moving
+    // would otherwise satisfy every assertion below.
+    #expect(fields.count == 5, "event_schema_device_facts: oracle field count")
+    #expect(EventSchemaDeviceFacts.eventName == "device.facts", "event_schema_device_facts: event name")
+
+    let payload = EventSchemaDeviceFactsPayload(
+        hostName: "build-07",
+        osName: "Linux",
+        osVersion: "6.8.0-45-generic",
+        cores: 16,
+        memory: 34359738368
+    )
+
+    #expect(try oracleText(fields[0].member("name")) == "hostName", "event_schema_device_facts field 0 name")
+    let expected0 = try oracleText(fields[0].member("value"))
+    #expect(payload.hostName == expected0, "event_schema_device_facts.hostName")
+    #expect(try oracleText(fields[1].member("name")) == "osName", "event_schema_device_facts field 1 name")
+    let expected1 = try oracleText(fields[1].member("value"))
+    #expect(payload.osName == expected1, "event_schema_device_facts.osName")
+    #expect(try oracleText(fields[2].member("name")) == "osVersion", "event_schema_device_facts field 2 name")
+    let expected2 = try oracleText(fields[2].member("value"))
+    #expect(payload.osVersion == expected2, "event_schema_device_facts.osVersion")
+    #expect(try oracleText(fields[3].member("name")) == "cores", "event_schema_device_facts field 3 name")
+    let expected3 = try oracleNumberText(fields[3].member("value"))
+    #expect(String(payload.cores) == expected3, "event_schema_device_facts.cores")
+    #expect(try oracleText(fields[4].member("name")) == "memory", "event_schema_device_facts field 4 name")
+    let expected4 = try oracleNumberText(fields[4].member("value"))
+    #expect(String(payload.memory) == expected4, "event_schema_device_facts.memory")
 }
 
 // MARK: - event-schema: policy_scalar_settings
