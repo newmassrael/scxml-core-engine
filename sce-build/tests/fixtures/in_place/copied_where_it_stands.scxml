@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0086, section 6.1; docs/adr/0175, D2): a
+  machine that takes whole a record that holds lists, and a list, out of each
+  kind of place that holds one: a field of the payload, a field of a record the
+  payload holds, another variable, and the item of a loop; and a list into a
+  field of a record variable. A Rust machine reads each of them through a
+  borrow, so it copies each into the place it writes where that place stands,
+  and never moves one out of the place it reads.
+
+  `scope.given` copies `scope` out of the payload, `nested` out of the record
+  the payload's `holder` holds, `kept` out of `scope` and then its `names` out
+  of the nested record's, `names` out of the payload's record, and `last` out of
+  each record of `scopes` in turn, the last one staying.
+  backends/rust/tests/tests/a_whole_record_is_copied_where_it_stands.rs drives
+  it. A machine of the Rust lane alone: it is generated into the Rust tree by a
+  generation of its own (tools/codegen/trees/rust-static-datamodel.toml), and no
+  scenario replays it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="copied_where_it_stands">
+  <sce:import kind="event-schema" src="copied_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>
+  <datamodel>
+    <data id="scope" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="nested" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="kept" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="last" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="names" sce:type="list&lt;string[16]&gt;[4]"/>
+  </datamodel>
+  <state id="open">
+    <transition event="scope.given" type="internal">
+      <assign location="scope" expr="_event.data.scope"/>
+      <assign location="nested" expr="_event.data.holder.scope"/>
+      <assign location="kept" expr="scope"/>
+      <assign location="kept.names" expr="_event.data.holder.scope.names"/>
+      <assign location="names" expr="_event.data.scope.names"/>
+      <foreach array="_event.data.scopes" item="each">
+        <assign location="last" expr="each"/>
+      </foreach>
+    </transition>
+  </state>
+</scxml>

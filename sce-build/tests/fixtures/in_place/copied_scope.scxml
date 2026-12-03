@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record that holds two lists beside a text: what copied_where_it_stands.scxml
+  takes whole out of the places that hold one, so a Rust machine, whose record
+  of it is no `Copy` type, copies it rather than moving it out of the place it
+  reads (docs/adr/0086, section 6.1; docs/adr/0175, D2). An event schema used as
+  a record type: no machine sends `scope.held`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="copied_scope"
+       sce:event-name="scope.held">
+  <datamodel>
+    <data id="label" sce:type="string[16]" sce:direction="in"/>
+    <data id="names" sce:type="list&lt;string[16]&gt;[4]" sce:direction="in"/>
+    <data id="counts" sce:type="list&lt;uint32&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -111,6 +111,19 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0175, D2: a machine that takes whole a record that holds lists, and
+# a list, out of the payload, a record the payload holds, another variable and
+# the item of a loop, copying each into the place it writes where that place
+# stands; tests/a_whole_record_is_copied_where_it_stands.rs drives it.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/in_place/copied_where_it_stands.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
 # tests/a_test_template_matches_its_values.rs matches against values (§11.4,
 # §11.9), with the records, enums and unions they name; the components

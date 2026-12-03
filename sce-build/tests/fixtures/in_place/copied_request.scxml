@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The payload of `scope.given`: a record that holds lists, the same record
+  inside another, and a list of them, each a place copied_where_it_stands.scxml
+  takes a whole value out of.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="copied_request"
+       sce:event-name="scope.given">
+  <sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>
+  <sce:import kind="event-schema" src="copied_holder.scxml" as="Holder"/>
+  <datamodel>
+    <data id="scope" sce:type="record:Scope" sce:direction="in"/>
+    <data id="holder" sce:type="record:Holder" sce:direction="in"/>
+    <data id="scopes" sce:type="list&lt;record:Scope&gt;[3]" sce:direction="in"/>
+  </datamodel>
+</scxml>

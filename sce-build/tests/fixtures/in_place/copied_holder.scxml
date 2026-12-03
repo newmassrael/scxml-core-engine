@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record that holds a record of copied_scope.scxml: the place
+  copied_where_it_stands.scxml reads a whole record out of two fields deep
+  (`_event.data.holder.scope`). An event schema used as a record type: no machine
+  sends `holder.held`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="copied_holder"
+       sce:event-name="holder.held">
+  <sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="scope" sce:type="record:Scope" sce:direction="in"/>
+  </datamodel>
+</scxml>
