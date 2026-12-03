@@ -36,6 +36,26 @@
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     },
+    "symbolic": {
+      "type": "object",
+      "required": [
+        "module",
+        "config"
+      ],
+      "additionalProperties": false,
+      "description": "The module and the configuration Apalache reads the run over, in place of the run's own, which TLC judges it over (docs/adr/0156, D17): a document's flat module, which the run's module extends, at the run's constants, as a models manifest's symbolic run names them. Absent, Apalache reads the run's own module and configuration. A module with no `.tla` and a configuration that gives other constants than the run's are refused as `formal/declaration`.",
+      "properties": {
+        "module": {
+          "$ref": "#/definitions/name",
+          "description": "The module Apalache reads the run over, `<module>.tla` beside the manifest."
+        },
+        "config": {
+          "type": "string",
+          "pattern": "\\.cfg$",
+          "description": "A configuration of that module, which gives the constants of the run's."
+        }
+      }
+    },
     "trace": {
       "type": "object",
       "required": [
@@ -62,6 +82,9 @@
         },
         "outside": {
           "$ref": "#/definitions/outside"
+        },
+        "symbolic": {
+          "$ref": "#/definitions/symbolic"
         },
         "altered": {
           "type": "array",

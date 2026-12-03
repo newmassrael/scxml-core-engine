@@ -28,7 +28,11 @@
 //! A run TLC accepts is asked of Apalache too (docs/adr/0156, D17): the same
 //! module, every execution of at most as many steps as TLC's behaviour that is
 //! the whole run has. Apalache must find one, so the two tools agree that the
-//! run is a behaviour of the model, and the model is read alike by both.
+//! run is a behaviour of the model, and the model is read alike by both. Where
+//! the manifest names a run's `symbolic` module and configuration, as a
+//! models manifest's symbolic run does, Apalache reads the trace module over
+//! that module in place of the run's: a document's flat module, whose steps
+//! are the document's module's (it extends it), at the same constants.
 //!
 //! A trace that says too little is accepted though the run was wrong (D4), so
 //! the format makes every step say every field its kind has, and the manifest
@@ -69,7 +73,10 @@ use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Step};
 /// header of `schemas/sce-formal-traces.v1.schema.json` repeats.
 pub const TRACES_SCHEMA_STATUS: &str = "pre-release";
 
-const TRACE_KEYS: &[&str] = &["trace", "module", "config", "outside", "altered"];
+const TRACE_KEYS: &[&str] = &[
+    "trace", "module", "config", "outside", "symbolic", "altered",
+];
+const SYMBOLIC_KEYS: &[&str] = &["module", "config"];
 const ALTERED_KEYS: &[&str] = &["step", "kind", "field", "value"];
 
 /// The invariant of a trace module that its run has not been consumed whole.
@@ -103,10 +110,39 @@ pub struct TraceDecl {
     /// configuration (`super::outside`).
     #[serde(default)]
     pub outside: Option<Vec<String>>,
+    /// The module and the configuration Apalache reads the run over in place
+    /// of `module` and `config`; Apalache reads those where none is named.
+    #[serde(default)]
+    pub symbolic: Option<SymbolicDecl>,
     #[serde(default)]
     pub altered: Vec<Altered>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
+}
+
+/// The module and the configuration Apalache reads a recorded run over
+/// (docs/adr/0156, D17): a document's flat module, which the module the run
+/// names extends, and a configuration of it that gives the run's constants,
+/// as a models manifest's symbolic run names them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SymbolicDecl {
+    /// The module, beside the manifest.
+    pub module: String,
+    /// A configuration of that module.
+    pub config: String,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+impl TraceDecl {
+    /// The module and the configuration Apalache reads the run over: the
+    /// symbolic ones where the manifest names them, the run's own otherwise.
+    fn read_by_apalache(&self) -> (&str, &str) {
+        match &self.symbolic {
+            Some(symbolic) => (&symbolic.module, &symbolic.config),
+            None => (&self.module, &self.config),
+        }
+    }
 }
 
 /// One altered run: the run with one field of one step given another value.
@@ -522,6 +558,37 @@ fn beside(dir: &Path, rel: &str) -> PathBuf {
     dir.join(rel)
 }
 
+/// What is wrong with the module and the configuration a run names for
+/// Apalache: a key the judge does not know, a module with no `.tla`, and a
+/// configuration that cannot be read or gives other constants than the run's,
+/// so Apalache would search behaviours TLC never judged.
+fn symbolic_problems(dir: &Path, decl: &TraceDecl, symbolic: &SymbolicDecl) -> Vec<String> {
+    let mut problems = Vec::new();
+    let unknown = unknown_keys(&symbolic.other, SYMBOLIC_KEYS);
+    if !unknown.is_empty() {
+        problems.push(format!(
+            "unknown keys {}",
+            listed(&unknown.into_iter().collect())
+        ));
+    }
+    if !beside(dir, &format!("{}.tla", symbolic.module)).is_file() {
+        problems.push(format!("its module {} has no .tla", symbolic.module));
+    }
+    match std::fs::read_to_string(beside(dir, &symbolic.config)) {
+        Ok(read) => {
+            let run = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+            if super::models::constants_config(&read) != super::models::constants_config(&run) {
+                problems.push(format!(
+                    "{} gives other constants than {}, under which TLC judges the run",
+                    symbolic.config, decl.config
+                ));
+            }
+        }
+        Err(e) => problems.push(format!("{} cannot be read: {e}", symbolic.config)),
+    }
+    problems
+}
+
 /// What is wrong with the declaration itself, each as one line.
 pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
@@ -588,6 +655,13 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             }
             Err(e) => problems.push(format!("{name}: {} cannot be read: {e}", decl.config)),
         }
+        if let Some(symbolic) = &decl.symbolic {
+            problems.extend(
+                symbolic_problems(dir, decl, symbolic)
+                    .into_iter()
+                    .map(|problem| format!("{name}: symbolic: {problem}")),
+            );
+        }
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) => {
@@ -641,23 +715,23 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     problems
 }
 
-/// What a run of TLC that judges `trace`, a run of `decl`'s model under the
-/// configuration whose text is `config_text`, is given: the module it checks,
-/// the modules written beside the sources, and its configuration. The events
-/// from outside the manifest states are given the model by a module that
-/// extends it (`super::outside`), which the trace module then extends.
+/// What a run of a checker that judges `trace` as a run of `module` under
+/// its configuration `config`, whose text is `config_text`, is given: the
+/// module it checks, the modules written beside the sources, and its
+/// configuration. The events from outside the manifest states (`outside`)
+/// are given the model by a module that extends it (`super::outside`), which
+/// the trace module then extends.
 fn trace_run(
-    decl: &TraceDecl,
+    module: &str,
+    config: &str,
+    outside: Option<&[String]>,
     config_text: &str,
     trace: &RunTrace,
 ) -> (String, Vec<(String, String)>, String) {
-    let staged = decl
-        .outside
-        .as_deref()
-        .map(|outside| super::outside::stage(&decl.module, &decl.config, config_text, outside));
+    let staged = outside.map(|outside| super::outside::stage(module, config, config_text, outside));
     let (model, config_text) = match &staged {
         Some(staged) => (staged.module.as_str(), staged.config.as_str()),
-        None => (decl.module.as_str(), config_text),
+        None => (module, config_text),
     };
     let carried = format!("{model}Trace");
     let mut extra = vec![(format!("{carried}.tla"), trace_module(model, trace))];
@@ -675,7 +749,13 @@ fn judge_run(
     trace: &RunTrace,
     resources: tlc::Resources,
 ) -> Result<(Judged, String), FormalError> {
-    let (carried, extra, config) = trace_run(decl, config_text, trace);
+    let (carried, extra, config) = trace_run(
+        &decl.module,
+        &decl.config,
+        decl.outside.as_deref(),
+        config_text,
+        trace,
+    );
     let answer = tlc::run(&tlc::Run {
         tools,
         sources: dir,
@@ -725,7 +805,9 @@ fn behaviour_steps(tlc_output: &str) -> Result<usize, String> {
 }
 
 /// What Apalache is asked of `trace`, a run TLC accepted: the trace module
-/// and the modules beside it as TLC read them, its constants, and a search
+/// over the module the declaration has Apalache read
+/// ([`TraceDecl::read_by_apalache`]), whose configuration's text is
+/// `config_text`, and the modules beside it, its constants, and a search
 /// for a violation of [`UNFINISHED`] over every execution of at most `steps`
 /// steps of `TraceNext` from `TraceInit`, as many as TLC's behaviour that is
 /// the whole run has. Every behaviour of that length is in the search, TLC's
@@ -736,7 +818,9 @@ fn symbolic_run(
     trace: &RunTrace,
     steps: usize,
 ) -> (String, Vec<(String, String)>, String, u32) {
-    let (carried, extra, config) = trace_run(decl, config_text, trace);
+    let (module, config) = decl.read_by_apalache();
+    let (carried, extra, config) =
+        trace_run(module, config, decl.outside.as_deref(), config_text, trace);
     let constants = super::models::constants_config(&config);
     (
         carried,
@@ -747,8 +831,8 @@ fn symbolic_run(
 }
 
 /// Whether Apalache accepts `trace` as TLC did, `tlc_output` what TLC printed
-/// when it accepted it. None where it does; otherwise why not and what was
-/// printed of it.
+/// when it accepted it, `config_text` the text of the configuration Apalache
+/// reads. None where it does; otherwise why not and what was printed of it.
 fn apalache_accepts(
     symbolic: Symbolic<'_>,
     dir: &Path,
@@ -779,7 +863,8 @@ fn apalache_accepts(
         invariants: &[UNFINISHED.to_string()],
         length,
     })?;
-    Ok(apalache_judged(answer.status, &decl.module, steps).map(|why| (why, answer.output)))
+    let (read, _) = decl.read_by_apalache();
+    Ok(apalache_judged(answer.status, read, steps).map(|why| (why, answer.output)))
 }
 
 /// What is wrong with Apalache's answer to a run TLC accepted in `steps`
@@ -878,7 +963,11 @@ pub fn check(
         let mut shown_output = output.clone();
         let wrong = match verdict {
             Judged::Accepted => {
-                let refused = apalache_accepts(symbolic, dir, decl, &config_text, &trace, &output)?;
+                let (_, read_config) = decl.read_by_apalache();
+                let symbolic_text =
+                    std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
+                let refused =
+                    apalache_accepts(symbolic, dir, decl, &symbolic_text, &trace, &output)?;
                 refused.map(|(why, printed)| {
                     shown_output = printed;
                     why
@@ -1171,7 +1260,13 @@ mod tests {
             "outside": ["go.on"], "altered": [],
         }))
         .expect("a declaration");
-        let (carried, extra, config) = trace_run(&decl, CONFIG, &trace);
+        let (carried, extra, config) = trace_run(
+            &decl.module,
+            &decl.config,
+            decl.outside.as_deref(),
+            CONFIG,
+            &trace,
+        );
         assert_eq!(carried, "M_OutsideTrace");
         let names: Vec<&str> = extra.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["M_OutsideTrace.tla", "M_Outside.tla"]);
@@ -1192,7 +1287,13 @@ mod tests {
             "{config}"
         );
         decl.outside = None;
-        let (carried, extra, config) = trace_run(&decl, CONFIG, &trace);
+        let (carried, extra, config) = trace_run(
+            &decl.module,
+            &decl.config,
+            decl.outside.as_deref(),
+            CONFIG,
+            &trace,
+        );
         assert_eq!(carried, "MTrace");
         assert_eq!(extra.len(), 1);
         assert_eq!(config, trace_config(CONFIG));
@@ -1355,9 +1456,11 @@ mod tests {
 
     /// Apalache is asked of a run TLC accepted for as many steps as TLC's
     /// behaviour has, from the trace module's start and step, with the
-    /// constants of the run's configuration alone. Turns red if the length is
-    /// not TLC's, or the search starts or steps elsewhere, or reads the
-    /// configuration's other sections.
+    /// constants of the run's configuration alone, over the symbolic module
+    /// where the declaration names one. Turns red if the length is not TLC's,
+    /// or the search starts or steps elsewhere, or reads the configuration's
+    /// other sections, or reads the run's module where a symbolic one is
+    /// named.
     #[test]
     fn apalache_searches_as_far_as_the_behaviour_tlc_found() {
         assert_eq!(behaviour_steps(ACCEPTED), Ok(2));
@@ -1372,6 +1475,55 @@ mod tests {
         assert_eq!(extra.len(), 1);
         assert_eq!(length, 2);
         assert_eq!(constants, "CONSTANTS\nRoot = \"scxml\"\nMaxOutside = 0\n");
+        let over: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg",
+            "symbolic": {"module": "MFlat", "config": "MFlat.cfg"}, "altered": [],
+        }))
+        .expect("a declaration");
+        let (module, extra, _, _) = symbolic_run(&over, CONFIG, &trace, 2);
+        assert_eq!(module, "MFlatTrace");
+        assert_eq!(extra.len(), 1);
+        assert!(extra[0].1.contains("EXTENDS MFlat\n"), "{}", extra[0].1);
+    }
+
+    /// A run may name the module and the configuration Apalache reads it over
+    /// (docs/adr/0156, D17), as a models manifest's symbolic run does. Turns
+    /// red if a whole pair is refused, or one is taken whose module has no
+    /// `.tla`, whose configuration gives other constants than the run's, or
+    /// that has a key the judge does not know.
+    #[test]
+    fn a_symbolic_module_is_read_at_the_runs_constants() {
+        let fixture = Fixture::new();
+        fixture.put("MFlat.tla", "");
+        fixture.put(
+            "MFlat.cfg",
+            "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\nINVARIANTS\n    LegalConfiguration\n",
+        );
+        fixture.put(
+            "MOther.cfg",
+            "CONSTANTS\n    Root = \"other\"\n    MaxOutside = 0\n",
+        );
+        let mut manifest = fixture.manifest();
+        manifest["traces"][0]["symbolic"] = json!({"module": "MFlat", "config": "MFlat.cfg"});
+        assert_eq!(fixture.declared(&manifest), Vec::<String>::new());
+        let mut missing = manifest.clone();
+        missing["traces"][0]["symbolic"]["module"] = json!("MNone");
+        one_problem(
+            &fixture.declared(&missing),
+            "symbolic: its module MNone has no .tla",
+        );
+        let mut other = manifest.clone();
+        other["traces"][0]["symbolic"]["config"] = json!("MOther.cfg");
+        one_problem(
+            &fixture.declared(&other),
+            "symbolic: MOther.cfg gives other constants than M.cfg",
+        );
+        let mut unknown = manifest;
+        unknown["traces"][0]["symbolic"]["note"] = json!("x");
+        one_problem(
+            &fixture.declared(&unknown),
+            "symbolic: unknown keys ['note']",
+        );
     }
 
     /// Apalache's type system infers no record row of an operator's parameter
