@@ -10031,11 +10031,14 @@ fn lower_call_crossings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTar
                 crate::forge::types::SlotCrossing::Enum(function) => {
                     wrap_in_call(arg, function, ty)
                 }
-                crate::forge::types::SlotCrossing::Lent => {
-                    if target == ExprTarget::Rust {
-                        wrap_in_call(arg, "&", ty);
-                    }
-                }
+                crate::forge::types::SlotCrossing::Lent => match target {
+                    ExprTarget::Rust => wrap_in_call(arg, "&", ty),
+                    // A C11 machine holds a byte string as a buffer and its
+                    // length, and lends the view of them (docs/adr/0187, D3); a
+                    // text is read as the C string the parameter takes already.
+                    ExprTarget::C if ty == InferredType::Bytes => c_lent_bytes(arg),
+                    _ => {}
+                },
             }
         }
     }
@@ -10757,22 +10760,68 @@ fn views_for_bytes_equality(expr: &mut TypedExpr) {
         ) {
             continue;
         }
-        let held = (**side).clone();
-        let part = |property: &str| {
-            Box::new(TypedExpr::new(ExprKind::Member {
-                object: Box::new(held.clone()),
-                property: property.to_string(),
-            }))
-        };
-        **side = TypedExpr {
-            kind: ExprKind::BytesView {
-                source: part("data"),
-                len: Some(part("len")),
-            },
-            ty: InferredType::Bytes,
-            span: held.span.clone(),
-        };
+        view_of_held_bytes(side);
     }
+}
+
+/// `held`, a byte string held as the `{data, len}` struct C gives a view or a
+/// buffer, as the [`ExprKind::BytesView`] of `<held>.data` and `<held>.len`:
+/// the pointer and the length it is made of, whichever the expression
+/// `<held>` is.
+fn view_of_held_bytes(held: &mut TypedExpr) {
+    let inner = std::mem::replace(held, TypedExpr::new(ExprKind::Raw(String::new())));
+    let part = |property: &str| {
+        Box::new(TypedExpr::new(ExprKind::Member {
+            object: Box::new(inner.clone()),
+            property: property.to_string(),
+        }))
+    };
+    *held = TypedExpr {
+        kind: ExprKind::BytesView {
+            source: part("data"),
+            len: Some(part("len")),
+        },
+        ty: InferredType::Bytes,
+        span: inner.span.clone(),
+    };
+}
+
+/// `arg`, a byte string a C11 statechart lends an algorithm's `bytes`
+/// parameter, as the `sce_forge_bytes_view_t` the parameter takes
+/// (docs/adr/0184, D2; docs/adr/0187, D3): a constant as the view of its
+/// literal, the arms of a conditional one by one, since both arms of a C `?:`
+/// must be one type, a view as it is, and a byte string the machine holds as
+/// the view of its `{data, len}` ([`view_of_held_bytes`]).
+fn c_lent_bytes(arg: &mut TypedExpr) {
+    if let ExprKind::Conditional {
+        consequent,
+        alternate,
+        ..
+    } = &mut arg.kind
+    {
+        c_lent_bytes(consequent);
+        c_lent_bytes(alternate);
+        return;
+    }
+    let literal_len = match &arg.kind {
+        ExprKind::BytesView { .. } => return,
+        ExprKind::BytesLit { bytes } => Some(bytes.len()),
+        _ => None,
+    };
+    let Some(len) = literal_len else {
+        view_of_held_bytes(arg);
+        return;
+    };
+    let literal = std::mem::replace(arg, TypedExpr::new(ExprKind::Raw(String::new())));
+    let span = literal.span.clone();
+    *arg = TypedExpr {
+        kind: ExprKind::BytesView {
+            source: Box::new(literal),
+            len: Some(Box::new(TypedExpr::new(ExprKind::Raw(len.to_string())))),
+        },
+        ty: InferredType::Bytes,
+        span,
+    };
 }
 
 /// Every sub-expression of `expr`, in source order.
@@ -12762,6 +12811,12 @@ fn emit_c_owned_bytes(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             CExpr::atom(c_bytes_literal(bytes)),
             CExpr::atom(bytes.len().to_string()),
         )),
+        // A call that writes the byte string it returns into its caller's
+        // destination is the view of what it wrote already ([`c_written_bytes`]).
+        ExprKind::Call {
+            into_destination: true,
+            ..
+        } => emit_c(expr, InferredType::Bytes),
         _ => {
             let held = emit_c(expr, InferredType::Unknown)?;
             Ok(CExpr::compound(
@@ -15762,6 +15817,25 @@ fn c_bytes_literal(bytes: &[u8]) -> String {
     format!("\"{}\"", crate::filters::escape_c(latin1(bytes)))
 }
 
+/// The value of `call`, a call of an algorithm that writes the byte string it
+/// returns into `destination`, the address of the `<symbol>_bytes_t` its
+/// caller holds for the call (docs/adr/0187, D3): the call, whose `false`
+/// records the failure of the destination's bound in the statement's
+/// `sce_failure_` (a no-op where an algorithm that declares `may-fail` has
+/// recorded its own first, since the first failure is the one kept), and then
+/// the view of the bytes and the length it wrote. The comma sequences the two,
+/// so the view is read once the call has answered, and the statement that
+/// takes it copies from it only when nothing failed.
+fn c_written_bytes(call: CExpr, destination: &str) -> CExpr {
+    let written = |member: &str| CExpr::atom(format!("({destination})->{member}"));
+    CExpr::atom(format!(
+        "((void)({call} || (sce_forge_algorithm_fail({failure}, \
+         SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED), false)), {view})",
+        failure = c_failure_slot(),
+        view = c_bytes_view(written("bytes"), written("len")),
+    ))
+}
+
 /// The view `{ data, len }` of a byte string whose bytes begin at `data`, a
 /// pointer to bytes of any character type: `sce_forge_bytes_view_t`.
 fn c_bytes_view(data: CExpr, len: CExpr) -> CExpr {
@@ -16055,6 +16129,26 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             // The storage the caller holds for the call follows the arguments it is
             // written with (docs/adr/0082): a machine's member of its `scratch`.
             a.extend(storage.iter().cloned().map(CExpr::Atom));
+            // A byte string an algorithm returns is written into the destination
+            // the caller holds for the call, which is that storage, and the call
+            // answers whether it was (docs/adr/0187, D3): its value is the view of
+            // what was written ([`c_written_bytes`]). The statement's failure
+            // record is handed on only to an algorithm that declares `may-fail`,
+            // whose signature takes it after the destination.
+            if *into_destination && expr.ty == InferredType::Bytes {
+                let Some(destination) = storage else {
+                    return Err(ExprError::UnsupportedConstruct {
+                        construct: "a call that writes a byte string, where its caller holds \
+                                    no storage for it"
+                            .to_string(),
+                        observed: None,
+                    });
+                };
+                if *fails {
+                    a.push(c_failure_slot());
+                }
+                return Ok(c_written_bytes(CExpr::call(symbol, a), destination));
+            }
             // A generated algorithm writes the list it returns into the destination
             // the caller holds, which is that storage, and records its failure in the
             // statement's `sce_failure_`: the call is whether it wrote. A list is taken

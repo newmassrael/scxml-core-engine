@@ -7508,12 +7508,18 @@ the algorithm declares, is a failed statement, the variable left as it was and
 variable holds, as the view the parameter takes, as a text parameter is (D2). Rust
 lowers such a call: it hands the algorithm an empty `SceString<M, SceStorage>` or
 `SceBytes<M, SceStorage>` in the machine's storage, which the algorithm writes, and
-lends a byte string by `&` as `&[u8]`. Every other backend and the Interpreter
-refuse the document by name (`generate/unsupported-feature`, "`KeyOf(…)`: an
-imported algorithm that returns a text has no kotlin lowering of the call yet")
-until they lower it (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`).
+lends a byte string by `&` as `&[u8]`. C11 lowers a byte string returned or lent
+by an algorithm the statechart calls by its own name, one with no record, list or
+enum slot (docs/adr/0187, D3, `codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`):
+it hands the algorithm the `<symbol>_bytes_t` its machine holds for the call, reads
+what was written as a view once the call has answered that it was, and lends a
+byte string as the `sce_forge_bytes_view_t` of its buffer and its length. Every
+other backend and the Interpreter, and C11 for a text and for a call through an
+adapter, refuse the document by name (`generate/unsupported-feature`,
+"`KeyOf(…)`: an imported algorithm that returns a text has no kotlin lowering of
+the call yet") until they lower it (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`).
 `sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs` holds the rule,
-each refusal and what Rust lowers the call to.
+each refusal and what Rust and C11 lower the call to.
 
 **A bound a deployment chooses: `sce:limit`.** The number a document writes is the
 bound it is built with, and a build that has to hold more (a team's calendar on a

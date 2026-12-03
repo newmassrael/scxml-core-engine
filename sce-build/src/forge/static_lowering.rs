@@ -1312,6 +1312,9 @@ pub enum ListCall<'a> {
 pub enum ScratchSite {
     /// A call of the algorithm `symbol` by its own name, which writes its list there.
     Direct { symbol: String },
+    /// A call of the algorithm `symbol` by its own name, which writes the byte
+    /// string it returns there (docs/adr/0187, D3).
+    DirectBytes { symbol: String },
     /// A call of the algorithm `symbol` by its own name, which holds the maps of
     /// its own there (docs/adr/0108, D4 "Storage", the struct its unit declares):
     /// one that takes its caller's seed.
@@ -1745,17 +1748,57 @@ pub(crate) fn lent_map_unlowered(scope: &StaticScope, lane: &str) -> Result<(), 
     }
 }
 
+/// How much of the calls of an imported algorithm that returns a text or a
+/// byte string, or takes a byte string, a lane lowers (docs/adr/0184;
+/// docs/adr/0187, D3): what [`text_call_unlowered`] refuses the rest of by
+/// name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCalls {
+    /// None of them: the Interpreter, and every backend of neither list below.
+    Unlowered,
+    /// A byte string returned or lent on the plain call path, by an algorithm
+    /// the statechart calls by its own name
+    /// ([`crate::forge::codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`]).
+    PlainBytes,
+    /// Every one, on both call paths
+    /// ([`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]).
+    Every,
+}
+
+impl TextCalls {
+    /// What the generated backend `lang` lowers; a target that is no generated
+    /// backend (`None`) lowers none.
+    pub fn of(lang: Option<Language>) -> Self {
+        use crate::forge::codegen_matrix::{
+            ALGORITHM_BYTES_CALL_BACKENDS, ALGORITHM_TEXT_CALL_BACKENDS,
+        };
+        match lang {
+            Some(lang) if ALGORITHM_TEXT_CALL_BACKENDS.contains(&lang) => Self::Every,
+            Some(lang) if ALGORITHM_BYTES_CALL_BACKENDS.contains(&lang) => Self::PlainBytes,
+            _ => Self::Unlowered,
+        }
+    }
+}
+
 /// The refusal of a statechart whose scope calls an imported algorithm that
 /// returns a text or a byte string, or takes a byte string, on the lane `lane`
-/// that lowers no such call ([`StaticTarget::lowers_text_calls`],
-/// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]): asked
-/// where the lane's lowering of a `sce-static` document begins, as
-/// [`lent_map_unlowered`] is, so that such a document is refused for the call
-/// on every such lane and by the same words. A return is named before a
-/// parameter. `Ok` for a scope that makes no such call.
-pub(crate) fn text_call_unlowered(scope: &StaticScope, lane: &str) -> Result<(), GenerateError> {
+/// that lowers no such call, or only some of them (`lowered`,
+/// [`StaticTarget::text_calls`]): asked where the lane's lowering of a
+/// `sce-static` document begins, as [`lent_map_unlowered`] is, so that such a
+/// document is refused for the call on every such lane and by the same words.
+/// A return is named before a parameter, and a call through an adapter says
+/// so. `Ok` for a scope that makes no call the lane does not lower.
+pub(crate) fn text_call_unlowered(
+    scope: &StaticScope,
+    lane: &str,
+    lowered: TextCalls,
+) -> Result<(), GenerateError> {
+    if lowered == TextCalls::Every {
+        return Ok(());
+    }
     let unlowered = scope.callees.iter().find_map(|callee| {
-        let what = match callee.returned_text() {
+        let returned = callee.returned_text();
+        let what = match returned {
             Some(SceType::Bytes) => "returns a byte string".to_string(),
             Some(_) => "returns a text".to_string(),
             None => format!(
@@ -1763,7 +1806,17 @@ pub(crate) fn text_call_unlowered(scope: &StaticScope, lane: &str) -> Result<(),
                 callee.lent_byte_string()? + 1
             ),
         };
-        Some((callee, what))
+        // A lane that lowers a byte string on the plain path alone lowers no
+        // text returned, and no call made through an adapter.
+        let adapted = callee.value.as_ref().is_some_and(|value| value.adapted());
+        match lowered {
+            TextCalls::PlainBytes if !adapted && returned != Some(&SceType::String) => None,
+            TextCalls::PlainBytes if adapted => Some((
+                callee,
+                format!("{what} and takes a record, a list or a value of an enum"),
+            )),
+            _ => Some((callee, what)),
+        }
     });
     match unlowered {
         Some((callee, what)) => Err(GenerateError::unsupported(format!(
@@ -2717,19 +2770,17 @@ pub trait StaticTarget {
             .language()
             .is_some_and(|lang| ALGORITHM_MAP_BACKENDS.contains(&lang))
     }
-    /// Whether this target lowers a call of an imported algorithm that returns
-    /// a text or a byte string, or takes a byte string
+    /// Which calls of an imported algorithm that returns a text or a byte
+    /// string, or takes a byte string, this target lowers
     /// ([`StaticCallee::returned_text`], [`StaticCallee::lent_byte_string`]).
-    /// A target that does not refuses the document that makes such a call by
-    /// name ([`text_call_unlowered`]), before any adapter is asked for it. A
+    /// The document that makes a call it does not lower is refused by name
+    /// ([`text_call_unlowered`]), before any adapter is asked for it. A
     /// generated backend answers by
-    /// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]; the
+    /// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`] and
+    /// [`crate::forge::codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`]; the
     /// Interpreter, which is no [`Language`], lowers none.
-    fn lowers_text_calls(&self) -> bool {
-        use crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS;
-        self.expr_target()
-            .language()
-            .is_some_and(|lang| ALGORITHM_TEXT_CALL_BACKENDS.contains(&lang))
+    fn text_calls(&self) -> TextCalls {
+        TextCalls::of(self.expr_target().language())
     }
     /// The statement a `<sce:call>` lowers to (docs/adr/0108, D6 item 2,
     /// [`InPlaceCall`]): `call.call` run once, then each map of `call.lent`
@@ -10892,9 +10943,7 @@ pub fn lower(
     }
     // Asked again, as the map refusal above is, of a target lowered on its own
     // ([`text_call_unlowered`]).
-    if !target.lowers_text_calls() {
-        text_call_unlowered(&scope, lang)?;
-    }
+    text_call_unlowered(&scope, lang, target.text_calls())?;
     // docs/adr/0108, D8: an algorithm that takes its caller's seed, or returns
     // a map whose destination the call keys under one, is handed the one the
     // machine keeps for it, on a target whose algorithms take one
@@ -11098,6 +11147,7 @@ pub fn lower(
         payload_schema: Default::default(),
         state_calls: Default::default(),
         list_calls: Default::default(),
+        bytes_calls: Default::default(),
         loop_depth: Default::default(),
         loop_lists: Default::default(),
         map_types: Default::default(),
@@ -12345,6 +12395,11 @@ pub fn lower(
             symbol: symbol.clone(),
         });
     }
+    for symbol in rewrites.bytes_calls.borrow().iter() {
+        scratch_sites.push(ScratchSite::DirectBytes {
+            symbol: symbol.clone(),
+        });
+    }
     for (depth, list_ty) in rewrites.loop_lists.borrow().iter() {
         scratch_sites.push(ScratchSite::Loop {
             depth: *depth,
@@ -12352,10 +12407,16 @@ pub fn lower(
         });
     }
     for callee in scope.callees.iter().filter(|c| {
-        c.list_return.is_some()
-            && target
-                .callee(c)
-                .is_some_and(|reached| rewrites.list_calls.borrow().contains(&reached.call))
+        let calls = if c.list_return.is_some() {
+            &rewrites.list_calls
+        } else if c.returned_text() == Some(&SceType::Bytes) {
+            &rewrites.bytes_calls
+        } else {
+            return false;
+        };
+        target
+            .callee(c)
+            .is_some_and(|reached| calls.borrow().contains(&reached.call))
     }) {
         scratch_imports.extend(callee_import(callee));
     }
@@ -15030,6 +15091,11 @@ struct Rewrites<'m> {
     /// whole into a variable, called by their own name: the destinations a target that
     /// holds them in the machine declares (docs/adr/0082).
     list_calls: std::cell::RefCell<BTreeSet<String>>,
+    /// The symbols of the algorithms the walk has lowered a call of that writes the
+    /// byte string it returns whole into a variable, called by their own name: the
+    /// destinations a target that holds them in the machine declares
+    /// (docs/adr/0187, D3), as [`Self::list_calls`] are a list's.
+    bytes_calls: std::cell::RefCell<BTreeSet<String>>,
     /// How many `<foreach>` hold the action the walk is in, and each depth a loop was
     /// lowered at with the type of the list it copies: the copies a target that holds
     /// them in the machine declares (docs/adr/0082).
@@ -23277,6 +23343,25 @@ impl StaticTarget for CTarget {
                 sig.storage = Some(format!("&{}", c11_scratch(&c11_direct_storage(&symbol))));
             }
         }
+        // A byte string an algorithm returns is written into the destination of
+        // its bound the machine holds for the call, as a list is (docs/adr/0187,
+        // D3), on the plain path, the one this lane lowers
+        // ([`TextCalls::PlainBytes`]). The call answers whether it was written,
+        // the failure of that bound, as the `bool` the algorithm returns, which
+        // the call's value records ([`crate::forge::expr`]): so the call hands
+        // the statement's failure record on as the algorithm declares, after its
+        // destination to one that declares `may-fail` and to no other, which
+        // takes none.
+        for callee in scope.callees.iter().filter(|c| {
+            c.returned_text() == Some(&SceType::Bytes)
+                && !c.value.as_ref().is_some_and(|value| value.adapted())
+        }) {
+            let symbol = generated_callee(Language::C11, callee, None).call;
+            if let Some(sig) = ctx.funcs.get_mut(callee.alias.as_str()) {
+                sig.storage = Some(format!("&{}", c11_scratch(&c11_direct_storage(&symbol))));
+                sig.may_fail = callee.may_fail;
+            }
+        }
         // docs/adr/0108, D4 "Storage": the maps of its own an algorithm called
         // by its own name holds ([`ScratchSite::Maps`]), handed after the seed
         // and before any list's destination, as its parameters are declared.
@@ -23367,6 +23452,11 @@ impl StaticTarget for CTarget {
                 ScratchSite::Direct { symbol } => calls.push(format!(
                     "{} {};",
                     crate::forge::generator::c11_list_destination_type(symbol),
+                    c11_direct_storage(symbol)
+                )),
+                ScratchSite::DirectBytes { symbol } => calls.push(format!(
+                    "{} {};",
+                    crate::forge::generator::c11_bytes_destination_type(symbol),
                     c11_direct_storage(symbol)
                 )),
                 ScratchSite::Maps { symbol } => calls.push(format!(
@@ -28332,6 +28422,18 @@ fn lower_action(
                         .or_else(|| state_list.map(|(adapter, _)| ListCall::Adapter(adapter)));
                     if let Some(ListCall::Direct(symbol)) = list_call {
                         rewrites.list_calls.borrow_mut().insert(symbol.to_string());
+                    }
+                    // ... and so is a byte string an algorithm returns, the right
+                    // side whole as the judge held it, whose value is what the call
+                    // wrote there (docs/adr/0187, D3).
+                    if let Some(callee) = rewrites
+                        .scope
+                        .whole_text_call(&action.expr)
+                        .filter(|callee| callee.returned_text() == Some(&SceType::Bytes))
+                    {
+                        let alias = callee.alias.as_str();
+                        let symbol = renames.get(alias).copied().unwrap_or(alias);
+                        rewrites.bytes_calls.borrow_mut().insert(symbol.to_string());
                     }
                     let held_list = list_call.filter(|_| value.can_fail).and_then(|call| {
                         target.receiving_held_list(
@@ -35860,6 +35962,33 @@ mod tests {
             );
         }
         assert!(CTarget::arguments().scratch("m", &[]).is_none());
+    }
+
+    /// A byte string a C11 machine takes from an algorithm called by its own
+    /// name is written into a member of the calls' union of the algorithm's own
+    /// destination type, `<symbol>_bytes_t`, beside a list's `<symbol>_list_t`
+    /// (docs/adr/0187, D3).
+    #[test]
+    fn c11_a_byte_string_call_is_written_into_its_member_of_the_calls_union() {
+        let sites = [
+            ScratchSite::Direct {
+                symbol: "lib_pick".to_string(),
+            },
+            ScratchSite::DirectBytes {
+                symbol: "lib_digest".to_string(),
+            },
+        ];
+        let scratch = CTarget::arguments()
+            .scratch("m", &sites)
+            .expect("a machine with two calls holds storage for them");
+        assert_eq!(
+            scratch.members,
+            vec![
+                "    union {\n        lib_pick_list_t into_lib_pick;\n        lib_digest_bytes_t \
+                 into_lib_digest;\n    } call;"
+                    .to_string()
+            ]
+        );
     }
 
     /// A statechart that forwards a field of an event's payload whose type is an

@@ -1960,19 +1960,21 @@ fn reject_static_datamodel_in_unsupported_lang(
     // document holds is asked of this backend.
     // A call that takes a text or a byte string back from an imported
     // algorithm, or lends it a byte string, is refused for the call the same
-    // way on a backend that lowers no such call.
+    // way on a backend that lowers no such call, or not that one.
     let lends_maps = crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS.contains(&language);
-    let lowers_text_calls =
-        crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS.contains(&language);
-    if let Some(scope) =
-        crate::forge::type_ctx::StaticScope::of(model).filter(|_| !lends_maps || !lowers_text_calls)
+    let text_calls = crate::forge::static_lowering::TextCalls::of(Some(language));
+    let lowers_every_text_call = text_calls == crate::forge::static_lowering::TextCalls::Every;
+    if let Some(scope) = crate::forge::type_ctx::StaticScope::of(model)
+        .filter(|_| !lends_maps || !lowers_every_text_call)
     {
         if !lends_maps {
             crate::forge::static_lowering::lent_map_unlowered(&scope, language.canonical_name())?;
         }
-        if !lowers_text_calls {
-            crate::forge::static_lowering::text_call_unlowered(&scope, language.canonical_name())?;
-        }
+        crate::forge::static_lowering::text_call_unlowered(
+            &scope,
+            language.canonical_name(),
+            text_calls,
+        )?;
     }
     reject_static_invoke_idlocation_outside(model, language, STATIC_INVOKE_IDLOCATION_BACKENDS)?;
     // A composed value (docs/adr/0086) this backend does not lower is refused

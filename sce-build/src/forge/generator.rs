@@ -51869,8 +51869,9 @@ pub(crate) fn c11_list_destination_type(primary_symbol: &str) -> String {
 }
 
 /// The C11 type of the destination a `bytes`-returning algorithm writes into,
-/// `{ uint8_t bytes[N]; size_t len; }` (docs/adr/0082).
-fn c11_bytes_destination_type(primary_symbol: &str) -> String {
+/// `{ uint8_t bytes[N]; size_t len; }` (docs/adr/0082), held where its caller
+/// chooses: a statechart's machine holds it for the call (docs/adr/0187, D3).
+pub(crate) fn c11_bytes_destination_type(primary_symbol: &str) -> String {
     format!("{primary_symbol}_bytes_t")
 }
 

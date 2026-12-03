@@ -11,10 +11,14 @@
 //! the statechart's. Rust lowers the call
 //! (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`): it hands the algorithm an
 //! empty destination of the return's bound and lends a byte string as `&[u8]`.
-//! Every other lane refuses the document by one refusal naming the callee and
-//! the slot (`static_lowering::text_call_unlowered`,
-//! `generate/unsupported-feature`), asked where its lowering of the document
-//! begins. Before it, Rust generated a machine whose call of a `bytes[N]`
+//! C11 lowers a byte string returned or lent on the plain call path
+//! (`codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`, docs/adr/0187, D3): it
+//! hands the algorithm the destination its machine holds for the call and
+//! lends a byte string as `sce_forge_bytes_view_t`.
+//! Every other lane, and C11 for a text and for a call through an adapter,
+//! refuses the document by one refusal naming the callee and the slot
+//! (`static_lowering::text_call_unlowered`, `generate/unsupported-feature`),
+//! asked where its lowering of the document begins. Before it, Rust generated a machine whose call of a `bytes[N]`
 //! return handed the algorithm no destination and whose byte string argument was
 //! no view, and the lanes that hold a text on the heap generated a call no test
 //! had run.
@@ -22,7 +26,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS;
+use sce_build::forge::codegen_matrix::{
+    ALGORITHM_BYTES_CALL_BACKENDS, ALGORITHM_TEXT_CALL_BACKENDS,
+};
 use sce_build::generator::Language;
 
 fn sce_codegen_bin() -> PathBuf {
@@ -68,6 +74,22 @@ const BYTES_OF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// [`BYTES_OF`], declared `may-fail`: what C11 hands its failure record to.
+const BYTES_OF_CHECKED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="bytes_of" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="uint8"/>
+    <sce:return type="bytes[16]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[16]"/>
+    <sce:append target="out" expr="n"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// An algorithm that takes a byte string and returns its length.
 const SIZE_OF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -98,6 +120,9 @@ struct Case {
     /// The slot the refusal names: "returns a text", "returns a byte string"
     /// or "takes a byte string (its parameter N)".
     what: &'static str,
+    /// Whether the call returns a text, which a lane that lowers a byte string
+    /// alone refuses.
+    text: bool,
 }
 
 const CASES: [Case; 3] = [
@@ -108,6 +133,7 @@ const CASES: [Case; 3] = [
         location: r#"<data id="out" sce:type="string[16]" expr="''"/>"#,
         expr: "LabelOf(n)",
         what: "returns a text",
+        text: true,
     },
     Case {
         file: "algorithm_bytes_of.scxml",
@@ -116,6 +142,7 @@ const CASES: [Case; 3] = [
         location: r#"<data id="out" sce:type="bytes[16]" expr="''"/>"#,
         expr: "BytesOf(n)",
         what: "returns a byte string",
+        text: false,
     },
     Case {
         file: "algorithm_size_of.scxml",
@@ -124,6 +151,7 @@ const CASES: [Case; 3] = [
         location: r#"<data id="out" sce:type="uint32" expr="0"/>"#,
         expr: "SizeOf(frame)",
         what: "takes a byte string (its parameter 1)",
+        text: false,
     },
 ];
 
@@ -151,6 +179,13 @@ impl Case {
             location = self.location,
             expr = self.expr,
         )
+    }
+
+    /// Whether `language` lowers the call: every one where it lowers a text,
+    /// and a byte string's where it lowers that alone.
+    fn lowered_on(&self, language: Language) -> bool {
+        ALGORITHM_TEXT_CALL_BACKENDS.contains(&language)
+            || (!self.text && ALGORITHM_BYTES_CALL_BACKENDS.contains(&language))
     }
 
     /// The words every lane that lowers no such call refuses it with.
@@ -203,15 +238,23 @@ impl Case {
     /// `.rs` file written, joined, with every space removed so a spelling is
     /// asked about and not the formatter's choice of spaces.
     fn generated_rust(&self) -> String {
+        self.generated(Language::Rust, &["rs"])
+    }
+
+    /// What `language` generates for the case's statechart, which it must
+    /// generate: every file of one of `extensions` written, joined, with every
+    /// space removed.
+    fn generated(&self, language: Language, extensions: &[&str]) -> String {
         let out_dir = tempfile::tempdir().expect("an output directory");
+        let lane = language.canonical_name();
         let (ok, out) = self.run_document(
             &self.statechart(),
-            &["generate", "-l", "rust"],
+            &["generate", "-l", lane],
             Some(out_dir.path()),
         );
-        assert!(ok, "Rust lowers the call of {}:\n{out}", self.alias);
+        assert!(ok, "{lane} lowers the call of {}:\n{out}", self.alias);
         let mut code = String::new();
-        rust_files(out_dir.path(), &mut code);
+        files_of(out_dir.path(), extensions, &mut code);
         code.chars().filter(|c| !c.is_whitespace()).collect()
     }
 
@@ -235,13 +278,17 @@ impl Case {
     }
 }
 
-/// Every `.rs` file under `dir`, appended to `into`.
-fn rust_files(dir: &Path, into: &mut String) {
+/// Every file under `dir` of one of `extensions`, appended to `into`.
+fn files_of(dir: &Path, extensions: &[&str], into: &mut String) {
     for entry in std::fs::read_dir(dir).expect("read the output directory") {
         let path = entry.expect("an entry of the output directory").path();
         if path.is_dir() {
-            rust_files(&path, into);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files_of(&path, extensions, into);
+        } else if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| extensions.contains(&ext))
+        {
             into.push_str(&std::fs::read_to_string(&path).expect("read a generated file"));
         }
     }
@@ -249,15 +296,13 @@ fn rust_files(dir: &Path, into: &mut String) {
 
 /// Each lane that lowers no call of an algorithm that returns a text or a
 /// byte string, or takes a byte string, refuses the statechart by name, the
-/// callee and the slot, and not by whatever its lowering met first.
+/// callee and the slot, and not by whatever its lowering met first; a lane
+/// that lowers a byte string's call alone refuses a text's so.
 #[test]
 fn every_lane_that_lowers_no_text_call_refuses_it_by_name() {
-    let unlowered = Language::ALL
-        .iter()
-        .filter(|language| !ALGORITHM_TEXT_CALL_BACKENDS.contains(language));
-    for &language in unlowered {
+    for &language in Language::ALL {
         let lane = language.canonical_name();
-        for case in &CASES {
+        for case in CASES.iter().filter(|case| !case.lowered_on(language)) {
             let mut args = vec!["generate", "-l", lane];
             if language == Language::Go {
                 args.extend(["--go-module-prefix", "example.test/generated"]);
@@ -395,5 +440,120 @@ fn a_text_returned_is_no_value_anywhere_else() {
     assert!(
         logged.contains(used),
         "a whole call elsewhere is refused:\n{logged}"
+    );
+}
+
+/// What C11 spells for the byte string calls of [`CASES`], every space
+/// removed: the call of `BytesOf` is handed the destination its machine holds
+/// for it in the one scratch, a `<symbol>_bytes_t` the machine's header
+/// declares, and no failure record, since the algorithm declares no
+/// `may-fail`; its `false` records the failure of the bound, and the view of
+/// what it wrote is held to the variable's bound before it is copied. The byte
+/// string `SizeOf` is handed is lent as the view of its buffer and its length.
+const C11_SPELLINGS: [&[&str]; 2] = [
+    &[
+        "_bytes_tinto_",
+        ",&sm->scratch.call.into_",
+        ")||(sce_forge_algorithm_fail(&sce_failure_,SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED),false)),\
+         (sce_forge_bytes_view_t){(constuint8_t*)(&sm->scratch.call.into_",
+        ")->bytes,(&sm->scratch.call.into_",
+        ")->len}",
+        "sce_forge_bounded_bytes(&sce_failure_,((void)(",
+    ],
+    &[
+        "(sce_forge_bytes_view_t){(constuint8_t*)",
+        "frame.data,",
+        "frame.len}",
+    ],
+];
+
+/// C11 lowers each byte string call of the plain path (docs/adr/0187, D3): the
+/// destination of a byte string returned, which the machine holds, and the view
+/// of a byte string handed over.
+#[test]
+fn c11_hands_each_byte_string_call_a_destination_and_lends_each_byte_string() {
+    assert!(
+        ALGORITHM_BYTES_CALL_BACKENDS.contains(&Language::C11)
+            && !ALGORITHM_TEXT_CALL_BACKENDS.contains(&Language::C11),
+        "C11 lowers a byte string's call and no text's"
+    );
+    for (case, spellings) in CASES[1..].iter().zip(C11_SPELLINGS) {
+        let code = case.generated(Language::C11, &["c", "h"]);
+        for held in spellings {
+            assert!(
+                code.contains(held),
+                "no `{held}` in the C11 of {}:\n{code}",
+                case.alias
+            );
+        }
+    }
+    let code = CASES[1].generated(Language::C11, &["c", "h"]);
+    assert!(
+        !code.contains(",&sce_failure_)||("),
+        "an algorithm that declares no `may-fail` takes no failure record:\n{code}"
+    );
+}
+
+/// An algorithm that declares `may-fail` takes the statement's failure record
+/// after the destination, and records its own failure there first.
+#[test]
+fn c11_hands_a_may_fail_algorithm_its_failure_record_after_the_destination() {
+    let case = Case {
+        algorithm: BYTES_OF_CHECKED,
+        ..CASES[1]
+    };
+    let code = case.generated(Language::C11, &["c", "h"]);
+    assert!(
+        code.contains(",&sce_failure_)||(sce_forge_algorithm_fail(&sce_failure_,"),
+        "the failure record follows the destination:\n{code}"
+    );
+}
+
+/// C11 lowers no call made through an adapter that returns or takes a byte
+/// string, and refuses it by name, the callee, the slot and the adapter's
+/// reason, where its lowering of the document begins.
+#[test]
+fn c11_refuses_a_byte_string_call_through_an_adapter_by_name() {
+    let algorithm = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="bytes_of" version="1.0">
+  <sce:signature>
+    <sce:param name="ids" type="list&lt;uint32&gt;"/>
+    <sce:return type="bytes[16]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[16]"/>
+    <sce:append target="out" expr="1"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+    let case = Case {
+        algorithm,
+        ..CASES[1]
+    };
+    let statechart = case
+        .statechart()
+        .replace("BytesOf(n)", "BytesOf(ids)")
+        .replace(
+            r#"<data id="n" sce:type="uint8" expr="3"/>"#,
+            r#"<data id="ids" sce:type="list&lt;uint32&gt;[4]"/>"#,
+        );
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let (ok, out) = case.run_document(
+        &statechart,
+        &["generate", "-l", "c11"],
+        Some(out_dir.path()),
+    );
+    assert!(
+        !ok,
+        "C11 lowers no byte string call through an adapter:\n{out}"
+    );
+    assert!(
+        out.contains(
+            "`BytesOf(…)`: an imported algorithm that returns a byte string and takes a \
+             record, a list or a value of an enum has no c11 lowering of the call yet"
+        ),
+        "the refusal names the slot and the adapter:\n{out}"
     );
 }

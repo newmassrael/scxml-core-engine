@@ -605,6 +605,24 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// parameter takes (docs/adr/0184, D1 and D2).
 pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[Language::Rust];
 
+/// The backends that lower a call of an imported algorithm that returns a
+/// byte string, or takes one, on the plain call path: an algorithm whose
+/// slots are all scalars, which the statechart calls by its own name and no
+/// adapter of its own (`StaticValueSignature::adapted`).
+/// Every backend of [`ALGORITHM_TEXT_CALL_BACKENDS`] is one, since it lowers
+/// every such call on both paths; a backend listed here alone refuses by name
+/// a call of an algorithm that returns a text, and one of an algorithm with a
+/// byte string slot that is called through an adapter
+/// (`static_lowering::text_call_unlowered`, `generate/unsupported-feature`).
+///
+/// C11 hands the algorithm the destination of the return's bound its machine
+/// holds for the call, a member of its `scratch` of the algorithm's own
+/// `<symbol>_bytes_t`, and reads what was written as the view the variable
+/// is copied from once the call has answered that it was; a byte string is
+/// lent as the `sce_forge_bytes_view_t` the parameter takes, the pointer and
+/// the length the machine's byte string is made of (docs/adr/0187, D3).
+pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
+
 /// The backends that lower an algorithm that builds the text it returns in a
 /// text buffer, a `string[N]` local that states no `init` (docs/adr/0184, D3):
 /// appended to by a text, whole, and by the code point an unsigned integer of at
