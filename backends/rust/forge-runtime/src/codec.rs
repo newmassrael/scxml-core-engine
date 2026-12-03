@@ -312,8 +312,8 @@ pub use crate::records::{
 // scan by its rule as data where the rule is (docs/adr/0173).
 pub use crate::chain::{
     read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, ChainAdmit, ChainEnd,
-    ChainEnds, ChainRule, ChainScan, ChainScanRule, ChainScanTable, EntryCarriers, Repeat,
-    KNOWN_IDENTITIES,
+    ChainEnds, ChainRule, ChainScan, ChainScanRule, ChainScanTable, ChainScanned, EntryCarriers,
+    KeptEntry, Repeat, KNOWN_IDENTITIES,
 };
 // The one walker of every cold codec's table and the one read of every chain
 // whose rule is data (docs/adr/0155).
@@ -339,7 +339,8 @@ pub use crate::bounded::{
     FromEntries, Gathered, Text, Unfilled,
 };
 pub use crate::membership::{
-    place_first, place_first_in, Chain, Key, Kinds, OfKind, Placed, SkipAt, Slot, Slots, Without,
+    place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,
+    SkipAt, Slot, Slots, Without,
 };
 // The doors a generated decode reads a chain into its arm through, a decode's
 // alone (docs/adr/0065 §6 R6, amendment of 2026-11-05).
@@ -347,8 +348,8 @@ pub use crate::membership::{
 pub use crate::membership::{decode_chain_in, decode_placed_in};
 // A list whose entries say their inputs by a law (docs/adr/0065 §6 R8).
 pub use crate::law::{
-    try_collect_lawful, AfterKey, Follows, Judge, Judging, Law, LawOver, Lawful, LawfulWalk, Says,
-    Uniform,
+    try_collect_lawful, AfterKey, Follows, Judge, Judging, Law, LawOver, Lawful, LawfulWalk,
+    Noting, Says, Uniform,
 };
 
 /// `result` with a refusal for a container past its capacity set aside in

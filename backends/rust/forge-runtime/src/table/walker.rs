@@ -460,6 +460,19 @@ pub(crate) unsafe fn decode<'f>(
 ) {
     let mut kept: Kept = [0; KEPT_NUMBERS];
     for row in table.rows() {
+        // A view keeps the entry of each identity its chain names in a field
+        // of its own (docs/adr/0180, D6), which holds none until the chain's
+        // read keeps one: an absent chain keeps none.
+        if let Form::Chain {
+            admit: Some(admit), ..
+        } = row.form
+        {
+            for entry in admit.kept() {
+                // SAFETY: `CodecTable::new` holds each kept place inside the
+                // value, a `Maybe` whose flag is first.
+                unsafe { offset(out, entry.at).cast::<bool>().as_ptr().write(false) };
+            }
+        }
         // SAFETY: the table states the value at `out`, so the row's offset is
         // inside it.
         let field = unsafe { offset(out, row.at) };
@@ -487,20 +500,23 @@ pub(crate) unsafe fn decode<'f>(
         if row.pad != 0 {
             reader.advance(usize::try_from(row.pad).unwrap_or(usize::MAX));
         }
-        // SAFETY: `place` is the row's place, of the kind its form writes.
-        let number = unsafe { decode_row(row.form, place, reader, numbers, hook) };
+        // SAFETY: `place` is the row's place, of the kind its form writes, in
+        // the value at `out`.
+        let number = unsafe { decode_row(row.form, (out, place), reader, numbers, hook) };
         keep(&mut kept, row, number);
     }
 }
 
-/// Read one row's field into `place`, answering the number the row keeps.
+/// Read one row's field into `place`, the row's place in the value at
+/// `value`, answering the number the row keeps.
 ///
 /// # Safety
 ///
-/// `place` is the row's place, of the kind `form` writes, as [`decode`]'s.
+/// `place` is the row's place, of the kind `form` writes, in the value at
+/// `value`, as [`decode`]'s.
 unsafe fn decode_row<'f>(
     form: Form,
-    place: NonNull<u8>,
+    (value, place): (NonNull<u8>, NonNull<u8>),
     reader: &mut SceReader<'f>,
     numbers: Numbers<'_>,
     hook: &mut dyn TableHook<'f>,
@@ -629,8 +645,8 @@ unsafe fn decode_row<'f>(
                 element: entry.layout(),
             };
             // SAFETY: the caller's contract: the place is a list of `entry`'s
-            // type in the storage `held` says.
-            unsafe { decode_chain(Link { scan, admit, entry }, list, reader, hook) }
+            // type in the storage `held` says, in the value at `value`.
+            unsafe { decode_chain(Link { scan, admit, entry }, list, value, reader, hook) }
         }
         Form::Variant { tag, arms } => {
             let named = numbers.of(tag);
@@ -714,16 +730,20 @@ impl<'f> ChainHook<'f, ShownEntry<'_, 'f>> for Shown<'_, 'f> {
 /// `LengthOutOfRange`, its first entry the values a total read answers.
 /// Each entry is shown to
 /// `hook` as [`chain_entry`] shows it, judged by the chain's admission where
-/// a view reads it. Answers the count read.
+/// a view reads it, and kept in the field of `value`, the view the list is a
+/// field of, that the admission names for its identity. Answers the count
+/// read.
 ///
 /// # Safety
 ///
 /// `list.place` is a list of the entry's type in the storage `list.held`
-/// says, valid for writes and holding nothing that needs a drop; the frame
-/// lives for `'f`.
+/// says, valid for writes and holding nothing that needs a drop, a field of
+/// the value at `value`, whose table the chain's row is of; the frame lives
+/// for `'f`.
 unsafe fn decode_chain<'f>(
     link: Link,
     list: ListPlace,
+    value: NonNull<u8>,
     reader: &mut SceReader<'f>,
     hook: &mut dyn TableHook<'f>,
 ) -> u64 {
@@ -745,7 +765,7 @@ unsafe fn decode_chain<'f>(
             // SAFETY: the caller's contract: the first entry's place is
             // uninitialised and of the entry's layout; the entry is written
             // whole, if with the values a total read answers.
-            let carrier = unsafe { chain_entry(link, head, reader, hook, &mut seen) };
+            let carrier = unsafe { chain_entry(link, head, value, reader, hook, &mut seen) };
             if !reader.failed() {
                 read = 1;
             }
@@ -764,7 +784,7 @@ unsafe fn decode_chain<'f>(
         let carrier = match unsafe { list.spare() } {
             Some(slot) => {
                 // SAFETY: the slot is uninitialised and of the entry's layout.
-                let carrier = unsafe { chain_entry(link, slot, reader, hook, &mut seen) };
+                let carrier = unsafe { chain_entry(link, slot, value, reader, hook, &mut seen) };
                 if reader.failed() {
                     // SAFETY: the entry was written whole, if with the values a
                     // total read answers, and is dropped once, uncounted.
@@ -787,7 +807,7 @@ unsafe fn decode_chain<'f>(
                 // place; the entry is written whole, then dropped once, and the
                 // place is not read again.
                 unsafe {
-                    let carrier = chain_entry(link, at, reader, hook, &mut seen);
+                    let carrier = chain_entry(link, at, value, reader, hook, &mut seen);
                     drop_value(link.entry, at);
                     carrier
                 }
@@ -820,15 +840,20 @@ unsafe fn decode_chain<'f>(
 /// where the chain's admission, if its document states one, admits it to a
 /// hook that reads as a participant (docs/adr/0173 decision 5): an entry the
 /// admission refuses has its refusal recorded in the reader, and one it reads
-/// past is not shown. Answers the entry's carrier.
+/// past is not shown. An entry read whole of an identity the admission keeps
+/// is copied into its field of `value`, the view the chain is a field of,
+/// over the one kept before it (docs/adr/0180, D6). Answers the entry's
+/// carrier.
 ///
 /// # Safety
 ///
 /// `slot` is valid for writes of a value of the entry's type and holds
 /// nothing that needs a drop; the entry is written whole when this returns.
+/// `value` is the value whose table holds the chain's row.
 unsafe fn chain_entry<'f>(
     link: Link,
     slot: NonNull<u8>,
+    value: NonNull<u8>,
     reader: &mut SceReader<'f>,
     hook: &mut dyn TableHook<'f>,
     seen: &mut u64,
@@ -848,6 +873,22 @@ unsafe fn chain_entry<'f>(
         // frame of `'f`, live and not written while the hook is shown it.
         let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };
         show_entry(reader, &mut Shown(hook), link.scan.site(), &entry, at);
+    }
+    let kept = link.admit.and_then(|admit| admit.kept_of(carrier));
+    if let (Some(kept), false) = (kept, reader.failed()) {
+        // SAFETY: `CodecTable::new` holds the kept place inside the value, a
+        // `Maybe` of the entry's type whose value lies `value_at` past its
+        // flag, and an entry a view keeps owns nothing, so its bytes are a
+        // value of it that needs no drop, and the one they replace needed none.
+        unsafe {
+            let field = offset(value, kept.at);
+            core::ptr::copy_nonoverlapping(
+                slot.as_ptr(),
+                offset(field, kept.value_at).as_ptr(),
+                link.entry.layout().size(),
+            );
+            field.cast::<bool>().as_ptr().write(true);
+        }
     }
     carrier
 }

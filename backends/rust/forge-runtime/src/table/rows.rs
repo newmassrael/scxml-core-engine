@@ -1397,8 +1397,16 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
             check_view_list(entry, inputs, held, shown, bound.least);
         }
         Form::Chain {
-            scan, entry, held, ..
-        } => check_chain(scan, entry, held),
+            scan,
+            admit,
+            entry,
+            held,
+        } => {
+            check_chain(scan, entry, held);
+            if let Some(admit) = admit {
+                check_kept(admit, entry, held, rows, value);
+            }
+        }
         Form::Variant { tag, arms } => {
             assert!(
                 reads_before(tag, rows, at),
@@ -1528,6 +1536,55 @@ const fn check_chain(scan: &ChainScanTable, entry: &CodecTable, held: Held) {
         ChainEnd::Frame => 0,
     };
     check_view_list(entry, &[], held, shown, least);
+}
+
+/// Check the places a view keeps the entries of a chain's known identities in
+/// (docs/adr/0180, D6): a chain keeps entries only where a view reads it, of
+/// an entry that owns nothing, so a kept entry is a copy of its bytes; and
+/// each place is a `Maybe` of the entry inside the value, at the entry's
+/// alignment, past its flag, and overlaps no field a row writes.
+const fn check_kept(
+    admit: &ChainAdmit,
+    entry: &CodecTable,
+    held: Held,
+    rows: &[CodecRow],
+    value: Layout,
+) {
+    let kept = admit.kept();
+    if kept.is_empty() {
+        return;
+    }
+    assert!(
+        matches!(held, Held::Span { .. } | Held::Headed { .. }),
+        "a chain keeps an entry only where a view reads it"
+    );
+    assert!(!entry.owns, "a kept entry owns nothing");
+    let align = entry.layout.align();
+    let mut k = 0;
+    while k < kept.len() {
+        let at = kept[k].at;
+        let value_at = kept[k].value_at;
+        assert!(
+            value_at >= 1 && value_at % align == 0 && at % align == 0,
+            "a kept entry is a Maybe of the entry, at its alignment past its flag"
+        );
+        let size = value_at + entry.layout.size();
+        assert!(
+            at <= value.size() && size <= value.size() - at,
+            "a kept entry lies inside the value"
+        );
+        let mut r = 0;
+        while r < rows.len() {
+            if let Some(place) = rows[r].whole_place() {
+                assert!(
+                    place.size() == 0 || rows[r].at + place.size() <= at || at + size <= rows[r].at,
+                    "a kept entry overlaps no field"
+                );
+            }
+            r += 1;
+        }
+        k += 1;
+    }
 }
 
 /// Check a derivation of the row at `at`.

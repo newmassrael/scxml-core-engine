@@ -264,23 +264,29 @@ unsafe impl<'a, W: ListWalk<K>, const K: usize> StatedContainer for NonEmptyList
 }
 
 impl<'a, W: ListWalk<K>, const K: usize> NonEmptyListView<'a, W, K> {
-    /// The list `list` as its first entry and the list after it, the values
-    /// the chain carries advanced past the first; `None` when it holds none.
-    /// The generated scan is the only caller, after it has decoded the list.
-    pub fn from_scan(list: ListView<'a, W, K>) -> Option<Self> {
+    /// The list `list` a view's scan counted as its first entry and the list
+    /// after it, the values the chain carries advanced past the first: `first`
+    /// is the first entry the scan read and kept, and `first_end` where it ends
+    /// among the list's bytes, which the scan answers
+    /// ([`ChainScanned`](crate::chain::ChainScanned)), so no entry is read
+    /// again (docs/adr/0180, D6). `None` where the scan counted none or kept
+    /// none, or where the first entry would end past the list's bytes. The
+    /// generated scan is the only caller.
+    pub fn scanned(
+        list: ListView<'a, W, K>,
+        first: Option<W::Entry<'a>>,
+        first_end: usize,
+    ) -> Option<Self> {
+        let first = first?;
         if list.count == 0 {
             return None;
         }
-        let mut reader = SceReader::new(list.span.as_slice());
+        let rest = list.span.as_slice().get(first_end..)?;
         let mut args = list.args;
-        let first = W::read(&mut reader, &args);
-        if reader.failed() {
-            return None;
-        }
         W::advance(&first, &mut args);
         Some(Self {
             first,
-            rest: ListView::new(reader.rest(), list.count - 1, args),
+            rest: ListView::new(rest, list.count - 1, args),
         })
     }
 
@@ -584,14 +590,22 @@ mod tests {
     #[test]
     fn a_list_of_one_entry_or_more_is_its_first_entry_and_the_walk_after_it() {
         let whole = list();
-        let split = NonEmptyListView::from_scan(whole).expect("three entries");
+        // The first entry is two bytes: its head is odd.
+        let split = NonEmptyListView::scanned(whole, whole.get(0), 2).expect("three entries");
         assert_eq!(split.len(), 3);
         assert_eq!(split.first(), &whole.get(0).expect("a first entry"));
         // The entry after the first is read with the value the first carried.
         assert_eq!(split.get(1), whole.get(1));
         assert_eq!(split.get(2), whole.get(2));
         assert_eq!(split.get(3), None);
-        assert!(NonEmptyListView::from_scan(ListView::<'static, Walk, 1>::default()).is_none());
+        let none = ListView::<'static, Walk, 1>::default();
+        assert!(NonEmptyListView::scanned(none, None, 0).is_none());
+        // The count is the scan's: an entry kept of a list it counted none of
+        // makes no list, and nor does one kept of none.
+        assert!(NonEmptyListView::scanned(none, whole.get(0), 2).is_none());
+        assert!(NonEmptyListView::scanned(whole, None, 2).is_none());
+        // A first entry that would end past the list's bytes makes none.
+        assert!(NonEmptyListView::scanned(whole, whole.get(0), 6).is_none());
     }
 
     // A span no scan read: its second entry is cut short. The walk yields the

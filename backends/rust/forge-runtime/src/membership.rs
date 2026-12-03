@@ -135,6 +135,90 @@ impl<L> Kinds<L> for () {
     }
 }
 
+/// What the one hooked scan of a chain noted of the entries it counted
+/// (docs/adr/0180, D6): how many, and where among them the first entry of each
+/// kind the gates on the chain ask for stands, by the kind's place among them
+/// ([`NotedKey::AT`]). A view's read refines its chain by these notes
+/// ([`Chain::from_scan`], [`place_noted`]), so it reads the chain once, and
+/// the arm it holds and the refinement are decided by one fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainNotes<const N: usize> {
+    count: usize,
+    first: [Option<usize>; N],
+}
+
+impl<const N: usize> ChainNotes<N> {
+    /// No entry noted.
+    pub const fn new() -> Self {
+        Self {
+            count: 0,
+            first: [None; N],
+        }
+    }
+
+    /// Note the next entry the scan counted, `kinds[k]` saying whether it is of
+    /// the kind at `k`.
+    #[inline]
+    pub fn note(&mut self, kinds: [bool; N]) {
+        for (first, of_kind) in self.first.iter_mut().zip(kinds) {
+            if of_kind && first.is_none() {
+                *first = Some(self.count);
+            }
+        }
+        self.count += 1;
+    }
+
+    /// How many entries the scan counted.
+    pub const fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Whether the scan counted an entry of the kind at `kind`.
+    pub fn has(&self, kind: usize) -> bool {
+        self.first(kind).is_some()
+    }
+
+    /// Where the first entry of the kind at `kind` stands among the entries
+    /// the scan counted, or `None` where it counted none.
+    pub fn first(&self, kind: usize) -> Option<usize> {
+        self.first.get(kind).copied().flatten()
+    }
+}
+
+impl<const N: usize> Default for ChainNotes<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A kind of entry as the hooked scan of its chain notes it: its place among
+/// the kinds the gates on the chain ask for ([`ChainNotes`]). Generated beside
+/// each [`Key`] a gate names.
+pub trait NotedKey {
+    /// The kind's place among the kinds the scan notes.
+    const AT: usize;
+}
+
+/// A set of kinds of entry, as [`Kinds`] writes it, asked of what a scan
+/// noted ([`ChainNotes`]) rather than of a list (docs/adr/0180, D6).
+pub trait NotedKinds {
+    /// Whether the scan noted an entry of each kind of the set.
+    fn each_noted<const N: usize>(notes: &ChainNotes<N>) -> bool;
+
+    /// Whether the scan noted an entry of none of the set's kinds.
+    fn none_noted<const N: usize>(notes: &ChainNotes<N>) -> bool;
+}
+
+impl NotedKinds for () {
+    fn each_noted<const N: usize>(_: &ChainNotes<N>) -> bool {
+        true
+    }
+
+    fn none_noted<const N: usize>(_: &ChainNotes<N>) -> bool {
+        true
+    }
+}
+
 macro_rules! kinds_of_tuple {
     ($($kind:ident),+) => {
         impl<L, $($kind),+> Kinds<L> for ($($kind,)+)
@@ -147,6 +231,16 @@ macro_rules! kinds_of_tuple {
 
             fn none_in(list: &L) -> bool {
                 $(<L as OfKind<$kind>>::first_of_kind(list).is_none())&&+
+            }
+        }
+
+        impl<$($kind: NotedKey),+> NotedKinds for ($($kind,)+) {
+            fn each_noted<const N: usize>(notes: &ChainNotes<N>) -> bool {
+                $(notes.has($kind::AT))&&+
+            }
+
+            fn none_noted<const N: usize>(notes: &ChainNotes<N>) -> bool {
+                $(!notes.has($kind::AT))&&+
             }
         }
     };
@@ -230,6 +324,26 @@ impl<L: Entries, H, A, const MAX: usize, const MIN: usize> Chain<L, H, A, MAX, M
 }
 
 impl<L, H, A, const MAX: usize, const MIN: usize> Chain<L, H, A, MAX, MIN> {
+    /// `list`, the list a view's hooked scan of the chain counted, as a chain
+    /// inside the bounds with an entry of each kind of `H` and of none of `A`,
+    /// as `notes`, what that scan noted of the entries it counted, say; or
+    /// `None` where they say otherwise (docs/adr/0180, D6). Nothing is read
+    /// again: the count and the kinds are the scan's, which the arm that holds
+    /// the chain was chosen by.
+    pub fn from_scan<const N: usize>(list: L, notes: &ChainNotes<N>) -> Option<Self>
+    where
+        H: NotedKinds,
+        A: NotedKinds,
+    {
+        if !(MIN..=MAX).contains(&notes.count()) || !H::each_noted(notes) || !A::none_noted(notes) {
+            return None;
+        }
+        Some(Self {
+            list,
+            kinds: PhantomData,
+        })
+    }
+
     /// The list.
     pub fn inner(&self) -> &L {
         &self.list
@@ -424,15 +538,17 @@ impl<L, K, const MAX: usize> Placed<L, K, MAX> {
 
 /// A list a view holds whole as the others of a chain that holds an entry of
 /// the kind `K`, read without its first entry of the kind, which stands at the
-/// place; `Err` gives the list back when it holds none, or when the others are
-/// past the bound.
-pub fn place_first_in<L: Entries + OfKind<K>, K, const MAX: usize>(
+/// place `notes`, what the view's hooked scan of the chain noted, say it does
+/// (docs/adr/0180, D6); `Err` gives the list back where the scan noted none,
+/// or where the others are past the bound. Nothing is read again.
+pub fn place_noted<L, K: NotedKey, const MAX: usize, const N: usize>(
     list: L,
+    notes: &ChainNotes<N>,
 ) -> Result<Placed<Without<L>, K, MAX>, L> {
-    let Some(place) = list.first_of_kind() else {
+    let Some(place) = notes.first(K::AT) else {
         return Err(list);
     };
-    if list.entry_count() > MAX {
+    if notes.count() > MAX {
         return Err(list);
     }
     Ok(Placed {
@@ -851,6 +967,60 @@ mod tests {
         fn matches(entry: &&u8) -> bool {
             **entry < 3
         }
+    }
+
+    impl NotedKey for Even {
+        const AT: usize = 0;
+    }
+
+    impl NotedKey for Small {
+        const AT: usize = 1;
+    }
+
+    /// What a scan notes of `entries`, each asked of [`Even`] and [`Small`].
+    fn noted(entries: &[u8]) -> ChainNotes<2> {
+        let mut notes = ChainNotes::new();
+        for e in entries {
+            notes.note([
+                <Even as Key<u8>>::matches(e),
+                <Small as Key<u8>>::matches(e),
+            ]);
+        }
+        notes
+    }
+
+    /// A view's chain is refined by what its scan noted, the count and the
+    /// first entry of each kind, and reads none of its entries again: the list
+    /// it is handed is held as it is, whatever it holds (docs/adr/0180, D6).
+    #[test]
+    fn a_chain_is_refined_by_what_its_scan_noted_and_reads_no_entry_again() {
+        let list: &[u8] = &[];
+        assert!(Chain::<&[u8], (Even, Small), (), 3>::from_scan(list, &noted(&[4, 1])).is_some());
+        assert!(Chain::<&[u8], (Even, Small), (), 3>::from_scan(list, &noted(&[4, 5])).is_none());
+        assert!(Chain::<&[u8], (Even,), (Small,), 3>::from_scan(list, &noted(&[4, 5])).is_some());
+        assert!(Chain::<&[u8], (Even,), (Small,), 3>::from_scan(list, &noted(&[4, 1])).is_none());
+        // The bounds are held to the count noted.
+        assert!(Chain::<&[u8], (), (Even,), 2>::from_scan(list, &noted(&[1, 3, 5])).is_none());
+        assert!(Chain::<&[u8], (), (Even,), 3, 1>::from_scan(list, &noted(&[])).is_none());
+        let notes = noted(&[3, 5, 4, 2]);
+        assert_eq!(
+            (notes.count(), notes.first(0), notes.first(1)),
+            (4, Some(2), Some(3))
+        );
+        assert!(!noted(&[3]).has(0));
+        assert_eq!(ChainNotes::<2>::default(), ChainNotes::new());
+    }
+
+    /// A bare entry's chain is placed where its scan noted the first entry of
+    /// the kind, and is past its bound where the count noted is.
+    #[test]
+    fn a_bare_entry_is_placed_where_the_scan_noted_its_first_of_the_kind() {
+        let whole: &[u8] = &[1, 3, 4, 6];
+        let placed = place_noted::<_, Even, 4, 2>(whole, &noted(whole)).expect("an even entry");
+        assert_eq!(placed.place(), 2);
+        assert!(placed.rest().entries().eq([&1, &3, &6]));
+        assert!(place_noted::<_, Even, 4, 2>(whole, &noted(&[1, 3])).is_err());
+        assert!(place_noted::<_, Even, 3, 2>(whole, &noted(whole)).is_err());
     }
 
     #[test]

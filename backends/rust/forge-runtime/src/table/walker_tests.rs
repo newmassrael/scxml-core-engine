@@ -14,7 +14,7 @@ use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 
 use super::*;
 use crate::__private::Sealed;
-use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, Repeat};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, Repeat};
 use crate::codec::{CodecError, SceSink, SliceSink};
 use crate::reader::SceReader;
 use crate::records::{ChainHook, ChainSite, EntryRefused};
@@ -2207,6 +2207,105 @@ fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
     assert_eq!((view.hops.len(), shown), (2, 2));
 }
 
+/// A view of the chain of [`Hops`] that keeps the entry of each identity it
+/// knows in a field of its own (docs/adr/0180, D6).
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct KeptHops<'f> {
+    hops: HopChain<'f>,
+    tail: u8,
+    one: Maybe<Hop>,
+    two: Maybe<Hop>,
+}
+
+/// What the chain of [`KeptHops`] admits, keeping the last entry of each
+/// identity it knows.
+const KEPT_HOPS_ADMIT: ChainAdmit = EXTS_ADMIT.keeping(&[
+    KeptEntry {
+        id: 1,
+        at: offset_of!(KeptHops<'static>, one),
+        value_at: Maybe::<Hop>::VALUE_OFFSET,
+    },
+    KeptEntry {
+        id: 2,
+        at: offset_of!(KeptHops<'static>, two),
+        value_at: Maybe::<Hop>::VALUE_OFFSET,
+    },
+]);
+
+const KEPT_HOPS_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(KeptHops<'static>, hops),
+        Form::Chain {
+            scan: &EXTS_SCAN,
+            admit: Some(&KEPT_HOPS_ADMIT),
+            entry: &HOP,
+            held: <HopChain<'static> as StatedContainer>::HELD,
+        },
+    ),
+    CodecRow::new(
+        offset_of!(KeptHops<'static>, tail),
+        fixed(1, Order::Big, u8::SCALAR),
+    ),
+];
+const KEPT_HOPS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "KeptHops",
+        form: TableForm::View,
+    },
+    size_of::<KeptHops<'static>>(),
+    align_of::<KeptHops<'static>>(),
+    &KEPT_HOPS_ROWS,
+);
+impl Sealed for KeptHops<'_> {}
+// SAFETY: as `laid_out!`'s; the kept fields are no row's, each a `Maybe` of
+// the entry the admission places at its offset.
+unsafe impl TableType for KeptHops<'_> {
+    const TABLE: &'static CodecTable = &KEPT_HOPS;
+}
+// SAFETY: the chain's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for KeptHops<'f> {}
+
+/// The entry of `header` and `value` a view keeps.
+const fn hop(header: u8, value: u8) -> Hop {
+    Hop { header, value }
+}
+
+// A view keeps the last entry of each identity its chain names read whole,
+// whichever hook reads it: none where the chain holds none, and nothing of a
+// frame that refuses a second entry of an identity read once. The write of the
+// view writes the chain, not what it keeps.
+#[test]
+fn a_view_keeps_the_last_entry_of_each_identity_its_chain_names() {
+    let frame = [0x82, 0x10, 0x81, 0x20, 0x02, 0x30, 0xAA];
+    let (view, verdict, shown) = hops_read::<KeptHops<'_>, false>(&frame);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(shown, 3);
+    assert_eq!(view.one.as_option(), Some(&hop(0x81, 0x20)));
+    assert_eq!(view.two.as_option(), Some(&hop(0x02, 0x30)));
+    assert_eq!(view.tail, 0xAA);
+    round_trips(&view, &frame);
+
+    // An identity the chain does not hold is kept as none; one it reads past,
+    // unknown, is kept nowhere.
+    let frame = [0x85, 0x10, 0x02, 0x20, 0xAA];
+    let (view, verdict, _) = hops_read::<KeptHops<'_>, false>(&frame);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(view.one.as_option(), None);
+    assert_eq!(view.two.as_option(), Some(&hop(0x02, 0x20)));
+
+    // An observer reads the second entry of the identity refused twice, and
+    // keeps the last.
+    let twice = [0x81, 0x10, 0x01, 0x20, 0xAA];
+    let (view, verdict, _) = hops_read::<KeptHops<'_>, true>(&twice);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(view.one.as_option(), Some(&hop(0x01, 0x20)));
+    assert_eq!(view.two.as_option(), None);
+    let (_, verdict, _) = hops_read::<KeptHops<'_>, false>(&twice);
+    assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
+}
+
 // The table hook of a typed hook answers what it admits for the entries of
 // its type alone: an entry of another type is judged as a participant's.
 #[test]
@@ -2324,7 +2423,8 @@ fn a_list_of_one_entry_or_more_a_view_reads_holds_its_first_apart() {
     // made, is refused by the write.
     let value = Ticked {
         count: 2,
-        ticks: TickRun::from_scan(Ticks::new(&[5], 2, [])).expect("the first entry reads"),
+        ticks: TickRun::scanned(Ticks::new(&[5], 2, []), Some(Tick { v: 5 }), 1)
+            .expect("the first entry is kept"),
         tail: 9,
     };
     assert_eq!(refused(&value), CodecError::InconsistentSource);
