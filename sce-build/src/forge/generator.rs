@@ -51673,7 +51673,18 @@ struct ReturnChannel<'a> {
     /// caller's destination (docs/adr/0082): its body then answers `bool` and
     /// passes a failure on into the caller's [`C11_CALLER_FAILURE`].
     c11_destination: bool,
+    /// The Rust destination a text the algorithm returns is written into
+    /// ([`RUST_TEXT_DESTINATION`], docs/adr/0184, D1): a return writes the
+    /// text there and answers that it did. `None` on every other backend and
+    /// for every other return.
+    rust_text_destination: Option<&'static str>,
 }
+
+/// The name of the Rust parameter an algorithm that returns a text writes it
+/// into, the caller's `&mut SceString<M, SceStorage>` (docs/adr/0184, D1). The
+/// generator's own prefix, which no name an author writes is spelled with
+/// ([`rust_local_spelling`]).
+const RUST_TEXT_DESTINATION: &str = "sce_text_out";
 
 /// The name of the C11 parameter a `may-fail` algorithm that returns a list or
 /// bytes records its failure into, the caller's own record (docs/adr/0082). The
@@ -51728,6 +51739,13 @@ impl ReturnChannel<'_> {
             // The buffer is already in the caller's destination (docs/adr/0082):
             // the return says only that it was written.
             Language::Rust if buffer => format!("{pad}return Ok(());\n"),
+            // A text is written into the caller's destination whole, refused
+            // past its bound with the destination as it was (docs/adr/0184,
+            // D1), and the return says that it was written.
+            Language::Rust if self.rust_text_destination.is_some() => format!(
+                "{pad}{}.assign_str(&({value}))?;\n{pad}return Ok(());\n",
+                self.rust_text_destination.expect("guarded by the arm")
+            ),
             Language::Rust if self.may_fail => format!("{pad}return Ok({value});\n"),
             Language::Kotlin if self.may_fail => {
                 format!("{pad}return com.sce.forge.runtime.AlgorithmResult.Ok({value})\n")
@@ -53688,6 +53706,33 @@ fn render_algorithm(
             };
         }
     }
+    // docs/adr/0184, D1: a Rust algorithm that returns a text writes it into
+    // the caller's `SceString<M, SceStorage>`, a parameter after the declared
+    // ones, as it writes a byte string it builds into the caller's
+    // `SceBytes`; the call answers whether it was written. No heap holds the
+    // text on the way, so a text return is a no-alloc one.
+    let rust_text_destination = match (lang, declared_return) {
+        (Language::Rust, Some(AlgorithmValueType::Text { .. })) => {
+            let bound = m.signature.returns_max_size().ok_or_else(|| {
+                GenerateError::InvalidConfig(format!(
+                    "algorithm '{}' returns a text that states no bound — the parser \
+                     refuses this before codegen",
+                    m.name
+                ))
+            })?;
+            let parameter = format!(
+                "{RUST_TEXT_DESTINATION}: &mut ::sce_portable_bytes::SceString<{bound}, {}>",
+                crate::forge::composed_lowering::RUST_STORAGE
+            );
+            params_str = if params_str.is_empty() {
+                parameter
+            } else {
+                format!("{params_str}, {parameter}")
+            };
+            Some(RUST_TEXT_DESTINATION)
+        }
+        _ => None,
+    };
     // A map an algorithm returns is built in the caller's destination, as a
     // list is (docs/adr/0082; docs/adr/0108, D5), a parameter after the
     // declared ones ([`HeldMaps::destination`]). The call answers whether it
@@ -53771,6 +53816,11 @@ fn render_algorithm(
             | Language::C11
             | Language::Swift,
         ) if return_optional.is_some() => return_optional.clone().expect("guarded by the arm"),
+        // The text is written into the caller's `SceString<M>` (docs/adr/0184,
+        // D1): the call answers whether it was, as a byte string's does.
+        (Some(SceType::String), Language::Rust) if rust_text_destination.is_some() => {
+            format!("Result<(), {}>", rust_algorithm_failure(may_fail))
+        }
         (
             Some(SceType::Bytes),
             Language::Rust
@@ -53836,11 +53886,14 @@ fn render_algorithm(
         c11_result: &c11_result_name,
         c11_destination: lang == Language::C11
             && (destination_buffer.is_some() || c11_map_output.is_some()),
+        rust_text_destination,
     };
     // Kotlin and C++ wrap every return, a buffer's included — their buffers
     // grow and have no failure of their own (§4.12).
     let return_type = match lang {
-        Language::Rust if may_fail && !returns_buffer => {
+        // A text written into the caller's destination answers `Result<(), _>`
+        // already, as a buffer's does.
+        Language::Rust if may_fail && !returns_buffer && rust_text_destination.is_none() => {
             format!("Result<{return_type}, {}>", rust_algorithm_failure(true))
         }
         Language::Kotlin if may_fail => {
@@ -53923,6 +53976,16 @@ fn render_algorithm(
                 [one] => format!("use sce_portable_bytes::{one};"),
                 several => format!("use sce_portable_bytes::{{{}}};", several.join(", ")),
             }]
+        }
+        // A text written into the caller's destination names the text by path
+        // and its failure, where it declares no `may-fail`, by name
+        // (docs/adr/0184, D1).
+        (Some(SceType::String), Language::Rust) if rust_text_destination.is_some() => {
+            if may_fail {
+                Vec::new()
+            } else {
+                vec!["use sce_portable_bytes::CapacityExceeded;".to_string()]
+            }
         }
         (Some(SceType::Bytes), Language::Kotlin) => {
             std::iter::once("import com.sce.forge.runtime.SceByteBuf")

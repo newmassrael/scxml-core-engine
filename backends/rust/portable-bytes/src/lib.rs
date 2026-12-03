@@ -121,6 +121,15 @@ pub trait ListStorage:
     fn empty_list<T, const N: usize>() -> BoundedList<T, N, Self> {
         BoundedList::new()
     }
+
+    /// The empty text in this storage, its bound taken from the place it is
+    /// written into, as [`Self::empty_list`] starts a list: what a generated
+    /// unit hands an algorithm that writes the text it returns into a
+    /// destination its caller holds (docs/adr/0184, D1),
+    /// `<SceStorage as ListStorage>::empty_text()`.
+    fn empty_text<const N: usize>() -> SceString<N, Self> {
+        SceString::new()
+    }
 }
 
 /// The bound reserved in the value: the count and `N` slots, `#[repr(C)]`
@@ -1202,6 +1211,18 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
         self.0.extend_from_slice(text.as_bytes())
     }
 
+    /// Replace the text with `text`, refused when it is more than `N` bytes;
+    /// the text is then as it was. What an algorithm that returns a text
+    /// writes into the destination its caller holds (docs/adr/0184, D1).
+    pub fn assign_str(&mut self, text: &str) -> Result<(), CapacityExceeded> {
+        self.0.assign_from_slice(text.as_bytes())
+    }
+
+    /// Empty the text, keeping the storage it holds.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
     /// Borrow the text.
     pub fn as_str(&self) -> &str {
         // SAFETY: every append is of a whole `&str`, so the bytes held are UTF-8.
@@ -1780,6 +1801,27 @@ mod tests {
         assert!(list.push(1).is_ok());
         assert!(list.push(2).is_ok());
         assert_eq!(list.push(3), Err(CapacityExceeded));
+    }
+
+    // A text is replaced whole or refused whole, the text then as it was, as a
+    // destination an algorithm writes the text it returns into is
+    // (docs/adr/0184, D1); a storage starts the empty text of the place it is
+    // written into, and a text cleared is empty.
+    #[test]
+    fn a_text_is_replaced_whole_or_refused_whole() {
+        let mut text: SceString<4, Inline> = <Inline as ListStorage>::empty_text();
+        assert_eq!(text, "");
+        assert!(text.assign_str("abcd").is_ok());
+        assert_eq!(text, "abcd");
+        assert_eq!(text.assign_str("abcde"), Err(CapacityExceeded));
+        assert_eq!(text, "abcd");
+        // Two bytes in UTF-8, one character.
+        assert!(text.assign_str("\u{e9}").is_ok());
+        assert_eq!(text, "\u{e9}");
+        text.clear();
+        assert_eq!(text, "");
+        assert!(text.try_push_str("ab").is_ok());
+        assert_eq!(text, "ab");
     }
 
     // A literal is built whole by the macro of its type, its length judged at

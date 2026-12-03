@@ -5065,3 +5065,21 @@ Landing: the commits that add this section. No generated tree changes: no commit
   a call on another lane gets the refusal in its place.
 - An algorithm that returns a text or a byte string is generated as before, and a host calls it as before. A text
   a statechart hands an algorithm is handed on as before.
+
+## A Rust algorithm writes the text it returns into its caller's storage (ADR 0184, D1)
+
+Landing: the commits that add this section. No committed generated tree changes: no algorithm in the tree returns a
+text.
+
+- **A Rust algorithm that returns `string[M]` takes the caller's destination last and answers whether it wrote it**:
+  `pub fn f<SceStorage: ListStorage>(args…, sce_text_out: &mut SceString<M, SceStorage>) -> Result<(),
+  CapacityExceeded>` (or `Result<(), AlgorithmError>` where it declares `may-fail`), where it was `-> String` (or
+  `Result<String, AlgorithmError>`). A host that wrote `let text = f(args);` writes `let mut text =
+  SceString::<M, Inline>::new(); f(args, &mut text)?;`, choosing the storage; `text.as_str()` reads it, and
+  `<SceStorage as ListStorage>::empty_text()` starts one where the storage is a type parameter.
+- **A text past `M` is refused rather than returned**: `CapacityExceeded`, the destination left as it was. A
+  `String` was returned at any length before.
+- **Another Rust algorithm's call of it is refused** (`expression/unsupported-construct`, "which it writes into a
+  destination its caller holds and no algorithm's body hands it on Rust yet"), and so is its call of an algorithm
+  that returns a byte string, which did not compile before. Move the call to the host, which holds the destination.
+- `sce_portable_bytes::SceString` gains `assign_str` and `clear`, and `ListStorage` gains `empty_text`.

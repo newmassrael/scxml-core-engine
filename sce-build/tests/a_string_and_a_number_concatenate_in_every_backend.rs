@@ -540,7 +540,9 @@ fn the_generated_cpp_compiles_and_returns_the_identifier() {
 /// compiles. The generated file is a free function; it is built as a module of
 /// a one-file program, with `format!` taking the integer and the string alike,
 /// against the runtime crates a generated file names (the proven sum is the
-/// runtime's), built from this tree.
+/// runtime's), built from this tree. The function writes the text it returns
+/// into a `SceString<32, _>` the program holds (docs/adr/0184, D1), the bound
+/// the document's return states.
 #[test]
 fn the_generated_rust_compiles_and_returns_the_identifier() {
     if !tool_present("rustc", "--version") {
@@ -550,15 +552,20 @@ fn the_generated_rust_compiles_and_returns_the_identifier() {
     let function = source
         .lines()
         .find_map(|line| line.strip_prefix("pub fn "))
-        .and_then(|rest| rest.split('(').next())
+        .and_then(|rest| rest.split(['<', '(']).next())
         .expect("the generated Rust declares a public function")
         .to_string();
     let dir = scratch("rs");
     std::fs::write(
         dir.join("main.rs"),
         format!(
-            "mod probe {{\n{source}\n}}\nfn main() {{\n    println!(\"{{}} {{}} {{}}\", \
-             probe::{function}(1), probe::{function}(66), probe::{function}(0));\n}}\n"
+            "mod probe {{\n{source}\n}}\n\
+             fn text(n: i32) -> ::sce_portable_bytes::SceString<32, ::sce_portable_bytes::Inline> {{\n\
+             \x20   let mut out = ::sce_portable_bytes::SceString::new();\n\
+             \x20   probe::{function}(n, &mut out).expect(\"the text fits its bound\");\n\
+             \x20   out\n\
+             }}\n\
+             fn main() {{\n    println!(\"{{}} {{}} {{}}\", text(1), text(66), text(0));\n}}\n"
         ),
     )
     .expect("write the program");

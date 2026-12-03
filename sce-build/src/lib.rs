@@ -9493,6 +9493,25 @@ fn validate_and_enrich_imports(
                         call_refusal = Some(slot);
                     }
                 }
+                // docs/adr/0184, D1: a Rust algorithm writes the text or the
+                // byte string it returns into a destination its caller holds,
+                // which no algorithm's body hands it yet, so another
+                // algorithm's call of it is refused by that return.
+                if let Some(returned) = am.signature.return_type.as_ref().filter(|returned| {
+                    *language == generator::Language::Rust
+                        && matches!(
+                            returned,
+                            forge::model::AlgorithmValueType::Text { .. }
+                                | forge::model::AlgorithmValueType::Bytes { .. }
+                        )
+                }) {
+                    ctx.record_slots = None;
+                    call_refusal = Some(format!(
+                        "returns {}, which it writes into a destination its caller holds and \
+                         no algorithm's body hands it on Rust yet",
+                        returned.as_attr()
+                    ));
+                }
                 ctx.enum_slots =
                     algorithm_enum_slots(am, &parsed.imports, &callee_base, &own_enums);
                 // docs/adr/0108, D8: whether the callee takes its caller's map
