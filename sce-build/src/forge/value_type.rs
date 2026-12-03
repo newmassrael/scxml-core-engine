@@ -4174,6 +4174,331 @@ pub fn longest_pointer(ty: &ValueType, env: &dyn TypeEnv) -> Result<(String, u64
     pointer_at(ty, env, &mut Vec::new())
 }
 
+// ── The JSON binding of a value (docs/adr/0163, D8; docs/adr/0185, D3) ──────
+//
+// A fold beside `S(T)`, `G(T)` and `J(T)`, by the same structural recursion
+// over the type and the same environment: the plan the one printer walks to
+// write a value as its JSON text (docs/adr/0163, D6), which a reader of the
+// same type joins. Each record's members stand in the order of the UTF-8
+// bytes of their names (ARCHITECTURE.md, "JSON Object Key Order"): the order
+// the printer writes them in, and the order a reader looks a key up in.
+
+/// What one place of a value is written as in JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonSite {
+    /// An integer of at most 32 bits, as its digits.
+    Number,
+    /// A 64-bit integer, as the quoted text of its digits.
+    Digits,
+    /// A `float32`, by its own shortest digits (docs/adr/0163, D9).
+    Float32,
+    /// A `float64`, by ECMAScript's notation (ARCHITECTURE.md, "JSON Number
+    /// Text").
+    Float64,
+    /// `true` or `false`.
+    Bool,
+    /// A value of the enum `alias` names, as its variant's quoted name.
+    Name { alias: String },
+    /// A text, quoted and escaped.
+    Text,
+    /// A byte string, each byte the character of its number, quoted and
+    /// escaped.
+    Bytes,
+    /// A decimal, as the quoted canonical text of its type (docs/adr/0162, D9).
+    Decimal(DecimalType),
+    /// An optional value: its element's text, or `null`.
+    Optional(Box<JsonSite>),
+    /// A list of at most `max` elements, each written at `elem`.
+    List { elem: Box<JsonSite>, max: u32 },
+    /// A record, one object of its members.
+    Record(JsonRecord),
+    /// A union, one object of its case's members, its tag among them.
+    Union(JsonUnion),
+}
+
+/// A record's plan: the alias the type names it by, what tells it from every
+/// other record ([`TypeEnv::record_key`]), and its members in print order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonRecord {
+    pub alias: String,
+    pub key: String,
+    pub members: Vec<JsonMember>,
+}
+
+/// One member of an object: the key it is written under, and what stands
+/// there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonMember {
+    pub name: String,
+    pub slot: JsonSlot,
+}
+
+/// What a member of an object holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonSlot {
+    /// The field at `position` in its record's declared order, written at
+    /// `site`.
+    Field { position: usize, site: JsonSite },
+    /// A union's tag, its case's variant name quoted (docs/adr/0092, section
+    /// 5.1).
+    Tag,
+}
+
+/// A union's plan: the alias the type names it by, what tells it from every
+/// other record and union, the key its tag is written under, and its cases in
+/// the declaration order of the tag's enum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonUnion {
+    pub alias: String,
+    pub key: String,
+    pub tag: String,
+    pub cases: Vec<JsonCase>,
+}
+
+/// A case of a union: its variant's name, the alias in the union's scope of
+/// the record it holds (`None` for an empty case), and the members its object
+/// is written with, the tag among them, in print order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonCase {
+    pub variant: String,
+    pub record: Option<String>,
+    pub members: Vec<JsonMember>,
+}
+
+/// The JSON binding of a type (docs/adr/0185, D3): the plan of its root, the
+/// length of the largest text of a value (`J(T)`, which the plan's
+/// `MAX_TEXT` is), how deep its deepest container is (as many steps as the
+/// longest pointer a print walks holds), and the longest pointer to a float
+/// place, `None` where no value of the type holds a float.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonBinding {
+    pub root: JsonSite,
+    pub max_text: u64,
+    pub depth: u32,
+    pub float_pointer: Option<String>,
+}
+
+/// Why a type has no JSON binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonBindingError {
+    /// The type has no size, which a print's bound is held to.
+    Size(SizeError),
+    /// A value of a member of an inductive document, spelled `place`: its
+    /// text is written by a walk of its own (docs/adr/0164, D4), which no
+    /// binding plan holds yet.
+    Inductive { place: String },
+}
+
+impl From<SizeError> for JsonBindingError {
+    fn from(error: SizeError) -> Self {
+        Self::Size(error)
+    }
+}
+
+impl fmt::Display for JsonBindingError {
+    /// The reason as a refusal states it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Size(error) => fmt::Display::fmt(error, f),
+            Self::Inductive { place } => f.write_str(&inductive_unlowered(place)),
+        }
+    }
+}
+
+impl JsonSite {
+    /// The longest RFC 6901 pointer to a float place a value written at this
+    /// site holds, `~` and `/` escaped and a list's largest index for its
+    /// elements, or `None` where it holds none: what a refusal of a float that
+    /// is not finite names, so no pointer a print writes is longer. Of two of
+    /// one length, the first in print order.
+    pub fn float_pointer(&self) -> Option<String> {
+        match self {
+            Self::Float32 | Self::Float64 => Some(String::new()),
+            Self::Number
+            | Self::Digits
+            | Self::Bool
+            | Self::Name { .. }
+            | Self::Text
+            | Self::Bytes
+            | Self::Decimal(_) => None,
+            Self::Optional(elem) => elem.float_pointer(),
+            // A list of no element has no index to point at.
+            Self::List { elem, max } => {
+                let last = max.checked_sub(1)?;
+                elem.float_pointer().map(|below| format!("/{last}{below}"))
+            }
+            Self::Record(record) => longest_float_member(&record.members),
+            Self::Union(union) => {
+                longest_float_member(union.cases.iter().flat_map(|case| &case.members))
+            }
+        }
+    }
+}
+
+/// The longest pointer to a float place below one of `members`, the first of
+/// two of one length.
+fn longest_float_member<'m>(members: impl IntoIterator<Item = &'m JsonMember>) -> Option<String> {
+    let mut longest: Option<String> = None;
+    for member in members {
+        let JsonSlot::Field { site, .. } = &member.slot else {
+            continue;
+        };
+        let Some(below) = site.float_pointer() else {
+            continue;
+        };
+        let pointer = format!("/{}{below}", pointer_token(&member.name));
+        let longer = match &longest {
+            Some(held) => pointer.len() > held.len(),
+            None => true,
+        };
+        if longer {
+            longest = Some(pointer);
+        }
+    }
+    longest
+}
+
+/// The members of a record whose fields are `fields`, read in `env`, each at
+/// its declared position, in declared order.
+fn binding_members(
+    fields: &[(String, ValueType)],
+    env: &dyn TypeEnv,
+    records: &mut Vec<String>,
+) -> Result<Vec<JsonMember>, JsonBindingError> {
+    let mut members = Vec::with_capacity(fields.len());
+    for (position, (name, field)) in fields.iter().enumerate() {
+        let site = binding_site(field, env, records)?;
+        members.push(JsonMember {
+            name: name.clone(),
+            slot: JsonSlot::Field { position, site },
+        });
+    }
+    Ok(members)
+}
+
+/// `members` in print order: the order of the UTF-8 bytes of their names.
+fn in_print_order(mut members: Vec<JsonMember>) -> Vec<JsonMember> {
+    members.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+    members
+}
+
+fn binding_site(
+    ty: &ValueType,
+    env: &dyn TypeEnv,
+    records: &mut Vec<String>,
+) -> Result<JsonSite, JsonBindingError> {
+    Ok(match ty {
+        ValueType::Scalar(t) => match t {
+            SceType::Uint8
+            | SceType::Uint16
+            | SceType::Uint32
+            | SceType::Int8
+            | SceType::Int16
+            | SceType::Int32 => JsonSite::Number,
+            // A 64-bit integer crosses as the quoted text of its digits.
+            SceType::Uint64 | SceType::Int64 => JsonSite::Digits,
+            SceType::Float32 => JsonSite::Float32,
+            SceType::Float64 => JsonSite::Float64,
+            SceType::Bool => JsonSite::Bool,
+            SceType::Enum(reference) => {
+                if env.enum_type(&reference.alias).is_none() {
+                    return Err(SizeError::Unresolved {
+                        alias: reference.alias.clone(),
+                    }
+                    .into());
+                }
+                JsonSite::Name {
+                    alias: reference.alias.clone(),
+                }
+            }
+            // A `Scalar` never holds a text or a byte string; were one built
+            // so, it is the unbounded text it would be, which has no size.
+            SceType::String | SceType::Bytes => return Err(SizeError::Overflow.into()),
+        },
+        ValueType::Text { .. } => JsonSite::Text,
+        ValueType::Bytes { .. } => JsonSite::Bytes,
+        ValueType::Decimal(decimal) => JsonSite::Decimal(*decimal),
+        ValueType::Optional { elem } => {
+            JsonSite::Optional(Box::new(binding_site(elem, env, records)?))
+        }
+        ValueType::List { elem, max } => JsonSite::List {
+            elem: Box::new(binding_site(elem, env, records)?),
+            max: max.max,
+        },
+        ValueType::Record { alias } => {
+            let key = env.record_key(alias);
+            let (fields, inner) = enter_record(alias, env, records)?;
+            let members = binding_members(&fields, inner, records)?;
+            records.pop();
+            JsonSite::Record(JsonRecord {
+                alias: alias.clone(),
+                key,
+                members: in_print_order(members),
+            })
+        }
+        // docs/adr/0092, section 5.1: one object per case, the tag under its
+        // key beside the case's fields.
+        ValueType::Union { alias } => {
+            let union = enter_union(alias, env, records)?;
+            let mut cases = Vec::with_capacity(union.cases.len());
+            for case in &union.cases {
+                let (fields, inner) = enter_case(union, case, records)?;
+                let mut members = binding_members(&fields, inner, records)?;
+                leave_case(case, records);
+                members.push(JsonMember {
+                    name: union.tag.clone(),
+                    slot: JsonSlot::Tag,
+                });
+                cases.push(JsonCase {
+                    variant: case.variant.name.clone(),
+                    record: case.record.clone(),
+                    members: in_print_order(members),
+                });
+            }
+            records.pop();
+            JsonSite::Union(JsonUnion {
+                alias: alias.clone(),
+                key: union.key(alias),
+                tag: union.tag.clone(),
+                cases,
+            })
+        }
+        // No JSON text holds a map: it has no wire form yet (docs/adr/0108, D7).
+        ValueType::Map { .. } | ValueType::Set { .. } => {
+            return Err(SizeError::NoWireForm {
+                place: ty.to_string(),
+            }
+            .into())
+        }
+        ValueType::Inductive { .. } => {
+            return Err(JsonBindingError::Inductive {
+                place: ty.to_string(),
+            })
+        }
+        ValueType::Param { .. } => {
+            return Err(SizeError::Parameter {
+                place: ty.to_string(),
+            }
+            .into())
+        }
+    })
+}
+
+/// The JSON binding of `ty` (docs/adr/0185, D3; docs/adr/0163, D8): the plan
+/// one printer writes a value of it by, with `J(T)`, its container depth and
+/// its longest pointer to a float place. One exhaustive match over the type,
+/// beside `S(T)`, `G(T)` and `J(T)`, so a constructor the language gains has
+/// a binding or a refusal before any printer meets it.
+pub fn json_binding(ty: &ValueType, env: &dyn TypeEnv) -> Result<JsonBinding, JsonBindingError> {
+    let root = binding_site(ty, env, &mut Vec::new())?;
+    Ok(JsonBinding {
+        max_text: json_max_len(ty, env)?,
+        depth: container_depth(ty, env)?,
+        float_pointer: root.float_pointer(),
+        root,
+    })
+}
+
 // ── The grammar of a value (docs/adr/0087, section 1) ───────────────────────
 //
 // Two folds beside the size calculus, by the same structural recursion over
@@ -10120,5 +10445,345 @@ mod tests {
                 place: "$E".to_string()
             })
         );
+    }
+
+    // ── The JSON binding (docs/adr/0185, D3) ────────────────────────────────
+
+    fn site(text: &str, env: &dyn TypeEnv) -> JsonSite {
+        json_binding(&ty(text), env).unwrap().root
+    }
+
+    fn field(name: &str, position: usize, site: JsonSite) -> JsonMember {
+        JsonMember {
+            name: name.into(),
+            slot: JsonSlot::Field { position, site },
+        }
+    }
+
+    fn tag(name: &str) -> JsonMember {
+        JsonMember {
+            name: name.into(),
+            slot: JsonSlot::Tag,
+        }
+    }
+
+    /// The names of `members`, in the order they stand.
+    fn names(members: &[JsonMember]) -> Vec<&str> {
+        members.iter().map(|member| member.name.as_str()).collect()
+    }
+
+    #[test]
+    fn each_constructor_has_its_site_in_the_json_binding() {
+        let env = table();
+        for (text, expected) in [
+            ("uint8", JsonSite::Number),
+            ("uint16", JsonSite::Number),
+            ("uint32", JsonSite::Number),
+            ("int8", JsonSite::Number),
+            ("int16", JsonSite::Number),
+            ("int32", JsonSite::Number),
+            ("uint64", JsonSite::Digits),
+            ("int64", JsonSite::Digits),
+            ("float32", JsonSite::Float32),
+            ("float64", JsonSite::Float64),
+            ("bool", JsonSite::Bool),
+            ("string[8]", JsonSite::Text),
+            ("bytes[4]", JsonSite::Bytes),
+            (
+                "enum:SignalLevel",
+                JsonSite::Name {
+                    alias: "SignalLevel".into(),
+                },
+            ),
+            (
+                "optional<int64>",
+                JsonSite::Optional(Box::new(JsonSite::Digits)),
+            ),
+            (
+                "list<bool>[3]",
+                JsonSite::List {
+                    elem: Box::new(JsonSite::Bool),
+                    max: 3,
+                },
+            ),
+            (
+                "list<optional<float32>>[2]",
+                JsonSite::List {
+                    elem: Box::new(JsonSite::Optional(Box::new(JsonSite::Float32))),
+                    max: 2,
+                },
+            ),
+        ] {
+            assert_eq!(site(text, &env), expected, "{text}");
+        }
+        let decimal = DecimalType::new(9, 2).unwrap();
+        assert_eq!(
+            json_binding(&ValueType::Decimal(decimal), &env).map(|binding| binding.root),
+            Ok(JsonSite::Decimal(decimal))
+        );
+    }
+
+    #[test]
+    fn a_records_members_stand_in_the_order_of_the_bytes_of_their_names() {
+        let mut env = table();
+        let JsonSite::Record(item) = site("record:Item", &env) else {
+            panic!("a record is bound as one");
+        };
+        assert_eq!((item.alias.as_str(), item.key.as_str()), ("Item", "Item"));
+        // Each member keeps its field's declared position.
+        assert_eq!(
+            item.members,
+            vec![
+                field("amount", 1, JsonSite::Digits),
+                field("blob", 5, JsonSite::Bytes),
+                field("due", 4, JsonSite::Optional(Box::new(JsonSite::Digits))),
+                field("id", 0, JsonSite::Number),
+                field("label", 2, JsonSite::Text),
+                field(
+                    "level",
+                    3,
+                    JsonSite::Name {
+                        alias: "SignalLevel".into()
+                    }
+                ),
+                field(
+                    "tags",
+                    6,
+                    JsonSite::List {
+                        elem: Box::new(JsonSite::Text),
+                        max: 4
+                    }
+                ),
+            ]
+        );
+        // The order of bytes, not of letters: an upper-case letter before every
+        // lower-case one, and a letter past ASCII after both.
+        env.records.insert(
+            "Odd".into(),
+            vec![
+                ("z".into(), ty("bool")),
+                ("\u{e9}t\u{e9}".into(), ty("bool")),
+                ("a".into(), ty("bool")),
+                ("B".into(), ty("bool")),
+            ],
+        );
+        let JsonSite::Record(odd) = site("record:Odd", &env) else {
+            panic!("a record is bound as one");
+        };
+        assert_eq!(names(&odd.members), ["B", "a", "z", "\u{e9}t\u{e9}"]);
+        let positions: Vec<usize> = odd
+            .members
+            .iter()
+            .map(|member| match member.slot {
+                JsonSlot::Field { position, .. } => position,
+                JsonSlot::Tag => panic!("a record has no tag"),
+            })
+            .collect();
+        assert_eq!(positions, [3, 2, 0, 1]);
+    }
+
+    #[test]
+    fn a_unions_cases_hold_its_tag_among_their_members_in_print_order() {
+        let env = union_table();
+        let JsonSite::Union(shape) = site("union:Shape", &env) else {
+            panic!("a union is bound as one");
+        };
+        assert_eq!(
+            (shape.alias.as_str(), shape.key.as_str(), shape.tag.as_str()),
+            ("Shape", "shape", "kind")
+        );
+        let radius = || vec![tag("kind"), field("radius", 0, JsonSite::Number)];
+        assert_eq!(
+            shape.cases,
+            vec![
+                JsonCase {
+                    variant: "dot".into(),
+                    record: None,
+                    members: vec![tag("kind")],
+                },
+                JsonCase {
+                    variant: "circle".into(),
+                    record: Some("Radius".into()),
+                    members: radius(),
+                },
+                JsonCase {
+                    variant: "disc".into(),
+                    record: Some("Radius".into()),
+                    members: radius(),
+                },
+                JsonCase {
+                    variant: "rect".into(),
+                    record: Some("Rect".into()),
+                    members: vec![
+                        field("height", 1, JsonSite::Number),
+                        tag("kind"),
+                        field("width", 0, JsonSite::Number),
+                    ],
+                },
+                JsonCase {
+                    variant: "label".into(),
+                    record: Some("Label".into()),
+                    members: vec![
+                        tag("kind"),
+                        field(
+                            "points",
+                            1,
+                            JsonSite::List {
+                                elem: Box::new(JsonSite::Number),
+                                max: 3,
+                            },
+                        ),
+                        field("text", 0, JsonSite::Text),
+                    ],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bindings_bound_is_the_largest_text_and_its_depth_the_deepest_container() {
+        let env = union_table();
+        for text in [
+            "uint8",
+            "float32",
+            "string[8]",
+            "optional<int64>",
+            "list<list<uint8>[2]>[2]",
+            "record:Item",
+            "optional<record:Item>",
+            "union:Shape",
+            "list<union:Shape>[2]",
+        ] {
+            let t = ty(text);
+            let binding = json_binding(&t, &env).unwrap();
+            assert_eq!(binding.max_text, json_max_len(&t, &env).unwrap(), "{text}");
+            assert_eq!(binding.depth, container_depth(&t, &env).unwrap(), "{text}");
+        }
+        // `[false,false,false]`: the brackets, three values and two commas.
+        let flags = json_binding(&ty("list<bool>[3]"), &env).unwrap();
+        assert_eq!((flags.max_text, flags.depth), (2 + 3 * 5 + 2, 1));
+    }
+
+    #[test]
+    fn a_bindings_float_pointer_is_the_longest_place_of_a_float() {
+        let mut env = union_table();
+        env.records.insert(
+            "Inner".into(),
+            vec![
+                ("x".into(), ty("float64")),
+                ("label".into(), ty("string[4]")),
+            ],
+        );
+        env.records.insert(
+            "Probe".into(),
+            vec![
+                ("a".into(), ty("float32")),
+                ("deeper".into(), ty("list<record:Inner>[12]")),
+                ("count".into(), ty("uint8")),
+            ],
+        );
+        env.records.insert(
+            "Even".into(),
+            vec![("b".into(), ty("float32")), ("a".into(), ty("float64"))],
+        );
+        env.records.insert(
+            "Odd".into(),
+            vec![("a~b/c".into(), ty("optional<float32>"))],
+        );
+        // A circle's radius is a float; a label's longer place holds none.
+        let mut floating = shape_union();
+        floating.scope.records.insert(
+            "Radius".into(),
+            case_record("radius", &[("radius", "float32")]),
+        );
+        env.unions.insert("Floating".into(), floating);
+        let pointer = |t: &ValueType| json_binding(t, &env).unwrap().float_pointer;
+        let written = |text: &str| pointer(&ty(text));
+        assert_eq!(written("uint8"), None);
+        assert_eq!(written("record:Item"), None);
+        assert_eq!(written("union:Shape"), None);
+        assert_eq!(written("float32"), Some(String::new()));
+        assert_eq!(written("optional<float64>"), Some(String::new()));
+        assert_eq!(written("list<float64>[10]"), Some("/9".to_string()));
+        assert_eq!(written("record:Probe"), Some("/deeper/11/x".to_string()));
+        assert_eq!(
+            written("list<record:Probe>[2]"),
+            Some("/1/deeper/11/x".to_string())
+        );
+        assert_eq!(written("union:Floating"), Some("/radius".to_string()));
+        // Of two of one length, the first in print order.
+        assert_eq!(written("record:Even"), Some("/a".to_string()));
+        assert_eq!(written("record:Odd"), Some("/a~0b~1c".to_string()));
+        // A list of no element holds no float.
+        let empty = ValueType::List {
+            elem: Box::new(ty("float32")),
+            max: Bound::of(0),
+        };
+        assert_eq!(pointer(&empty), None);
+    }
+
+    #[test]
+    fn a_type_with_no_size_or_a_walk_of_its_own_has_no_json_binding() {
+        let env = table();
+        let refusal = |t: &ValueType| json_binding(t, &env).unwrap_err();
+        assert_eq!(
+            refusal(&ty("record:Nope")),
+            JsonBindingError::Size(SizeError::Unresolved {
+                alias: "Nope".into()
+            })
+        );
+        assert_eq!(
+            refusal(&ty("enum:Nope")),
+            JsonBindingError::Size(SizeError::Unresolved {
+                alias: "Nope".into()
+            })
+        );
+        let set = ValueType::Set {
+            key: Box::new(ty("uint8")),
+            max: Bound::of(2),
+        };
+        assert_eq!(
+            refusal(&set),
+            JsonBindingError::Size(SizeError::NoWireForm {
+                place: set.to_string()
+            })
+        );
+        let param = ValueType::Param { name: "E".into() };
+        assert_eq!(
+            refusal(&param),
+            JsonBindingError::Size(SizeError::Parameter {
+                place: param.to_string()
+            })
+        );
+        let member = ValueType::Inductive {
+            sort: MemberSort::Record,
+            alias: "Tree".into(),
+            nodes: Box::new(Bound::of(3)),
+            depth: None,
+        };
+        let inductive = refusal(&member);
+        assert_eq!(
+            inductive,
+            JsonBindingError::Inductive {
+                place: member.to_string()
+            }
+        );
+        assert_eq!(
+            inductive.to_string(),
+            inductive_unlowered(&member.to_string())
+        );
+        assert_eq!(
+            JsonBindingError::from(SizeError::Overflow).to_string(),
+            SizeError::Overflow.to_string()
+        );
+        let mut nodes = table();
+        nodes.records.insert(
+            "Node".into(),
+            vec![("next".into(), ty("optional<record:Node>"))],
+        );
+        assert!(matches!(
+            json_binding(&ty("record:Node"), &nodes),
+            Err(JsonBindingError::Size(SizeError::ContainsItself { .. }))
+        ));
     }
 }
