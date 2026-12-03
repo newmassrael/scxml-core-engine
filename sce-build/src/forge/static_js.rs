@@ -2470,8 +2470,10 @@ fn lower_parsed(
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     crate::forge::journal::refuse_facts_of_children(model)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
-    // docs/adr/0185, D8: the Interpreter holds no printer of a type's JSON
-    // binding, so a print is refused by name here too.
+    // docs/adr/0185, D8 and docs/adr/0163, D12: the Interpreter holds no
+    // printer of a type's JSON binding and no reader of a text by the plan of
+    // its grammar, so a print and a lift by a codec are refused by name here
+    // too.
     crate::forge::print::refuse_unserved(model, crate::forge::standard_host::HostLane::Interpreter)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     // docs/adr/0170, the amendment of order step 6, item 11: the Interpreter has

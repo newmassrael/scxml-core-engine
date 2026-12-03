@@ -3015,17 +3015,21 @@
   <!--
     Read a text a `sce-static` statechart holds into a record of an imported
     event schema, or keep why it is not one (docs/adr/0087, section 2.1).
-    `text` names a `string[N]` value; `schema` the alias of the event schema;
-    `location` the variable of `record:R` or `optional<record:R>` a value of
-    the text replaces whole; `refusal` the variable of
-    `optional<record:L>`, `L` the document `sce:std/lift/refusal.scxml`,
-    present after a refused text and absent after a read one. The statement
-    raises nothing.
+    `text` names a `string[N]` value; `schema` the alias of the event schema,
+    or `codec` in its place the alias of an imported text codec
+    (`sce:encoding="grammar"`) whose grammar reads the text (docs/adr/0163,
+    D12), exactly one of the two; `location` the variable of `record:R` or
+    `optional<record:R>` a value of the text replaces whole, `R` the schema or
+    the codec's type; `refusal` the variable of `optional<record:L>`, `L` the
+    document `sce:std/lift/refusal.scxml`, present after a refused text and
+    absent after a read one, its `offset` the byte a refusal through a codec is
+    at. The statement raises nothing.
   -->
   <xs:element name="lift">
     <xs:complexType>
       <xs:attribute name="text" type="xs:string" use="required"/>
-      <xs:attribute name="schema" type="xs:string" use="required"/>
+      <xs:attribute name="schema" type="xs:string"/>
+      <xs:attribute name="codec" type="xs:string"/>
       <xs:attribute name="location" type="xs:string" use="required"/>
       <xs:attribute name="refusal" type="xs:string" use="required"/>
     </xs:complexType>

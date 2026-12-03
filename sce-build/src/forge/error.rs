@@ -1410,15 +1410,20 @@ pub enum ValidationError {
     ///
     /// `element` is the statement whose refusal it is, `sce:lift` or
     /// `sce:print`: every refusal of a lift names a place of the schema, and a
-    /// refusal of a print a place of a float (docs/adr/0185, D6).
+    /// refusal of a print a place of a float (docs/adr/0185, D6). `attr` is
+    /// the attribute that names what the text is read or printed by, `schema`,
+    /// or `codec` for a lift by a text codec (docs/adr/0163, D12), whose
+    /// pointers name places of the type the codec reads; `schema` holds the
+    /// name it holds.
     #[error(
-        "<{element} schema=\"{schema}\">: the longest pointer a refusal of it names is \
+        "<{element} {attr}=\"{schema}\">: the longest pointer a refusal of it names is \
          `{pointer}`, {length} bytes, past the {bound} bytes the refusal record's path holds \
          (string[lift_path={bound}]): raise the bound with --limit lift_path=N, or shorten \
          the names on the way to that place"
     )]
     LiftPathBound {
         element: &'static str,
+        attr: &'static str,
         schema: String,
         pointer: String,
         length: u64,
@@ -7815,17 +7820,19 @@ pub enum GenerateError {
         at: Option<SourceLocation>,
     },
 
-    /// A machine holds a text codec, a `<sce:print>` (docs/adr/0185, D8), and
-    /// is written for a lane whose runtime holds no printer of a type's JSON
-    /// binding: a backend's generated machine, or the document lowered for the
-    /// Interpreter. Writing it would give the lane a statement it has no
-    /// spelling of. Producer: [`crate::forge::print::refuse_unserved`], asked
-    /// where a machine is written for a lane. A codec that is a text a grammar
+    /// A machine holds a text codec, a `<sce:print>` (docs/adr/0185, D8) or a
+    /// `<sce:lift codec>` (docs/adr/0163, D12), and is written for a lane whose
+    /// runtime holds no printer of a type's JSON binding or no reader of a text
+    /// by the plan of its grammar: a backend's generated machine, or the
+    /// document lowered for the Interpreter. Writing it would give the lane a
+    /// statement it has no spelling of. Producer:
+    /// [`crate::forge::print::refuse_unserved`], asked where a machine is
+    /// written for a lane. A codec that is a text a grammar
     /// reads (`sce:encoding="grammar"`, docs/adr/0163) is refused the same way
     /// for a lane that prints no reader of it, by
     /// [`crate::forge::grammar::refuse_unserved`], asked where the codec is
     /// compiled. `construct` names the statement
-    /// and its schema; `served_by` is [`crate::forge::print::TEXT_CODEC_LANES`],
+    /// and its schema or its codec; `served_by` is [`crate::forge::print::TEXT_CODEC_LANES`],
     /// borrowed so the variant stays under the size every
     /// `Result<_, GenerateError>` is held to (`clippy::result_large_err`,
     /// 128 bytes); `at` is the statement.

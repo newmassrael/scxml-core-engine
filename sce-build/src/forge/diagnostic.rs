@@ -9657,6 +9657,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
         // raising the bound and shortening a name are two repairs, so no fix.
         ValidationError::LiftPathBound {
             element: _,
+            attr: _,
             schema,
             pointer,
             length: _,
@@ -16031,6 +16032,7 @@ mod tests {
                 "forge/lift-path-bound",
                 ValidationError::LiftPathBound {
                     element: "sce:lift",
+                    attr: "schema",
                     schema: "Answer".into(),
                     pointer: "/title_text".into(),
                     length: 11,
