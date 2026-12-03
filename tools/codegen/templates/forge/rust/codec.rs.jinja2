@@ -92,8 +92,11 @@ const _: () = assert!(
 /// The tag leaves the bits {{ unknown.except }} of its field out (`tag-except`,
 /// docs/adr/0100 §1.1), so no tag of it sets one of them.
 {% endif %}
+{# docs/adr/0180, D4: the tag is its integer's layout, which a table's read of
+   the default arm writes as an integer of its size. #}
 #[allow(dead_code)]
 {{ codec_unknown_tag_derives_attr }}
+#[repr(transparent)]
 pub struct {{ unknown.type_name }}({{ variant.tag_native_type }});
 
 #[allow(dead_code)]
@@ -172,6 +175,12 @@ impl ::sce_forge_runtime::codec::UnknownTag for {{ unknown.type_name }} {
 // alongside its catch-all body.
 #[allow(dead_code)]
 {{ codec_variant_enum_derives_attr }}
+{% if table_layout is defined %}
+{# docs/adr/0180, D4: a table reads the enum by its layout, the discriminant of
+   each arm its place among the arms, the default arm last, whichever arms a
+   build holds. #}
+#[repr(C, u8)]
+{% endif %}
 pub enum {{ struct_name }}Variant{{ variant_lifetime }} {
 {# docs/adr/0072: an arm that names a build feature is compiled under it, in
    every item that names the arm, so a build without the feature has no such
@@ -180,16 +189,16 @@ pub enum {{ struct_name }}Variant{{ variant_lifetime }} {
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}),
+    {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_pair %}
-    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }}>),
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }}>){% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
 {% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }},
-    },
+    }{% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
 }
@@ -236,7 +245,7 @@ impl{{ variant_lifetime }} Default for {{ struct_name }}Variant{{ variant_lifeti
 {% for stmt in owned_imports %}
 {{ stmt }}
 {% endfor %}
-{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated_bound, storage_laid_out, {"value": struct_name ~ "In", "params": params_after_first_arg ~ dispatch_tag_param_decl, "args": decode_forward_args_with_comma, "routed": table_route}) }}
+{{ storage.declare(struct_name, runtime_codec, storage_fields, storage_gated, storage_bound, storage_lent_bound, storage_from_bound, storage_stated_bound, storage_laid_out, {"value": struct_name ~ "In", "params": params_after_first_arg ~ dispatch_tag_param_decl, "args": decode_forward_args_with_comma, "routed": table_route, "inputs": table_inputs}) }}
 /// What an encode of `{{ struct_name }}In` asks of a storage profile beside
 /// {{ struct_name }}Storage: where the build writes the value by its table, that
 /// the profile states itself ({{ struct_name }}Stated, docs/adr/0180, D2).
@@ -351,21 +360,26 @@ impl{{ owned_generics_impl }} Default for {{ struct_name }}In{{ owned_generics_a
 #[allow(clippy::large_enum_variant)]
 #[allow(dead_code)]
 {{ codec_owned_variant_derives_attr }}
+{% if table_layout is defined %}
+{# docs/adr/0180, D4: a table reads the enum by its layout, as it reads the
+   enum of a value that takes no profile. #}
+#[repr(C, u8)]
+{% endif %}
 pub enum {{ struct_name }}VariantIn{{ variant_owned_generics_impl }} {
 {% for arm in variant.arms %}
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.owned_body_type }}),
+    {{ arm.variant_name }}({{ arm.owned_body_type }}){% if table_layout is defined %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_pair %}
-    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.owned_body_type }}>),
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.owned_body_type }}>){% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
 {% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.owned_body_type }},
-    },
+    }{% if table_layout is defined %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
 }
@@ -562,6 +576,8 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     pub fn read_into{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}){{ decode_where }} {
 {% if table_route and emit_owned %}
         <S as {{ struct_name }}From<'f>>::read_into_by_form(cursor, _out{{ decode_forward_args_with_comma }});
+{% elif table_route and table_inputs %}
+        ::sce_forge_runtime::table::read_in_place_handed(cursor, _out, &[{{ table_inputs }}]);
 {% elif table_route %}
         ::sce_forge_runtime::table::read_in_place(cursor, _out);
 {% else %}
@@ -612,6 +628,8 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     pub fn read{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self{{ decode_where }} {
 {% if table_route and emit_owned %}
         <S as {{ struct_name }}From<'f>>::read_by_form(cursor{{ decode_forward_args_with_comma }})
+{% elif table_route and table_inputs %}
+        ::sce_forge_runtime::table::read_handed(cursor, &[{{ table_inputs }}], &mut ::sce_forge_runtime::table::NoHook)
 {% elif table_route %}
         ::sce_forge_runtime::table::read(cursor)
 {% else %}
@@ -632,6 +650,8 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
     pub fn read_into{{ form }}{{ decode_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}){{ decode_where }} {
 {% if table_route and emit_owned %}
         <S as {{ struct_name }}From<'f>>::read_into_by_form(cursor, _out{{ decode_forward_args_with_comma }});
+{% elif table_route and table_inputs %}
+        ::sce_forge_runtime::table::read_in_place_handed(cursor, _out, &[{{ table_inputs }}]);
 {% elif table_route %}
         ::sce_forge_runtime::table::read_in_place(cursor, _out);
 {% else %}
@@ -863,21 +883,26 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% if has_variant %}
 #[allow(dead_code)]
 {{ codec_variant_enum_derives_attr }}
+{% if view_table_layout is defined %}
+{# docs/adr/0180, D4: the view's table reads the enum by its layout, as the
+   value's does. #}
+#[repr(C, u8)]
+{% endif %}
 pub enum {{ struct_name }}ViewVariant{{ view_variant_lifetime }} {
 {% for arm in variant.arms %}
 {% if arm.rust_cfg %}
     {{ arm.rust_cfg }}
 {% endif %}
-    {{ arm.variant_name }}({{ arm.view_body_type }}{{ arm.view_body_lifetime }}),
+    {{ arm.variant_name }}({{ arm.view_body_type }}{{ arm.view_body_lifetime }}){% if view_table_layout is defined %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
 {% if variant.default_pair %}
-    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }}>),
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }}>){% if view_table_layout is defined %} = {{ variant.arms | length }}{% endif %},
 {% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }},
-    },
+    }{% if view_table_layout is defined %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
 }
@@ -1038,8 +1063,13 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     pub fn read_with{{ form }}{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
 {% if view_table_route %}
 {# docs/adr/0180, D4: the view is read by its table, which shows each chain
-   entry it reads to `_hook` as the `ChainHook` of the entry's type. #}
+   entry it reads to `_hook` as the `ChainHook` of the entry's type, handed
+   the caller's tag where its variant reads it. #}
+{% if table_inputs %}
+        ::sce_forge_runtime::table::read_handed(cursor, &[{{ table_inputs }}], &mut {{ view_table_hook }}(_hook))
+{% else %}
         ::sce_forge_runtime::table::read_hooked(cursor, &mut {{ view_table_hook }}(_hook))
+{% endif %}
 {% else %}
 {% set view_decode = true %}
 {% with fields = (held_fields if form else fields), wire_fields = (held_wire_fields if form else wire_fields), site_suffix = form %}

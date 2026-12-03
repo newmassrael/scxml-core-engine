@@ -12380,6 +12380,18 @@ fn import_codec_view_borrowed(imports: &[ImportContext], alias: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// [`codec_variant_body_borrowed`] for the codec's Rust view: whether
+/// `{Codec}ViewVariant` needs a `<'a>` lifetime, which it does where the view
+/// of any arm's body (the default arm's among them) has one.
+fn codec_variant_view_borrowed(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    m.variant.as_ref().is_some_and(|v| {
+        v.arms
+            .iter()
+            .chain(v.default_arm.iter())
+            .any(|arm| import_codec_view_borrowed(imports, &arm.body_alias))
+    })
+}
+
 /// [`codec_self_borrowed`] for the codec's Rust view: whether `{Codec}View`
 /// needs a `<'a>` lifetime parameter. Same predicate as the enrichment-time
 /// walk (`lib.rs::codec_view_is_borrowed_recursive`).
@@ -17644,6 +17656,17 @@ fn render_codec(
         dispatch_tag_param_first.into(),
     );
     ctx.insert("has_caller_tag".into(), has_caller_tag.into());
+    // docs/adr/0180, D4: what a Rust read by the codec's table hands it, the
+    // caller's tag, which its variant's row reads as its first input.
+    ctx.insert(
+        "table_inputs".into(),
+        if has_caller_tag && matches!(lang, crate::generator::Language::Rust) {
+            "u64::from(tag)"
+        } else {
+            ""
+        }
+        .into(),
+    );
     // Call-side form of the decode signature's trailing parameters (flag
     // inputs, then the caller's tag), for a body that forwards its own
     // parameters to a sibling decode: Rust `decode` over `decode_into`, and
@@ -19066,15 +19089,9 @@ fn render_codec(
             };
             ctx.insert("view_hook_generics".into(), hook_generics.into());
             ctx.insert("view_hook_cursor_lifetime".into(), hook_cursor.into());
-            let view_variant_borrowed = m.variant.as_ref().is_some_and(|v| {
-                v.arms
-                    .iter()
-                    .chain(v.default_arm.iter())
-                    .any(|arm| import_codec_view_borrowed(imports, &arm.body_alias))
-            });
             ctx.insert(
                 "view_variant_lifetime".into(),
-                rust_view::view_lifetime(view_variant_borrowed).into(),
+                rust_view::view_lifetime(codec_variant_view_borrowed(m, imports)).into(),
             );
             // The one walk every list of this codec that carries nothing from
             // one entry to the next reads it by, whichever codec holds the list
@@ -19192,6 +19209,7 @@ fn render_codec(
                     "rows": view.rows,
                     "places": table_places(&view),
                     "chains": view.chains,
+                    "consts": view.consts,
                 }),
             );
         }
@@ -19258,6 +19276,7 @@ fn render_codec(
                     "rows": layout.rows,
                     "places": table_places(&layout),
                     "chains": layout.chains,
+                    "consts": layout.consts,
                 }),
             );
         }

@@ -8,13 +8,17 @@
 //! lowered from the codec's plan ([`EncodePlan`]), the one the printed form is
 //! printed from, so the two forms read and write the same frames.
 //!
+//! A variant is a row over the value's enum, each arm's body read by its own
+//! table at its offset in the enum ([`VariantOf`], docs/adr/0180, D4).
+//!
 //! A codec whose forms no table states keeps its printed form, and the lowering
-//! answers why ([`NotATable`]): a codec of another encoding, a variant, the
-//! inputs a caller hands it, a gate group, a chain whose scan is no table, a
-//! list held to a law, a field of bits within a byte, or a field that holds a
-//! codec whose value states no layout. Each row's place is named twice, by its
-//! offset and by the type its form writes ([`Place`]), so a value whose field
-//! is not of that type is a build error where the table is made.
+//! answers why ([`NotATable`]): a codec of another encoding, a variant on a
+//! peeked byte, the flag inputs a caller hands it, a gate group, a chain whose
+//! scan is no table, a list held to a law, a field of bits within a byte, or a
+//! field that holds a codec whose value states no layout. Each row's place is
+//! named twice, by its offset and by the type its form writes ([`Place`]), so
+//! a value whose field is not of that type is a build error where the table is
+//! made.
 //!
 //! The owned type and the view are two types of one wire, so their tables are
 //! one lowering whose rows differ only in the places' types ([`TypeStated`]):
@@ -22,6 +26,7 @@
 //! views and its lists as spans of the frame (docs/adr/0180, D2).
 
 use super::*;
+use crate::forge::codec_constraints::{DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_roles::ElementId;
 use crate::forge::encode_plan::{Absent, Derive, EncodePlan, Measured, NumberInto};
 
@@ -58,6 +63,9 @@ pub(crate) struct Layout {
     /// wire order: the scan its row names and, where a view's read judges
     /// its entries, what the chain admits ([`rust_view::ChainScanPlan`]).
     pub(crate) chains: Vec<serde_json::Value>,
+    /// The constants the rows name besides, as the items of the layout's
+    /// impl, each line indented as the impl's: the arms of a variant.
+    pub(crate) consts: Vec<String>,
 }
 
 /// Which type of a codec a table states (docs/adr/0180, D2).
@@ -166,13 +174,10 @@ fn lower_with(
     if m.encoding != CodecEncoding::Positional {
         return no("its encoding is not positional, and a table states a positional codec".into());
     }
-    if m.variant.is_some() {
-        return no("it has a variant, which no table states".into());
-    }
     if !m.flag_inputs.is_empty() {
         return no("its caller hands it flag inputs, which no table reads".into());
     }
-    if m.fields.is_empty() {
+    if m.fields.is_empty() && m.variant.is_none() {
         return no("it has no field".into());
     }
     let plan = EncodePlan::of(m, imports);
@@ -276,6 +281,13 @@ fn lower_with(
         counts.push(counted);
         pads.push(pad);
     }
+    // A variant is the row after the fields, over the value's enum: its tag a
+    // range of a field read before it, or its caller's, and each arm's body
+    // read by its own table (docs/adr/0180, D4).
+    let variant = variant_of(m, imports, &plan, &reads, held, stated)?;
+    for carrier in variant.iter().flat_map(VariantOf::carriers) {
+        keep(&mut kept, carrier);
+    }
     if kept.len() > KEPT_NUMBERS {
         return no(format!(
             "{} of its fields are read by a field after them, past the {KEPT_NUMBERS} numbers a table keeps",
@@ -284,7 +296,30 @@ fn lower_with(
     }
     kept.sort_unstable();
     let slot = |at: usize| kept.iter().position(|k| *k == at).unwrap_or_default();
-    let derive = derivations(m, &plan)?;
+    let mut derive = derivations(m, &plan)?;
+    // The encode writes the tag of the arm the value holds into the bits its
+    // variant's tag reads, the holes its mask leaves kept.
+    if let Some(VariantOf {
+        tag:
+            TagFrom::Field {
+                field,
+                shift,
+                width,
+                ..
+            },
+        ..
+    }) = &variant
+    {
+        derive.push((
+            *field,
+            RowDerivation {
+                shift: *shift,
+                width: *width,
+                from: "Tag",
+                from_row: m.fields.len(),
+            },
+        ));
+    }
     // Every count the decode reads off a number is a number the encode
     // derives, or a value could state a count its field does not hold.
     for (at, counted) in counts.iter().enumerate() {
@@ -404,10 +439,22 @@ fn lower_with(
         }
         rows.push(row);
     }
+    let consts = match &variant {
+        Some(variant) => {
+            rows.push(variant.row(&slot));
+            places.push(Place {
+                id: "body".to_string(),
+                ty: variant.enum_type.clone(),
+            });
+            variant.consts(&slot)
+        }
+        None => Vec::new(),
+    };
     Ok(Layout {
         rows,
         places,
         chains,
+        consts,
     })
 }
 
@@ -521,12 +568,24 @@ fn clauses(
 /// at `slot`, as a literal, so a slice of them is promoted.
 fn bits(slot: usize, shift: u32, width: u32) -> String {
     let mask = if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    };
+    bits_at(&format!("Row({slot})"), shift, mask)
+}
+
+/// The runtime's `Bits` of the bits `mask` from `shift` of the number
+/// `source` names, a variant of the runtime's `Source`, as a literal: a mask
+/// with holes, which a tag that leaves flags out reads, as its own bits.
+fn bits_at(source: &str, shift: u32, mask: u64) -> String {
+    let mask = if mask == u64::MAX {
         "u64::MAX".to_string()
     } else {
-        format!("{:#x}", (1u64 << width) - 1)
+        format!("{mask:#x}")
     };
     format!(
-        "{RUNTIME_TABLE}::Bits {{ from: {RUNTIME_TABLE}::Source::Row({slot}), shift: {shift}, mask: {mask} }}"
+        "{RUNTIME_TABLE}::Bits {{ from: {RUNTIME_TABLE}::Source::{source}, shift: {shift}, mask: {mask} }}"
     )
 }
 
@@ -697,6 +756,12 @@ fn read_of(
                     f.id
                 ));
             }
+            if caller_tagged(imports, alias) {
+                return no(format!(
+                    "the field `{}` holds `{alias}`, a body its caller's tag dispatches, which the row of a body hands nothing",
+                    f.id
+                ));
+            }
             let counted = match &f.embed_length_from {
                 Some(reference) => Some(Counted::of(m, reference)?),
                 None => None,
@@ -819,6 +884,12 @@ fn list_entry(
             f.id
         )));
     }
+    if caller_tagged(imports, alias) {
+        return Err(NotATable(format!(
+            "the list `{}` holds `{alias}`, a body its caller's tag dispatches, which the row of a list hands nothing",
+            f.id
+        )));
+    }
     let no_entry = |e: ForgeError| NotATable(format!("the list `{}` has no entry type: {e}", f.id));
     // The owned type holds its entries owned, in the list its profile states;
     // a view holds them as the span of the frame they were read from, each
@@ -846,6 +917,391 @@ fn list_entry(
         format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
         held,
     ))
+}
+
+/// Whether the codec imported as `alias` is a body its caller's tag
+/// dispatches: a variant with no tag of its own, read handed the tag.
+fn caller_tagged(imports: &[ImportContext], alias: &str) -> bool {
+    imports
+        .iter()
+        .any(|i| i.alias == alias && i.codec_variant_is_caller_tag)
+}
+
+/// The bits of the tag a caller hands a body it dispatches: a byte.
+const CALLER_TAG_MASK: u64 = 0xff;
+
+/// The variant of a codec as its table states it (docs/adr/0180, D4): where
+/// its tag is read from, its arms in the order the value's enum declares them,
+/// the default arm last, and the arm a value made by default holds.
+struct VariantOf {
+    /// Where the tag is read from.
+    tag: TagFrom,
+    /// The arms, each at its discriminant in the enum.
+    arms: Vec<ArmOf>,
+    /// The discriminant of the arm a value made by default holds.
+    made: usize,
+    /// The value's enum, as the type stated names it.
+    enum_type: String,
+    /// The type of the tag the default arm keeps.
+    unknown: String,
+    /// The pair the default arm holds its tag and its body in, where its body
+    /// is handed bits of the tag (`rust_source::held_default`).
+    pair: Option<String>,
+}
+
+/// Where a variant's tag is read from.
+enum TagFrom {
+    /// The bits `mask` from `shift` of the number of the field at `field`,
+    /// into whose `width` bits from `shift` the encode derives the tag.
+    Field {
+        field: usize,
+        shift: u32,
+        mask: u64,
+        width: u32,
+    },
+    /// The tag the caller hands the codec, its one input.
+    Caller,
+}
+
+/// One arm of a variant as its table states it.
+struct ArmOf {
+    /// The tag that names it; `None` for the default arm.
+    tag: Option<u64>,
+    /// The build feature it is compiled under (docs/adr/0072).
+    feature: Option<String>,
+    /// The type of its body, as the type stated names it.
+    body: String,
+    /// The bits of a field read before it that its body is handed as its
+    /// caller's tag: the field, the lowest bit and the width.
+    handed: Option<(usize, u32, u32)>,
+}
+
+/// The variant of `m`, whose imports are `imports` and whose plan is `plan`,
+/// over the reads of its fields `reads`, as the type `stated` holds it, each
+/// arm's body by its alias read by its table where `laid_out` says its value
+/// states its layout; `None` for a codec with no variant, and why no table
+/// states it where none does.
+fn variant_of(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    plan: &EncodePlan<'_>,
+    reads: &[RowRead],
+    laid_out: &dyn Fn(&str) -> bool,
+    stated: &TypeStated<'_>,
+) -> Result<Option<VariantOf>, NotATable> {
+    let Some(v) = &m.variant else {
+        return Ok(None);
+    };
+    let no = |why: String| Err(NotATable(why));
+    if v.peek_byte.is_some() {
+        return no(
+            "its variant's tag is a byte its arm's body reads again, which no table states".into(),
+        );
+    }
+    let tag = match &v.tag_field {
+        None => TagFrom::Caller,
+        Some(id) => {
+            let field = m
+                .fields
+                .iter()
+                .position(|f| &f.id == id)
+                .filter(|at| {
+                    m.fields[*at].present_if.is_none()
+                        && matches!(
+                            reads.get(*at),
+                            Some(RowRead::Fixed { .. } | RowRead::ZInt { .. })
+                        )
+                })
+                .ok_or_else(|| {
+                    NotATable(format!(
+                        "the tag of its variant is read off `{id}`, which is no number always read"
+                    ))
+                })?;
+            match &v.tag_flag {
+                None => {
+                    let partition = TagPartition::of(m).ok_or_else(|| {
+                        NotATable(format!(
+                            "the tag of its variant leaves flags of `{id}` out that resolve to no bits"
+                        ))
+                    })?;
+                    TagFrom::Field {
+                        field,
+                        shift: 0,
+                        mask: partition.mask,
+                        width: field_width(&m.fields[field]).unwrap_or(64),
+                    }
+                }
+                Some(flag) => {
+                    let def = m.fields[field]
+                        .flags
+                        .iter()
+                        .find(|d| &d.name == flag)
+                        .ok_or_else(|| {
+                            NotATable(format!("the tag of its variant names no flag of `{id}`"))
+                        })?;
+                    let width = def.width.max(1);
+                    TagFrom::Field {
+                        field,
+                        shift: def.bit,
+                        mask: crate::forge::codec_constraints::flag_bits(0, width),
+                        width,
+                    }
+                }
+            }
+        }
+    };
+    let mask = match tag {
+        TagFrom::Field { mask, .. } => mask,
+        TagFrom::Caller => CALLER_TAG_MASK,
+    };
+    if plan.arms.len() > usize::from(u8::MAX) {
+        return no(format!(
+            "its variant has {} arms, past the {} a table's enum names by a byte",
+            plan.arms.len(),
+            u8::MAX
+        ));
+    }
+    let mut arms = Vec::with_capacity(plan.arms.len());
+    for arm in &plan.arms {
+        let held = arm.held();
+        let (named, site) = match arm.tag {
+            Some(tag) => (format!("the arm {tag:#x}"), UseSite::Arm { tag }),
+            None => ("the default arm".to_string(), UseSite::Default),
+        };
+        if arm.tag.is_some_and(|tag| tag & !mask != 0) {
+            return no(format!(
+                "{named} is a tag past the bits its variant's tag reads"
+            ));
+        }
+        if !laid_out(held) {
+            return no(format!(
+                "{named} holds `{held}`, whose value states no layout"
+            ));
+        }
+        if arm.by_default && arm.feature.is_some() {
+            return no(format!(
+                "{named}, which a value made by default holds, is compiled under a build feature"
+            ));
+        }
+        // A body its caller's tag dispatches is handed the bits of the flag
+        // its import names where they are the default arm's tag's; a known
+        // arm whose tag fixes them holds the one arm of the body they name
+        // (`encode_plan::Arm::held`), which is handed nothing.
+        let handed = match plan.arm_dispatches.iter().find(|d| d.site == site) {
+            None => None,
+            Some(dispatch) => match dispatch.bits {
+                DispatchBits::Derived => {
+                    return no(format!(
+                        "{named} hands its body bits the encode derives from the body's arm, which no table derives"
+                    ))
+                }
+                DispatchBits::Known { .. } => None,
+                DispatchBits::Held => {
+                    let carrier = m
+                        .fields
+                        .iter()
+                        .position(|f| f.id == dispatch.carrier.id)
+                        .filter(|c| m.fields[*c].present_if.is_none())
+                        .ok_or_else(|| {
+                            NotATable(format!(
+                                "{named} hands its body bits of `{}`, which is not a field always read",
+                                dispatch.carrier.id
+                            ))
+                        })?;
+                    Some((carrier, dispatch.flag.bit, dispatch.flag.width.max(1)))
+                }
+            },
+        };
+        if handed.is_none() && caller_tagged(imports, held) {
+            return no(format!(
+                "{named} holds `{held}`, a body its caller's tag dispatches, with a tag no row hands it"
+            ));
+        }
+        let body =
+            resolve_variant_arm_body_type(&m.name, held, imports, crate::generator::Language::Rust)
+                .map_err(|e| NotATable(format!("{named} has no body type: {e}")))?;
+        arms.push(ArmOf {
+            tag: arm.tag,
+            feature: arm.feature.map(str::to_string),
+            body: match stated {
+                TypeStated::Owned => rust_held_entry(imports, held, &body),
+                TypeStated::View(_) => rust_view::view_type(imports, held, &body),
+            },
+            handed,
+        });
+    }
+    let p = filters::to_pascal_case(m.name.clone());
+    let enum_type = match stated {
+        TypeStated::Owned if codec_self_borrowed(m, imports) => format!(
+            "{p}VariantIn{}",
+            if codec_variant_body_borrowed(m, imports) {
+                format!("<{STORAGE_PARAM}>")
+            } else {
+                String::new()
+            }
+        ),
+        TypeStated::Owned => format!("{p}Variant"),
+        TypeStated::View(_) => format!(
+            "{p}ViewVariant{}",
+            rust_view::view_lifetime(codec_variant_view_borrowed(m, imports))
+        ),
+    };
+    let pair = rust_source::held_default(plan)
+        .filter(|d| imports.iter().any(|i| i.alias == d.codec))
+        .map(|_| rust_source::default_arm_type(&p));
+    Ok(Some(VariantOf {
+        tag,
+        arms,
+        made: plan
+            .arms
+            .iter()
+            .position(|arm| arm.by_default)
+            .unwrap_or_default(),
+        enum_type,
+        unknown: rust_source::unknown_tag_type(&p),
+        pair,
+    }))
+}
+
+impl VariantOf {
+    /// The fields whose number the variant's row reads: its tag's and each
+    /// one whose bits an arm's body is handed.
+    fn carriers(&self) -> Vec<usize> {
+        let tag = match self.tag {
+            TagFrom::Field { field, .. } => Some(field),
+            TagFrom::Caller => None,
+        };
+        tag.into_iter()
+            .chain(
+                self.arms
+                    .iter()
+                    .filter_map(|arm| arm.handed.map(|(field, _, _)| field)),
+            )
+            .collect()
+    }
+
+    /// The variant's row, at the value's `body`, each number it reads at the
+    /// slot `slot` keeps it at.
+    fn row(&self, slot: &dyn Fn(usize) -> usize) -> String {
+        let tag = match self.tag {
+            TagFrom::Field {
+                field, shift, mask, ..
+            } => bits_at(&format!("Row({})", slot(field)), shift, mask),
+            TagFrom::Caller => bits_at("Input(0)", 0, CALLER_TAG_MASK),
+        };
+        format!(
+            "{RUNTIME_TABLE}::CodecRow::new(::core::mem::offset_of!(Self, body), {RUNTIME_TABLE}::Form::Variant {{ tag: {tag}, arms: Self::LAYOUT_ARMS }})"
+        )
+    }
+
+    /// The constants the variant's row names, as the items of the layout's
+    /// impl: the body of each arm, in a build that holds it, its offset read
+    /// off the enum's `#[repr(C, u8)]` layout (the arms' union at the enum's
+    /// alignment, past the discriminant), the known arms by ascending tag, and
+    /// the arms as rows.
+    fn consts(&self, slot: &dyn Fn(usize) -> usize) -> Vec<String> {
+        let t = RUNTIME_TABLE;
+        let e = &self.enum_type;
+        let u = &self.unknown;
+        let arms_at = format!("::core::mem::align_of::<{e}>()");
+        let mut out = Vec::new();
+        let mut kept_at = None;
+        for (discriminant, arm) in self.arms.iter().enumerate() {
+            let name = arm_const(arm.tag.map(|_| discriminant));
+            let b = &arm.body;
+            let at = match (arm.tag, &self.pair) {
+                (Some(_), _) => arms_at.clone(),
+                (None, Some(pair)) => {
+                    kept_at = Some(format!(
+                        "{arms_at} + ::core::mem::offset_of!({pair}<{b}>, tag)"
+                    ));
+                    format!("{arms_at} + ::core::mem::offset_of!({pair}<{b}>, body)")
+                }
+                (None, None) => {
+                    kept_at = Some(arms_at.clone());
+                    format!(
+                        "{arms_at} + ::core::mem::size_of::<{u}>().next_multiple_of(::core::mem::align_of::<{b}>())"
+                    )
+                }
+            };
+            let inputs = arm
+                .handed
+                .map(|(field, shift, width)| bits(slot(field), shift, width))
+                .unwrap_or_default();
+            let built = format!(
+                "{t}::ArmBody::Built({t}::BuiltArm {{ discriminant: {discriminant}, at: {at}, table: <{b} as {t}::TableType>::TABLE, inputs: &[{inputs}] }})"
+            );
+            let said = match arm.tag {
+                Some(tag) => format!("    /// The body of the arm of the tag {tag:#x}"),
+                None => "    /// The body of the default arm".to_string(),
+            };
+            match &arm.feature {
+                Some(feature) => {
+                    out.push(format!(
+                        "{said}, in a build that holds it (docs/adr/0072).\n    {}\n    const {name}: {t}::ArmBody = {built};",
+                        rust_feature_cfg(feature)
+                    ));
+                    out.push(format!(
+                        "{said}, which a build without its feature refuses.\n    {}\n    const {name}: {t}::ArmBody = {t}::ArmBody::NotBuilt;",
+                        rust_feature_cfg_off(feature)
+                    ));
+                }
+                None => out.push(format!(
+                    "{said}.\n    const {name}: {t}::ArmBody = {built};"
+                )),
+            }
+        }
+        let mut known: Vec<(u64, usize)> = self
+            .arms
+            .iter()
+            .enumerate()
+            .filter_map(|(discriminant, arm)| arm.tag.map(|tag| (tag, discriminant)))
+            .collect();
+        known.sort_unstable();
+        let rows: Vec<String> = known
+            .iter()
+            .map(|(tag, discriminant)| {
+                format!(
+                    "{t}::ArmRow {{ tag: {tag}, body: Self::{} }}",
+                    arm_const(Some(*discriminant))
+                )
+            })
+            .collect();
+        out.push(format!(
+            "    /// The known arms of the variant, by ascending tag.\n    const LAYOUT_ARM_ROWS: &'static [{t}::ArmRow] = &[{}];",
+            rows.join(", ")
+        ));
+        let otherwise = match kept_at {
+            Some(tag_at) => format!(
+                "{t}::Otherwise::Kept {{ tag_at: {tag_at}, tag_bytes: ::core::mem::size_of::<{u}>() as u8, body: Self::{} }}",
+                arm_const(None)
+            ),
+            None => format!("{t}::Otherwise::Refused"),
+        };
+        let made = match self.arms.get(self.made).and_then(|arm| arm.tag) {
+            Some(tag) => format!(
+                "Some({})",
+                known
+                    .iter()
+                    .position(|(k, _)| *k == tag)
+                    .unwrap_or_default()
+            ),
+            None => "None".to_string(),
+        };
+        out.push(format!(
+            "    /// The arms of the variant as rows (docs/adr/0180, D4): the enum's\n    /// layout, its known arms, what a tag none of them names is read as and\n    /// the arm a value made by default holds.\n    const LAYOUT_ARMS: &'static {t}::VariantRows = &{t}::VariantRows::new(\n        ::core::mem::size_of::<{e}>(),\n        ::core::mem::align_of::<{e}>(),\n        Self::LAYOUT_ARM_ROWS,\n        {otherwise},\n        {made},\n    );"
+        ));
+        out
+    }
+}
+
+/// The name of the constant of the body of the arm at `discriminant`, or of
+/// the default arm's where it is `None`.
+fn arm_const(discriminant: Option<usize>) -> String {
+    match discriminant {
+        Some(discriminant) => format!("LAYOUT_ARM_{discriminant}"),
+        None => "LAYOUT_ARM_DEFAULT".to_string(),
+    }
 }
 
 /// The width of a number of the type `ty` and whether it is signed, or
@@ -986,9 +1442,12 @@ fn derivations(
             // each entry but the last by the chain's row, in place of what the
             // entry holds (docs/adr/0065 §6 R7).
             Derive::ChainContinuation => {}
-            Derive::VariantTag | Derive::ParentTag(_) | Derive::ArmFlag { .. } => {
+            // The tag is derived once, into the bits the variant's tag reads,
+            // by the variant's row, whichever flags of its field it covers.
+            Derive::VariantTag => {}
+            Derive::ParentTag(_) | Derive::ArmFlag { .. } => {
                 return Err(NotATable(format!(
-                    "the encode derives `{}` from a variant, which no table states",
+                    "the encode derives `{}` from the arm a body or a group holds, which no table states",
                     derived.element
                 )))
             }
@@ -1315,6 +1774,200 @@ mod tests {
         assert!(!layout.rows[0].contains(".padded("), "{}", layout.rows[0]);
         assert!(layout.rows[1].contains(".padded(1)"), "{}", layout.rows[1]);
         assert!(layout.rows[2].contains(".padded(4)"), "{}", layout.rows[2]);
+    }
+
+    /// The imports of the arms below: a number and a pick, whose values state
+    /// their layouts.
+    const ARM_IMPORTS: &str = r#"
+  <sce:import src="num.scxml" kind="codec" as="num"/>
+  <sce:import src="pick.scxml" kind="codec" as="pick"/>"#;
+
+    /// The imports [`ARM_IMPORTS`] names, `pick` a body its caller's tag
+    /// dispatches where `pick_caller_tagged`.
+    fn arm_imports(pick_caller_tagged: bool) -> [ImportContext; 2] {
+        let field = r#"<sce:field id="value" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
+        let num = entry_import("num", codec_named("num", "", field).fields);
+        let mut pick = entry_import("pick", codec_named("pick", "", field).fields);
+        pick.codec_variant_is_caller_tag = pick_caller_tagged;
+        [num, pick]
+    }
+
+    /// A field the whole of which is the tag of a variant: the arm of the tag
+    /// 0x02, then the one a value made by default holds, then the default arm.
+    const VARIANT: &str = r#"
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x02" type="pick"/>
+      <sce:arm value="0x01" type="num" default="true"/>
+      <sce:default type="num"/>
+    </sce:variant>"#;
+
+    /// A variant is a row after the fields over the value's enum: its tag is
+    /// the number its field keeps, into which the encode derives the tag of
+    /// the arm the value holds; each arm's body is read by its table at its
+    /// offset in the `#[repr(C, u8)]` enum, the default arm's past the tag it
+    /// keeps; the known arms are rows by ascending tag, and a value made by
+    /// default holds the arm marked so. The view's rows are the same over the
+    /// view's enum and the views of the bodies.
+    #[test]
+    fn a_variant_is_a_row_whose_arms_are_read_by_their_tables() {
+        let model = model_of(ARM_IMPORTS, VARIANT);
+        let imports = arm_imports(false);
+        let t = RUNTIME_TABLE;
+        let owned = lower(&model, &imports).expect("a table states the variant's codec");
+        let ids: Vec<&str> = owned.places.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["kind", "body"]);
+        assert_eq!(owned.places[1].ty, "CodecLaidVariant");
+        assert_eq!(
+            owned.rows[0],
+            format!(
+                "{t}::CodecRow::new(::core::mem::offset_of!(Self, kind), {t}::Form::Fixed {{ bytes: 1, order: {t}::Order::Big, signed: false, into: Some(<u8 as {t}::StatedScalar>::SCALAR) }})\
+                 .keeping(0).deriving(&[{t}::Derivation {{ shift: 0, width: 8, from: {t}::DerivedFrom::Tag(1) }}])"
+            )
+        );
+        assert_eq!(
+            owned.rows[1],
+            format!(
+                "{t}::CodecRow::new(::core::mem::offset_of!(Self, body), {t}::Form::Variant {{ tag: {t}::Bits {{ from: {t}::Source::Row(0), shift: 0, mask: 0xff }}, arms: Self::LAYOUT_ARMS }})"
+            )
+        );
+        let arms_at = "::core::mem::align_of::<CodecLaidVariant>()";
+        assert_eq!(owned.consts.len(), 5);
+        assert!(
+            owned.consts[0].ends_with(&format!(
+                "const LAYOUT_ARM_0: {t}::ArmBody = {t}::ArmBody::Built({t}::BuiltArm {{ discriminant: 0, at: {arms_at}, table: <Pick as {t}::TableType>::TABLE, inputs: &[] }});"
+            )),
+            "{}",
+            owned.consts[0]
+        );
+        assert!(
+            owned.consts[2].ends_with(&format!(
+                "const LAYOUT_ARM_DEFAULT: {t}::ArmBody = {t}::ArmBody::Built({t}::BuiltArm {{ discriminant: 2, at: {arms_at} + ::core::mem::size_of::<CodecLaidUnknownTag>().next_multiple_of(::core::mem::align_of::<Num>()), table: <Num as {t}::TableType>::TABLE, inputs: &[] }});"
+            )),
+            "{}",
+            owned.consts[2]
+        );
+        assert!(
+            owned.consts[3].ends_with(&format!(
+                "&[{t}::ArmRow {{ tag: 1, body: Self::LAYOUT_ARM_1 }}, {t}::ArmRow {{ tag: 2, body: Self::LAYOUT_ARM_0 }}];"
+            )),
+            "{}",
+            owned.consts[3]
+        );
+        assert!(
+            owned.consts[4].ends_with(&format!(
+                "{t}::Otherwise::Kept {{ tag_at: {arms_at}, tag_bytes: ::core::mem::size_of::<CodecLaidUnknownTag>() as u8, body: Self::LAYOUT_ARM_DEFAULT }},\n        Some(0),\n    );"
+            )),
+            "{}",
+            owned.consts[4]
+        );
+        let declared = |id: &str| (id == "kind").then(|| "u8".to_string());
+        let view = lower_view(&model, &imports, &declared).expect("a table states the view");
+        assert_eq!(view.rows, owned.rows);
+        assert_eq!(view.places[1].ty, "CodecLaidViewVariant");
+        assert!(
+            view.consts[0].contains(&format!(
+                "at: ::core::mem::align_of::<CodecLaidViewVariant>(), table: <PickView as {t}::TableType>::TABLE"
+            )),
+            "{}",
+            view.consts[0]
+        );
+    }
+
+    /// A body its caller's tag dispatches has a variant and no field: its row
+    /// reads the tag its caller hands it, the first input, and no row derives
+    /// it; a tag no arm names, where there is no default arm, is refused.
+    #[test]
+    fn a_body_its_callers_tag_dispatches_reads_the_tag_it_is_handed() {
+        let handed = r#"
+    <sce:variant>
+      <sce:arm value="0x00" type="num" default="true"/>
+      <sce:arm value="0x01" type="pick"/>
+    </sce:variant>"#;
+        let layout = lower(&model_of(ARM_IMPORTS, handed), &arm_imports(false))
+            .expect("a table states the body");
+        let t = RUNTIME_TABLE;
+        assert_eq!(
+            layout.rows,
+            [format!(
+                "{t}::CodecRow::new(::core::mem::offset_of!(Self, body), {t}::Form::Variant {{ tag: {t}::Bits {{ from: {t}::Source::Input(0), shift: 0, mask: 0xff }}, arms: Self::LAYOUT_ARMS }})"
+            )]
+        );
+        assert_eq!(layout.places.len(), 1);
+        assert!(
+            layout.consts[3].ends_with(&format!(
+                "{t}::Otherwise::Refused,\n        Some(0),\n    );"
+            )),
+            "{}",
+            layout.consts[3]
+        );
+    }
+
+    /// An arm under a build feature is two constants, one a build with the
+    /// feature holds, whose body is read by its table, and one a build
+    /// without it holds, which refuses the arm's tag.
+    #[test]
+    fn an_arm_under_a_feature_is_refused_in_a_build_without_it() {
+        let gated = r#"
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x01" type="num"/>
+      <sce:arm value="0x02" type="pick" feature="extra"/>
+      <sce:default type="num"/>
+    </sce:variant>"#;
+        let layout = lower(&model_of(ARM_IMPORTS, gated), &arm_imports(false))
+            .expect("a table states the variant's codec");
+        let t = RUNTIME_TABLE;
+        assert_eq!(layout.consts.len(), 6);
+        assert!(
+            layout.consts[1].contains(&format!(
+                "#[cfg(feature = \"extra\")]\n    const LAYOUT_ARM_1: {t}::ArmBody = {t}::ArmBody::Built("
+            )),
+            "{}",
+            layout.consts[1]
+        );
+        assert!(
+            layout.consts[2].ends_with(&format!(
+                "#[cfg(not(feature = \"extra\"))]\n    const LAYOUT_ARM_1: {t}::ArmBody = {t}::ArmBody::NotBuilt;"
+            )),
+            "{}",
+            layout.consts[2]
+        );
+    }
+
+    /// An arm whose body its caller's tag dispatches, which the variant hands
+    /// no tag, keeps the codec printed: the printed read hands the body the
+    /// tag of its marked arm, which no row states.
+    #[test]
+    fn an_arm_whose_body_is_handed_no_tag_keeps_the_codec_printed() {
+        assert_eq!(
+            lower(&model_of(ARM_IMPORTS, VARIANT), &arm_imports(true)),
+            Err(NotATable(
+                "the arm 0x2 holds `pick`, a body its caller's tag dispatches, with a tag no row hands it".into()
+            ))
+        );
+    }
+
+    /// A variant whose tag is a byte its arm's body reads again stays
+    /// printed: the walker reads the tag off a number a row kept.
+    #[test]
+    fn a_variant_on_a_peeked_byte_keeps_the_codec_printed() {
+        let peeked = r#"
+    <sce:variant tag="peek.kind">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="kind" bit="0" width="2"/>
+      </sce:peek-byte>
+      <sce:arm value="0x01" type="num"/>
+      <sce:arm value="0x02" type="pick"/>
+      <sce:default type="num"/>
+    </sce:variant>"#;
+        assert_eq!(
+            lower(&model_of(ARM_IMPORTS, peeked), &arm_imports(false)),
+            Err(NotATable(
+                "its variant's tag is a byte its arm's body reads again, which no table states"
+                    .into()
+            ))
+        );
     }
 
     /// A codec whose caller hands it flag inputs stays printed: a table reads

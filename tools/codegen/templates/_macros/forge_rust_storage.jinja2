@@ -183,12 +183,20 @@ pub trait {{ struct_name }}From<'f>: {{ from_bound }} {
 impl<'f, S: {{ from_bound }} + {{ struct_name }}Stated + ::sce_forge_runtime::table::LendsFor<'f>> {{ struct_name }}From<'f> for S {
     #[inline]
     fn read_by_form(cursor: &mut {{ runtime }}::SceReader<'f>{{ read_form.params }}) -> {{ read_form.value }}<S> {
+{% if read_form.inputs %}
+        ::sce_forge_runtime::table::read_handed(cursor, &[{{ read_form.inputs }}], &mut ::sce_forge_runtime::table::NoHook)
+{% else %}
         ::sce_forge_runtime::table::read(cursor)
+{% endif %}
     }
 
     #[inline]
     fn read_into_by_form(cursor: &mut {{ runtime }}::SceReader<'f>, out: &mut {{ read_form.value }}<S>{{ read_form.params }}) {
+{% if read_form.inputs %}
+        ::sce_forge_runtime::table::read_in_place_handed(cursor, out, &[{{ read_form.inputs }}]);
+{% else %}
         ::sce_forge_runtime::table::read_in_place(cursor, out);
+{% endif %}
     }
 }
 {% else %}

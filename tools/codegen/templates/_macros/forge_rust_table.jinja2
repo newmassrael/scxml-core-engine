@@ -49,6 +49,10 @@
 {%- macro layout(value_type, table, document) %}
 #[allow(dead_code)]
 impl{{ table.generics }} {{ value_type }}{{ table.args }} {
+{% for item in table.consts %}
+{{ item }}
+
+{% endfor %}
 {% for chain in table.chains %}
 {% if chain.admit %}
     /// What the chain `{{ chain.field }}` admits of the entries it reads
