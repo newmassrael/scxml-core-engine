@@ -2707,8 +2707,14 @@ reach = ["prepush"]
 # (UPDATE_GOLDEN=1), and the C++ core is held to them by its replay tests (ADR 0181). The tests
 # link libsodium through sce-rust-crypto, so they are run where a build machine has it and the two
 # files come back to the tree as this action's outputs.
+#
+# The tests compile the whole mesh crate and the runtime, so the action reads the trees
+# regen-mesh-rust and regen-runtime-rust write: it is no step of the regeneration but an action
+# beside them, ordered after both (bx RFC 0029, section 4.8), so its corpora are those of the
+# regenerated code.
 [actions.regen-mesh-https-corpora]
 run = 'env UPDATE_GOLDEN=1 cargo test -p sce-rust-mesh --features https --lib -- https::client_core::tests::the_trace_corpus_is_what_these_tests_drive_the_core_through https::fresh_step_corpus'
+deps = ["regen-mesh-rust", "regen-runtime-rust"]
 inputs = [
     ".cargo/**",
     "Cargo.toml",

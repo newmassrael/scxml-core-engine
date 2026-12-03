@@ -584,6 +584,8 @@ struct BxAction {
     run: String,
     inputs: Vec<String>,
     outputs: Vec<String>,
+    /// The actions it declares it runs after (`deps`, bx RFC 0029 section 4.8).
+    deps: Vec<String>,
 }
 
 /// The double-quoted strings of one line of bx.toml.
@@ -605,9 +607,9 @@ fn push_patterns(action: &mut BxAction, key: &str, patterns: Vec<String>) {
 
 /// Every `[actions.<name>]` table of bx.toml, by name.
 ///
-/// Read in the shape bx.toml writes them: `run = '...'` on one line, and
-/// `inputs` and `outputs` each either on one line or as an array of one
-/// double-quoted pattern a line. Comment lines are skipped.
+/// Read in the shape bx.toml writes them: `run = '...'` and `deps = [...]`
+/// each on one line, and `inputs` and `outputs` each either on one line or as
+/// an array of one double-quoted pattern a line. Comment lines are skipped.
 fn bx_actions() -> BTreeMap<String, BxAction> {
     let manifest = read(&common::repository::root(), "bx.toml");
     let mut actions: BTreeMap<String, BxAction> = BTreeMap::new();
@@ -647,6 +649,7 @@ fn bx_actions() -> BTreeMap<String, BxAction> {
         let action = actions.get_mut(name).expect("the action was recorded");
         match key {
             "run" => action.run = value.trim_matches(['\'', '"']).to_string(),
+            "deps" => action.deps.extend(quoted(value)),
             "inputs" | "outputs" => {
                 push_patterns(action, key, quoted(value));
                 if !value.ends_with(']') {
@@ -753,9 +756,20 @@ fn the_overlap_rule_is_the_one_bx_applies() {
 /// with its command: `bx --actions` runs them beside the steps, so each is
 /// one whose run is right there. The CBOR pin of docs/adr/0101 step 0 writes
 /// its pin once and holds it on every later run, so beside the steps it
-/// checks that a regeneration moved no pinned byte.
-const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 1] =
-    [("capture-cbor-pin", "scripts/capture_cbor_pin.sh")];
+/// checks that a regeneration moved no pinned byte. The https client core's
+/// trace corpora (ADR 0181) are what the Rust core's own tests drive it
+/// through, and those tests compile the trees two steps write, so the action
+/// is ordered after those steps by its `deps`
+/// ([`no_regen_action_reads_or_writes_what_another_writes`]).
+const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 2] = [
+    ("capture-cbor-pin", "scripts/capture_cbor_pin.sh"),
+    (
+        "regen-mesh-https-corpora",
+        "env UPDATE_GOLDEN=1 cargo test -p sce-rust-mesh --features https --lib -- \
+         https::client_core::tests::the_trace_corpus_is_what_these_tests_drive_the_core_through \
+         https::fresh_step_corpus",
+    ),
+];
 
 /// Every step of the regeneration is the bx action `regen-<step>`, whose
 /// command is the script given that step, and bx.toml declares no other
@@ -866,28 +880,59 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
     );
 }
 
-/// No regen action reads or writes a path another regen action writes.
+/// No regen action reads or writes a path another regen action writes, but an
+/// action beside the steps that reads what a step writes and declares it runs
+/// after that step.
 ///
 /// bx refuses two actions that write the same path, and runs an action that
 /// reads what another writes after it, in one chain: on one machine, with no
 /// result kept (bx RFC 0029, section 4.8). The steps are declared apart so
-/// that each is cached and spread on its own, so a meeting here is either a
-/// read-after-write that belongs in one step, or a pattern drawn wider than
-/// what it reads. Turns red if an input over a whole directory reaches into
+/// that each is cached and spread on its own, so a meeting of two steps is
+/// either a read-after-write that belongs in one step, or a pattern drawn wider
+/// than what it reads. An action of [`ACTIONS_BESIDE_THE_STEPS`] whose command
+/// compiles what a step writes reads it in fact; it names that step in its
+/// `deps`, and the order is the declaration's and not a pattern's accident. A
+/// step declares no `deps`, and every action a `deps` names is one whose
+/// outputs the reader's inputs meet, so an order no read asks for is refused. Turns red if an input over a whole directory reaches into
 /// another step's outputs (`tests/forge/**` would reach the goldens), or if a
 /// language step's output is widened over the hand-written files the generator
 /// compiles in.
 #[test]
 fn no_regen_action_reads_or_writes_what_another_writes() {
     let actions = bx_actions();
+    let beside: BTreeSet<&str> = ACTIONS_BESIDE_THE_STEPS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
     let mut meetings = Vec::new();
+    for (name, action) in &actions {
+        if !beside.contains(name.as_str()) && !action.deps.is_empty() {
+            meetings.push(format!(
+                "{name} is a step and declares deps {:?}: a step runs apart",
+                action.deps
+            ));
+        }
+        for dep in &action.deps {
+            let reads_it = actions.get(dep).is_some_and(|d| {
+                d.outputs
+                    .iter()
+                    .any(|out| action.inputs.iter().any(|i| may_overlap(i, out)))
+            });
+            if !reads_it {
+                meetings.push(format!(
+                    "{name} declares it runs after {dep}, and reads nothing {dep} writes"
+                ));
+            }
+        }
+    }
     for (writer, w) in &actions {
         for (other, o) in &actions {
             if writer == other {
                 continue;
             }
+            let ordered = beside.contains(other.as_str()) && o.deps.contains(writer);
             for out in &w.outputs {
-                for input in o.inputs.iter().filter(|i| may_overlap(i, out)) {
+                for input in o.inputs.iter().filter(|i| !ordered && may_overlap(i, out)) {
                     meetings.push(format!(
                         "{other} reads `{input}`, which can be `{out}`, written by {writer}"
                     ));
