@@ -20,6 +20,10 @@
   textbook in its foundations, cost ignored), in building order step 2a: a symbolic run is bounded by the depth of
   TLC's search, made by one worker and recorded only of a run a symbolic run names, in place of its count of states
   ("Decided in order step 2a (D17)", item 14).
+- Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), in building order step 2a: the symbolic runs are judged in a lane of
+  their own, since a symbolic run's cost is the solver's at its bound and one ran past a part of the models lane
+  ("Decided in order step 2a (D17)", item 15).
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -1147,6 +1151,22 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     at 16, 18 and 12 steps (the 17, 19 and 13 states of `W3CTest388`, `W3CTest570` and `W3CTest403c`) Apalache ran
     past 40 minutes, past 40 minutes and about 39 minutes, and the models run timed out. So `depth - 1` replaces it,
     and no run keeps both.
+15. **The symbolic runs are judged in a lane of their own.** Amends item 7 where it places them. A symbolic run's cost
+    is the SMT solver's at its bound, which follows neither the count of states nor the depth its run records: each
+    step is one more copy of the step relation Apalache encodes, and what a step costs is the module's. Measured
+    2026-12-04 on a build machine, one core each, the TLC search of each run a symbolic run names took about a
+    second, and Apalache at the bound about 95 minutes for `W3CTest388Flat` (8 steps), about 30 for `W3CTest570Flat`
+    (8), under 10 for `W3CTest403cFlat` (6) and under one for `ExitMomentFlat` (2). The plan of the formal-models
+    lane weighed each symbolic run one beside the TLC runs and mixed them into its three jobs of 75 minutes each, so
+    one part held two of the four and never ended. So `sce-codegen formal models --units runs|symbolic` takes one
+    kind of unit alone (`all`, both, by default), and a shard is a part of the units the judgement takes: the parts
+    of each kind hold every unit of that kind once and none of the other. The gate `formal-models` judges
+    `docs/formal/models.json` with `--units runs`, the TLC search of each run a symbolic run names among them, which
+    holds the recorded depth to the one TLC finds; the gate `formal-symbolic` (`scripts/gates/formal-symbolic.sh`)
+    judges it with `--units symbolic`, in the job `formal-symbolic` of `formal-models.yml`, one part per symbolic
+    run, each with a ceiling of 180 minutes. A symbolic run judged alone reads the depth its run records in the
+    manifest, since that judgement searches no run of TLC, and a run that records none is refused as before;
+    `--record` with `--units symbolic` is a usage error, since a record is of TLC's searches.
 
 ## Sources
 
