@@ -10,8 +10,8 @@
 // refused with `generate/unsupported-feature` naming the construct, or with
 // `codegen/standard-host-type-not-served` naming a standard host type the
 // Interpreter's host does not serve, or with `codegen/text-codec-not-served`
-// naming a print the Interpreter's runtime holds no printer for — never passed
-// through half lowered. Whether the lowered document then BEHAVES as
+// naming a print or a lift by a codec the Interpreter's runtime holds no
+// printer or reader for — never passed through half lowered. Whether the lowered document then BEHAVES as
 // the generated backends do is the C++ suite's question
 // (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`,
 // which replays the scenarios the AOT backends replay).
@@ -112,9 +112,11 @@ fn every_fixture_is_lowered_or_refused_by_name() {
                     unserved.push(name);
                     continue;
                 }
-                // A machine that prints a value as the JSON text of its schema is
-                // refused as every lane whose runtime holds no printer refuses it
-                // (docs/adr/0185, D8), and is no construct the lowering lacks.
+                // A machine that prints a value as the JSON text of its schema, or
+                // lifts a text by the grammar of a text codec, is refused as every
+                // lane whose runtime holds no printer or reader refuses it
+                // (docs/adr/0185, D8; docs/adr/0163, D12), and is no construct the
+                // lowering lacks.
                 if text.contains("CodegenTextCodecNotServed") {
                     unprinted.push(name);
                     continue;
@@ -272,12 +274,14 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         ["static_host_cose", "static_host_password"],
         "the machines refused a standard host type the Interpreter does not serve"
     );
-    // A print is served on Rust alone (docs/adr/0185, D8), so the machine that
-    // prints is the one refused as a text codec the Interpreter does not serve.
+    // A print and a lift by the grammar of a text codec are served on Rust alone
+    // (docs/adr/0185, D8; docs/adr/0163, D12), so the machine that lifts a
+    // version by its grammar and the machine that prints are the ones refused as
+    // a text codec the Interpreter does not serve.
     assert_eq!(
         unprinted,
-        ["static_print"],
-        "the machines refused a print the Interpreter holds no printer for"
+        ["static_lift_version", "static_print"],
+        "the machines refused a text codec the Interpreter holds no reader or printer for"
     );
     // What is refused says which construct, so an author knows what to change.
     for (name, text) in &refused {
