@@ -49,6 +49,7 @@ try {
     server: served.server,
     control: {
       proxy: async (open) => served.setOpen(open),
+      answer: async (status) => served.setAnswer(status),
     },
   });
   status = printReport(report);

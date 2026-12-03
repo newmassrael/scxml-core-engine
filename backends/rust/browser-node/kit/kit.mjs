@@ -16,6 +16,8 @@
 //   server     what the server printed when it started: { key_id, public_key, fresh_ms }
 //   control    { proxy(open) }: let the page's exchanges reach the server, or fail them at the
 //              transport, as a network that is gone does
+//              { answer(status) }: answer every exchange with `status` and pass none on, as a
+//              server that refuses them does, or, with null, pass them on again
 //
 // Each case answers nothing or throws why; `runKit` answers one row per case.
 
@@ -244,6 +246,40 @@ const CASES = [
       } finally {
         await first.node.close();
         await second?.node.close();
+      }
+    },
+  },
+  {
+    // ADR 0181, D13: an envelope its server refused for good, by a status asking again does not
+    // change (here `404`), is a dead letter: the store lets it go, the node publishes the refusal
+    // once, and no page carries it again.
+    name: "what its server refused for good leaves the store",
+    async run(env) {
+      const own = unique(env);
+      const first = await speaking(env, own);
+      const envelope = envelopeOf(6);
+      try {
+        await env.control.answer(404);
+        await first.node.accept(envelope);
+        const refused = await first.seen.until(is("refused"), "refusal");
+        check(
+          refused.envelope !== undefined && same(refused.envelope, envelope) && refused.status === 404,
+          `the refusal published is ${JSON.stringify(refused)}`,
+        );
+        check((await outboxOf(env, own)).length === 0, "the store still holds what its server refused");
+      } finally {
+        await env.control.answer(null);
+        await first.node.close();
+      }
+      check(first.seen.events.filter(is("refused")).length === 1, "the refusal was published twice");
+      const next = await speaking(env, own);
+      try {
+        const after = envelopeOf(7);
+        await next.node.accept(after);
+        await next.seen.until(arrivedAs(after), "echo of what was accepted after the refusal");
+        check(!next.seen.events.some(arrivedAs(envelope)), "a page carried what its server refused");
+      } finally {
+        await next.node.close();
       }
     },
   },

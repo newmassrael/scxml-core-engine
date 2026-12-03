@@ -30,6 +30,9 @@
         proxy: async (open) => {
           await fetch(`/kit/proxy?open=${open ? 1 : 0}`, { method: "POST" });
         },
+        answer: async (status) => {
+          await fetch(`/kit/answer?status=${status ?? ""}`, { method: "POST" });
+        },
       },
     });
   } catch (error) {

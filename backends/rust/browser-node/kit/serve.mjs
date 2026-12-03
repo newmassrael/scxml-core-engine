@@ -7,6 +7,8 @@
 // goes on with the `Host` it came with, which is the target URI the page signed.
 //
 //   POST /kit/proxy?open=0|1   fail every exchange at the transport from now on, or stop
+//   POST /kit/answer?status=N  answer every exchange with the status N, and pass none on to the
+//                              server, from now on; with no N, stop
 //   GET  /kit/server           what the server printed when it started
 //   POST /kit/result           the page's report, which `result` resolves with
 
@@ -40,6 +42,7 @@ export async function serveKit({ echo, glue = null }) {
   const started = JSON.parse(printed);
 
   let open = true;
+  let answer = null;
   let received;
   const result = new Promise((resolve) => {
     received = resolve;
@@ -56,6 +59,11 @@ export async function serveKit({ echo, glue = null }) {
     if (pathname.startsWith("/sce-mesh/")) {
       if (!open) {
         request.socket.destroy();
+        return;
+      }
+      if (answer !== null) {
+        request.resume();
+        response.writeHead(answer).end();
         return;
       }
       const upstream = http.request(
@@ -78,6 +86,12 @@ export async function serveKit({ echo, glue = null }) {
     }
     if (request.method === "POST" && pathname === "/kit/proxy") {
       open = searchParams.get("open") !== "0";
+      response.writeHead(204).end();
+      return;
+    }
+    if (request.method === "POST" && pathname === "/kit/answer") {
+      const status = Number(searchParams.get("status"));
+      answer = Number.isInteger(status) && status > 0 ? status : null;
       response.writeHead(204).end();
       return;
     }
@@ -123,6 +137,9 @@ export async function serveKit({ echo, glue = null }) {
     result,
     setOpen(value) {
       open = value;
+    },
+    setAnswer(status) {
+      answer = status;
     },
     async close() {
       origin.closeAllConnections?.();
