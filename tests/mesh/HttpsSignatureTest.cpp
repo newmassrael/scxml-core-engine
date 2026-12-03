@@ -164,7 +164,10 @@ std::vector<HttpsHeader> headersOf(const nlohmann::json &list) {
 /// The cases of tests/mesh/https_signature_cross_language.json of `kind`.
 std::vector<nlohmann::json> casesOf(const std::string &kind) {
     std::vector<nlohmann::json> out;
-    for (const auto &c : crossLanguageVector().at("cases")) {
+    // The vector is held here: a range-for over a member of the returned
+    // temporary would read it after it is destroyed (before C++23).
+    const nlohmann::json vector = crossLanguageVector();
+    for (const auto &c : vector.at("cases")) {
         if (c.at("kind").get<std::string>() == kind) {
             out.push_back(c);
         }
@@ -313,7 +316,8 @@ TEST(HttpsSignatureTest, EveryResponseCaseVerifiesAndAChangedOneIsRefused) {
 TEST(HttpsSignatureTest, TheCasesCoverEveryRowOfTheTable) {
     std::vector<std::pair<Sig::Signer, std::vector<std::pair<std::string, bool>>>> lists;
     std::vector<std::uint16_t> statuses;
-    for (const auto &c : crossLanguageVector().at("cases")) {
+    const nlohmann::json vector = crossLanguageVector();
+    for (const auto &c : vector.at("cases")) {
         const bool request = c.at("kind").get<std::string>() == "request";
         if (!request) {
             statuses.push_back(c.at("status").get<std::uint16_t>());
