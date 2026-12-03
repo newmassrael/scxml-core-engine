@@ -71,6 +71,12 @@ constexpr const char *kToken = "sce-kit-token";
 constexpr const char *kClient = "phone";
 /// The name only the proxies resolve (to 127.0.0.1).
 constexpr const char *kProxiedHost = "sce-kit.test";
+/// The instance id of a case's client that is an instance of an open machine.
+constexpr const char *kInstance = "a1";
+/// The mailbox incarnation of an instance's server in the first incarnation
+/// of the instance's membership it offers, and in every later one.
+constexpr const char *kFirstEpoch = "0123456789abcdef0123456789abcdef";
+constexpr const char *kNextEpoch = "fedcba9876543210fedcba9876543210";
 /// How long a case waits for what it expects before it fails.
 constexpr std::chrono::milliseconds kPatience{10000};
 
@@ -382,6 +388,8 @@ const char *reasonPhrase(std::uint16_t status) {
         return "Not Found";
     case 405:
         return "Method Not Allowed";
+    case 412:
+        return "Precondition Failed";
     case 413:
         return "Content Too Large";
     case 429:
@@ -604,17 +612,27 @@ private:
     std::vector<std::thread> connections_;
 };
 
-/// The binding's wire over TLS: a Mailbox behind a socket.
-class MailboxServer {
+/// The binding's wire over TLS: each request read off a connection is answered
+/// by `answer`, which is asked while it holds an exchange whether the server
+/// stops. `wake`, when given, is called first when the server stops, so an
+/// exchange held elsewhere ends.
+class WireServer {
 public:
-    MailboxServer(Mailbox &mailbox, SSL_CTX *context)
-        : mailbox_(mailbox), context_(context),
+    using Answer = std::function<ServerAnswer(const ServerRequest &, const std::function<bool()> &)>;
+
+    WireServer(Answer answer, std::function<void()> wake, SSL_CTX *context)
+        : answer_(std::move(answer)), wake_(std::move(wake)), context_(context),
           acceptor_([this](Socket s, const std::atomic<bool> &running) { serve(s, running); }) {}
 
-    ~MailboxServer() {
-        mailbox_.wakeAll();
+    ~WireServer() {
+        if (wake_) {
+            wake_();
+        }
         acceptor_.stop();
     }
+
+    WireServer(const WireServer &) = delete;
+    WireServer &operator=(const WireServer &) = delete;
 
     bool valid() const {
         return acceptor_.valid();
@@ -645,7 +663,7 @@ private:
             serverRequest.target = request.start.substr(space + 1, second - space - 1);
             serverRequest.headers = request.headers;
             serverRequest.body = request.body;
-            const ServerAnswer answer = mailbox_.answer(serverRequest, [&running] { return !running.load(); });
+            const ServerAnswer answer = answer_(serverRequest, [&running] { return !running.load(); });
             if (answer.kind == ServerAnswer::Kind::Drop) {
                 // The server acted; the response is lost with the connection.
                 return;
@@ -660,9 +678,19 @@ private:
         }
     }
 
-    Mailbox &mailbox_;
+    Answer answer_;
+    std::function<void()> wake_;
     SSL_CTX *context_;
     Acceptor acceptor_;
+};
+
+/// A Mailbox behind the wire.
+class MailboxServer final : public WireServer {
+public:
+    MailboxServer(Mailbox &mailbox, SSL_CTX *context)
+        : WireServer([&mailbox](const ServerRequest &request,
+                                const std::function<bool()> &cancelled) { return mailbox.answer(request, cancelled); },
+                     [&mailbox] { mailbox.wakeAll(); }, context) {}
 };
 
 /// Read a CONNECT request and answer it: the authority asked for, or empty
@@ -882,6 +910,12 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             faults_.push_back(std::move(err));
         };
+        e.fenced = [this](std::vector<MeshEnvelope> ended) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (MeshEnvelope &env : ended) {
+                fenced_.push_back(std::move(env));
+            }
+        };
         return e;
     }
 
@@ -900,11 +934,18 @@ public:
         return faults_.size();
     }
 
+    /// Every envelope a fence ended, in the order the client told them.
+    std::vector<MeshEnvelope> fenced() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return fenced_;
+    }
+
 private:
     mutable std::mutex mutex_;
     std::vector<MeshEnvelope> received_;
     int ready_ = 0;
     std::vector<CommunicationError> faults_;
+    std::vector<MeshEnvelope> fenced_;
 };
 
 /// Wait until `done` holds, at most the kit's patience.
@@ -964,6 +1005,130 @@ MailboxOptions kitMailbox() {
     options.max_hold = 2000ms;
     return options;
 }
+
+/// The binding of every case's client to the server at `base`.
+Https::ClientConfig kitConfig(const std::string &base) {
+    Https::ClientConfig config;
+    config.base_url = base;
+    config.client = kClient;
+    config.peer = "cloud";
+    config.target = "#cloud";
+    config.hold = 1000ms;
+    return config;
+}
+
+/// The answer `status` with `headers` and no body.
+ServerAnswer answered(std::uint16_t status, std::vector<HttpsHeader> headers) {
+    ServerAnswer answer;
+    answer.status = status;
+    answer.headers = std::move(headers);
+    return answer;
+}
+
+/// The server of one instance of an open machine, as far as a case needs it
+/// (docs/adr/0113, D4). A join, an exchange that names no incarnation
+/// (`If-Match`), is offered the next one (`ETag`), 7 and then 8, each with a
+/// mailbox of its own. An exchange under the incarnation offered last is
+/// answered `200`, a poll after a short hold, until a fence is asked for:
+/// then the next exchange that carries envelopes is answered `412`, and that
+/// incarnation has ended. An exchange under any incarnation but the live one
+/// is answered `412`.
+class InstanceServer {
+public:
+    ServerAnswer answer(const ServerRequest &request, const std::function<bool()> &cancelled) {
+        const std::optional<std::string> under = Https::headerValue(request.headers, Https::kIfMatchHeader);
+        std::uint64_t held = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            targets_.push_back(request.target);
+            under_.push_back(under.value_or(std::string()));
+            if (!request.body.empty()) {
+                ++sends_;
+            }
+            if (!under) {
+                offered_ = offered_ == 0 ? 7 : offered_ + 1;
+                live_ = offered_;
+                return answered(
+                    200, {{Https::kETagHeader, Https::entityTag(offered_)}, {Https::kEpochHeader, epochOf(offered_)}});
+            }
+            const std::optional<std::uint64_t> incarnation = Https::incarnationOf(*under);
+            if (!incarnation || !live_ || *incarnation != *live_) {
+                return answered(412, {});
+            }
+            held = *incarnation;
+            if (!request.body.empty()) {
+                if (fence_) {
+                    fence_ = false;
+                    live_.reset();
+                    return answered(412, {});
+                }
+                return answered(200, {{Https::kEpochHeader, epochOf(held)}});
+            }
+        }
+        // A poll with nothing to answer, held a little so the lane does not
+        // spin.
+        for (int i = 0; i < 5 && !cancelled(); ++i) {
+            std::this_thread::sleep_for(10ms);
+        }
+        return answered(200, {{Https::kEpochHeader, epochOf(held)}});
+    }
+
+    /// This server's answer, for a WireServer; it outlives the server.
+    WireServer::Answer answering() {
+        return [this](const ServerRequest &request, const std::function<bool()> &cancelled) {
+            return answer(request, cancelled);
+        };
+    }
+
+    /// The next exchange that carries envelopes under the live incarnation is
+    /// fenced.
+    void fenceNextSend() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        fence_ = true;
+    }
+
+    /// The `If-Match` of each exchange, in arrival order; empty for a join.
+    std::vector<std::string> under() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return under_;
+    }
+
+    /// The request target of each exchange, in arrival order.
+    std::vector<std::string> targets() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return targets_;
+    }
+
+    /// Whether an exchange was made under the incarnation `tag` names.
+    bool madeUnder(const std::string &tag) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const std::string &each : under_) {
+            if (each == tag) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// How many exchanges carried envelopes, under any incarnation.
+    std::size_t sends() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return sends_;
+    }
+
+private:
+    static const char *epochOf(std::uint64_t incarnation) {
+        return incarnation == 7 ? kFirstEpoch : kNextEpoch;
+    }
+
+    mutable std::mutex mutex_;
+    std::uint64_t offered_ = 0;
+    std::optional<std::uint64_t> live_;
+    bool fence_ = false;
+    std::vector<std::string> under_;
+    std::vector<std::string> targets_;
+    std::size_t sends_ = 0;
+};
 
 }  // namespace
 
@@ -1053,13 +1218,8 @@ CaseResult Kit::directExchange(AdapterFactory &factory) {
     }
     KitCredentials credentials;
     Recorder recorder;
-    Https::ClientConfig config;
-    config.base_url = "https://localhost:" + std::to_string(server.port());
-    config.client = kClient;
-    config.peer = "cloud";
-    config.target = "#cloud";
-    config.hold = 1000ms;
-    Https::Client client(config, Https::ClientHost{adapter.transport.get(), &credentials}, recorder.events());
+    Https::Client client(kitConfig("https://localhost:" + std::to_string(server.port())),
+                         Https::ClientHost{adapter.transport.get(), &credentials}, recorder.events());
     if (!client.start()) {
         return fail("the client did not start");
     }
@@ -1196,13 +1356,7 @@ CaseResult Kit::droppedResponseAfterServerActed(AdapterFactory &factory) {
     // again and delivered once.
     KitCredentials credentials;
     Recorder recorder;
-    Https::ClientConfig config;
-    config.base_url = base;
-    config.client = kClient;
-    config.peer = "cloud";
-    config.target = "#cloud";
-    config.hold = 1000ms;
-    Https::Client client(config, Https::ClientHost{adapter.transport.get(), &credentials}, recorder.events());
+    Https::Client client(kitConfig(base), Https::ClientHost{adapter.transport.get(), &credentials}, recorder.events());
     if (!client.start() || !eventually([&] { return recorder.ready() >= 1; })) {
         return fail("the client over the adapter did not become ready");
     }
@@ -1237,6 +1391,170 @@ CaseResult Kit::heldPastBound(AdapterFactory &factory) {
     if (took > 3000ms) {
         return fail("an exchange bound to 1 s ended after " +
                     std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(took).count()) + " ms");
+    }
+    return pass();
+}
+
+CaseResult Kit::fenceReachesTheClientWhole(AdapterFactory &factory) {
+    // The adapter: a `412` is a response like any other, with every field and
+    // every byte of its body, since a client under `verify:` verifies the
+    // fence over them (SCE_MESH.md section 22.9).
+    const std::vector<HttpsHeader> fenceFields = {
+        {"Signature-Input", "sig1=(\"@status\" \"if-match\");created=1767225600;keyid=\"kit\""},
+        {"Signature", "sig1=:c2NlLWtpdC1mZW5jZQ==:"},
+        {Https::kEpochHeader, kFirstEpoch},
+    };
+    const std::string fenceText = "the incarnation the exchange was made under ended";
+    WireServer fencing(
+        [&fenceFields, &fenceText](const ServerRequest &, const std::function<bool()> &) {
+            ServerAnswer answer = answered(412, fenceFields);
+            answer.body.assign(fenceText.begin(), fenceText.end());
+            return answer;
+        },
+        {}, impl_->server_context.get());
+    InstanceServer instance;
+    WireServer server(instance.answering(), {}, impl_->server_context.get());
+    if (!fencing.valid() || !server.valid()) {
+        return fail("the kit's servers did not listen");
+    }
+    AdapterUnderTest adapter = factory.make(impl_->trustingServer(""));
+    if (!adapter.transport) {
+        return fail("the factory made no adapter");
+    }
+    const std::string fencingBase = "https://localhost:" + std::to_string(fencing.port());
+    HttpsRequest request =
+        exchangeRequest(fencingBase, Https::encodeBody({kitEnvelope("service.request.kit", 7)}), kPatience);
+    request.url = Https::exchangeUrl(fencingBase, kClient, std::string(kInstance));
+    request.headers.emplace_back(Https::kIfMatchHeader, Https::entityTag(7));
+    const HttpsExchange fence = adapter.transport->exchange(request);
+    if (fence.kind != HttpsExchange::Kind::Response || fence.status != 412) {
+        return fail("a fence gave " + describe(fence));
+    }
+    for (const HttpsHeader &field : fenceFields) {
+        const std::optional<std::string> carried = Https::headerValue(fence.headers, field.first);
+        if (!carried || *carried != field.second) {
+            return fail("the fence's " + field.first + " reached the adapter as " +
+                        (carried ? "\"" + *carried + "\"" : std::string("nothing")));
+        }
+    }
+    if (std::string(fence.body.begin(), fence.body.end()) != fenceText) {
+        return fail("the fence's body did not reach the adapter whole");
+    }
+
+    // The client of an instance over the adapter: the fence of the
+    // incarnation it holds ends it, the envelope its server had not
+    // acknowledged is told once and carried no more, and it joins again.
+    KitCredentials credentials;
+    Recorder recorder;
+    Https::ClientHost host(adapter.transport.get(), &credentials);
+    host.instance = std::string(kInstance);
+    Https::Client client(kitConfig("https://localhost:" + std::to_string(server.port())), host, recorder.events());
+    if (!client.start() || !eventually([&] { return recorder.ready() >= 1; })) {
+        return fail("the instance over the adapter did not become ready");
+    }
+    instance.fenceNextSend();
+    const MeshEnvelope sent = kitEnvelope("service.request.kit", 8);
+    if (!client.send(sent)) {
+        return fail("the client refused a send");
+    }
+    if (!eventually([&] { return !recorder.fenced().empty() && instance.madeUnder(Https::entityTag(8)); })) {
+        return fail("a fence over the adapter was not told the client, or it did not join again");
+    }
+    // Long enough for a send lane to carry again what the fence ended.
+    std::this_thread::sleep_for(500ms);
+    client.stop();
+    const std::vector<MeshEnvelope> ended = recorder.fenced();
+    if (ended.size() != 1 || ended[0].id != sent.id) {
+        return fail("the fence ended " + std::to_string(ended.size()) + " envelopes, not the one sent under it");
+    }
+    if (instance.sends() != 1) {
+        return fail("what the fence ended was carried " + std::to_string(instance.sends()) + " times");
+    }
+    return pass();
+}
+
+CaseResult Kit::incarnationPassesBothWays(AdapterFactory &factory) {
+    // The adapter: the `If-Match` a request names reaches the server, and
+    // the `ETag` a response offers reaches the client, each as it was
+    // written: a strong entity tag, its quotes and all.
+    std::mutex seenMutex;
+    std::vector<std::optional<std::string>> seen;
+    WireServer offering(
+        [&seenMutex, &seen](const ServerRequest &request, const std::function<bool()> &) {
+            {
+                std::lock_guard<std::mutex> lock(seenMutex);
+                seen.push_back(Https::headerValue(request.headers, Https::kIfMatchHeader));
+            }
+            return answered(200, {{Https::kETagHeader, Https::entityTag(8)}, {Https::kEpochHeader, kNextEpoch}});
+        },
+        {}, impl_->server_context.get());
+    InstanceServer instance;
+    WireServer server(instance.answering(), {}, impl_->server_context.get());
+    if (!offering.valid() || !server.valid()) {
+        return fail("the kit's servers did not listen");
+    }
+    AdapterUnderTest adapter = factory.make(impl_->trustingServer(""));
+    if (!adapter.transport) {
+        return fail("the factory made no adapter");
+    }
+    const std::string offeringBase = "https://localhost:" + std::to_string(offering.port());
+    HttpsRequest request = exchangeRequest(offeringBase, {}, kPatience);
+    request.url = Https::exchangeUrl(offeringBase, kClient, std::string(kInstance));
+    request.headers.emplace_back(Https::kIfMatchHeader, Https::entityTag(7));
+    const HttpsExchange offer = adapter.transport->exchange(request);
+    if (offer.kind != HttpsExchange::Kind::Response || offer.status != 200) {
+        return fail("an exchange under an incarnation gave " + describe(offer));
+    }
+    {
+        std::lock_guard<std::mutex> lock(seenMutex);
+        if (seen.size() != 1 || seen[0] != Https::entityTag(7)) {
+            return fail("the If-Match a request named did not reach the server as written");
+        }
+    }
+    const std::optional<std::string> tag = Https::headerValue(offer.headers, Https::kETagHeader);
+    if (!tag || *tag != Https::entityTag(8)) {
+        return fail("the ETag a response offered reached the adapter as " +
+                    (tag ? "\"" + *tag + "\"" : std::string("nothing")));
+    }
+
+    // The client of an instance over the adapter: it joins under no
+    // incarnation, then makes every exchange, a send among them, under the
+    // one its server offered, on the path that names the instance. It is
+    // ready only once an exchange under that incarnation was answered, which
+    // the server answers only under the tag it offered.
+    KitCredentials credentials;
+    Recorder recorder;
+    Https::ClientHost host(adapter.transport.get(), &credentials);
+    host.instance = std::string(kInstance);
+    Https::Client client(kitConfig("https://localhost:" + std::to_string(server.port())), host, recorder.events());
+    if (!client.start() || !eventually([&] { return recorder.ready() >= 1; })) {
+        return fail("the instance over the adapter did not become ready");
+    }
+    if (!client.send(kitEnvelope("service.request.kit", 9))) {
+        return fail("the client refused a send");
+    }
+    if (!eventually([&] { return instance.sends() == 1; })) {
+        return fail("a send under the offered incarnation did not reach the server");
+    }
+    client.stop();
+    const std::vector<std::string> under = instance.under();
+    if (under.size() < 3 || !under[0].empty()) {
+        return fail("the instance did not join before it made " + std::to_string(under.size()) + " exchanges");
+    }
+    for (std::size_t i = 1; i < under.size(); ++i) {
+        if (under[i] != Https::entityTag(7)) {
+            return fail("exchange " + std::to_string(i) + " was made under \"" + under[i] + "\", not the offered tag");
+        }
+    }
+    const std::string path = std::string("/sce-mesh/") + Https::kBindingVersion + "/" + kClient + "/" + kInstance;
+    const std::vector<std::string> targets = instance.targets();
+    for (const std::string &target : targets) {
+        if (target != path) {
+            return fail("the instance posted to " + target + ", not " + path);
+        }
+    }
+    if (recorder.faults() != 0 || !recorder.fenced().empty()) {
+        return fail("the instance was told a fault or a fence on a healthy network");
     }
     return pass();
 }

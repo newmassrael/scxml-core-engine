@@ -141,4 +141,14 @@ TEST_F(CurlAdapter, EndsAnExchangeHeldPastItsBoundAsTimeout) {
     EXPECT_TRUE(result.passed) << result.why;
 }
 
+TEST_F(CurlAdapter, HandsAFenceToTheClientWhole) {
+    const auto result = kit_->fenceReachesTheClientWhole(factory_);
+    EXPECT_TRUE(result.passed) << result.why;
+}
+
+TEST_F(CurlAdapter, CarriesAnIncarnationBothWays) {
+    const auto result = kit_->incarnationPassesBothWays(factory_);
+    EXPECT_TRUE(result.passed) << result.why;
+}
+
 }  // namespace

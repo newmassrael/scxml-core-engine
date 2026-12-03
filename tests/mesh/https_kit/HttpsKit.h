@@ -34,7 +34,21 @@
 //                             taken in, and a client that delivers what a
 //                             lost response carried exactly once;
 //   heldPastBound             a server holding an exchange past its timeout
-//                             is Failure::Timeout, within the bound.
+//                             is Failure::Timeout, within the bound;
+//   fenceReachesTheClientWhole
+//                             a `412` is a response, every field and byte of
+//                             its body as the server wrote them, and the
+//                             client of an instance of an open machine over
+//                             the adapter is fenced by it: what its server
+//                             had not acknowledged is told once and carried
+//                             no more, and it joins again (docs/adr/0181, D9);
+//   incarnationPassesBothWays the `If-Match` a request names reaches the
+//                             server and the `ETag` a response offers reaches
+//                             the client as written, and the client of an
+//                             instance over the adapter joins, then makes
+//                             every exchange under the incarnation offered,
+//                             on the path that names the instance
+//                             (docs/adr/0113, D4).
 
 #pragma once
 
@@ -99,6 +113,8 @@ public:
     CaseResult untrustedServerIsTls(AdapterFactory &factory);
     CaseResult droppedResponseAfterServerActed(AdapterFactory &factory);
     CaseResult heldPastBound(AdapterFactory &factory);
+    CaseResult fenceReachesTheClientWhole(AdapterFactory &factory);
+    CaseResult incarnationPassesBothWays(AdapterFactory &factory);
 
     struct Impl;
 

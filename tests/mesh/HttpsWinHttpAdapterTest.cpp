@@ -159,6 +159,16 @@ TEST_F(WinHttpAdapter, EndsAnExchangeHeldPastItsBoundAsTimeout) {
     EXPECT_TRUE(result.passed) << result.why;
 }
 
+TEST_F(WinHttpAdapter, HandsAFenceToTheClientWhole) {
+    const auto result = kit_->fenceReachesTheClientWhole(factory_);
+    EXPECT_TRUE(result.passed) << result.why;
+}
+
+TEST_F(WinHttpAdapter, CarriesAnIncarnationBothWays) {
+    const auto result = kit_->incarnationPassesBothWays(factory_);
+    EXPECT_TRUE(result.passed) << result.why;
+}
+
 TEST(WinHttpAdapterOptions, AClientCertificateNotInTheStoreIsTls) {
     SCE::Mesh::WinHttpHttpsTransport::Options options;
     options.client_certificate_thumbprint = "00112233445566778899aabbccddeeff00112233";
