@@ -289,8 +289,11 @@ fn a_cold_codec_is_read_and_written_by_one_form() {
             "codec_cold_out_of_line is read by its table and says it is not one, or is \
              read by neither form (views: {views}):\n{code}"
         );
+        // A flag the value presents is one a parent may set, so the table's
+        // write is handed the flags set (`write_setting`), none by its own encode.
         assert_eq!(
-            code.contains("::sce_forge_runtime::table::write("),
+            code.contains("::sce_forge_runtime::table::write(")
+                || code.contains("::sce_forge_runtime::table::write_setting("),
             !printed,
             "codec_cold_out_of_line is read by one form and written by the other \
              (views: {views}):\n{code}"

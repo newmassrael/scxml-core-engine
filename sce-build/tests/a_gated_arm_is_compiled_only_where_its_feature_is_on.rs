@@ -115,12 +115,21 @@ fn heads_arm(line: &str, arm: &str) -> bool {
 
 /// Whether `line` is the head of an entry of the arm imported as `alias`:
 /// `encode_{alias}`, `write_{alias}`, `write_{alias}_in` or `count_{alias}`
-/// (docs/adr/0171).
+/// (docs/adr/0171). An entry is generic over its sink, or, as the count over
+/// the arm's parts is, over nothing; either way it names the arm's own types,
+/// which only the build with the feature has.
 fn heads_entry(line: &str, alias: &str) -> bool {
     let t = line.trim_start();
     ["encode_", "write_", "count_"].iter().any(|verb| {
-        t.starts_with(&format!("pub fn {verb}{alias}<"))
-            || t.starts_with(&format!("pub fn {verb}{alias}_in<"))
+        [
+            format!("pub fn {verb}{alias}"),
+            format!("pub fn {verb}{alias}_in"),
+        ]
+        .iter()
+        .any(|head| {
+            t.strip_prefix(head.as_str())
+                .is_some_and(|rest| rest.starts_with('<') || rest.starts_with('('))
+        })
     })
 }
 

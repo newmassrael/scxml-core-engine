@@ -393,8 +393,11 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
 
 #[test]
 fn every_backend_but_rust_refuses_an_admission_by_name() {
+    // C11 holds a chain in an array of its capacity, so the chain states its
+    // bound, as the tree's admitted chain does: a chain without one is refused
+    // for that before its admission is read.
     let xml = chain(
-        &format!("{IDENTITY} {ADMITS}"),
+        &format!(r#"{IDENTITY} {ADMITS} max-depth="4""#),
         r#"<sce:known id="0x1"/><sce:known id="0x2" repeat="refuse"/>"#,
     );
     for (lang, options) in non_rust() {
