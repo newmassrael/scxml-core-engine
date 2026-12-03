@@ -71,6 +71,10 @@
   event journal), served by the Rust reference host; (D1, D2 and D4, step 4)
   section 9, the server's file holds the journal its pools append to and
   follow, and keeps the sessions of each machine apart.
+- Amended by: ADR 0183 (D1 to D8): new section 17 (passwords), served by the
+  Rust reference host; section 7 names the lanes, section 9 the host's setter
+  of its policy and the lanes that do not serve it
+  (`docs/adr/0183-a-password-a-person-chooses-is-kept-by-its-document-as-an-argon2id-hash-its-host-makes-and-verifies-within-a-bound-and-outside-the-hosts-lock.md`).
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -481,7 +485,8 @@ once. Not provided here: any binding to a real provider.
   `<invoke>`, naming the type, the lane and the lanes that serve it; a child the
   document carries is held to the same lane. Every type of sections 2 to 6 is
   served on every lane; the types of sections 10 to 15 are served on Rust and
-  C++ (docs/adr/0109, D0).
+  C++ (docs/adr/0109, D0), and those of sections 16 and 17 on Rust
+  (docs/adr/0114, D5; docs/adr/0183, D1).
   That every lane serves every type stays the goal, and is
   not a precondition of adding one: a type is added with the lanes whose
   reference host it lands in, and a lane joins its entry in the change that
@@ -762,7 +767,9 @@ These are not built, and nothing here stands in for them:
     keys; `set_random_source` and `set_nonce_source` the source of what it
     draws;
     `set_named_bounds` the numbers of the named bounds its machine's build
-    resolved (section 8); `set_metrics` the metrics port (section 8). A
+    resolved (section 8); `set_metrics` the metrics port (section 8);
+    `set_password_policy` the cost, the ceiling and the bound of its
+    passwords' hashes (section 17). A
     server's transport is `NetworkTransport` of `sce-rust-host-http`, built
     with a destination policy (section 5). The audit log's passes are the
     program's to call: `audit_retain` on its schedule and `audit_stop` at the
@@ -799,6 +806,11 @@ These are not built, and nothing here stands in for them:
 - **A durable audit log for C++.** The C++ reference host keeps its audit log
   in memory, for its own life, with an audit key and a pseudonymisation key it
   draws anew (section 15); the durable log is the Rust host core's.
+- **Passwords on the lanes other than Rust** (section 17; docs/adr/0183, D1).
+  A password is hashed and verified where a server holds it; a client lane
+  gains the operations in the change that lands its host (libsodium's
+  `crypto_pwhash` for C++) and the test that holds it, and until then a build
+  for it refuses a machine that asks for either, by name (section 7).
 - **Signing and sealing, random bytes, keyed digests, keys, credentials and the
   audit log on the lanes other than Rust and C++** (sections 10 to 15). Each is a later step
   of docs/adr/0107 and docs/adr/0109 (D0), taken when a consumer needs it; until
@@ -1541,3 +1553,90 @@ keep their facts in, the session store's SQLite file, `SqliteStore` from layout
 `journal_origin`). The store refuses an observation whose origin id passes its
 own bound, `sce_rust_session_store::ORIGIN_BYTES` (256), as `OriginPastBound`.
 `backends/rust/host-features/tests/journal.rs` holds the host to a reading.
+
+## 17. Passwords
+
+A statechart keeps a person's password as the slow, salted, memory-hard hash its
+host makes, and asks its host whether a later attempt is that password
+(docs/adr/0183). A value a person chooses is guessed from a dictionary, so it is
+never kept as a fast digest, which is for a random token (section 14). The
+verifier is the document's state: login is a transition of the person's
+statechart, so the document keeps the hash the host answered in its own state,
+sealed at rest with the rest of its checkpoint (docs/adr/0109, D8), and the host
+keeps nothing. Served by the Rust reference host (section 7); every other lane,
+C++ and the Interpreter included, refuses a machine that asks for either.
+
+| Operation | `type` | Request | Result |
+|---|---|---|---|
+| Hash | `sce-host-password-hash` | `password_hash_request`: `password` (1024), secret | `password_hash_result`: `hash` string (128), secret |
+| Verify | `sce-host-password-verify` | `password_verify_request`: `password` (1024), `hash` (128), both secret | `password_verify_result`: `valid` bool, `rehash` bool |
+
+Failure codes: `busy` (the host's bound on hashes in flight is reached; nothing
+was computed or drawn) and `unavailable` (the random source gave no salt, or the
+hash's memory could not be had).
+
+Refusal (`invalid_argument`): a value past its field's bound, which a typed
+request cannot carry. No rule of length, composition, lockout or rate is the
+host's: those, and the normalisation of the text before it is hashed, are the
+document's (NIST SP 800-63B), and the host hashes the bytes it is given.
+
+**Hash.** `hash` is the PHC string of Argon2id, version 19 (RFC 9106), of the
+password, under 16 bytes the host draws from its random source (section 11),
+with a tag of 32 bytes:
+`$argon2id$v=19$m=<memory KiB>,t=<passes>,p=<lanes>$<salt>$<tag>`, the salt and
+the tag each in standard base64 without padding. The cost is the host's, never
+the request's: 64 MiB, 3 passes and 1 lane unless the program gives another
+(RFC 9106 section 4's second recommended option at one lane). Not idempotent: a
+hash repeated draws another salt, as an invocation a restore starts again does,
+which no one can tell.
+
+**Verify.** The host reads the stored string strictly, computes the tag again
+with its salt and cost, and compares the two in time that does not depend on
+where they differ (section 12's one helper). The three answers:
+
+| `valid` | `rehash` | Meaning |
+|---|---|---|
+| true | false | the password, and the hash is at the host's cost and form of today |
+| true | true | the password, and the hash was made at another cost, with another number of lanes, or with a salt or a tag of another length: the document may hash the password again now, on this login (OWASP's Password Storage Cheat Sheet, upgrading the work factor) |
+| false | false | not the password, or a hash the host cannot use |
+
+A hash the host cannot use is the empty one (the hash of a person the document
+does not know), a string that is not Argon2id of version 19 in the PHC form, and
+one whose cost passes the host's ceiling (256 MiB, 16 passes, 16 lanes unless
+the program gives another). It is never a failure and never a refusal: the host
+computes the hash of the password at its own cost all the same and answers
+`valid` false, so a person the document does not know costs what one it knows
+does, and which persons exist stays the document's knowledge. Both operations
+change nothing on the host, and a verification repeated answers the same.
+
+**What it costs is bounded.** A hash asks the memory of its cost for tens of
+milliseconds, so the host computes at most a number of hashes and verifications
+at once (4 unless the program gives another, 256 MiB at the standard cost), and
+answers a start past it `busy` at once, without queueing it. The Rust host
+computes outside the lock it shares with every session: a start is judged, its
+permit taken and its salt drawn under the lock, and the hash is computed after
+the lock is let go, on the session's own thread, in the same start
+(docs/adr/0183, D7). The rate of attempts per name is the edge's and the
+document's (docs/adr/0109, D2).
+
+**The marks.** The library's records mark `password` and `hash`
+`sce:sensitivity="secret"` (section 15), so a `<log>` of either writes
+`sce-secret`. A document hands the request the field of a record it holds or
+received (`given.password`), whose bound by its type
+the request's field holds (section 7), and the value keeps its mark; one
+copied into a plain variable is no longer marked. The host records each start it
+was given with `password` and `hash` as `sce-secret`
+(`ReferenceHost::take_starts`), so it keeps neither past the start.
+
+**The host.** Rust's `ReferenceHost::set_password_policy` takes a
+`PasswordPolicy` (`sce_rust_host_features::password`): the cost, the ceiling
+and the bound, `PasswordPolicy::STANDARD` until given another; the policy's
+constructor refuses a cost Argon2id does not compute or the ceiling does not
+hold. The hash is `sce_rust_crypto::password`, Argon2id of RustCrypto's
+`argon2`, held to the known answers of the reference implementation
+(phc-winner-argon2) at 64 MiB and one lane by
+`backends/rust/crypto/tests/password.rs`; the host by
+`backends/rust/host-features/tests/password.rs`; a machine that hashes and
+later verifies through it by `a_machine_hashes_a_password_and_later_verifies_an_attempt_against_it`
+(`backends/rust/scenarios/tests/host_features.rs`, the fixture
+`static_host_password`).

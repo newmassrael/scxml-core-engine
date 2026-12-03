@@ -134,6 +134,15 @@ pub const COSE_REFERENCE_HOSTS: &[HostLane] = &[
     HostLane::Generated(Language::Cpp),
 ];
 
+/// The lanes whose reference host serves a password's hash and its
+/// verification (docs/SCE_HOST_FEATURES.md, section 17; docs/adr/0183, D1):
+/// Rust, the server's host core, on RustCrypto's Argon2id. A password is
+/// hashed and verified where the server holds it, so no other lane serves
+/// them yet; a lane joins this list in the change that lands its host and the
+/// test that holds it, and until then a build for it refuses a machine that
+/// asks for either by name.
+pub const PASSWORD_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language::Rust)];
+
 /// The directory of the standard library the records live in.
 const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 
@@ -143,7 +152,8 @@ const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 /// the lanes that serve it: those of sections 2 to 6 every lane
 /// ([`EVERY_REFERENCE_HOST`]), signing and sealing, random bytes, keyed
 /// digests, keys, credentials and the audit log Rust and C++
-/// ([`COSE_REFERENCE_HOSTS`]).
+/// ([`COSE_REFERENCE_HOSTS`]), and a password's hash and verification Rust
+/// ([`PASSWORD_REFERENCE_HOSTS`]).
 pub const TYPES: &[StandardHostType] = &[
     StandardHostType {
         invoke_type: "sce-host-clock-now",
@@ -312,6 +322,18 @@ pub const TYPES: &[StandardHostType] = &[
         request: Some("journal_read_request"),
         result: "journal_read_result",
         served_by: crate::forge::journal::JOURNAL_LANES,
+    },
+    StandardHostType {
+        invoke_type: "sce-host-password-hash",
+        request: Some("password_hash_request"),
+        result: "password_hash_result",
+        served_by: PASSWORD_REFERENCE_HOSTS,
+    },
+    StandardHostType {
+        invoke_type: "sce-host-password-verify",
+        request: Some("password_verify_request"),
+        result: "password_verify_result",
+        served_by: PASSWORD_REFERENCE_HOSTS,
     },
 ];
 

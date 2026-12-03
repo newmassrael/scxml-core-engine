@@ -532,21 +532,35 @@ type ProbedOperation<'a> = (
 /// Rust and C++ and refused by name on every other emitting lane, naming the
 /// two that serve it (docs/adr/0109, D0).
 fn held_to_rust_and_cpp(operations: &[ProbedOperation<'_>]) {
+    held_to(&["rust", "cpp"], operations);
+}
+
+/// Each of `operations`, run by a probe of [`host_operation`], is served on
+/// the lanes `serving` names and refused by name on every other emitting
+/// lane, the refusal naming exactly those lanes, in the table's order.
+fn held_to(serving: &[&str], operations: &[ProbedOperation<'_>]) {
     let lanes = languages();
+    for language in serving {
+        assert!(
+            lanes.contains(language),
+            "{language} serves the operations and is no emitting lane: {lanes:?}"
+        );
+    }
     let others = lanes
         .iter()
-        .filter(|language| !matches!(**language, "rust" | "cpp"))
+        .filter(|language| !serving.contains(*language))
         .count();
     assert!(
         others > 0,
-        "no emitting lane but rust and cpp: the refusal is held on none"
+        "no emitting lane but {serving:?}: the refusal is held on none"
     );
+    let served_on = format!("served on {}", serving.join(", "));
     for (invoke_type, request, result, enums, fields) in operations {
         let doc = host_operation(invoke_type, request, result, enums, fields);
         let mut refused_on = 0;
         for &language in &lanes {
             let (ok, text) = run(&["check", "-l", language], &doc, &[]);
-            if matches!(language, "rust" | "cpp") {
+            if serving.contains(&language) {
                 assert!(ok, "{language} refused {invoke_type}: {text}");
                 assert!(
                     text.contains(&format!(r#""host_invoker_types":["{invoke_type}"]"#)),
@@ -557,10 +571,13 @@ fn held_to_rust_and_cpp(operations: &[ProbedOperation<'_>]) {
                     !ok,
                     "{language} took a machine its host cannot answer {invoke_type} for: {text}"
                 );
+                // The lanes are named whole: no lane past those that serve it.
+                let named_more = format!("{served_on}, ");
                 assert!(
                     text.contains("codegen/standard-host-type-not-served")
                         && text.contains(*invoke_type)
-                        && text.contains("rust, cpp"),
+                        && text.contains(&served_on)
+                        && !text.contains(&named_more),
                     "{language}: {text}"
                 );
                 refused_on += 1;
@@ -571,6 +588,53 @@ fn held_to_rust_and_cpp(operations: &[ProbedOperation<'_>]) {
             "{invoke_type} was refused on {refused_on} of the {others} lanes that do not serve it"
         );
     }
+}
+
+/// docs/adr/0183, D1: a password's hash and its verification are served on
+/// Rust, where a server holds its passwords, and a build for every other
+/// emitting lane, C++ included, refuses a machine that asks for either by
+/// name, `codegen/standard-host-type-not-served`, naming Rust alone. A
+/// password at its field's bound of 1024 bytes and a hash at its 128 are taken.
+#[test]
+fn passwords_are_served_on_rust_and_refused_elsewhere() {
+    let password = ("password", "string[1024]", "'correct horse'");
+    let none: Vec<(&str, &str)> = Vec::new();
+    let operations = [
+        (
+            "sce-host-password-hash",
+            "password_hash_request",
+            "password_hash_result",
+            none.clone(),
+            vec![password],
+        ),
+        (
+            "sce-host-password-verify",
+            "password_verify_request",
+            "password_verify_result",
+            none,
+            vec![password, ("hash", "string[128]", "''")],
+        ),
+    ];
+    held_to(&["rust"], &operations);
+}
+
+/// A password held with a bound past the request's 1024 bytes might not fit,
+/// and is refused where it is written, on the lane that serves the operation.
+#[test]
+fn a_password_past_its_fields_bound_is_refused_where_it_is_written() {
+    let doc = host_operation(
+        "sce-host-password-hash",
+        "password_hash_request",
+        "password_hash_result",
+        &[],
+        &[("password", "string[1025]", "''")],
+    );
+    let (ok, text) = run(&["check", "-l", "rust"], &doc, &[]);
+    assert!(
+        !ok,
+        "a text of 1025 bytes was taken for a field of 1024: {text}"
+    );
+    assert!(text.contains("scxml/static-datamodel-rule"), "{text}");
 }
 
 /// docs/adr/0109, step 4 of its order of work: a key's use is a value of the
