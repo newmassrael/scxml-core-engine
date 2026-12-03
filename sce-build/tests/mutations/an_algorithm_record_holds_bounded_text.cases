@@ -56,8 +56,8 @@ PY
 
 mutation_case "a text field is read where no backend lowers the read alike" <<'PY'
 edit("sce-build/src/forge/expr.rs",
-     "    if reads_text {\n        if operand_of_comparison {",
-     "    if reads_text {\n        if operand_of_comparison || true {")
+     "    if reads_text {\n        if admitted {",
+     "    if reads_text {\n        if admitted || true {")
 PY
 
 mutation_case "a text written from an expression is taken as a literal" <<'PY'

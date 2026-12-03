@@ -45303,11 +45303,13 @@ fn resolve_record_param<'i>(
 }
 
 /// The text of a record's string field, read as the string a comparison takes
-/// (SCE_FORGE.md §4.12): `member` is the field as the backend spells it on the
-/// record. Rust holds it in the runtime's bounded text and reads it as a
-/// `&str`; C11 holds it in the bounded buffer of
-/// [`crate::forge::static_lowering::c_string_storage_type`] and reads its
-/// `data`; every other backend's field is the language's own string.
+/// and a `string` parameter borrows (SCE_FORGE.md §4.12): `member` is the
+/// field as the backend spells it on the record. Rust holds it in the
+/// runtime's bounded text and reads it as a `&str`; C11 holds it in the
+/// bounded buffer of [`crate::forge::static_lowering::c_string_storage_type`]
+/// and reads its `data`, which a `const char *` parameter takes; C++ holds it
+/// in the runtime's `OwnedText`, which a `const std::string&` takes; every
+/// other backend's field is the language's own string.
 fn record_text_operand(lang: crate::generator::Language, member: &str) -> String {
     use crate::generator::Language;
     match lang {
@@ -50348,9 +50350,9 @@ fn lower_algorithm_stmt(
                     let site = ExpressionSite::new(&arg.expr, arg.spelling.as_ref());
                     // A union is handed by the name that holds it, as the
                     // expression form hands it (docs/adr/0092, "Decided while
-                    // handing a union from one algorithm to another"), and a
-                    // list by the place that holds it, lent as the expression
-                    // form lends it.
+                    // handing a union from one algorithm to another"), a list
+                    // by the place that holds it and a record's text by its
+                    // field, each lent as the expression form lends it.
                     if let Some(param) = callee.list_parameter(i) {
                         return expr::transpile_list_argument(
                             &arg.expr,
@@ -50370,7 +50372,7 @@ fn lower_algorithm_stmt(
                             target.trim(),
                             param,
                         ),
-                        None => expr::transpile_expecting(
+                        None => expr::transpile_argument(
                             &arg.expr,
                             l.expr_target(),
                             type_ctx,
@@ -50813,7 +50815,7 @@ fn lower_whole_list_call(
             (None, Some(param)) => {
                 expr::transpile_union_argument(arg, l.expr_target(), type_ctx, alias, param)
             }
-            (None, None) => expr::transpile_expecting(
+            (None, None) => expr::transpile_argument(
                 arg,
                 l.expr_target(),
                 type_ctx,

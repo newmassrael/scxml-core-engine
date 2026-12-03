@@ -2388,14 +2388,17 @@ fn reject_records_as_operands(
 }
 
 /// Refuse a record's text field anywhere but as an operand of `===` or `!==`
-/// (SCE_FORGE.md §4.12). The text of a record is held in a buffer of the
-/// schema's bound, which each backend spells in its own storage — an owned
-/// bounded string, a fixed array, the language's string — so v1 admits only
-/// the comparison, which every one of them lowers to the same answer. The one
-/// other read, the whole field copied into another record's string field, is
-/// judged where that write is lowered and never reaches an expression. A
-/// concatenation, an index, a length, a condition or a return of the text is
-/// refused here, at the field.
+/// and as the argument of a `string` parameter (SCE_FORGE.md §4.12). The text
+/// of a record is held in a buffer of the schema's bound, which each backend
+/// spells in its own storage — an owned bounded string, a fixed array, the
+/// language's string — so v1 admits the two reads every one of them lowers
+/// alike: the comparison, and the text lent to a parameter that borrows it, as
+/// the backend reads it ([`record_text_place`]). The bound is the callee's to
+/// hold: a `string` parameter states none, and reads the text it is lent. The
+/// one other read, the whole field copied into another record's string field,
+/// is judged where that write is lowered and never reaches an expression. A
+/// concatenation, an index, a length, a condition, a return or a local of the
+/// text is refused here, at the field.
 ///
 /// The check runs against [`TypeCtx::record_text`], which is empty for every
 /// context but an algorithm whose records hold text.
@@ -2403,21 +2406,21 @@ fn reject_record_text_misuse(
     expr: &TypedExpr,
     ctx: &TypeCtx<'_>,
     source: &str,
-    operand_of_comparison: bool,
+    admitted: bool,
 ) -> Result<(), Refusal> {
     if ctx.record_text.is_empty() {
         return Ok(());
     }
-    let reads_text = matches!(expr.kind, ExprKind::Member { .. })
-        && dotted_path(expr).is_some_and(|path| ctx.record_text.contains(path.as_str()));
+    let reads_text = record_text_place(expr, ctx).is_some();
     if reads_text {
-        if operand_of_comparison {
+        if admitted {
             return Ok(());
         }
         return Err(ExprError::UnsupportedConstruct {
             construct: "a record's text field read as a value (v1 reads it only as an operand \
-                        of === or !==, and copies it whole into another record's string field \
-                        with <sce:set> or <sce:assign>)"
+                        of === or !==, lends it whole to a string parameter of a call, and \
+                        copies it whole into another record's string field with <sce:set> or \
+                        <sce:assign>)"
                 .to_string(),
             observed: expr
                 .span
@@ -2436,11 +2439,58 @@ fn reject_record_text_misuse(
             reject_record_text_misuse(left, ctx, source, true)?;
             reject_record_text_misuse(right, ctx, source, true)
         }
+        // A text is lent whole to the parameter that takes a `string`; `params`
+        // holds the callee's parameter types where a signature names them.
+        ExprKind::Call {
+            callee,
+            args,
+            params,
+            ..
+        } => {
+            reject_record_text_misuse(callee, ctx, source, false)?;
+            args.iter().enumerate().try_for_each(|(index, arg)| {
+                let lent = params.get(index) == Some(&InferredType::Str);
+                reject_record_text_misuse(arg, ctx, source, lent)
+            })
+        }
         _ => expr
             .children()
             .into_iter()
             .try_for_each(|child| reject_record_text_misuse(child, ctx, source, false)),
     }
+}
+
+/// The path of the record's text field `expr` reads whole (`t.label`), held in
+/// [`TypeCtx::record_text`]; `None` for any other expression.
+fn record_text_place(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
+    if !matches!(expr.kind, ExprKind::Member { .. }) {
+        return None;
+    }
+    dotted_path(expr).filter(|path| ctx.record_text.contains(path.as_str()))
+}
+
+/// The argument written `written`, as a `<sce:call args>` lists it, handed to a
+/// parameter `param` says the type of, lowered as an argument of the expression
+/// form is: a record's text field handed to a `string` parameter is lent as the
+/// body reads it, by its rename ([`reject_record_text_misuse`] admits it there
+/// alone), and every other argument lands in its parameter
+/// ([`transpile_expecting`]).
+pub(crate) fn transpile_argument(
+    written: &str,
+    target: ExprTarget,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    param: Expected,
+) -> Result<String, Refusal> {
+    if param.ty() == InferredType::Str && !ctx.record_text.is_empty() {
+        if let Some(path) = record_text_place(&parse_to_ast(written.trim())?, ctx) {
+            return Ok(renames.get(path.as_str()).map_or_else(
+                || target.local_spelling(&path),
+                |spelled| (*spelled).to_string(),
+            ));
+        }
+    }
+    transpile_expecting(written, target, ctx, renames, param)
 }
 
 /// Refuse a buffer the body is building anywhere but where it is read back:
