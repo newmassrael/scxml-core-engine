@@ -10,6 +10,10 @@
   WebSocket clients; Go, Python and C11 have no Mesh endpoint that retries, so none of them resets a count. It
   amends ADR 0107 (the retry policy under which the `https` client's hand-back is sent again) and SCE_MESH.md §18.3
   and §22.4.
+- Amended (2026-12-03) with D13: a status the server answered is of one class, which says what becomes of what the
+  request carried, held by one shared vector in Rust and C++, the two lanes with an `https` Mesh client; Kotlin and
+  Swift have WebSocket alone, and Go, Python and C11 no Mesh endpoint. It amends SCE_MESH.md §22.4 and step 5 of this
+  record (a `413`).
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. The requirement: per-device clients generated
   for C++, whose number and names are not known when the system is deployed, reach a server whose Mesh core is Rust's.
@@ -240,8 +244,9 @@ everywhere else (step 5). Each is a listed exception with an end:
    and the generated router's `RetryingDispatcher` of the binding sends it again under the policy, counted on from
    them, as the Rust router does; `CoreSettings::retry` and `ClientConfig::retry` are gone, and the policy gives the
    client only its lanes' waits (`ClientConfig::backoff`).
-2. **Row 10 for a name the server refused.** The Rust core hands back what a `401` answered and tells nothing more;
-   the C++ core tells its router row 10 once per run of refusals, which the generated router raises. It ends when the
+2. **Row 10 for a name the server refused.** The Rust core sends again once what a `401` answered and then refuses
+   it (D13), and tells nothing more; the C++ core does the same and tells its router row 10 once per run of refusals,
+   which the generated router raises. It ends when the
    Rust core tells a refused name, or the C++ router reads one from what was handed back.
 3. **A bearer token read for each exchange.** The Rust core's `Authorization` is fixed when its client starts; the
    C++ core asks its shell to draw the token with each exchange (`Credentials::bearerToken`), so a token the host
@@ -346,6 +351,49 @@ clients keeping it with each frame they queue. Go, Python and C11 have no Mesh e
 is no count there to lose. The trace corpus records the attempts a
 transmission carries and a hand-back returns, so the C++ core is held to carrying them as it is held to the rest.
 
+### D13. A status the server answered is of one class, which says what becomes of what the request carried
+
+Before this record neither core asked what a status said. The Rust core took a `200`, a fence and load shed, and
+handed back as not sent everything else a server answered (`client_core.rs` `take_outcome`, :751-829 before D13;
+`link.rs` sends a hand-back again under the policy, :81-90), so under `retry:` a request its server had refused for
+good (a `404` for a name it has no binding for, a `400`, a `401` for a credential that stays wrong) was sent again
+until the policy ran out, every time costing the server the policy's attempts; the C++ router of step 10 did the same,
+and SCE_MESH.md §22.4 said it ("as `404`" for every refusal). RFC 9110 section 15.5 makes a 4xx the server's answer
+about the request, which the same request sent again does not change, save where a status says otherwise; section 15.6
+makes a 5xx a failure of the server, which may pass. Each status is therefore of one class:
+
+| Class | Statuses | What the status says | What becomes of what the request carried |
+|---|---|---|---|
+| taken | `200` | the binding's one answer that takes in (§22.3; RFC 9110 section 15.3.1) | taken in |
+| shed | `429`, `503` | load shed, for this client or for all, with `Retry-After` (RFC 6585 section 4; RFC 9110 sections 15.6.4 and 10.2.3) | put back first and sent again after `Retry-After`, no attempt counted, as it is no failure |
+| retry | `408`, `421`, `425`, `500`, `502`, `504`, `506` to `599` | the same request may be taken later: it timed out (RFC 9110 section 15.5.9), reached a server that cannot answer for the origin and may go on another connection (15.5.20), came before the handshake was whole (RFC 8470 section 5.2), or met a server or a gateway that failed (15.6.1, 15.6.3, 15.6.5); a 5xx RFC 9110 does not name is read as `500` (section 15) | handed back as not sent with its attempts (`LinkEvent::Unsent`, D12): sent again under `retry:`, row 3 past the last retry, row 2 without a policy; the lane waits its backoff |
+| credential | `401` | the credentials were refused, and the request may be repeated under new or replaced ones (RFC 9110 section 15.5.2) | under `sign:`, a refusal that gives a fresh value is §22.9's (D6); otherwise each envelope is sent once more, first, after the lane's backoff, under the credential as it then stands, that send counted as a failed attempt; refused again, it is final |
+| smaller | `413` | the content is larger than the server takes (RFC 9110 section 15.5.14) | a request of more than one envelope sends each again alone, at once, no attempt counted, since the split is the client's own bound; one envelope alone is final |
+| fence | `412` | a precondition of the request did not hold (RFC 9110 section 15.5.13) | under an incarnation, the fence of D9 and §22.8; otherwise final |
+| final | every other status, `400`, `404`, `405`, `415`, `501` and `505` among them, a 1xx, a 2xx other than `200` and a 3xx | the server's answer about this request: a client error (RFC 9110 section 15.5; a 4xx it does not name is read as `400`, section 15), a method or a version the server will not serve (15.6.2, 15.6.6), or a success or a redirect the binding never answers (§22.3; the client follows no redirect) | refused for good with its attempts (`LinkEvent::Refused`, with the status): row 3 at once under `retry:`, the refused send counted, row 2 without a policy; the lane waits its backoff |
+
+- **One table, read by every lane that has an `https` Mesh client.** `tests/mesh/https_status_classes.json` holds the
+  class of every status the table names and of each end of every range; the Rust test
+  `every_status_is_of_the_class_the_shared_vector_gives` (`client_core.rs`) and the C++ test
+  `HttpsClientCoreCorpus.EveryStatusIsOfTheClassTheSharedVectorGives` read every case, so a class changed in one core
+  alone is red in its lane, and the trace corpus holds what each class does. Rust and C++ are the two lanes with such
+  a client. Kotlin and Swift have a Mesh endpoint whose one client is WebSocket (`WssClient`), which answers no
+  status after the upgrade; Go, Python and C11 have no Mesh endpoint, their `http` code being the SCXML BasicHTTP
+  processor. A lane that gains an `https` Mesh client reads the vector.
+- **A credential that stays wrong ends.** The one send again after a `401` is counted on the envelope's attempts
+  (`Attempts::failed` in Rust, `made + 1` in C++) and marked on it, so a second `401` of it, or a count that cannot
+  go on, is final: the send ends in row 3 with both sends counted, or in row 2 without a policy, rather than going
+  again for as long as the credential is wrong. The core sends it once more whatever the policy, as a hand-back of
+  the core's own; a binding without `retry:` therefore makes two sends of an envelope a credential refuses. The C++
+  core tells its router row 10 once per run of refusals before that send, as D7's second exception keeps.
+- **The routers.** Rust's link gives a `Refused` to `Endpoint::transmit_failed` as not retryable, with the words
+  `HTTP <status>`, which ends in row 3 counted on from the attempts, or row 2. The generated C++ router is told it by
+  `ClientEvents::refused` and gives it to `RetryingDispatcher::refusedBack`, which ends a retry of the id still
+  pending and raises row 3 the same way; a C++ host that sets no `refused` gets row 2 through `fault`. The browser
+  node's core tells its script `refused` with the peer, the envelope and the status (open question 4).
+- **Attempts carried across hand-backs** stay as D12 has them: every class that sends an envelope again carries its
+  attempts, and `Attempts` (`outbound/gate.rs`) and its proof do not change.
+
 ### Not in scope
 
 A durable receipt and a checkpoint for the generated C++ router (D2: a record of its own, the owner's); a C++ server of
@@ -410,10 +458,10 @@ each step commits whole.
    (`workspace-tests`), the C++ replays and the ids (`cpp-suite`).
    The closed client takes the Rust core's behaviour wherever the two part, each change named in the landing: the
    first poll after a wait of no time; the headers in the Rust core's order, with no `Accept`; a send bounded by the
-   binding's `max_body_bytes` rather than a count, and a `413` handed back as any refusal is; readiness ended only
-   when the client was ready; a stop that hands back what waits and tells the server lost; an envelope that does not
-   decode handed on for the router to raise; a dated `Retry-After` waited until; a `200` that names no incarnation
-   taken nothing of. D7's exceptions stay.
+   binding's `max_body_bytes` rather than a count, and a `413` handed back as any refusal is (amended by D13: each
+   envelope is sent again alone, and one alone is refused); readiness ended only when the client was ready; a stop
+   that hands back what waits and tells the server lost; an envelope that does not decode handed on for the router to
+   raise; a dated `Retry-After` waited until; a `200` that names no incarnation taken nothing of. D7's exceptions stay.
 6. **The generator and the template** (D8, the router's half of D9). Tests: `sce-build/tests/mesh_error_format_json.rs`
    as D10 says (`workspace-tests`); a generated C++ instance router against a scripted client, a fence and a restart
    back to back, red if a fenced request is sent again, and the router's refusals of an id missing, malformed or not
@@ -442,8 +490,15 @@ each step commits whole.
     scripted server (`mesh_https_instance_retry_router_verification`); and the corpus replay, which reads the attempts
     each transmission carries and each hand-back returns (D12).
 
+11. **The status classes** (D13). Both cores class a status by one table and the routers end a refused send at once.
+    Tests: `tests/mesh/https_status_classes.json` read by `every_status_is_of_the_class_the_shared_vector_gives` and
+    `HttpsClientCoreCorpus.EveryStatusIsOfTheClassTheSharedVectorGives`; the cores' tests of a final status, a
+    refused credential and a `413`; the Rust client's and the C++ instance router's sends given up after one exchange
+    (`404`), after one counted retry (`401`) and after the policy's retries (`408`, `500`, `502`); and
+    `RetryingDispatcherTest.ARefusalIsRowThreeAtOnceWithTheRefusedSendCounted`.
+
 Step 3 needs step 2. Step 5 needs steps 1 to 4, step 6 needs step 5, and step 7 needs step 6; step 8 may land after step
-5, and step 10 after step 6.
+5, step 10 after step 6, and step 11 after step 10.
 
 ## Risks
 
@@ -476,3 +531,11 @@ Step 3 needs step 2. Step 5 needs steps 1 to 4, step 6 needs step 5, and step 7 
    would generate it on every backend, which widens backends no consumer asked for; it is decided when a consumer has
    such a machine.
 2. The durable receipt of the generated C++ router (D2): the owner's, in a record of its own.
+3. A refusal under `receipt: durable` in Rust (D13). The endpoint keeps a durable envelope until it is acknowledged
+   and does not give it up on a failed transmission, so a refused one stays in the store and is sent again on the
+   store's schedule. Whether a final status ends a durable send, and as which row, is decided with the durable
+   receipt's own record, not here.
+4. A refusal in the browser node (D13). Its script publishes `refused` to the page with the peer, and the envelope
+   stays in the node's store, which keeps what the page accepted until its server holds it, so the page that speaks
+   next carries it again. Whether the node releases a refused envelope, and tells the page which, is the browser
+   binding's decision.

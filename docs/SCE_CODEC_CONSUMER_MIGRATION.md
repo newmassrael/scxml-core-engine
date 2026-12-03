@@ -5122,8 +5122,8 @@ on the wire moves to the Rust client core's, each change below.
   `Client::start` answers false for an id `isInstanceId` refuses; `drawInstanceId()` draws one for a first start, and
   the host keeps it with the credentials. `ClientEvents::fenced` is told what a fence left of unknown outcome.
 - **`ClientConfig::max_body_bytes`** bounds what one send carries, 1 MiB by default, where 64 envelopes did;
-  `kMaxBatch` is gone. A `413` is told not sent (section 16.7 row 2, `transport_error` `HTTP 413`) as any refusal
-  is, where the batch was halved and sent again.
+  `kMaxBatch` is gone. A `413` of a send of several envelopes sends each again alone, where the batch was halved and
+  sent again; a `413` of one envelope alone is refused (the section below, ADR 0181 D13).
 - **What the router is told moves to the Rust core's**: `notReady` only when a ready client's exchange fails at the
   transport, its `detail` the words of the failure's kind (`no connection could be opened`) where it was
   `no response (connect): ...`; an envelope of the mailbox that does not decode is raised as row 4 with no
@@ -5167,6 +5167,26 @@ builds `SCE::Mesh::Https::Client` itself changes what it sets.
 - **`RetryingDispatcher::handedBack`** counts such a hand-back on from its attempts, sends it again after the policy's
   next wait with the attempts made (`CountedDispatcher`), and raises row 3 past the last retry, every attempt counted.
   A send that every exchange hands back was a first failure each time before, sent again at the first wait for as
-  long as that lasted; it is row 3 after the policy's attempts now. A status the server answered that is no transient
-  one (a `404`, a `401`) is retried as any hand-back is, where the client gave it up at once as row 3 with one
-  attempt.
+  long as that lasted; it is row 3 after the policy's attempts now. Only a failure and a status that says the request
+  may be taken later are handed back; a final status is refused (the section below).
+
+## An https send ends as the class of its status says (ADR 0181, D13)
+
+Landing: the commits that add this section. A status the server answered is of one class, held by
+`tests/mesh/https_status_classes.json` in Rust and C++; SCE_MESH.md section 22.4 gives each class's statuses and
+what becomes of what the request carried. A generated router changes nothing for its host.
+
+- **A final status gives the send up at once.** A `404`, a `400` and every status of no other class end each envelope
+  the request carried as section 16.7 row 3 under the binding's retry policy, the refused send counted on from its
+  attempts, or row 2 without one, with `transport_error` `HTTP <status>`; they were handed back and sent again until
+  the policy ran out. `408`, `421`, `425`, `500`, `502`, `504` and `506` to `599` are handed back as before.
+- **A refused credential goes again once.** A `401` that gives no fresh value sends what it carried once more under
+  the credential as it then stands, that send counted; a second `401` of it is final. A binding without `retry:`
+  therefore makes two sends before row 2.
+- **Rust: `LinkEvent::Refused(peer, envelope, attempts, status)`** is told for each envelope a final status refused.
+  The link gives it to the endpoint as a failure that is not retried. A host that matches `LinkEvent` exhaustively
+  adds its arm.
+- **C++: `ClientEvents::refused`** (`MeshEnvelope`, `RetryAttempts`, the words `HTTP <status>`) is told the same;
+  the generated router gives it to `RetryingDispatcher::refusedBack`, which ends a retry of the id still pending and
+  raises row 3 with the refused send counted. A host that builds `Https::Client` itself and sets no `refused` gets
+  row 2 through `fault`, as one that sets no `unsent` does.
