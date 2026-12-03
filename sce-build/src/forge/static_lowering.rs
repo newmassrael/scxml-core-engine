@@ -35441,6 +35441,7 @@ mod tests {
        version="1.0" initial="s" datamodel="sce-static" name="m">
   <sce:import kind="event-schema" src="copied_request.scxml" as="Request"/>
   <sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>
+  <sce:import kind="event-schema" src="copied_holder.scxml" as="Holder"/>
   <datamodel>
     <data id="scope" sce:type="record:Scope">
       <sce:set name="label" expr="'none'"/>
