@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Cross-producer fixture: `<history>` declares no default
-  `<transition>`. key_fragments are (parent, "history-default-
-  transition", history id).
+  configuration: its `<transition>` names no target. key_fragments
+  are (parent, "history-default-transition", history id). A
+  `<history>` holding no `<transition>` at all is refused before
+  this, by the content model (semantic_initial_without_transition
+  is that refusal's fixture).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="p">
   <state id="p" initial="c1">
     <state id="c1"/>
-    <history id="h"/>
+    <history id="h"><transition/></history>
   </state>
 </scxml>

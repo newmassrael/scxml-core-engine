@@ -1,0 +1,190 @@
+{
+  "executable_content": ["raise", "if", "foreach", "log", "assign", "script", "send", "cancel"],
+  "elements": [
+    {
+      "element": "scxml",
+      "children": {
+        "only": [
+          {"name": "state", "occurs": "any"},
+          {"name": "parallel", "occurs": "any"},
+          {"name": "final", "occurs": "any"},
+          {"name": "datamodel", "occurs": "at-most-one"},
+          {"name": "script", "occurs": "at-most-one"}
+        ]
+      },
+      "holds_one_of": ["state", "parallel", "final"]
+    },
+    {
+      "element": "state",
+      "children": {
+        "only": [
+          {"name": "onentry", "occurs": "any"},
+          {"name": "onexit", "occurs": "any"},
+          {"name": "transition", "occurs": "any"},
+          {"name": "initial", "occurs": "at-most-one"},
+          {"name": "state", "occurs": "any"},
+          {"name": "parallel", "occurs": "any"},
+          {"name": "final", "occurs": "any"},
+          {"name": "history", "occurs": "any"},
+          {"name": "datamodel", "occurs": "at-most-one"},
+          {"name": "invoke", "occurs": "any"}
+        ]
+      }
+    },
+    {
+      "element": "parallel",
+      "children": {
+        "only": [
+          {"name": "onentry", "occurs": "any"},
+          {"name": "onexit", "occurs": "any"},
+          {"name": "transition", "occurs": "any"},
+          {"name": "state", "occurs": "any"},
+          {"name": "parallel", "occurs": "any"},
+          {"name": "history", "occurs": "any"},
+          {"name": "datamodel", "occurs": "at-most-one"},
+          {"name": "invoke", "occurs": "any"}
+        ]
+      }
+    },
+    {
+      "element": "transition",
+      "children": {"executable-content-and": []}
+    },
+    {
+      "element": "initial",
+      "children": {
+        "only": [
+          {"name": "transition", "occurs": "once"}
+        ]
+      }
+    },
+    {
+      "element": "final",
+      "children": {
+        "only": [
+          {"name": "onentry", "occurs": "any"},
+          {"name": "onexit", "occurs": "any"},
+          {"name": "donedata", "occurs": "at-most-one"}
+        ]
+      }
+    },
+    {
+      "element": "onentry",
+      "children": {"executable-content-and": []}
+    },
+    {
+      "element": "onexit",
+      "children": {"executable-content-and": []}
+    },
+    {
+      "element": "history",
+      "children": {
+        "only": [
+          {"name": "transition", "occurs": "once"}
+        ]
+      }
+    },
+    {
+      "element": "raise",
+      "children": {"only": []}
+    },
+    {
+      "element": "if",
+      "children": {
+        "executable-content-and": [
+          {"name": "elseif", "occurs": "any"},
+          {"name": "else", "occurs": "at-most-one"}
+        ]
+      },
+      "before": [["elseif", "else"]]
+    },
+    {
+      "element": "elseif",
+      "children": {"only": []}
+    },
+    {
+      "element": "else",
+      "children": {"only": []}
+    },
+    {
+      "element": "foreach",
+      "children": {"executable-content-and": []}
+    },
+    {
+      "element": "log",
+      "children": {"only": []}
+    },
+    {
+      "element": "datamodel",
+      "children": {
+        "only": [
+          {"name": "data", "occurs": "any"}
+        ]
+      }
+    },
+    {
+      "element": "data",
+      "children": "value"
+    },
+    {
+      "element": "assign",
+      "children": "value"
+    },
+    {
+      "element": "donedata",
+      "children": {
+        "only": [
+          {"name": "content", "occurs": "at-most-one"},
+          {"name": "param", "occurs": "any"}
+        ]
+      },
+      "exclusive": [["content", "param"]]
+    },
+    {
+      "element": "content",
+      "children": "value"
+    },
+    {
+      "element": "param",
+      "children": {"only": []}
+    },
+    {
+      "element": "script",
+      "children": {
+        "only": [
+          {"name": "cpp", "occurs": "at-most-one", "origin": "sce"},
+          {"name": "kt", "occurs": "at-most-one", "origin": "sce"}
+        ]
+      },
+      "exclusive": [["cpp", "kt"]]
+    },
+    {
+      "element": "send",
+      "children": {
+        "only": [
+          {"name": "param", "occurs": "any"},
+          {"name": "content", "occurs": "at-most-one"}
+        ]
+      },
+      "exclusive": [["content", "param"]]
+    },
+    {
+      "element": "cancel",
+      "children": {"only": []}
+    },
+    {
+      "element": "invoke",
+      "children": {
+        "only": [
+          {"name": "param", "occurs": "any"},
+          {"name": "finalize", "occurs": "at-most-one"},
+          {"name": "content", "occurs": "at-most-one"}
+        ]
+      }
+    },
+    {
+      "element": "finalize",
+      "children": {"executable-content-and": []}
+    }
+  ]
+}

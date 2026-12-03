@@ -2339,19 +2339,23 @@ pub enum ValidationError {
     #[error("{}", unknown_scxml_summary(.0))]
     UnknownScxmlAttributes(Vec<crate::scxml_attributes::NotAnScxmlAttribute>),
 
-    /// SCXML children an element holds outside the content model the
-    /// Recommendation gives it (`crate::scxml_content_model`): a
+    /// Breaches of the content model the Recommendation gives each SCXML
+    /// element (`crate::scxml_content_model`): a child it does not take (a
     /// `<transition>` written as a child of `<scxml>`, an `<initial>` under a
-    /// `<parallel>`, a second `<datamodel>` in a state, a misspelt element.
+    /// `<parallel>`, a second `<datamodel>` in a state, a misspelt element),
+    /// or one it lacks (an `<initial>` with no `<transition>`, a statechart
+    /// whose root holds no state).
     ///
     /// ⚠ The parsers ask each element for its children by name, so a child
     /// written where none is asked for was dropped with exit 0: the
     /// `<transition>` under `<scxml>`, and the actions inside it (reported
     /// 2026-12-03).
     ///
-    /// One variant for every such child in the document; each fans out to a
-    /// record of its own (`validation/unexpected-child-element`), located at
-    /// the child's tag.
+    /// One variant for every breach in the document; each fans out to a
+    /// record of its own, located at the tag it stands at: a child not taken
+    /// is `validation/unexpected-child-element` at the child, a child lacked
+    /// is `validation/missing-element` (or `validation/empty-collection` for
+    /// the root's states) at the element that lacks it.
     #[error("{}", crate::scxml_content_model::summary(.0))]
     OutsideScxmlContentModel(Vec<crate::scxml_content_model::OutsideContentModel>),
 

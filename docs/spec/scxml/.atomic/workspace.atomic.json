@@ -614,6 +614,14 @@
           "file": "backends/rust/runtime/src/helpers/tables.rs",
           "symbol": "HistoryRow",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/src/scxml_content_model.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce/src/parsing/ScxmlContentModel.cpp",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -2268,11 +2276,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/parsing/SemanticError.h",
-          "symbol": "SemanticNoStates",
-          "kind": "implements"
-        },
-        {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "initialize",
           "kind": "implements"
@@ -2430,6 +2433,11 @@
           "file": "backends/rust/runtime/src/helpers/tables.rs",
           "symbol": "DocumentTables",
           "kind": "references"
+        },
+        {
+          "file": "sce/src/parsing/ScxmlContentModel.cpp",
+          "symbol": "outsideContentModel",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -2485,6 +2493,14 @@
           "file": "sce/src/parsing/SCXMLParser.cpp",
           "symbol": "SCE::SCXMLParser::parseScxmlNode",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/scxml_content_model.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce/src/parsing/ScxmlContentModel.cpp",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -3248,6 +3264,14 @@
           "file": "sce/src/parsing/StateNodeParser.cpp",
           "symbol": "SCE::StateNodeParser::parseInitialElement",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/scxml_content_model.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce/src/parsing/ScxmlContentModel.cpp",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -4365,6 +4389,10 @@
         },
         {
           "file": "backends/go/runtime/helpers.go",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/scxml_content_model.rs",
           "kind": "references"
         }
       ],
@@ -22849,6 +22877,12 @@
       "target_kind": "section",
       "target_id": "scxml-3.12.2",
       "reason": "2af5137fd40 moved Engine::bind_lifted_payload into door::admit (backends/rust/runtime/src/door.rs), which both forms of a machine ask; the binding follows it there"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.2",
+      "reason": "SemanticNoStates is deleted; the content-model check in sce/src/parsing/ScxmlContentModel.cpp (outsideContentModel) now refuses an <scxml> with no state child, from the one content-model table"
     }
   ],
   "frames": {},

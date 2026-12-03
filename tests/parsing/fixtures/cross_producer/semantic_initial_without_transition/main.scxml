@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Cross-producer fixture: an <initial> that holds no <transition>. It
+  takes exactly one, which names the default initial state; without it
+  the element was read as nothing. Both producers refuse it at the
+  <initial> tag: key_fragments are ("initial", "transition", the row of
+  the tag), and there is no `actual`, since nothing is written.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p">
+  <state id="p">
+    <initial/>
+    <state id="c"/>
+  </state>
+</scxml>

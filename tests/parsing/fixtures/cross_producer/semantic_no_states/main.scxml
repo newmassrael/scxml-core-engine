@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Cross-producer fixture: a document with no <state>, <parallel> or
-  <final> child. §scxml-3.2 requires one, and both producers must say
-  so rather than reporting a consequence — an `initial` that cannot
-  resolve, or a missing `initial`. key_fragments are ("scxml",
-  "state"): the kind and the collection it requires.
+  <final> child. The Recommendation requires one, and both producers
+  must say so rather than reporting a consequence (an `initial` that
+  cannot resolve, or a missing `initial`). Both refuse it as a breach
+  of the root's content model, at the <scxml> tag: key_fragments are
+  ("scxml", "state,parallel,final", the row of the tag).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s1">
 </scxml>

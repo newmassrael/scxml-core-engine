@@ -26,7 +26,9 @@
 //! - **§3.10.2 `<history>`** — a history pseudostate carries a single
 //!   unconditional `<transition>` naming the default configuration.
 //!   The child is required; without it the pseudostate can never be
-//!   entered.
+//!   entered. A `<history>` holding no `<transition>` is refused by the
+//!   content model (`sce_build::scxml_content_model`); one whose
+//!   `<transition>` names no target, by this validator.
 //! - **§3.10.2 (target side)** — the history default transition's own
 //!   target must resolve like any other transition target.
 
@@ -36,8 +38,9 @@ use std::path::Path;
 use tempfile::tempdir;
 
 use sce_build::compile_scxml_lang_typed;
-use sce_build::forge::error::ForgeError;
+use sce_build::forge::error::{ForgeError, ValidationError};
 use sce_build::generator::Language;
+use sce_build::scxml_content_model::Breach;
 use sce_build::{find_template_dir_for, scxml_semantic::ScxmlSemanticError};
 
 fn write_fixture(dir: &Path, name: &str, content: &str) {
@@ -247,11 +250,13 @@ fn initial_element_target_naming_no_state_is_rejected() {
 #[test]
 fn history_without_default_transition_is_rejected() {
     // W3C SCXML §3.10.2 requires the single unconditional
-    // `<transition>` child. Pre-fix the parser dropped such a history
-    // from the model entirely (`if !default_target.is_empty()`), so
-    // `target="resume"` fell through to `State::Resume` — a variant
-    // the enum never declares, because history pseudostates are not
-    // states.
+    // `<transition>` child, naming the default configuration. Pre-fix
+    // the parser dropped such a history from the model entirely
+    // (`if !default_target.is_empty()`), so `target="resume"` fell
+    // through to `State::Resume` — a variant the enum never declares,
+    // because history pseudostates are not states. The `<transition>`
+    // is written and names no target: a `<history>` holding none is
+    // refused before this check, by the content model (next test).
     let dir = tempdir().expect("tempdir");
     write_fixture(
         dir.path(),
@@ -268,7 +273,7 @@ fn history_without_default_transition_is_rejected() {
       <transition event="next" target="opening"/>
       <transition event="away" target="parked"/>
     </state>
-    <history id="resume" type="shallow"/>
+    <history id="resume" type="shallow"><transition/></history>
   </state>
   <state id="parked">
     <transition event="back" target="resume"/>
@@ -307,7 +312,9 @@ fn history_without_default_transition_is_rejected_even_when_untargeted() {
     // §3.10.2 is a declaration rule, not a use rule: the child is
     // required whether or not any transition names the pseudostate.
     // A use-site-only check would accept this document and leave a
-    // dead pseudostate in the model.
+    // dead pseudostate in the model. The `<history>` holds no
+    // `<transition>` at all, so the content model refuses it, at the
+    // `<history>` tag, before a model is built.
     let dir = tempdir().expect("tempdir");
     write_fixture(
         dir.path(),
@@ -328,12 +335,28 @@ fn history_without_default_transition_is_rejected_even_when_untargeted() {
 "#,
     );
     let err = compile_expect_err(dir.path(), "history_no_default_unused.scxml");
-    match scxml_err(&err) {
-        ScxmlSemanticError::HistoryDefaultTransitionMissing { history_id, .. } => {
-            assert_eq!(history_id, "resume");
-        }
-        other => panic!("expected HistoryDefaultTransitionMissing, got {other:?}"),
-    }
+    let ForgeError::Validation(boxed) = &err.error else {
+        panic!("expected the content model's refusal, got {:?}", err.error);
+    };
+    let ValidationError::OutsideScxmlContentModel(records) = boxed.as_ref() else {
+        panic!("expected the content model's refusal, got {boxed:?}");
+    };
+    let found: Vec<(&str, Option<&str>, u32, &Breach)> = records
+        .iter()
+        .map(|r| (r.parent.as_str(), r.child.as_deref(), r.row, &r.breach))
+        .collect();
+    assert_eq!(
+        found,
+        vec![(
+            "history",
+            None,
+            11,
+            &Breach::Absent {
+                child: "transition".to_string()
+            }
+        )],
+        "the one record stands at the <history> that lacks its <transition>"
+    );
 }
 
 #[test]

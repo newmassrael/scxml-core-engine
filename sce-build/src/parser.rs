@@ -3538,10 +3538,17 @@ impl SCXMLParser {
         // names, and the readers below ask for children by name, so a child
         // written anywhere else was never read: a `<transition>` under
         // `<scxml>` was dropped, with its actions, and the document built
-        // with exit 0 (reported 2026-12-03). Judged here, before the first
-        // read, so the refusal names the element written in the wrong place
-        // rather than whatever its absence breaks further on.
-        crate::scxml_content_model::refuse_outside_content_model(&root, diag_label)?;
+        // with exit 0 (reported 2026-12-03). A child an element requires and
+        // lacks (the `<transition>` of an `<initial>`, the root's every
+        // state) was read as nothing in the same way. Judged here, before the
+        // first read, so the refusal names the element written in the wrong
+        // place, or the one that lacks a child, rather than whatever that
+        // breaks further on.
+        crate::scxml_content_model::refuse_outside_content_model(
+            &root,
+            diag_label,
+            crate::scxml_content_model::Role::Statechart,
+        )?;
 
         // §scxml-3.3.1 + §scxml-3.12.1: check every identifier-bearing
         // attribute against the grammar W3C gives it, while the tree is
@@ -7970,14 +7977,6 @@ fn scxml_children<'a>(
 /// per-name parse loops so the two cannot drift apart.
 const STATE_ELEMENT_TAGS: &[&str] = &["state", "final", "parallel"];
 
-/// The SCXML elements that are executable content, in the order the
-/// specification lists them, for the refusal of any other SCXML element where
-/// executable content stands. `<elseif>` and `<else>` are not listed: only an
-/// `<if>` takes them, and `parse_if_action` reads them there. The list is the
-/// content model's (`crate::scxml_content_model`), whose sweep refuses such an
-/// element before any block is read; the reader's refusal names the same set.
-const EXECUTABLE_CONTENT_ELEMENTS: &[&str] = crate::scxml_content_model::EXECUTABLE_CONTENT;
-
 /// SCXML-namespaced children matching ANY of the given local names, in
 /// document order.
 ///
@@ -8158,9 +8157,15 @@ fn not_executable_content(
     } else {
         &[]
     };
-    let allowed = EXECUTABLE_CONTENT_ELEMENTS
+    // The SCXML elements that are executable content, in the order the
+    // specification lists them. `<elseif>` and `<else>` are not among them:
+    // only an `<if>` takes them, and `parse_if_action` reads them there. The
+    // list is the content model's (`crate::scxml_content_model`), whose sweep
+    // refuses such an element before any block is read, so this refusal names
+    // the same set.
+    let allowed = crate::scxml_content_model::executable_content()
         .iter()
-        .map(|name| (*name).to_string())
+        .cloned()
         .chain(
             SCE_EXECUTABLE_CONTENT
                 .iter()

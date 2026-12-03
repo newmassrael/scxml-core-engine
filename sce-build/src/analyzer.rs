@@ -1247,10 +1247,12 @@ fn can_generate_static_impl(
         // `scxml_exhaustiveness` each document this variant as "the
         // earlier-firing diagnostic that owns the empty-document
         // rejection" and short-circuit on the assumption it fires.
-        // Nothing raised it — the C++ parser did, so the two producers
-        // classified a stateless document differently, and the three
-        // short-circuits were guarding against a case they were told
-        // could not reach them.
+        //
+        // A statechart the parser read never arrives here empty: the
+        // content model refuses a root that holds no state before a model
+        // is built, in both engines (`crate::scxml_content_model`,
+        // `Breach::NoneOf`). This is the refusal of a model built
+        // otherwise, which those three passes still rely on.
         return Err(whole_document(ForgeError::Scxml(Box::new(
             ScxmlSemanticError::NoStates,
         ))));
