@@ -418,6 +418,15 @@ impl RustNames {
     }
 }
 
+/// The names a statechart that imports the seam whose document is named `name`
+/// spells the seam's checked calls and its breach by (docs/adr/0170, the
+/// amendment of order step 6, items 7 and 9): `<Seam>Calls` and `<Seam>Fault`,
+/// as the seam's unit declares them.
+pub(crate) fn seam_caller_names(name: &str) -> (String, String) {
+    let names = RustNames::named(name);
+    (names.calls_trait(), names.fault_type())
+}
+
 /// The names of the Rust unit of a seam that a reader of a body of it reads
 /// the body by (docs/adr/0170, the amendment of order step 3, item 8): each
 /// spelled here as the unit spells it, so the unit and its reader spell it once.

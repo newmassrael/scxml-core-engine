@@ -18,6 +18,11 @@
 //!   (item 1).
 //! - Every lane but Rust, the Interpreter among them, refuses a statechart that
 //!   imports a seam by name (item 11).
+//! - The Rust machine calls the operation through the checked caller its host
+//!   answers for the seam, as the invocation starts, and delivers the result or
+//!   the breach as the start's completion; no invoker is registered for the
+//!   type, no exit cancels the call, and no recording host is written (items 6
+//!   and 9).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -137,6 +142,33 @@ fn run(args: &[&str], doc: &str) -> (bool, String) {
     )
 }
 
+/// `sce-codegen generate -l rust` of `doc` beside the seam: every Rust file it
+/// writes, joined, or what it said when it refused.
+fn generated_rust(doc: &str) -> Result<String, String> {
+    let (dir, path) = written(doc);
+    let out_dir = dir.path().join("out");
+    let output = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "rust", "-o"])
+        .arg(&out_dir)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout));
+    }
+    let mut code = String::new();
+    for entry in std::fs::read_dir(&out_dir).expect("the output directory") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            code.push_str(&std::fs::read_to_string(&path).expect("a generated file"));
+        }
+    }
+    Ok(code)
+}
+
 /// Items 2 and 4: the call is read, its argument held to the parameter, and the
 /// completion's `_event.data.result` typed by the result, a `uint16` the machine
 /// assigns to a `uint16` variable; the Rust lane writes the machine. Red if the
@@ -146,6 +178,46 @@ fn run(args: &[&str], doc: &str) -> (bool, String) {
 fn a_call_of_a_seam_is_read_and_its_completion_typed_by_the_result() {
     let (ok, out) = run(&["check", "-l", "rust"], &caller(RESERVE, WANTED));
     assert!(ok, "the call of stock.reserve is read:\n{out}");
+}
+
+/// Items 6 and 9: the machine's host answers the checked caller of the seam it
+/// imports, by the import's alias, and its `<Machine>Actions` extends that
+/// trait; the start site reads the argument back from the request it held to
+/// the derived record, calls the operation through the caller, and delivers the
+/// result as the completion record's JSON or the fault as the breach naming the
+/// seam. Red if the accessor or the bound is not written, if the site starts a
+/// host invocation instead of calling the seam, or if an invoker, a cancel or a
+/// recorder is written for a call that has none.
+#[test]
+fn the_rust_machine_calls_the_operation_through_its_hosts_caller() {
+    let code = generated_rust(&caller(RESERVE, WANTED)).expect("the Rust machine is written");
+    for needle in [
+        "pub trait CallerSeams {",
+        "fn stock(&mut self) -> &mut dyn super::stock::StockCalls;",
+        "pub trait CallerActions: CallerSeams {",
+        "self.actions.stock().reserve(::sce_rust_runtime::request_field(&request, \"wanted\"))",
+        "engine.complete_seam_call(",
+        "&CallerReserveResult { result }.wire()",
+        "engine.fail_seam_call(",
+        "super::stock::StockFault::Contract { operation, clause } => \
+         ::sce_rust_runtime::SeamBreach::Contract { seam: \"stock\", operation, clause }",
+        "super::stock::StockFault::Timeout { operation, within_us, took_us } => \
+         ::sce_rust_runtime::SeamBreach::Timeout { seam: \"stock\", operation, within_us, took_us }",
+    ] {
+        assert!(code.contains(needle), "the machine writes `{needle}`:\n{code}");
+    }
+    for absent in [
+        "perform_host_invoke",
+        "cancel_host_invoke",
+        "SceSeamInvoker",
+        "CallerHostInvokers",
+        "RecordingCallerActions",
+    ] {
+        assert!(
+            !code.contains(absent),
+            "a call of a seam writes no `{absent}`:\n{code}"
+        );
+    }
 }
 
 /// Item 4: an argument is held to its parameter's type where it is written, as a

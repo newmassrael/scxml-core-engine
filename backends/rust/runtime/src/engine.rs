@@ -6264,6 +6264,57 @@ impl<P: StatePolicy> EngineState<P> {
         }
     }
 
+    /// A call of a seam the machine made as its `<invoke type="sce:seam"
+    /// id="invoke_id">` started answered (docs/adr/0170, the amendment of order
+    /// step 6, item 6): raise `done.invoke.<invoke_id>` with `done_data`, the
+    /// JSON of the call's completion record, as `_event.data`.
+    ///
+    /// The call ends where it starts, so its completion is delivered as an
+    /// immediate completion of a host-run invocation is: on the external queue,
+    /// with `_event.invokeid` the invocation's id. It is stamped as one, so
+    /// the guard that refuses a completion of a host-run invocation raised any
+    /// other way (`StatePolicy::HOST_INVOKE_IDS`) admits it. Called from the
+    /// generated start site, which is why it is public.
+    #[cfg(feature = "std")]
+    pub fn complete_seam_call(&mut self, invoke_id: &str, done_data: &str) {
+        let event_name = crate::invoke::create_done_invoke_event_name(invoke_id);
+        self.deliver_seam_call_outcome(&event_name, invoke_id, done_data);
+    }
+
+    /// A call of a seam the machine made as its `<invoke type="sce:seam"
+    /// id="invoke_id">` started broke the operation's contract (docs/adr/0170,
+    /// the amendment of order step 6, items 5 and 6): raise
+    /// `error.seam.contract` or `error.seam.timeout`, as `breach` says, on the
+    /// external queue with `_event.invokeid` the invocation's id, in place of
+    /// the completion the call did not make. Called from the generated start
+    /// site, which is why it is public.
+    #[cfg(feature = "std")]
+    pub fn fail_seam_call(
+        &mut self,
+        invoke_id: &str,
+        breach: crate::host_processor::SeamBreach<'_>,
+    ) {
+        self.deliver_seam_call_outcome(breach.event_name(), invoke_id, &breach.data());
+    }
+
+    /// Queue `event_name`, the outcome of the call of a seam made as
+    /// `invoke_id` started, with `data` as its `_event.data`.
+    #[cfg(feature = "std")]
+    fn deliver_seam_call_outcome(&mut self, event_name: &str, invoke_id: &str, data: &str) {
+        let mut metadata = EventMetadata::external("");
+        metadata.data = crate::sce_string_from_str(data);
+        // The outcome is an event of the invocation, so `_event.invokeid` is its id.
+        metadata.invoke_id = crate::sce_string_from_str(invoke_id);
+        // A token of its own, as a start's completion carries its start's: the
+        // engine raised it, and no host could.
+        self.count_host_invoke_tokens_with_attached_inbox();
+        metadata.host_invoke_token = Some(self.host_processors.issue_token());
+        self.count_host_invoke_tokens_with_attached_inbox();
+        if let Some(meta) = Self::arriving_event(event_name, metadata) {
+            self.enqueue_external(meta);
+        }
+    }
+
     /// Whether a handler is registered for `processor_type`.
     ///
     /// The generated send site asks this to tell a processor that ran

@@ -1682,6 +1682,18 @@ fn render_with_options(
         payload_events: BTreeSet::new(),
     };
     let mut any = !child_hosts.is_empty() || !inputs.is_empty();
+    // docs/adr/0170, the amendment of order step 6, item 9: a Rust machine that
+    // imports a seam calls it through its host, whose interface extends the trait
+    // of the checked callers of the seams it imports; only Rust calls a seam
+    // (item 11), and every other lane refused the machine before rendering.
+    let seams_name =
+        crate::forge::seam_call::rust_seams_trait_name(&format!("{symbol_prefix}{machine_name}"));
+    let seams = if lang == Language::Rust {
+        crate::forge::seam_call::rust_seams_trait(model, &seams_name)
+    } else {
+        String::new()
+    };
+    any |= !seams.is_empty();
 
     for block in model.content_blocks_mut() {
         let transition = match block.content {
@@ -1733,9 +1745,19 @@ fn render_with_options(
         .chain(inputs.iter().map(|input| input.method.clone()))
         .collect();
     let has_duty = document_has_duties(model);
+    let supertrait = (!seams.is_empty()).then_some(seams_name.as_str());
     let (interface_def, interface_name) = if any {
         (
-            build_interface(lang, &name, &sigs, &child_hosts, has_duty, &inputs),
+            seams.clone()
+                + &build_interface(
+                    lang,
+                    &name,
+                    supertrait,
+                    &sigs,
+                    &child_hosts,
+                    has_duty,
+                    &inputs,
+                ),
             name,
         )
     } else {
@@ -1743,8 +1765,10 @@ fn render_with_options(
     };
     // Kotlin's recording host rides inside its interface definition; Rust's is
     // apart, because it holds its calls in a `Vec` and the template emits it
-    // only where `alloc` is.
-    let recording_def = if any && lang == Language::Rust {
+    // only where `alloc` is. A machine that imports a seam has none: a recorder
+    // holds no checked caller to answer a seam's accessor with
+    // (docs/adr/0170, the amendment of order step 6, item 9).
+    let recording_def = if any && lang == Language::Rust && seams.is_empty() {
         rust_recording_host(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
     } else {
         String::new()
@@ -2323,6 +2347,7 @@ fn guard_payload(
 fn build_interface(
     lang: Language,
     interface_name: &str,
+    supertrait: Option<&str>,
     sigs: &BTreeMap<String, Signature>,
     children: &[ChildHost],
     has_duty: bool,
@@ -2389,8 +2414,11 @@ fn build_interface(
                     input.id, input.method, input.ty
                 ));
             }
+            // docs/adr/0170, the amendment of order step 6, item 9: the host of a
+            // machine that imports a seam answers the seam's checked caller too.
+            let bound = supertrait.map_or_else(String::new, |seams| format!(": {seams}"));
             format!(
-                "{}pub trait {interface_name} {{\n{associated}{methods}}}\n",
+                "{}pub trait {interface_name}{bound} {{\n{associated}{methods}}}\n",
                 doc("/// ")
             )
         }
@@ -3415,8 +3443,9 @@ mod tests {
     #[test]
     fn the_realization_is_declared_only_where_the_machine_has_a_duty() {
         for lang in crate::forge::codegen_matrix::emitting(ForgeKind::Statechart) {
-            let with = build_interface(lang, "MActions", &BTreeMap::new(), &[], true, &[]);
-            let without = build_interface(lang, "MActions", &BTreeMap::new(), &[], false, &[]);
+            let with = build_interface(lang, "MActions", None, &BTreeMap::new(), &[], true, &[]);
+            let without =
+                build_interface(lang, "MActions", None, &BTreeMap::new(), &[], false, &[]);
             let member = realization_member(lang);
             assert!(with.contains(member.trim_end()), "{lang:?}:\n{with}");
             assert!(!without.contains("ealization"), "{lang:?}:\n{without}");
@@ -3461,6 +3490,7 @@ mod tests {
         let c = build_interface(
             Language::C11,
             "m_actions_t",
+            None,
             &BTreeMap::new(),
             &[],
             false,
@@ -3476,6 +3506,7 @@ mod tests {
         let cpp = build_interface(
             Language::Cpp,
             "MActions",
+            None,
             &BTreeMap::new(),
             &[],
             false,
@@ -3550,6 +3581,7 @@ mod tests {
         let kotlin = build_interface(
             Language::Kotlin,
             "MActions",
+            None,
             &BTreeMap::new(),
             &[],
             false,
@@ -3573,6 +3605,7 @@ mod tests {
         let swift = build_interface(
             Language::Swift,
             "MActions",
+            None,
             &BTreeMap::new(),
             &[],
             false,
@@ -3601,6 +3634,7 @@ mod tests {
         let kotlin = build_interface(
             Language::Kotlin,
             "MActions",
+            None,
             &BTreeMap::new(),
             &[],
             true,
@@ -3794,7 +3828,7 @@ mod tests {
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Kotlin, "MActions", &sigs, &[], false, &[]);
+        let out = build_interface(Language::Kotlin, "MActions", None, &sigs, &[], false, &[]);
         assert!(
             out.contains("class RecordingMActions : MActions {"),
             "the recorder implements the interface it is generated from:\n{out}"
@@ -3826,7 +3860,15 @@ mod tests {
         }];
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Kotlin, "MActions", &sigs, &children, false, &[]);
+        let out = build_interface(
+            Language::Kotlin,
+            "MActions",
+            None,
+            &sigs,
+            &children,
+            false,
+            &[],
+        );
         assert!(
             out.contains("    fun resetSlot()\n    fun actionsForWorker(): WorkerActions\n}"),
             "the acts, then the operation that answers a child's host:\n{out}"
@@ -3847,7 +3889,7 @@ mod tests {
             "the question is recorded, then answered:\n{out}"
         );
         // A parent with no child to answer for is as it was.
-        let plain = build_interface(Language::Kotlin, "MActions", &sigs, &[], false, &[]);
+        let plain = build_interface(Language::Kotlin, "MActions", None, &sigs, &[], false, &[]);
         assert!(!plain.contains("Source"), "{plain}");
     }
 
@@ -3862,7 +3904,15 @@ mod tests {
         }];
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Python, "MActions", &sigs, &children, false, &[]);
+        let out = build_interface(
+            Language::Python,
+            "MActions",
+            None,
+            &sigs,
+            &children,
+            false,
+            &[],
+        );
         let act = out.find("def reset_slot(self) -> None:").expect(&out);
         let factory = out
             .find("def actions_for_worker(self) -> \"WorkerActions\":")
@@ -3871,7 +3921,7 @@ mod tests {
             act < factory,
             "the acts, then the operation that answers a child's host:\n{out}"
         );
-        let plain = build_interface(Language::Python, "MActions", &sigs, &[], false, &[]);
+        let plain = build_interface(Language::Python, "MActions", None, &sigs, &[], false, &[]);
         assert!(!plain.contains("actions_for"), "{plain}");
     }
 
@@ -3895,7 +3945,15 @@ mod tests {
         }];
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Cpp, "MActions", &sigs, &children, false, &[]);
+        let out = build_interface(
+            Language::Cpp,
+            "MActions",
+            None,
+            &sigs,
+            &children,
+            false,
+            &[],
+        );
         let act = out.find("virtual void resetSlot() = 0;").expect(&out);
         let factory = out
             .find("virtual ::SCE::Generated::worker::WorkerActions& actionsForWorker() = 0;")
@@ -3904,7 +3962,7 @@ mod tests {
             act < factory,
             "the acts, then the operation that answers a child's host:\n{out}"
         );
-        let plain = build_interface(Language::Cpp, "MActions", &sigs, &[], false, &[]);
+        let plain = build_interface(Language::Cpp, "MActions", None, &sigs, &[], false, &[]);
         assert!(!plain.contains("actionsFor"), "{plain}");
     }
 
@@ -3926,7 +3984,15 @@ mod tests {
         );
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::C11, "m_actions_t", &sigs, &children, false, &[]);
+        let out = build_interface(
+            Language::C11,
+            "m_actions_t",
+            None,
+            &sigs,
+            &children,
+            false,
+            &[],
+        );
         let act = out
             .find("void (*reset_slot)(void *user_data);")
             .expect(&out);
@@ -3937,7 +4003,7 @@ mod tests {
             act < factory,
             "the acts, then the operation that answers a child's host:\n{out}"
         );
-        let plain = build_interface(Language::C11, "m_actions_t", &sigs, &[], false, &[]);
+        let plain = build_interface(Language::C11, "m_actions_t", None, &sigs, &[], false, &[]);
         assert!(!plain.contains("actions_for"), "{plain}");
     }
 
@@ -4061,7 +4127,15 @@ mod tests {
         );
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Rust, "MActions", &sigs, &children, false, &[]);
+        let out = build_interface(
+            Language::Rust,
+            "MActions",
+            None,
+            &sigs,
+            &children,
+            false,
+            &[],
+        );
         assert!(
             out.contains(
                 "pub trait MActions {\n    type ActionsForWorker: super::worker_sm::WorkerActions + 'static;\n"
@@ -4097,8 +4171,26 @@ mod tests {
             ),
             "the question is recorded, then answered:\n{recording}"
         );
-        let plain = build_interface(Language::Rust, "MActions", &sigs, &[], false, &[]);
+        let plain = build_interface(Language::Rust, "MActions", None, &sigs, &[], false, &[]);
         assert!(!plain.contains("type "), "{plain}");
+    }
+
+    /// docs/adr/0170, the amendment of order step 6, item 9: the host of a Rust
+    /// machine that imports a seam extends the trait of the seams' checked
+    /// callers, so a value of the one answers the other. Red if the bound is not
+    /// written.
+    #[test]
+    fn a_rust_host_extends_the_seams_its_machine_imports() {
+        let out = build_interface(
+            Language::Rust,
+            "MActions",
+            Some("MSeams"),
+            &BTreeMap::new(),
+            &[],
+            false,
+            &[],
+        );
+        assert!(out.contains("pub trait MActions: MSeams {\n"), "{out}");
     }
 
     /// `show(day, note, blob, urgent)`, each argument one that may be absent
@@ -4151,7 +4243,7 @@ mod tests {
                  std::optional<std::vector<uint8_t>> blob, std::optional<bool> urgent) = 0;\n",
             ),
         ] {
-            let out = build_interface(lang, "MActions", &sigs, &[], false, &[]);
+            let out = build_interface(lang, "MActions", None, &sigs, &[], false, &[]);
             assert!(out.contains(declared), "{lang:?}:\n{out}");
         }
     }
@@ -4171,7 +4263,7 @@ mod tests {
                 ("ratio".to_string(), optional(SceType::Float64)),
             ],
         );
-        let out = build_interface(Language::C11, "m_actions_t", &sigs, &[], false, &[]);
+        let out = build_interface(Language::C11, "m_actions_t", None, &sigs, &[], false, &[]);
         assert!(
             out.contains(
                 "    void (*show)(void *user_data, sce_optional_int32_t day, \
@@ -4198,7 +4290,7 @@ mod tests {
         ] {
             assert!(rust.contains(needle), "`{needle}` in:\n{rust}");
         }
-        let kotlin = build_interface(Language::Kotlin, "MActions", &sigs, &[], false, &[]);
+        let kotlin = build_interface(Language::Kotlin, "MActions", None, &sigs, &[], false, &[]);
         for needle in [
             "data class Show(val day: Int?, val note: String?, val blob: List<Byte>?, \
              val urgent: Boolean?) : Call",

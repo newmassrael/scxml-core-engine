@@ -740,6 +740,45 @@
 {% if state.invokes | host_invoker %}
 {% for invoke_info in state.invokes | host_invoker %}
             if pending.document_id == "{{ invoke_info.invoke_id }}" {
+{% if invoke_info.invoke_id in seam_call_sites %}
+{% set seam_call = seam_call_sites[invoke_info.invoke_id] %}
+                // docs/adr/0170, the amendment of order step 6, items 4 to 6: a
+                // call of `{{ seam_call.written }}` through the seam's checked
+                // caller the host holds. Each argument is held to its parameter
+                // as a typed request's field is, and one that does not fit calls
+                // nothing; the call ends where it starts, and its result, or its
+                // breach, is this start's completion.
+{% if invoke_info.params %}
+                let mut host_invoke_params = std::collections::HashMap::<String, Vec<String>>::new();
+                #[allow(unused_mut)]
+                let mut request_refused = false;
+{% set request_checks = host_invoke_request_checks[invoke_info.invoke_id] %}
+{% for param in invoke_info.params %}
+{{ collect_typed_param_into(param, request_checks[param.name], model, 'host_invoke_params', machine_name) }}
+{% endfor %}
+                if request_refused {
+                    continue;
+                }
+                let request = sce_rust_runtime::HostInvokeRequest {
+                    processor_type: "{{ invoke_info.invoke_type | escape_rust }}".to_string(),
+                    invoke_id: "{{ invoke_info.invoke_id | escape_rust }}".to_string(),
+                    params: host_invoke_params,
+                    ..Default::default()
+                };
+{% endif %}
+                let answer = self.actions.{{ seam_call.accessor }}().{{ seam_call.method }}({{ seam_call.args }});
+                match answer {
+                    Ok(result) => engine.complete_seam_call(
+                        "{{ invoke_info.invoke_id | escape_rust }}",
+                        &{{ seam_call.result_type }} { result }.wire(),
+                    ),
+                    Err(fault) => engine.fail_seam_call(
+                        "{{ invoke_info.invoke_id | escape_rust }}",
+                        {{ seam_call.breach }},
+                    ),
+                }
+                continue;
+{% else %}
                 // §scxml-6.4.1: the host declared this `type`, so start the
                 // invocation rather than refusing it. The id handed over is
                 // the DOCUMENT's, not the per-instance one the defer queue
@@ -929,6 +968,7 @@
                     engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, "<invoke> names an invoker the host declared but never registered");
                 }
                 continue;
+{% endif %}
             }
 {% endfor %}
 {% endif %}

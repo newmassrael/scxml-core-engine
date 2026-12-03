@@ -20,7 +20,9 @@
                     &mut self.pending_invokes,
                     {{ machine_name }}State::{{ state_id | to_state_variant }},
                 );
-{% for invoke_info in state.invokes | host_invoker %}
+{% for invoke_info in state.invokes | host_invoker if invoke_info.invoke_id not in (seam_call_sites or {}) %}
+{# A call of a seam ended where it started (docs/adr/0170, the amendment of
+   order step 6, item 6), so its state's exit has nothing to cancel. #}
                 // §scxml-6.4: the host's invocation ends with the state that
                 // started it. Unconditional here: the engine knows whether
                 // this one ever started and stays silent when it did not, so

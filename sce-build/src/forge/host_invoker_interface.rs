@@ -293,7 +293,6 @@ pub fn render_rust(
     }
     let mut records = String::new();
     for invoke in &typed {
-        let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
         for (record, what, role) in records_of(invoke) {
             if let Some(schema) = record {
                 let derives = if holds_an_enum(schema) {
@@ -303,7 +302,8 @@ pub fn render_rust(
                 };
                 records.push_str(&format!(
                     "/// {role} `<invoke id=\"{id}\">`\n/// with (SCE Accepted Subset \u{a7}2.12).\n\
-#[derive({derives})]\npub struct {machine_name}{pascal}{what} {{\n{fields}}}\n\n",
+#[derive({derives})]\npub struct {name} {{\n{fields}}}\n\n",
+                    name = rust_record_type(machine_name, invoke.field_suffix, what),
                     id = invoke.invoke_id,
                     fields = schema
                         .fields
@@ -325,7 +325,13 @@ pub fn render_rust(
     let mut interfaces = String::new();
     let mut ext_methods = String::new();
     let mut ext_impls = String::new();
-    for (invoke_type, invokes) in &by_type(&typed) {
+    // A call of a seam is made by the machine itself, through the seam's checked
+    // caller its host holds (docs/adr/0170, the amendment of order step 6, item
+    // 9), so no invoker serves its type: only its records are written above.
+    for (invoke_type, invokes) in by_type(&typed)
+        .iter()
+        .filter(|(invoke_type, _)| **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE)
+    {
         let type_pascal = filters::to_pascal_case(invoke_type.to_string());
         let type_snake = filters::to_snake_case(invoke_type.to_string());
         let trait_name = format!("{machine_name}{type_pascal}Invoker");
@@ -400,12 +406,7 @@ invoker\n                        .start_{snake}({typed_arg}request.token){answer
                 "                \"{id}\" => {{\n                    invoker.cancel_{snake}(cancel.token);\n                    None\n                }}\n"
             ));
             if let Some(schema) = invoke.result {
-                records.push_str(&format!(
-                    "impl {machine_name}{pascal}Result {{\n    \
-/// The JSON `done.invoke.{id}` carries this record as.\n    \
-pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {}\n    }}\n}}\n\n",
-                    crate::forge::generator::rust_record_wire(&schema.fields, "self", "        ")
-                ));
+                records.push_str(&result_wire(machine_name, invoke, schema));
                 ext_methods.push_str(&format!(
                     "    /// Complete `<invoke id=\"{id}\">`'s start `token` with its record —\n    \
 /// `complete_host_invoke` with the record's JSON, so a stale or unknown\n    \
@@ -468,12 +469,50 @@ self.register_invoker(\"{invoke_type}\", move |event| match event {{\n          
 {cancel_arms}                _ => {cancel_rest},\n            }},\n        }});\n    }}\n"
         ));
     }
+    // The machine completes a call of a seam with the JSON of its completion
+    // record, as a host completes a typed invocation.
+    for invoke in typed
+        .iter()
+        .filter(|invoke| invoke.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE)
+    {
+        if let Some(schema) = invoke.result {
+            records.push_str(&result_wire(machine_name, invoke, schema));
+        }
+    }
+    // A document whose every typed invocation calls a seam has no invoker to
+    // register, nor any invocation a host completes.
+    if ext_methods.is_empty() {
+        return format!("{records}{interfaces}");
+    }
 
     format!(
         "{records}{interfaces}/// Registration and typed completion for this document's typed host-run\n\
 /// invokes. Bring into scope with `use …::{machine_name}HostInvokers;`.\n\
 pub trait {machine_name}HostInvokers {{\n{ext_methods}}}\n\n\
 impl{policy_generics_decl} {machine_name}HostInvokers for ::sce_rust_runtime::Engine<{machine_name}Policy{policy_generics_use}> {{\n{ext_impls}}}\n"
+    )
+}
+
+/// The Rust type of the record `what` (`Request` or `Result`) of the typed
+/// invocation whose identifier is `field_suffix`, in the machine
+/// `machine_name`: `<Machine><Invoke>Request` or `<Machine><Invoke>Result`.
+pub(crate) fn rust_record_type(machine_name: &str, field_suffix: &str, what: &str) -> String {
+    format!(
+        "{machine_name}{}{what}",
+        filters::to_pascal_case(field_suffix.to_string())
+    )
+}
+
+/// The `wire` of the completion record `schema` of the typed invocation
+/// `invoke`: the JSON `done.invoke.<id>` carries the record as.
+fn result_wire(machine_name: &str, invoke: &TypedHostInvoke<'_>, schema: &EntrySchema) -> String {
+    format!(
+        "impl {} {{\n    \
+/// The JSON `done.invoke.{}` carries this record as.\n    \
+pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {}\n    }}\n}}\n\n",
+        rust_record_type(machine_name, invoke.field_suffix, "Result"),
+        invoke.invoke_id,
+        crate::forge::generator::rust_record_wire(&schema.fields, "self", "        ")
     )
 }
 

@@ -4841,6 +4841,10 @@ fn render_rust(
     );
     let host_invoke_request_checks =
         crate::forge::host_invoker_interface::rust_request_checks(model);
+    // docs/adr/0170, the amendment of order step 6, items 4 to 6: what the start
+    // site of each call of a seam calls, by the invocation's id; empty for a
+    // document that calls no seam.
+    let seam_call_sites = crate::forge::seam_call::rust_call_sites(model, &machine_name);
 
     // An `In()` is asked of the engine, which keeps the configuration.
     register_rust_dynamic_filters(env, model, &machine_name);
@@ -4975,6 +4979,7 @@ fn render_rust(
         event_payload_compiled_lends => &payload.compiled_lends,
         host_invoker_interface => &host_invoker_interface,
         host_invoke_request_checks => &host_invoke_request_checks,
+        seam_call_sites => &seam_call_sites,
         answer_schemas => answer_schemas_context(model, Language::Rust),
         has_native_actions => native.any,
         has_native_duties => native.has_duty,

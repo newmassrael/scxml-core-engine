@@ -9716,8 +9716,11 @@ fn populate_child_metadata_from_model(
     common.child_receives = common
         .child_is_static
         .then(|| crate::model::ChildReceives::of(child_model));
+    // docs/adr/0170, the amendment of order step 6, item 9: a child that imports a
+    // seam calls it through its host as it performs an act.
     common.child_declares_host_acts = common.child_is_static
-        && crate::forge::native_action::document_has_native_actions(child_model);
+        && (crate::forge::native_action::document_has_native_actions(child_model)
+            || !child_model.imported_seams.is_empty());
     common.child_declares_host_duties = common.child_declares_host_acts
         && crate::forge::native_action::document_has_duties(child_model);
     // docs/adr/0108, D8: whether the child takes the seed of its maps at its

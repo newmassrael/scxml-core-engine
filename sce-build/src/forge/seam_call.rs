@@ -15,7 +15,7 @@
 //! </invoke>
 //! ```
 //!
-//! The build does four things with it:
+//! The build does five things with it:
 //!
 //! - **It refuses what a call cannot be** (item 3): its shape where the
 //!   `<invoke>` is written ([`read`]), and what it names where the imports
@@ -35,6 +35,10 @@
 //!   serves (`crate::host_processor_analyzer::declare_host_surfaces`, item 2), with
 //!   the two events a breach of the operation's contract raises, [`CONTRACT_EVENT`]
 //!   and [`TIMEOUT_EVENT`] (items 5 and 6).
+//! - **It writes the Rust call** (items 6 and 9): the machine's host answers the
+//!   checked caller of each seam it imports (`rust_seams_trait`), and the start
+//!   site calls the operation through it and delivers its result or its breach
+//!   as the start's completion (`rust_call_sites`).
 //! - **It refuses a lane that calls no seam** ([`refuse_unserved`], item 11):
 //!   Rust calls one; every other backend, and the Interpreter, refuses the
 //!   machine by name at the import, as does a Rust machine whose seam the build
@@ -662,6 +666,117 @@ fn record(
         lineage: Default::default(),
     };
     (alias.to_string(), schema, scoped)
+}
+
+/// The Rust unit of `seam`, as a machine that imports it names it: the
+/// machine's sibling, `super::<snake>` (item 1).
+fn rust_unit(seam: &SeamModel) -> String {
+    format!(
+        "super::{}",
+        crate::filters::to_snake_case(seam.name.clone())
+    )
+}
+
+/// The accessor of `<Machine>Seams` that answers the checked caller of the seam
+/// imported as `alias` (item 9): the alias, as a Rust method is spelled.
+fn rust_accessor(alias: &str) -> String {
+    crate::filters::to_snake_case(alias.to_string())
+}
+
+/// The name of the trait of the seams the machine `machine_name` imports,
+/// `<Machine>Seams` (item 9), which its `<Machine>Actions` extends.
+pub(crate) fn rust_seams_trait_name(machine_name: &str) -> String {
+    format!("{machine_name}Seams")
+}
+
+/// The trait `trait_name` ([`rust_seams_trait_name`]) of the seams `model`
+/// imports (item 9): one accessor per import, by its alias, answering the
+/// seam's checked caller, `&mut dyn <Seam>Calls`. The accessor answers the
+/// caller and not the operations' trait, which is generic over the world and
+/// implemented by bodies: the machine needs one checked caller of each seam,
+/// and the host holds it, so an invocation and an action of one seam reach one
+/// body. Empty when `model` imports no seam.
+pub(crate) fn rust_seams_trait(model: &SCXMLModel, trait_name: &str) -> String {
+    if model.imported_seams.is_empty() {
+        return String::new();
+    }
+    let accessors: String = model
+        .imported_seams
+        .values()
+        .map(|imported| {
+            let (calls, _) = crate::forge::generator::seam_caller_names(&imported.seam.name);
+            format!(
+                "    /// The checked caller of the seam `{}`, imported as `{}`.\n    \
+                 fn {}(&mut self) -> &mut dyn {}::{calls};\n",
+                imported.seam.name,
+                imported.alias,
+                rust_accessor(&imported.alias),
+                rust_unit(&imported.seam)
+            )
+        })
+        .collect();
+    format!(
+        "/// The seams this machine imports, each by the checked caller the machine\n\
+         /// calls it through (docs/adr/0170, the amendment of order step 6, item 9).\n\
+         pub trait {trait_name} {{\n{accessors}}}\n\n"
+    )
+}
+
+/// The Rust expression that makes `fault`, the `<Seam>Fault` the checked
+/// caller of `seam` answered, the runtime's `SeamBreach`, which names the seam
+/// by its document's name (item 5).
+pub(crate) fn rust_breach(seam: &SeamModel, fault: &str) -> String {
+    let (_, fault_type) = crate::forge::generator::seam_caller_names(&seam.name);
+    let fault_type = format!("{}::{fault_type}", rust_unit(seam));
+    let name = format!("{:?}", seam.name);
+    format!(
+        "match {fault} {{ \
+         {fault_type}::Contract {{ operation, clause }} => \
+         ::sce_rust_runtime::SeamBreach::Contract {{ seam: {name}, operation, clause }}, \
+         {fault_type}::Timeout {{ operation, within_us, took_us }} => \
+         ::sce_rust_runtime::SeamBreach::Timeout {{ seam: {name}, operation, within_us, took_us }} }}"
+    )
+}
+
+/// What the Rust start site of each call of a seam `model` makes writes
+/// (items 4 to 6), by the invocation's id: `written`, the operation as
+/// `sce:operation` names it; `accessor` and `method`, the accessor of
+/// `<Machine>Seams` and the method of `<Seam>Calls` the call goes through;
+/// `args`, each parameter read back from the request the start site held to
+/// the derived request record, in the operation's order; `result_type`, the
+/// completion record, whose `wire` the result is delivered as; and `breach`,
+/// the breach a fault named `fault` raises ([`rust_breach`]).
+pub(crate) fn rust_call_sites(
+    model: &SCXMLModel,
+    machine_name: &str,
+) -> BTreeMap<String, serde_json::Value> {
+    crate::forge::standard_host::host_invokes(model)
+        .filter_map(|info| {
+            let call = info.seam_call.as_deref()?;
+            let imported = model.imported_seams.get(&call.alias)?;
+            let args = call
+                .params
+                .iter()
+                .map(|(name, _)| format!("::sce_rust_runtime::request_field(&request, {name:?})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some((
+                info.base.invoke_id.clone(),
+                serde_json::json!({
+                    "written": format!("{}.{}", call.alias, call.operation),
+                    "accessor": rust_accessor(&call.alias),
+                    "method": crate::filters::to_snake_case(call.operation.clone()),
+                    "args": args,
+                    "result_type": crate::forge::host_invoker_interface::rust_record_type(
+                        machine_name,
+                        &info.base.field_suffix,
+                        "Result",
+                    ),
+                    "breach": rust_breach(&imported.seam, "fault"),
+                }),
+            ))
+        })
+        .collect()
 }
 
 /// Whether `model` makes a call of a seam: what the build serves

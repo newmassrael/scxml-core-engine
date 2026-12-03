@@ -218,6 +218,87 @@ pub const RESERVED_TYPE_PREFIX: &str = "sce:";
 /// router the host registers — see `EngineState::register_mesh_router`.
 pub const MESH_PROCESSOR_TYPE: &str = "sce:mesh";
 
+/// The event a machine receives when a call it made of a seam broke a clause
+/// of the operation's contract the call checks (docs/adr/0170, the amendment of
+/// order step 6, item 5).
+pub const SEAM_CONTRACT_EVENT: &str = "error.seam.contract";
+
+/// The event a machine receives when a call it made of a seam returned later
+/// than the operation's `<sce:returns within>` (docs/adr/0170, the amendment of
+/// order step 6, item 5).
+pub const SEAM_TIMEOUT_EVENT: &str = "error.seam.timeout";
+
+/// A breach of a seam's contract at a call a machine made (docs/adr/0170, the
+/// amendment of order step 6, item 5): which event the machine receives for it,
+/// and what its `_event.data` says. The generated machine builds it from the
+/// fault its seam's checked caller answered, naming the seam by its document's
+/// name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeamBreach<'a> {
+    /// A clause of the operation `operation` that reads only its parameters
+    /// and its result did not hold of the call: `clause` as the seam's
+    /// document writes it, after `requires` or `ensures`.
+    Contract {
+        /// The name of the seam's document.
+        seam: &'a str,
+        /// The operation called.
+        operation: &'a str,
+        /// The clause that did not hold, after `requires` or `ensures`.
+        clause: &'a str,
+    },
+    /// The operation `operation` returned `took_us` microseconds after it was
+    /// called, later than the `within_us` its contract allows.
+    Timeout {
+        /// The name of the seam's document.
+        seam: &'a str,
+        /// The operation called.
+        operation: &'a str,
+        /// The microseconds the operation's `<sce:returns within>` allows.
+        within_us: u64,
+        /// The microseconds the call took, by the deployment's clock.
+        took_us: u64,
+    },
+}
+
+impl SeamBreach<'_> {
+    /// The event the breach raises: [`SEAM_CONTRACT_EVENT`] or
+    /// [`SEAM_TIMEOUT_EVENT`].
+    pub fn event_name(&self) -> &'static str {
+        match self {
+            Self::Contract { .. } => SEAM_CONTRACT_EVENT,
+            Self::Timeout { .. } => SEAM_TIMEOUT_EVENT,
+        }
+    }
+
+    /// The breach's `_event.data`, a JSON object: `{"seam", "operation",
+    /// "clause"}` for a broken clause, `{"seam", "operation", "within_us",
+    /// "took_us"}` for a late return.
+    pub fn data(&self) -> String {
+        match self {
+            Self::Contract {
+                seam,
+                operation,
+                clause,
+            } => format!(
+                "{{\"seam\":{},\"operation\":{},\"clause\":{}}}",
+                crate::json::quote(seam),
+                crate::json::quote(operation),
+                crate::json::quote(clause)
+            ),
+            Self::Timeout {
+                seam,
+                operation,
+                within_us,
+                took_us,
+            } => format!(
+                "{{\"seam\":{},\"operation\":{},\"within_us\":{within_us},\"took_us\":{took_us}}}",
+                crate::json::quote(seam),
+                crate::json::quote(operation)
+            ),
+        }
+    }
+}
+
 /// The `<invoke type>` a Mesh request/reply is: SCE_MESH.md §mesh-9.5's
 /// `sce:mesh-rpc`, run by the host's Mesh router like any host-run invoke —
 /// see `EngineState::register_mesh_rpc_invoker`.
@@ -790,8 +871,7 @@ impl HostProcessorRegistry {
         if !self.invoker_is_registered(&request.processor_type) {
             return None;
         }
-        let token = self.next_token;
-        self.next_token = self.next_token.wrapping_add(1);
+        let token = self.issue_token();
         request.token = token;
         if !request.restarted {
             request.start = match self
@@ -827,6 +907,16 @@ impl HostProcessorRegistry {
     /// The invocations running now, ordered by `(type, id)`.
     pub(crate) fn running(&self) -> impl Iterator<Item = &StartedInvoke> {
         self.started.values()
+    }
+
+    /// A token no start of this registry has had or will have: the next one,
+    /// taken. A start takes one, and so does the completion of a call of a
+    /// seam, which is admitted as a host-run invocation's is
+    /// (`EngineState::complete_seam_call`).
+    pub(crate) fn issue_token(&mut self) -> u64 {
+        let token = self.next_token;
+        self.next_token = self.next_token.wrapping_add(1);
+        token
     }
 
     /// The token the next start receives.
@@ -1260,5 +1350,44 @@ mod tests {
         ]);
         let read: Vec<(&str, u64)> = registry.starts().collect();
         assert_eq!(read, [("Fetch", 1), ("fetch", 4), ("watch", 5)]);
+    }
+
+    /// docs/adr/0170, the amendment of order step 6, item 5: a breach of a
+    /// seam's contract at a call raises the event of its kind, and its data
+    /// names the seam, the operation and the clause, or the time the call was
+    /// due in and took. Red if a key is renamed or the two events are swapped.
+    #[test]
+    fn a_seam_breach_names_its_event_and_what_broke() {
+        let broken = super::SeamBreach::Contract {
+            seam: "stock",
+            operation: "reserve",
+            clause: "requires open",
+        };
+        assert_eq!(broken.event_name(), "error.seam.contract");
+        assert_eq!(
+            broken.data(),
+            r#"{"seam":"stock","operation":"reserve","clause":"requires open"}"#
+        );
+        let late = super::SeamBreach::Timeout {
+            seam: "stock",
+            operation: "reserve",
+            within_us: 500,
+            took_us: 812,
+        };
+        assert_eq!(late.event_name(), "error.seam.timeout");
+        assert_eq!(
+            late.data(),
+            r#"{"seam":"stock","operation":"reserve","within_us":500,"took_us":812}"#
+        );
+    }
+
+    /// A token the registry issues is one no start has had: the next start
+    /// takes the one after it. Red if issuing a token does not advance the
+    /// count a start takes its token from.
+    #[test]
+    fn the_next_start_takes_the_token_after_an_issued_one() {
+        let mut registry = HostProcessorRegistry::default();
+        let issued = registry.issue_token();
+        assert_eq!(registry.next_token(), issued + 1);
     }
 }
