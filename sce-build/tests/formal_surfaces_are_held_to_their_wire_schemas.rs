@@ -95,6 +95,9 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
     refused("a count that is not a number", &|v| {
         v["models"][0]["runs"][0]["states"] = serde_json::json!("7")
     });
+    refused("a depth that is not a number", &|v| {
+        v["models"][0]["runs"][0]["depth"] = serde_json::json!("4")
+    });
     let inductive = serde_json::json!([{"invariant": "Ind", "implies": ["Safe"], "runs": [
         {"config": "M.cfg", "expect": "holds"},
         {"config": "M_without.cfg", "expect": "violates", "obligation": "step", "without": "Part"},

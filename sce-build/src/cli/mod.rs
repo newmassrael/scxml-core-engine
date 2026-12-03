@@ -16988,10 +16988,10 @@ enum FormalCommand {
     /// (docs/adr/0115, D5 and D9).
     ///
     /// The modules and configurations are the ones beside the manifest. A run
-    /// that holds must explore exactly the distinct states it records; a run
-    /// that takes a part out must find the violation it names; a promise, a
-    /// progress and what must stay possible are each judged with a run that
-    /// shows they can fail.
+    /// that holds must explore exactly the distinct states it records, in a
+    /// search of the depth it records; a run that takes a part out must find
+    /// the violation it names; a promise, a progress and what must stay
+    /// possible are each judged with a run that shows they can fail.
     Models {
         /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
         #[arg(long)]
@@ -17013,8 +17013,9 @@ enum FormalCommand {
         /// TLC's heap and the store off it, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
-        /// Write the counts of distinct states TLC found into the manifest,
-        /// after a change that moves a count on purpose; read the diff.
+        /// Write the counts of distinct states and the depths of the searches
+        /// TLC found into the manifest, after a change that moves one on
+        /// purpose; read the diff.
         #[arg(long)]
         record: bool,
     },
