@@ -138,7 +138,7 @@ impl<S: CodecChainPrevTailGatedStorage> Default for CodecChainPrevTailGatedIn<S>
 }
 
 // `CodecChainPrevTailGated` is not a table of its value's layout (docs/adr/0180, D1):
-// the field `entries` is a chain, which no table states, so every build reads and writes it by its printed body.
+// the list `entries` holds its entries to a law, which no table states, so every build reads and writes it by its printed body.
 
 /// How the chain `entries` is read (docs/adr/0136): where it ends, and
 /// how each entry is read, what it carries to the next and the kinds the

@@ -29,6 +29,7 @@ use super::codec_zenoh_del::CodecZenohDelView;
 /// it holds and read back as the default arm, so no tag it holds is refused.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecZenohPushBodyUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -68,13 +69,14 @@ impl ::sce_forge_runtime::codec::UnknownTag for CodecZenohPushBodyUnknownTag {
 // alongside its catch-all body.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecZenohPushBodyVariant {
-    CodecZenohPut(CodecZenohPut),
-    CodecZenohDel(CodecZenohDel),
+    CodecZenohPut(CodecZenohPut) = 0,
+    CodecZenohDel(CodecZenohDel) = 1,
     Default {
         tag: CodecZenohPushBodyUnknownTag,
         body: CodecZenohPut,
-    },
+    } = 2,
 }
 
 impl Default for CodecZenohPushBodyVariant {
@@ -99,9 +101,6 @@ pub struct CodecZenohPushBody {
     pub header: u8,
     pub body: CodecZenohPushBodyVariant,
 }
-
-// `CodecZenohPushBody` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl CodecZenohPushBody {
@@ -580,11 +579,67 @@ impl CodecZenohPushBodyWire {
 /// What a read of `CodecZenohPushBodyView` asks of the hook it shows each chain entry to
 /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
 /// codec's and those of every codec it reads. Every type that is all of them is one,
-/// `()` among them.
+/// `()` among them. The view's table shows each entry it reads to the `ChainHook` of
+/// the entry's type, which the trait answers (docs/adr/0180, D4).
 #[allow(dead_code)]
-pub trait CodecZenohPushBodyHook<'f>: super::codec_zenoh_put::CodecZenohPutHook<'f> + super::codec_zenoh_del::CodecZenohDelHook<'f> {}
+pub trait CodecZenohPushBodyHook<'f>: super::codec_zenoh_put::CodecZenohPutHook<'f> + super::codec_zenoh_del::CodecZenohDelHook<'f> {
+    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table
+    /// reads, judges the entries of a chain by what it admits; `None` for an entry
+    /// of a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> Option<bool> {
+        if let Some(admits) = <Self as super::codec_zenoh_put::CodecZenohPutHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        if let Some(admits) = <Self as super::codec_zenoh_del::CodecZenohDelHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        None
+    }
+
+    /// Show `entry`, an entry of the chain `site` the view's table read, to the
+    /// `ChainHook` of its type; `None` for an entry of a type no chain the read
+    /// reaches holds.
+    #[doc(hidden)]
+    fn show_table_entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::EntryRefused>> {
+        if let Some(shown) = <Self as super::codec_zenoh_put::CodecZenohPutHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        if let Some(shown) = <Self as super::codec_zenoh_del::CodecZenohDelHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        None
+    }
+}
 
 impl<'f, H: ?Sized> CodecZenohPushBodyHook<'f> for H where H: super::codec_zenoh_put::CodecZenohPutHook<'f> + super::codec_zenoh_del::CodecZenohDelHook<'f> {}
+
+/// A `CodecZenohPushBodyHook` as the hook the table of `CodecZenohPushBodyView` shows each chain entry to
+/// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the
+/// printed read shows it, and judged by what its chain admits where that hook reads
+/// as a participant.
+#[allow(dead_code)]
+pub struct CodecZenohPushBodyTableHook<'h, H: ?Sized>(pub &'h mut H);
+
+impl<'f, H: ?Sized + CodecZenohPushBodyHook<'f>> ::sce_forge_runtime::table::TableHook<'f> for CodecZenohPushBodyTableHook<'_, H> {
+    fn admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> bool {
+        <H as CodecZenohPushBodyHook<'f>>::table_admits(self.0, entry).unwrap_or(true)
+    }
+
+    fn entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
+        <H as CodecZenohPushBodyHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+}
 
 /// How a list of `CodecZenohPushBody` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
@@ -632,13 +687,14 @@ impl ::sce_forge_runtime::codec::EntryCarriers for CodecZenohPushBodyView {
 // are decoded once to check them, and a walk afterwards cannot fail.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecZenohPushBodyViewVariant {
-    CodecZenohPut(CodecZenohPutView),
-    CodecZenohDel(CodecZenohDelView),
+    CodecZenohPut(CodecZenohPutView) = 0,
+    CodecZenohDel(CodecZenohDelView) = 1,
     Default {
         tag: CodecZenohPushBodyUnknownTag,
         body: CodecZenohPutView,
-    },
+    } = 2,
 }
 
 impl Default for CodecZenohPushBodyViewVariant {

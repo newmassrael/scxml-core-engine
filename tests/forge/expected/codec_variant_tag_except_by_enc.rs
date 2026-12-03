@@ -26,6 +26,7 @@ use super::codec_variant_tag_except_qos::CodecVariantTagExceptQos;
 /// it holds and read back as the default arm, so no tag it holds is refused.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecVariantTagExceptByEncUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -179,14 +180,15 @@ impl<S: CodecVariantTagExceptByEncStorage> Default for CodecVariantTagExceptByEn
 #[allow(clippy::large_enum_variant)]
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecVariantTagExceptByEncVariantIn<S: CodecVariantTagExceptByEncStorage> {
-    CodecVariantTagExceptUnit(CodecVariantTagExceptUnit),
-    CodecVariantTagExceptQos(CodecVariantTagExceptQos),
-    CodecVariantTagExceptTimestamp(CodecVariantTagExceptTimestampOwned<S>),
+    CodecVariantTagExceptUnit(CodecVariantTagExceptUnit) = 0,
+    CodecVariantTagExceptQos(CodecVariantTagExceptQos) = 1,
+    CodecVariantTagExceptTimestamp(CodecVariantTagExceptTimestampOwned<S>) = 2,
     Default {
         tag: CodecVariantTagExceptByEncUnknownTag,
         body: CodecVariantTagExceptUnit,
-    },
+    } = 3,
 }
 
 #[allow(dead_code)]
@@ -205,9 +207,6 @@ impl<S: CodecVariantTagExceptByEncStorage> Default for CodecVariantTagExceptByEn
         Self::CodecVariantTagExceptUnit(CodecVariantTagExceptUnit::default())
     }
 }
-
-// `CodecVariantTagExceptByEnc` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecVariantTagExceptByEncStorage> CodecVariantTagExceptByEncIn<S> {

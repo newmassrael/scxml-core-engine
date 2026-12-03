@@ -54,7 +54,7 @@ pub struct CodecVariantPeekBasic {
 }
 
 // `CodecVariantPeekBasic` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
+// its variant's tag is a byte its arm's body reads again, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl CodecVariantPeekBasic {

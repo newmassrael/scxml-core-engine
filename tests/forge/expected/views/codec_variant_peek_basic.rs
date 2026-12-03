@@ -57,7 +57,7 @@ pub struct CodecVariantPeekBasic {
 }
 
 // `CodecVariantPeekBasic` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
+// its variant's tag is a byte its arm's body reads again, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl CodecVariantPeekBasic {
@@ -444,11 +444,67 @@ impl CodecVariantPeekBasicWire {
 /// What a read of `CodecVariantPeekBasicView` asks of the hook it shows each chain entry to
 /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
 /// codec's and those of every codec it reads. Every type that is all of them is one,
-/// `()` among them.
+/// `()` among them. The view's table shows each entry it reads to the `ChainHook` of
+/// the entry's type, which the trait answers (docs/adr/0180, D4).
 #[allow(dead_code)]
-pub trait CodecVariantPeekBasicHook<'f>: super::codec_peek_arm_a::CodecPeekArmAHook<'f> + super::codec_peek_arm_b::CodecPeekArmBHook<'f> {}
+pub trait CodecVariantPeekBasicHook<'f>: super::codec_peek_arm_a::CodecPeekArmAHook<'f> + super::codec_peek_arm_b::CodecPeekArmBHook<'f> {
+    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table
+    /// reads, judges the entries of a chain by what it admits; `None` for an entry
+    /// of a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> Option<bool> {
+        if let Some(admits) = <Self as super::codec_peek_arm_a::CodecPeekArmAHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        if let Some(admits) = <Self as super::codec_peek_arm_b::CodecPeekArmBHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        None
+    }
+
+    /// Show `entry`, an entry of the chain `site` the view's table read, to the
+    /// `ChainHook` of its type; `None` for an entry of a type no chain the read
+    /// reaches holds.
+    #[doc(hidden)]
+    fn show_table_entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::EntryRefused>> {
+        if let Some(shown) = <Self as super::codec_peek_arm_a::CodecPeekArmAHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        if let Some(shown) = <Self as super::codec_peek_arm_b::CodecPeekArmBHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        None
+    }
+}
 
 impl<'f, H: ?Sized> CodecVariantPeekBasicHook<'f> for H where H: super::codec_peek_arm_a::CodecPeekArmAHook<'f> + super::codec_peek_arm_b::CodecPeekArmBHook<'f> {}
+
+/// A `CodecVariantPeekBasicHook` as the hook the table of `CodecVariantPeekBasicView` shows each chain entry to
+/// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the
+/// printed read shows it, and judged by what its chain admits where that hook reads
+/// as a participant.
+#[allow(dead_code)]
+pub struct CodecVariantPeekBasicTableHook<'h, H: ?Sized>(pub &'h mut H);
+
+impl<'f, H: ?Sized + CodecVariantPeekBasicHook<'f>> ::sce_forge_runtime::table::TableHook<'f> for CodecVariantPeekBasicTableHook<'_, H> {
+    fn admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> bool {
+        <H as CodecVariantPeekBasicHook<'f>>::table_admits(self.0, entry).unwrap_or(true)
+    }
+
+    fn entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
+        <H as CodecVariantPeekBasicHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+}
 
 /// How a list of `CodecVariantPeekBasic` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.

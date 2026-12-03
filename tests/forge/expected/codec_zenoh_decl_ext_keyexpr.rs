@@ -470,11 +470,61 @@ impl CodecZenohDeclExtKeyexprWire {
 /// What a read of `CodecZenohDeclExtKeyexprView` asks of the hook it shows each chain entry to
 /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
 /// codec's and those of every codec it reads. Every type that is all of them is one,
-/// `()` among them.
+/// `()` among them. The view's table shows each entry it reads to the `ChainHook` of
+/// the entry's type, which the trait answers (docs/adr/0180, D4).
 #[allow(dead_code)]
-pub trait CodecZenohDeclExtKeyexprHook<'f>: super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f> {}
+pub trait CodecZenohDeclExtKeyexprHook<'f>: super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f> {
+    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table
+    /// reads, judges the entries of a chain by what it admits; `None` for an entry
+    /// of a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> Option<bool> {
+        if let Some(admits) = <Self as super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        None
+    }
+
+    /// Show `entry`, an entry of the chain `site` the view's table read, to the
+    /// `ChainHook` of its type; `None` for an entry of a type no chain the read
+    /// reaches holds.
+    #[doc(hidden)]
+    fn show_table_entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::EntryRefused>> {
+        if let Some(shown) = <Self as super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        None
+    }
+}
 
 impl<'f, H: ?Sized> CodecZenohDeclExtKeyexprHook<'f> for H where H: super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f> {}
+
+/// A `CodecZenohDeclExtKeyexprHook` as the hook the table of `CodecZenohDeclExtKeyexprView` shows each chain entry to
+/// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the
+/// printed read shows it, and judged by what its chain admits where that hook reads
+/// as a participant.
+#[allow(dead_code)]
+pub struct CodecZenohDeclExtKeyexprTableHook<'h, H: ?Sized>(pub &'h mut H);
+
+impl<'f, H: ?Sized + CodecZenohDeclExtKeyexprHook<'f>> ::sce_forge_runtime::table::TableHook<'f> for CodecZenohDeclExtKeyexprTableHook<'_, H> {
+    fn admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> bool {
+        <H as CodecZenohDeclExtKeyexprHook<'f>>::table_admits(self.0, entry).unwrap_or(true)
+    }
+
+    fn entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
+        <H as CodecZenohDeclExtKeyexprHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+}
 
 /// How a list of `CodecZenohDeclExtKeyexpr` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.

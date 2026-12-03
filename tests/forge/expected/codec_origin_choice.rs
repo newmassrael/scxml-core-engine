@@ -25,6 +25,7 @@ use super::codec_origin_scalar::CodecOriginScalar;
 /// it holds and read back as the default arm, so no tag it holds is refused.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecOriginChoiceUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -180,13 +181,14 @@ impl<S: CodecOriginChoiceStorage> Default for CodecOriginChoiceIn<S> {
 #[allow(clippy::large_enum_variant)]
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecOriginChoiceVariantIn<S: CodecOriginChoiceStorage> {
-    CodecOriginLeaf(CodecOriginLeafOwned<S>),
-    CodecOriginScalar(CodecOriginScalar),
+    CodecOriginLeaf(CodecOriginLeafOwned<S>) = 0,
+    CodecOriginScalar(CodecOriginScalar) = 1,
     Default {
         tag: CodecOriginChoiceUnknownTag,
         body: CodecOriginScalar,
-    },
+    } = 2,
 }
 
 #[allow(dead_code)]
@@ -205,9 +207,6 @@ impl<S: CodecOriginChoiceStorage> Default for CodecOriginChoiceVariantIn<S> {
         Self::CodecOriginScalar(CodecOriginScalar::default())
     }
 }
-
-// `CodecOriginChoice` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecOriginChoiceStorage> CodecOriginChoiceIn<S> {

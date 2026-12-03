@@ -29,6 +29,7 @@ use super::codec_variant_session_close::CodecVariantSessionCloseView;
 /// it holds and read back as the default arm, so no tag it holds is refused.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecVariantDispatchUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -67,13 +68,14 @@ impl ::sce_forge_runtime::codec::UnknownTag for CodecVariantDispatchUnknownTag {
 // alongside its catch-all body.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecVariantDispatchVariant {
-    CodecVariantSessionOpen(CodecVariantSessionOpen),
-    CodecVariantSessionClose(CodecVariantSessionClose),
+    CodecVariantSessionOpen(CodecVariantSessionOpen) = 0,
+    CodecVariantSessionClose(CodecVariantSessionClose) = 1,
     Default {
         tag: CodecVariantDispatchUnknownTag,
         body: CodecVariantSessionClose,
-    },
+    } = 2,
 }
 
 impl Default for CodecVariantDispatchVariant {
@@ -98,9 +100,6 @@ pub struct CodecVariantDispatch {
     pub msg_id: u8,
     pub body: CodecVariantDispatchVariant,
 }
-
-// `CodecVariantDispatch` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl CodecVariantDispatch {
@@ -534,11 +533,67 @@ impl CodecVariantDispatchWire {
 /// What a read of `CodecVariantDispatchView` asks of the hook it shows each chain entry to
 /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
 /// codec's and those of every codec it reads. Every type that is all of them is one,
-/// `()` among them.
+/// `()` among them. The view's table shows each entry it reads to the `ChainHook` of
+/// the entry's type, which the trait answers (docs/adr/0180, D4).
 #[allow(dead_code)]
-pub trait CodecVariantDispatchHook<'f>: super::codec_variant_session_open::CodecVariantSessionOpenHook<'f> + super::codec_variant_session_close::CodecVariantSessionCloseHook<'f> {}
+pub trait CodecVariantDispatchHook<'f>: super::codec_variant_session_open::CodecVariantSessionOpenHook<'f> + super::codec_variant_session_close::CodecVariantSessionCloseHook<'f> {
+    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table
+    /// reads, judges the entries of a chain by what it admits; `None` for an entry
+    /// of a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> Option<bool> {
+        if let Some(admits) = <Self as super::codec_variant_session_open::CodecVariantSessionOpenHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        if let Some(admits) = <Self as super::codec_variant_session_close::CodecVariantSessionCloseHook<'f>>::table_admits(self, entry) {
+            return Some(admits);
+        }
+        None
+    }
+
+    /// Show `entry`, an entry of the chain `site` the view's table read, to the
+    /// `ChainHook` of its type; `None` for an entry of a type no chain the read
+    /// reaches holds.
+    #[doc(hidden)]
+    fn show_table_entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::EntryRefused>> {
+        if let Some(shown) = <Self as super::codec_variant_session_open::CodecVariantSessionOpenHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        if let Some(shown) = <Self as super::codec_variant_session_close::CodecVariantSessionCloseHook<'f>>::show_table_entry(self, site, bytes, entry) {
+            return Some(shown);
+        }
+        None
+    }
+}
 
 impl<'f, H: ?Sized> CodecVariantDispatchHook<'f> for H where H: super::codec_variant_session_open::CodecVariantSessionOpenHook<'f> + super::codec_variant_session_close::CodecVariantSessionCloseHook<'f> {}
+
+/// A `CodecVariantDispatchHook` as the hook the table of `CodecVariantDispatchView` shows each chain entry to
+/// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the
+/// printed read shows it, and judged by what its chain admits where that hook reads
+/// as a participant.
+#[allow(dead_code)]
+pub struct CodecVariantDispatchTableHook<'h, H: ?Sized>(pub &'h mut H);
+
+impl<'f, H: ?Sized + CodecVariantDispatchHook<'f>> ::sce_forge_runtime::table::TableHook<'f> for CodecVariantDispatchTableHook<'_, H> {
+    fn admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> bool {
+        <H as CodecVariantDispatchHook<'f>>::table_admits(self.0, entry).unwrap_or(true)
+    }
+
+    fn entry(
+        &mut self,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        bytes: &'f [u8],
+        entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
+    ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
+        <H as CodecVariantDispatchHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+}
 
 /// How a list of `CodecVariantDispatch` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
@@ -583,13 +638,14 @@ impl ::sce_forge_runtime::codec::EntryCarriers for CodecVariantDispatchView {
 // are decoded once to check them, and a walk afterwards cannot fail.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecVariantDispatchViewVariant {
-    CodecVariantSessionOpen(CodecVariantSessionOpenView),
-    CodecVariantSessionClose(CodecVariantSessionCloseView),
+    CodecVariantSessionOpen(CodecVariantSessionOpenView) = 0,
+    CodecVariantSessionClose(CodecVariantSessionCloseView) = 1,
     Default {
         tag: CodecVariantDispatchUnknownTag,
         body: CodecVariantSessionCloseView,
-    },
+    } = 2,
 }
 
 impl Default for CodecVariantDispatchViewVariant {

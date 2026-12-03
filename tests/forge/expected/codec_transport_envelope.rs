@@ -26,6 +26,7 @@ use super::codec_zenoh_keep_alive::CodecZenohKeepAlive;
 /// it holds and read back as the default arm, so no tag it holds is refused.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecTransportEnvelopeUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -220,7 +221,7 @@ impl<S: CodecTransportEnvelopeStorage> Default for CodecTransportEnvelopeVariant
 }
 
 // `CodecTransportEnvelope` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
+// the number `header.A` is an input a held codec says, which no table derives, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecTransportEnvelopeStorage> CodecTransportEnvelopeIn<S> {

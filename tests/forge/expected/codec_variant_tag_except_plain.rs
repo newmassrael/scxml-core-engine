@@ -28,6 +28,7 @@ use super::codec_variant_tag_except_unit::CodecVariantTagExceptUnit;
 /// docs/adr/0100 §1.1), so no tag of it sets one of them.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecVariantTagExceptPlainUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -184,13 +185,14 @@ impl<S: CodecVariantTagExceptPlainStorage> Default for CodecVariantTagExceptPlai
 #[allow(clippy::large_enum_variant)]
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecVariantTagExceptPlainVariantIn<S: CodecVariantTagExceptPlainStorage> {
-    CodecVariantTagExceptQos(CodecVariantTagExceptQos),
-    CodecVariantTagExceptTimestamp(CodecVariantTagExceptTimestampOwned<S>),
+    CodecVariantTagExceptQos(CodecVariantTagExceptQos) = 0,
+    CodecVariantTagExceptTimestamp(CodecVariantTagExceptTimestampOwned<S>) = 1,
     Default {
         tag: CodecVariantTagExceptPlainUnknownTag,
         body: CodecVariantTagExceptUnit,
-    },
+    } = 2,
 }
 
 #[allow(dead_code)]
@@ -209,9 +211,6 @@ impl<S: CodecVariantTagExceptPlainStorage> Default for CodecVariantTagExceptPlai
         Self::CodecVariantTagExceptQos(CodecVariantTagExceptQos::default())
     }
 }
-
-// `CodecVariantTagExceptPlain` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl<S: CodecVariantTagExceptPlainStorage> CodecVariantTagExceptPlainIn<S> {

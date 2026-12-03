@@ -26,6 +26,7 @@ use super::codec_variant_session_close::CodecVariantSessionClose;
 /// it holds and read back as the default arm, so no tag it holds is refused.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct CodecVariantDispatchUnknownTag(u8);
 
 #[allow(dead_code)]
@@ -64,13 +65,14 @@ impl ::sce_forge_runtime::codec::UnknownTag for CodecVariantDispatchUnknownTag {
 // alongside its catch-all body.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C, u8)]
 pub enum CodecVariantDispatchVariant {
-    CodecVariantSessionOpen(CodecVariantSessionOpen),
-    CodecVariantSessionClose(CodecVariantSessionClose),
+    CodecVariantSessionOpen(CodecVariantSessionOpen) = 0,
+    CodecVariantSessionClose(CodecVariantSessionClose) = 1,
     Default {
         tag: CodecVariantDispatchUnknownTag,
         body: CodecVariantSessionClose,
-    },
+    } = 2,
 }
 
 impl Default for CodecVariantDispatchVariant {
@@ -95,9 +97,6 @@ pub struct CodecVariantDispatch {
     pub msg_id: u8,
     pub body: CodecVariantDispatchVariant,
 }
-
-// `CodecVariantDispatch` is not a table of its value's layout (docs/adr/0180, D1):
-// it has a variant, which no table states, so every build reads and writes it by its printed body.
 
 #[allow(dead_code)]
 impl CodecVariantDispatch {

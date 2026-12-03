@@ -153,9 +153,6 @@ impl<S: CodecDmaAlignedBasicStorage> Default for CodecDmaAlignedBasicIn<S> {
     }
 }
 
-// `CodecDmaAlignedBasic` is not a table of its value's layout (docs/adr/0180, D1):
-// the field `aligned_payload` is aligned for DMA, which no table states, so every build reads and writes it by its printed body.
-
 #[allow(dead_code)]
 impl<S: CodecDmaAlignedBasicStorage> CodecDmaAlignedBasicIn<S> {
     /// Construct an instance with every field at its own type's
