@@ -730,6 +730,14 @@ fn first_unlowered_composed_use(
     // Every block of executable content, a `<history>`'s default transition
     // included at the history's parent, in the order the states are written.
     let blocks = scxml.content_blocks_in_document_order();
+    // A `<send>`'s `<content expr>` is the event's data whole (docs/adr/0086,
+    // section 5.2, amended 2026-12-03), which the static data model types where
+    // this walk reads no type ([`crate::forge::static_datamodel::check`]): a
+    // record crosses as the pairs of its fields and is held to every field the
+    // schema's first revision declares, a list, a map or a set is refused, and
+    // one value is refused where the schema holds a composed field it gives
+    // none. Under that data model the content gives every field here.
+    let content_typed = scxml.datamodel == crate::model::Datamodel::SceStatic;
     let mut sent = None;
     let mut copied = None;
     for action in blocks.iter().flat_map(|block| block.actions()) {
@@ -738,7 +746,7 @@ fn first_unlowered_composed_use(
             // lowering that sends a composed value writes. A composed field of
             // the schema's first revision is carried by every delivery
             // (docs/adr/0086, section 10.1), so a `<send>` that gives one of
-            // them no `<param>` or `namelist` name lacks its value as a
+            // them no `<param>`, `namelist` name or `<content>` lacks its value as a
             // `<raise>` does, which carries no data, and no lowering writes a
             // value it lacks. A list a later revision adds (`sce:since`) reads
             // empty when it is not sent (section 10.2), so it may be left out.
@@ -748,8 +756,10 @@ fn first_unlowered_composed_use(
             // gives every field.
             if sent.is_none() {
                 if let Some((schema, composed)) = composed_schema(a.event.as_str()) {
+                    let content_whole = content_typed && !a.contentexpr.trim().is_empty();
                     let gives = |field: &str| {
                         a.test_message.is_some()
+                            || content_whole
                             || a.params.iter().any(|p| p.name == field)
                             || a.namelist.split_whitespace().any(|n| n == field)
                     };

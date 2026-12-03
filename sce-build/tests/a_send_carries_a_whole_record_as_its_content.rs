@@ -281,6 +281,23 @@ fn a_list_named_as_the_content_is_refused() {
     );
 }
 
+/// One value is no record of the event's fields: sent as an event whose schema
+/// holds a record every delivery carries, it gives that field none, as a send
+/// of no pair gives none.
+#[test]
+fn a_value_sent_as_the_event_of_a_schema_that_holds_a_record_is_refused() {
+    let (ok, out) = check(&statechart(
+        "",
+        &relay("pair.sent", "policy.create", "relays"),
+    ));
+    assert!(!ok, "one value gives the record no value:\n{out}");
+    assert!(
+        refused_saying(&out, "holds the field `terms`")
+            && refused_saying(&out, "the one value `relays` gives it none"),
+        "the refusal names the field and the value:\n{out}"
+    );
+}
+
 /// An event this document declares no schema for has no field to hold a
 /// composed value to, so a list a record holds is refused by name, as the same
 /// pair written as a param is.

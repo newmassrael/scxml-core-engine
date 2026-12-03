@@ -5474,7 +5474,8 @@ impl<'a> Judge<'a> {
     /// event is a record of the fields its schema declares, and such a value
     /// crosses as one of them, by name. Any other expression is the one value the
     /// event carries, judged as a param's value is ([`WireParam::of_content`]),
-    /// and answers `None`.
+    /// and answers `None`; where the event's schema holds a composed field every
+    /// delivery carries, one value gives it none and is refused.
     fn content_payload(
         &self,
         ctx: &TypeCtx<'_>,
@@ -5530,6 +5531,38 @@ impl<'a> Judge<'a> {
                      a field of that record, by the name of the place that holds it \
                      (<param name=\"f\" expr=\"{written}\"/>)",
                     place.ty
+                ),
+                line,
+                col,
+                state,
+                written,
+            ));
+        }
+        // One value is no record of the event's fields: where the schema this
+        // document declares the event by holds a composed field every delivery
+        // carries (docs/adr/0086, section 10.1), the value gives that field
+        // none, as a `<send>` of no pair gives none, and no lowering writes a
+        // value it lacks.
+        if let Some((event, schema, lacking)) = event.and_then(|event| {
+            let schema = self
+                .lift_schemas
+                .values()
+                .find(|schema| schema.event_name == event)?;
+            schema
+                .fields
+                .iter()
+                .filter(|field| field.since.is_none())
+                .find_map(|field| field.entry_field().err())
+                .map(|lacking| (event, schema, lacking))
+        }) {
+            return Err(self.rule_at(
+                construct,
+                &format!(
+                    "the schema `{}` this document declares `{event}` by holds the field `{}`, \
+                     a `{}` every delivery carries, and the one value `{written}` gives it \
+                     none: the event's data is a record of that schema's fields, which a place \
+                     that holds one names whole",
+                    schema.name, lacking.field, lacking.composition.place
                 ),
                 line,
                 col,

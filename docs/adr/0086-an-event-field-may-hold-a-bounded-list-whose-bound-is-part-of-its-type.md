@@ -525,7 +525,10 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    that crosses whole has no count held when the send runs (section 15.6). Where the build knows no schema for the
    event, a composed field has nothing to fit and is refused by name, as a composed `<param>` is. A place that
    holds a list, a map or a set, named whole, is refused: a typed event's data is a record of the fields its
-   schema declares, and such a value crosses as one of them, by name. The item of a `<foreach>` over a list of
+   schema declares, and such a value crosses as one of them, by name. One value, sent as an event whose schema holds a
+   composed field every delivery carries, gives that field none and is refused there as a `<send>` of no pair is
+   (section 10.1); the gate that runs before the judge reads no type, so under this data model it counts a
+   `<content expr>` as giving every field and leaves the content to the judge. The item of a `<foreach>` over a list of
    records of one entry per field is read as before, field by field. The pairs a send carries (its `<param>`s,
    its `namelist`'s names and a content record's fields) are one list, `Action::payload_pairs`, which the
    event-schema check, the judge and every backend's lowering read, so a `namelist` name the schema does not

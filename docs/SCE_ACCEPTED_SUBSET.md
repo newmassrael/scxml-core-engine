@@ -4644,7 +4644,9 @@ naming the schema, the record and the field. The record crosses as the
 param is, a list, a record or another composed field by its name; it takes no
 `<param>` or `namelist` beside it (§scxml-6.2.4: the element carries its data one
 way). A place that holds a list, a map or a set, named whole, is refused: such a
-value crosses as a field of the event's record, by name. A `namelist` name the
+value crosses as a field of the event's record, by name. One value sent as an
+event whose schema holds a composed field every delivery carries gives that
+field none, and is refused as a `<send>` of no pair is. A `namelist` name the
 event's schema does not declare is refused as a `<param>` of that name is
 (`validation/event-payload-field-unknown`). Any other expression is the one value the event
 carries, whole: it is held to the rule a `<param>`'s value is (a bool, a string, an
