@@ -315,10 +315,12 @@ TraceRows(fs) ==
         Row(rows, f) == Append(rows, TraceRow(f))
     IN ApaFoldSeqLeft(Row, <<>>, fs)
 
+\* @type: {STEP_TYPE} => {SAID_TYPE};
 TraceTold(s) == [exited |-> s.exited, fired |-> TraceRows(s.fired), entered |-> s.entered]
 
 \* What a step of the run says of told: the run trace format states no call
 \* of the host, so a run is not judged on the calls (told.called).
+\* @type: {TOLD_TYPE} => {SAID_TYPE};
 TraceSaid(t) == [exited |-> t.exited, fired |-> t.fired, entered |-> t.entered]
 
 TraceInit == Init /\ traceCursor = 1
@@ -370,6 +372,14 @@ TraceNext ==
 /// source and a position are each read as the one shape they are.
 const STEP_TYPE: &str = "{kind: Str, event: $event, fired: Seq(<<Str, Int>>), exited: Seq(Str), \
                          entered: Seq(Str), configuration: Set(Str), outcome: Str}";
+
+/// The type of what a step of the model tells (AppendixD.tla's `told`), and of
+/// what a step of a run says of it, in Apalache's notation: each operator of
+/// the trace module that takes a record names its row, which Apalache's type
+/// system does not infer of a parameter it reads fields of.
+const TOLD_TYPE: &str =
+    "{exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)}";
+const SAID_TYPE: &str = "{exited: Seq(Str), fired: Seq(Int), entered: Seq(Str)}";
 
 /// What TLC made of one trace module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1362,6 +1372,23 @@ mod tests {
         assert_eq!(extra.len(), 1);
         assert_eq!(length, 2);
         assert_eq!(constants, "CONSTANTS\nRoot = \"scxml\"\nMaxOutside = 0\n");
+    }
+
+    /// Apalache's type system infers no record row of an operator's parameter
+    /// it reads fields of, so each operator of the trace module that takes a
+    /// record names its type: a step, and what a step of the model tells.
+    /// Turns red if `TraceTold` or `TraceSaid` loses its annotation, or
+    /// `told`'s row loses the calls the model tells.
+    #[test]
+    fn every_operator_of_a_trace_module_that_takes_a_record_is_typed() {
+        let module = trace_module("M", &RunTrace::from_json(RUN).expect("a run"));
+        for typed in [
+            format!("\\* @type: {STEP_TYPE} => {SAID_TYPE};\nTraceTold(s) =="),
+            format!("\\* @type: {TOLD_TYPE} => {SAID_TYPE};\nTraceSaid(t) =="),
+        ] {
+            assert!(module.contains(&typed), "{typed}\n{module}");
+        }
+        assert!(TOLD_TYPE.ends_with("called: Seq($call)}"), "{TOLD_TYPE}");
     }
 
     /// Turns red if Apalache's finding no behaviour that is the whole run, or
