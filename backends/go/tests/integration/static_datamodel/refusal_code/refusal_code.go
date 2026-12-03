@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 732d060b7135df006adbef19d49be8c2482bd976ccc5601cd9fe50e5413f443b
+// source-hash: 926e95b45416823c70a7329d32930ddb1f1a67e5352f024e0289b6a435c93b38
 // source: sce:std/lift/refusal_code.scxml
-// SCE-MAP: refusal_code.scxml:45 :: _forge_body
+// SCE-MAP: refusal_code.scxml:51 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -13,7 +13,7 @@ import "github.com/newmassrael/sce-forge-runtime/optional"
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x732d060b7135df00
+const SceDocumentDigest uint64 = 0x926e95b45416823c
 
 type RefusalCode uint8
 
@@ -32,6 +32,7 @@ const (
 	RefusalCodeNotByteText RefusalCode = 12
 	RefusalCodeNulInText RefusalCode = 13
 	RefusalCodeTooFew RefusalCode = 14
+	RefusalCodeUnexpected RefusalCode = 17
 	RefusalCodeNotInLanguage RefusalCode = 19
 )
 
@@ -75,6 +76,8 @@ func (v RefusalCode) DeclaredName() optional.Of[string] {
 		return optional.Some("nulInText")
 	case RefusalCodeTooFew:
 		return optional.Some("tooFew")
+	case RefusalCodeUnexpected:
+		return optional.Some("unexpected")
 	case RefusalCodeNotInLanguage:
 		return optional.Some("notInLanguage")
 	}
@@ -113,6 +116,8 @@ func RefusalCodeFromUnderlying(raw uint8) optional.Of[RefusalCode] {
 		return optional.Some(RefusalCodeNulInText)
 	case 14:
 		return optional.Some(RefusalCodeTooFew)
+	case 17:
+		return optional.Some(RefusalCodeUnexpected)
 	case 19:
 		return optional.Some(RefusalCodeNotInLanguage)
 	}

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2d5e4b19c6447ed6ba97aab8fdf2a6fa745dcb7e7c8eb4b1937b4dc578ce1deb
+// source-hash: 23935b7fe7d8ddfe8e9c96dbb1a02abc43fb8d204d6d094ef570fce5ea83f791
 // source: static_model_harness.scxml
 
 
@@ -173,7 +173,7 @@ public struct StaticModelHarnessTransition: Hashable, Sendable {
 
     /// The digest of the source set this machine was generated from: the
     /// `source-hash` of the file's own header, as a value.
-    public static let sourceHash = "2d5e4b19c6447ed6ba97aab8fdf2a6fa745dcb7e7c8eb4b1937b4dc578ce1deb"
+    public static let sourceHash = "23935b7fe7d8ddfe8e9c96dbb1a02abc43fb8d204d6d094ef570fce5ea83f791"
 
     /// Every transition of the machine. Each id is written with its type, so a
     /// state or an event the document calls `none` is never read as `nil`.
@@ -217,6 +217,7 @@ public enum StaticModelHarnessHarnessCodeEnum: UInt8, CaseIterable, Sendable {
     case nulInText = 13
     case tooFew = 14
     case notOffered = 15
+    case unexpected = 17
     case notInLanguage = 19
 
     /// The name the enum document declares for the value.
@@ -237,6 +238,7 @@ public enum StaticModelHarnessHarnessCodeEnum: UInt8, CaseIterable, Sendable {
         case .nulInText: return "nulInText"
         case .tooFew: return "tooFew"
         case .notOffered: return "notOffered"
+        case .unexpected: return "unexpected"
         case .notInLanguage: return "notInLanguage"
         }
     }
@@ -270,6 +272,7 @@ public enum StaticModelHarnessHarnessCodeEnum: UInt8, CaseIterable, Sendable {
         case "nulInText": self = .nulInText
         case "tooFew": self = .tooFew
         case "notOffered": self = .notOffered
+        case "unexpected": self = .unexpected
         case "notInLanguage": self = .notInLanguage
         default: return nil
         }
@@ -408,6 +411,7 @@ public enum StaticModelHarnessLiftRefusalCodeEnum: UInt8, CaseIterable, Sendable
     case notByteText = 12
     case nulInText = 13
     case tooFew = 14
+    case unexpected = 17
     case notInLanguage = 19
 
     /// The name the enum document declares for the value.
@@ -427,6 +431,7 @@ public enum StaticModelHarnessLiftRefusalCodeEnum: UInt8, CaseIterable, Sendable
         case .notByteText: return "notByteText"
         case .nulInText: return "nulInText"
         case .tooFew: return "tooFew"
+        case .unexpected: return "unexpected"
         case .notInLanguage: return "notInLanguage"
         }
     }
@@ -459,6 +464,7 @@ public enum StaticModelHarnessLiftRefusalCodeEnum: UInt8, CaseIterable, Sendable
         case "notByteText": self = .notByteText
         case "nulInText": self = .nulInText
         case "tooFew": self = .tooFew
+        case "unexpected": self = .unexpected
         case "notInLanguage": self = .notInLanguage
         default: return nil
         }
@@ -474,11 +480,13 @@ public struct StaticModelHarnessLiftRefusalRecord: Equatable, Sendable {
     public var code: StaticModelHarnessLiftRefusalCodeEnum
     public var path: String
     public var bound: UInt32?
+    public var offset: UInt32?
 
-    public init(code: StaticModelHarnessLiftRefusalCodeEnum, path: String, bound: UInt32?) {
+    public init(code: StaticModelHarnessLiftRefusalCodeEnum, path: String, bound: UInt32?, offset: UInt32?) {
         self.code = code
         self.path = path
         self.bound = bound
+        self.offset = offset
     }
 
     /// This value as a saved state writes it.
@@ -487,6 +495,7 @@ public struct StaticModelHarnessLiftRefusalRecord: Equatable, Sendable {
             (key: "code", value: SavedValues.of(code)),
             (key: "path", value: SavedValues.of(path)),
             (key: "bound", value: SavedValues.optional(bound) { SavedValues.of($0) }),
+            (key: "offset", value: SavedValues.optional(offset) { SavedValues.of($0) }),
         ])
     }
 
@@ -495,7 +504,8 @@ public struct StaticModelHarnessLiftRefusalRecord: Equatable, Sendable {
         StaticModelHarnessLiftRefusalRecord(
             code: try SavedValues.enumeration(try SavedValues.field(value, what, "code"), "\(what).code", as: StaticModelHarnessLiftRefusalCodeEnum.self),
             path: try SavedValues.string(try SavedValues.field(value, what, "path"), "\(what).path", capacity: 256),
-            bound: try SavedValues.optional(try SavedValues.field(value, what, "bound"), "\(what).bound") { e, w in try SavedValues.uint32(e, w) }
+            bound: try SavedValues.optional(try SavedValues.field(value, what, "bound"), "\(what).bound") { e, w in try SavedValues.uint32(e, w) },
+            offset: try SavedValues.optional(try SavedValues.field(value, what, "offset"), "\(what).offset") { e, w in try SavedValues.uint32(e, w) }
         )
     }
 }
@@ -1556,7 +1566,7 @@ public final class StaticModelHarnessPolicy: InvocablePolicy {
 
                 // docs/adr/0087: <sce:lift text="said" schema="Answer">
 
-                switch liftRecord(self.vSaid, schema: "Answer", depth: 1, pathBound: 256, defaults: "{\"priority\":3}", read: { r in StaticModelHarnessAnswerRecord(id: try (try r.field("id")).unsigned() as UInt32, amount: try (try r.field("amount")).signed64(), title: try (try r.field("title")).text(bound: 16), kind: try { (v: PayloadValue) throws -> StaticModelHarnessEnumLiftKindEnum in let name = try v.name(); switch name { case "meeting": return StaticModelHarnessEnumLiftKindEnum.meeting; case "task": return StaticModelHarnessEnumLiftKindEnum.task; default: throw v.unknownVariant(name, alias: "enum_lift_kind") } }((try r.field("kind"))), note: try r.field("note").optional { present in try present.text(bound: 8) }, tag: try (try r.field("tag")).bytes(bound: 4), priority: try (try r.field("priority")).unsigned() as UInt8) }) { case .success(let sceLifted): self.vAnswer = sceLifted; self.vWhy = nil; case .failure(let sceRefusal): self.vWhy = StaticModelHarnessLiftRefusalRecord(code: { () -> StaticModelHarnessLiftRefusalCodeEnum in switch sceRefusal.code { case .notJson: return StaticModelHarnessLiftRefusalCodeEnum.notJson; case .notObject: return StaticModelHarnessLiftRefusalCodeEnum.notObject; case .tooDeep: return StaticModelHarnessLiftRefusalCodeEnum.tooDeep; case .missing: return StaticModelHarnessLiftRefusalCodeEnum.missing; case .nullNotOptional: return StaticModelHarnessLiftRefusalCodeEnum.nullNotOptional; case .wrongKind: return StaticModelHarnessLiftRefusalCodeEnum.wrongKind; case .badNumber: return StaticModelHarnessLiftRefusalCodeEnum.badNumber; case .outOfRange: return StaticModelHarnessLiftRefusalCodeEnum.outOfRange; case .tooLong: return StaticModelHarnessLiftRefusalCodeEnum.tooLong; case .tooMany: return StaticModelHarnessLiftRefusalCodeEnum.tooMany; case .unknownVariant: return StaticModelHarnessLiftRefusalCodeEnum.unknownVariant; case .notByteText: return StaticModelHarnessLiftRefusalCodeEnum.notByteText; case .nulInText: return StaticModelHarnessLiftRefusalCodeEnum.nulInText; case .tooFew: return StaticModelHarnessLiftRefusalCodeEnum.tooFew; case .notInLanguage: return StaticModelHarnessLiftRefusalCodeEnum.notInLanguage; } }(), path: sceRefusal.pointer, bound: sceRefusal.bound) }
+                switch liftRecord(self.vSaid, schema: "Answer", depth: 1, pathBound: 256, defaults: "{\"priority\":3}", read: { r in StaticModelHarnessAnswerRecord(id: try (try r.field("id")).unsigned() as UInt32, amount: try (try r.field("amount")).signed64(), title: try (try r.field("title")).text(bound: 16), kind: try { (v: PayloadValue) throws -> StaticModelHarnessEnumLiftKindEnum in let name = try v.name(); switch name { case "meeting": return StaticModelHarnessEnumLiftKindEnum.meeting; case "task": return StaticModelHarnessEnumLiftKindEnum.task; default: throw v.unknownVariant(name, alias: "enum_lift_kind") } }((try r.field("kind"))), note: try r.field("note").optional { present in try present.text(bound: 8) }, tag: try (try r.field("tag")).bytes(bound: 4), priority: try (try r.field("priority")).unsigned() as UInt8) }) { case .success(let sceLifted): self.vAnswer = sceLifted; self.vWhy = nil; case .failure(let sceRefusal): self.vWhy = StaticModelHarnessLiftRefusalRecord(code: { () -> StaticModelHarnessLiftRefusalCodeEnum in switch sceRefusal.code { case .notJson: return StaticModelHarnessLiftRefusalCodeEnum.notJson; case .notObject: return StaticModelHarnessLiftRefusalCodeEnum.notObject; case .tooDeep: return StaticModelHarnessLiftRefusalCodeEnum.tooDeep; case .missing: return StaticModelHarnessLiftRefusalCodeEnum.missing; case .nullNotOptional: return StaticModelHarnessLiftRefusalCodeEnum.nullNotOptional; case .wrongKind: return StaticModelHarnessLiftRefusalCodeEnum.wrongKind; case .badNumber: return StaticModelHarnessLiftRefusalCodeEnum.badNumber; case .outOfRange: return StaticModelHarnessLiftRefusalCodeEnum.outOfRange; case .tooLong: return StaticModelHarnessLiftRefusalCodeEnum.tooLong; case .tooMany: return StaticModelHarnessLiftRefusalCodeEnum.tooMany; case .unknownVariant: return StaticModelHarnessLiftRefusalCodeEnum.unknownVariant; case .notByteText: return StaticModelHarnessLiftRefusalCodeEnum.notByteText; case .nulInText: return StaticModelHarnessLiftRefusalCodeEnum.nulInText; case .tooFew: return StaticModelHarnessLiftRefusalCodeEnum.tooFew; case .unexpected: return StaticModelHarnessLiftRefusalCodeEnum.unexpected; case .notInLanguage: return StaticModelHarnessLiftRefusalCodeEnum.notInLanguage; } }(), path: sceRefusal.pointer, bound: sceRefusal.bound, offset: nil) }
 
                 }
             case 1:
@@ -1794,10 +1804,10 @@ extension StaticModelHarnessPolicy: SavedPolicy {
     /// re-typed or moved something a saved state names refuses it.
     public static var savedShape: SavedShape {
         SavedShape(
-            first: "211bdfde6505898207dad7db4c7284b3e6501d99b484c73a7f73b0a5dca699e5",
-            revised: "3d84dc64361f7cace05ed14e02523feaaf0a75af20137b54f249f636fc184837",
-            format2First: "e91446bad76d22100f64ce8605bb6e00d0e207b589bdb37bd422431eae6ebe67",
-            format2Revised: "921db95ab149e079fec99ad30dc5982a7d9629b2932f340001fa1e8449d4ab27",
+            first: "1fcba430dd801e3ee04d4cc4c77b74c8877f20664b5d44bf6dcc75df1351b321",
+            revised: "d01a38a7585db24c81d5631e9bc4089f03cdbf421520d3aeddd7d919bacef207",
+            format2First: "cb80d4f3cebe1a9253df9ab978375ee5d6d34faeb4b4dff7fe126db1d4f0405b",
+            format2Revised: "776133db22a8fbb6f82b4390ee50cbe78bf1fad9cdb37596170842fa54d7ec92",
             records: [
                 SavedRecordLineage(
                     event: "harness.refusal", revision: 1,
@@ -1822,9 +1832,10 @@ extension StaticModelHarnessPolicy: SavedPolicy {
                         SavedRecordHolder(variable: "answer", list: false),
                     ]),
                 SavedRecordLineage(
-                    event: "lift.refusal", revision: 1,
-                    revisions: [],
+                    event: "lift.refusal", revision: 2,
+                    revisions: ["8cc96edd1709cbacc74ea9668ef41c3402e820ee8c724d2c5ff4f9ae1ec04a6d"],
                     added: [
+                        SavedAddedField(id: "offset", since: 2, defaultJSON: "null"),
                     ],
                     widened: [
                     ],
@@ -1851,9 +1862,10 @@ extension StaticModelHarnessPolicy: SavedPolicy {
                         SavedEnumHolder(variable: "answer", field: "kind", list: false),
                     ]),
                 SavedEnumLineage(
-                    key: "enum:sce:std/lift/refusal_code.scxml", revision: 2,
-                    revisions: ["b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"],
+                    key: "enum:sce:std/lift/refusal_code.scxml", revision: 3,
+                    revisions: ["b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d", "c966ef7ae04d0cc14540eae465666a26367e5444427d81cd771df7fbf9563dac"],
                     added: [
+                        SavedAddedVariant(name: "unexpected", since: 3),
                         SavedAddedVariant(name: "notInLanguage", since: 2),
                     ],
                     holders: [
