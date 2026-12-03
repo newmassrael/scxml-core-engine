@@ -29,6 +29,7 @@
 use super::*;
 use crate::forge::codec_constraints::{DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_roles::ElementId;
+use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{Absent, Derive, EncodePlan, Measured, NumberInto};
 
 /// Where a generated unit names the runtime's tables.
@@ -67,6 +68,12 @@ pub(crate) struct Layout {
     /// The constants the rows name besides, as the items of the layout's
     /// impl, each line indented as the impl's: the arms of a variant.
     pub(crate) consts: Vec<String>,
+    /// Each refusal the table's write makes, by its kind and the element the
+    /// totality analysis names it at, every one the analysis names
+    /// (docs/adr/0065 §2): where the build writes the codec by its table, its
+    /// rows are its encode, and the interface records each as written
+    /// ([`row_refusals`]).
+    pub(crate) refusals: Vec<(RefusalKind, String)>,
 }
 
 /// Which type of a codec a table states (docs/adr/0180, D2).
@@ -493,6 +500,14 @@ fn lower_with(
         }
         rows.push(row);
     }
+    // The refusals the rows make, each where the analysis names it; a refusal
+    // no row makes is one the table cannot write, and the codec is no table.
+    let gated: Vec<bool> = gates
+        .iter()
+        .zip(&places)
+        .map(|(gate, place)| gate.is_some() && place.is_some())
+        .collect();
+    let refusals = row_refusals(m, &plan, &reads, &gated, &derive, variant.is_some())?;
     let mut places: Vec<Place> = places.into_iter().flatten().collect();
     let consts = match &variant {
         Some(variant) => {
@@ -523,7 +538,87 @@ fn lower_with(
         places,
         chains,
         consts,
+        refusals,
     })
+}
+
+/// Each refusal the totality analysis of `plan` names (docs/adr/0065 §2), as
+/// the row of the table of `m` that makes it, or why no row makes one: the
+/// runtime's one write refuses a gated field whose presence disagrees with its
+/// gate where the row holds the field (`gated`), a number past the bits a
+/// derivation writes it into, two derivations of one range that disagree, a
+/// length less the offset its count adds that would be negative, and a body,
+/// a list's entry or an arm's body its own table refuses. `reads` and
+/// `derive` are the rows' reads and derivations; `variant` says a row
+/// writes the codec's variant.
+fn row_refusals(
+    m: &CodecModel,
+    plan: &EncodePlan<'_>,
+    reads: &[RowRead],
+    gated: &[bool],
+    derive: &[(usize, RowDerivation)],
+    variant: bool,
+) -> Result<Vec<(RefusalKind, String)>, NotATable> {
+    let row_of = |field: &str| m.fields.iter().position(|f| f.id == field);
+    // The derivations written into what `element` names: a field's number,
+    // or the bits of a flag of its carrier.
+    let derivations_into = |element: &str| -> usize {
+        let named = match element.split_once('.') {
+            Some((field, flag)) => row_of(field).and_then(|at| {
+                m.fields[at]
+                    .flags
+                    .iter()
+                    .find(|def| def.name == flag)
+                    .map(|def| (at, Some((def.bit, def.width))))
+            }),
+            None => row_of(element).map(|at| (at, None)),
+        };
+        named.map_or(0, |(at, bits)| {
+            derive
+                .iter()
+                .filter(|(row, d)| *row == at && bits.is_none_or(|b| (d.shift, d.width) == b))
+                .count()
+        })
+    };
+    let mut out = Vec::new();
+    for refusal in plan.totality.refusals() {
+        let element = refusal.element.as_str();
+        let made = match refusal.kind {
+            RefusalKind::PresentIfMismatch => {
+                plan.gate_checks.iter().any(|f| f.id == element)
+                    && row_of(element).is_some_and(|at| gated.get(at).copied().unwrap_or(false))
+            }
+            RefusalKind::LengthOutOfRange => {
+                derivations_into(element) > 0
+                    || row_of(element)
+                        .is_some_and(|at| m.fields[at].length_arith.is_some_and(|plus| plus != 0))
+            }
+            RefusalKind::InconsistentSource => derivations_into(element) > 1,
+            RefusalKind::Child => {
+                row_of(element).is_some_and(|at| {
+                    matches!(
+                        reads.get(at),
+                        Some(RowRead::Nested { .. } | RowRead::List { .. } | RowRead::Chain { .. })
+                    )
+                }) || (variant
+                    && m.variant.iter().any(|v| {
+                        v.arms
+                            .iter()
+                            .chain(v.default_arm.iter())
+                            .any(|arm| arm.body_alias == element)
+                    }))
+            }
+            _ => false,
+        };
+        if !made {
+            return Err(NotATable(format!(
+                "its encode refuses at `{element}` ({}), which no row of a table makes",
+                refusal.kind
+            )));
+        }
+        out.push((refusal.kind, refusal.element.clone()));
+    }
+    Ok(out)
 }
 
 /// The scalar a number's place holds, as a row's `into` names it: `None` for
@@ -1696,6 +1791,37 @@ mod tests {
     /// The view of the same codec is the same rows at the view's own places:
     /// its text and its bytes are the frame's, each stating itself, and every
     /// other row is the owned type's.
+    /// A gate the encode cannot derive the presence from, a disjunction with a
+    /// flag the value presents, is a refusal of the table's write, which the
+    /// layout names at the gated field's row (docs/adr/0065 §2); a gate the
+    /// encode derives the flag of is none.
+    #[test]
+    fn a_gate_the_encode_cannot_derive_is_a_refusal_the_layout_names() {
+        let body = r#"
+    <sce:flags id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="has_seq" bit="0"/>
+      <sce:flag name="wants_trailer" bit="1"/>
+    </sce:flags>
+    <sce:field id="seq" sce:type="uint16" sce:byte="1" sce:bit-size="16"
+               sce:present-if="flags.has_seq"/>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="3" sce:bit-size="8"
+               sce:present-if="flags.has_seq || flags.wants_trailer"/>"#;
+        let layout = lower(&model_of("", body), &[]).expect("a table states the codec");
+        assert_eq!(
+            layout.refusals,
+            [(RefusalKind::PresentIfMismatch, "trailer".to_string())]
+        );
+        let derived = lower(&model_of("", FORMS), &[]).expect("a table states the codec");
+        assert!(
+            !derived
+                .refusals
+                .iter()
+                .any(|(kind, _)| *kind == RefusalKind::PresentIfMismatch),
+            "a gate the encode derives is a refusal: {:?}",
+            derived.refusals
+        );
+    }
+
     #[test]
     fn a_view_is_the_owned_types_rows_at_its_own_places() {
         let model = model_of("", FORMS);

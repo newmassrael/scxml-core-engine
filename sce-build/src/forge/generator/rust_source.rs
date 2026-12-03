@@ -81,6 +81,11 @@ pub(super) struct Input<'a> {
     /// of its value is then written by the table, and no printed body of it
     /// is printed (docs/adr/0180, D5).
     pub(super) table_route: bool,
+    /// Where [`Self::table_route`] holds, each refusal the table's write makes,
+    /// by its kind and the element the totality analysis names it at
+    /// (`rust_table::Layout::refusals`): the encode the interface records as
+    /// written. Empty otherwise.
+    pub(super) table_refusals: &'a [(RefusalKind, String)],
 }
 
 /// What a function of a codec that writes into the sink `sink` returns, with
@@ -5778,6 +5783,11 @@ impl<'a> Plan<'a> {
         // first byte is written into the caller's sink: both forms keep the one
         // contract by the same order, a count, then the write.
         let (encode, writes, head) = if self.input.table_route {
+            // Each refusal the table's write makes is the encode's, recorded
+            // as written as the printed body records each it writes.
+            for (kind, element) in self.input.table_refusals {
+                self.refuse(*kind, element);
+            }
             (
                 format!("\x20       src.write_form(w{args})\n"),
                 String::new(),

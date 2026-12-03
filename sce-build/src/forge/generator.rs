@@ -19118,6 +19118,12 @@ fn render_codec(
         let laid_out = matches!(layout, Some(Ok(_)));
         let table_route = laid_out && body_read.table;
         ctx.insert("table_route".into(), table_route.into());
+        // The refusals the table's write makes, which the interface records
+        // as written where the table is the codec's encode (docs/adr/0065 §2).
+        let table_refusals: &[(crate::forge::codec_totality::RefusalKind, String)] = match &layout {
+            Some(Ok(layout)) if table_route => layout.refusals.as_slice(),
+            _ => &[],
+        };
         // ADR 0058: the source interface of this codec, and the one `encode`
         // every form of it delegates to. A codec of a shape the interface does
         // not cover is refused by name, as any document a backend cannot
@@ -19139,6 +19145,7 @@ fn render_codec(
                 inline_encode,
                 site: entry_site,
                 table_route,
+                table_refusals,
             })
             .map_err(|rust_source::Unsupported(why)| {
                 ForgeError::from(GenerateError::unsupported_at(

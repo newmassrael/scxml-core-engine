@@ -246,3 +246,42 @@ fn a_codec_read_by_its_table_writes_its_parts_by_a_table_of_their_own() {
         "the parts of codec_zenoh_ext_zbuf are not written by their table:\n{code}"
     );
 }
+
+/// A codec whose encode can refuse, read and written by its table, records
+/// each refusal its table's write makes as the encode's: a gate the encode
+/// cannot derive (`flags.has_seq || flags.wants_trailer`), which the table's
+/// row holds the field to. Its generation holds the totality analysis to what
+/// it emits (docs/adr/0065 §2) and panics where the two disagree, so a table
+/// route that records none fails here.
+///
+/// Turns red where `text` of `rust_source.rs` records no refusal of
+/// `table_refusals` on the table route, or where `row_refusals` of
+/// `rust_table.rs` finds no row for the gate.
+#[test]
+fn a_table_codec_whose_encode_refuses_records_each_refusal_its_table_makes() {
+    let document = resource_dir()
+        .join("codec_present_if_checked.scxml")
+        .display()
+        .to_string();
+    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let none_hot = sites
+        .hot_codecs(core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+    let tables = ForgeCompileOptions {
+        views: true,
+        inline_decode: InlineDecode::Codecs(none_hot),
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    };
+    let code = rust_with("codec_present_if_checked", &tables);
+    assert!(
+        code.contains("::sce_forge_runtime::table::read_in_place(cursor, "),
+        "codec_present_if_checked, every codec of its set cold, is not read by its table:\n{code}"
+    );
+    assert!(
+        (code.contains("::sce_forge_runtime::table::write(self, w)")
+            || code.contains("::sce_forge_runtime::table::write_setting(self, w, "))
+            && !code.contains("pub fn write_printed<"),
+        "codec_present_if_checked is not written by its table alone:\n{code}"
+    );
+}
