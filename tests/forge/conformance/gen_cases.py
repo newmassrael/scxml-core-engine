@@ -205,6 +205,7 @@ from __future__ import annotations
 import base64
 import calendar
 import datetime
+import hashlib
 import itertools
 import json
 import math
@@ -2178,6 +2179,13 @@ def murmur3_32(data: list, seed: int):
     return ("ok", h ^ (h >> 16))
 
 
+def sha256(data: list):
+    """sce:std/hash/sha256 — SHA-256 (FIPS 180-4) by Python's `hashlib`, which
+    shares nothing with the document: not its folded constants, not its padding
+    read word by word, not its 32-bit words held in masked uint64."""
+    return ("ok", list(hashlib.sha256(bytes(data)).digest()))
+
+
 #: The tag `algorithm_fingerprint_input` writes first, and the most bytes of
 #: machine id it takes.
 FINGERPRINT_TAG = "device/1"
@@ -3436,6 +3444,29 @@ def murmur_args(rng: SplitMix64):
         data = [rng.between(32, 126) for _ in range(length)]
     seed = rng.pick(SEED_EDGES) if rng.below(2) else rng.between(0, U32_MAX)
     return [data, seed]
+
+
+#: The lengths where SHA-256's padding changes shape: the last length whose
+#: padding and length fit in the block it ends (55 mod 64), the first that moves
+#: the length to a block of its own (56 mod 64), a block's last byte and the one
+#: after it, and the ends a harness hands an algorithm.
+SHA256_LENGTH_EDGES = [
+    0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 121, 127, 128, 183, 184, 191, 192, 247, 248, 255, 256,
+]
+
+
+def sha256_args(rng: SplitMix64):
+    """A message at a padding edge or of any length up to 256 bytes, of any
+    byte, of the bytes the padding writes and the extremes, or of text."""
+    length = rng.pick(SHA256_LENGTH_EDGES) if rng.below(2) else rng.between(0, 256)
+    style = rng.below(3)
+    if style == 0:
+        data = [rng.between(0, 255) for _ in range(length)]
+    elif style == 1:
+        data = [rng.pick([0, 0x80, 0xFF, 0x7F, 1]) for _ in range(length)]
+    else:
+        data = [rng.between(32, 126) for _ in range(length)]
+    return [data]
 
 
 #: The `sce:max-size` of each text of `event_schema_device_facts`, in UTF-8 bytes.
@@ -4960,6 +4991,7 @@ FIXTURES = {
     "hlc_text": (lambda args: hlc_text(*args), text_args, 300, 0xE110_000F),
     "gcra_admit": (lambda args: gcra_admit(*args), gcra_args, 400, 0xE110_0010),
     "murmur3_32": (lambda args: murmur3_32(*args), murmur_args, 300, 0xE110_0011),
+    "sha256": (lambda args: sha256(*args), sha256_args, 200, 0xE110_0091),
     "algorithm_fingerprint_input": (lambda args: fingerprint_input(*args), fingerprint_args, 300, 0xE110_0090),
     "retry_next_backoff": (lambda args: retry_next_backoff(*args), backoff_args, 400, 0xE110_0012),
     "retry_jittered": (lambda args: retry_jittered(*args), jitter_args, 400, 0xE110_0013),

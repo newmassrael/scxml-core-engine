@@ -2176,6 +2176,20 @@
       }
     },
     {
+      "name": "sha256",
+      "document": "sce:std/hash/sha256.scxml",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "sha256",
+      "args": [
+        "bytes"
+      ],
+      "output": {
+        "type": "bytes",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "ordering_drain",
       "document": "sce:std/mesh/ordering_drain.scxml",
       "kind": "algorithm",
