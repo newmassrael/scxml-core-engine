@@ -3242,6 +3242,16 @@ compiles the schema in.
 
 ### §2.11 Native host actions — `<sce:action>` (W3C SCXML G.7)
 
+Amended by: ADR 0170 (the amendment of order step 6, items 8 and 9): a
+`datamodel="sce-static"` statechart that imports a seam
+(`<sce:import kind="seam">`) calls every `<sce:action>` through one, as
+`name="<alias>.<operation>"` of an operation with no result, each
+`<sce:arg name>` a parameter of it; the signature is the seam's, not one
+inferred from the call sites, `<Machine>Actions` is bound by
+`<Machine>Seams`, and a breach of the operation's contract at the call raises
+`error.seam.contract` or `error.seam.timeout` and ends the block. Rust only;
+every other lane refuses such a statechart by name.
+
 A `<sce:action>` is a W3C SCXML §G.7 Custom Action Element that
 names a host operation dispatched **without a runtime script
 engine**. It is the engine-free counterpart, for *effects*, of the
@@ -3454,6 +3464,15 @@ emitters the same questions from one place, plus six runtime channels
 driving a real host implementation of the same document.
 
 ### §2.12 Unsupported `<invoke type>` (W3C SCXML 6.4.1)
+
+Amended by: ADR 0170 (the amendment of order step 6, items 2 to 6): the type
+`sce:seam` is SCE's own. `<invoke type="sce:seam" id="<id>"
+sce:operation="<alias>.<operation>">` calls an operation of a seam the
+statechart imports, one `<param>` per parameter; the call runs as the
+invocation starts, its arguments and `_event.data.result` typed by the
+operation, and its outcome is `done.invoke.<id>`, `error.seam.contract` or
+`error.seam.timeout` with `_event.invokeid` set. A call the operation does
+not admit is refused as `validation/seam-call`.
 
 An `<invoke>` whose `type` names no processor this platform
 implements is **accepted, not rejected as malformed**: §scxml-6.4.1

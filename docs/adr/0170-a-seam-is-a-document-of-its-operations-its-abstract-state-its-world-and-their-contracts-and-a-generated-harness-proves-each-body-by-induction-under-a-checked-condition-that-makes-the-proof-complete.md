@@ -8,6 +8,8 @@
   revised to depend on it (section "Review", "Reconciled with ADR 0169").
 - Date: 2026-11-29
 - Amended 2026-12-02: ten decisions order step 2 needed, D1's example among them (section "Amended in order step 2").
+- Amended 2026-12-04: twelve decisions order step 6 needed, D8's third bullet replaced by the caller's `sce:operation`
+  (section "Amended in order step 6").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -656,3 +658,85 @@ step 2, with the source each rests on.
     hands the copy), and `BlockingLinkTx` (the consumer's case 5, `send_blocking`: a constant number of tries,
     `sent` at the first the world sends and `dropped` when every try is dropped, so with no peer it answers
     `dropped`). `StubLink` and the loopback of `forge_link_events` become worlds.
+
+## Amended in order step 6 (2026-12-04)
+
+Order step 6 lets a statechart call a seam: its host operations and its host invocations through imported seams, the
+checks at the call, and the list of what no seam covers. Its decisions are taken here by the standing rule of the
+amendments of order steps 2 and 3, each with the source it rests on. Item 2 replaces the third bullet of D8; item 9
+makes D8's second bullet concrete. The callers of the C11 and C++ lanes wait for order step 4 (item 11).
+
+1. **The import.** A statechart imports a seam as it imports any document, `<sce:import kind="seam" src="..."
+   as="<alias>"/>`, and only under `datamodel="sce-static"`: a call is judged against the operation's signature where
+   it is written, which needs every argument typed, and only that data model types one at build time (SCE Accepted
+   Subset §2.15). On Rust the seam's unit is the machine's sibling, `super::<snake>`, as every unit a statechart
+   imports is; a statechart's `--extern` stays refused (ADR 0174), so a deployment whose seam unit lives in another
+   crate brings it in beside the machine under that name (`use <crate>::<path>::<snake>;`).
+2. **A host invocation through a seam** names the operation: `<invoke type="sce:seam" id="<id>"
+   sce:operation="<alias>.<operation>">`, one `<param>` per parameter of the operation, by its name. This replaces
+   D8's `<sce:operation name="start_<id>" invoke="<id>">`: an id is one statechart's, and a seam is declared once for
+   every caller (D1), so the binding is written where the caller is. `sce:seam` is a type SCE serves; the reserved
+   prefix keeps a host from declaring or registering it (SCE_MESH.md §mesh-9.5 reserves `sce:` for SCE).
+3. **What a call may not be** is refused where it is written, as `validation/seam-call`: an invoke of `sce:seam`
+   with no `sce:operation`, or `sce:operation` on an invoke of another type; no `id` (the completion and the
+   generated record are named after it); a `src`, `srcexpr`, `typeexpr`, `idlocation`, `namelist`, `autoforward`,
+   `<content>`, `<finalize>`, `sce:request`, `sce:result` or the deadline parameter (the operation's `within` is
+   the deadline, item 6); an alias no seam import names; an operation the seam does not declare; an operation with no
+   result (an effect is an `<sce:action>`, item 8); a `<param>` the operation does not declare, one given twice, or
+   a parameter no `<param>` gives; and a parameter or a result of a type a statechart's call does not carry yet: a
+   handle (the world's alone, D1), a byte string, a fixed array or an enumeration. A call carries `bool` and the
+   fixed-width integers; the rest joins with the records and texts the first seam that needs them brings.
+4. **The completion is the result.** The build derives the call's request record, a field per parameter of its
+   type, and its completion record, the one field `result`, so the start site holds each argument to its parameter
+   as it holds a typed request's (§2.12) and `done.invoke.<id>` carries `_event.data.result`, typed by the result. A
+   declared failure is a value of the result, which the caller handles as D1 says, not an error event.
+5. **The check at the call.** The caller of an operation checks each `<sce:require>` and `<sce:ensure>` clause that
+   reads only the operation's parameters, `result` and the variants of the seam's enumerations: a broken
+   precondition is never handed to the body, and a broken postcondition never reaches the machine. It measures the
+   call by the deployment's clock against `<sce:returns within>`, and a result later than that is not delivered. A
+   breach raises `error.seam.contract`, a late result `error.seam.timeout` (D1); `_event.data` names the seam, the
+   operation and the clause (`{"seam", "operation", "clause"}`) or the time (`{"seam", "operation", "within_us",
+   "took_us"}`). A clause that reads the abstract state or the world is not checked at run time: its truth is the
+   premise the body's proof discharges (D4), and checking it would need the abstraction function in production code.
+6. **The call is synchronous.** A body is a terminating function of its state, its world and its arguments, its loops
+   bounded (D5), and its world is the deployment's adapter, so the call ends where it starts: the machine calls the
+   operation as the invocation starts (§scxml-6.4, after the macrostep that entered its state), and its completion is
+   that start's own, delivered as an immediate completion of a host-run invocation is: `done.invoke.<id>`, or the
+   breach of item 5, on the external queue with `_event.invokeid` the invocation's id. So no cancel reaches a call
+   that is running, a saved state never holds one, and `within` is the caller's clock and not the engine's
+   deadline. A world that must wait longer than a machine may stand still keeps that wait out of the seam: it is a
+   host-run invocation of a type of its own, which completes from any thread.
+7. **The generated seam unit** (Rust) gains three items: `<Seam>Fault`, the breach of item 5 (`Contract {
+   operation, clause }`, `Timeout { operation, within_us, took_us }`); `<Seam>Calls`, an object-safe trait with one
+   method per operation whose parameters and result are values, which answers `Result<_, <Seam>Fault>`; and
+   `<Seam>Caller<T, W, C>`, the one implementation of `<Seam>Calls`, holding a body `T: <Seam><W>`, its world `W`
+   and a clock `C: FnMut() -> u64` of microseconds, which checks item 5 around each call. `<Seam>Calls` is sealed, so
+   every call a machine makes through it is checked. An operation over a handle is not in it: a handle is the
+   world's, and only a body's own code holds one.
+8. **A host operation through a seam** is `<sce:action name="<alias>.<operation>">` of an operation with no result
+   (D8; ADR 0156 line 841), one `<sce:arg name>` per parameter, by its name, each typed by its parameter. A breach of
+   item 5 raises `error.seam.contract` or `error.seam.timeout` on the internal queue, as every error of executable
+   content is raised, and ends the block (§scxml-4.9). A statechart that imports a seam calls every `<sce:action>`
+   through one (D8): a name no seam's operation is, an operation with a result, an argument with no name or of no
+   parameter, and an argument whose evaluation can fail (it is assigned to a variable first) are refused as
+   `validation/seam-call`.
+9. **The host the machine calls through.** D8's `<Machine>Actions` becomes a trait of the imported seams'
+   interfaces as Rust bounds one: the generated `<Machine>Seams` has one accessor per imported seam,
+   `fn <alias>(&mut self) -> &mut dyn <Seam>Calls`, and `<Machine>Actions: <Machine>Seams`. The accessor answers the
+   caller, not the operations' trait, because `<Seam><W>` is generic over the world and implemented by bodies, while
+   the machine needs one checked caller of each seam. The policy holds the host, so an invocation and an action of one
+   seam reach one body, and the start site calls the seam directly: no invoker is registered for `sce:seam`, and the
+   engine delivers the outcome (`complete_seam_call`, `fail_seam_call`). A machine that imports a seam has no
+   recording host: a recorder holds no caller to answer with.
+10. **Unjudged premises.** The seams manifest gains `statecharts`, the statecharts a repository runs, each a path
+    from the work tree's root. `sce-codegen formal seams` reads each and lists, beside the bodies D5 refuses, every
+    premise no seam covers: each `<sce:action>` not called through a seam, each host-run `<invoke>` of another type
+    than `sce:seam`, and each imported seam the manifest declares no implementation of. A listed premise is reported,
+    not refused: it is what ADR 0169 D14's allowlist reads.
+11. **Lanes.** A statechart that imports a seam is generated for Rust. Every other lane refuses it by name at the
+    import (`generate/unsupported-feature`): C11, and C++ over a C11 body, after order step 4, whose checker proves the
+    body; Kotlin, Swift, Go and Python as they refuse a seam document; the Interpreter, which has no compiled body to
+    call.
+12. **The model.** The document model refuses every `<invoke>` and the `sce-static` data model today
+    (`formal::document_model`), so a call meets no exploration yet. The result as havoc within its contract, ADR 0169
+    D10, is order step 8's (ADR 0156 D8).
