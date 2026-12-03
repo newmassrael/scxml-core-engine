@@ -10,9 +10,10 @@
 \* its expression. An event is a variant whose tag is its name written as an
 \* identifier. Each operator after the tables is AppendixD.tla's of the same
 \* name with what the tables fix computed (a partial evaluation, Jones,
-\* Gomard and Sestoft 1993): the configuration is the characteristic
-\* function active, each history's value is one too (recorded), and a
-\* selection picks a row or 0 for each atomic state in document order. The
+\* Gomard and Sestoft 1993): the configuration is the record active of one
+\* flag a state, each history's value is one too (recorded), each queue is a
+\* record of as many slots as its capacity, and a selection picks a row or 0
+\* for each atomic state in document order. The
 \* module W3CTest570 instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
 EXTENDS DocumentTables, Effects
@@ -40,8 +41,16 @@ EXTENDS DocumentTables, Effects
 DocTypes == TRUE
 
 (*
-  @typeAlias: fmachine = {conf: Str -> Bool, hist: Str -> (Str -> Bool), data: $data,
-                          intq: Seq($event), extq: Seq($event), delayed: Seq($event),
+  @typeAlias: fconf = {s_p0: Bool, s_p0s1: Bool, s_p0s11: Bool,
+                       s_p0s1final: Bool, s_p0s2: Bool, s_p0s21: Bool,
+                       s_p0s2final: Bool, s_s1: Bool, s_pass: Bool,
+                       s_fail: Bool};
+  @typeAlias: fhist = Str -> $fconf;
+  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event,
+                        s3: $event};
+  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};
+  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
+                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
@@ -86,19 +95,19 @@ CONSTANTS
     ExitOneByOne
 
 VARIABLES
-    \* the active states, as the characteristic function of FlatStates
-    \* @type: Str -> Bool;
+    \* the active states, a flag of each state of FlatStates
+    \* @type: $fconf;
     active,
-    \* [the histories -> the characteristic function of what each holds]
-    \* @type: Str -> (Str -> Bool);
+    \* the states each history holds, a record of such flags a history
+    \* @type: $fhist;
     recorded,
     \* @type: $data;
     datamodel,
-    \* @type: Seq($event);
+    \* @type: $fqueue;
     internalQueue,
-    \* @type: Seq($event);
+    \* @type: $fqueue;
     externalQueue,
-    \* @type: Seq($event);
+    \* @type: $fdelayed;
     delayed,
     \* @type: $event;
     currentEvent,
@@ -121,13 +130,57 @@ FlatStates == {"p0", "p0s1", "p0s11", "p0s1final", "p0s2", "p0s21", "p0s2final",
 \* @type: Set(Str);
 FlatHistories == {}
 
-\* The refinement mapping to AppendixD.tla's variables: the configuration
-\* and the history values as the sets their characteristic functions are.
+\* The configuration no state of which is active.
+\* @type: $fconf;
+Inactive == [s_p0 |-> FALSE, s_p0s1 |-> FALSE, s_p0s11 |-> FALSE,
+             s_p0s1final |-> FALSE, s_p0s2 |-> FALSE, s_p0s21 |-> FALSE,
+             s_p0s2final |-> FALSE, s_s1 |-> FALSE, s_pass |-> FALSE,
+             s_fail |-> FALSE]
+
+\* The history values of no history that has recorded.
+\* @type: $fhist;
+UnrecordedHistories == [h \in FlatHistories |-> Inactive]
+
+\* The set of the states the configuration c holds.
+\* @type: $fconf => Set(Str);
+ConfSet(c) ==
+    (IF c.s_p0 THEN {"p0"} ELSE {})
+    \cup (IF c.s_p0s1 THEN {"p0s1"} ELSE {})
+    \cup (IF c.s_p0s11 THEN {"p0s11"} ELSE {})
+    \cup (IF c.s_p0s1final THEN {"p0s1final"} ELSE {})
+    \cup (IF c.s_p0s2 THEN {"p0s2"} ELSE {})
+    \cup (IF c.s_p0s21 THEN {"p0s21"} ELSE {})
+    \cup (IF c.s_p0s2final THEN {"p0s2final"} ELSE {})
+    \cup (IF c.s_s1 THEN {"s1"} ELSE {})
+    \cup (IF c.s_pass THEN {"pass"} ELSE {})
+    \cup (IF c.s_fail THEN {"fail"} ELSE {})
+
+\* The configuration that holds the states of the set states, as
+\* the document's conditions and blocks read it.
+\* @type: Set(Str) => $fconf;
+ConfRecord(states) == [s_p0 |-> "p0" \in states, s_p0s1 |-> "p0s1" \in states,
+                       s_p0s11 |-> "p0s11" \in states,
+                       s_p0s1final |-> "p0s1final" \in states,
+                       s_p0s2 |-> "p0s2" \in states,
+                       s_p0s21 |-> "p0s21" \in states,
+                       s_p0s2final |-> "p0s2final" \in states,
+                       s_s1 |-> "s1" \in states, s_pass |-> "pass" \in states,
+                       s_fail |-> "fail" \in states]
+
+\* The history values h as the function of each history to the set
+\* it holds.
+\* @type: $fhist => (Str -> Set(Str));
+HistSets(h) == [x \in FlatHistories |-> {}]
+
+\* The refinement mapping to AppendixD.tla's variables: the
+\* configuration and the history values as the sets their records
+\* stand for. Each queue is mapped where the document's module
+\* instantiates AppendixD.tla, by the sequence its slots hold.
 \* @type: Set(Str);
-configuration == {s \in FlatStates : active[s]}
+configuration == ConfSet(active)
 
 \* @type: Str -> Set(Str);
-historyValue == [h \in FlatHistories |-> {s \in FlatStates : recorded[h][s]}]
+historyValue == HistSets(recorded)
 
 \* @type: Set(Str);
 DocStates == {"p0", "p0s1", "p0s11", "p0s1final", "p0s2", "p0s21", "p0s2final",
@@ -223,16 +276,102 @@ DocDone == [s \in DocStates |->
       [] s = "fail" -> Variant("Ev_done_2estate_2efail", UNIT)
       [] OTHER -> DocNoEvent]
 
-\* @type: (Str, $data, $event, Str -> Bool) => {holds: Bool, raise: Seq($event), cut: Bool};
+\* @type: (Str, $data, $event, $fconf) => {holds: Bool, raise: Seq($event), cut: Bool};
 DocGuard(cond, data, event, conf) ==
     CASE cond = "Var1 == 1" -> Holds(data.Var1 = 1)
       [] OTHER -> Holds(FALSE)
 
-\* @type: (Str, $data, $event, Str -> Bool) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: (Str, $data, $event, $fconf) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
 DocExecute(block, data, event, conf) ==
     CASE block = "states.p0.transitions[0]" -> Effect([data EXCEPT !.Var1 = 1], <<>>, <<>>, <<>>, <<>>)
       [] block = "onentry p0" -> Effect(data, <<Variant("Ev_e1", UNIT), Variant("Ev_e2", UNIT)>>, <<>>, <<Variant("Ev_timeout", UNIT)>>, <<>>)
       [] OTHER -> Unchanged(data)
+
+\* The capacity of the external queue, which the internal queue takes too
+\* (docs/adr/0076): 64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no sce:capacity; held in the slots s1..s3.
+\* The capacity of the delayed sends waiting: 32, the runtime's MAX_SCHEDULED_EVENTS: the document declares no sce:scheduler-capacity; held in the slots s1..s1.
+\* A run chooses each capacity, at most the slots its queue is held in. A
+\* run that reaches every state at a capacity with NoOverflow holding
+\* has the behaviours of every larger capacity, the document's among them,
+\* since no step it takes passes the smaller (docs/adr/0156, D17).
+CONSTANTS
+    \* @type: Int;
+    QueueCapacity,
+    \* @type: Int;
+    DelayedCapacity
+
+ASSUME QueueCapacity \in 0..3 /\ DelayedCapacity \in 0..1
+
+\* The queue of no event.
+\* @type: $fqueue;
+QueueEmpty ==
+    [len |-> 0,
+     over |-> FALSE,
+     s1 |-> DocNoEvent,
+     s2 |-> DocNoEvent,
+     s3 |-> DocNoEvent]
+
+\* The events of q, then those of s (AppendixD.tla's \o), with over where
+\* they are more than the capacity.
+\* @type: ($fqueue, Seq($event)) => $fqueue;
+QueueCat(q, s) ==
+    [len |-> q.len + Len(s),
+     over |-> q.over \/ q.len + Len(s) > QueueCapacity,
+     s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] ELSE DocNoEvent,
+     s2 |-> IF 2 <= q.len THEN q.s2 ELSE IF 2 - q.len <= Len(s) THEN s[2 - q.len] ELSE DocNoEvent,
+     s3 |-> IF 3 <= q.len THEN q.s3 ELSE IF 3 - q.len <= Len(s) THEN s[3 - q.len] ELSE DocNoEvent]
+
+\* The events of q but its first (AppendixD.tla's Tail).
+\* @type: $fqueue => $fqueue;
+QueueTail(q) ==
+    [len |-> q.len - 1,
+     over |-> q.over,
+     s1 |-> q.s2,
+     s2 |-> q.s3,
+     s3 |-> DocNoEvent]
+
+\* The events q holds, as the sequence AppendixD.tla holds.
+\* @type: $fqueue => Seq($event);
+QueueSeq(q) == SubSeq(<<q.s1, q.s2,
+                        q.s3>>, 1, IF q.len > QueueCapacity THEN QueueCapacity ELSE q.len)
+
+\* The queue of no event.
+\* @type: $fdelayed;
+DelayedEmpty ==
+    [len |-> 0,
+     over |-> FALSE,
+     s1 |-> DocNoEvent]
+
+\* The events of q, then those of s (AppendixD.tla's \o), with over where
+\* they are more than the capacity.
+\* @type: ($fdelayed, Seq($event)) => $fdelayed;
+DelayedCat(q, s) ==
+    [len |-> q.len + Len(s),
+     over |-> q.over \/ q.len + Len(s) > DelayedCapacity,
+     s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] ELSE DocNoEvent]
+
+\* The event at the place i of q.
+\* @type: ($fdelayed, Int) => $event;
+DelayedAt(q, i) ==
+    CASE i = 1 -> q.s1
+      [] OTHER -> DocNoEvent
+
+\* The events of q but the one at the place i.
+\* @type: ($fdelayed, Int) => $fdelayed;
+DelayedRemove(q, i) ==
+    [len |-> q.len - 1,
+     over |-> q.over,
+     s1 |-> IF 1 < i THEN q.s1 ELSE DocNoEvent]
+
+\* The events q holds, as the sequence AppendixD.tla holds.
+\* @type: $fdelayed => Seq($event);
+DelayedSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > DelayedCapacity THEN DelayedCapacity ELSE q.len)
+
+\* No queue was ever given more events than its capacity: past it a queue
+\* is no longer AppendixD.tla's, so a run that reaches it is a violation,
+\* never an event dropped.
+\* @type: Bool;
+NoOverflow == ~internalQueue.over /\ ~externalQueue.over /\ ~delayed.over
 
 \* The rows written in each state, in document order (AppendixD.tla's
 \* TransitionsOf), which a trace names a row by.
@@ -268,9 +407,9 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 
 \* AppendixD.tla's Unstarted.
 \* @type: $fmachine;
-Unstarted == [conf |-> [s \in FlatStates |-> FALSE],
-              hist |-> [h \in FlatHistories |-> [s \in FlatStates |-> FALSE]],
-              data |-> DocData0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
+Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
+              data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
+              delayed |-> DelayedEmpty,
               event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* @type: $fmachine => $fmachine;
@@ -280,8 +419,9 @@ Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
     LET blockEffect == DocExecute(b, m.data, m.event, m.conf)
-    IN  [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
-                  !.extq = @ \o blockEffect.send, !.delayed = @ \o blockEffect.delay,
+    IN  [m EXCEPT !.data = blockEffect.data, !.intq = QueueCat(@, blockEffect.raise),
+                  !.extq = QueueCat(@, blockEffect.send),
+                  !.delayed = DelayedCat(@, blockEffect.delay),
                   !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 \* AppendixD.tla's SelectEventlessTransitions.
@@ -293,23 +433,23 @@ SelectEventlessTransitions(m) ==
 \* @type: ($event, $fmachine) => $fselection;
 SelectTransitions(e, m) ==
     LET ev_c6 == DocGuard("Var1 == 1", m.data, m.event, m.conf)
-        ev_f1 == IF m.conf["p0s11"] THEN (IF (VariantTag(e) \in {"Ev_e1"}) THEN 4 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0)))) ELSE 0
-        ev_f2 == IF m.conf["p0s1final"] THEN (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0))) ELSE 0
-        ev_f3 == IF m.conf["p0s21"] THEN (IF (VariantTag(e) \in {"Ev_e2"}) THEN 5 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0)))) ELSE 0
-        ev_f4 == IF m.conf["p0s2final"] THEN (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0))) ELSE 0
-        ev_f5 == IF m.conf["s1"] THEN (IF ((VariantTag(e) \in {"Ev_done_2estate_2ep0"}) /\ ev_c6.holds) THEN 6 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2efail", "Ev_done_2estate_2ep0", "Ev_done_2estate_2ep0s1", "Ev_done_2estate_2ep0s11", "Ev_done_2estate_2ep0s1final", "Ev_done_2estate_2ep0s2", "Ev_done_2estate_2ep0s21", "Ev_done_2estate_2ep0s2final", "Ev_done_2estate_2epass", "Ev_done_2estate_2es1", "Ev_e1", "Ev_e2", "Ev_timeout"}) THEN 7 ELSE 0)) ELSE 0
+        ev_f1 == IF m.conf.s_p0s11 THEN (IF (VariantTag(e) \in {"Ev_e1"}) THEN 4 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0)))) ELSE 0
+        ev_f2 == IF m.conf.s_p0s1final THEN (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0))) ELSE 0
+        ev_f3 == IF m.conf.s_p0s21 THEN (IF (VariantTag(e) \in {"Ev_e2"}) THEN 5 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0)))) ELSE 0
+        ev_f4 == IF m.conf.s_p0s2final THEN (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s1"}) THEN 1 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2ep0s2"}) THEN 2 ELSE (IF (VariantTag(e) \in {"Ev_timeout"}) THEN 3 ELSE 0))) ELSE 0
+        ev_f5 == IF m.conf.s_s1 THEN (IF ((VariantTag(e) \in {"Ev_done_2estate_2ep0"}) /\ ev_c6.holds) THEN 6 ELSE (IF (VariantTag(e) \in {"Ev_done_2estate_2efail", "Ev_done_2estate_2ep0", "Ev_done_2estate_2ep0s1", "Ev_done_2estate_2ep0s11", "Ev_done_2estate_2ep0s1final", "Ev_done_2estate_2ep0s2", "Ev_done_2estate_2ep0s21", "Ev_done_2estate_2ep0s2final", "Ev_done_2estate_2epass", "Ev_done_2estate_2es1", "Ev_e1", "Ev_e2", "Ev_timeout"}) THEN 7 ELSE 0)) ELSE 0
         ev_d1_r == ((ev_f1 = 2) \/ (ev_f1 = 3))
         ev_d2_r == ((ev_f2 = 2) \/ (ev_f2 = 3))
         ev_d3_r == ((ev_f3 = 2) \/ (ev_f3 = 3))
         ev_d4_r == ((ev_f4 = 2) \/ (ev_f4 = 3))
         ev_d5_r == ((ev_f5 = 6) \/ (ev_f5 = 7))
         ev_k1_1 == ((ev_f1 = 4) \/ (ev_f1 = 1) \/ (ev_f1 = 2) \/ (ev_f1 = 3))
-        ev_b1 == (m.conf["p0s11"] \/ m.conf["p0s1final"])
-        ev_br == (m.conf["p0"] \/ m.conf["p0s1"] \/ m.conf["p0s11"] \/ m.conf["p0s1final"] \/ m.conf["p0s2"] \/ m.conf["p0s21"] \/ m.conf["p0s2final"] \/ m.conf["s1"] \/ m.conf["pass"] \/ m.conf["fail"])
+        ev_b1 == (m.conf.s_p0s11 \/ m.conf.s_p0s1final)
+        ev_br == (m.conf.s_p0 \/ m.conf.s_p0s1 \/ m.conf.s_p0s11 \/ m.conf.s_p0s1final \/ m.conf.s_p0s2 \/ m.conf.s_p0s21 \/ m.conf.s_p0s2final \/ m.conf.s_s1 \/ m.conf.s_pass \/ m.conf.s_fail)
         ev_x2_1 == ((ev_d2_r /\ (ev_f1 = 4) /\ ev_b1) \/ (ev_d2_r /\ ev_d1_r /\ ev_br))
         ev_k2_2 == (((ev_f2 = 1) \/ (ev_f2 = 2) \/ (ev_f2 = 3)) /\ ~(((ev_f1 = 1) /\ (ev_f2 = 1)) \/ ((ev_f1 = 2) /\ (ev_f2 = 2)) \/ ((ev_f1 = 3) /\ (ev_f2 = 3))) /\ ~(RemoveConflicts /\ ev_k1_1 /\ ev_x2_1 /\ ((((ev_f2 = 1) \/ (ev_f2 = 2) \/ (ev_f2 = 3)) /\ ((ev_f1 = 1) \/ (ev_f1 = 2) \/ (ev_f1 = 3))) \/ (((ev_f2 = 1) \/ (ev_f2 = 2) \/ (ev_f2 = 3)) /\ (ev_f1 = 4)))))
         ev_k2_1 == (ev_k1_1 /\ ~(RemoveConflicts /\ ev_k2_2 /\ ev_x2_1))
-        ev_b4 == (m.conf["p0s21"] \/ m.conf["p0s2final"])
+        ev_b4 == (m.conf.s_p0s21 \/ m.conf.s_p0s2final)
         ev_x3_1 == (((ev_f3 = 5) /\ ev_d1_r /\ ev_b4) \/ (ev_d3_r /\ (ev_f1 = 4) /\ ev_b1) \/ (ev_d3_r /\ ev_d1_r /\ ev_br))
         ev_x3_2 == (((ev_f3 = 5) /\ ev_d2_r /\ ev_b4) \/ (ev_d3_r /\ ev_d2_r /\ ev_br))
         ev_k3_3 == (((ev_f3 = 5) \/ (ev_f3 = 1) \/ (ev_f3 = 2) \/ (ev_f3 = 3)) /\ ~(((ev_f1 = 1) /\ (ev_f3 = 1)) \/ ((ev_f1 = 2) /\ (ev_f3 = 2)) \/ ((ev_f1 = 3) /\ (ev_f3 = 3))) /\ ~(((ev_f2 = 1) /\ (ev_f3 = 1)) \/ ((ev_f2 = 2) /\ (ev_f3 = 2)) \/ ((ev_f2 = 3) /\ (ev_f3 = 3))) /\ ~(RemoveConflicts /\ ((ev_k2_1 /\ ev_x3_1 /\ ((((ev_f3 = 1) \/ (ev_f3 = 2) \/ (ev_f3 = 3)) /\ ((ev_f1 = 1) \/ (ev_f1 = 2) \/ (ev_f1 = 3))) \/ (((ev_f3 = 1) \/ (ev_f3 = 2) \/ (ev_f3 = 3)) /\ (ev_f1 = 4)) \/ ((ev_f3 = 5) /\ (ev_f1 = 4)))) \/ (ev_k2_2 /\ ev_x3_2 /\ ((ev_f3 = 1) \/ (ev_f3 = 2) \/ (ev_f3 = 3)) /\ ((ev_f2 = 1) \/ (ev_f2 = 2) \/ (ev_f2 = 3))))))
@@ -331,7 +471,7 @@ SelectTransitions(e, m) ==
         ev_k5_2 == (ev_k4_2 /\ ~(RemoveConflicts /\ ev_k5_5 /\ ev_x5_2))
         ev_k5_3 == (ev_k4_3 /\ ~(RemoveConflicts /\ ev_k5_5 /\ ev_x5_3))
         ev_k5_4 == (ev_k4_4 /\ ~(RemoveConflicts /\ ev_k5_5 /\ ev_x5_4))
-    IN  [pick |-> <<(IF ev_k5_1 THEN ev_f1 ELSE 0), (IF ev_k5_2 THEN ev_f2 ELSE 0), (IF ev_k5_3 THEN ev_f3 ELSE 0), (IF ev_k5_4 THEN ev_f4 ELSE 0), (IF ev_k5_5 THEN ev_f5 ELSE 0), 0, 0>>, raise |-> (IF (m.conf["s1"] /\ (VariantTag(e) \in {"Ev_done_2estate_2ep0"})) THEN ev_c6.raise ELSE <<>>), cut |-> (m.conf["s1"] /\ (VariantTag(e) \in {"Ev_done_2estate_2ep0"}) /\ ev_c6.cut)]
+    IN  [pick |-> <<(IF ev_k5_1 THEN ev_f1 ELSE 0), (IF ev_k5_2 THEN ev_f2 ELSE 0), (IF ev_k5_3 THEN ev_f3 ELSE 0), (IF ev_k5_4 THEN ev_f4 ELSE 0), (IF ev_k5_5 THEN ev_f5 ELSE 0), 0, 0>>, raise |-> (IF (m.conf.s_s1 /\ (VariantTag(e) \in {"Ev_done_2estate_2ep0"})) THEN ev_c6.raise ELSE <<>>), cut |-> (m.conf.s_s1 /\ (VariantTag(e) \in {"Ev_done_2estate_2ep0"}) /\ ev_c6.cut)]
 
 \* The selection takes a row.
 \* @type: $fselection => Bool;
@@ -349,38 +489,38 @@ Microstep(sel, m) ==
         ms_d3_r == ((sel.pick[3] = 2) \/ (sel.pick[3] = 3))
         ms_d4_r == ((sel.pick[4] = 2) \/ (sel.pick[4] = 3))
         ms_d5_r == ((sel.pick[5] = 6) \/ (sel.pick[5] = 7))
-        ms_ex0 == (m.conf["p0"] /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex1 == (m.conf["p0s1"] /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex2 == (m.conf["p0s11"] /\ ((sel.pick[1] = 4) \/ ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex3 == (m.conf["p0s1final"] /\ ((sel.pick[1] = 4) \/ ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex4 == (m.conf["p0s2"] /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex5 == (m.conf["p0s21"] /\ (ms_d1_r \/ ms_d2_r \/ (sel.pick[3] = 5) \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex6 == (m.conf["p0s2final"] /\ (ms_d1_r \/ ms_d2_r \/ (sel.pick[3] = 5) \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex7 == (m.conf["s1"] /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex8 == (m.conf["pass"] /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_ex9 == (m.conf["fail"] /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_xr1 == IF ms_ex9 THEN [m EXCEPT !.conf["fail"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
-        ms_xr2 == IF ms_ex8 THEN [ms_xr1 EXCEPT !.conf["pass"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
-        ms_xr3 == IF ms_ex7 THEN [ms_xr2 EXCEPT !.conf["s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
-        ms_xr4 == IF ms_ex6 THEN [ms_xr3 EXCEPT !.conf["p0s2final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr3
-        ms_xr5 == IF ms_ex5 THEN [ms_xr4 EXCEPT !.conf["p0s21"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr4
-        ms_xr6 == IF ms_ex4 THEN [ms_xr5 EXCEPT !.conf["p0s2"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr5
-        ms_xr7 == IF ms_ex3 THEN [ms_xr6 EXCEPT !.conf["p0s1final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr6
-        ms_xr8 == IF ms_ex2 THEN [ms_xr7 EXCEPT !.conf["p0s11"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr7
-        ms_xr9 == IF ms_ex1 THEN [ms_xr8 EXCEPT !.conf["p0s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr8
-        ms_xr10 == IF ms_ex0 THEN [ms_xr9 EXCEPT !.conf["p0"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr9
-        ms_xo1 == IF ms_ex0 THEN [m EXCEPT !.conf["p0"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
-        ms_xo2 == IF ms_ex1 THEN [ms_xo1 EXCEPT !.conf["p0s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
-        ms_xo3 == IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf["p0s11"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
-        ms_xo4 == IF ms_ex3 THEN [ms_xo3 EXCEPT !.conf["p0s1final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo3
-        ms_xo5 == IF ms_ex4 THEN [ms_xo4 EXCEPT !.conf["p0s2"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo4
-        ms_xo6 == IF ms_ex5 THEN [ms_xo5 EXCEPT !.conf["p0s21"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo5
-        ms_xo7 == IF ms_ex6 THEN [ms_xo6 EXCEPT !.conf["p0s2final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo6
-        ms_xo8 == IF ms_ex7 THEN [ms_xo7 EXCEPT !.conf["s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo7
-        ms_xo9 == IF ms_ex8 THEN [ms_xo8 EXCEPT !.conf["pass"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo8
-        ms_xo10 == IF ms_ex9 THEN [ms_xo9 EXCEPT !.conf["fail"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo9
+        ms_ex0 == (m.conf.s_p0 /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex1 == (m.conf.s_p0s1 /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex2 == (m.conf.s_p0s11 /\ ((sel.pick[1] = 4) \/ ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex3 == (m.conf.s_p0s1final /\ ((sel.pick[1] = 4) \/ ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex4 == (m.conf.s_p0s2 /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex5 == (m.conf.s_p0s21 /\ (ms_d1_r \/ ms_d2_r \/ (sel.pick[3] = 5) \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex6 == (m.conf.s_p0s2final /\ (ms_d1_r \/ ms_d2_r \/ (sel.pick[3] = 5) \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex7 == (m.conf.s_s1 /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex8 == (m.conf.s_pass /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_ex9 == (m.conf.s_fail /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
+        ms_xr1 == IF ms_ex9 THEN [m EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+        ms_xr2 == IF ms_ex8 THEN [ms_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
+        ms_xr3 == IF ms_ex7 THEN [ms_xr2 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
+        ms_xr4 == IF ms_ex6 THEN [ms_xr3 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr3
+        ms_xr5 == IF ms_ex5 THEN [ms_xr4 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr4
+        ms_xr6 == IF ms_ex4 THEN [ms_xr5 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr5
+        ms_xr7 == IF ms_ex3 THEN [ms_xr6 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr6
+        ms_xr8 == IF ms_ex2 THEN [ms_xr7 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr7
+        ms_xr9 == IF ms_ex1 THEN [ms_xr8 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr8
+        ms_xr10 == IF ms_ex0 THEN [ms_xr9 EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr9
+        ms_xo1 == IF ms_ex0 THEN [m EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+        ms_xo2 == IF ms_ex1 THEN [ms_xo1 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
+        ms_xo3 == IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
+        ms_xo4 == IF ms_ex3 THEN [ms_xo3 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo3
+        ms_xo5 == IF ms_ex4 THEN [ms_xo4 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo4
+        ms_xo6 == IF ms_ex5 THEN [ms_xo5 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo5
+        ms_xo7 == IF ms_ex6 THEN [ms_xo6 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo6
+        ms_xo8 == IF ms_ex7 THEN [ms_xo7 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo7
+        ms_xo9 == IF ms_ex8 THEN [ms_xo8 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo8
+        ms_xo10 == IF ms_ex9 THEN [ms_xo9 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo9
         ms_exited == IF ExitOrder THEN ms_xr10 ELSE ms_xo10
-        ms_left == [ms_exited EXCEPT !.conf["p0"] = @ /\ ~ms_ex0, !.conf["p0s1"] = @ /\ ~ms_ex1, !.conf["p0s11"] = @ /\ ~ms_ex2, !.conf["p0s1final"] = @ /\ ~ms_ex3, !.conf["p0s2"] = @ /\ ~ms_ex4, !.conf["p0s21"] = @ /\ ~ms_ex5, !.conf["p0s2final"] = @ /\ ~ms_ex6, !.conf["s1"] = @ /\ ~ms_ex7, !.conf["pass"] = @ /\ ~ms_ex8, !.conf["fail"] = @ /\ ~ms_ex9]
+        ms_left == [ms_exited EXCEPT !.conf.s_p0 = @ /\ ~ms_ex0, !.conf.s_p0s1 = @ /\ ~ms_ex1, !.conf.s_p0s11 = @ /\ ~ms_ex2, !.conf.s_p0s1final = @ /\ ~ms_ex3, !.conf.s_p0s2 = @ /\ ~ms_ex4, !.conf.s_p0s21 = @ /\ ~ms_ex5, !.conf.s_p0s2final = @ /\ ~ms_ex6, !.conf.s_s1 = @ /\ ~ms_ex7, !.conf.s_pass = @ /\ ~ms_ex8, !.conf.s_fail = @ /\ ~ms_ex9]
         ms_exitSeq == IF ExitOrder THEN (IF ms_ex9 THEN <<"fail">> ELSE <<>>) \o (IF ms_ex8 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex7 THEN <<"s1">> ELSE <<>>) \o (IF ms_ex6 THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_ex5 THEN <<"p0s21">> ELSE <<>>) \o (IF ms_ex4 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_ex3 THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_ex2 THEN <<"p0s11">> ELSE <<>>) \o (IF ms_ex1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_ex0 THEN <<"p0">> ELSE <<>>) ELSE (IF ms_ex0 THEN <<"p0">> ELSE <<>>) \o (IF ms_ex1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_ex2 THEN <<"p0s11">> ELSE <<>>) \o (IF ms_ex3 THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_ex4 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_ex5 THEN <<"p0s21">> ELSE <<>>) \o (IF ms_ex6 THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_ex7 THEN <<"s1">> ELSE <<>>) \o (IF ms_ex8 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex9 THEN <<"fail">> ELSE <<>>)
         ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.p0.transitions[0]", ms_left) ELSE ms_left
         ms_c2 == IF sel.pick[2] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c1) ELSE ms_c1
@@ -389,37 +529,37 @@ Microstep(sel, m) ==
         ms_fired == ms_c4
         ms_fr7 == ((sel.pick[1] = 2) \/ (sel.pick[2] = 2) \/ (sel.pick[3] = 2) \/ (sel.pick[4] = 2))
         ms_fr9 == ((sel.pick[1] = 3) \/ (sel.pick[2] = 3) \/ (sel.pick[3] = 3) \/ (sel.pick[4] = 3) \/ (sel.pick[5] = 7))
-        ms_nd4a == [ms_fired EXCEPT !.conf["p0s1final"] = TRUE]
-        ms_nd4w == IF DoneCompound THEN [ms_nd4a EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0s1", UNIT))] ELSE ms_nd4a
-        ms_nd4e == IF (DoneParallel /\ ms_nd4w.conf["p0s1final"] /\ ms_nd4w.conf["p0s2final"]) THEN [ms_nd4w EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0", UNIT))] ELSE ms_nd4w
+        ms_nd4a == [ms_fired EXCEPT !.conf.s_p0s1final = TRUE]
+        ms_nd4w == IF DoneCompound THEN [ms_nd4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nd4a
+        ms_nd4e == IF (DoneParallel /\ ms_nd4w.conf.s_p0s1final /\ ms_nd4w.conf.s_p0s2final) THEN [ms_nd4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd4w
         ms_nd4 == IF (sel.pick[1] = 4) THEN ms_nd4e ELSE ms_fired
-        ms_nd7a == [ms_nd4 EXCEPT !.conf["p0s2final"] = TRUE]
-        ms_nd7w == IF DoneCompound THEN [ms_nd7a EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0s2", UNIT))] ELSE ms_nd7a
-        ms_nd7e == IF (DoneParallel /\ ms_nd7w.conf["p0s1final"] /\ ms_nd7w.conf["p0s2final"]) THEN [ms_nd7w EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0", UNIT))] ELSE ms_nd7w
+        ms_nd7a == [ms_nd4 EXCEPT !.conf.s_p0s2final = TRUE]
+        ms_nd7w == IF DoneCompound THEN [ms_nd7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nd7a
+        ms_nd7e == IF (DoneParallel /\ ms_nd7w.conf.s_p0s1final /\ ms_nd7w.conf.s_p0s2final) THEN [ms_nd7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd7w
         ms_nd7 == IF (sel.pick[3] = 5) THEN ms_nd7e ELSE ms_nd4
-        ms_nd8a == [ms_nd7 EXCEPT !.conf["s1"] = TRUE]
+        ms_nd8a == [ms_nd7 EXCEPT !.conf.s_s1 = TRUE]
         ms_nd8 == IF ms_fr7 THEN ms_nd8a ELSE ms_nd7
-        ms_nd9a == [ms_nd8 EXCEPT !.conf["pass"] = TRUE]
+        ms_nd9a == [ms_nd8 EXCEPT !.conf.s_pass = TRUE]
         ms_nd9e == [ms_nd9a EXCEPT !.phase = "exit"]
         ms_nd9 == IF (sel.pick[5] = 6) THEN ms_nd9e ELSE ms_nd8
-        ms_nd10a == [ms_nd9 EXCEPT !.conf["fail"] = TRUE]
+        ms_nd10a == [ms_nd9 EXCEPT !.conf.s_fail = TRUE]
         ms_nd10e == [ms_nd10a EXCEPT !.phase = "exit"]
         ms_nd10 == IF ms_fr9 THEN ms_nd10e ELSE ms_nd9
-        ms_nr1a == [ms_fired EXCEPT !.conf["fail"] = TRUE]
+        ms_nr1a == [ms_fired EXCEPT !.conf.s_fail = TRUE]
         ms_nr1e == [ms_nr1a EXCEPT !.phase = "exit"]
         ms_nr1 == IF ms_fr9 THEN ms_nr1e ELSE ms_fired
-        ms_nr2a == [ms_nr1 EXCEPT !.conf["pass"] = TRUE]
+        ms_nr2a == [ms_nr1 EXCEPT !.conf.s_pass = TRUE]
         ms_nr2e == [ms_nr2a EXCEPT !.phase = "exit"]
         ms_nr2 == IF (sel.pick[5] = 6) THEN ms_nr2e ELSE ms_nr1
-        ms_nr3a == [ms_nr2 EXCEPT !.conf["s1"] = TRUE]
+        ms_nr3a == [ms_nr2 EXCEPT !.conf.s_s1 = TRUE]
         ms_nr3 == IF ms_fr7 THEN ms_nr3a ELSE ms_nr2
-        ms_nr4a == [ms_nr3 EXCEPT !.conf["p0s2final"] = TRUE]
-        ms_nr4w == IF DoneCompound THEN [ms_nr4a EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0s2", UNIT))] ELSE ms_nr4a
-        ms_nr4e == IF (DoneParallel /\ ms_nr4w.conf["p0s1final"] /\ ms_nr4w.conf["p0s2final"]) THEN [ms_nr4w EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0", UNIT))] ELSE ms_nr4w
+        ms_nr4a == [ms_nr3 EXCEPT !.conf.s_p0s2final = TRUE]
+        ms_nr4w == IF DoneCompound THEN [ms_nr4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nr4a
+        ms_nr4e == IF (DoneParallel /\ ms_nr4w.conf.s_p0s1final /\ ms_nr4w.conf.s_p0s2final) THEN [ms_nr4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr4w
         ms_nr4 == IF (sel.pick[3] = 5) THEN ms_nr4e ELSE ms_nr3
-        ms_nr7a == [ms_nr4 EXCEPT !.conf["p0s1final"] = TRUE]
-        ms_nr7w == IF DoneCompound THEN [ms_nr7a EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0s1", UNIT))] ELSE ms_nr7a
-        ms_nr7e == IF (DoneParallel /\ ms_nr7w.conf["p0s1final"] /\ ms_nr7w.conf["p0s2final"]) THEN [ms_nr7w EXCEPT !.intq = Append(@, Variant("Ev_done_2estate_2ep0", UNIT))] ELSE ms_nr7w
+        ms_nr7a == [ms_nr4 EXCEPT !.conf.s_p0s1final = TRUE]
+        ms_nr7w == IF DoneCompound THEN [ms_nr7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nr7a
+        ms_nr7e == IF (DoneParallel /\ ms_nr7w.conf.s_p0s1final /\ ms_nr7w.conf.s_p0s2final) THEN [ms_nr7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr7w
         ms_nr7 == IF (sel.pick[1] = 4) THEN ms_nr7e ELSE ms_nr4
         ms_entered == IF EntryOrder THEN ms_nd10 ELSE ms_nr7
         ms_entrySeq == IF EntryOrder THEN (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr9 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr9 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>)
@@ -431,7 +571,7 @@ Microstep(sel, m) ==
 \* @type: $fmachine => $fresult;
 TakeEvent(m) ==
     LET tk_sel == SelectTransitions(m.event, m)
-        tk_raised == [m EXCEPT !.intq = @ \o tk_sel.raise, !.cut = @ \/ tk_sel.cut]
+        tk_raised == [m EXCEPT !.intq = QueueCat(@, tk_sel.raise), !.cut = @ \/ tk_sel.cut]
     IN  IF Fires(tk_sel) THEN Microstep(tk_sel, tk_raised)
         ELSE [m |-> tk_raised, told |-> NoTold]
 
@@ -443,14 +583,15 @@ TakeEvent(m) ==
 \* @type: $fmachine => $fresult;
 NextInMacrostep(m) ==
     LET nm_sel == SelectEventlessTransitions(m)
-        nm_raised == [m EXCEPT !.intq = @ \o nm_sel.raise, !.cut = @ \/ nm_sel.cut]
+        nm_raised == [m EXCEPT !.intq = QueueCat(@, nm_sel.raise), !.cut = @ \/ nm_sel.cut]
         nm_eventless == Fires(nm_sel)
-        nm_taken == [nm_raised EXCEPT !.intq = Tail(@), !.event = Head(nm_raised.intq)]
+        nm_taken == [nm_raised EXCEPT !.intq = QueueTail(@), !.event = nm_raised.intq.s1]
         nm_evsel == SelectTransitions(nm_taken.event, nm_taken)
         nm_in == IF nm_eventless THEN nm_raised
-                 ELSE [nm_taken EXCEPT !.intq = @ \o nm_evsel.raise, !.cut = @ \/ nm_evsel.cut]
+                 ELSE [nm_taken EXCEPT !.intq = QueueCat(@, nm_evsel.raise),
+                                       !.cut = @ \/ nm_evsel.cut]
         nm_fsel == IF nm_eventless THEN nm_sel ELSE nm_evsel
-    IN  IF ~nm_eventless /\ nm_raised.intq = <<>> THEN [m |-> nm_raised, told |-> NoTold]
+    IN  IF ~nm_eventless /\ nm_raised.intq.len = 0 THEN [m |-> nm_raised, told |-> NoTold]
         ELSE IF Fires(nm_fsel) THEN Microstep(nm_fsel, nm_in)
         ELSE [m |-> nm_in, told |-> NoTold]
 
@@ -458,11 +599,11 @@ NextInMacrostep(m) ==
 \* @type: $fmachine => Bool;
 MacrostepDone(m) ==
     LET md_sel == SelectEventlessTransitions(m)
-    IN  ~Fires(md_sel) /\ m.intq \o md_sel.raise = <<>>
+    IN  ~Fires(md_sel) /\ m.intq.len + Len(md_sel.raise) = 0
 
 \* AppendixD.tla's Settled.
 \* @type: Bool;
-Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue.len = 0
 
 \* @type: $fresult => Bool;
 Becomes(r) ==
@@ -495,26 +636,26 @@ Init ==
 \* @type: $fmachine => $fresult;
 StartFrom(m) ==
     LET st_b == [m EXCEPT !.phase = "loop"]
-        st_nd1a == [st_b EXCEPT !.conf["p0"] = TRUE]
+        st_nd1a == [st_b EXCEPT !.conf.s_p0 = TRUE]
         st_nd1b == RunBlock("onentry p0", st_nd1a)
         st_nd1 == st_nd1b
-        st_nd2a == [st_nd1 EXCEPT !.conf["p0s1"] = TRUE]
+        st_nd2a == [st_nd1 EXCEPT !.conf.s_p0s1 = TRUE]
         st_nd2 == IF FillParallel THEN st_nd2a ELSE st_nd1
-        st_nd3a == [st_nd2 EXCEPT !.conf["p0s11"] = TRUE]
+        st_nd3a == [st_nd2 EXCEPT !.conf.s_p0s11 = TRUE]
         st_nd3 == IF FillParallel THEN st_nd3a ELSE st_nd2
-        st_nd5a == [st_nd3 EXCEPT !.conf["p0s2"] = TRUE]
+        st_nd5a == [st_nd3 EXCEPT !.conf.s_p0s2 = TRUE]
         st_nd5 == IF FillParallel THEN st_nd5a ELSE st_nd3
-        st_nd6a == [st_nd5 EXCEPT !.conf["p0s21"] = TRUE]
+        st_nd6a == [st_nd5 EXCEPT !.conf.s_p0s21 = TRUE]
         st_nd6 == IF FillParallel THEN st_nd6a ELSE st_nd5
-        st_nr5a == [st_b EXCEPT !.conf["p0s21"] = TRUE]
+        st_nr5a == [st_b EXCEPT !.conf.s_p0s21 = TRUE]
         st_nr5 == IF FillParallel THEN st_nr5a ELSE st_b
-        st_nr6a == [st_nr5 EXCEPT !.conf["p0s2"] = TRUE]
+        st_nr6a == [st_nr5 EXCEPT !.conf.s_p0s2 = TRUE]
         st_nr6 == IF FillParallel THEN st_nr6a ELSE st_nr5
-        st_nr8a == [st_nr6 EXCEPT !.conf["p0s11"] = TRUE]
+        st_nr8a == [st_nr6 EXCEPT !.conf.s_p0s11 = TRUE]
         st_nr8 == IF FillParallel THEN st_nr8a ELSE st_nr6
-        st_nr9a == [st_nr8 EXCEPT !.conf["p0s1"] = TRUE]
+        st_nr9a == [st_nr8 EXCEPT !.conf.s_p0s1 = TRUE]
         st_nr9 == IF FillParallel THEN st_nr9a ELSE st_nr8
-        st_nr10a == [st_nr9 EXCEPT !.conf["p0"] = TRUE]
+        st_nr10a == [st_nr9 EXCEPT !.conf.s_p0 = TRUE]
         st_nr10b == RunBlock("onentry p0", st_nr10a)
         st_nr10 == st_nr10b
         st_entered == IF EntryOrder THEN st_nd6 ELSE st_nr10
@@ -540,17 +681,17 @@ EventlessResult == NextInMacrostep(Machine)
 CanInternal ==
     /\ phase = "loop"
     /\ ~Fires(EventlessSelection)
-    /\ internalQueue \o EventlessSelection.raise # <<>>
+    /\ internalQueue.len + Len(EventlessSelection.raise) # 0
 \* @type: $fresult;
 InternalResult == NextInMacrostep(Machine)
 
 \* @type: Bool;
 CanExternal ==
     /\ phase = "loop"
-    /\ externalQueue # <<>>
+    /\ externalQueue.len # 0
     /\ RunToCompletion => MacrostepDone(Machine)
 \* @type: $fresult;
-ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(externalQueue)])
+ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = externalQueue.s1])
 
 \* @type: Bool;
 CanStop == phase = "exit"
@@ -558,34 +699,34 @@ CanStop == phase = "exit"
 \* AppendixD.tla's StopResult.
 \* @type: $fresult;
 StopResult ==
-    LET sp_xr1 == IF active["fail"] THEN [Machine EXCEPT !.conf["fail"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xr2 == IF active["pass"] THEN [sp_xr1 EXCEPT !.conf["pass"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
-        sp_xr3 == IF active["s1"] THEN [sp_xr2 EXCEPT !.conf["s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
-        sp_xr4 == IF active["p0s2final"] THEN [sp_xr3 EXCEPT !.conf["p0s2final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr3
-        sp_xr5 == IF active["p0s21"] THEN [sp_xr4 EXCEPT !.conf["p0s21"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr4
-        sp_xr6 == IF active["p0s2"] THEN [sp_xr5 EXCEPT !.conf["p0s2"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr5
-        sp_xr7 == IF active["p0s1final"] THEN [sp_xr6 EXCEPT !.conf["p0s1final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr6
-        sp_xr8 == IF active["p0s11"] THEN [sp_xr7 EXCEPT !.conf["p0s11"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr7
-        sp_xr9 == IF active["p0s1"] THEN [sp_xr8 EXCEPT !.conf["p0s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr8
-        sp_xr10 == IF active["p0"] THEN [sp_xr9 EXCEPT !.conf["p0"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr9
-        sp_xo1 == IF active["p0"] THEN [Machine EXCEPT !.conf["p0"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xo2 == IF active["p0s1"] THEN [sp_xo1 EXCEPT !.conf["p0s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
-        sp_xo3 == IF active["p0s11"] THEN [sp_xo2 EXCEPT !.conf["p0s11"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
-        sp_xo4 == IF active["p0s1final"] THEN [sp_xo3 EXCEPT !.conf["p0s1final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo3
-        sp_xo5 == IF active["p0s2"] THEN [sp_xo4 EXCEPT !.conf["p0s2"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo4
-        sp_xo6 == IF active["p0s21"] THEN [sp_xo5 EXCEPT !.conf["p0s21"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo5
-        sp_xo7 == IF active["p0s2final"] THEN [sp_xo6 EXCEPT !.conf["p0s2final"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo6
-        sp_xo8 == IF active["s1"] THEN [sp_xo7 EXCEPT !.conf["s1"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo7
-        sp_xo9 == IF active["pass"] THEN [sp_xo8 EXCEPT !.conf["pass"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo8
-        sp_xo10 == IF active["fail"] THEN [sp_xo9 EXCEPT !.conf["fail"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo9
+    LET sp_xr1 == IF active.s_fail THEN [Machine EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+        sp_xr2 == IF active.s_pass THEN [sp_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
+        sp_xr3 == IF active.s_s1 THEN [sp_xr2 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
+        sp_xr4 == IF active.s_p0s2final THEN [sp_xr3 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr3
+        sp_xr5 == IF active.s_p0s21 THEN [sp_xr4 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr4
+        sp_xr6 == IF active.s_p0s2 THEN [sp_xr5 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr5
+        sp_xr7 == IF active.s_p0s1final THEN [sp_xr6 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr6
+        sp_xr8 == IF active.s_p0s11 THEN [sp_xr7 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr7
+        sp_xr9 == IF active.s_p0s1 THEN [sp_xr8 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr8
+        sp_xr10 == IF active.s_p0 THEN [sp_xr9 EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr9
+        sp_xo1 == IF active.s_p0 THEN [Machine EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+        sp_xo2 == IF active.s_p0s1 THEN [sp_xo1 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
+        sp_xo3 == IF active.s_p0s11 THEN [sp_xo2 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
+        sp_xo4 == IF active.s_p0s1final THEN [sp_xo3 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo3
+        sp_xo5 == IF active.s_p0s2 THEN [sp_xo4 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo4
+        sp_xo6 == IF active.s_p0s21 THEN [sp_xo5 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo5
+        sp_xo7 == IF active.s_p0s2final THEN [sp_xo6 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo6
+        sp_xo8 == IF active.s_s1 THEN [sp_xo7 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo7
+        sp_xo9 == IF active.s_pass THEN [sp_xo8 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo8
+        sp_xo10 == IF active.s_fail THEN [sp_xo9 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo9
         sp_stopped == IF ExitOrder THEN sp_xr10 ELSE sp_xo10
-        sp_seq == IF ExitOrder THEN (IF active["fail"] THEN <<"fail">> ELSE <<>>) \o (IF active["pass"] THEN <<"pass">> ELSE <<>>) \o (IF active["s1"] THEN <<"s1">> ELSE <<>>) \o (IF active["p0s2final"] THEN <<"p0s2final">> ELSE <<>>) \o (IF active["p0s21"] THEN <<"p0s21">> ELSE <<>>) \o (IF active["p0s2"] THEN <<"p0s2">> ELSE <<>>) \o (IF active["p0s1final"] THEN <<"p0s1final">> ELSE <<>>) \o (IF active["p0s11"] THEN <<"p0s11">> ELSE <<>>) \o (IF active["p0s1"] THEN <<"p0s1">> ELSE <<>>) \o (IF active["p0"] THEN <<"p0">> ELSE <<>>) ELSE (IF active["p0"] THEN <<"p0">> ELSE <<>>) \o (IF active["p0s1"] THEN <<"p0s1">> ELSE <<>>) \o (IF active["p0s11"] THEN <<"p0s11">> ELSE <<>>) \o (IF active["p0s1final"] THEN <<"p0s1final">> ELSE <<>>) \o (IF active["p0s2"] THEN <<"p0s2">> ELSE <<>>) \o (IF active["p0s21"] THEN <<"p0s21">> ELSE <<>>) \o (IF active["p0s2final"] THEN <<"p0s2final">> ELSE <<>>) \o (IF active["s1"] THEN <<"s1">> ELSE <<>>) \o (IF active["pass"] THEN <<"pass">> ELSE <<>>) \o (IF active["fail"] THEN <<"fail">> ELSE <<>>)
-    IN  [m |-> [sp_stopped EXCEPT !.conf = [s \in FlatStates |-> FALSE], !.phase = "end"],
+        sp_seq == IF ExitOrder THEN (IF active.s_fail THEN <<"fail">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_p0s2final THEN <<"p0s2final">> ELSE <<>>) \o (IF active.s_p0s21 THEN <<"p0s21">> ELSE <<>>) \o (IF active.s_p0s2 THEN <<"p0s2">> ELSE <<>>) \o (IF active.s_p0s1final THEN <<"p0s1final">> ELSE <<>>) \o (IF active.s_p0s11 THEN <<"p0s11">> ELSE <<>>) \o (IF active.s_p0s1 THEN <<"p0s1">> ELSE <<>>) \o (IF active.s_p0 THEN <<"p0">> ELSE <<>>) ELSE (IF active.s_p0 THEN <<"p0">> ELSE <<>>) \o (IF active.s_p0s1 THEN <<"p0s1">> ELSE <<>>) \o (IF active.s_p0s11 THEN <<"p0s11">> ELSE <<>>) \o (IF active.s_p0s1final THEN <<"p0s1final">> ELSE <<>>) \o (IF active.s_p0s2 THEN <<"p0s2">> ELSE <<>>) \o (IF active.s_p0s21 THEN <<"p0s21">> ELSE <<>>) \o (IF active.s_p0s2final THEN <<"p0s2final">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_fail THEN <<"fail">> ELSE <<>>)
+    IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end"],
         told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]
 
 \* AppendixD.tla's StopOutcome: the first top-level final state active.
 \* @type: Str;
-StopOutcome == IF active["pass"] THEN "pass" ELSE IF active["fail"] THEN "fail" ELSE None
+StopOutcome == IF active.s_pass THEN "pass" ELSE IF active.s_fail THEN "fail" ELSE None
 
 \* AppendixD.tla's CutHere.
 \* @type: Bool;
@@ -636,13 +777,14 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* AppendixD.tla's Due.
+\* AppendixD.tla's Due, of a place i the delayed sends hold.
 \* @type: Int => Bool;
 Due(i) ==
     /\ phase = "loop"
+    /\ i <= delayed.len
     /\ ArriveSettled => Settled
-    /\ externalQueue' = Append(externalQueue, delayed[i])
-    /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
+    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i)>>)
+    /\ delayed' = DelayedRemove(delayed, i)
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
                    phase, arrived, outcome>>
@@ -652,7 +794,7 @@ Due(i) ==
 Arrive(e) ==
     /\ phase = "loop"
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
-    /\ externalQueue' = Append(externalQueue, e)
+    /\ externalQueue' = QueueCat(externalQueue, <<e>>)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
@@ -664,7 +806,7 @@ Step == Start \/ Macrostep \/ External \/ Stop
 \* @type: Bool;
 Next ==
     \/ Step
-    \/ \E i \in DOMAIN delayed : Due(i)
+    \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
 \* @type: Bool;
@@ -690,22 +832,22 @@ LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
 \* AppendixD.tla's LegalConfiguration, of the configuration active holds.
 \* @type: Bool;
 OneChildOfScxml ==
-    (active["p0"] \/ active["p0s1"] \/ active["p0s11"] \/ active["p0s1final"] \/ active["p0s2"] \/ active["p0s21"] \/ active["p0s2final"] \/ active["s1"] \/ active["pass"] \/ active["fail"]) => (IF active["p0"] THEN 1 ELSE 0) + (IF active["s1"] THEN 1 ELSE 0) + (IF active["pass"] THEN 1 ELSE 0) + (IF active["fail"] THEN 1 ELSE 0) = 1
+    (active.s_p0 \/ active.s_p0s1 \/ active.s_p0s11 \/ active.s_p0s1final \/ active.s_p0s2 \/ active.s_p0s21 \/ active.s_p0s2final \/ active.s_s1 \/ active.s_pass \/ active.s_fail) => (IF active.s_p0 THEN 1 ELSE 0) + (IF active.s_s1 THEN 1 ELSE 0) + (IF active.s_pass THEN 1 ELSE 0) + (IF active.s_fail THEN 1 ELSE 0) = 1
 \* @type: Bool;
 OneChildOfCompound ==
-    /\ active["p0s1"] => (IF active["p0s11"] THEN 1 ELSE 0) + (IF active["p0s1final"] THEN 1 ELSE 0) = 1
-    /\ active["p0s2"] => (IF active["p0s21"] THEN 1 ELSE 0) + (IF active["p0s2final"] THEN 1 ELSE 0) = 1
+    /\ active.s_p0s1 => (IF active.s_p0s11 THEN 1 ELSE 0) + (IF active.s_p0s1final THEN 1 ELSE 0) = 1
+    /\ active.s_p0s2 => (IF active.s_p0s21 THEN 1 ELSE 0) + (IF active.s_p0s2final THEN 1 ELSE 0) = 1
 \* @type: Bool;
 EveryChildOfParallel ==
-    /\ active["p0"] => (active["p0s1"] /\ active["p0s2"])
+    /\ active.s_p0 => (active.s_p0s1 /\ active.s_p0s2)
 \* @type: Bool;
 AncestorsClosed ==
-    /\ active["p0s1"] => active["p0"]
-    /\ active["p0s11"] => active["p0s1"]
-    /\ active["p0s1final"] => active["p0s1"]
-    /\ active["p0s2"] => active["p0"]
-    /\ active["p0s21"] => active["p0s2"]
-    /\ active["p0s2final"] => active["p0s2"]
+    /\ active.s_p0s1 => active.s_p0
+    /\ active.s_p0s11 => active.s_p0s1
+    /\ active.s_p0s1final => active.s_p0s1
+    /\ active.s_p0s2 => active.s_p0
+    /\ active.s_p0s21 => active.s_p0s2
+    /\ active.s_p0s2final => active.s_p0s2
 \* No history is a state active holds.
 \* @type: Bool;
 NoPseudoState == TRUE
