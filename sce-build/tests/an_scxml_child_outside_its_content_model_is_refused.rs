@@ -314,11 +314,14 @@ const TRANSITION_UNDER_THE_ROOT: &str = r#"<?xml version="1.0"?>
 </scxml>
 "#;
 
-/// The first record of `error`: its code, `actual`, row, column and message.
+/// The first record `error` emits: its code, `actual`, row, column and
+/// message. The records are the located refusal's, as the command line emits
+/// them: the bare error under it knows no file, so its records carry no
+/// location to place a row in.
 fn record_of(
     error: &sce_build::forge::error::Located<sce_build::forge::error::ForgeError>,
 ) -> (String, Option<String>, Option<u32>, Option<u32>, String) {
-    let record = error.error.to_diagnostics().remove(0);
+    let record = error.to_diagnostics().remove(0);
     let (line, col) = record
         .location
         .as_ref()
@@ -488,6 +491,12 @@ fn the_command_line_exits_nonzero_for_check_and_for_generate() {
         .arg(&out)
         .output()
         .expect("sce-codegen runs");
+    let json = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["--error-format=json", "check"])
+        .arg(&document)
+        .args(["-l", "rust"])
+        .output()
+        .expect("sce-codegen runs");
     let _ = std::fs::remove_dir_all(&dir);
 
     for (what, output) in [("check", &check), ("generate", &generate)] {
@@ -506,4 +515,25 @@ fn the_command_line_exits_nonzero_for_check_and_for_generate() {
             "{what} refused it for another reason: {streams}"
         );
     }
+
+    // The wire record stands at the <transition> tag.
+    let records: Vec<serde_json::Value> = String::from_utf8_lossy(&json.stderr)
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(line).expect("one JSON record per line"))
+        .collect();
+    let record = records
+        .iter()
+        .find(|r| r["code"] == "validation/unexpected-child-element")
+        .unwrap_or_else(|| panic!("no unexpected-child-element record: {records:?}"));
+    assert_eq!(
+        (
+            record["actual"].as_str(),
+            record["location"]["line"].as_u64(),
+            record["location"]["col"].as_u64()
+        ),
+        (Some("transition"), Some(6), Some(4)),
+        "the record does not stand at the <transition>: {record}"
+    );
 }
