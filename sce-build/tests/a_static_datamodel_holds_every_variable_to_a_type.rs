@@ -3219,10 +3219,10 @@ fn a_send_delayexpr_is_lowered_to_the_string_it_computes_and_needs_no_engine() {
 }
 
 #[test]
-fn a_send_delayexpr_that_joins_text_is_written_for_c_into_a_buffer_the_model_sizes() {
-    // A C string is a bounded buffer, so the join is written into one sized from
-    // what the data model declares: the ten digits of a `uint32`, the two bytes
-    // of `ms` and the terminator. A literal needs none.
+fn a_c_send_delay_is_computed_from_its_count_and_any_other_from_its_text() {
+    // docs/adr/0134: C11 computes the milliseconds where the send runs, a
+    // `uint32` count joined to its unit from the count by its sign, with no
+    // text to join, and a delay that is only written read as its text.
     let out_dir = tempdir().expect("tempdir");
     let (ok, out) = run(
         &[
@@ -3234,15 +3234,21 @@ fn a_send_delayexpr_that_joins_text_is_written_for_c_into_a_buffer_the_model_siz
         ],
         &sending_with(r#"delayexpr="count + 'ms'""#),
     );
-    assert!(ok, "operands the model sizes have a C11 lowering:\n{out}");
+    assert!(ok, "a count joined to its unit has a C11 lowering:\n{out}");
     let source = generated_c(out_dir.path());
+    for spelled in [
+        "sce_delay_of_unsigned_count(",
+        ", SCE_DELAY_UNIT_MS)",
+        "const sce_delay_ms_t _send_delay = ",
+    ] {
+        assert!(
+            source.contains(spelled),
+            "the delay is computed from its count, `{spelled}` in:\n{source}"
+        );
+    }
     assert!(
-        source.contains("SCE_FORGE_CONCAT((char[13]){0}, 13, sce_forge_wire_uint("),
-        "the join is a buffer of 10 + 2 + 1 bytes:\n{source}"
-    );
-    assert!(
-        source.contains(r#"sce_forge_wire_string("ms")"#),
-        "the literal is a string part:\n{source}"
+        !source.contains("SCE_FORGE_CONCAT("),
+        "a count is not joined into a text:\n{source}"
     );
 
     let out_dir = tempdir().expect("tempdir");
@@ -3259,6 +3265,11 @@ fn a_send_delayexpr_that_joins_text_is_written_for_c_into_a_buffer_the_model_siz
     assert!(
         ok,
         "a string that is only written generates for C11:\n{out}"
+    );
+    let source = generated_c(out_dir.path());
+    assert!(
+        source.contains("sce_delay_of_text("),
+        "a delay that is only written is read as its text:\n{source}"
     );
 }
 
