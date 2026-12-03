@@ -64,7 +64,26 @@ pub(crate) struct WireParam<'a> {
 }
 
 impl<'a> WireParam<'a> {
+    /// A pair a `<send>`, a host-run `<invoke>` or a Mesh request carries, read
+    /// as the element it was written in ([`Param::origin`]): its own `<param>`,
+    /// a name of the `namelist` placed at its word of the attribute, or a field
+    /// of the record the `<content expr>` names ([`Action::payload_pairs`]),
+    /// placed at that attribute. The same before the pairs are folded into the
+    /// element's params and after.
     pub(crate) fn of_param(param: &'a Param) -> Self {
+        match &param.origin {
+            crate::model::PairOrigin::Param => Self::of_written_param(param),
+            crate::model::PairOrigin::Namelist => {
+                Self::of_namelist_name(&param.name, param.name_spelling.as_ref(), None)
+            }
+            crate::model::PairOrigin::Content { expr, spelling } => {
+                Self::of_content_field(&param.name, &param.expr, expr.trim(), spelling.as_ref())
+            }
+        }
+    }
+
+    /// A `<param>` the element writes, its value the expression or the location.
+    fn of_written_param(param: &'a Param) -> Self {
         let (written, spelling) = if param.expr.trim().is_empty() {
             (param.location.as_str(), param.location_spelling.as_ref())
         } else {
@@ -77,50 +96,6 @@ impl<'a> WireParam<'a> {
             spelling,
             source_location: param.source_location.as_ref(),
             within: None,
-        }
-    }
-
-    /// A pair a `<send>` carries ([`Action::payload_pairs`]), read as the
-    /// element it was written in: its own `<param>`, a name of the `namelist`
-    /// placed at the attribute, or a field of the record the `<content expr>`
-    /// names, placed at that attribute.
-    pub(crate) fn of_pair(pair: &'a crate::model::PayloadPair<'_>, action: &'a Action) -> Self {
-        match pair.origin {
-            crate::model::PairOrigin::Param => Self::of_param(&pair.param),
-            crate::model::PairOrigin::Namelist => Self::of_namelist_name(
-                &pair.param.name,
-                pair.param
-                    .name_spelling
-                    .as_ref()
-                    .or_else(|| action.spellings.get("namelist")),
-                None,
-            ),
-            crate::model::PairOrigin::Content => Self::of_content_field(
-                &pair.param.name,
-                &pair.param.expr,
-                action.contentexpr.trim(),
-                action.contentexpr_spelling.as_ref(),
-            ),
-        }
-    }
-
-    /// A pair a `<donedata>` hands the done event ([`crate::model::DoneData::payload_pairs`]),
-    /// read as [`Self::of_pair`] reads a `<send>`'s.
-    pub(crate) fn of_done_pair(
-        pair: &'a crate::model::PayloadPair<'_, DoneDataParam>,
-        done: &'a crate::model::DoneData,
-    ) -> Self {
-        match (pair.origin, &done.content) {
-            (
-                crate::model::PairOrigin::Content,
-                crate::model::DoneDataContent::Expression(content),
-            ) => Self::of_content_field(
-                &pair.param.name,
-                pair.param.expr.as_deref().unwrap_or_default(),
-                content.trim(),
-                done.content_spelling.as_ref(),
-            ),
-            _ => Self::of_done_param(&pair.param),
         }
     }
 
@@ -154,6 +129,35 @@ impl<'a> WireParam<'a> {
             ),
             None => format!("<param name=\"{}\"> of {element}", self.name),
         }
+    }
+
+    /// What a refusal of this pair's value names where the element it is
+    /// carried by is not named (a lowering's): the `<param>` written and its
+    /// value, the `<content expr>` whose record holds it as a field, or the
+    /// `<content expr>` that is the one value the event carries, with its value.
+    pub(crate) fn described(&self) -> String {
+        match self.within {
+            Some(content) => format!("<content expr=\"{content}\">, its field `{}`", self.name),
+            None if self.name.is_empty() => format!("<content expr> `{}`", self.written),
+            None => format!("<param name=\"{}\"> `{}`", self.name, self.written),
+        }
+    }
+
+    /// Where a refusal of this pair is placed (SCE_ERROR_CONTRACT.md §2.2): the
+    /// element's own position where the model records one, and otherwise the
+    /// attribute its value is written in, a `namelist`'s word or a `<content
+    /// expr>`. The row and the column are what a refusal is placed by
+    /// ([`crate::model::SCXMLModel::locate`]), which labels it with the
+    /// document's own file, so none is named here.
+    pub(crate) fn location(&self) -> Option<crate::forge::error::SourceLocation> {
+        self.source_location.cloned().or_else(|| {
+            self.spelling
+                .map(|spelling| crate::forge::error::SourceLocation {
+                    file: String::new(),
+                    line: Some(spelling.row()),
+                    col: Some(spelling.col()),
+                })
+        })
     }
 
     /// A name of a `namelist`, of a `<send>` or of an `<invoke>` a host runs:
@@ -194,10 +198,23 @@ impl<'a> WireParam<'a> {
         }
     }
 
+    /// A pair a `<donedata>` hands the done event
+    /// ([`crate::model::DoneData::payload_pairs`]), read as [`Self::of_param`]
+    /// reads a `<send>`'s: its own `<param>`, or a field of the record the
+    /// `<content expr>` names, placed at that attribute.
+    ///
     /// §scxml-5.7 admits exactly one of `expr` and `location` on a donedata
     /// `<param>`; an `expr` that is empty is no expression, and falls to the
     /// `location` the same way [`Self::of_param`] does.
     pub(crate) fn of_done_param(param: &'a DoneDataParam) -> Self {
+        if let crate::model::PairOrigin::Content { expr, spelling } = &param.origin {
+            return Self::of_content_field(
+                &param.name,
+                param.expr.as_deref().unwrap_or_default(),
+                expr.trim(),
+                spelling.as_ref(),
+            );
+        }
         let (written, spelling) = match (&param.expr, &param.location) {
             (Some(expr), _) if !expr.trim().is_empty() => {
                 (expr.as_str(), param.expr_spelling.as_ref())
@@ -564,7 +581,7 @@ pub fn check(
             for pair in &pairs {
                 judge.wire_param(
                     &plain,
-                    &WireParam::of_done_pair(pair, done),
+                    &WireParam::of_done_param(pair),
                     "<donedata>",
                     Carrier::Json,
                     &state.id,
@@ -7405,7 +7422,7 @@ impl<'a> Judge<'a> {
                 // is, a composed value by its name.
                 let pairs = action.payload_pairs(content.as_deref());
                 for pair in &pairs {
-                    let wire = WireParam::of_pair(pair, action);
+                    let wire = WireParam::of_param(pair);
                     if self.composed_param(ctx, action, &wire, state)? {
                         continue;
                     }

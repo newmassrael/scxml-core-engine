@@ -538,7 +538,11 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    those pairs, so it sends the record every generated backend writes, a wide integer as the text of its digits.
    Nothing changes on the wire or in a receiver. Held by
    `sce-build/tests/a_send_carries_a_whole_record_as_its_content.rs` and by
-   `scenarios/static_composed_content.json` on every lane.
+   `scenarios/static_composed_content.json` on every lane. Each pair keeps the element it was written in
+   (`Param::origin`) after the pairs are folded into the element's params, so a refusal of a content record's
+   field, by the judge or by a backend's lowering, names the `<content expr>` and the field and is placed on that
+   attribute, never on a `<param>` the author did not write
+   (`sce-build/tests/a_refused_pair_of_a_content_record_names_the_content.rs`).
 3. **The lowering.** `wire_param_slot` (`types.rs:688`) gives a composed value a slot, and `lower_wire_value`
    (`static_lowering.rs:14124`) writes it through the runtime's writer by walking its type. Each writer of the
    ARCHITECTURE.md key-order table gains the array and nested-object cases, held to

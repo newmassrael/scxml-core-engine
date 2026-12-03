@@ -1171,15 +1171,16 @@ impl Action {
     /// 2026-12-03). `None` for a send whose content names no record, which
     /// carries the one value it computes, or has none.
     ///
-    /// A field carries no position of its own: the `<content expr>` it is read
-    /// through is the only place the model records, which
-    /// [`PayloadPair::origin`] names. A name's `name_spelling` is its word of
-    /// the `namelist` attribute.
-    pub fn payload_pairs(&self, content_fields: Option<&[String]>) -> Vec<PayloadPair<'_>> {
-        let written = self.params.iter().map(|param| PayloadPair {
-            param: std::borrow::Cow::Borrowed(param),
-            origin: PairOrigin::Param,
-        });
+    /// Each pair carries where it was written ([`Param::origin`]), which every
+    /// reader of it after this one keeps: a name's `name_spelling` is its word of
+    /// the `namelist` attribute, or the attribute where the word cannot be
+    /// placed, and a field of the content's record is the `<content expr>` as
+    /// written and where, the only place the model records of it.
+    pub fn payload_pairs(
+        &self,
+        content_fields: Option<&[String]>,
+    ) -> Vec<std::borrow::Cow<'_, Param>> {
+        let written = self.params.iter().map(std::borrow::Cow::Borrowed);
         // Each name is placed at the word of the attribute it is, so a refusal
         // of it (a field the event's schema does not declare) names that word.
         let names = self.namelist.trim();
@@ -1190,29 +1191,29 @@ impl Action {
                 .find(name)
                 .map_or(searched, |at| searched + at);
             searched = start + name.len();
-            PayloadPair {
-                param: std::borrow::Cow::Owned(Param {
-                    name: name.to_string(),
-                    name_spelling: attribute
-                        .and_then(|spelling| spelling.piece_trimmed(start..searched)),
-                    expr: name.to_string(),
-                    ..Param::default()
-                }),
+            std::borrow::Cow::Owned(Param {
+                name: name.to_string(),
+                name_spelling: attribute
+                    .and_then(|spelling| spelling.piece_trimmed(start..searched))
+                    .or_else(|| attribute.cloned()),
+                expr: name.to_string(),
                 origin: PairOrigin::Namelist,
-            }
+                ..Param::default()
+            })
         });
         let holder = self.contentexpr.trim();
-        let fields = content_fields
-            .unwrap_or_default()
-            .iter()
-            .map(|field| PayloadPair {
-                param: std::borrow::Cow::Owned(Param {
-                    name: field.clone(),
-                    expr: format!("{holder}.{field}"),
-                    ..Param::default()
-                }),
-                origin: PairOrigin::Content,
-            });
+        let content = PairOrigin::Content {
+            expr: holder.to_string(),
+            spelling: self.contentexpr_spelling.clone(),
+        };
+        let fields = content_fields.unwrap_or_default().iter().map(move |field| {
+            std::borrow::Cow::Owned(Param {
+                name: field.clone(),
+                expr: format!("{holder}.{field}"),
+                origin: content.clone(),
+                ..Param::default()
+            })
+        });
         written.chain(named).chain(fields).collect()
     }
 
@@ -1222,11 +1223,15 @@ impl Action {
     /// `<invoke>`'s ([`ScxmlInvokeInfo::arguments`]). A content that names no
     /// record (`content_fields` `None`) is left as it is: it is the one value the
     /// event carries.
+    ///
+    /// Each pair keeps where it was written ([`Param::origin`]), so a reader
+    /// after the fold names the `namelist` or the `<content expr>` the author
+    /// wrote, and never a `<param>` the document does not hold.
     pub fn fold_payload_into_params(&mut self, content_fields: Option<&[String]>) {
         let pairs: Vec<Param> = self
             .payload_pairs(content_fields)
             .into_iter()
-            .map(|pair| pair.param.into_owned())
+            .map(std::borrow::Cow::into_owned)
             .collect();
         self.params = pairs;
         self.namelist.clear();
@@ -1557,22 +1562,26 @@ impl Action {
     }
 }
 
-/// One pair of the data a `<send>` or a `<donedata>` carries
-/// ([`Action::payload_pairs`], [`DoneData::payload_pairs`]): the param as every
-/// reader reads it, and where it was written.
-pub struct PayloadPair<'a, P: Clone = Param> {
-    pub param: std::borrow::Cow<'a, P>,
-    pub origin: PairOrigin,
-}
-
-/// Where a [`PayloadPair`] was written, which places a refusal of it: its own
-/// `<param>`, the `namelist` attribute its name is in, or the
-/// `<content expr>` whose record holds it as a field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a pair of the data a `<send>` or a `<donedata>` carries was written
+/// ([`Action::payload_pairs`], [`DoneData::payload_pairs`]), which a refusal of
+/// it names and is placed at: its own `<param>`, the `namelist` attribute its
+/// name is in, or the `<content expr>` whose record holds it as a field. Kept on
+/// the pair ([`Param::origin`], [`DoneDataParam::origin`]) when the pairs are
+/// folded into the element's params, so what the author wrote is named by every
+/// reader, before the fold and after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum PairOrigin {
+    /// A `<param>` the element writes.
+    #[default]
     Param,
+    /// A name of the element's `namelist`.
     Namelist,
-    Content,
+    /// A field of the record the element's `<content expr>` names: the
+    /// expression as written, and the attribute it is written in.
+    Content {
+        expr: String,
+        spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    },
 }
 
 /// §scxml-6.2.4: Send parameter
@@ -1597,6 +1606,12 @@ pub struct Param {
     /// the same value seam `expr` is, so it is refused the same way.
     #[serde(skip)]
     pub location_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// Where the pair was written ([`PairOrigin`]): a `<param>` of its own, a
+    /// name of the `namelist`, or a field of the record a `<content expr>`
+    /// names, which [`Action::fold_payload_into_params`] made a param and which
+    /// a refusal names as the `<content expr>` it is.
+    #[serde(skip)]
+    pub origin: PairOrigin,
     pub is_static_literal: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub static_value: String,
@@ -1976,26 +1991,24 @@ impl DoneData {
     pub fn payload_pairs(
         &self,
         content_fields: Option<&[String]>,
-    ) -> Vec<PayloadPair<'_, DoneDataParam>> {
-        let written = self.params.iter().map(|param| PayloadPair {
-            param: std::borrow::Cow::Borrowed(param),
-            origin: PairOrigin::Param,
-        });
+    ) -> Vec<std::borrow::Cow<'_, DoneDataParam>> {
+        let written = self.params.iter().map(std::borrow::Cow::Borrowed);
         let holder = match &self.content {
             DoneDataContent::Expression(expr) => expr.trim(),
             DoneDataContent::None | DoneDataContent::InlineText(_) => "",
         };
-        let fields = content_fields
-            .unwrap_or_default()
-            .iter()
-            .map(|field| PayloadPair {
-                param: std::borrow::Cow::Owned(DoneDataParam {
-                    name: field.clone(),
-                    expr: Some(format!("{holder}.{field}")),
-                    ..DoneDataParam::default()
-                }),
-                origin: PairOrigin::Content,
-            });
+        let content = PairOrigin::Content {
+            expr: holder.to_string(),
+            spelling: self.content_spelling.clone(),
+        };
+        let fields = content_fields.unwrap_or_default().iter().map(move |field| {
+            std::borrow::Cow::Owned(DoneDataParam {
+                name: field.clone(),
+                expr: Some(format!("{holder}.{field}")),
+                origin: content.clone(),
+                ..DoneDataParam::default()
+            })
+        });
         written.chain(fields).collect()
     }
 
@@ -2011,7 +2024,7 @@ impl DoneData {
         let pairs: Vec<DoneDataParam> = self
             .payload_pairs(content_fields)
             .into_iter()
-            .map(|pair| pair.param.into_owned())
+            .map(std::borrow::Cow::into_owned)
             .collect();
         self.params = pairs;
         self.content = DoneDataContent::None;
@@ -2089,6 +2102,11 @@ pub struct DoneDataParam {
     pub expr_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
     #[serde(skip)]
     pub location_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// Where the pair was written, as [`Param::origin`] says for a `<send>`: a
+    /// `<param>` of its own, or a field of the record the `<content expr>`
+    /// names ([`DoneData::fold_payload_into_params`]).
+    #[serde(skip)]
+    pub origin: PairOrigin,
     /// Codegen-internal: under `datamodel="sce-static"`, this `<param>`'s value
     /// as an expression in the backend's own language, read from the machine's
     /// fields when the `<final>` is entered, of the type the backend's wire

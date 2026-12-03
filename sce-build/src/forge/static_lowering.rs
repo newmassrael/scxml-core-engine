@@ -31430,15 +31430,16 @@ fn lower_wire_value(
     }
     let target = rewrites.target;
     let lang = target.name();
-    let construct = if param.name.is_empty() {
-        "<content expr>".to_string()
-    } else {
-        format!("<param name=\"{}\">", param.name)
-    };
+    // What the author wrote, and where: a `<param>` and its value, or the
+    // `<content expr>` whose record holds the pair as a field, never a param the
+    // fold of the pairs made of it.
+    let construct = param.described();
+    let at = param.location();
     let refused = |why: String| {
-        GenerateError::unsupported(format!(
-            "{construct} `{written}` has no {lang} lowering: {why}"
-        ))
+        GenerateError::unsupported_at(
+            format!("{construct} has no {lang} lowering: {why}"),
+            at.clone(),
+        )
     };
     // A value a place holds is measured by the type the place declares,
     // whatever it holds (docs/adr/0086, section 8.6 (c)); one an expression
@@ -31679,11 +31680,12 @@ fn composed_wire_value(
     };
     let target = rewrites.target;
     let lang = target.name();
+    let at = param.location();
     let refused = |why: String| {
-        GenerateError::unsupported(format!(
-            "{construct} `{}`: {why} (docs/adr/0086, section 7.3)",
-            written.trim()
-        ))
+        GenerateError::unsupported_at(
+            format!("{construct}: {why} (docs/adr/0086, section 7.3)"),
+            at.clone(),
+        )
     };
     let (Some(names), Some(spelling)) = (
         rewrites.composed.as_ref(),
@@ -32085,13 +32087,12 @@ fn lower_done_params(
     let mut measured = Vec::with_capacity(params.len());
     for param in params {
         let view = crate::forge::static_datamodel::WireParam::of_done_param(param);
+        // The `<param>` the author wrote, or the `<content expr>` whose record
+        // holds the pair as a field.
+        let construct = format!("<donedata> {}", view.described());
         let json = match lower_wire_value(&view, None, ctx, renames, rewrites)? {
             Some(value) => {
-                composed_writes_unlowered(
-                    &format!("<donedata> <param name=\"{}\">", param.name),
-                    value.writes,
-                    rewrites,
-                )?;
+                composed_writes_unlowered(&construct, value.writes, rewrites)?;
                 param.native_value = value.text;
                 param.native_fails = value.fails;
                 value.json

@@ -2610,7 +2610,7 @@ fn check_send_action(
     // 2026-12-03); this check has no types to read a record's fields by.
     for pair in action.payload_pairs(None) {
         check_send_param(
-            &pair.param,
+            &pair,
             action,
             schema,
             imported_enums,

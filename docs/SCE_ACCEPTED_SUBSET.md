@@ -4656,7 +4656,9 @@ value crosses as a field of the event's record, by name. One value sent as an
 event whose schema holds a composed field every delivery carries gives that
 field none, and is refused as a `<send>` of no pair is. A `namelist` name the
 event's schema does not declare is refused as a `<param>` of that name is
-(`validation/event-payload-field-unknown`). Any other expression is the one value the event
+(`validation/event-payload-field-unknown`). A refusal of a field of the record, by the
+judge or by a backend's lowering, is said of the `<content expr>` and the field and is
+placed on that attribute, never on a `<param>` the author did not write. Any other expression is the one value the event
 carries, whole: it is held to the rule a `<param>`'s value is (a bool, a string, an
 integer, a real or an enum value, read from the machine's fields
 when the send runs; anything else is refused at the attribute, naming the
