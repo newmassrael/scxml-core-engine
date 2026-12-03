@@ -236,7 +236,7 @@ TEST(EventPayloadRefusal, EveryCodeIsTheVariantTheStandardEnumDeclares) {
         EXPECT_NE(document.find(variant), std::string::npos) << variant;
     }
     EXPECT_EQ(declared, named);
-    EXPECT_EQ(declared, 16u);
+    EXPECT_EQ(declared, 17u);
 }
 
 // RFC 6901: `/` before each token, `~` written `~0` and `/` written `~1`, `~` escaped
