@@ -1494,50 +1494,50 @@ fn a_maybe_reads_and_writes_as_an_option() {
 /// the list hands its entries is set.
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
-struct Pair {
+struct FlaggedPair {
     a: u8,
     b: Maybe<u8>,
 }
 
-const PAIR_ROWS: [CodecRow; 2] = [
-    CodecRow::new(offset_of!(Pair, a), fixed(1, Order::Big, u8::SCALAR)),
-    CodecRow::new(offset_of!(Pair, b), fixed(1, Order::Big, u8::SCALAR)).gated(
+const FLAGGED_PAIR_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(FlaggedPair, a), fixed(1, Order::Big, u8::SCALAR)),
+    CodecRow::new(offset_of!(FlaggedPair, b), fixed(1, Order::Big, u8::SCALAR)).gated(
         Gate::Set(Bits::range(Source::Input(0), 0, 1)),
         Maybe::<u8>::VALUE_OFFSET,
     ),
 ];
-const PAIR: CodecTable = CodecTable::new(
+const FLAGGED_PAIR: CodecTable = CodecTable::new(
     TableKey {
         document: DOCUMENT,
-        codec: "Pair",
+        codec: "FlaggedPair",
         form: TableForm::View,
     },
-    size_of::<Pair>(),
-    align_of::<Pair>(),
-    &PAIR_ROWS,
+    size_of::<FlaggedPair>(),
+    align_of::<FlaggedPair>(),
+    &FLAGGED_PAIR_ROWS,
 );
-laid_out!(Pair, PAIR);
+laid_out!(FlaggedPair, FLAGGED_PAIR);
 
-/// The walk of a list of [`Pair`]s, as a generated view's walk reads them.
-struct PairWalk;
+/// The walk of a list of [`FlaggedPair`]s, as a generated view's walk reads them.
+struct FlaggedPairWalk;
 
-impl crate::view::ListWalk<1> for PairWalk {
-    type Entry<'b> = Pair;
+impl crate::view::ListWalk<1> for FlaggedPairWalk {
+    type Entry<'b> = FlaggedPair;
 
-    fn read<'b>(reader: &mut SceReader<'b>, args: &[u8; 1]) -> Pair {
+    fn read<'b>(reader: &mut SceReader<'b>, args: &[u8; 1]) -> FlaggedPair {
         let a = reader.take_slice(1).first().copied().unwrap_or(0);
         let b = if args[0] & 1 == 1 {
             Maybe::some(reader.take_slice(1).first().copied().unwrap_or(0))
         } else {
             Maybe::none()
         };
-        Pair { a, b }
+        FlaggedPair { a, b }
     }
 
-    fn advance(_entry: &Pair, _args: &mut [u8; 1]) {}
+    fn advance(_entry: &FlaggedPair, _args: &mut [u8; 1]) {}
 }
 
-type Pairs<'f> = crate::view::ListView<'f, PairWalk, 1>;
+type Pairs<'f> = crate::view::ListView<'f, FlaggedPairWalk, 1>;
 
 /// A view of a head whose high nibble counts the pairs and whose low bit says
 /// each pair holds its second byte, the pairs and a tail.
@@ -1565,7 +1565,7 @@ const LISTED_ROWS: [CodecRow; 3] = [
     CodecRow::new(
         offset_of!(Listed<'static>, pairs),
         Form::List {
-            entry: &PAIR,
+            entry: &FLAGGED_PAIR,
             count: Count::Kept {
                 of: Bits::range(Source::Row(0), 4, 4),
                 plus: 0,
@@ -1619,18 +1619,18 @@ fn a_list_a_view_reads_walks_the_entries_its_scan_read_and_is_written_back() {
     assert_eq!(view.head, 0x21);
     assert_eq!(view.tail, 9);
     assert_eq!(view.pairs.len(), 2);
-    let walked: [Option<Pair>; 3] = {
+    let walked: [Option<FlaggedPair>; 3] = {
         let mut walk = view.pairs.iter();
         [walk.next(), walk.next(), walk.next()]
     };
     assert_eq!(
         walked,
         [
-            Some(Pair {
+            Some(FlaggedPair {
                 a: 5,
                 b: Maybe::some(6)
             }),
-            Some(Pair {
+            Some(FlaggedPair {
                 a: 7,
                 b: Maybe::some(8)
             }),
@@ -1645,7 +1645,7 @@ fn a_list_a_view_reads_walks_the_entries_its_scan_read_and_is_written_back() {
     assert_eq!(reader.verdict(), Ok(()));
     assert_eq!(
         view.pairs.get(1),
-        Some(Pair {
+        Some(FlaggedPair {
             a: 7,
             b: Maybe::none()
         })
