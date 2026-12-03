@@ -33,8 +33,10 @@ description = "Replays the engine-neutral scenarios of a datamodel=\"sce-static\
 sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "test-component", "record-cbor"] }
 # A `datamodel="sce-static"` machine checks its integer operations with the forge
 # runtime's helpers (SCE_FORGE.md §3.4.1); the crate is `#![no_std]`, so it needs
-# nothing of the operating system.
-sce-forge-runtime = { path = "../forge-runtime" }
+# nothing of the operating system. `grammar-text`: a machine that lifts a text by
+# the grammar of a text codec reads it with the runtime's reader (docs/adr/0163,
+# D12), which needs the Rust 1.87 this crate declares.
+sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text"] }
 # An algorithm that returns a list answers in the owned list this leaf crate
 # holds, which a machine that assigns one names by path.
 sce-portable-bytes = { path = "../portable-bytes" }

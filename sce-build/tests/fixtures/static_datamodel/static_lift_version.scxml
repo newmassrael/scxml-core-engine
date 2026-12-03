@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0163, D12): the text of a version read into a
+  record by the grammar of a text codec, or why not kept as a record of the
+  standard refusal document. `version.given` lifts the text its payload carries,
+  in place, by `codec_semver_text.scxml`, which reads a version as Semantic
+  Versioning 2.0.0 writes it.
+
+  After a text the grammar reads, `version` holds the version, its pre-release
+  identifiers each a number or a text by the token it begins with, and `why` is
+  absent; after any other, `why` holds the code, the RFC 6901 pointer to the
+  place being read, the bound broken where there is one, and the offset of the
+  byte refused, and `version` is what it was. The statement raises nothing, so
+  `lifts` counts every lift and `errors` stays 0.
+
+  Expected values are derived from the text of each version, Semantic Versioning
+  2.0.0 and docs/adr/0163, D6, not observed from a backend.
+  scenarios/static_lift_version.json replays it on Rust, the one lane whose
+  runtime holds the reader of a text by a plan; every other lane refuses it by
+  name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="lifting" datamodel="sce-static" name="static_lift_version">
+  <sce:import kind="codec" src="codec_semver_text.scxml" as="VersionText"/>
+  <sce:import kind="event-schema" src="lift_version_given.scxml" as="Given"/>
+  <sce:import kind="enum" src="enum_semver_identifier_kind.scxml" as="IdentifierKind"/>
+  <sce:import kind="event-schema" src="semver_numeric.scxml" as="Numeric"/>
+  <sce:import kind="event-schema" src="semver_alphanumeric.scxml" as="Alphanumeric"/>
+  <sce:import kind="union" src="union_semver_identifier.scxml" as="Identifier"/>
+  <sce:import kind="event-schema" src="semver_version.scxml" as="Version"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <datamodel>
+    <data id="version" sce:type="optional&lt;record:Version&gt;" expr="null" sce:direction="out"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null" sce:direction="out"/>
+    <data id="lifts" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="lifting">
+    <transition event="version.given" type="internal">
+      <sce:lift text="_event.data.text" codec="VersionText" location="version" refusal="why"/>
+      <assign location="lifts" expr="lifts + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

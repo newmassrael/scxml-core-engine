@@ -45,6 +45,7 @@ use tree::static_invoke_string_sm::{StaticInvokeStringPersist, StaticInvokeStrin
 use tree::static_invoke_tree_sm::{StaticInvokeTreePersist, StaticInvokeTreePolicy};
 use tree::static_lift_list_sm::{StaticLiftListPersist, StaticLiftListPolicy};
 use tree::static_lift_sm::{StaticLiftPersist, StaticLiftPolicy};
+use tree::static_lift_version_sm::{StaticLiftVersionPersist, StaticLiftVersionPolicy};
 use tree::static_list_assign_sm::{StaticListAssignPersist, StaticListAssignPolicy};
 use tree::static_list_call_sm::{StaticListCallPersist, StaticListCallPolicy};
 use tree::static_list_index_sm::{StaticListIndexPersist, StaticListIndexPolicy};
@@ -696,6 +697,24 @@ fn static_lift_reads_a_text_into_a_record_or_keeps_its_refusal() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift.json"
+            ),
+        );
+    });
+}
+
+// The text of a version read into a record by the grammar of a text codec, or
+// why not kept as a record of the standard refusal document with the offset of
+// the byte refused: each code the reader of a version can answer, at the place
+// being read (docs/adr/0163, D6 and D12). Rust is the one lane whose runtime
+// holds the reader of a text by a plan.
+#[test]
+fn static_lift_version_reads_a_text_by_its_grammar_or_keeps_its_refusal() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticLiftVersionPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift_version.json"
             ),
         );
     });
