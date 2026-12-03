@@ -72,6 +72,7 @@
 //! is not all zero when empty: a `Vec` that holds nothing holds a dangling
 //! pointer, which is not zero.
 
+use crate::list_storage::{ElementStore as _, InlineElements};
 use crate::{BoundedList, SceString};
 use core::marker::PhantomData;
 use storage::{Generation as _, KeyIndex, Lookup, Slot, SlotStore};
@@ -254,6 +255,18 @@ impl MapSeeds {
 pub trait FromSeed {
     /// The empty value keyed by `seed`.
     fn from_seed(seed: MapSeed) -> Self;
+
+    /// [`Self::from_seed`] written at `dst` through its own address, so no
+    /// value of it is held anywhere else, in a debug build as in an optimized
+    /// one: what a generated machine writes each of its maps with where the
+    /// machine lives (docs/adr/0175, D2).
+    ///
+    /// # Safety
+    ///
+    /// `dst` is valid for writes of the value and aligned for it, the address
+    /// of a place being built taken with [`core::ptr::addr_of_mut!`]; what it
+    /// held is overwritten without being dropped.
+    unsafe fn write_from_seed(dst: *mut Self, seed: MapSeed);
 }
 
 // ── keys ────────────────────────────────────────────────────────────────────
@@ -599,7 +612,7 @@ impl storage::Sealed for Inline {}
 
 impl MapStorage for Inline {
     type Stamp = u64;
-    type Slots<K, V, const N: usize> = heapless::Vec<storage::Slot<K, V, u64, ()>, N>;
+    type Slots<K, V, const N: usize> = InlineElements<storage::Slot<K, V, u64, ()>, N>;
     type Cells<const N: usize> = storage::Hashed<[[u32; N]; 2]>;
     type Owned = Inline;
     type Generation = ();
@@ -610,7 +623,7 @@ impl MapStorage for Inline {
         _head: u32,
         _live: usize,
     ) -> storage::OwnedParts<Self, K, V, N> {
-        (slots.clone(), index.clone())
+        (slots.duplicate(), index.clone())
     }
 }
 
@@ -665,7 +678,7 @@ impl storage::Sealed for Linear {}
 
 impl MapStorage for Linear {
     type Stamp = ();
-    type Slots<K, V, const N: usize> = heapless::Vec<storage::Slot<K, V, (), ()>, N>;
+    type Slots<K, V, const N: usize> = InlineElements<storage::Slot<K, V, (), ()>, N>;
     type Cells<const N: usize> = storage::Scan;
     type Owned = Linear;
     type Generation = ();
@@ -676,7 +689,7 @@ impl MapStorage for Linear {
         _head: u32,
         _live: usize,
     ) -> storage::OwnedParts<Self, K, V, N> {
-        (slots.clone(), *index)
+        (slots.duplicate(), *index)
     }
 }
 
@@ -718,10 +731,10 @@ impl<'a> MapStorage for Lent<'a> {
         _head: u32,
         _live: usize,
     ) -> storage::OwnedParts<Self, K, V, N> {
-        let mut owned = heapless::Vec::new();
+        let mut owned = InlineElements::<storage::Slot<K, V, (), ()>, N>::empty();
         for slot in slots.taken() {
             // At most the run's slots, which are at most `N`.
-            if owned.push(slot.regenerated(())).is_err() {
+            if owned.push_within(slot.regenerated(()), N).is_err() {
                 break;
             }
         }
@@ -758,15 +771,15 @@ impl<'a> MapStorage for LentIndexed<'a> {
         head: u32,
         live: usize,
     ) -> storage::OwnedParts<Self, K, V, N> {
-        let mut owned: heapless::Vec<storage::Slot<K, V, u64, ()>, N> = heapless::Vec::new();
+        let mut owned = InlineElements::<storage::Slot<K, V, u64, ()>, N>::empty();
         for slot in slots.taken() {
             // At most the run's slots, which are at most `N`.
-            if owned.push(slot.regenerated(())).is_err() {
+            if owned.push_within(slot.regenerated(()), N).is_err() {
                 break;
             }
         }
         let mut index = <storage::Hashed<[[u32; N]; 2]> as KeyIndex<u64>>::VACANT;
-        index.refill(owned.as_slice(), head, live, N);
+        index.refill(owned.held(), head, live, N);
         (owned, index)
     }
 }
@@ -890,6 +903,14 @@ mod storage {
     use core::ptr::NonNull;
 
     use super::{hash_of, home, same_key, slot_number, MapKey, MapSeed, EMPTY, NIL, TOMBSTONE};
+    use crate::list_storage::{ElementStore, InlineElements};
+
+    /// The cells of an index written zero are every one `EMPTY`
+    /// (`CellStore::write_vacant` of an inline index).
+    const _: () = assert!(
+        EMPTY == 0,
+        "an index written zero is an index of empty cells"
+    );
 
     /// Implemented by [`super::Inline`], [`super::Heap`], [`super::Linear`],
     /// [`super::Lent`] and [`super::LentIndexed`] alone.
@@ -986,6 +1007,15 @@ mod storage {
     pub trait SlotStore<K, V, H, G>: Sized {
         /// The store of a map that has taken no slot.
         const VACANT: Self;
+        /// Write [`Self::VACANT`] at `dst` through its own address, so no
+        /// value of a store that holds the map's bound in itself is held
+        /// anywhere else (docs/adr/0175, D2).
+        ///
+        /// # Safety
+        ///
+        /// `dst` is valid for writes of the store and aligned for it, and
+        /// holds nothing that needs a drop.
+        unsafe fn write_vacant(dst: *mut Self);
         /// The slots taken so far.
         fn taken(&self) -> &[Slot<K, V, H, G>];
         /// The slots taken so far, to write.
@@ -1005,6 +1035,13 @@ mod storage {
     pub trait CellStore: Sized {
         /// The cells of a map that holds nothing, every one `EMPTY`.
         const VACANT: Self;
+        /// Write [`Self::VACANT`] at `dst` through its own address, as
+        /// [`SlotStore::write_vacant`] writes the slots.
+        ///
+        /// # Safety
+        ///
+        /// As [`SlotStore::write_vacant`].
+        unsafe fn write_vacant(dst: *mut Self);
         /// How many cells there are.
         fn cell_count(&self) -> usize;
         /// The cell `at`.
@@ -1029,6 +1066,13 @@ mod storage {
     pub trait KeyIndex<H>: Sized + PartialEq {
         /// The index of a map that holds nothing.
         const VACANT: Self;
+        /// Write [`Self::VACANT`] at `dst` through its own address, as
+        /// [`SlotStore::write_vacant`] writes the slots.
+        ///
+        /// # Safety
+        ///
+        /// As [`SlotStore::write_vacant`].
+        unsafe fn write_vacant(dst: *mut Self);
         /// Where the index holds a key it found, which a remove of it reads.
         type Place: Copy;
         /// Where `key` is among `slots`, whose order starts at `head`, the
@@ -1138,6 +1182,15 @@ mod storage {
             tombstones: 0,
         };
         type Place = usize;
+
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract, for each field of the index in
+            // turn, written through its own address.
+            unsafe {
+                C::write_vacant(core::ptr::addr_of_mut!((*dst).cells));
+                core::ptr::addr_of_mut!((*dst).tombstones).write(0);
+            }
+        }
 
         /// The probe from the cell the key's hash starts at, past tombstones
         /// and the cells of other keys, to the key or to an empty cell.
@@ -1285,6 +1338,11 @@ mod storage {
         const VACANT: Self = Scan;
         type Place = ();
 
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract; `Scan` holds nothing.
+            unsafe { dst.write(Scan) }
+        }
+
         fn find<K: MapKey, V, G, Q: MapKey + ?Sized>(
             &self,
             _seed: &MapSeed,
@@ -1354,21 +1412,31 @@ mod storage {
         }
     }
 
+    /// The slots of a map of [`super::Inline`] or [`super::Linear`] storage:
+    /// the crate's one inline storage, the count and `N` slots reserved in the
+    /// map, which a map written where it lives writes empty through its own
+    /// address as a list's is (`ElementStore::write_empty`), its `N` slots
+    /// left unwritten.
     impl<K, V, H: Copy, G: Copy, const N: usize> SlotStore<K, V, H, G>
-        for heapless::Vec<Slot<K, V, H, G>, N>
+        for InlineElements<Slot<K, V, H, G>, N>
     {
-        const VACANT: Self = heapless::Vec::new();
+        const VACANT: Self = InlineElements::VACANT;
+
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract.
+            unsafe { <Self as ElementStore<Slot<K, V, H, G>>>::write_empty(dst) }
+        }
 
         fn taken(&self) -> &[Slot<K, V, H, G>] {
-            self.as_slice()
+            self.held()
         }
 
         fn taken_mut(&mut self) -> &mut [Slot<K, V, H, G>] {
-            self.as_mut_slice()
+            self.held_mut()
         }
 
         fn take_slot(&mut self, slot: Slot<K, V, H, G>) -> bool {
-            self.push(slot).is_ok()
+            self.push_within(slot, N).is_ok()
         }
 
         fn room(&self, _bound: usize) -> usize {
@@ -1376,7 +1444,7 @@ mod storage {
         }
 
         fn give_back(&mut self) {
-            self.clear();
+            self.clear_all();
         }
     }
 
@@ -1384,6 +1452,15 @@ mod storage {
     /// empty; held whole from the start.
     impl<const N: usize> CellStore for [[u32; N]; 2] {
         const VACANT: Self = [[EMPTY; N]; 2];
+
+        /// Every cell written zero, which is `EMPTY`, in one write of the
+        /// index's bytes where it lives.
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract; every byte pattern is a `u32`, and
+            // a cell of zero bytes is `EMPTY` (asserted where the module
+            // begins).
+            unsafe { core::ptr::write_bytes(dst, 0, 1) }
+        }
 
         fn cell_count(&self) -> usize {
             2 * N
@@ -1405,6 +1482,12 @@ mod storage {
     #[cfg(feature = "alloc")]
     impl<K, V, H: Copy, G: Copy> SlotStore<K, V, H, G> for alloc::vec::Vec<Slot<K, V, H, G>> {
         const VACANT: Self = alloc::vec::Vec::new();
+
+        /// Three words, which hold no slot: written whole.
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract.
+            unsafe { dst.write(Self::VACANT) }
+        }
 
         fn taken(&self) -> &[Slot<K, V, H, G>] {
             self.as_slice()
@@ -1432,6 +1515,12 @@ mod storage {
     #[cfg(feature = "alloc")]
     impl CellStore for alloc::vec::Vec<u32> {
         const VACANT: Self = alloc::vec::Vec::new();
+
+        /// Three words, which hold no cell: written whole.
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract.
+            unsafe { dst.write(Self::VACANT) }
+        }
 
         fn cell_count(&self) -> usize {
             self.len()
@@ -1570,6 +1659,12 @@ mod storage {
             taken: 0,
         };
 
+        /// The run's start and length, and the count: written whole.
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract.
+            unsafe { dst.write(Self::VACANT) }
+        }
+
         fn taken(&self) -> &[Slot<K, V, H, G>] {
             &self.region.whole()[..self.taken]
         }
@@ -1630,6 +1725,12 @@ mod storage {
 
     impl CellStore for LentCells<'_> {
         const VACANT: Self = Self(Region::VACANT);
+
+        /// The run's start and length: written whole.
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract.
+            unsafe { dst.write(Self::VACANT) }
+        }
 
         fn cell_count(&self) -> usize {
             self.0.length()
@@ -1828,6 +1929,38 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
             tail: NIL,
             free: NIL,
             live: 0,
+        }
+    }
+
+    /// [`Self::with_seed`] written at `dst`, each field through its own
+    /// address, so no value of the map is held anywhere else, in a debug build
+    /// as in an optimized one: what a machine writes a map variable with where
+    /// the machine lives (docs/adr/0175, D2). In [`Inline`] storage the map
+    /// holds its bound in itself, and a map built by value and moved is a copy of
+    /// that bound on the stack; written here, its slots are left unwritten and
+    /// its index is written empty where it stands.
+    ///
+    /// # Safety
+    ///
+    /// `dst` is valid for writes of the map and aligned for it, the address of
+    /// a place being built taken with [`core::ptr::addr_of_mut!`]; what it held
+    /// is overwritten without being dropped.
+    pub unsafe fn write_with_seed(dst: *mut Self, seed: MapSeed) {
+        let () = Self::NUMBERED;
+        // SAFETY: the caller's contract, for each field of the map in turn,
+        // written through its own address.
+        unsafe {
+            core::ptr::addr_of_mut!((*dst).seed).write(seed);
+            <S::Slots<K, V, N> as SlotStore<K, V, S::Stamp, S::Generation>>::write_vacant(
+                core::ptr::addr_of_mut!((*dst).slots),
+            );
+            <S::Cells<N> as KeyIndex<S::Stamp>>::write_vacant(core::ptr::addr_of_mut!(
+                (*dst).index
+            ));
+            core::ptr::addr_of_mut!((*dst).head).write(NIL);
+            core::ptr::addr_of_mut!((*dst).tail).write(NIL);
+            core::ptr::addr_of_mut!((*dst).free).write(NIL);
+            core::ptr::addr_of_mut!((*dst).live).write(0);
         }
     }
 
@@ -2378,6 +2511,11 @@ impl<K, V, const N: usize, S: MapStorage> FromSeed for BoundedMap<K, V, N, S> {
     fn from_seed(seed: MapSeed) -> Self {
         Self::with_seed(seed)
     }
+
+    unsafe fn write_from_seed(dst: *mut Self, seed: MapSeed) {
+        // SAFETY: the caller's contract.
+        unsafe { Self::write_with_seed(dst, seed) }
+    }
 }
 
 /// A list hashes nothing, so its empty value is the one whatever the seed: what
@@ -2387,6 +2525,11 @@ impl<K, V, const N: usize, S: MapStorage> FromSeed for BoundedMap<K, V, N, S> {
 impl<T, const N: usize, S: crate::ListStorage> FromSeed for BoundedList<T, N, S> {
     fn from_seed(_seed: MapSeed) -> Self {
         Self::new()
+    }
+
+    unsafe fn write_from_seed(dst: *mut Self, _seed: MapSeed) {
+        // SAFETY: the caller's contract.
+        unsafe { Self::write_empty(dst) }
     }
 }
 
@@ -2500,6 +2643,17 @@ impl<K, const N: usize, S: MapStorage> BoundedSet<K, N, S> {
     /// [`BoundedMap::with_seed`] says.
     pub const fn with_seed(seed: MapSeed) -> Self {
         Self(BoundedMap::with_seed(seed))
+    }
+
+    /// [`Self::with_seed`] written at `dst` through its own address, as
+    /// [`BoundedMap::write_with_seed`] writes a map.
+    ///
+    /// # Safety
+    ///
+    /// As [`BoundedMap::write_with_seed`].
+    pub unsafe fn write_with_seed(dst: *mut Self, seed: MapSeed) {
+        // SAFETY: the caller's contract; the set's one field is its map.
+        unsafe { BoundedMap::write_with_seed(core::ptr::addr_of_mut!((*dst).0), seed) }
     }
 
     /// The empty set of the seed this one was built with.
@@ -2667,6 +2821,11 @@ impl<'a, K, const N: usize> BoundedSet<K, N, LentIndexed<'a>> {
 impl<K, const N: usize, S: MapStorage> FromSeed for BoundedSet<K, N, S> {
     fn from_seed(seed: MapSeed) -> Self {
         Self::with_seed(seed)
+    }
+
+    unsafe fn write_from_seed(dst: *mut Self, seed: MapSeed) {
+        // SAFETY: the caller's contract.
+        unsafe { Self::write_with_seed(dst, seed) }
     }
 }
 
@@ -3550,7 +3709,7 @@ mod tests {
         assert_eq!((inline.head, inline.tail, inline.free), (0, 0, 0));
         assert_eq!((inline.live, inline.index.tombstones), (0, 0));
         assert_eq!(inline.seed, MapSeed::from_halves(0, 0));
-        assert!(inline.slots.is_empty());
+        assert!(inline.slots.taken().is_empty());
         assert_eq!(inline.index.cells.cell_count(), 8);
         assert_eq!(inline.index.cells, [[0u32; 4]; 2]);
         let inline_set = &HELD_INLINE_SET.0;
@@ -3561,6 +3720,84 @@ mod tests {
         assert_eq!((inline_set.live, inline_set.index.tombstones), (0, 0));
         assert_eq!(inline_set.index.cells, [[0u32; 4]; 2]);
         assert!(inline.first().is_none() && HELD_INLINE_SET.iter().next().is_none());
+    }
+
+    /// The value `FromSeed::write_from_seed` writes under `seed` into a slot
+    /// whose every byte was `0xA5` before: a field the write left alone holds
+    /// that pattern, which no empty map, set or list holds.
+    fn written_where_it_lives<M: FromSeed>(seed: MapSeed) -> M {
+        let mut slot = core::mem::MaybeUninit::<M>::uninit();
+        // SAFETY: the slot's own address, valid and aligned for an `M`, filled
+        // with a pattern and then written once; `write_from_seed` wrote every
+        // field of it, which the callers' reads then hold it to.
+        unsafe {
+            core::ptr::write_bytes(slot.as_mut_ptr(), 0xA5, 1);
+            M::write_from_seed(slot.as_mut_ptr(), seed);
+            slot.assume_init()
+        }
+    }
+
+    /// docs/adr/0175, D2: a map, a set and a list written where they live
+    /// (`BoundedMap::write_with_seed`, `FromSeed::write_from_seed`) are the
+    /// values built by value under the same seed, every field written: no
+    /// entry, no link, no tombstone, every cell of an inline index empty, the
+    /// seed the one handed on, and room for the bound and no more.
+    #[test]
+    fn a_map_written_where_it_lives_is_the_map_built_under_its_seed() {
+        let mut inline: BoundedMap<u32, u32, 4, Inline> = written_where_it_lives(SEED);
+        assert_eq!(
+            (inline.head, inline.tail, inline.free, inline.live),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(inline.index.tombstones, 0);
+        assert_eq!(inline.index.cells, [[EMPTY; 4]; 2]);
+        assert!(inline.slots.taken().is_empty());
+        assert_eq!(
+            inline.derived_seed(3),
+            BoundedMap::<u32, u32, 4, Inline>::with_seed(SEED).derived_seed(3)
+        );
+        for key in 0..4u32 {
+            assert_eq!(inline.put(key, key * 10), PutOutcome::Inserted);
+        }
+        assert_eq!(inline.put(9, 0), PutOutcome::Full);
+        assert_eq!(inline.get(&2u32), Some(&20));
+
+        let mut linear: BoundedMap<u32, u32, 4, Linear> = written_where_it_lives(SEED);
+        assert_eq!(
+            (linear.head, linear.tail, linear.free, linear.live),
+            (0, 0, 0, 0)
+        );
+        for key in 0..4u32 {
+            assert_eq!(linear.put(key, key * 10), PutOutcome::Inserted);
+        }
+        assert_eq!(linear, inline);
+
+        let mut set: BoundedSet<u8, 2, Inline> = written_where_it_lives(SEED);
+        assert!(set.is_empty());
+        assert_eq!(set.put(7), PutOutcome::Inserted);
+        assert_eq!(set.put(8), PutOutcome::Inserted);
+        assert_eq!(set.put(9), PutOutcome::Full);
+        assert_eq!(
+            set.derived_seed(1),
+            BoundedSet::<u8, 2, Inline>::with_seed(SEED).derived_seed(1)
+        );
+
+        let mut list: BoundedList<u16, 3, Inline> = written_where_it_lives(SEED);
+        assert!(list.is_empty());
+        assert_eq!(list.push(5), Ok(()));
+        assert_eq!(list.as_slice(), &[5]);
+
+        #[cfg(feature = "alloc")]
+        {
+            let mut heap: BoundedMap<u32, u32, 4, Heap> = written_where_it_lives(SEED);
+            assert_eq!((heap.head, heap.tail, heap.free, heap.live), (0, 0, 0, 0));
+            assert_eq!(heap.index.cells.cell_count(), 0);
+            for key in 0..4u32 {
+                assert_eq!(heap.put(key, key * 10), PutOutcome::Inserted);
+            }
+            assert_eq!(heap.put(9, 0), PutOutcome::Full);
+            assert_eq!(heap, inline);
+        }
     }
 
     /// docs/adr/0108, D4 "Storage": an inline map holds its bound in itself,
@@ -4047,12 +4284,12 @@ mod tests {
         let map = &HELD_LINEAR;
         assert_eq!((map.head, map.tail, map.free, map.live), (0, 0, 0, 0));
         assert_eq!(map.seed, MapSeed::from_halves(0, 0));
-        assert!(map.slots.is_empty());
+        assert!(map.slots.taken().is_empty());
         assert!(map.first().is_none() && map.iter().next().is_none());
         let set = &HELD_LINEAR_SET.0;
         assert_eq!((set.head, set.tail, set.free, set.live), (0, 0, 0, 0));
         assert_eq!(set.seed, MapSeed::from_halves(0, 0));
-        assert!(set.slots.is_empty());
+        assert!(set.slots.taken().is_empty());
 
         assert_eq!(core::mem::size_of::<Scan>(), 0);
         assert_eq!(core::mem::size_of_val(&map.index), 0);
@@ -4495,7 +4732,7 @@ mod tests {
         assert_eq!(map.index.tombstones, 1);
         let mut copy = map.clone();
         assert_eq!(copy.index, map.index, "the index as it stands");
-        assert_eq!(copy.slots.len(), map.slots.len());
+        assert_eq!(copy.slots.taken().len(), map.slots.taken().len());
         assert_eq!(
             (copy.head, copy.tail, copy.free),
             (map.head, map.tail, map.free)

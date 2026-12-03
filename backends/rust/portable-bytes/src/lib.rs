@@ -166,6 +166,16 @@ mod list_storage {
     pub trait ElementStore<T>: Sized {
         /// No element.
         fn empty() -> Self;
+        /// Write the storage that holds no element at `dst`, whatever was
+        /// there, through its own address, so no value of it is held anywhere
+        /// else, in a debug build as in an optimized one: what a list is
+        /// written empty with where it lives (docs/adr/0175, D2).
+        ///
+        /// # Safety
+        ///
+        /// `dst` is valid for writes of the storage and aligned for it, and
+        /// holds nothing that needs a drop.
+        unsafe fn write_empty(dst: *mut Self);
         /// The elements, in order.
         fn held(&self) -> &[T];
         /// The elements, in order, each to change in place.
@@ -221,6 +231,17 @@ mod list_storage {
             NonNull::from(self).cast()
         }
 
+        /// No element, as a constant: the slots a map of inline storage starts
+        /// with where it is built in a constant expression
+        /// (`crate::map::BoundedMap::with_seed`).
+        pub const VACANT: Self = {
+            let () = Self::STATED;
+            Self {
+                len: 0,
+                slots: MaybeUninit::uninit(),
+            }
+        };
+
         /// How many elements the storage has room for.
         #[cfg(test)]
         pub fn capacity(&self) -> usize {
@@ -239,6 +260,17 @@ mod list_storage {
                 len: 0,
                 slots: MaybeUninit::uninit(),
             }
+        }
+
+        /// The count written 0 through the storage's own address, the `N`
+        /// slots left as they are: no slot is read before it is counted.
+        unsafe fn write_empty(dst: *mut Self) {
+            let () = Self::STATED;
+            // SAFETY: the caller's contract: `dst` addresses an inline storage,
+            // writable, aligned to a `usize` as the storage is
+            // ([`raw::inline_layout`]), not null, and holding nothing that
+            // needs a drop.
+            unsafe { raw::inline_init(NonNull::new_unchecked(dst.cast::<u8>())) }
         }
 
         fn held(&self) -> &[T] {
@@ -515,6 +547,17 @@ mod list_storage {
             }
         }
 
+        /// The three words written through the storage's own address, as
+        /// [`Self::empty`] holds them: no element and no allocation.
+        unsafe fn write_empty(dst: *mut Self) {
+            let () = Self::STATED;
+            // SAFETY: the caller's contract: `dst` addresses a heap storage,
+            // writable, aligned to a `usize` as the storage is
+            // ([`raw::HEAP_LAYOUT`]), not null, and holding nothing that needs
+            // a drop or a release.
+            unsafe { raw::heap_init(NonNull::new_unchecked(dst.cast::<u8>()), Self::ELEMENT) }
+        }
+
         fn held(&self) -> &[T] {
             // SAFETY: the first `len` slots are initialised; with none, the
             // pointer is dangling and aligned, which an empty slice takes.
@@ -715,6 +758,26 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// The empty list.
     pub fn new() -> Self {
         Self(<S::Elements<T, N> as ElementStore<T>>::empty())
+    }
+
+    /// The empty list, [`Self::new`], written at `dst` through its own
+    /// address, so no value of the list is held anywhere else, in a debug build
+    /// as in an optimized one: what a machine writes a list variable and a
+    /// record's list field with where the machine lives (docs/adr/0175, D2). In
+    /// [`Inline`] storage the list holds its bound in itself, and a list built
+    /// by value and moved is a copy of that bound on the stack.
+    ///
+    /// # Safety
+    ///
+    /// `dst` is valid for writes of the list and aligned for it, the address
+    /// of a place being built taken with [`core::ptr::addr_of_mut!`]; what it
+    /// held is overwritten without being dropped.
+    pub unsafe fn write_empty(dst: *mut Self) {
+        // SAFETY: the caller's contract; the list is `#[repr(transparent)]`
+        // over its storage, whose address is its own.
+        unsafe {
+            <S::Elements<T, N> as ElementStore<T>>::write_empty(core::ptr::addr_of_mut!((*dst).0));
+        }
     }
 
     /// The empty list, with room for `n` elements, at most `N`: [`Self::new`]
@@ -1281,6 +1344,33 @@ mod tests {
         taken::<Inline>();
         #[cfg(feature = "alloc")]
         taken::<Heap>();
+    }
+
+    /// docs/adr/0175, D2: a list written where it lives
+    /// (`BoundedList::write_empty`) is the empty list in each storage, whatever
+    /// its place held before, and takes elements as one built by value does.
+    #[test]
+    fn a_list_written_where_it_lives_is_the_empty_list_in_each_storage() {
+        fn written<S: ListStorage>() {
+            let mut slot = core::mem::MaybeUninit::<BoundedList<u32, 3, S>>::uninit();
+            // SAFETY: the slot's own address, valid and aligned for the list,
+            // filled with a pattern no empty list holds and then written once.
+            let mut list = unsafe {
+                core::ptr::write_bytes(slot.as_mut_ptr(), 0xA5, 1);
+                BoundedList::write_empty(slot.as_mut_ptr());
+                slot.assume_init()
+            };
+            assert!(list.is_empty());
+            assert_eq!(list.push(1), Ok(()));
+            assert_eq!(list.push(2), Ok(()));
+            assert_eq!(
+                list,
+                BoundedList::<u32, 3, S>::from_slice(&[1, 2]).expect("two of three")
+            );
+        }
+        written::<Inline>();
+        #[cfg(feature = "alloc")]
+        written::<Heap>();
     }
 
     #[cfg(feature = "alloc")]

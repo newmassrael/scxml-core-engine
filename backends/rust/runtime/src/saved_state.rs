@@ -2307,6 +2307,37 @@ pub fn record_field<T: SavedValue>(
     )
 }
 
+/// Refuse the field `name` of the saved record `value` unless `T` reads it,
+/// building nothing of it ([`SavedValue::judge_saved`]): what a generated
+/// record's judge asks of each field, so a judge holds no record, and no list
+/// a record holds at its bound, on any stack (docs/adr/0175, D2). The closure
+/// names the field's type by the place a record holds it in
+/// (`|record: &R| &record.field`), and is never called.
+pub fn record_field_judged<R, T: SavedValue>(
+    _member: impl FnOnce(&R) -> &T,
+    value: &Value,
+    record: &str,
+    name: &str,
+) -> Result<(), StateRefusal> {
+    T::judge_saved(
+        record_member(value, record, name)?,
+        &format!("{record}.{name}"),
+    )
+}
+
+/// [`judged`] of the field of a saved record that `read` reads by a function of
+/// its own (a byte string held to its bound, a list held to a lower count its
+/// type does not hold), whose type the read alone does not name: the closure
+/// names it by the place a record holds the field in
+/// (`|record: &R| &record.field`), and is never called. What a generated
+/// record's judge asks of such a field.
+pub fn record_field_read_judged<R, T>(
+    _member: impl FnOnce(&R) -> &T,
+    read: impl FnOnce() -> Result<T, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    judged(read)
+}
+
 /// The byte-string field `name` of a saved record `value`, read back only if it is
 /// Latin-1 text of no more than the `N` bytes its type bounds it by
 /// ([`bounded_bytes`]) — a record never holds more, and a restored one must not be
@@ -2582,6 +2613,36 @@ pub fn map_read_into<K: crate::MapKey, V, const N: usize, S: crate::MapStorage>(
     )
 }
 
+/// Refuse the saved map `saved` unless [`map_read_into`] reads it into a map
+/// of the type `held` names, keeping nothing of it: what a judge of a saved
+/// state asks of a map variable (docs/adr/0045, section 3, step 1). The entries
+/// are read into a map of the same keys, values and bound held on the heap
+/// ([`sce_portable_bytes::Heap`]), which grows as it is read and holds only
+/// what the saved state holds, and tells its keys apart as the map read into
+/// would: a judge holds no map at its bound on any stack, which one in
+/// `Inline` storage built by value would be (docs/adr/0175, D2). The marker
+/// names the map's type, which the judge holds no value of.
+pub fn map_judge<K: crate::MapKey, V, const N: usize, S: crate::MapStorage>(
+    _held: core::marker::PhantomData<crate::BoundedMap<K, V, N, S>>,
+    saved: &Value,
+    what: &str,
+    key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+    value: impl FnMut(&Value, &str) -> Result<V, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    map_from_saved::<K, V, N, sce_portable_bytes::Heap>(saved, what, key, value).map(drop)
+}
+
+/// [`map_judge`] of a saved set, read into a set of the same keys and bound
+/// held on the heap.
+pub fn set_judge<K: crate::MapKey, const N: usize, S: crate::MapStorage>(
+    _held: core::marker::PhantomData<crate::BoundedSet<K, N, S>>,
+    saved: &Value,
+    what: &str,
+    key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    set_from_saved::<K, N, sce_portable_bytes::Heap>(saved, what, key).map(drop)
+}
+
 /// A set a machine holds, written as the array of its keys in its order, each
 /// by `key` as [`map_to_saved`] writes a map's.
 pub fn set_to_saved<K, const N: usize, S: crate::MapStorage>(
@@ -2635,6 +2696,15 @@ impl<
     fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
         map_read_into(self, value, what, K::from_saved, V::from_saved)
     }
+    fn judge_saved(value: &Value, what: &str) -> Result<(), StateRefusal> {
+        map_judge(
+            core::marker::PhantomData::<Self>,
+            value,
+            what,
+            K::from_saved,
+            V::from_saved,
+        )
+    }
 }
 
 /// A set whose keys each write themselves ([`set_to_saved`]), in storage that
@@ -2650,6 +2720,14 @@ impl<K: SavedValue + crate::MapKey, const N: usize, S: crate::MapStorage<Owned =
     }
     fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
         set_read_into(self, value, what, K::from_saved)
+    }
+    fn judge_saved(value: &Value, what: &str) -> Result<(), StateRefusal> {
+        set_judge(
+            core::marker::PhantomData::<Self>,
+            value,
+            what,
+            K::from_saved,
+        )
     }
 }
 
@@ -6376,6 +6454,84 @@ mod tests {
         assert!(Tags::from_saved(&json_of(r#"["red","red"]"#), "tags").is_err());
         assert!(Tags::from_saved(&json_of(r#"["red","blue","green"]"#), "tags").is_err());
         assert!(Tags::from_saved(&json_of(r#"["red","blue"]"#), "tags").is_ok());
+    }
+
+    /// docs/adr/0175, D2: a saved map, a set and a field of a saved record are
+    /// judged by what reads them and refused as their readers refuse them,
+    /// though what a judge reads is held on the heap and not in the storage
+    /// the variable's type names: a map past its bound or with a key twice, a
+    /// set with a key twice, a field past its bound or missing.
+    #[test]
+    fn a_judged_map_set_or_record_field_is_refused_as_its_reader_refuses_it() {
+        type Slots = crate::BoundedMap<u8, u8, 2, crate::Inline>;
+        let slots = core::marker::PhantomData::<Slots>;
+        let judge = |text: &str| {
+            map_judge(
+                slots,
+                &json_of(text),
+                "slots",
+                u8::from_saved,
+                u8::from_saved,
+            )
+        };
+        assert_eq!(judge("[[1,1],[2,2]]"), Ok(()));
+        let past = judge("[[1,1],[2,2],[3,3]]").expect_err("past its bound");
+        assert!(
+            past.reason()
+                .contains("'slots' holds 3 entries, past the 2 it is bounded by"),
+            "{past}"
+        );
+        let twice = judge("[[1,1],[1,2]]").expect_err("a key twice");
+        assert!(
+            twice
+                .reason()
+                .contains("'slots[1]' holds a key an entry before it holds"),
+            "{twice}"
+        );
+        assert!(judge("[[1,300]]").is_err());
+        assert_eq!(
+            Slots::judge_saved(&json_of("[[1,1],[2,2]]"), "slots"),
+            Ok(())
+        );
+        assert!(Slots::judge_saved(&json_of("[[1,1],[1,2]]"), "slots").is_err());
+
+        type Tag = sce_portable_bytes::SceString<8, crate::Inline>;
+        type Tags = crate::BoundedSet<Tag, 2, crate::Inline>;
+        let tags = core::marker::PhantomData::<Tags>;
+        assert_eq!(
+            set_judge(tags, &json_of(r#"["red","blue"]"#), "tags", Tag::from_saved),
+            Ok(())
+        );
+        assert!(set_judge(tags, &json_of(r#"["red","red"]"#), "tags", Tag::from_saved).is_err());
+        assert!(Tags::judge_saved(&json_of(r#"["red","blue","green"]"#), "tags").is_err());
+
+        fn title(item: &Item) -> &sce_portable_bytes::SceString<8, crate::portable::Heap> {
+            &item.title
+        }
+        assert_eq!(
+            record_field_judged(
+                title,
+                &json_of(r#"{"id":3,"title":"beta"}"#),
+                "pick",
+                "title"
+            ),
+            Ok(())
+        );
+        let long = record_field_judged(
+            title,
+            &json_of(r#"{"id":3,"title":"too long!"}"#),
+            "pick",
+            "title",
+        )
+        .expect_err("past the bound");
+        assert!(long.reason().contains("'pick.title'"), "{long}");
+        assert!(long.reason().contains("past the 8"), "{long}");
+        let missing = record_field_judged(title, &json_of(r#"{"id":3}"#), "pick", "title")
+            .expect_err("no title");
+        assert!(
+            missing.reason().contains("'pick' has no field 'title'"),
+            "{missing}"
+        );
     }
 
     /// docs/adr/0108, D12: a map whose value is a map is saved as its entries
