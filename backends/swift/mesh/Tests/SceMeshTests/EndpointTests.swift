@@ -30,6 +30,13 @@ private final class Recorder: Transport {
         sentTo.append((peer, member, bytes))
         return nil
     }
+
+    /// Hand back, as a link that closed before writing them, what it sent and has not handed back,
+    /// oldest first: the events a queueing transport tells.
+    func handBack() -> [LinkEvent] {
+        defer { sent.removeAll() }
+        return sent.map { LinkEvent.unsent(peer: $0.peer, bytes: $0.bytes) }
+    }
 }
 
 /// A clock the test moves, ids that count, and no jitter.
@@ -268,6 +275,35 @@ private final class Host {
             try ecu.takeEvents().first?.metadata.data
                 == #"{"errorName":"communication","reason":"deliveryExhausted","target":"hmi","transport":"wss","transport_error":"reset","attempts":2}"#
         )
+    }
+
+    /// docs/adr/0181, D12: a send the link takes and hands back every time is counted on from the
+    /// attempts it was transmitted with, so it is given up as row 3 after the policy's last retry
+    /// rather than sent again at the first backoff for as long as the link keeps closing. Red if
+    /// `Endpoint.transmitFailed` counts each hand-back as a first failure.
+    @Test func aSendTheLinkHandsBackEveryTimeRunsOutOfRetries() throws {
+        let ecu = Host(
+            machine: "ecu", peer: "hmi",
+            retry: RetryPolicy(
+                maxRetries: 2, initialBackoffMs: 10, backoffMultiplier: 2.0, maxBackoffMs: 100, jitterPct: 0))
+        ecu.endpoint.send(send("go", "s-1"))
+        for round in 0..<3 {
+            #expect(ecu.transport.sent.count == 1, "send \(round)")
+            for event in ecu.transport.handBack() {
+                deliver(event, to: ecu.endpoint)
+            }
+            ecu.environment.now += 1000
+            ecu.endpoint.tick()
+        }
+
+        let exhausted: String =
+            #"{"errorName":"communication","reason":"deliveryExhausted","target":"hmi","transport":"wss","#
+            + #""transport_error":"the link closed before the envelope was written","attempts":3}"#
+        #expect(try ecu.takeEvents().map(\.metadata.data) == [exhausted])
+        #expect(ecu.transport.sent.isEmpty, "sent again past the last retry")
+        ecu.environment.now += 10_000
+        ecu.endpoint.tick()
+        #expect(ecu.transport.sent.isEmpty)
     }
 
     @Test func aTerminalFailureIsNotRetried() throws {
