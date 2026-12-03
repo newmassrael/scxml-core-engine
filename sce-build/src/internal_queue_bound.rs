@@ -651,6 +651,9 @@ impl<'m> Analysis<'m> {
             // A lift writes a record or a refusal and raises nothing
             // (docs/adr/0087, section 2.1): `actions/sce_lift.rs.jinja2`.
             "sce_lift" => Ok(Cost::NONE),
+            // ... and so does a print, which writes a text or a refusal
+            // (docs/adr/0185, D1).
+            "sce_print" => Ok(Cost::NONE),
             // A call of an algorithm that writes a map in place raises nothing:
             // the algorithm declares no `may-fail`, so the call cannot fail, and
             // its writes and the store into its location happen together when

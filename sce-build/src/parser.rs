@@ -5954,6 +5954,35 @@ impl SCXMLParser {
                 action.location = child.attribute("location").unwrap_or("").to_string();
                 action.lift_refusal = child.attribute("refusal").unwrap_or("").to_string();
             }
+            // docs/adr/0185, D1: print a value the statechart holds as the JSON
+            // text of an imported schema into a text place, or keep why it could
+            // not in a refusal record. Which names it reads and writes, whether
+            // each is of the type the statement needs, and whether the print may
+            // be refused at all, is judged with the rest of the typed scope
+            // ([`crate::forge::static_datamodel`]).
+            (false, "print") => {
+                if model.datamodel != Datamodel::SceStatic {
+                    return Err(crate::forge::parser::located(
+                        child,
+                        source_name,
+                        ScxmlSemanticError::StaticDatamodelRule {
+                            construct: "<sce:print>".to_string(),
+                            datamodel: model.datamodel.as_str().to_string(),
+                            rule: "a value is printed as the JSON text of its schema, and a \
+                                   refusal kept as a record, only where every variable has a \
+                                   type: under datamodel=\"sce-static\""
+                                .to_string(),
+                            state: owning_state(child),
+                            observed: Some("print".to_string()),
+                        },
+                    ));
+                }
+                action.action_type = "sce_print".to_string();
+                action.expr = child.attribute("expr").unwrap_or("").to_string();
+                action.print_schema = child.attribute("schema").unwrap_or("").to_string();
+                action.location = child.attribute("location").unwrap_or("").to_string();
+                action.print_refusal = child.attribute("refusal").unwrap_or("").to_string();
+            }
             // docs/adr/0087, section 3.1, item 6: render an imported text template
             // into a string variable, one `<sce:set name expr>` per hole. Which
             // template and variable it names, and whether each value fits its
@@ -8133,8 +8162,8 @@ fn document_positions(
 
 /// The SCE elements the reader of executable content takes as actions, beside
 /// every element of the SCXML namespace.
-const SCE_EXECUTABLE_CONTENT: [&str; 8] = [
-    "action", "append", "call", "clear", "lift", "put", "remove", "render",
+const SCE_EXECUTABLE_CONTENT: [&str; 9] = [
+    "action", "append", "call", "clear", "lift", "print", "put", "remove", "render",
 ];
 
 /// The statements of docs/SCE_TEST_PROFILE.md §4.4 a test component's

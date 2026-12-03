@@ -778,6 +778,15 @@ pub(crate) fn places_written(action: &Action) -> Vec<(&'static str, &'static str
             ("<sce:lift>", "location", action.location.as_str()),
             ("<sce:lift>", "refusal", action.lift_refusal.as_str()),
         ],
+        // docs/adr/0185, D1: a print writes its text, and its refusal where it
+        // names one.
+        "sce_print" => std::iter::once(("<sce:print>", "location", action.location.as_str()))
+            .chain((!action.print_refusal.is_empty()).then_some((
+                "<sce:print>",
+                "refusal",
+                action.print_refusal.as_str(),
+            )))
+            .collect(),
         "send" => vec![("<send>", "idlocation", action.idlocation.as_str())],
         "foreach" => vec![
             ("<foreach>", "item", action.item.as_str()),
@@ -3841,6 +3850,7 @@ impl<'a> Judge<'a> {
             if length > u64::from(bound) {
                 return Err(located(
                     ValidationError::LiftPathBound {
+                        element: "sce:lift",
                         schema: schema.to_string(),
                         pointer,
                         length,
@@ -3852,6 +3862,271 @@ impl<'a> Judge<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A `<sce:print>` (docs/adr/0185, D6): `schema` an imported event schema
+    /// or union; `expr` a place that holds a value of it whole (a variable, a
+    /// field of a record, a `<foreach>` item, `_event.data`); `location` a
+    /// variable of `string[N]`, or a `string[N]` field of a record variable that
+    /// is never absent; `refusal`, where the print may be refused, a variable of
+    /// `optional<record:L>`, `L` the standard refusal document, and none where
+    /// the build proves it total (D4); and the longest pointer to a float of
+    /// the schema no longer than the refusal's `path` holds. Neither place it
+    /// writes is inside the value it prints. Each refusal is placed on the
+    /// attribute that breaks it.
+    fn print(&self, ctx: &TypeCtx<'_>, action: &Action) -> Result<(), Located<ForgeError>> {
+        use crate::forge::error::ValidationError;
+        use crate::forge::value_type::ValueType;
+        let located = |error: ForgeError, attr: &str| {
+            let spelling = action.spellings.get(attr);
+            Located::new(
+                error,
+                self.diag_label,
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+            )
+        };
+        let variable = |name: &str| self.scope.variables.iter().find(|v| v.id == name);
+        let root = |path: &str| path.split('.').next().unwrap_or(path).trim().to_string();
+
+        // The schema: an event schema or a union the document imports.
+        let schema = action.print_schema.trim();
+        let union = self.type_scope.unions.contains_key(schema);
+        if !union && !self.lift_schemas.contains_key(schema) {
+            return Err(located(
+                ValidationError::InvalidAttribute {
+                    element: "<sce:print>".to_string(),
+                    attr: "schema".to_string(),
+                    value: schema.to_string(),
+                    allowed: self
+                        .lift_schemas
+                        .keys()
+                        .chain(self.type_scope.unions.keys())
+                        .cloned()
+                        .collect(),
+                }
+                .into(),
+                "schema",
+            ));
+        }
+        let kind = if union { "union" } else { "record" };
+
+        // The value: a place that holds a value of the schema whole, read in
+        // place. A value that may be absent is no value of the schema.
+        let written = action.expr.trim();
+        let at_expr = action.spellings.get("expr");
+        let ty = self.expr(ctx, written, at_expr, Expected::Hint(InferredType::Unknown))?;
+        let base = &self.scope.type_scope;
+        let of_schema = |place: &crate::forge::value_path::Place| -> bool {
+            let names = ScopedNames {
+                from: crate::forge::value_path::scope_at(base, &place.scope),
+                to: Some(base),
+            };
+            match &place.ty {
+                ValueType::Record { alias } if !union => {
+                    crate::forge::value_type::TypeIdentity::same_record(&names, alias, schema)
+                }
+                ValueType::Union { alias } if union => {
+                    crate::forge::value_type::TypeIdentity::same_union(&names, alias, schema)
+                }
+                _ => false,
+            }
+        };
+        if !self
+            .whole_place(ctx, written)
+            .is_some_and(|place| of_schema(&place))
+        {
+            return Err(Located::in_file(
+                ExpressionSite::new(written, at_expr).place(
+                    crate::forge::error::ExprError::TypeMismatch {
+                        expected: format!(
+                            "a value of {kind}:{schema} a place holds whole (a variable, a field \
+                             of a record, a <foreach> item, _event.data), present where it is read"
+                        ),
+                        got: self.spelled_type(ctx, written, ty),
+                        observed: Some(written.to_string()),
+                    }
+                    .at(None),
+                ),
+                self.diag_label,
+            ));
+        }
+
+        // The location: a text variable, or a text field of a record variable
+        // that is never absent, and no place inside the value printed.
+        let location = action.location.trim();
+        let print_location = |attr: &str, value: &str, detail: String| {
+            located(
+                ValidationError::PrintLocation {
+                    attr: attr.to_string(),
+                    value: value.to_string(),
+                    detail,
+                }
+                .into(),
+                attr,
+            )
+        };
+        let text_place = "a print writes its text into a variable of string[N], or into a \
+                          string[N] field of a record variable that is never absent";
+        let (holder, field) = match location.split_once('.') {
+            Some((holder, field)) => (holder, Some(field)),
+            None => (location, None),
+        };
+        let Some(var) = variable(holder) else {
+            return Err(print_location(
+                "location",
+                location,
+                format!("names no variable of the document, and {text_place}"),
+            ));
+        };
+        let held_record = var
+            .value_type
+            .as_ref()
+            .is_some_and(|t| t.record_alias().is_some());
+        if field.is_some_and(|field| field.contains('.') || !held_record) {
+            return Err(print_location(
+                "location",
+                location,
+                format!(
+                    "names a place inside `{holder}`, a variable of {}, and {text_place}",
+                    var.value_type
+                        .as_ref()
+                        .map(crate::forge::model::AlgorithmValueType::as_attr)
+                        .unwrap_or_default()
+                ),
+            ));
+        }
+        let bound = match ctx.value_of(location).map(|place| place.ty) {
+            Some(ValueType::Text { max }) => max.max,
+            other => {
+                return Err(print_location(
+                    "location",
+                    location,
+                    format!(
+                        "names a place of {}, and {text_place}",
+                        other.map(|t| t.to_string()).unwrap_or_default()
+                    ),
+                ));
+            }
+        };
+        if root(location) == root(written) {
+            return Err(print_location(
+                "location",
+                location,
+                format!(
+                    "names a place inside `{}`, the value the statement prints, and a print \
+                     reads its value whole while it writes its text",
+                    root(written)
+                ),
+            ));
+        }
+
+        // The refusal, where the statement names one: another variable, of
+        // the optional refusal record, outside the value printed.
+        let refusal = action.print_refusal.trim();
+        let refusal_alias = if refusal.is_empty() {
+            None
+        } else {
+            let wanted = format!(
+                "optional<record:L>, L the document {}",
+                crate::forge::lift::REFUSAL_DOCUMENT
+            );
+            let alias = variable(refusal)
+                .and_then(|var| var.value_type.as_ref())
+                .and_then(|t| t.optional_elem())
+                .and_then(|elem| elem.record_alias())
+                .filter(|alias| crate::forge::lift::is_refusal_record(alias, &self.type_scope));
+            let detail = if refusal == root(written) {
+                Some(format!(
+                    "names `{refusal}`, the value the statement prints, and a print reads its \
+                     value whole while it writes its refusal"
+                ))
+            } else if alias.is_some() {
+                None
+            } else {
+                Some(match variable(refusal) {
+                    Some(var) => format!(
+                        "names a variable of {}, and a print keeps its refusal in a variable \
+                         of {wanted}",
+                        var.value_type
+                            .as_ref()
+                            .map(crate::forge::model::AlgorithmValueType::as_attr)
+                            .unwrap_or_default()
+                    ),
+                    None => format!(
+                        "names no variable of the document, and a print keeps its refusal in a \
+                         variable of {wanted}"
+                    ),
+                })
+            };
+            if let Some(detail) = detail {
+                return Err(print_location("refusal", refusal, detail));
+            }
+            alias
+        };
+
+        // D4: a print the build proves total names no refusal, and one it does
+        // not names one. A type with no JSON binding is refused by name where
+        // the statement is lowered.
+        let Ok(binding) = crate::forge::print::binding(schema, &self.type_scope) else {
+            return Ok(());
+        };
+        let totality = crate::forge::print::Totality::of(&binding, bound);
+        let print_refusal = |attr: &str, value: &str, detail: String| {
+            located(
+                ValidationError::PrintRefusal {
+                    attr: attr.to_string(),
+                    value: value.to_string(),
+                    detail,
+                }
+                .into(),
+                attr,
+            )
+        };
+        match (totality.is_total(), refusal_alias) {
+            (true, None) => Ok(()),
+            (true, Some(_)) => Err(print_refusal(
+                "refusal",
+                refusal,
+                format!(
+                    "the print of {schema} is total: {}, so it is never refused: write no \
+                     refusal",
+                    totality.reason()
+                ),
+            )),
+            (false, None) => Err(print_refusal(
+                "schema",
+                schema,
+                format!(
+                    "the print of {schema} into `{location}` may be refused: {}; keep its \
+                     refusal in a variable of optional<record:L>, L the document {}, named by \
+                     refusal",
+                    totality.reason(),
+                    crate::forge::lift::REFUSAL_DOCUMENT
+                ),
+            )),
+            // A refusal of a float names the place of it, so the refusal's
+            // path holds each such pointer whole when it holds the longest.
+            (false, Some(alias)) => {
+                let bound = crate::forge::lift::path_bound(alias, &self.type_scope);
+                match (totality.float, bound) {
+                    (Some(pointer), Some(bound)) if pointer.len() as u64 > u64::from(bound) => {
+                        Err(located(
+                            ValidationError::LiftPathBound {
+                                element: "sce:print",
+                                schema: schema.to_string(),
+                                length: pointer.len() as u64,
+                                pointer,
+                                bound,
+                            }
+                            .into(),
+                            "schema",
+                        ))
+                    }
+                    _ => Ok(()),
+                }
+            }
+        }
     }
 
     /// A `record:<alias>` variable built whole: one `<sce:set>` per field
@@ -7241,6 +7516,7 @@ impl<'a> Judge<'a> {
             "sce_remove" => self.remove(ctx, action, state)?,
             "sce_call" => self.call(ctx, action, state)?,
             "sce_lift" => self.lift(ctx, action)?,
+            "sce_print" => self.print(ctx, action)?,
             // A host action's arguments are judged by
             // `native_action::validate`; what they call still counts as a
             // call of an imported algorithm.

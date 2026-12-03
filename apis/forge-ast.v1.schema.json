@@ -200,6 +200,14 @@
             "null"
           ]
         },
+        "print_refusal": {
+          "description": "`<sce:print refusal>`: the variable of `optional<record:L>`, `L` the document `sce:std/lift/refusal.scxml`, that holds why the value was not printed, and is absent after a value that was. Empty where the print is total and names none (docs/adr/0185, D4), and on every other action.",
+          "type": "string"
+        },
+        "print_schema": {
+          "description": "`<sce:print schema>` (docs/adr/0185, D1): the alias of the imported event schema or union whose JSON text the value [`Self::expr`] names is printed as, into the text place [`Self::location`]. Empty on every other action.",
+          "type": "string"
+        },
         "provenance": {
           "description": "`sce:provenance` spec-document anchors attached to this executable-content element.",
           "items": {

@@ -2175,7 +2175,129 @@ pub struct MapEntry {
     pub key: String,
 }
 
+/// Where a statement keeps why it did not do what it says, a record of the
+/// standard refusal document (`sce:std/lift/refusal.scxml`): a
+/// [`LiftStatement`]'s refusal and a [`PrintStatement`]'s, read by one rule.
+#[derive(Clone, Copy)]
+pub struct RefusalPlace<'a> {
+    /// The variable, an optional record of the refusal document, as the target
+    /// names it.
+    pub variable: &'a str,
+    /// The alias the document imports the refusal document under, and its
+    /// schema.
+    pub alias: &'a str,
+    pub schema: &'a EntrySchema,
+    /// Every enum the machine holds, by the name it holds each by
+    /// ([`SCXMLModel::held_enums`]).
+    pub enums: &'a std::collections::BTreeMap<String, EnumModel>,
+}
+
+impl<'a> RefusalPlace<'a> {
+    /// The enum the record's `code` holds a value of: the alias the machine
+    /// holds it by, and the enum document.
+    pub fn code(&self) -> Option<(&'a str, &'a EnumModel)> {
+        let schema: &'a EntrySchema = self.schema;
+        let field = schema.fields.iter().find(|f| f.id == "code")?;
+        let SceType::Enum(reference) = field.sce_type.present_type() else {
+            return None;
+        };
+        let enums: &'a std::collections::BTreeMap<String, EnumModel> = self.enums;
+        enums
+            .get_key_value(reference.alias.as_str())
+            .map(|(alias, model)| (alias.as_str(), model))
+    }
+
+    /// The bound of the record's `path`, the room the pointer is written into,
+    /// which the judge held to be at least the longest pointer a refusal of the
+    /// statement names.
+    pub fn path_bound(&self) -> Option<u32> {
+        self.schema
+            .fields
+            .iter()
+            .find(|f| f.id == crate::forge::lift::REFUSAL_PATH_FIELD)
+            .and_then(|f| f.max_size)
+    }
+
+    /// The members of a record of it, each field's identifier with its value,
+    /// in the schema's order: `code`, `path` and `bound` as given. `None` for a
+    /// field the standard refusal record does not declare, which the judge
+    /// refused.
+    pub fn members(
+        &self,
+        target: &dyn StaticTarget,
+        code: &str,
+        path: &str,
+        bound: &str,
+    ) -> Option<Vec<(String, String)>> {
+        self.schema
+            .fields
+            .iter()
+            .map(|field| {
+                let value = match field.id.as_str() {
+                    "code" => code,
+                    "path" => path,
+                    "bound" => bound,
+                    _ => return None,
+                };
+                Some((target.record_field(&field.id), value.to_string()))
+            })
+            .collect()
+    }
+}
+
+/// A `<sce:print>` as the walk hands it to a target (docs/adr/0185, D1):
+/// everything the statement reads and writes, decided once, so a target spells
+/// only its own language.
+///
+/// The statement writes the JSON text of `value`, a value of the schema
+/// `alias` names, by the runtime's one printer over the plan of `binding`
+/// (D3), into `location`. A print with no `refusal` is total: the judge
+/// proved every text fits and no value holds a float (D4), so it is written as
+/// a call that cannot be refused. One with a `refusal` measures first: a text
+/// that fits replaces `location` whole and makes `refusal` absent; a float
+/// that is not finite (`notInLanguage`, with its pointer) or a text past the
+/// bound (`tooLong`, with the bound) makes `refusal` present and leaves
+/// `location` as it was. It raises nothing.
+pub struct PrintStatement<'a> {
+    /// The machine the statement is in.
+    pub machine: &'a str,
+    /// The value printed, read in place: the expression of the target's
+    /// language that names the place that holds it ([`place_text`]).
+    pub value: &'a str,
+    /// The event whose payload the value is read from, where the place is
+    /// `_event.data` or one inside it; `None` for a value the machine holds.
+    pub payload_event: Option<&'a str>,
+    /// The schema, by the alias the document imports it under, and the type a
+    /// value of it is ([`crate::forge::lift::lifted_type`]).
+    pub alias: &'a str,
+    pub ty: &'a crate::forge::value_type::ValueType,
+    /// The JSON binding of `ty` ([`crate::forge::print::binding`]): its plan,
+    /// `J(T)`, its container depth and its longest pointer to a float.
+    pub binding: &'a crate::forge::value_type::JsonBinding,
+    /// The text place, as the target names it, and its bound in bytes.
+    pub location: &'a str,
+    pub bound: u32,
+    /// Where the refusal is kept; `None` for a print the judge proved total.
+    pub refusal: Option<RefusalPlace<'a>>,
+    /// The scope the document names its types in, each record and union with
+    /// the document it is: what tells the machine's type of a record the plan
+    /// reaches by its identity.
+    pub types: &'a crate::forge::value_type::TypeScope,
+    /// Every enum the machine holds, by the name it holds each by.
+    pub enums: &'a std::collections::BTreeMap<String, EnumModel>,
+}
+
 impl<'a> LiftStatement<'a> {
+    /// Where the statement keeps its refusal.
+    pub fn refusal_place(&self) -> RefusalPlace<'a> {
+        RefusalPlace {
+            variable: self.refusal,
+            alias: self.refusal_alias,
+            schema: self.refusal_schema,
+            enums: self.enums,
+        }
+    }
+
     /// The schema of the record the text is read as, or `None` for a lift of a
     /// value read whole ([`Lifted::Whole`]), which a target that reads only
     /// records field by field refuses by name by answering `None` from its
@@ -2190,13 +2312,7 @@ impl<'a> LiftStatement<'a> {
     /// The enum the refusal record's `code` holds a value of: the alias the
     /// machine holds it by, and the enum document.
     pub fn refusal_code(&self) -> Option<(&str, &EnumModel)> {
-        let field = self.refusal_schema.fields.iter().find(|f| f.id == "code")?;
-        let SceType::Enum(reference) = field.sce_type.present_type() else {
-            return None;
-        };
-        self.enums
-            .get_key_value(reference.alias.as_str())
-            .map(|(alias, model)| (alias.as_str(), model))
+        self.refusal_place().code()
     }
 
     /// The bound of the refusal record's `path`, the room the pointer is
@@ -2205,11 +2321,7 @@ impl<'a> LiftStatement<'a> {
     /// handed it, and holds a `tooDeep` pointer, which may name places the schema
     /// does not declare, to it by whole tokens.
     pub fn path_bound(&self) -> Option<u32> {
-        self.refusal_schema
-            .fields
-            .iter()
-            .find(|f| f.id == crate::forge::lift::REFUSAL_PATH_FIELD)
-            .and_then(|f| f.max_size)
+        self.refusal_place().path_bound()
     }
 
     /// The members of a refusal record, each field's identifier with its
@@ -2223,19 +2335,7 @@ impl<'a> LiftStatement<'a> {
         path: &str,
         bound: &str,
     ) -> Option<Vec<(String, String)>> {
-        self.refusal_schema
-            .fields
-            .iter()
-            .map(|field| {
-                let value = match field.id.as_str() {
-                    "code" => code,
-                    "path" => path,
-                    "bound" => bound,
-                    _ => return None,
-                };
-                Some((target.record_field(&field.id), value.to_string()))
-            })
-            .collect()
+        self.refusal_place().members(target, code, path, bound)
     }
 }
 
@@ -3509,6 +3609,16 @@ pub trait StaticTarget {
     /// as it stands. `None` for a target with no spelling of it yet, which
     /// refuses the statement by name.
     fn lift(&self, _lift: &LiftStatement<'_>) -> Option<String> {
+        None
+    }
+    /// The whole statement a `<sce:print>` lowers to (docs/adr/0185, D1),
+    /// [`PrintStatement`] saying what it reads and writes. It raises nothing
+    /// and cannot fail, so it is a plain statement the dispatcher emits as it
+    /// stands. `None` for a target with no spelling of it, which refuses the
+    /// statement by name; every lane but those of
+    /// [`crate::forge::print::TEXT_CODEC_LANES`] refuses the machine before
+    /// the walk ([`crate::forge::print::refuse_unserved`]).
+    fn print(&self, _print: &PrintStatement<'_>) -> Option<String> {
         None
     }
     /// The line that brings the runtime's reader of a lift into scope in a unit
@@ -10706,6 +10816,7 @@ pub fn lower(
         event_aliases,
         enum_vars: crate::forge::static_datamodel::enum_variables(&scope, &model.imported_records),
         payload_enum_paths: Default::default(),
+        payload_event: Default::default(),
         loop_records: Default::default(),
         lists: list_vars,
         strings: string_vars,
@@ -11571,7 +11682,11 @@ pub fn lower(
             let payload = schema
                 .map(|schema| schema.name.as_str())
                 .or_else(|| composed_payloads.get(&trigger).map(String::as_str));
-            rewrites.open_payload(schema, model.imported_event_schemas.get(&trigger));
+            rewrites.open_payload(
+                Some(&trigger),
+                schema,
+                model.imported_event_schemas.get(&trigger),
+            );
             let paths = scope.paths(payload);
             let mut ctx = lowering_ctx(&scope, target, machine, &paths, &enums, &map_units);
             // A payload of the schema of a record a map is keyed by is looked up
@@ -11677,7 +11792,7 @@ pub fn lower(
                 lower_snapshot_branch(transition, &branch, schema, &ctx, &renames, &rewrites)?;
             }
         }
-        rewrites.open_payload(None, None);
+        rewrites.open_payload(None, None, None);
     }
     for script in &mut model.global_scripts {
         let ctx = lowering_ctx(&scope, target, machine, &no_payload, &enums, &map_units);
@@ -14608,6 +14723,10 @@ struct Rewrites<'m> {
     /// holds, by `_event.data.<field>` path — [`Self::open_payload`]. Written
     /// through a shared reference for the reason [`Self::sites`] is.
     payload_enum_paths: std::cell::RefCell<Vec<(String, String)>>,
+    /// The event of the transition the walk is in, whose payload `_event.data`
+    /// is — [`Self::open_payload`]: what a `<sce:print>` of a place inside it
+    /// names the payload's type by.
+    payload_event: std::cell::RefCell<Option<String>>,
     /// The record items of the `<foreach>`es the walk is inside, each with the
     /// alias of the schema it holds.
     loop_records: std::cell::RefCell<Vec<(String, String)>>,
@@ -14877,8 +14996,8 @@ impl Rewrites<'_> {
         }
     }
 
-    /// Opens the walk of a transition whose event's payload `schema` is
-    /// declared (`None` for a walk that has none in scope): the enum fields it
+    /// Opens the walk of a transition on `event` whose event's payload `schema`
+    /// is declared (`None` for a walk that has none in scope): the enum fields it
     /// holds are values of the enums the schema names. `whole` is the schema the event
     /// declares whatever its fields hold, which the enum fields are read from
     /// as the judge reads them ([`crate::forge::static_datamodel::enum_fields`]);
@@ -14886,9 +15005,11 @@ impl Rewrites<'_> {
     /// holds a composed field.
     fn open_payload(
         &self,
+        event: Option<&str>,
         schema: Option<&EntrySchema>,
         whole: Option<&crate::forge::model::EventSchemaModel>,
     ) {
+        *self.payload_event.borrow_mut() = event.map(str::to_string);
         *self.payload_enum_paths.borrow_mut() = whole
             .map(|whole| {
                 crate::forge::static_datamodel::enum_fields(
@@ -28757,6 +28878,83 @@ fn lower_action(
                 .ok_or_else(|| unlowered(&format!("{lang} has no lowering of it yet")))?;
             action.native_fails = false;
             rewrites.lifts.set(true);
+            rewrites.note_element(action.spellings.get("location"), &action.native_code);
+        }
+        // docs/adr/0185, D1: the value printed as the JSON text of its schema
+        // into the text place, or the refusal kept; the judge held every name
+        // to its type and the statement to its totality before this walk
+        // ([`crate::forge::static_datamodel`]), so what is missing here is a
+        // lowering this walk lacks.
+        "sce_print" => {
+            reads_payload = reads(&action.expr);
+            let construct = crate::forge::print::construct(action);
+            let unlowered = |why: &str| GenerateError::unsupported(format!("{construct}: {why}"));
+            let alias = action.print_schema.trim();
+            let written = action.expr.trim();
+            let location = action.location.trim();
+            // The value and the place are read in place, each spelled as the
+            // walks over a composed value spell a place.
+            let spelling = target.composed_spelling(rewrites.machine).ok_or_else(|| {
+                unlowered(&format!(
+                    "{lang} spells no composed value (docs/adr/0086, section 7.3)"
+                ))
+            })?;
+            let value = place_text(written, ctx, renames, target, &*spelling)
+                .map_err(|why| unlowered(&why))?;
+            let location_text = place_text(location, ctx, renames, target, &*spelling)
+                .map_err(|why| unlowered(&why))?;
+            let bound = match ctx.value_of(location).map(|place| place.ty) {
+                Some(crate::forge::value_type::ValueType::Text { max }) => max.max,
+                _ => {
+                    return Err(unlowered(
+                        "its location names no text place this build typed",
+                    ))
+                }
+            };
+            let ty = crate::forge::lift::lifted_type(alias, &rewrites.type_scope);
+            let binding = crate::forge::print::binding(alias, &rewrites.type_scope)
+                .map_err(|why| unlowered(&format!("its schema has no JSON binding: {why}")))?;
+            let refusal = action.print_refusal.trim();
+            let refusal = if refusal.is_empty() {
+                None
+            } else {
+                let place = rewrites
+                    .optional_records
+                    .get(refusal)
+                    .ok_or_else(|| unlowered("its refusal names no optional record variable"))?;
+                Some(RefusalPlace {
+                    variable: renames.get(refusal).copied().unwrap_or(refusal),
+                    alias: &place.alias,
+                    schema: &place.schema,
+                    enums: &rewrites.held_enums,
+                })
+            };
+            let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
+            let in_payload = written
+                .strip_prefix(payload)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+            let payload_event = rewrites
+                .payload_event
+                .borrow()
+                .clone()
+                .filter(|_| in_payload);
+            let statement = PrintStatement {
+                machine: rewrites.machine,
+                value: &value,
+                payload_event: payload_event.as_deref(),
+                alias,
+                ty: &ty,
+                binding: &binding,
+                location: &location_text,
+                bound,
+                refusal,
+                types: &rewrites.type_scope,
+                enums: &rewrites.held_enums,
+            };
+            action.native_code = target
+                .print(&statement)
+                .ok_or_else(|| unlowered(&format!("{lang} has no lowering of it yet")))?;
+            action.native_fails = false;
             rewrites.note_element(action.spellings.get("location"), &action.native_code);
         }
         // A `<foreach>` walks a list variable; its loop variables are the

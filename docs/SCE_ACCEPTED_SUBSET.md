@@ -12148,7 +12148,7 @@ identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
   and `codec/chain-known-id-outside-identity`; a malformed value is
   `validation/attribute-rule-violated` or `validation/invalid-attribute`.
 
-## Appendix — `DiagnosticCode` index (636 codes)
+## Appendix — `DiagnosticCode` index (639 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12232,6 +12232,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/lift-location` | Validation |
 | `validation/lift-text` | Validation |
 | `validation/lift-path-bound` | Validation |
+| `validation/print-location` | Validation |
+| `validation/print-refusal` | Validation |
 | `validation/lower-count-past-bound` | Validation |
 | `validation/lower-count-misplaced` | Validation |
 | `validation/model-answer-schema` | Validation |
@@ -12771,6 +12773,7 @@ or SCE-internal issues.
 | `codegen/standard-host-bound-relation` | Generate | A machine that runs a standard signing or sealing operation built with bounds (`--limit`) that break a relation of the table of standard types: the bound of a signed object at least 256 bytes above its payload's, of a sealed one at least 128 above its plaintext's (`docs/SCE_HOST_FEATURES.md` section 10, ADR 0109 D17) |
 | `codegen/inline-decode-codec-not-in-set` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`) or to be kept printed off its hot path (`--printed`, ADR 0180 D1), a codec that is no codec of the set being generated: the name is a build's argument, checked against the set before any document of it is generated, so a name misspelt cannot leave a hot read out of line or a codec a table; the message names the list the name was given in (ADR 0139) |
 | `codegen/inline-decode-codec-ambiguous` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`) or to be kept printed off its hot path (`--printed`, ADR 0180 D1), a codec by a name that names two codecs of the set being generated: the stem of one codec's document and an alias an import gives another, or one alias two imports give two codecs. The name is checked against the set before any document of it is generated, so the hot path the build measured is not read as another codec's; the build names the codec by its document's stem (ADR 0140) |
+| `codegen/text-codec-not-served` | Generate | A machine that holds a text codec, a `<sce:print>`, generated for a lane, or lowered for the Interpreter (`sce-codegen lower`), whose runtime holds no printer of a type's JSON binding: Rust's alone holds one, and every other lane refuses the machine by name on the statement (ADR 0185 D8) |
 | `generate/extern-not-importable` | Generate | A build that names where the unit of a document lives (`generate --extern`, a tree's `[extern]`) for a document whose unit no importer names by its path: only an enum, an event schema and an algorithm are imported by their unit's path, and a statechart or a kind an importer holds an instance of is generated with its importer. The mapping is a build's argument, refused where the build is read or at the import that names the document (ADR 0174 D3) |
 | `generate/extern-unused` | Generate | A build that names where the unit of a document lives for a document no document of the build imports, at any depth: a mapping that names nothing would do nothing, and a stale one would go unseen. Refused before any document is generated (ADR 0174 D3) |
 | `generate/extern-path-malformed` | Generate | A build that names, as where the unit of a document lives, a path the lane cannot spell: a Rust path that does not parse as a path to a module, a header that is not a relative path, a Go import path or a Python module path that is not one, a Kotlin package other than the one the document's unit is generated in, a Swift module that is not one identifier. Refused where it is given (ADR 0174 D3) |

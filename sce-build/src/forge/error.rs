@@ -1407,17 +1407,49 @@ pub enum ValidationError {
     /// record's `path`, so a refusal of a text read as it could not name its
     /// place whole. `pointer` is that pointer, the record's `actual`, and
     /// `length` its length in bytes.
+    ///
+    /// `element` is the statement whose refusal it is, `sce:lift` or
+    /// `sce:print`: every refusal of a lift names a place of the schema, and a
+    /// refusal of a print a place of a float (docs/adr/0185, D6).
     #[error(
-        "<sce:lift schema=\"{schema}\">: the longest pointer into a record of {schema} is \
+        "<{element} schema=\"{schema}\">: the longest pointer a refusal of it names is \
          `{pointer}`, {length} bytes, past the {bound} bytes the refusal record's path holds \
          (string[lift_path={bound}]): raise the bound with --limit lift_path=N, or shorten \
          the names on the way to that place"
     )]
     LiftPathBound {
+        element: &'static str,
         schema: String,
         pointer: String,
         length: u64,
         bound: u32,
+    },
+
+    /// docs/adr/0185, D6: a `<sce:print>` whose `location` is not a variable of
+    /// `string[N]` or a `string[N]` field of a record variable that is never
+    /// absent, or whose `refusal` is not a variable of `optional<record:L>`,
+    /// `L` the document `sce:std/lift/refusal.scxml`, or names a place the
+    /// statement reads or writes besides. `attr` is the attribute and `value`
+    /// the name it holds, which is the record's `actual`; `detail` says what the
+    /// name is and what it must be.
+    #[error("<sce:print {attr}=\"{value}\">: {detail}")]
+    PrintLocation {
+        attr: String,
+        value: String,
+        detail: String,
+    },
+
+    /// docs/adr/0185, D4: a `<sce:print>` that names a `refusal` where the build
+    /// proves the print total (its longest text within the location's bound and
+    /// no float in the type), or names none where it does not. `attr` is the
+    /// attribute the refusal is placed on, `refusal` or `schema`, and `value`
+    /// the name it holds, the record's `actual`; `detail` names the longest
+    /// text and the bound, or the place of a float.
+    #[error("<sce:print {attr}=\"{value}\">: {detail}")]
+    PrintRefusal {
+        attr: String,
+        value: String,
+        detail: String,
     },
 
     /// docs/adr/0086, section 15.2: a list's lower count past its bound, as
@@ -7224,8 +7256,9 @@ fn unread_sce_summary(unread: &[crate::read_ledger::Unread]) -> String {
     }
 }
 
-/// The lanes of [`GenerateError::CodegenStandardHostTypeNotServed`] by their
-/// wire names, in the table's order.
+/// The lanes of [`GenerateError::CodegenStandardHostTypeNotServed`] and of
+/// [`GenerateError::CodegenTextCodecNotServed`] by their wire names, in the
+/// table's order.
 fn lane_names(lanes: &[crate::forge::standard_host::HostLane]) -> String {
     lanes
         .iter()
@@ -7738,6 +7771,29 @@ pub enum GenerateError {
     CodegenStandardHostTypeNotServed {
         invoke_id: String,
         invoke_type: &'static str,
+        lane: crate::forge::standard_host::HostLane,
+        served_by: &'static [crate::forge::standard_host::HostLane],
+        at: Option<SourceLocation>,
+    },
+
+    /// A machine holds a text codec, a `<sce:print>` (docs/adr/0185, D8), and
+    /// is written for a lane whose runtime holds no printer of a type's JSON
+    /// binding: a backend's generated machine, or the document lowered for the
+    /// Interpreter. Writing it would give the lane a statement it has no
+    /// spelling of. Producer: [`crate::forge::print::refuse_unserved`], asked
+    /// where a machine is written for a lane. `construct` names the statement
+    /// and its schema; `served_by` is [`crate::forge::print::TEXT_CODEC_LANES`],
+    /// borrowed so the variant stays under the size every
+    /// `Result<_, GenerateError>` is held to (`clippy::result_large_err`,
+    /// 128 bytes); `at` is the statement.
+    #[error(
+        "{construct} is a text codec (docs/adr/0163, D16), which the {} lane does not serve: \
+         it is served on {}",
+        crate::forge::standard_host::HostLane::wire_name(*.lane),
+        lane_names(.served_by)
+    )]
+    CodegenTextCodecNotServed {
+        construct: String,
         lane: crate::forge::standard_host::HostLane,
         served_by: &'static [crate::forge::standard_host::HostLane],
         at: Option<SourceLocation>,

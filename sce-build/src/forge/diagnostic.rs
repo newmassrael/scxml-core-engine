@@ -953,6 +953,15 @@ pub enum DiagnosticCode {
     /// is past the refusal record's `path` bound.
     #[serde(rename = "validation/lift-path-bound")]
     ValidationLiftPathBound,
+    /// `<sce:print>` (docs/adr/0185, D6): a `location` that is not a `string[N]`
+    /// variable or a `string[N]` field of a record variable, or a `refusal`
+    /// that is not a variable of the optional refusal record.
+    #[serde(rename = "validation/print-location")]
+    ValidationPrintLocation,
+    /// `<sce:print>` (docs/adr/0185, D4): a `refusal` on a print the build
+    /// proves total, or none on one it does not.
+    #[serde(rename = "validation/print-refusal")]
+    ValidationPrintRefusal,
     /// A list's lower count past its bound, as written or after `--limit`
     /// (docs/adr/0086, section 15.2): the type has no value.
     #[serde(rename = "validation/lower-count-past-bound")]
@@ -1806,6 +1815,11 @@ pub enum DiagnosticCode {
     /// [`GenerateError::CodegenInlineDecodeCodecAmbiguous`].
     #[serde(rename = "codegen/inline-decode-codec-ambiguous")]
     CodegenInlineDecodeCodecAmbiguous,
+    /// A machine that holds a text codec (`<sce:print>`) written for a lane,
+    /// or lowered for the Interpreter, whose runtime holds no printer
+    /// (docs/adr/0185, D8) — see [`GenerateError::CodegenTextCodecNotServed`].
+    #[serde(rename = "codegen/text-codec-not-served")]
+    CodegenTextCodecNotServed,
 
     // ── §synth-5-P Queue (the `queue` kind). Four document-level codes the
     //    selection table decides, and one codegen refusal for a storage mode a
@@ -4509,6 +4523,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationLiftLocation,
         ValidationLiftText,
         ValidationLiftPathBound,
+        ValidationPrintLocation,
+        ValidationPrintRefusal,
         ValidationLowerCountPastBound,
         ValidationLowerCountMisplaced,
         ValidationModelAnswerSchema,
@@ -4737,6 +4753,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenInlineDecodeCodecNotInSet,
         // ADR 0140: a name of a hot codec that names two codecs of the set
         CodegenInlineDecodeCodecAmbiguous,
+        // ADR 0185, D8: a text codec on a lane that holds no printer
+        CodegenTextCodecNotServed,
         // Queue kind (SCE Protocol-Synthesis RFC §synth-5-P)
         QueueStorageNotExactlyOne,
         QueueAllocatorProgressMissing,
@@ -5517,6 +5535,9 @@ impl DiagnosticCode {
             CodegenInlineDecodeCodecNotInSet => Some("ADR 0139"),
             CodegenInlineDecodeCodecAmbiguous => Some("ADR 0140"),
 
+            // ── A text codec on a lane that holds no printer (docs/adr/0185) ──
+            CodegenTextCodecNotServed => Some("ADR 0185 D8"),
+
             // ── Where a build says an imported document's unit lives (docs/adr/0174) ──
             GenerateExternNotImportable | GenerateExternUnused | GenerateExternPathMalformed => {
                 Some("ADR 0174 D3")
@@ -5678,6 +5699,10 @@ impl DiagnosticCode {
             // refusal is kept in, are the ADR's own sections.
             ValidationLiftLocation | ValidationLiftText => Some("ADR 0087 §2.1"),
             ValidationLiftPathBound => Some("ADR 0087 §2.4"),
+            // The statement that prints a value of a schema: where its text and
+            // its refusal go (D6), and whether it may be refused at all (D4).
+            ValidationPrintLocation => Some("ADR 0185 D6"),
+            ValidationPrintRefusal => Some("ADR 0185 D4"),
             // A list's lower count is the amendment's own section.
             ValidationLowerCountPastBound | ValidationLowerCountMisplaced => {
                 Some("ADR 0086 §15")
@@ -6513,6 +6538,8 @@ impl DiagnosticCode {
             | ValidationLiftLocation
             | ValidationLiftText
             | ValidationLiftPathBound
+            | ValidationPrintLocation
+            | ValidationPrintRefusal
             | ValidationLowerCountPastBound
             | ValidationLowerCountMisplaced
             | ValidationModelAnswerSchema
@@ -6693,6 +6720,7 @@ impl DiagnosticCode {
             | CodegenStandardHostBoundRelation
             | CodegenInlineDecodeCodecNotInSet
             | CodegenInlineDecodeCodecAmbiguous
+            | CodegenTextCodecNotServed
             | GenerateExternNotImportable
             | GenerateExternUnused
             | GenerateExternPathMalformed
@@ -7148,6 +7176,8 @@ impl DiagnosticCode {
             ValidationLiftLocation => "validation/lift-location",
             ValidationLiftText => "validation/lift-text",
             ValidationLiftPathBound => "validation/lift-path-bound",
+            ValidationPrintLocation => "validation/print-location",
+            ValidationPrintRefusal => "validation/print-refusal",
             ValidationLowerCountPastBound => "validation/lower-count-past-bound",
             ValidationLowerCountMisplaced => "validation/lower-count-misplaced",
             ValidationModelAnswerSchema => "validation/model-answer-schema",
@@ -7349,6 +7379,7 @@ impl DiagnosticCode {
             CodegenStandardHostBoundRelation => "codegen/standard-host-bound-relation",
             CodegenInlineDecodeCodecNotInSet => "codegen/inline-decode-codec-not-in-set",
             CodegenInlineDecodeCodecAmbiguous => "codegen/inline-decode-codec-ambiguous",
+            CodegenTextCodecNotServed => "codegen/text-codec-not-served",
             CodegenNoStdScriptNotSupported => "codegen/no-std-script-not-supported",
             CodegenNoStdHttpNotSupported => "codegen/no-std-http-not-supported",
             CodegenNoStdFsLoadNotSupported => "codegen/no-std-fs-load-not-supported",
@@ -9473,6 +9504,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
         // docs/adr/0087, section 2.4: the pointer that does not fit is `actual`;
         // raising the bound and shortening a name are two repairs, so no fix.
         ValidationError::LiftPathBound {
+            element: _,
             schema,
             pointer,
             length: _,
@@ -9484,6 +9516,37 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(pointer.clone()),
             fix: None,
             key_fragments: vec![schema.clone(), pointer.clone(), bound.to_string()],
+        },
+        // docs/adr/0185, D6: as a lift's location, the name the attribute holds
+        // is what the row spells, and which variable to name instead is the
+        // author's choice, so neither `expected` nor `fix`.
+        ValidationError::PrintLocation {
+            attr,
+            value,
+            detail,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationPrintLocation,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![attr.clone(), value.clone(), detail.clone()],
+        },
+        // docs/adr/0185, D4: the name on the attribute is `actual`. Dropping the
+        // refusal, or writing one, is the repair the message states, and the
+        // numbers it names do not key the record: a build that moves a bound
+        // (`--limit`) keeps its id.
+        ValidationError::PrintRefusal {
+            attr,
+            value,
+            detail: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationPrintRefusal,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![attr.clone(), value.clone()],
         },
         // docs/adr/0086, section 15.13: the type as written is `actual`, the
         // count and the bound it passes are the rule; lowering either number
@@ -14040,6 +14103,24 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![name.clone()],
         },
+        // docs/adr/0185, D8: the statement may stand on a row after the one its
+        // element opens on, so it is no `actual`; the repair is the build's
+        // choice of lane, which no `Fix` of the document spells. The lanes
+        // that serve it are not a key fragment, so a lane joining them leaves
+        // the refusal the same.
+        GenerateError::CodegenTextCodecNotServed {
+            construct,
+            lane,
+            served_by: _,
+            at: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodegenTextCodecNotServed,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![construct.clone(), lane.wire_name().to_string()],
+        },
         GenerateError::QueueStorageRuntimeMissing {
             queue_name,
             storage,
@@ -15767,13 +15848,44 @@ mod tests {
                 // (docs/adr/0087, section 2.4), here under a bound of 8.
                 "forge/lift-path-bound",
                 ValidationError::LiftPathBound {
+                    element: "sce:lift",
                     schema: "Answer".into(),
                     pointer: "/title_text".into(),
                     length: 11,
                     bound: 8,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:8baeffd46b939664","code":"validation/lift-path-bound","stage":"validation","spec":"ADR 0087 §2.4","message":"<sce:lift schema=\"Answer\">: the longest pointer into a record of Answer is `/title_text`, 11 bytes, past the 8 bytes the refusal record's path holds (string[lift_path=8]): raise the bound with --limit lift_path=N, or shorten the names on the way to that place","actual":"/title_text"}"#,
+                r#"{"v":1,"id":"fnv1a:8baeffd46b939664","code":"validation/lift-path-bound","stage":"validation","spec":"ADR 0087 §2.4","message":"<sce:lift schema=\"Answer\">: the longest pointer a refusal of it names is `/title_text`, 11 bytes, past the 8 bytes the refusal record's path holds (string[lift_path=8]): raise the bound with --limit lift_path=N, or shorten the names on the way to that place","actual":"/title_text"}"#,
+            ),
+            (
+                // A print's location names a number, which holds no text
+                // (docs/adr/0185, D6).
+                "forge/print-location",
+                ValidationError::PrintLocation {
+                    attr: "location".into(),
+                    value: "count".into(),
+                    detail: "names a variable of uint32, and a print writes its text into a \
+                             variable of string[N], or into a string[N] field of a record \
+                             variable that is never absent"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0786ab9e97dc52c0","code":"validation/print-location","stage":"validation","spec":"ADR 0185 D6","message":"<sce:print location=\"count\">: names a variable of uint32, and a print writes its text into a variable of string[N], or into a string[N] field of a record variable that is never absent","actual":"count"}"#,
+            ),
+            (
+                // A print the build proves total names a refusal it can never
+                // write (docs/adr/0185, D4).
+                "forge/print-refusal",
+                ValidationError::PrintRefusal {
+                    attr: "refusal".into(),
+                    value: "why".into(),
+                    detail: "the print of Answer is total: its longest text is 96 bytes, \
+                             within the 512 bytes its location holds, and no value of it \
+                             holds a float, so it is never refused: write no refusal"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1a438e84f360ce44","code":"validation/print-refusal","stage":"validation","spec":"ADR 0185 D4","message":"<sce:print refusal=\"why\">: the print of Answer is total: its longest text is 96 bytes, within the 512 bytes its location holds, and no value of it holds a float, so it is never refused: write no refusal","actual":"why"}"#,
             ),
             (
                 // A list's lower count past its bound leaves the type no value
@@ -19223,6 +19335,21 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:8eeb08b0dbe192b7","code":"codegen/inline-decode-codec-ambiguous","stage":"generate","spec":"ADR 0140","message":"the build names 'ext_entry' for its body reads to be inlined (--inline-decode-for), and it names more than one codec of the set being generated: ext_entry, ext_entry_v2; name the codec by its document's stem"}"#,
+            ),
+            (
+                // A print generated for a lane whose runtime holds no printer
+                // (docs/adr/0185, D8).
+                "codegen/text-codec-not-served",
+                GenerateError::CodegenTextCodecNotServed {
+                    construct: "<sce:print schema=\"Answer\">".into(),
+                    lane: crate::forge::standard_host::HostLane::Generated(
+                        crate::generator::Language::Go,
+                    ),
+                    served_by: crate::forge::print::TEXT_CODEC_LANES,
+                    at: None,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:a980a56beaa31e2e","code":"codegen/text-codec-not-served","stage":"generate","spec":"ADR 0185 D8","message":"<sce:print schema=\"Answer\"> is a text codec (docs/adr/0163, D16), which the go lane does not serve: it is served on rust"}"#,
             ),
             // ── §synth-5-P Queue kind ──
             (
@@ -23889,6 +24016,8 @@ mod tests {
             | ValidationLiftLocation
             | ValidationLiftText
             | ValidationLiftPathBound
+            | ValidationPrintLocation
+            | ValidationPrintRefusal
             | ValidationLowerCountMisplaced
             // One move, to the one element a reader asked for the name
             // under: deterministic, and `expected` stays absent.
@@ -24226,6 +24355,9 @@ mod tests {
             // ADR 0140: the same, and the message names the codecs the name
             // names.
             | CodegenInlineDecodeCodecAmbiguous
+            // ADR 0185, D8: the repair is the build's choice of lane, not a closed
+            // candidate set.
+            | CodegenTextCodecNotServed
             // ADR 0174, D3: the repair is a build's mapping, which no document
             // holds, so no `Fix` of a document spells it; the message names the
             // documents the build imports or what the path lacks.
@@ -25045,6 +25177,7 @@ mod tests {
                 | ValidationDynamicFeatures | ValidationNativeActionPlacement
                 | ValidationTypedInvokeSchema | ValidationTypedInvokeRequest
                 | ValidationLiftLocation | ValidationLiftText | ValidationLiftPathBound
+                | ValidationPrintLocation | ValidationPrintRefusal
                 | ValidationLowerCountPastBound | ValidationLowerCountMisplaced
                 | ValidationModelAnswerSchema
                 | ValidationNativeActionArgument
@@ -25196,6 +25329,7 @@ mod tests {
                 | CodegenStandardHostBoundRelation
                 | CodegenInlineDecodeCodecNotInSet
                 | CodegenInlineDecodeCodecAmbiguous
+                | CodegenTextCodecNotServed
                 | GenerateExternNotImportable
                 | GenerateExternUnused
                 | GenerateExternPathMalformed
@@ -25576,9 +25710,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            636,
+            639,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 636 distinct variants to match the DiagnosticCode \
+             expected 639 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -26223,6 +26357,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationLiftLocation
             | ValidationLiftText
             | ValidationLiftPathBound
+            | ValidationPrintLocation
+            | ValidationPrintRefusal
             | ValidationLowerCountPastBound
             | ValidationLowerCountMisplaced
             | ValidationModelAnswerSchema
@@ -26392,6 +26528,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodegenInlineDecodeCodecNotInSet
             // The same, for a name of two codecs (docs/adr/0140).
             | CodegenInlineDecodeCodecAmbiguous
+            // Located on the `<sce:print>` through `locate_codegen_error`; no
+            // scenario builds a print for a lane that holds no printer
+            // (docs/adr/0185, D8).
+            | CodegenTextCodecNotServed
             // Raised over a build's mapping of extern units, before any
             // document is generated or at the import that names one, and no
             // scenario generates with a mapping (docs/adr/0174).

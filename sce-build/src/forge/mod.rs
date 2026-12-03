@@ -82,6 +82,7 @@ pub mod payload_schema;
 pub mod pool_registry;
 pub mod previous_value;
 pub mod principal;
+pub mod print;
 pub mod provenance;
 pub mod pseudo;
 pub mod quantity;

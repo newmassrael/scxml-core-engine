@@ -203,6 +203,9 @@ pub enum Construct {
     /// its id (docs/adr/0164, D11): the model holds such a value in its
     /// canonical preorder form, which no translation writes yet.
     Inductive(String),
+    /// A text codec, a `<sce:print>` (docs/adr/0163, D15; docs/adr/0185, D9):
+    /// the model holds no string, so no translation writes the text it makes.
+    TextCodec,
 }
 
 impl fmt::Display for Construct {
@@ -272,6 +275,10 @@ impl fmt::Display for Construct {
             Construct::ObserverCall => f.write_str(
                 "an <sce:action>, and an observer calls no host: it is read by the properties \
                  alone",
+            ),
+            Construct::TextCodec => f.write_str(
+                "a <sce:print>, a text codec: the model holds no string, so no translation \
+                 writes the text it makes (docs/adr/0163, D15)",
             ),
             Construct::Inductive(id) => write!(
                 f,
@@ -1152,6 +1159,9 @@ impl<'m> Writer<'m> {
                         made.calls.push(call);
                     }
                 }
+                // docs/adr/0185, D9: a print is refused as the text codec it is,
+                // not as an element with no translation.
+                "sce_print" => self.refuse(place, Construct::TextCodec),
                 other => self.refuse(place, Construct::Action(other.to_string())),
             }
         }
@@ -2536,6 +2546,32 @@ mod tests {
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
         }
+    }
+
+    /// docs/adr/0185, D9: a print is refused as the text codec it is, beside
+    /// the data model the model refuses whole. Turns red if it is refused as an
+    /// element with no translation, or dropped in silence.
+    #[test]
+    fn a_print_is_refused_by_name_by_the_model_generator() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel><data id="out" sce:type="string[64]" expr="''"/></datamodel>
+                <state id="a">
+                    <onentry><sce:print expr="out" schema="Answer" location="out"/></onentry>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        let expected = format!("the <onentry> of state `a`: {}", Construct::TextCodec);
+        assert!(
+            found.contains(&expected),
+            "missing {expected:?} in {found:#?}"
+        );
+        assert!(
+            !found.iter().any(|refusal| refusal.contains("<sce_print>")),
+            "{found:#?}"
+        );
     }
 
     /// Turns red if late binding is modelled as the early binding the model

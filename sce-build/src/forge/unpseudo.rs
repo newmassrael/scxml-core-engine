@@ -4359,6 +4359,31 @@ fn parse_scxml_action_body(
         a.lift_schema = undo(schema, line.number)?;
         a.location = undo(location, line.number)?;
         a.lift_refusal = undo(refusal, line.number)?;
+    } else if let Some((value, schema, location, refusal)) =
+        t.strip_prefix("print ").and_then(|rest| {
+            // `print <value> as <schema> into <location> [else <refusal>]`: each
+            // part is one name or path with no space in it (docs/adr/0185, D1),
+            // so the keywords between them are where they split.
+            let (value, rest) = rest.split_once(" as ")?;
+            let (schema, rest) = rest.split_once(" into ")?;
+            let (location, refusal) = match rest.split_once(" else ") {
+                Some((location, refusal)) => (location, Some(refusal)),
+                None => (rest, None),
+            };
+            [value, schema, location]
+                .into_iter()
+                .chain(refusal)
+                .all(|part| !part.is_empty() && !part.contains(' '))
+                .then_some((value, schema, location, refusal))
+        })
+    {
+        a.action_type = "sce_print".to_string();
+        a.expr = undo(value, line.number)?;
+        a.print_schema = undo(schema, line.number)?;
+        a.location = undo(location, line.number)?;
+        if let Some(refusal) = refusal {
+            a.print_refusal = undo(refusal, line.number)?;
+        }
     } else if let Some(target) = t
         .strip_prefix("clear ")
         .filter(|target| !target.is_empty() && !target.contains(' '))

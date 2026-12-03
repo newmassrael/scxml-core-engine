@@ -4194,6 +4194,21 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
             text(&a.location),
             text(&a.lift_refusal)
         )),
+        // docs/adr/0185, D1: as a lift's, each part is one name or path with no
+        // space in it, and the refusal, where the print names one, stands last.
+        "sce_print" if a.print_refusal.is_empty() => out.line(&format!(
+            "print {} as {} into {}",
+            text(&a.expr),
+            text(&a.print_schema),
+            text(&a.location)
+        )),
+        "sce_print" => out.line(&format!(
+            "print {} as {} into {} else {}",
+            text(&a.expr),
+            text(&a.print_schema),
+            text(&a.location),
+            text(&a.print_refusal)
+        )),
         // docs/adr/0087, section 3.1, item 6: the template's alias and the
         // variable are each one name, and each hole's value is the last thing
         // on its own line, so a value holding ` = ` keeps it.

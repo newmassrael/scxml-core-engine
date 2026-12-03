@@ -2470,6 +2470,10 @@ fn lower_parsed(
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     crate::forge::journal::refuse_facts_of_children(model)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
+    // docs/adr/0185, D8: the Interpreter holds no printer of a type's JSON
+    // binding, so a print is refused by name here too.
+    crate::forge::print::refuse_unserved(model, crate::forge::standard_host::HostLane::Interpreter)
+        .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     if model.datamodel != Datamodel::SceStatic {
         return install_doors(text, model).map_err(refuse);
     }

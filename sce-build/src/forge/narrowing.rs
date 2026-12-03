@@ -412,6 +412,14 @@ impl Statement for Action {
                 into.write(&self.location);
                 into.write(&self.lift_refusal);
             }
+            // A print writes its text on a value it prints, and its refusal,
+            // where it names one, on every run (docs/adr/0185, D1).
+            "sce_print" => {
+                into.write(&self.location);
+                if !self.print_refusal.is_empty() {
+                    into.write(&self.print_refusal);
+                }
+            }
             // A call of an algorithm that writes a map in place writes its
             // location, and each map it hands over in a parameter declared
             // `inout`, as the callee resolved where the document is read names

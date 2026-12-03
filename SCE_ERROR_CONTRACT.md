@@ -840,6 +840,7 @@ references against a real document and drift silently.
 | `codegen/no-std-script-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
 | `codegen/standard-host-bound-relation` | `generate` | no | ADR 0109 D17 |
 | `codegen/standard-host-type-not-served` | `generate` | no |  |
+| `codegen/text-codec-not-served` | `generate` | no | ADR 0185 D8 |
 | `collection/capacity-unresolved` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/element-type-not-a-kind` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/index-by-field-missing` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
@@ -1132,6 +1133,8 @@ references against a real document and drift silently.
 | `validation/numeric-parse` | `validation` | no |  |
 | `validation/payload-record-schema` | `validation` | no | ADR 0109 D9 |
 | `validation/principal-record` | `validation` | no | ADR 0116 D3 |
+| `validation/print-location` | `validation` | no | ADR 0185 D6 |
+| `validation/print-refusal` | `validation` | no | ADR 0185 D4 |
 | `validation/provenance-duplicate` | `validation` | no |  |
 | `validation/provenance-malformed` | `validation` | no |  |
 | `validation/quote-refused` | `validation` | no | ADR 0116 D4 |

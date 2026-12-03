@@ -1803,6 +1803,7 @@ fn locate_codegen_error<E: Into<forge::error::ForgeError>>(
             | GenerateError::InlineChildUnreturnable { at, .. }
             | GenerateError::JournalFactsInChild { at, .. }
             | GenerateError::CodegenStandardHostTypeNotServed { at, .. }
+            | GenerateError::CodegenTextCodecNotServed { at, .. }
             | GenerateError::CodegenStandardHostBoundRelation { at, .. }
             | GenerateError::CodegenNoStdSchedulerUnbounded { at, .. }
             | GenerateError::Migration { at, .. } => at.clone(),
@@ -2448,6 +2449,11 @@ pub fn emit_model_artifacts(
     // docs/adr/0114, D1: a child started locally keeps what it says in its own
     // engine, which no host core takes, on every lane.
     forge::journal::refuse_facts_of_children(model)
+        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0185, D8: a text codec is written on the lanes whose runtime
+    // holds the printer of a type's JSON binding, and refused by name on every
+    // other, on the statement, here for the reason the refusals above are.
+    forge::print::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/SCE_TEST_PROFILE.md §11.9: a `test-component` is read and checked
     // on every backend, and a backend generates one only once the profile's

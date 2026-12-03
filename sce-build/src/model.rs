@@ -885,6 +885,18 @@ pub struct Action {
     /// action.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lift_refusal: String,
+    /// `<sce:print schema>` (docs/adr/0185, D1): the alias of the imported
+    /// event schema or union whose JSON text the value [`Self::expr`] names is
+    /// printed as, into the text place [`Self::location`]. Empty on every
+    /// other action.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub print_schema: String,
+    /// `<sce:print refusal>`: the variable of `optional<record:L>`, `L` the
+    /// document `sce:std/lift/refusal.scxml`, that holds why the value was not
+    /// printed, and is absent after a value that was. Empty where the print is
+    /// total and names none (docs/adr/0185, D4), and on every other action.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub print_refusal: String,
     /// `<sce:render template>` (docs/adr/0087, section 3.1, item 6): the alias
     /// of the imported text template the statement renders. The string
     /// variable the rendering replaces whole is [`Self::location`]. Empty on
@@ -1281,6 +1293,7 @@ impl Action {
             "sce_put" => &["location", "key", "expr", "outcome"],
             "sce_remove" => &["location", "key", "expr", "outcome"],
             "sce_lift" => &["lift_text", "lift_schema", "location", "lift_refusal"],
+            "sce_print" => &["expr", "print_schema", "location", "print_refusal"],
             "sce_render" => &["render_template", "location", "render_sets"],
             "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => &["test_statement"],
             "script" => &["content"],
@@ -1345,7 +1358,7 @@ impl Action {
         }
     }
 
-    /// The nineteen tags an `action_type` can hold, in the order the parser
+    /// The twenty tags an `action_type` can hold, in the order the parser
     /// and the template branches list them. `sce_append` / `sce_clear` are a
     /// `sce-static` list's statements (`<sce:append>` / `<sce:clear>`), the
     /// second a map's too, `sce_put` / `sce_remove` a map's or a set's
@@ -1354,7 +1367,9 @@ impl Action {
     /// writes a map in place (`<sce:call>`, docs/adr/0108, D6 item 2, which no
     /// lane lowers yet),
     /// `sce_lift` the statement that reads a text into a record or keeps why
-    /// it could not (`<sce:lift>`, docs/adr/0087), `sce_render` the
+    /// it could not (`<sce:lift>`, docs/adr/0087), `sce_print` the statement
+    /// that prints a value as the JSON text of its schema or keeps why it could
+    /// not (`<sce:print>`, docs/adr/0185), `sce_render` the
     /// statement that renders a text template into a string variable
     /// (`<sce:render>`, docs/adr/0087), and `sce_setverdict`,
     /// `sce_start_timer` and `sce_stop_timer` a test component's statements
@@ -1372,6 +1387,7 @@ impl Action {
         "sce_call",
         "sce_clear",
         "sce_lift",
+        "sce_print",
         "sce_put",
         "sce_remove",
         "sce_render",
