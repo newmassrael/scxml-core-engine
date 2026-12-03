@@ -1291,22 +1291,53 @@ pub(super) fn kept_fields_context(m: &CodecModel, imports: &[ImportContext]) -> 
 
 impl ChainNotes<'_> {
     /// What the scan hands each entry it counts to: the law's judgement of the
-    /// list, where it has one, and what it notes, by one function that does
-    /// both ([`Noting`](sce_forge_runtime::codec::Noting)); `plain`, the
-    /// judgement alone, where it notes nothing.
-    fn judge(&self, plain: &str, law: bool, headed: bool) -> String {
+    /// list, where it has one, and what it notes, by one value that does both,
+    /// `Noted`, a struct the read declares in the scan's block with an impl of
+    /// the runtime's `Judge` for the entry's view; `plain`, the judgement alone,
+    /// where it notes nothing. The scan's routine is handed no function: the
+    /// struct holds the locals it fills, and its `judge` is the one callee
+    /// (docs/adr/0136). Answers the declaration to print before the scan and
+    /// what the scan is handed.
+    fn judge(&self, plain: &str, law: bool, headed: bool) -> (String, String) {
+        // The entry's view as the struct names it: by its own lifetime where
+        // the view borrows the frame, which the read's `'a` is.
+        let borrowed = self.entry.ends_with("<'a>");
+        let entry = if borrowed {
+            format!("{}<'v>", self.entry.trim_end_matches("<'a>"))
+        } else {
+            self.entry.to_string()
+        };
+        // Each field the struct holds, as declared and as filled at the scan,
+        // and what its `judge` does with each entry.
+        let mut fields: Vec<(String, String)> = Vec::new();
         let mut steps: Vec<String> = Vec::new();
+        let mut holds_entry = false;
         if law {
-            steps.push(format!("{RUNTIME_CODEC}::Judge::judge(&mut _law, _e);"));
+            fields.push(("law: &'n mut L".to_string(), "law: &mut _law".to_string()));
+            steps.push(format!(
+                "{RUNTIME_CODEC}::Judge::judge(&mut *self.law, _e);"
+            ));
         }
         if !self.kinds.is_empty() {
             let tests: Vec<&str> = self.kinds.iter().map(|(_, test)| test.as_str()).collect();
-            steps.push(format!("{}.note([{}]);", self.local, tests.join(", ")));
+            fields.push((
+                format!(
+                    "notes: &'n mut {RUNTIME_CODEC}::ChainNotes<{}>",
+                    self.kinds.len()
+                ),
+                format!("notes: &mut {}", self.local),
+            ));
+            steps.push(format!("self.notes.note([{}]);", tests.join(", ")));
         }
         if headed {
+            holds_entry = true;
+            fields.push((
+                format!("first: &'n mut Option<{entry}>"),
+                "first: &mut _first".to_string(),
+            ));
             steps.push(
-                "if _first.is_none() {\n                    \
-                     _first = Some(_e.clone());\n                \
+                "if self.first.is_none() {\n                    \
+                     *self.first = Some(_e.clone());\n                \
                  }"
                 .to_string(),
             );
@@ -1316,21 +1347,57 @@ impl ChainNotes<'_> {
                 "let _id = {admit}.identity({RUNTIME_CODEC}::EntryCarriers::carrier(_e, {carrier}));"
             ));
             for kept in &self.kept {
+                holds_entry = true;
+                fields.push((
+                    format!("kept_{}: &'n mut {RUNTIME_CODEC}::Maybe<{entry}>", kept.id),
+                    format!("kept_{0}: &mut _kept_{0}", kept.id),
+                ));
                 steps.push(format!(
                     "if _id == {:#x} {{\n                    \
-                         _kept_{}.set(_e.clone());\n                \
+                         self.kept_{}.set(_e.clone());\n                \
                      }}",
                     kept.identity, kept.id
                 ));
             }
         }
         if steps.is_empty() {
-            return plain.to_string();
+            return (String::new(), plain.to_string());
         }
-        format!(
-            "&mut {RUNTIME_CODEC}::Noting(|_e: &{}| {{\n                {}\n            }})",
-            self.entry,
-            steps.join("\n                ")
+        // The struct names the view's lifetime where a field holds an entry;
+        // its impl names it wherever the view has one.
+        let mut held = vec!["'n"];
+        if borrowed && holds_entry {
+            held.push("'v");
+        }
+        if law {
+            held.push("L");
+        }
+        let held = held.join(", ");
+        let mut bounds = vec!["'n".to_string()];
+        if borrowed {
+            bounds.push("'v".to_string());
+        }
+        if law {
+            bounds.push(format!("L: {RUNTIME_CODEC}::Judge<{entry}>"));
+        }
+        let bounds = bounds.join(", ");
+        let declared: String = fields
+            .iter()
+            .map(|(field, _)| format!("\n                {field},"))
+            .collect();
+        let filled: Vec<&str> = fields.iter().map(|(_, fill)| fill.as_str()).collect();
+        let definition = format!(
+            "struct Noted<{held}> {{{declared}\n            }}\n            \
+             impl<{bounds}> {RUNTIME_CODEC}::Judge<{entry}> for Noted<{held}> {{\n                \
+                 fn judge(&mut self, _e: &{entry}) {{\n                    \
+                     {}\n                \
+                 }}\n            \
+             }}\n            ",
+            steps.join("\n                    ")
+        );
+        (
+            definition,
+            format!("&mut Noted {{ {} }}", filled.join(", ")),
         )
     }
 
@@ -1714,7 +1781,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let value = list.value();
     let inputs = list.inputs.len();
     let headed = list.headed();
-    let judge = notes.judge(list.judge(), list.law.is_some(), headed);
+    let (noted, judge) = notes.judge(list.judge(), list.law.is_some(), headed);
     let call = match *by {
         ScanBy::Table(table) => format!(
             "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
@@ -1735,7 +1802,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     };
     let judging = format!("{}{}", list.judging(), list.keeping_first());
     let scan = format!(
-        "let _rest = cursor.rest();\n            \
+        "{noted}let _rest = cursor.rest();\n            \
          {judging}let {RUNTIME_CODEC}::ChainScanned {{ count: _count, {first_end} }} = {call};\n            \
          _out.{id} = {value};"
     );

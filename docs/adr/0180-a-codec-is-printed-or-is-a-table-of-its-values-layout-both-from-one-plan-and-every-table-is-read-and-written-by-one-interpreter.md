@@ -76,7 +76,8 @@
   name of a field of the codec or of another kept identity may not be. A view read by its table keeps the entry in
   the walk, by the `KeptEntry` places its `ChainAdmit` carries (`ChainAdmit::keeping`); a printed view keeps it in
   the one scan of the chain. Where the text left a shape open the code reads it this way: the printed scan hands each
-  entry it counts to one function (`Noting`), which judges the list's law, notes the kinds the later gates and the
+  entry it counts to one value (`Noted`, a struct the read declares with the runtime's `Judge` for the entry, so the
+  scan's routine is handed no function), which judges the list's law, notes the kinds the later gates and the
   group ask for (`ChainNotes`), keeps the first entry of a list of one entry or more and the kept entries; the scan
   answers its count and where its first entry ended (`ChainScanned`); a group's chain is refined by those notes
   (`Chain::from_scan`, `place_noted`) and a list of one entry or more is made of the kept first entry

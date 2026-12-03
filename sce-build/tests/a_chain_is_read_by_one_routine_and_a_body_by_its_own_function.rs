@@ -560,19 +560,25 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let code = rust_of("codec_chain_prev_carrier");
     let body = flat(view_read("codec_chain_prev_carrier", &code));
     // The list is one entry or more, held as its first entry and the list
-    // after it: the scan's one function judges each entry by the law and keeps
-    // the first, and the list is made of it and of where the scan says it
-    // ended, so no entry is read again (docs/adr/0180, D6).
+    // after it: the scan hands each entry to one value the read declares,
+    // which judges it by the law and keeps the first, and the list is made of
+    // it and of where the scan says it ended, so no entry is read again
+    // (docs/adr/0180, D6).
     let said = format!(
-        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, &mut {RUNTIME}Noting(|_e: &"
+        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, &mut Noted {{ law: &mut _law, "
     );
     assert!(
         body.contains(&said),
         "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
     );
     for noted in [
-        format!("{RUNTIME}Judge::judge(&mut _law, _e);"),
-        "_first = Some(_e.clone());".to_string(),
+        format!(
+            "impl<'n, L: {RUNTIME}Judge<super::codec_chain_prev_entry::CodecChainPrevEntryView>> \
+             {RUNTIME}Judge<super::codec_chain_prev_entry::CodecChainPrevEntryView> for Noted<'n, L> {{"
+        ),
+        format!("{RUNTIME}Judge::judge(&mut *self.law, _e);"),
+        "*self.first = Some(_e.clone());".to_string(),
+        "first: &mut _first }".to_string(),
         format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
         format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
     ] {

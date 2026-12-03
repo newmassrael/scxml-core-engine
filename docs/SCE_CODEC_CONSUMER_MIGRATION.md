@@ -5211,7 +5211,7 @@ codec reads, refuses and writes does not change.
   as they refuse a chain's admission.
 - **`walk_chain` and `walk_chain_with` answer `ChainScanned { count, first_end }`** where they answered the count:
   a caller that wrote a call by hand reads `.count`. They hand each entry they count to their judge, which a
-  printed view's read now makes with `law::Noting`, a function over the entry.
+  printed view's read now makes as a struct of its own with an impl of `Judge` for the entry, never a function.
 - **`NonEmptyListView::from_scan(list)` is `NonEmptyListView::scanned(list, first, first_end)`**: the first
   entry the scan kept and where it ended, which the scan answers, so the list is not read again.
 - **`membership::place_first_in` is `membership::place_noted`**, and `Chain::from_scan` is new: both refine a

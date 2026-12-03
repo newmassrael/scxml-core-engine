@@ -334,22 +334,6 @@ impl<E: ?Sized> Judge<E> for () {
     fn judge(&mut self, _: &E) {}
 }
 
-/// A function a scan hands each entry it reads whole: what a view's scan of a
-/// chain notes of its entries as it reads them, the kinds of entry later gates
-/// ask for and the entries the view keeps, beside the judgement of the list's
-/// law where it has one, which the function makes itself (docs/adr/0180, D6).
-/// The scan is the one read of the chain the view's hook is shown, so what it
-/// notes is noted of the entries the hook was shown, and nothing reads the
-/// chain again after it without the hook.
-pub struct Noting<F>(pub F);
-
-impl<E: ?Sized, F: FnMut(&E)> Judge<E> for Noting<F> {
-    #[inline(always)]
-    fn judge(&mut self, entry: &E) {
-        (self.0)(entry);
-    }
-}
-
 /// The law `A` run over a list's entries as the scan that counts them reads
 /// them, one at a time, so that the list it makes is held to its law without
 /// being read again (docs/adr/0065 §6 R8).
@@ -760,35 +744,6 @@ mod tests {
         assert!(judging.lawful(&two[..]).is_none());
         // A list with no law judges nothing.
         Judge::<Entry>::judge(&mut (), &e(true, 1));
-    }
-
-    /// A scan's notes are its function's, handed each entry in the order the
-    /// scan reads them, the law's judgement made inside them where the list
-    /// has one, so one walk of the entries notes what later gates ask and is
-    /// judged by the law alike (docs/adr/0180, D6).
-    #[test]
-    fn a_scan_notes_each_entry_and_judges_the_law_in_one_walk() {
-        let entries = [e(false, 4), e(true, 1), e(false, 2)];
-        let mut judging = Judging::<After, Entry>::new(());
-        let mut marker = false;
-        let mut last: Option<Entry> = None;
-        {
-            let mut noting = Noting(|entry: &Entry| {
-                Judge::judge(&mut judging, entry);
-                if entry.id == 4 {
-                    marker = true;
-                }
-                if entry.id == 2 {
-                    last = Some(*entry);
-                }
-            });
-            for entry in &entries {
-                Judge::judge(&mut noting, entry);
-            }
-        }
-        assert!(marker);
-        assert_eq!(last, Some(e(false, 2)));
-        assert!(judging.lawful(&entries[..]).is_some());
     }
 
     /// An entry that breaks the law breaks the judgement for good: no later
