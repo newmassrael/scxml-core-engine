@@ -369,6 +369,11 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // a build machine and a hosted runner has four cores, so the median may sit at 10 to 20. The lane
     // declares `false` like every other. Replace it after 25 runs of its own and delete this paragraph.
     ("formal-models.yml", 13.9, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-04, for a lane of no history: its parts run at once and the longest,
+    // Apalache's search of W3CTest388Flat at its bound, took about 95 minutes on a build machine
+    // with one core busy, beside which a hosted runner builds the generator, so the median is about
+    // 100 minutes and above the gap. Replace it after 25 runs of its own and delete this paragraph.
+    ("formal-symbolic.yml", 100.0, 0, 0, 0),
     // ⚠ STAND-IN, 2026-11-23, for a lane of no history: the gate takes 22 seconds on the workstation
     // (one file, eleven mutants), beside which a hosted runner fetches Verus (36 MB) and installs a
     // minimal Rust release, so the median is a few minutes at the most and below the gap either way.

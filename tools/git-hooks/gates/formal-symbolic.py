@@ -13,7 +13,7 @@
 # `ci_only`: a symbolic run is the solver's at its bound, up to an hour and a
 # half, and a push has five minutes for everything.
 {
-    "workflows": ["formal-models.yml"],
+    "workflows": ["formal-symbolic.yml"],
     "runner_workflow": True,
     # The judge is `target/debug/sce-codegen formal` (docs/adr/0146).
     "deps": ["codegen-build"],
@@ -34,7 +34,7 @@
                "on one core: measured 2026-12-04 on a build machine, about 95 "
                "minutes for W3CTest388Flat, 30 for W3CTest570Flat, under 10 for "
                "W3CTest403cFlat and under one for ExitMomentFlat, where a push "
-               "has five for everything. formal-models.yml runs it, one job per "
+               "has five for everything. formal-symbolic.yml runs it, one job per "
                "symbolic run, on every change to a model or its judge.",
     # Not timed as a gate yet: the sum of the four runs Apalache took on a
     # build machine (2026-12-04), one core each, about 136 minutes, beside the

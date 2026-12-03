@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# Mirrors: formal-models.yml
+# Mirrors: formal-symbolic.yml
 #
 # The symbolic runs of docs/formal/models.json under Apalache (docs/adr/0156,
 # D17): each holding run a model's `symbolic` names checked again for the

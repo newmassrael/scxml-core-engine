@@ -1163,8 +1163,8 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     of each kind hold every unit of that kind once and none of the other. The gate `formal-models` judges
     `docs/formal/models.json` with `--units runs`, the TLC search of each run a symbolic run names among them, which
     holds the recorded depth to the one TLC finds; the gate `formal-symbolic` (`scripts/gates/formal-symbolic.sh`)
-    judges it with `--units symbolic`, in the job `formal-symbolic` of `formal-models.yml`, one part per symbolic
-    run, each with a ceiling of 180 minutes. A symbolic run judged alone reads the depth its run records in the
+    judges it with `--units symbolic`, in the lane `formal-symbolic.yml` of its own, one part per symbolic
+    run, each with a ceiling of 200 minutes; a lane apart also runs only on a change to what a symbolic run reads. A symbolic run judged alone reads the depth its run records in the
     manifest, since that judgement searches no run of TLC, and a run that records none is refused as before;
     `--record` with `--units symbolic` is a usage error, since a record is of TLC's searches.
 
