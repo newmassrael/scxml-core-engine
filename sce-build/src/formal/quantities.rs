@@ -65,6 +65,8 @@ const MODEL_KEYS: &[&str] = &[
     "max_outside",
     "traces",
     "features",
+    "queue_slots",
+    "delayed_slots",
 ];
 
 /// A quantities manifest, as `schemas/sce-formal-quantities.v1.schema.json`
@@ -117,6 +119,16 @@ pub struct ModelDecl {
     /// variant with no feature on.
     #[serde(default)]
     pub features: Option<Vec<String>>,
+    /// The slots the module holds the external queue, and the internal one,
+    /// in, where fewer than the document's capacity, as its generation asks
+    /// (`sce-codegen model --queue-slots`, docs/adr/0156, D17): a state of
+    /// the JANI model is read as a state of the module over as many.
+    #[serde(default)]
+    pub queue_slots: Option<usize>,
+    /// The slots the module holds the delayed sends in, where fewer than the
+    /// document's capacity (`sce-codegen model --delayed-slots`).
+    #[serde(default)]
+    pub delayed_slots: Option<usize>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Json>,
 }
@@ -574,6 +586,10 @@ fn generated(dir: &Path, decl: &ModelDecl) -> Result<Result<JaniModel, String>, 
         module: Some(&decl.module),
         w3c_verdict: decl.w3c_verdict,
         events: &decl.outside,
+        slots: document_model::Slots {
+            events: decl.queue_slots,
+            delayed: decl.delayed_slots,
+        },
     };
     match document_jani::write(&model, &decl.document, options, &decl.environment()) {
         Ok(written) => Ok(Ok(written)),

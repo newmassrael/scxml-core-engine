@@ -329,8 +329,8 @@ impl Encoding {
             ),
         );
         state.insert("datamodel".to_string(), Value::function(data));
-        let events = self.capacities.events.most;
-        let delayed = self.capacities.delayed.most;
+        let events = self.capacities.events.slots;
+        let delayed = self.capacities.delayed.slots;
         state.insert(
             "internalQueue".to_string(),
             slots(&c.internal, events, "the internal queue")?,

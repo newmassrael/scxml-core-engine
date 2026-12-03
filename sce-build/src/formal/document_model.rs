@@ -212,6 +212,24 @@ pub struct Options<'a> {
     /// D15), which the module's table of names holds too: `NameMatch` reads
     /// an event's name there.
     pub events: &'a [String],
+    /// The slots the flat module holds each queue in, where fewer than the
+    /// document's capacity of it: the cutoff its runs are judged at
+    /// (docs/adr/0156, D17).
+    pub slots: Slots,
+}
+
+/// The slots a document's flat module holds its queues in, each where it is
+/// given; a queue given none is held in as many slots as its capacity. A
+/// record of slots is as wide as its type, which a symbolic run pays for
+/// whatever capacity a run chooses, so a document whose runs are judged at a
+/// cutoff below its capacities is written with no more slots than the
+/// cutoff (docs/adr/0156, D17).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Slots {
+    /// The external queue's, which the internal queue takes too.
+    pub events: Option<usize>,
+    /// The delayed sends'.
+    pub delayed: Option<usize>,
 }
 
 /// A document's model: the module's name, its text, the text of its flat
@@ -499,7 +517,7 @@ pub(super) fn write_with_facts(
     for name in options.events {
         writer.named_event("the events the environment gives", name);
     }
-    let (text, flat) = writer.module(module, document, options.w3c_verdict);
+    let (text, flat) = writer.module(module, document, options.w3c_verdict, options.slots);
     if writer.refusals.is_empty() {
         let facts = Facts::of(&writer);
         Ok((
@@ -924,14 +942,18 @@ pub struct ModelTables {
     pub capacities: Capacities,
 }
 
-/// The most events a queue of a document's flat module holds (docs/adr/0156,
-/// D17), and whether the document declares it.
+/// The most events a queue of a document holds (docs/adr/0156, D17),
+/// whether the document declares it, and the slots its flat module holds the
+/// queue in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueBound {
     pub most: usize,
     /// The document declares it; else it is the runtime's capacity of the
     /// queue where a document declares none.
     pub declared: bool,
+    /// The slots of the queue's record, as many as `most` unless fewer are
+    /// asked ([`Slots`]); the capacity a run chooses is at most these.
+    pub slots: usize,
 }
 
 impl QueueBound {
@@ -942,10 +964,12 @@ impl QueueBound {
             Some(most) => Self {
                 most,
                 declared: true,
+                slots: most,
             },
             None => Self {
                 most: runtime,
                 declared: false,
+                slots: runtime,
             },
         }
     }
@@ -981,6 +1005,19 @@ impl Capacities {
                 model.scheduler_capacity,
                 sce_rust_runtime::MAX_SCHEDULED_EVENTS,
             ),
+        }
+    }
+
+    /// These capacities, each queue held in the slots `slots` gives it,
+    /// and in as many as its capacity where it gives none.
+    pub fn held_in(self, slots: Slots) -> Self {
+        let held = |bound: QueueBound, slots: Option<usize>| QueueBound {
+            slots: slots.unwrap_or(bound.most),
+            ..bound
+        };
+        Self {
+            events: held(self.events, slots.events),
+            delayed: held(self.delayed, slots.delayed),
         }
     }
 }
@@ -1638,7 +1675,13 @@ impl<'m> Writer<'m> {
     /// the tables, instantiates Appendix D over them by substitution as the
     /// reference and as the promise, and checks that each step of the flat
     /// module is the reference's (`Refines`).
-    fn module(&mut self, module: &str, document: &str, w3c_verdict: bool) -> (String, String) {
+    fn module(
+        &mut self,
+        module: &str,
+        document: &str,
+        w3c_verdict: bool,
+        slots: Slots,
+    ) -> (String, String) {
         self.whole_document();
         self.state_ids();
         let data0 = self.data();
@@ -1659,7 +1702,7 @@ impl<'m> Writer<'m> {
         let tables = self.tables(DOCUMENT_PREFIX, &data0);
         let flat_module = format!("{module}{FLAT_SUFFIX}");
         let flat = if self.refusals.is_empty() {
-            self.values.capacities = Capacities::of(self.model);
+            self.values.capacities = Capacities::of(self.model).held_in(slots);
             let aliases = self.aliases();
             let head = document_flat::Head {
                 module: &flat_module,
@@ -3397,6 +3440,9 @@ mod tests {
         }
         for (operator, definition) in OPERATORS {
             promise.push_str(&format!("    {operator} <- Ref{definition},\n"));
+        }
+        for (variable, sequence) in document_flat::QUEUES {
+            promise.push_str(&format!("    {variable} <- {sequence}({variable}),\n"));
         }
         for part in PARTS {
             promise.push_str(&format!("    {part} <- TRUE,\n"));

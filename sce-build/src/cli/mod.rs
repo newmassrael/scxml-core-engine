@@ -4376,6 +4376,17 @@ enum Commands {
         /// the features they name.
         #[arg(long, value_delimiter = ',', num_args = 0.., value_name = "FEATURE")]
         features: Option<Vec<String>>,
+        /// The slots the flat module holds the external queue, and the
+        /// internal one, in, where fewer than the document's capacity: the
+        /// cutoff the document's runs are judged at, which a run that finds
+        /// no queue passing it shows (docs/adr/0156, D17). More slots than
+        /// the capacity are refused.
+        #[arg(long, value_name = "SLOTS")]
+        queue_slots: Option<usize>,
+        /// The slots the flat module holds the delayed sends in, where fewer
+        /// than the document's capacity, as `--queue-slots` holds a queue.
+        #[arg(long, value_name = "SLOTS")]
+        delayed_slots: Option<usize>,
     },
 
     /// Write the contract module of a seam as a TLA+ module on stdout
@@ -5246,6 +5257,8 @@ pub fn main() {
             outside,
             max_outside,
             features,
+            queue_slots,
+            delayed_slots,
         } => {
             let environment = jani.then(|| crate::formal::document_jani::Environment {
                 outside: outside
@@ -5266,6 +5279,10 @@ pub fn main() {
                     module: module.as_deref(),
                     w3c_verdict,
                     events: &outside,
+                    slots: crate::formal::document_model::Slots {
+                        events: queue_slots,
+                        delayed: delayed_slots,
+                    },
                 },
                 text,
                 error_format,

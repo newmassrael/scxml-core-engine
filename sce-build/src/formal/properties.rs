@@ -53,7 +53,7 @@ use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, Prop
 use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
 
-use super::document_flat::NO_OVERFLOW;
+use super::document_flat::{capacity_constants, NO_OVERFLOW};
 use super::document_model::{
     self, event_value, push_substitutions, table_substitutions, tla_string, Binding, DocumentModel,
     Facts, Scope, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX, PARTS, SEMANTICS, VALUE_PARTS,
@@ -517,6 +517,9 @@ impl PropertiesModule {
             text.push_str(&format!("    {part} = TRUE\n"));
         }
         text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
+        // The machine's flat module holds its queues in as many slots as the
+        // document's capacities, and a run gives it those capacities.
+        text.push_str(&capacity_constants(self.machine.tables.capacities));
         // Past its capacity a queue of the machine's flat module is no longer
         // Appendix D's (docs/adr/0156, D17), so every run checks that none is
         // passed, beside what it checks: `super::verdicts` refuses a run that
@@ -2579,6 +2582,12 @@ mod tests {
                 written.text
             );
         }
+        // The machine's flat module is run at the capacities it declares.
+        let config = written.config(Spec::Safe, Check::Invariant("Guarantee1"));
+        assert!(
+            config.contains("    QueueCapacity = 5\n    DelayedCapacity = 3\n"),
+            "{config}"
+        );
     }
 
     /// Turns red if an observer's semantics is instantiated with the
@@ -2991,7 +3000,7 @@ mod tests {
             "    RunToCompletion = TRUE\n",
             "    ExitOneByOne = TRUE\n",
             "    FailureEndsBlock = TRUE\n",
-            "    CutToTLC = TRUE\n",
+            "    CutToTLC = TRUE\n    QueueCapacity = 64\n    DelayedCapacity = 32\n",
             "INVARIANT\n    NoOverflow\nPROPERTY\n    Guarantee3\nCHECK_DEADLOCK FALSE\n",
         ] {
             assert!(
