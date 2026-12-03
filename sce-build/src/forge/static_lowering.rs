@@ -30446,7 +30446,7 @@ fn record_field_copy(
         )));
     };
     let held = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
-    composed::held_place(from, &names.records)
+    composed::held_place(&from, &names.records)
         .and_then(|from| {
             composed::copier(
                 &from.ty,
