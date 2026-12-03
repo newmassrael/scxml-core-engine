@@ -7,8 +7,9 @@
 //! The judge holds a lift to them ([`crate::forge::static_datamodel`]) and the
 //! lowering writes its read from them ([`crate::forge::static_lowering`]).
 //!
-//! A codec is read here only where a lift names it: a statechart imports a
-//! codec for other ends too (a link's framer), which their own readers read.
+//! A codec is read here only where a lift names it, or where a lift names one
+//! that is no text codec: a statechart imports a codec for other ends too (a
+//! link's framer), which their own readers read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -66,62 +67,83 @@ fn lifted_codecs(model: &crate::model::SCXMLModel) -> BTreeSet<String> {
 /// directory), by alias. A codec a lift names whose document cannot be read,
 /// is not a codec, or holds a grammar refused by a check of D2 or D3, is
 /// refused where it is imported; one of another encoding is left out, and the
-/// lift that names it is refused by the judge, which names the text codecs
-/// there are.
+/// lift that names it is refused by the judge. Where a lift names a codec that
+/// is no text codec of the statechart, every other codec it imports is read
+/// too, each that reads a text by a grammar kept, so that the refusal names
+/// the text codecs there are; one that cannot be read is left to its own
+/// readers.
 pub fn resolve(
     model: &crate::model::SCXMLModel,
     base_dir: &Path,
     diag_label: &str,
 ) -> Result<BTreeMap<String, ImportedTextCodec>, Located<ForgeError>> {
-    use crate::forge::import_source::ImportSource;
     let named = lifted_codecs(model);
+    let codec_imports = || {
+        model
+            .forge_imports
+            .iter()
+            .filter(|i| i.kind == ForgeKind::Codec)
+    };
     let mut codecs = BTreeMap::new();
-    for import in model
-        .forge_imports
-        .iter()
-        .filter(|i| i.kind == ForgeKind::Codec && named.contains(&i.alias))
-    {
-        let refused = |error: ForgeError| Located::new(error, diag_label, import.line, None);
-        let source = ImportSource::read(base_dir, import).map_err(|e| refused(e.into()))?;
-        let parsed = source.parse()?.ok_or_else(|| {
-            refused(
-                ImportError::NotForge {
-                    src: import.src.clone(),
-                }
-                .into(),
-            )
-        })?;
-        let actual = parsed.document.kind();
-        let ForgeDocument::Codec(codec) = parsed.document else {
-            return Err(refused(
-                ImportError::KindMismatch {
-                    src: import.src.clone(),
-                    declared: ForgeKind::Codec.to_string(),
-                    actual: actual.to_string(),
-                }
-                .into(),
-            ));
-        };
-        if codec.encoding != CodecEncoding::Grammar {
-            continue;
+    for import in codec_imports().filter(|i| named.contains(&i.alias)) {
+        if let Some(codec) = read_text_codec(import, base_dir, diag_label)? {
+            codecs.insert(import.alias.clone(), codec);
         }
-        let codec_dir = source.path.parent().unwrap_or(base_dir);
-        let scope = crate::forge::import_source::type_scope(&parsed.imports, codec_dir);
-        let plan = crate::forge::grammar::plan(&codec, &scope).map_err(refused)?;
-        // A grammar codec with no grammar is refused by the plan above.
-        let Some(grammar) = &codec.grammar else {
-            continue;
-        };
-        let value_type = grammar.sce_type.clone();
-        codecs.insert(
-            import.alias.clone(),
-            ImportedTextCodec {
-                model: codec,
-                value_type,
-                plan,
-                scope,
-            },
-        );
+    }
+    if named.iter().any(|alias| !codecs.contains_key(alias)) {
+        for import in codec_imports().filter(|i| !named.contains(&i.alias)) {
+            if let Ok(Some(codec)) = read_text_codec(import, base_dir, diag_label) {
+                codecs.insert(import.alias.clone(), codec);
+            }
+        }
     }
     Ok(codecs)
+}
+
+/// The codec `import` names, read from `base_dir` with the plan of its
+/// grammar, or `None` where it reads no text by a grammar.
+fn read_text_codec(
+    import: &crate::forge::model::ForgeImport,
+    base_dir: &Path,
+    diag_label: &str,
+) -> Result<Option<ImportedTextCodec>, Located<ForgeError>> {
+    use crate::forge::import_source::ImportSource;
+    let refused = |error: ForgeError| Located::new(error, diag_label, import.line, None);
+    let source = ImportSource::read(base_dir, import).map_err(|e| refused(e.into()))?;
+    let parsed = source.parse()?.ok_or_else(|| {
+        refused(
+            ImportError::NotForge {
+                src: import.src.clone(),
+            }
+            .into(),
+        )
+    })?;
+    let actual = parsed.document.kind();
+    let ForgeDocument::Codec(codec) = parsed.document else {
+        return Err(refused(
+            ImportError::KindMismatch {
+                src: import.src.clone(),
+                declared: ForgeKind::Codec.to_string(),
+                actual: actual.to_string(),
+            }
+            .into(),
+        ));
+    };
+    if codec.encoding != CodecEncoding::Grammar {
+        return Ok(None);
+    }
+    let codec_dir = source.path.parent().unwrap_or(base_dir);
+    let scope = crate::forge::import_source::type_scope(&parsed.imports, codec_dir);
+    let plan = crate::forge::grammar::plan(&codec, &scope).map_err(refused)?;
+    // A grammar codec with no grammar is refused by the plan above.
+    let Some(grammar) = &codec.grammar else {
+        return Ok(None);
+    };
+    let value_type = grammar.sce_type.clone();
+    Ok(Some(ImportedTextCodec {
+        model: codec,
+        value_type,
+        plan,
+        scope,
+    }))
 }
