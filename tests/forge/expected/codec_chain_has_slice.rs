@@ -88,12 +88,14 @@ pub trait CodecChainHasSliceStated: CodecChainHasSliceStorage + ::sce_forge_runt
 impl<S: CodecChainHasSliceStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecChainHasSliceBytesField>> CodecChainHasSliceStated for S {}
 
 /// What an encode of `CodecChainHasSliceIn` asks of a storage profile beside
-/// CodecChainHasSliceStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecChainHasSliceStated, docs/adr/0180, D2).
+/// CodecChainHasSliceStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecChainHasSliceStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecChainHasSliceWrite: CodecChainHasSliceStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecChainHasSliceIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -103,7 +105,7 @@ pub trait CodecChainHasSliceWrite: CodecChainHasSliceStorage {
 impl<S: CodecChainHasSliceStorage> CodecChainHasSliceWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecChainHasSliceIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecChainHasSliceWire::encode_source(value, w)
+        CodecChainHasSliceWire::write_printed(value, w)
     }
 }
 // `CodecChainHasSliceIn<S>` is the one value this codec has, at the storage
@@ -238,7 +240,7 @@ impl<S: CodecChainHasSliceStorage> CodecChainHasSliceIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecChainHasSliceWrite {
-        CodecChainHasSliceWire::encode_source(self, w)
+        CodecChainHasSliceWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -261,91 +263,165 @@ impl<S: CodecChainHasSliceStorage> CodecChainHasSliceIn<S> {
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecChainHasSlice` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecChainHasSliceSource`], by filling the
+/// parts ([`CodecChainHasSliceParts::of`]).
+#[doc(hidden)]
+pub trait CodecChainHasSliceForm: ::sce_forge_runtime::__private::Form {
+    /// The `kind` field.
+    fn kind(&self) -> u16;
+    /// The `bytes` field.
+    fn bytes(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+
+    /// The value read into the parts ([`CodecChainHasSliceParts`]), handed to `then`: the
+    /// one form the printed body of a codec that lowers its values writes
+    /// (docs/adr/0058).
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasSliceParts<'_>) -> R) -> R;
+}
+
+impl<T: CodecChainHasSliceForm + ?Sized> CodecChainHasSliceForm for &T {
+    fn kind(&self) -> u16 {
+        (**self).kind()
+    }
+    fn bytes(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256> {
+        (**self).bytes()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasSliceParts<'_>) -> R) -> R {
+        (**self).lowered(then)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecChainHasSlice` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecChainHasSliceWire::encode_source`]).
+/// What a value of `CodecChainHasSlice` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecChainHasSliceParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecChainHasSliceSource {
     /// The `kind` field.
     fn kind(&self) -> u16;
     /// The `bytes` field.
-    fn bytes(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 256>;
+    fn bytes(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 256>;
 }
 
-impl<T: CodecChainHasSliceSource + ?Sized> CodecChainHasSliceSource for &T {
-    fn kind(&self) -> u16 {
-        (**self).kind()
-    }
-    fn bytes(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 256> {
-        (**self).bytes()
-    }
-}
-
-/// A value of `CodecChainHasSlice` held in the types a caller already has: a source
-/// ([`CodecChainHasSliceSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecChainHasSlice` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecChainHasSliceParts<'a> {
     /// The `kind` field.
     pub kind: u16,
     /// The `bytes` field.
-    pub bytes: ::sce_forge_runtime::codec::Bytes<'a, 256>,
+    pub bytes: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 256>,
 }
 
-impl<'a> CodecChainHasSliceSource for CodecChainHasSliceParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecChainHasSliceParts<'a> {}
+
+impl<'a> CodecChainHasSliceForm for CodecChainHasSliceParts<'a> {
     fn kind(&self) -> u16 {
         self.kind
     }
-    fn bytes(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 256> {
+    fn bytes(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256> {
         self.bytes
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasSliceWire::write_printed(self, w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasSliceParts<'_>) -> R) -> R {
+        then(self)
     }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecChainHasSliceParts<'a> {
     /// The parts of what `src` says, each accessor of [`CodecChainHasSliceSource`] read
-    /// once: the one form a codec that holds this one writes it from,
-    /// whatever form the value it is handed is in (docs/adr/0058).
-    #[doc(hidden)]
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
     pub fn of<S: CodecChainHasSliceSource + ?Sized>(src: &'a S) -> Self {
         Self {
             kind: src.kind(),
             bytes: src.bytes(),
         }
     }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasSliceWire::encode_form(self, w)
+    }
 }
 
-impl<S: CodecChainHasSliceStorage> CodecChainHasSliceSource for CodecChainHasSliceOwned<S> {
+impl<S: CodecChainHasSliceWrite> ::sce_forge_runtime::__private::Form for CodecChainHasSliceOwned<S> {}
+
+impl<S: CodecChainHasSliceWrite> CodecChainHasSliceForm for CodecChainHasSliceOwned<S> {
     fn kind(&self) -> u16 {
         self.kind
     }
-    fn bytes(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 256> {
+    fn bytes(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256> {
         self.bytes.as_bytes()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasSliceWire::write_printed(self, w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasSliceParts<'_>) -> R) -> R {
+        let _r_bytes = self.bytes.as_bytes();
+        then(&CodecChainHasSliceParts { kind: self.kind, bytes: ::sce_forge_runtime::codec::Bounded::lent(&_r_bytes), })
     }
 }
 
-/// The codec `CodecChainHasSlice` itself: what writes a value read through
-/// [`CodecChainHasSliceSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecChainHasSlice` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecChainHasSliceParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainHasSliceWire;
 
 #[allow(dead_code)]
 impl CodecChainHasSliceWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecChainHasSlice::encode` writes for the value it holds, read through
-    /// [`CodecChainHasSliceSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecChainHasSlice::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecChainHasSliceSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecChainHasSliceForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
+    /// `src` is read once into its parts, whatever form it is in, and the
+    /// wire is written from that one form (`write_parts`).
     #[doc(hidden)]
-    pub fn write_source<S: CodecChainHasSliceSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecChainHasSliceForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        src.lowered(|_p| Self::write_parts(_p, w))
+    }
+
+    /// The wire of `src`, the one form every form of this codec is read
+    /// into: one writer for each sink, however many forms are written.
+    fn write_parts<K: SceSink>(src: &CodecChainHasSliceParts<'_>, w: &mut K) -> Result<(), K::Error> {
         let _n_d_len_0: usize = src.bytes().len();
         let _d_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_len_0);
         w.write_vle_u16(src.kind())?;
@@ -354,31 +430,31 @@ impl CodecChainHasSliceWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecChainHasSliceSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecChainHasSliceForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecChainHasSliceSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainHasSliceWire {
+impl<S: CodecChainHasSliceForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainHasSliceWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecChainHasSliceForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecChainHasSliceWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecChainHasSliceSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecChainHasSliceForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -386,9 +462,9 @@ impl CodecChainHasSliceWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecChainHasSliceSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecChainHasSliceForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecChainHasSliceForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

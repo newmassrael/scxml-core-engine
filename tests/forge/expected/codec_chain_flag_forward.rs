@@ -90,12 +90,14 @@ pub trait CodecChainFlagForwardStated: CodecChainFlagForwardStorage + ::sce_forg
 impl<S: CodecChainFlagForwardStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainFlagForwardEntriesField>> CodecChainFlagForwardStated for S {}
 
 /// What an encode of `CodecChainFlagForwardIn` asks of a storage profile beside
-/// CodecChainFlagForwardStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecChainFlagForwardStated, docs/adr/0180, D2).
+/// CodecChainFlagForwardStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecChainFlagForwardStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecChainFlagForwardWrite: CodecChainFlagForwardStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecChainFlagForwardIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -105,7 +107,7 @@ pub trait CodecChainFlagForwardWrite: CodecChainFlagForwardStorage {
 impl<S: CodecChainFlagForwardStorage> CodecChainFlagForwardWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecChainFlagForwardIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecChainFlagForwardWire::encode_source(value, w)
+        CodecChainFlagForwardWire::write_printed(value, w)
     }
 }
 // `CodecChainFlagForwardIn<S>` is the one value this codec has, at the storage
@@ -286,7 +288,7 @@ impl<S: CodecChainFlagForwardStorage> CodecChainFlagForwardIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecChainFlagForwardWrite {
-        CodecChainFlagForwardWire::encode_source(self, w)
+        CodecChainFlagForwardWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -325,127 +327,192 @@ pub type CodecChainFlagForwardEntriesList<S> = ::sce_forge_runtime::codec::Lawfu
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainFlagForwardEntriesWide;
 
-impl<E: super::codec_chain_flag_entry::CodecChainFlagEntrySource + ?Sized> ::sce_forge_runtime::codec::Says<E> for CodecChainFlagForwardEntriesWide {
+impl<E: super::codec_chain_flag_entry::CodecChainFlagEntryForm + ?Sized> ::sce_forge_runtime::codec::Says<E> for CodecChainFlagForwardEntriesWide {
     fn says(entry: &E) -> Option<bool> {
         Some(super::codec_chain_flag_entry::CodecChainFlagEntryWire::input_wide(entry))
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecChainFlagForward` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecChainFlagForwardSource`], by filling the
+/// parts ([`CodecChainFlagForwardParts::of`]).
+#[doc(hidden)]
+pub trait CodecChainFlagForwardForm: ::sce_forge_runtime::__private::Form {
+    /// The `head` field.
+    fn head(&self) -> u8;
+    /// The `entries` field.
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecChainFlagForwardForm + ?Sized> CodecChainFlagForwardForm for &T {
+    fn head(&self) -> u8 {
+        (**self).head()
+    }
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>> {
+        (**self).entries()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecChainFlagForward` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecChainFlagForwardWire::encode_source`]).
+/// What a value of `CodecChainFlagForward` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecChainFlagForwardParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecChainFlagForwardSource {
     /// The `head` field.
     fn head(&self) -> u8;
     /// The `entries` field.
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntrySource> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>>;
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_chain_flag_entry::CodecChainFlagEntryParts>, 4, 1>, CodecChainFlagForwardEntriesLaw>>;
 }
 
-impl<T: CodecChainFlagForwardSource + ?Sized> CodecChainFlagForwardSource for &T {
-    fn head(&self) -> u8 {
-        (**self).head()
-    }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntrySource> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>> {
-        (**self).entries()
-    }
-}
-
-/// A value of `CodecChainFlagForward` held in the types a caller already has: a source
-/// ([`CodecChainFlagForwardSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecChainFlagForward` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecChainFlagForwardParts<'a> {
     /// The `head` field.
     pub head: u8,
     /// The `entries` field.
-    pub entries: Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<&'a [super::codec_chain_flag_entry::CodecChainFlagEntryParts], 4, 1>, CodecChainFlagForwardEntriesLaw>>,
+    pub entries: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_chain_flag_entry::CodecChainFlagEntryParts>, 4, 1>, CodecChainFlagForwardEntriesLaw>>,
 }
 
-impl<'a> CodecChainFlagForwardSource for CodecChainFlagForwardParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecChainFlagForwardParts<'a> {}
+
+impl<'a> CodecChainFlagForwardForm for CodecChainFlagForwardParts<'a> {
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntrySource> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>> {
-        self.entries.as_ref().map(|_l| _l.walk())
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>> {
+        self.entries.as_option().map(|_l| _l.walk())
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainFlagForwardWire::write_printed(self, w)
     }
 }
 
-impl<S: CodecChainFlagForwardStorage> CodecChainFlagForwardSource for CodecChainFlagForwardOwned<S> {
+#[allow(dead_code)]
+impl<'a> CodecChainFlagForwardParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecChainFlagForwardSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecChainFlagForwardSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            head: src.head(),
+            entries: src.entries().into(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainFlagForwardWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecChainFlagForwardWrite> ::sce_forge_runtime::__private::Form for CodecChainFlagForwardOwned<S> {}
+
+impl<S: CodecChainFlagForwardWrite> CodecChainFlagForwardForm for CodecChainFlagForwardOwned<S> {
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntrySource> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagForwardEntriesLaw>> {
         self.entries.as_option().map(|_l| _l.list_walk())
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainFlagForwardWire::write_printed(self, w)
+    }
 }
 
-/// The codec `CodecChainFlagForward` itself: what writes a value read through
-/// [`CodecChainFlagForwardSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecChainFlagForward` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecChainFlagForwardParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainFlagForwardWire;
 
 #[allow(dead_code)]
 impl CodecChainFlagForwardWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecChainFlagForward::encode` writes for the value it holds, read through
-    /// [`CodecChainFlagForwardSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecChainFlagForward::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecChainFlagForwardSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecChainFlagForwardForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
     /// The flag-input `wide` that `src` says: the start of `entries`, which every entry of it says, and `None` while the list is absent.
     /// A parent hands the decode this bit and derives it from here for the
     /// encode.
-    pub fn input_wide<S: CodecChainFlagForwardSource + ?Sized>(src: &S) -> Option<bool> {
-        CodecChainFlagForwardSource::entries(src).map(|_l| _l.start())
+    pub fn input_wide<S: CodecChainFlagForwardForm + ?Sized>(src: &S) -> Option<bool> {
+        CodecChainFlagForwardForm::entries(src).map(|_l| _l.start())
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecChainFlagForwardSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecChainFlagForwardForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _k_entries: usize = src.entries().map_or(0, |_l| _l.len());
         let _p_head_e_0: bool = src.entries().is_some();
         let _c_head: u8 = (src.head() & !0x1) | u8::from(_p_head_e_0);
         w.write_u8(_c_head)?;
         if let Some(_v) = src.entries() {
             for (_i, _e) in _v.into_iter().enumerate() {
-                super::codec_chain_flag_entry::CodecChainFlagEntryWire::write_source_in(&_e, w, &super::codec_chain_flag_entry::CodecChainFlagEntryOverrides::header_z(_i + 1 < _k_entries))?;
+                super::codec_chain_flag_entry::CodecChainFlagEntryForm::write_form_in(&_e, w, &super::codec_chain_flag_entry::CodecChainFlagEntryOverrides::header_z(_i + 1 < _k_entries))?;
             }
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecChainFlagForwardSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecChainFlagForwardForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecChainFlagForwardSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainFlagForwardWire {
+impl<S: CodecChainFlagForwardForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainFlagForwardWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecChainFlagForwardForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecChainFlagForwardWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecChainFlagForwardSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecChainFlagForwardForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -453,9 +520,9 @@ impl CodecChainFlagForwardWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecChainFlagForwardSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecChainFlagForwardForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecChainFlagForwardForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

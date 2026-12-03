@@ -100,12 +100,14 @@ pub trait CodecRepeatUnconditionalCountStated: CodecRepeatUnconditionalCountStor
 impl<S: CodecRepeatUnconditionalCountStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatUnconditionalCountLinksField> + ::sce_forge_runtime::table::StatesList<CodecRepeatUnconditionalCountWeightsField>> CodecRepeatUnconditionalCountStated for S {}
 
 /// What an encode of `CodecRepeatUnconditionalCountIn` asks of a storage profile beside
-/// CodecRepeatUnconditionalCountStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecRepeatUnconditionalCountStated, docs/adr/0180, D2).
+/// CodecRepeatUnconditionalCountStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecRepeatUnconditionalCountStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecRepeatUnconditionalCountWrite: CodecRepeatUnconditionalCountStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecRepeatUnconditionalCountIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -115,7 +117,7 @@ pub trait CodecRepeatUnconditionalCountWrite: CodecRepeatUnconditionalCountStora
 impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecRepeatUnconditionalCountIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecRepeatUnconditionalCountWire::encode_source(value, w)
+        CodecRepeatUnconditionalCountWire::write_printed(value, w)
     }
 }
 /// The group `CodecRepeatUnconditionalCountOptionsH` as `CodecRepeatUnconditionalCountOwned` holds it, in the storage
@@ -330,7 +332,7 @@ impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountIn<S>
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecRepeatUnconditionalCountWrite {
-        CodecRepeatUnconditionalCountWire::encode_source(self, w)
+        CodecRepeatUnconditionalCountWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -377,35 +379,67 @@ impl<Links: Default, Weights: Default> Default for CodecRepeatUnconditionalCount
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecRepeatUnconditionalCount` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecRepeatUnconditionalCountSource`], by filling the
+/// parts ([`CodecRepeatUnconditionalCountParts::of`]).
+#[doc(hidden)]
+pub trait CodecRepeatUnconditionalCountForm: ::sce_forge_runtime::__private::Form {
+    /// The `options` field.
+    fn options(&self) -> u8;
+    /// The fields `options.H` decides, held together (docs/adr/0065 §6 R4).
+    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecRepeatUnconditionalCountForm + ?Sized> CodecRepeatUnconditionalCountForm for &T {
+    fn options(&self) -> u8 {
+        (**self).options()
+    }
+    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>> {
+        (**self).options_h()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecRepeatUnconditionalCount` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecRepeatUnconditionalCountWire::encode_source`]).
+/// What a value of `CodecRepeatUnconditionalCount` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecRepeatUnconditionalCountParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecRepeatUnconditionalCountSource {
     /// The `options` field.
     fn options(&self) -> u8;
     /// The fields `options.H` decides, held together (docs/adr/0065 §6 R4).
-    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>>;
-}
-
-impl<T: CodecRepeatUnconditionalCountSource + ?Sized> CodecRepeatUnconditionalCountSource for &T {
-    fn options(&self) -> u8 {
-        (**self).options()
-    }
-    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>> {
-        (**self).options_h()
-    }
+    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsHParts<'_>;
 }
 
 /// The group `CodecRepeatUnconditionalCountOptionsH` as `CodecRepeatUnconditionalCountParts` holds it.
 #[allow(dead_code)]
-pub type CodecRepeatUnconditionalCountOptionsHParts<'a> = CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::Bounded<&'a [super::codec_repeat_elem::CodecRepeatElemParts], 64>, ::sce_forge_runtime::codec::Bounded<&'a [super::codec_repeat_elem::CodecRepeatElemParts], 64>>;
+pub type CodecRepeatUnconditionalCountOptionsHParts<'a> = CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_repeat_elem::CodecRepeatElemParts>, 64>, ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_repeat_elem::CodecRepeatElemParts>, 64>>;
 
-/// A value of `CodecRepeatUnconditionalCount` held in the types a caller already has: a source
-/// ([`CodecRepeatUnconditionalCountSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecRepeatUnconditionalCount` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecRepeatUnconditionalCountParts<'a> {
     /// The `options` field.
     pub options: u8,
@@ -413,8 +447,10 @@ pub struct CodecRepeatUnconditionalCountParts<'a> {
     pub options_h: CodecRepeatUnconditionalCountOptionsHParts<'a>,
 }
 
-impl<'a> CodecRepeatUnconditionalCountSource for CodecRepeatUnconditionalCountParts<'a> {
-    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecRepeatUnconditionalCountParts<'a> {}
+
+impl<'a> CodecRepeatUnconditionalCountForm for CodecRepeatUnconditionalCountParts<'a> {
+    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>> {
         match &self.options_h {
             CodecRepeatUnconditionalCountOptionsH::H { links_weights } => CodecRepeatUnconditionalCountOptionsH::H { links_weights: ::sce_forge_runtime::codec::Aligned::new(links_weights.first().iter(), links_weights.second().iter()).expect("a walk keeps its list's count") },
             CodecRepeatUnconditionalCountOptionsH::NotH { links } => CodecRepeatUnconditionalCountOptionsH::NotH { links: links.iter() },
@@ -423,10 +459,36 @@ impl<'a> CodecRepeatUnconditionalCountSource for CodecRepeatUnconditionalCountPa
     fn options(&self) -> u8 {
         self.options
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecRepeatUnconditionalCountWire::write_printed(self, w)
+    }
 }
 
-impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountSource for CodecRepeatUnconditionalCountOwned<S> {
-    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 64>> {
+#[allow(dead_code)]
+impl<'a> CodecRepeatUnconditionalCountParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecRepeatUnconditionalCountSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecRepeatUnconditionalCountSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            options: src.options(),
+            options_h: src.options_h(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecRepeatUnconditionalCountWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecRepeatUnconditionalCountWrite> ::sce_forge_runtime::__private::Form for CodecRepeatUnconditionalCountOwned<S> {}
+
+impl<S: CodecRepeatUnconditionalCountWrite> CodecRepeatUnconditionalCountForm for CodecRepeatUnconditionalCountOwned<S> {
+    fn options_h(&self) -> CodecRepeatUnconditionalCountOptionsH<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>> {
         match &self.options_h {
             CodecRepeatUnconditionalCountOptionsH::H { links_weights } => CodecRepeatUnconditionalCountOptionsH::H { links_weights: ::sce_forge_runtime::codec::Aligned::new(links_weights.first().list_iter(), links_weights.second().list_iter()).expect("a walk keeps its list's count") },
             CodecRepeatUnconditionalCountOptionsH::NotH { links } => CodecRepeatUnconditionalCountOptionsH::NotH { links: links.list_iter() },
@@ -435,29 +497,34 @@ impl<S: CodecRepeatUnconditionalCountStorage> CodecRepeatUnconditionalCountSourc
     fn options(&self) -> u8 {
         self.options
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecRepeatUnconditionalCountWire::write_printed(self, w)
+    }
 }
 
-/// The codec `CodecRepeatUnconditionalCount` itself: what writes a value read through
-/// [`CodecRepeatUnconditionalCountSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecRepeatUnconditionalCount` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecRepeatUnconditionalCountParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecRepeatUnconditionalCountWire;
 
 #[allow(dead_code)]
 impl CodecRepeatUnconditionalCountWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecRepeatUnconditionalCount::encode` writes for the value it holds, read through
-    /// [`CodecRepeatUnconditionalCountSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecRepeatUnconditionalCount::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecRepeatUnconditionalCountSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecRepeatUnconditionalCountForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecRepeatUnconditionalCountSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecRepeatUnconditionalCountForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let (_m_links, _m_weights) = match src.options_h() {
             CodecRepeatUnconditionalCountOptionsH::H { links_weights } => { let (links, weights) = links_weights.into_parts(); (Some(links), Some(weights)) }
             CodecRepeatUnconditionalCountOptionsH::NotH { links } => (Some(links), None),
@@ -471,42 +538,42 @@ impl CodecRepeatUnconditionalCountWire {
         w.write_u8(_d_links_len)?;
         if let Some(_v) = _m_links.clone() {
             for _e in _v {
-                super::codec_repeat_elem::CodecRepeatElemWire::write_source(&_e, w)?;
+                super::codec_repeat_elem::CodecRepeatElemForm::write_form(&_e, w)?;
             }
         }
         if let Some(_v) = _m_weights.clone() {
             for _e in _v {
-                super::codec_repeat_elem::CodecRepeatElemWire::write_source(&_e, w)?;
+                super::codec_repeat_elem::CodecRepeatElemForm::write_form(&_e, w)?;
             }
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecRepeatUnconditionalCountSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecRepeatUnconditionalCountForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecRepeatUnconditionalCountSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecRepeatUnconditionalCountWire {
+impl<S: CodecRepeatUnconditionalCountForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecRepeatUnconditionalCountWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecRepeatUnconditionalCountForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecRepeatUnconditionalCountWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecRepeatUnconditionalCountSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecRepeatUnconditionalCountForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -514,9 +581,9 @@ impl CodecRepeatUnconditionalCountWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecRepeatUnconditionalCountSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecRepeatUnconditionalCountForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecRepeatUnconditionalCountForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

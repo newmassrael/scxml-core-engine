@@ -236,7 +236,7 @@ impl CodecInitSynEnvelope {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecInitSynEnvelopeWire::encode_source(self, w)
+        CodecInitSynEnvelopeWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -266,12 +266,12 @@ impl CodecInitSynEnvelope {
 // A default arm's tag is read by the codec that embeds this one and
 // derives its own carrier bits from the arm, which not every build uses.
 #[allow(dead_code)]
-pub enum CodecInitSynEnvelopeVariantSource<'s, A0: ?Sized, D: ?Sized> {
+pub enum CodecInitSynEnvelopeVariantForm<'s, A0: ?Sized, D: ?Sized> {
     CodecInitSynBody(&'s A0),
     Default { tag: CodecInitSynEnvelopeUnknownTag, body: &'s D },
 }
 
-impl<'s, A0: ?Sized, D: ?Sized> CodecInitSynEnvelopeVariantSource<'s, A0, D> {
+impl<'s, A0: ?Sized, D: ?Sized> CodecInitSynEnvelopeVariantForm<'s, A0, D> {
     /// The tag of the arm this is: the value the document gives a known
     /// arm, and the tag a default arm holds. It is the tag the encode
     /// writes, or the one a caller hands the decode for a variant whose
@@ -284,233 +284,320 @@ impl<'s, A0: ?Sized, D: ?Sized> CodecInitSynEnvelopeVariantSource<'s, A0, D> {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecInitSynEnvelope` says beside the arm of its variant: its
-/// presented fields. A length, a count or the flag a gated field is
-/// announced by is not among them; the encode computes those from what
-/// is. The entry of an arm (`CodecInitSynEnvelopeWire::encode_{arm}`) reads them here
-/// and the arm's body apart (docs/adr/0171).
-pub trait CodecInitSynEnvelopeEnvelopeSource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// What a form of `CodecInitSynEnvelope` says beside the arm of its variant: its presented
+/// fields, which the entry of an arm (`CodecInitSynEnvelopeWire::encode_{arm}`) reads
+/// apart from the arm's body (docs/adr/0171).
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecInitSynEnvelopeSource`], by filling the
+/// parts ([`CodecInitSynEnvelopeParts::of`]).
+#[doc(hidden)]
+pub trait CodecInitSynEnvelopeEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `header` field.
     fn header(&self) -> u8;
 }
 
-/// What a value of `CodecInitSynEnvelope` says: its presented fields
-/// ([`CodecInitSynEnvelopeEnvelopeSource`]) and the arm of its variant it holds. A length, a
-/// count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is
-/// ([`CodecInitSynEnvelopeWire::encode_source`]).
-pub trait CodecInitSynEnvelopeSource: CodecInitSynEnvelopeEnvelopeSource {
+/// The forms of `CodecInitSynEnvelope` its printed body writes: their fields
+/// ([`CodecInitSynEnvelopeEnvelopeForm`]) and the arm of the variant each holds, written by the
+/// form the build gives the codec.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecInitSynEnvelopeSource`], by filling the
+/// parts ([`CodecInitSynEnvelopeParts::of`]).
+#[doc(hidden)]
+pub trait CodecInitSynEnvelopeForm: CodecInitSynEnvelopeEnvelopeForm {
     /// The arm of the variant this value holds.
-    fn body(&self) -> CodecInitSynEnvelopeVariantSource<'_, impl super::codec_init_syn_body::CodecInitSynBodySource, impl super::codec_init_syn_body::CodecInitSynBodySource>;
+    fn body(&self) -> CodecInitSynEnvelopeVariantForm<'_, impl super::codec_init_syn_body::CodecInitSynBodyForm, impl super::codec_init_syn_body::CodecInitSynBodyForm>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
 }
 
-impl<T: CodecInitSynEnvelopeEnvelopeSource + ?Sized> CodecInitSynEnvelopeEnvelopeSource for &T {
+impl<T: CodecInitSynEnvelopeEnvelopeForm + ?Sized> CodecInitSynEnvelopeEnvelopeForm for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
 }
 
-impl<T: CodecInitSynEnvelopeSource + ?Sized> CodecInitSynEnvelopeSource for &T {
-    fn body(&self) -> CodecInitSynEnvelopeVariantSource<'_, impl super::codec_init_syn_body::CodecInitSynBodySource, impl super::codec_init_syn_body::CodecInitSynBodySource> {
+impl<T: CodecInitSynEnvelopeForm + ?Sized> CodecInitSynEnvelopeForm for &T {
+    fn body(&self) -> CodecInitSynEnvelopeVariantForm<'_, impl super::codec_init_syn_body::CodecInitSynBodyForm, impl super::codec_init_syn_body::CodecInitSynBodyForm> {
         (**self).body()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
     }
 }
 
-/// The arm of `CodecInitSynEnvelope`'s variant that CodecInitSynEnvelopeParts holds.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub enum CodecInitSynEnvelopePartsBody<'a> {
-    CodecInitSynBody(&'a super::codec_init_syn_body::CodecInitSynBodyParts),
-    /// The tag the grammar could not name, and the body it holds.
-    Default { tag: CodecInitSynEnvelopeUnknownTag, body: &'a super::codec_init_syn_body::CodecInitSynBodyParts },
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecInitSynEnvelope` says beside the arm of its variant: its presented
+/// fields, each in the type its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecInitSynEnvelopeParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecInitSynEnvelopeEnvelopeSource {
+    /// The `header` field.
+    fn header(&self) -> u8;
 }
 
-/// A value of `CodecInitSynEnvelope` held in the types a caller already has: a source
-/// ([`CodecInitSynEnvelopeSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// What a value of `CodecInitSynEnvelope` says: its presented fields ([`CodecInitSynEnvelopeEnvelopeSource`]) and
+/// the arm of its variant it holds, as its parts hold it.
+pub trait CodecInitSynEnvelopeSource: CodecInitSynEnvelopeEnvelopeSource {
+    /// The arm of the variant this value holds.
+    fn body(&self) -> CodecInitSynEnvelopePartsBody;
+}
+
+/// The arm of `CodecInitSynEnvelope`'s variant that [`CodecInitSynEnvelopeParts`] holds, its body in place.
+// The arms hold bodies of different sizes in place, as the value's enum
+// does, which a table reads by its layout.
+#[allow(dead_code, clippy::large_enum_variant)]
+#[repr(C, u8)]
+#[derive(Debug, Clone)]
+pub enum CodecInitSynEnvelopePartsBody {
+    CodecInitSynBody(super::codec_init_syn_body::CodecInitSynBodyParts) = 0,
+    /// The tag the grammar could not name, and the body it holds.
+    Default { tag: CodecInitSynEnvelopeUnknownTag, body: super::codec_init_syn_body::CodecInitSynBodyParts } = 1,
+}
+
+/// A value of `CodecInitSynEnvelope` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub struct CodecInitSynEnvelopeParts<'a> {
+#[repr(C)]
+#[derive(Debug, Clone)]
+pub struct CodecInitSynEnvelopeParts {
     /// The `header` field.
     pub header: u8,
     /// The arm of the variant this value holds.
-    pub body: CodecInitSynEnvelopePartsBody<'a>,
+    pub body: CodecInitSynEnvelopePartsBody,
 }
 
 /// The fields of [`CodecInitSynEnvelopeParts`] beside the arm of the variant, in the same
-/// types: a source of what a value of `CodecInitSynEnvelope` says beside its arm
-/// ([`CodecInitSynEnvelopeEnvelopeSource`]), which the entry of an arm is handed with that
-/// arm's body (docs/adr/0171).
+/// types: what the entry of an arm is handed with that arm's body
+/// (docs/adr/0171).
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecInitSynEnvelopeEnvelopeParts {
     /// The `header` field.
     pub header: u8,
 }
 
-impl<'a> CodecInitSynEnvelopeEnvelopeSource for CodecInitSynEnvelopeParts<'a> {
+impl ::sce_forge_runtime::__private::Form for CodecInitSynEnvelopeParts {}
+
+impl ::sce_forge_runtime::__private::Form for CodecInitSynEnvelopeEnvelopeParts {}
+
+impl CodecInitSynEnvelopeEnvelopeForm for CodecInitSynEnvelopeParts {
     fn header(&self) -> u8 {
         self.header
     }
 }
 
-impl<'a> CodecInitSynEnvelopeSource for CodecInitSynEnvelopeParts<'a> {
-    fn body(&self) -> CodecInitSynEnvelopeVariantSource<'_, impl super::codec_init_syn_body::CodecInitSynBodySource, impl super::codec_init_syn_body::CodecInitSynBodySource> {
+impl CodecInitSynEnvelopeForm for CodecInitSynEnvelopeParts {
+    fn body(&self) -> CodecInitSynEnvelopeVariantForm<'_, impl super::codec_init_syn_body::CodecInitSynBodyForm, impl super::codec_init_syn_body::CodecInitSynBodyForm> {
         match &self.body {
-            CodecInitSynEnvelopePartsBody::CodecInitSynBody(_b) => CodecInitSynEnvelopeVariantSource::CodecInitSynBody(*_b),
-            CodecInitSynEnvelopePartsBody::Default { tag, body } => CodecInitSynEnvelopeVariantSource::Default { tag: *tag, body: *body },
+            CodecInitSynEnvelopePartsBody::CodecInitSynBody(_b) => CodecInitSynEnvelopeVariantForm::CodecInitSynBody(_b),
+            CodecInitSynEnvelopePartsBody::Default { tag, body } => CodecInitSynEnvelopeVariantForm::Default { tag: *tag, body },
+        }
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecInitSynEnvelopeWire::write_printed(self, w)
+    }
+}
+
+impl CodecInitSynEnvelopeEnvelopeForm for CodecInitSynEnvelopeEnvelopeParts {
+    fn header(&self) -> u8 {
+        self.header
+    }
+}
+
+#[allow(dead_code)]
+impl CodecInitSynEnvelopeParts {
+    /// The parts of what `src` says, each accessor of [`CodecInitSynEnvelopeSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecInitSynEnvelopeSource + ?Sized>(src: &S) -> Self {
+        Self {
+            header: src.header(),
+            body: src.body(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecInitSynEnvelopeWire::encode_form(self, w)
+    }
+}
+
+#[allow(dead_code)]
+impl CodecInitSynEnvelopeEnvelopeParts {
+    /// The parts of what `src` says, each accessor of [`CodecInitSynEnvelopeEnvelopeSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized>(src: &S) -> Self {
+        Self {
+            header: src.header(),
         }
     }
 }
 
-impl CodecInitSynEnvelopeEnvelopeSource for CodecInitSynEnvelopeEnvelopeParts {
+impl ::sce_forge_runtime::__private::Form for CodecInitSynEnvelope {}
+
+impl CodecInitSynEnvelopeEnvelopeForm for CodecInitSynEnvelope {
     fn header(&self) -> u8 {
         self.header
     }
 }
 
-impl CodecInitSynEnvelopeEnvelopeSource for CodecInitSynEnvelope {
-    fn header(&self) -> u8 {
-        self.header
-    }
-}
-
-impl CodecInitSynEnvelopeSource for CodecInitSynEnvelope {
-    fn body(&self) -> CodecInitSynEnvelopeVariantSource<'_, impl super::codec_init_syn_body::CodecInitSynBodySource, impl super::codec_init_syn_body::CodecInitSynBodySource> {
+impl CodecInitSynEnvelopeForm for CodecInitSynEnvelope {
+    fn body(&self) -> CodecInitSynEnvelopeVariantForm<'_, impl super::codec_init_syn_body::CodecInitSynBodyForm, impl super::codec_init_syn_body::CodecInitSynBodyForm> {
         match &self.body {
-            CodecInitSynEnvelopeVariant::CodecInitSynBody(_b) => CodecInitSynEnvelopeVariantSource::CodecInitSynBody(_b),
-            CodecInitSynEnvelopeVariant::Default { tag, body } => CodecInitSynEnvelopeVariantSource::Default { tag: *tag, body },
+            CodecInitSynEnvelopeVariant::CodecInitSynBody(_b) => CodecInitSynEnvelopeVariantForm::CodecInitSynBody(_b),
+            CodecInitSynEnvelopeVariant::Default { tag, body } => CodecInitSynEnvelopeVariantForm::Default { tag: *tag, body },
         }
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecInitSynEnvelopeWire::write_printed(self, w)
+    }
 }
 
-/// The codec `CodecInitSynEnvelope` itself: what writes a value read through
-/// [`CodecInitSynEnvelopeSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecInitSynEnvelope` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecInitSynEnvelopeParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecInitSynEnvelopeWire;
 
 #[allow(dead_code)]
 impl CodecInitSynEnvelopeWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecInitSynEnvelope::encode` writes for the value it holds, read through
-    /// [`CodecInitSynEnvelopeSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecInitSynEnvelope::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecInitSynEnvelopeSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecInitSynEnvelopeForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// The tag of the arm `src` holds ([`CodecInitSynEnvelopeVariantSource::tag`]).
-    pub fn tag_of<S: CodecInitSynEnvelopeSource + ?Sized>(src: &S) -> u8 {
+    /// The tag of the arm `src` holds ([`CodecInitSynEnvelopeVariantForm::tag`]).
+    pub fn tag_of<S: CodecInitSynEnvelopeForm + ?Sized>(src: &S) -> u8 {
         src.body().tag()
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecInitSynEnvelopeSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecInitSynEnvelopeForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _d_header_mid: u8 = src.body().tag();
         let _n_d_header_s_arm: usize = match src.body() {
-            CodecInitSynEnvelopeVariantSource::CodecInitSynBody(_b) => usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(_b)),
-            CodecInitSynEnvelopeVariantSource::Default { body: _b, .. } => usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(_b)),
+            CodecInitSynEnvelopeVariantForm::CodecInitSynBody(_b) => usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(_b)),
+            CodecInitSynEnvelopeVariantForm::Default { body: _b, .. } => usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(_b)),
         };
         let _v_header_s: u8 = _n_d_header_s_arm as u8;
         let _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
         w.write_u8(_c_header)?;
         match src.body() {
-            CodecInitSynEnvelopeVariantSource::CodecInitSynBody(_b) => super::codec_init_syn_body::CodecInitSynBodyWire::write_source(_b, w)?,
-            CodecInitSynEnvelopeVariantSource::Default { body: _b, .. } => super::codec_init_syn_body::CodecInitSynBodyWire::write_source(_b, w)?,
+            CodecInitSynEnvelopeVariantForm::CodecInitSynBody(_b) => super::codec_init_syn_body::CodecInitSynBodyForm::write_form(_b, w)?,
+            CodecInitSynEnvelopeVariantForm::Default { body: _b, .. } => super::codec_init_syn_body::CodecInitSynBodyForm::write_form(_b, w)?,
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecInitSynEnvelopeSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecInitSynEnvelopeForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecInitSynEnvelopeVariantSource::CodecInitSynBody`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecInitSynEnvelopePartsBody::CodecInitSynBody`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_init_syn_body<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized, B: super::codec_init_syn_body::CodecInitSynBodySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_init_syn_body<K: SceSink>(src: &CodecInitSynEnvelopeEnvelopeParts, body: &super::codec_init_syn_body::CodecInitSynBodyParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_init_syn_body(src, body, w)
     }
 
     /// [`Self::encode_codec_init_syn_body`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_init_syn_body<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized, B: super::codec_init_syn_body::CodecInitSynBodySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_init_syn_body<K: SceSink>(src: &CodecInitSynEnvelopeEnvelopeParts, body: &super::codec_init_syn_body::CodecInitSynBodyParts, w: &mut K) -> Result<(), K::Error> {
         let _d_header_mid: u8 = 1;
         let _n_d_header_s_arm: usize = usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(body));
         let _v_header_s: u8 = _n_d_header_s_arm as u8;
         let _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
         w.write_u8(_c_header)?;
-        super::codec_init_syn_body::CodecInitSynBodyWire::write_source(body, w)?;
+        super::codec_init_syn_body::CodecInitSynBodyForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_init_syn_body`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_init_syn_body<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized, B: super::codec_init_syn_body::CodecInitSynBodySource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_init_syn_body(src: &CodecInitSynEnvelopeEnvelopeParts, body: &super::codec_init_syn_body::CodecInitSynBodyParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_init_syn_body(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
     /// the default arm, whose tag is `tag`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized, B: super::codec_init_syn_body::CodecInitSynBodySource + ?Sized, K: SceSink>(src: &S, tag: CodecInitSynEnvelopeUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<K: SceSink>(src: &CodecInitSynEnvelopeEnvelopeParts, tag: CodecInitSynEnvelopeUnknownTag, body: &super::codec_init_syn_body::CodecInitSynBodyParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, tag, body, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized, B: super::codec_init_syn_body::CodecInitSynBodySource + ?Sized, K: SceSink>(src: &S, tag: CodecInitSynEnvelopeUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<K: SceSink>(src: &CodecInitSynEnvelopeEnvelopeParts, tag: CodecInitSynEnvelopeUnknownTag, body: &super::codec_init_syn_body::CodecInitSynBodyParts, w: &mut K) -> Result<(), K::Error> {
         let _d_header_mid: u8 = tag.get();
         let _n_d_header_s_arm: usize = usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(body));
         let _v_header_s: u8 = _n_d_header_s_arm as u8;
         let _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
         w.write_u8(_c_header)?;
-        super::codec_init_syn_body::CodecInitSynBodyWire::write_source(body, w)?;
+        super::codec_init_syn_body::CodecInitSynBodyForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_default<S: CodecInitSynEnvelopeEnvelopeSource + ?Sized, B: super::codec_init_syn_body::CodecInitSynBodySource + ?Sized>(src: &S, tag: CodecInitSynEnvelopeUnknownTag, body: &B) -> usize {
+    pub fn count_default(src: &CodecInitSynEnvelopeEnvelopeParts, tag: CodecInitSynEnvelopeUnknownTag, body: &super::codec_init_syn_body::CodecInitSynBodyParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_default(src, tag, body, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecInitSynEnvelopeSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecInitSynEnvelopeWire {
+impl<S: CodecInitSynEnvelopeForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecInitSynEnvelopeWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecInitSynEnvelopeForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecInitSynEnvelopeWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecInitSynEnvelopeSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecInitSynEnvelopeForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -518,9 +605,9 @@ impl CodecInitSynEnvelopeWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecInitSynEnvelopeSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecInitSynEnvelopeForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecInitSynEnvelopeForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

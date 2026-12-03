@@ -90,12 +90,14 @@ pub trait CodecChainHasTaggedStated: CodecChainHasTaggedStorage + ::sce_forge_ru
 impl<S: CodecChainHasTaggedStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasTaggedEntriesField>> CodecChainHasTaggedStated for S {}
 
 /// What an encode of `CodecChainHasTaggedIn` asks of a storage profile beside
-/// CodecChainHasTaggedStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecChainHasTaggedStated, docs/adr/0180, D2).
+/// CodecChainHasTaggedStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecChainHasTaggedStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecChainHasTaggedWrite: CodecChainHasTaggedStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecChainHasTaggedIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -105,7 +107,7 @@ pub trait CodecChainHasTaggedWrite: CodecChainHasTaggedStorage {
 impl<S: CodecChainHasTaggedStorage> CodecChainHasTaggedWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecChainHasTaggedIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecChainHasTaggedWire::encode_source(value, w)
+        CodecChainHasTaggedWire::write_printed(value, w)
     }
 }
 /// The group `CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide` as `CodecChainHasTaggedOwned` holds it, in the storage
@@ -366,7 +368,7 @@ impl<S: CodecChainHasTaggedStorage> CodecChainHasTaggedIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecChainHasTaggedWrite {
-        CodecChainHasTaggedWire::encode_source(self, w)
+        CodecChainHasTaggedWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -480,10 +482,14 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainHasTaggedEntriesHas0x7Key;
 
-impl<E: super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> ::sce_forge_runtime::codec::Key<E> for CodecChainHasTaggedEntriesHas0x7Key {
+impl<E: super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> ::sce_forge_runtime::codec::Key<E> for CodecChainHasTaggedEntriesHas0x7Key {
     fn matches(entry: &E) -> bool {
-        u64::from(super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource::entry_type(entry)) == 7u64
+        u64::from(super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm::entry_type(entry)) == 7u64
     }
+}
+
+impl ::sce_forge_runtime::codec::NotedKey for CodecChainHasTaggedEntriesHas0x7Key {
+    const AT: usize = 0;
 }
 
 /// The kind of entry `entries.has(0x9)` names: an entry whose identifier is
@@ -492,41 +498,77 @@ impl<E: super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> ::s
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainHasTaggedEntriesHas0x9Key;
 
-impl<E: super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> ::sce_forge_runtime::codec::Key<E> for CodecChainHasTaggedEntriesHas0x9Key {
+impl<E: super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> ::sce_forge_runtime::codec::Key<E> for CodecChainHasTaggedEntriesHas0x9Key {
     fn matches(entry: &E) -> bool {
-        u64::from(super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource::entry_type(entry)) == 9u64
+        u64::from(super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm::entry_type(entry)) == 9u64
+    }
+}
+
+impl ::sce_forge_runtime::codec::NotedKey for CodecChainHasTaggedEntriesHas0x9Key {
+    const AT: usize = 1;
+}
+
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecChainHasTagged` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecChainHasTaggedSource`], by filling the
+/// parts ([`CodecChainHasTaggedParts::of`]).
+#[doc(hidden)]
+pub trait CodecChainHasTaggedForm: ::sce_forge_runtime::__private::Form {
+    /// The `header` field.
+    fn header(&self) -> u8;
+    /// The fields `entries.has(0x7) || entries.has(0x9) || header.wide` decides, held together (docs/adr/0065 §6 R4).
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecChainHasTaggedForm + ?Sized> CodecChainHasTaggedForm for &T {
+    fn header(&self) -> u8 {
+        (**self).header()
+    }
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
+        (**self).entries_has_0x7_has_0x9_header_wide()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
     }
 }
 
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecChainHasTagged` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecChainHasTaggedWire::encode_source`]).
+/// What a value of `CodecChainHasTagged` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecChainHasTaggedParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecChainHasTaggedSource {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The fields `entries.has(0x7) || entries.has(0x9) || header.wide` decides, held together (docs/adr/0065 §6 R4).
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> + Clone, 3>>;
-}
-
-impl<T: CodecChainHasTaggedSource + ?Sized> CodecChainHasTaggedSource for &T {
-    fn header(&self) -> u8 {
-        (**self).header()
-    }
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> + Clone, 3>> {
-        (**self).entries_has_0x7_has_0x9_header_wide()
-    }
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWideParts<'_>;
 }
 
 /// The group `CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide` as `CodecChainHasTaggedParts` holds it.
 #[allow(dead_code)]
 pub type CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWideParts<'a> = CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<&'a [super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryParts]>;
 
-/// A value of `CodecChainHasTagged` held in the types a caller already has: a source
-/// ([`CodecChainHasTaggedSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecChainHasTagged` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecChainHasTaggedParts<'a> {
     /// The `header` field.
     pub header: u8,
@@ -534,8 +576,10 @@ pub struct CodecChainHasTaggedParts<'a> {
     pub entries_has_0x7_has_0x9_header_wide: CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWideParts<'a>,
 }
 
-impl<'a> CodecChainHasTaggedSource for CodecChainHasTaggedParts<'a> {
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> + Clone, 3>> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecChainHasTaggedParts<'a> {}
+
+impl<'a> CodecChainHasTaggedForm for CodecChainHasTaggedParts<'a> {
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
         match &self.entries_has_0x7_has_0x9_header_wide {
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries: entries.iter(), priority: *priority },
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries: entries.iter(), priority: *priority },
@@ -550,10 +594,36 @@ impl<'a> CodecChainHasTaggedSource for CodecChainHasTaggedParts<'a> {
     fn header(&self) -> u8 {
         self.header
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasTaggedWire::write_printed(self, w)
+    }
 }
 
-impl<S: CodecChainHasTaggedStorage> CodecChainHasTaggedSource for CodecChainHasTaggedOwned<S> {
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntrySource> + Clone, 3>> {
+#[allow(dead_code)]
+impl<'a> CodecChainHasTaggedParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecChainHasTaggedSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecChainHasTaggedSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            header: src.header(),
+            entries_has_0x7_has_0x9_header_wide: src.entries_has_0x7_has_0x9_header_wide(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasTaggedWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecChainHasTaggedWrite> ::sce_forge_runtime::__private::Form for CodecChainHasTaggedOwned<S> {}
+
+impl<S: CodecChainHasTaggedWrite> CodecChainHasTaggedForm for CodecChainHasTaggedOwned<S> {
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
         match &self.entries_has_0x7_has_0x9_header_wide {
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries: entries.list_iter(), priority: *priority },
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries: entries.list_iter(), priority: *priority },
@@ -568,29 +638,34 @@ impl<S: CodecChainHasTaggedStorage> CodecChainHasTaggedSource for CodecChainHasT
     fn header(&self) -> u8 {
         self.header
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasTaggedWire::write_printed(self, w)
+    }
 }
 
-/// The codec `CodecChainHasTagged` itself: what writes a value read through
-/// [`CodecChainHasTaggedSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecChainHasTagged` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecChainHasTaggedParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainHasTaggedWire;
 
 #[allow(dead_code)]
 impl CodecChainHasTaggedWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecChainHasTagged::encode` writes for the value it holds, read through
-    /// [`CodecChainHasTaggedSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecChainHasTagged::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecChainHasTaggedSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecChainHasTaggedForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecChainHasTaggedSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecChainHasTaggedForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let (_m_entries, _m_priority, _m_checksum) = match src.entries_has_0x7_has_0x9_header_wide() {
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries, priority } => (Some(entries.into_inner()), Some(priority), None),
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries, priority } => (Some(entries.into_inner()), Some(priority), None),
@@ -607,7 +682,7 @@ impl CodecChainHasTaggedWire {
         w.write_u8(_c_header)?;
         if let Some(_v) = _m_entries.clone() {
             for (_i, _e) in _v.enumerate() {
-                super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWire::write_source_in(&_e, w, &super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryOverrides::ctl_more(_i + 1 < _k_entries))?;
+                super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm::write_form_in(&_e, w, &super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryOverrides::ctl_more(_i + 1 < _k_entries))?;
             }
         }
         if let Some(_v) = _m_priority {
@@ -620,31 +695,31 @@ impl CodecChainHasTaggedWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecChainHasTaggedSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecChainHasTaggedForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecChainHasTaggedSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainHasTaggedWire {
+impl<S: CodecChainHasTaggedForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainHasTaggedWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecChainHasTaggedForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecChainHasTaggedWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecChainHasTaggedSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecChainHasTaggedForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -652,9 +727,9 @@ impl CodecChainHasTaggedWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecChainHasTaggedSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecChainHasTaggedForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecChainHasTaggedForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

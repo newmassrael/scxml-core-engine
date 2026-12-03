@@ -91,22 +91,24 @@ pub trait CodecZenohQueryValueStated: CodecZenohQueryValueStorage + ::sce_forge_
 impl<S: CodecZenohQueryValueStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohQueryValueExtsField> + super::codec_zenoh_value_entry::CodecZenohValueEntryStated> CodecZenohQueryValueStated for S {}
 
 /// What an encode of `CodecZenohQueryValueIn` asks of a storage profile beside
-/// CodecZenohQueryValueStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecZenohQueryValueStated, docs/adr/0180, D2).
+/// CodecZenohQueryValueStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecZenohQueryValueStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohQueryValueWrite: CodecZenohQueryValueStorage {
+pub trait CodecZenohQueryValueWrite: CodecZenohQueryValueStorage + super::codec_zenoh_value_entry::CodecZenohValueEntryWrite {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecZenohQueryValueIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
         Self: Sized;
 }
 
-impl<S: CodecZenohQueryValueStorage> CodecZenohQueryValueWrite for S {
+impl<S: CodecZenohQueryValueStorage + super::codec_zenoh_value_entry::CodecZenohValueEntryWrite> CodecZenohQueryValueWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecZenohQueryValueIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohQueryValueWire::encode_source(value, w)
+        CodecZenohQueryValueWire::write_printed(value, w)
     }
 }
 // `CodecZenohQueryValueIn<S>` is the one value this codec has, at the storage
@@ -255,7 +257,7 @@ impl<S: CodecZenohQueryValueStorage> CodecZenohQueryValueIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohQueryValueWrite {
-        CodecZenohQueryValueWire::encode_source(self, w)
+        CodecZenohQueryValueWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. It reserves nothing, since the
@@ -294,7 +296,7 @@ pub type CodecZenohQueryValueExtsList<S> = ::sce_forge_runtime::codec::Lawful<::
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecZenohQueryValueExtsAfterShm;
 
-impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntrySource + ?Sized> ::sce_forge_runtime::codec::Says<E> for CodecZenohQueryValueExtsAfterShm {
+impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntryForm + ?Sized> ::sce_forge_runtime::codec::Says<E> for CodecZenohQueryValueExtsAfterShm {
     fn says(entry: &E) -> Option<bool> {
         super::codec_zenoh_value_entry::CodecZenohValueEntryWire::input_after_shm(entry)
     }
@@ -306,108 +308,176 @@ impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntrySource + ?Sized> ::s
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecZenohQueryValueExtsHas0x4Key;
 
-impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntrySource + ?Sized> ::sce_forge_runtime::codec::Key<E> for CodecZenohQueryValueExtsHas0x4Key {
+impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntryForm + ?Sized> ::sce_forge_runtime::codec::Key<E> for CodecZenohQueryValueExtsHas0x4Key {
     fn matches(entry: &E) -> bool {
-        (u64::from(super::codec_zenoh_value_entry::CodecZenohValueEntryEnvelopeSource::header(entry)) & 0xF) == 4u64
+        (u64::from(super::codec_zenoh_value_entry::CodecZenohValueEntryEnvelopeForm::header(entry)) & 0xF) == 4u64
+    }
+}
+
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecZenohQueryValue` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecZenohQueryValueSource`], by filling the
+/// parts ([`CodecZenohQueryValueParts::of`]).
+#[doc(hidden)]
+pub trait CodecZenohQueryValueForm: ::sce_forge_runtime::__private::Form {
+    /// The `exts` field.
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecZenohQueryValueForm + ?Sized> CodecZenohQueryValueForm for &T {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+        (**self).exts()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
     }
 }
 
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohQueryValue` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecZenohQueryValueWire::encode_source`]).
+/// What a value of `CodecZenohQueryValue` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecZenohQueryValueParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecZenohQueryValueSource {
     /// The `exts` field.
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntrySource> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>;
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_zenoh_value_entry::CodecZenohValueEntryParts<'_>>, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>;
 }
 
-impl<T: CodecZenohQueryValueSource + ?Sized> CodecZenohQueryValueSource for &T {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntrySource> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
-        (**self).exts()
-    }
-}
-
-/// A value of `CodecZenohQueryValue` held in the types a caller already has: a source
-/// ([`CodecZenohQueryValueSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecZenohQueryValue` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecZenohQueryValueParts<'a> {
     /// The `exts` field.
-    pub exts: ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<&'a [super::codec_zenoh_value_entry::CodecZenohValueEntryParts<'a>], { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>,
+    pub exts: ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_zenoh_value_entry::CodecZenohValueEntryParts<'a>>, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>,
 }
 
-impl<'a> CodecZenohQueryValueSource for CodecZenohQueryValueParts<'a> {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntrySource> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohQueryValueParts<'a> {}
+
+impl<'a> CodecZenohQueryValueForm for CodecZenohQueryValueParts<'a> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
         self.exts.walk()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohQueryValueWire::write_printed(self, w)
     }
 }
 
-impl<S: CodecZenohQueryValueStorage> CodecZenohQueryValueSource for CodecZenohQueryValueOwned<S> {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntrySource> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+#[allow(dead_code)]
+impl<'a> CodecZenohQueryValueParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecZenohQueryValueSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecZenohQueryValueSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            exts: src.exts(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohQueryValueWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecZenohQueryValueWrite> ::sce_forge_runtime::__private::Form for CodecZenohQueryValueOwned<S> {}
+
+impl<S: CodecZenohQueryValueWrite> CodecZenohQueryValueForm for CodecZenohQueryValueOwned<S> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
         self.exts.list_walk()
     }
-}
-
-impl<'a> CodecZenohQueryValueSource for CodecZenohQueryValueView<'a> {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntrySource> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
-        self.exts.walk()
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohQueryValueWire::write_printed(self, w)
     }
 }
 
-/// The codec `CodecZenohQueryValue` itself: what writes a value read through
-/// [`CodecZenohQueryValueSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohQueryValueView<'a> {}
+
+impl<'a> CodecZenohQueryValueForm for CodecZenohQueryValueView<'a> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+        self.exts.walk()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohQueryValueWire::write_printed(self, w)
+    }
+}
+
+/// The codec `CodecZenohQueryValue` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecZenohQueryValueParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecZenohQueryValueWire;
 
 #[allow(dead_code)]
 impl CodecZenohQueryValueWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecZenohQueryValue::encode` writes for the value it holds, read through
-    /// [`CodecZenohQueryValueSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecZenohQueryValue::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecZenohQueryValueSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecZenohQueryValueForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecZenohQueryValueSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecZenohQueryValueForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _k_exts: usize = src.exts().len();
         for (_i, _e) in src.exts().into_iter().enumerate() {
-            super::codec_zenoh_value_entry::CodecZenohValueEntryWire::write_source_in(&_e, w, &super::codec_zenoh_value_entry::CodecZenohValueEntryOverrides::header_z(_i + 1 < _k_exts))?;
+            super::codec_zenoh_value_entry::CodecZenohValueEntryForm::write_form_in(&_e, w, &super::codec_zenoh_value_entry::CodecZenohValueEntryOverrides::header_z(_i + 1 < _k_exts))?;
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecZenohQueryValueSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecZenohQueryValueForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecZenohQueryValueSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecZenohQueryValueWire {
+impl<S: CodecZenohQueryValueForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecZenohQueryValueWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecZenohQueryValueForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecZenohQueryValueWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecZenohQueryValueSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecZenohQueryValueForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -415,9 +485,9 @@ impl CodecZenohQueryValueWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecZenohQueryValueSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecZenohQueryValueForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecZenohQueryValueForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }
@@ -618,10 +688,23 @@ impl<'a> CodecZenohQueryValueView<'a> {
         #[allow(clippy::needless_late_init)]
         let exts: ::sce_forge_runtime::codec::Lawful<Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, CodecZenohQueryValueExtsWalk, 1>, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>;
         {
+            struct Noted<'n, 'v, L> {
+                law: &'n mut L,
+                first: &'n mut Option<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>>,
+            }
+            impl<'n, 'v, L: ::sce_forge_runtime::codec::Judge<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>>> ::sce_forge_runtime::codec::Judge<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>> for Noted<'n, 'v, L> {
+                fn judge(&mut self, _e: &super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>) {
+                    ::sce_forge_runtime::codec::Judge::judge(&mut *self.law, _e);
+                    if self.first.is_none() {
+                    *self.first = Some(_e.clone());
+                }
+                }
+            }
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecZenohQueryValueExtsLaw, _>::new(());
-            let _count = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, &mut _law);
-            exts = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::from_scan(ListView::new(_rest, _count, [0])).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
+            let mut _first = None;
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, &mut Noted { law: &mut _law, first: &mut _first });
+            exts = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
         }
         Self {
             exts,
@@ -672,7 +755,7 @@ impl<'a> CodecZenohQueryValueView<'a> {
     /// from, so a frame `decode` accepted in a form that is not canonical is
     /// not passed on as it came.
     pub fn encode<S: SceSink>(&self, w: &mut S) -> Result<(), S::Error> {
-        CodecZenohQueryValueWire::encode_source(self, w)
+        CodecZenohQueryValueWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade over [`Self::encode`], which refuses no

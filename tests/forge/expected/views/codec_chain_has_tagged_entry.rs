@@ -136,7 +136,7 @@ impl CodecChainHasTaggedEntry {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecChainHasTaggedEntryWire::encode_source(self, w)
+        CodecChainHasTaggedEntryWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -178,20 +178,43 @@ impl CodecChainHasTaggedEntryOverrides {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecChainHasTaggedEntry` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecChainHasTaggedEntryWire::encode_source`]).
-pub trait CodecChainHasTaggedEntrySource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecChainHasTaggedEntry` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecChainHasTaggedEntrySource`], by filling the
+/// parts ([`CodecChainHasTaggedEntryParts::of`]).
+#[doc(hidden)]
+pub trait CodecChainHasTaggedEntryForm: ::sce_forge_runtime::__private::Form {
     /// The `entry_type` field.
     fn entry_type(&self) -> u8;
     /// The `ctl` field.
     fn ctl(&self) -> u8;
     /// The `body` field.
     fn body(&self) -> u8;
+
+    /// [`Self::write_form`] with the flags a parent sets in place of the
+    /// ones the value holds.
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        self.write_form_in(w, &CodecChainHasTaggedEntryOverrides::default())
+    }
+
+    /// The value read into the parts ([`CodecChainHasTaggedEntryParts`]), handed to `then`: the
+    /// one form the printed body of a codec that lowers its values writes
+    /// (docs/adr/0058).
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasTaggedEntryParts) -> R) -> R;
 }
 
-impl<T: CodecChainHasTaggedEntrySource + ?Sized> CodecChainHasTaggedEntrySource for &T {
+impl<T: CodecChainHasTaggedEntryForm + ?Sized> CodecChainHasTaggedEntryForm for &T {
     fn entry_type(&self) -> u8 {
         (**self).entry_type()
     }
@@ -201,13 +224,39 @@ impl<T: CodecChainHasTaggedEntrySource + ?Sized> CodecChainHasTaggedEntrySource 
     fn body(&self) -> u8 {
         (**self).body()
     }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error> {
+        (**self).write_form_in(w, over)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasTaggedEntryParts) -> R) -> R {
+        (**self).lowered(then)
+    }
 }
 
-/// A value of `CodecChainHasTaggedEntry` held in the types a caller already has: a source
-/// ([`CodecChainHasTaggedEntrySource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecChainHasTaggedEntry` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecChainHasTaggedEntryParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecChainHasTaggedEntrySource {
+    /// The `entry_type` field.
+    fn entry_type(&self) -> u8;
+    /// The `ctl` field.
+    fn ctl(&self) -> u8;
+    /// The `body` field.
+    fn body(&self) -> u8;
+}
+
+/// A value of `CodecChainHasTaggedEntry` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecChainHasTaggedEntryParts {
     /// The `entry_type` field.
     pub entry_type: u8,
@@ -217,7 +266,9 @@ pub struct CodecChainHasTaggedEntryParts {
     pub body: u8,
 }
 
-impl CodecChainHasTaggedEntrySource for CodecChainHasTaggedEntryParts {
+impl ::sce_forge_runtime::__private::Form for CodecChainHasTaggedEntryParts {}
+
+impl CodecChainHasTaggedEntryForm for CodecChainHasTaggedEntryParts {
     fn entry_type(&self) -> u8 {
         self.entry_type
     }
@@ -227,14 +278,20 @@ impl CodecChainHasTaggedEntrySource for CodecChainHasTaggedEntryParts {
     fn body(&self) -> u8 {
         self.body
     }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error> {
+        CodecChainHasTaggedEntryWire::write_printed_in(self, w, over)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasTaggedEntryParts) -> R) -> R {
+        then(self)
+    }
 }
 
 #[allow(dead_code)]
 impl CodecChainHasTaggedEntryParts {
     /// The parts of what `src` says, each accessor of [`CodecChainHasTaggedEntrySource`] read
-    /// once: the one form a codec that holds this one writes it from,
-    /// whatever form the value it is handed is in (docs/adr/0058).
-    #[doc(hidden)]
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
     pub fn of<S: CodecChainHasTaggedEntrySource + ?Sized>(src: &S) -> Self {
         Self {
             entry_type: src.entry_type(),
@@ -242,9 +299,18 @@ impl CodecChainHasTaggedEntryParts {
             body: src.body(),
         }
     }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainHasTaggedEntryWire::encode_form(self, w)
+    }
 }
 
-impl CodecChainHasTaggedEntrySource for CodecChainHasTaggedEntry {
+impl ::sce_forge_runtime::__private::Form for CodecChainHasTaggedEntry {}
+
+impl CodecChainHasTaggedEntryForm for CodecChainHasTaggedEntry {
     fn entry_type(&self) -> u8 {
         self.entry_type
     }
@@ -254,44 +320,53 @@ impl CodecChainHasTaggedEntrySource for CodecChainHasTaggedEntry {
     fn body(&self) -> u8 {
         self.body
     }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error> {
+        CodecChainHasTaggedEntryWire::write_printed_in(self, w, over)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecChainHasTaggedEntryParts) -> R) -> R {
+        then(&CodecChainHasTaggedEntryParts { entry_type: self.entry_type, ctl: self.ctl, body: self.body, })
+    }
 }
 
-/// The codec `CodecChainHasTaggedEntry` itself: what writes a value read through
-/// [`CodecChainHasTaggedEntrySource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecChainHasTaggedEntry` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecChainHasTaggedEntryParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainHasTaggedEntryWire;
 
 #[allow(dead_code)]
 impl CodecChainHasTaggedEntryWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecChainHasTaggedEntry::encode` writes for the value it holds, read through
-    /// [`CodecChainHasTaggedEntrySource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecChainHasTaggedEntry::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecChainHasTaggedEntrySource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecChainHasTaggedEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecChainHasTaggedEntrySource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source_in(src, w, &CodecChainHasTaggedEntryOverrides::default())
+    pub fn write_printed<S: CodecChainHasTaggedEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed_in(src, w, &CodecChainHasTaggedEntryOverrides::default())
     }
 
-    /// [`Self::write_source`] with the flags a parent sets in place of the
-    /// ones `src` presents. `src` is read once into `CodecChainHasTaggedEntryParts`, whatever form
-    /// it is in, and the wire is written from that one form (`write_parts_in`).
+    /// [`Self::write_printed`] with the flags a parent sets in place of the
+    /// ones `src` holds. `src` is read once into its parts, whatever form
+    /// it is in, and the wire is written from that one form
+    /// (`write_parts_in`).
     #[doc(hidden)]
-    pub fn write_source_in<S: CodecChainHasTaggedEntrySource + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error> {
-        Self::write_parts_in(&CodecChainHasTaggedEntryParts::of(src), w, over)
+    pub fn write_printed_in<S: CodecChainHasTaggedEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error> {
+        src.lowered(|_p| Self::write_parts_in(_p, w, over))
     }
 
-    /// The wire of `src`, the one form every source of this codec is read
+    /// The wire of `src`, the one form every form of this codec is read
     /// into: one writer for each sink, however many forms are written. It is
     /// out of line unless every write is asked inlined (`--inline-encode`):
-    /// inlined into `write_source_in`, it is copied into each form.
+    /// inlined into `write_printed_in`, it is copied into each form.
     #[inline(never)]
     fn write_parts_in<K: SceSink>(src: &CodecChainHasTaggedEntryParts, w: &mut K, over: &CodecChainHasTaggedEntryOverrides) -> Result<(), K::Error> {
         let mut _c_ctl: u8 = src.ctl();
@@ -304,31 +379,31 @@ impl CodecChainHasTaggedEntryWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecChainHasTaggedEntrySource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecChainHasTaggedEntryForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecChainHasTaggedEntrySource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainHasTaggedEntryWire {
+impl<S: CodecChainHasTaggedEntryForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainHasTaggedEntryWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecChainHasTaggedEntryForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecChainHasTaggedEntryWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecChainHasTaggedEntrySource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecChainHasTaggedEntryForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -336,9 +411,9 @@ impl CodecChainHasTaggedEntryWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecChainHasTaggedEntrySource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecChainHasTaggedEntryForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecChainHasTaggedEntryForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

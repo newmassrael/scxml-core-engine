@@ -120,22 +120,24 @@ pub trait CodecOriginChoiceStated: CodecOriginChoiceStorage + ::sce_forge_runtim
 impl<S: CodecOriginChoiceStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_origin_leaf::CodecOriginLeafStated> CodecOriginChoiceStated for S {}
 
 /// What an encode of `CodecOriginChoiceIn` asks of a storage profile beside
-/// CodecOriginChoiceStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecOriginChoiceStated, docs/adr/0180, D2).
+/// CodecOriginChoiceStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecOriginChoiceStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecOriginChoiceWrite: CodecOriginChoiceStorage {
+pub trait CodecOriginChoiceWrite: CodecOriginChoiceStorage + super::codec_origin_leaf::CodecOriginLeafWrite {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecOriginChoiceIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
         Self: Sized;
 }
 
-impl<S: CodecOriginChoiceStorage> CodecOriginChoiceWrite for S {
+impl<S: CodecOriginChoiceStorage + super::codec_origin_leaf::CodecOriginLeafWrite> CodecOriginChoiceWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecOriginChoiceIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecOriginChoiceWire::encode_source(value, w)
+        CodecOriginChoiceWire::write_printed(value, w)
     }
 }
 // `CodecOriginChoiceIn<S>` is the one value this codec has, at the storage
@@ -327,7 +329,7 @@ impl<S: CodecOriginChoiceStorage> CodecOriginChoiceIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecOriginChoiceWrite {
-        CodecOriginChoiceWire::encode_source(self, w)
+        CodecOriginChoiceWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -357,13 +359,13 @@ impl<S: CodecOriginChoiceStorage> CodecOriginChoiceIn<S> {
 // A default arm's tag is read by the codec that embeds this one and
 // derives its own carrier bits from the arm, which not every build uses.
 #[allow(dead_code)]
-pub enum CodecOriginChoiceVariantSource<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> {
+pub enum CodecOriginChoiceVariantForm<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> {
     CodecOriginLeaf(&'s A0),
     CodecOriginScalar(&'s A1),
     Default { tag: CodecOriginChoiceUnknownTag, body: &'s D },
 }
 
-impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecOriginChoiceVariantSource<'s, A0, A1, D> {
+impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecOriginChoiceVariantForm<'s, A0, A1, D> {
     /// The tag of the arm this is: the value the document gives a known
     /// arm, and the tag a default arm holds. It is the tag the encode
     /// writes, or the one a caller hands the decode for a variant whose
@@ -377,237 +379,320 @@ impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecOriginChoiceVariantSource<'s, A
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecOriginChoice` says beside the arm of its variant: its
-/// presented fields. A length, a count or the flag a gated field is
-/// announced by is not among them; the encode computes those from what
-/// is. The entry of an arm (`CodecOriginChoiceWire::encode_{arm}`) reads them here
-/// and the arm's body apart (docs/adr/0171).
-pub trait CodecOriginChoiceEnvelopeSource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// What a form of `CodecOriginChoice` says beside the arm of its variant: its presented
+/// fields, which the entry of an arm (`CodecOriginChoiceWire::encode_{arm}`) reads
+/// apart from the arm's body (docs/adr/0171).
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecOriginChoiceSource`], by filling the
+/// parts ([`CodecOriginChoiceParts::of`]).
+#[doc(hidden)]
+pub trait CodecOriginChoiceEnvelopeForm: ::sce_forge_runtime::__private::Form {
 }
 
-/// What a value of `CodecOriginChoice` says: its presented fields
-/// ([`CodecOriginChoiceEnvelopeSource`]) and the arm of its variant it holds. A length, a
-/// count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is
-/// ([`CodecOriginChoiceWire::encode_source`]).
-pub trait CodecOriginChoiceSource: CodecOriginChoiceEnvelopeSource {
+/// The forms of `CodecOriginChoice` its printed body writes: their fields
+/// ([`CodecOriginChoiceEnvelopeForm`]) and the arm of the variant each holds, written by the
+/// form the build gives the codec.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecOriginChoiceSource`], by filling the
+/// parts ([`CodecOriginChoiceParts::of`]).
+#[doc(hidden)]
+pub trait CodecOriginChoiceForm: CodecOriginChoiceEnvelopeForm {
     /// The arm of the variant this value holds.
-    fn body(&self) -> CodecOriginChoiceVariantSource<'_, impl super::codec_origin_leaf::CodecOriginLeafSource, impl super::codec_origin_scalar::CodecOriginScalarSource, impl super::codec_origin_scalar::CodecOriginScalarSource>;
+    fn body(&self) -> CodecOriginChoiceVariantForm<'_, impl super::codec_origin_leaf::CodecOriginLeafForm, impl super::codec_origin_scalar::CodecOriginScalarForm, impl super::codec_origin_scalar::CodecOriginScalarForm>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
 }
 
-impl<T: CodecOriginChoiceEnvelopeSource + ?Sized> CodecOriginChoiceEnvelopeSource for &T {
+impl<T: CodecOriginChoiceEnvelopeForm + ?Sized> CodecOriginChoiceEnvelopeForm for &T {
 }
 
-impl<T: CodecOriginChoiceSource + ?Sized> CodecOriginChoiceSource for &T {
-    fn body(&self) -> CodecOriginChoiceVariantSource<'_, impl super::codec_origin_leaf::CodecOriginLeafSource, impl super::codec_origin_scalar::CodecOriginScalarSource, impl super::codec_origin_scalar::CodecOriginScalarSource> {
+impl<T: CodecOriginChoiceForm + ?Sized> CodecOriginChoiceForm for &T {
+    fn body(&self) -> CodecOriginChoiceVariantForm<'_, impl super::codec_origin_leaf::CodecOriginLeafForm, impl super::codec_origin_scalar::CodecOriginScalarForm, impl super::codec_origin_scalar::CodecOriginScalarForm> {
         (**self).body()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
     }
 }
 
-/// The arm of `CodecOriginChoice`'s variant that CodecOriginChoiceParts holds.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub enum CodecOriginChoicePartsBody<'a> {
-    CodecOriginLeaf(&'a super::codec_origin_leaf::CodecOriginLeafParts<'a>),
-    CodecOriginScalar(&'a super::codec_origin_scalar::CodecOriginScalarParts),
-    /// The tag the grammar could not name, and the body it holds.
-    Default { tag: CodecOriginChoiceUnknownTag, body: &'a super::codec_origin_scalar::CodecOriginScalarParts },
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecOriginChoice` says beside the arm of its variant: its presented
+/// fields, each in the type its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecOriginChoiceParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecOriginChoiceEnvelopeSource {
 }
 
-/// A value of `CodecOriginChoice` held in the types a caller already has: a source
-/// ([`CodecOriginChoiceSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// What a value of `CodecOriginChoice` says: its presented fields ([`CodecOriginChoiceEnvelopeSource`]) and
+/// the arm of its variant it holds, as its parts hold it.
+pub trait CodecOriginChoiceSource: CodecOriginChoiceEnvelopeSource {
+    /// The arm of the variant this value holds.
+    fn body(&self) -> CodecOriginChoicePartsBody<'_>;
+}
+
+/// The arm of `CodecOriginChoice`'s variant that [`CodecOriginChoiceParts`] holds, its body in place.
+// The arms hold bodies of different sizes in place, as the value's enum
+// does, which a table reads by its layout.
+#[allow(dead_code, clippy::large_enum_variant)]
+#[repr(C, u8)]
+#[derive(Debug, Clone)]
+pub enum CodecOriginChoicePartsBody<'a> {
+    CodecOriginLeaf(super::codec_origin_leaf::CodecOriginLeafParts<'a>) = 0,
+    CodecOriginScalar(super::codec_origin_scalar::CodecOriginScalarParts) = 1,
+    /// The tag the grammar could not name, and the body it holds.
+    Default { tag: CodecOriginChoiceUnknownTag, body: super::codec_origin_scalar::CodecOriginScalarParts } = 2,
+}
+
+/// A value of `CodecOriginChoice` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecOriginChoiceParts<'a> {
     /// The arm of the variant this value holds.
     pub body: CodecOriginChoicePartsBody<'a>,
 }
 
 /// The fields of [`CodecOriginChoiceParts`] beside the arm of the variant, in the same
-/// types: a source of what a value of `CodecOriginChoice` says beside its arm
-/// ([`CodecOriginChoiceEnvelopeSource`]), which the entry of an arm is handed with that
-/// arm's body (docs/adr/0171).
+/// types: what the entry of an arm is handed with that arm's body
+/// (docs/adr/0171).
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecOriginChoiceEnvelopeParts {
 }
 
-impl<'a> CodecOriginChoiceEnvelopeSource for CodecOriginChoiceParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecOriginChoiceParts<'a> {}
+
+impl ::sce_forge_runtime::__private::Form for CodecOriginChoiceEnvelopeParts {}
+
+impl<'a> CodecOriginChoiceEnvelopeForm for CodecOriginChoiceParts<'a> {
 }
 
-impl<'a> CodecOriginChoiceSource for CodecOriginChoiceParts<'a> {
-    fn body(&self) -> CodecOriginChoiceVariantSource<'_, impl super::codec_origin_leaf::CodecOriginLeafSource, impl super::codec_origin_scalar::CodecOriginScalarSource, impl super::codec_origin_scalar::CodecOriginScalarSource> {
+impl<'a> CodecOriginChoiceForm for CodecOriginChoiceParts<'a> {
+    fn body(&self) -> CodecOriginChoiceVariantForm<'_, impl super::codec_origin_leaf::CodecOriginLeafForm, impl super::codec_origin_scalar::CodecOriginScalarForm, impl super::codec_origin_scalar::CodecOriginScalarForm> {
         match &self.body {
-            CodecOriginChoicePartsBody::CodecOriginLeaf(_b) => CodecOriginChoiceVariantSource::CodecOriginLeaf(*_b),
-            CodecOriginChoicePartsBody::CodecOriginScalar(_b) => CodecOriginChoiceVariantSource::CodecOriginScalar(*_b),
-            CodecOriginChoicePartsBody::Default { tag, body } => CodecOriginChoiceVariantSource::Default { tag: *tag, body: *body },
+            CodecOriginChoicePartsBody::CodecOriginLeaf(_b) => CodecOriginChoiceVariantForm::CodecOriginLeaf(_b),
+            CodecOriginChoicePartsBody::CodecOriginScalar(_b) => CodecOriginChoiceVariantForm::CodecOriginScalar(_b),
+            CodecOriginChoicePartsBody::Default { tag, body } => CodecOriginChoiceVariantForm::Default { tag: *tag, body },
+        }
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecOriginChoiceWire::write_printed(self, w)
+    }
+}
+
+impl CodecOriginChoiceEnvelopeForm for CodecOriginChoiceEnvelopeParts {
+}
+
+#[allow(dead_code)]
+impl<'a> CodecOriginChoiceParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecOriginChoiceSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecOriginChoiceSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            body: src.body(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecOriginChoiceWire::encode_form(self, w)
+    }
+}
+
+#[allow(dead_code)]
+impl CodecOriginChoiceEnvelopeParts {
+    /// The parts of what `src` says, each accessor of [`CodecOriginChoiceEnvelopeSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecOriginChoiceEnvelopeSource + ?Sized>(_src: &S) -> Self {
+        Self {
         }
     }
 }
 
-impl CodecOriginChoiceEnvelopeSource for CodecOriginChoiceEnvelopeParts {
+impl<S: CodecOriginChoiceWrite> ::sce_forge_runtime::__private::Form for CodecOriginChoiceOwned<S> {}
+
+impl<S: CodecOriginChoiceWrite> CodecOriginChoiceEnvelopeForm for CodecOriginChoiceOwned<S> {
 }
 
-impl<S: CodecOriginChoiceStorage> CodecOriginChoiceEnvelopeSource for CodecOriginChoiceOwned<S> {
-}
-
-impl<S: CodecOriginChoiceStorage> CodecOriginChoiceSource for CodecOriginChoiceOwned<S> {
-    fn body(&self) -> CodecOriginChoiceVariantSource<'_, impl super::codec_origin_leaf::CodecOriginLeafSource, impl super::codec_origin_scalar::CodecOriginScalarSource, impl super::codec_origin_scalar::CodecOriginScalarSource> {
+impl<S: CodecOriginChoiceWrite> CodecOriginChoiceForm for CodecOriginChoiceOwned<S> {
+    fn body(&self) -> CodecOriginChoiceVariantForm<'_, impl super::codec_origin_leaf::CodecOriginLeafForm, impl super::codec_origin_scalar::CodecOriginScalarForm, impl super::codec_origin_scalar::CodecOriginScalarForm> {
         match &self.body {
-            CodecOriginChoiceOwnedVariant::CodecOriginLeaf(_b) => CodecOriginChoiceVariantSource::CodecOriginLeaf(_b),
-            CodecOriginChoiceOwnedVariant::CodecOriginScalar(_b) => CodecOriginChoiceVariantSource::CodecOriginScalar(_b),
-            CodecOriginChoiceOwnedVariant::Default { tag, body } => CodecOriginChoiceVariantSource::Default { tag: *tag, body },
+            CodecOriginChoiceOwnedVariant::CodecOriginLeaf(_b) => CodecOriginChoiceVariantForm::CodecOriginLeaf(_b),
+            CodecOriginChoiceOwnedVariant::CodecOriginScalar(_b) => CodecOriginChoiceVariantForm::CodecOriginScalar(_b),
+            CodecOriginChoiceOwnedVariant::Default { tag, body } => CodecOriginChoiceVariantForm::Default { tag: *tag, body },
         }
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecOriginChoiceWire::write_printed(self, w)
     }
 }
 
-/// The codec `CodecOriginChoice` itself: what writes a value read through
-/// [`CodecOriginChoiceSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecOriginChoice` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecOriginChoiceParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecOriginChoiceWire;
 
 #[allow(dead_code)]
 impl CodecOriginChoiceWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecOriginChoice::encode` writes for the value it holds, read through
-    /// [`CodecOriginChoiceSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecOriginChoice::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecOriginChoiceSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecOriginChoiceForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// The tag of the arm `src` holds ([`CodecOriginChoiceVariantSource::tag`]).
-    pub fn tag_of<S: CodecOriginChoiceSource + ?Sized>(src: &S) -> u8 {
+    /// The tag of the arm `src` holds ([`CodecOriginChoiceVariantForm::tag`]).
+    pub fn tag_of<S: CodecOriginChoiceForm + ?Sized>(src: &S) -> u8 {
         src.body().tag()
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecOriginChoiceSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecOriginChoiceForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _d_tag: u8 = src.body().tag();
         w.write_u8(_d_tag)?;
         match src.body() {
-            CodecOriginChoiceVariantSource::CodecOriginLeaf(_b) => super::codec_origin_leaf::CodecOriginLeafWire::write_source(_b, w)?,
-            CodecOriginChoiceVariantSource::CodecOriginScalar(_b) => super::codec_origin_scalar::CodecOriginScalarWire::write_source(_b, w)?,
-            CodecOriginChoiceVariantSource::Default { body: _b, .. } => super::codec_origin_scalar::CodecOriginScalarWire::write_source(_b, w)?,
+            CodecOriginChoiceVariantForm::CodecOriginLeaf(_b) => super::codec_origin_leaf::CodecOriginLeafForm::write_form(_b, w)?,
+            CodecOriginChoiceVariantForm::CodecOriginScalar(_b) => super::codec_origin_scalar::CodecOriginScalarForm::write_form(_b, w)?,
+            CodecOriginChoiceVariantForm::Default { body: _b, .. } => super::codec_origin_scalar::CodecOriginScalarForm::write_form(_b, w)?,
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecOriginChoiceSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecOriginChoiceForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecOriginChoiceVariantSource::CodecOriginLeaf`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecOriginChoicePartsBody::CodecOriginLeaf`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_origin_leaf<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_leaf::CodecOriginLeafSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_origin_leaf<K: SceSink>(src: &CodecOriginChoiceEnvelopeParts, body: &super::codec_origin_leaf::CodecOriginLeafParts<'_>, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_origin_leaf(src, body, w)
     }
 
     /// [`Self::encode_codec_origin_leaf`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_origin_leaf<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_leaf::CodecOriginLeafSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_origin_leaf<K: SceSink>(src: &CodecOriginChoiceEnvelopeParts, body: &super::codec_origin_leaf::CodecOriginLeafParts<'_>, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         let _d_tag: u8 = 1;
         w.write_u8(_d_tag)?;
-        super::codec_origin_leaf::CodecOriginLeafWire::write_source(body, w)?;
+        super::codec_origin_leaf::CodecOriginLeafForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_origin_leaf`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_origin_leaf<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_leaf::CodecOriginLeafSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_origin_leaf(src: &CodecOriginChoiceEnvelopeParts, body: &super::codec_origin_leaf::CodecOriginLeafParts<'_>) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_origin_leaf(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecOriginChoiceVariantSource::CodecOriginScalar`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecOriginChoicePartsBody::CodecOriginScalar`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_origin_scalar<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_origin_scalar<K: SceSink>(src: &CodecOriginChoiceEnvelopeParts, body: &super::codec_origin_scalar::CodecOriginScalarParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_origin_scalar(src, body, w)
     }
 
     /// [`Self::encode_codec_origin_scalar`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_origin_scalar<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_origin_scalar<K: SceSink>(src: &CodecOriginChoiceEnvelopeParts, body: &super::codec_origin_scalar::CodecOriginScalarParts, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         let _d_tag: u8 = 2;
         w.write_u8(_d_tag)?;
-        super::codec_origin_scalar::CodecOriginScalarWire::write_source(body, w)?;
+        super::codec_origin_scalar::CodecOriginScalarForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_origin_scalar`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_origin_scalar<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_origin_scalar(src: &CodecOriginChoiceEnvelopeParts, body: &super::codec_origin_scalar::CodecOriginScalarParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_origin_scalar(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
     /// the default arm, whose tag is `tag`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, tag: CodecOriginChoiceUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<K: SceSink>(src: &CodecOriginChoiceEnvelopeParts, tag: CodecOriginChoiceUnknownTag, body: &super::codec_origin_scalar::CodecOriginScalarParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, tag, body, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, tag: CodecOriginChoiceUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<K: SceSink>(src: &CodecOriginChoiceEnvelopeParts, tag: CodecOriginChoiceUnknownTag, body: &super::codec_origin_scalar::CodecOriginScalarParts, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         let _d_tag: u8 = tag.get();
         w.write_u8(_d_tag)?;
-        super::codec_origin_scalar::CodecOriginScalarWire::write_source(body, w)?;
+        super::codec_origin_scalar::CodecOriginScalarForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_default<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized>(src: &S, tag: CodecOriginChoiceUnknownTag, body: &B) -> usize {
+    pub fn count_default(src: &CodecOriginChoiceEnvelopeParts, tag: CodecOriginChoiceUnknownTag, body: &super::codec_origin_scalar::CodecOriginScalarParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_default(src, tag, body, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecOriginChoiceSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecOriginChoiceWire {
+impl<S: CodecOriginChoiceForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecOriginChoiceWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecOriginChoiceForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecOriginChoiceWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecOriginChoiceSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecOriginChoiceForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -615,9 +700,9 @@ impl CodecOriginChoiceWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecOriginChoiceSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecOriginChoiceForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecOriginChoiceForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

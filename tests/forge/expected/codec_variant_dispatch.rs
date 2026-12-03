@@ -217,7 +217,7 @@ impl CodecVariantDispatch {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecVariantDispatchWire::encode_source(self, w)
+        CodecVariantDispatchWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -247,13 +247,13 @@ impl CodecVariantDispatch {
 // A default arm's tag is read by the codec that embeds this one and
 // derives its own carrier bits from the arm, which not every build uses.
 #[allow(dead_code)]
-pub enum CodecVariantDispatchVariantSource<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> {
+pub enum CodecVariantDispatchVariantForm<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> {
     CodecVariantSessionOpen(&'s A0),
     CodecVariantSessionClose(&'s A1),
     Default { tag: CodecVariantDispatchUnknownTag, body: &'s D },
 }
 
-impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecVariantDispatchVariantSource<'s, A0, A1, D> {
+impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecVariantDispatchVariantForm<'s, A0, A1, D> {
     /// The tag of the arm this is: the value the document gives a known
     /// arm, and the tag a default arm holds. It is the tag the encode
     /// writes, or the one a caller hands the decode for a variant whose
@@ -267,237 +267,320 @@ impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecVariantDispatchVariantSource<'s
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// What a form of `CodecVariantDispatch` says beside the arm of its variant: its presented
+/// fields, which the entry of an arm (`CodecVariantDispatchWire::encode_{arm}`) reads
+/// apart from the arm's body (docs/adr/0171).
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecVariantDispatchSource`], by filling the
+/// parts ([`CodecVariantDispatchParts::of`]).
+#[doc(hidden)]
+pub trait CodecVariantDispatchEnvelopeForm: ::sce_forge_runtime::__private::Form {
+}
+
+/// The forms of `CodecVariantDispatch` its printed body writes: their fields
+/// ([`CodecVariantDispatchEnvelopeForm`]) and the arm of the variant each holds, written by the
+/// form the build gives the codec.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecVariantDispatchSource`], by filling the
+/// parts ([`CodecVariantDispatchParts::of`]).
+#[doc(hidden)]
+pub trait CodecVariantDispatchForm: CodecVariantDispatchEnvelopeForm {
+    /// The arm of the variant this value holds.
+    fn body(&self) -> CodecVariantDispatchVariantForm<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecVariantDispatchEnvelopeForm + ?Sized> CodecVariantDispatchEnvelopeForm for &T {
+}
+
+impl<T: CodecVariantDispatchForm + ?Sized> CodecVariantDispatchForm for &T {
+    fn body(&self) -> CodecVariantDispatchVariantForm<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm> {
+        (**self).body()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecVariantDispatch` says beside the arm of its variant: its
-/// presented fields. A length, a count or the flag a gated field is
-/// announced by is not among them; the encode computes those from what
-/// is. The entry of an arm (`CodecVariantDispatchWire::encode_{arm}`) reads them here
-/// and the arm's body apart (docs/adr/0171).
+/// What a value of `CodecVariantDispatch` says beside the arm of its variant: its presented
+/// fields, each in the type its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecVariantDispatchParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecVariantDispatchEnvelopeSource {
 }
 
-/// What a value of `CodecVariantDispatch` says: its presented fields
-/// ([`CodecVariantDispatchEnvelopeSource`]) and the arm of its variant it holds. A length, a
-/// count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is
-/// ([`CodecVariantDispatchWire::encode_source`]).
+/// What a value of `CodecVariantDispatch` says: its presented fields ([`CodecVariantDispatchEnvelopeSource`]) and
+/// the arm of its variant it holds, as its parts hold it.
 pub trait CodecVariantDispatchSource: CodecVariantDispatchEnvelopeSource {
     /// The arm of the variant this value holds.
-    fn body(&self) -> CodecVariantDispatchVariantSource<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource>;
+    fn body(&self) -> CodecVariantDispatchPartsBody;
 }
 
-impl<T: CodecVariantDispatchEnvelopeSource + ?Sized> CodecVariantDispatchEnvelopeSource for &T {
-}
-
-impl<T: CodecVariantDispatchSource + ?Sized> CodecVariantDispatchSource for &T {
-    fn body(&self) -> CodecVariantDispatchVariantSource<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource> {
-        (**self).body()
-    }
-}
-
-/// The arm of `CodecVariantDispatch`'s variant that CodecVariantDispatchParts holds.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub enum CodecVariantDispatchPartsBody<'a> {
-    CodecVariantSessionOpen(&'a super::codec_variant_session_open::CodecVariantSessionOpenParts),
-    CodecVariantSessionClose(&'a super::codec_variant_session_close::CodecVariantSessionCloseParts),
+/// The arm of `CodecVariantDispatch`'s variant that [`CodecVariantDispatchParts`] holds, its body in place.
+// The arms hold bodies of different sizes in place, as the value's enum
+// does, which a table reads by its layout.
+#[allow(dead_code, clippy::large_enum_variant)]
+#[repr(C, u8)]
+#[derive(Debug, Clone)]
+pub enum CodecVariantDispatchPartsBody {
+    CodecVariantSessionOpen(super::codec_variant_session_open::CodecVariantSessionOpenParts) = 0,
+    CodecVariantSessionClose(super::codec_variant_session_close::CodecVariantSessionCloseParts) = 1,
     /// The tag the grammar could not name, and the body it holds.
-    Default { tag: CodecVariantDispatchUnknownTag, body: &'a super::codec_variant_session_close::CodecVariantSessionCloseParts },
+    Default { tag: CodecVariantDispatchUnknownTag, body: super::codec_variant_session_close::CodecVariantSessionCloseParts } = 2,
 }
 
-/// A value of `CodecVariantDispatch` held in the types a caller already has: a source
-/// ([`CodecVariantDispatchSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecVariantDispatch` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub struct CodecVariantDispatchParts<'a> {
+#[repr(C)]
+#[derive(Debug, Clone)]
+pub struct CodecVariantDispatchParts {
     /// The arm of the variant this value holds.
-    pub body: CodecVariantDispatchPartsBody<'a>,
+    pub body: CodecVariantDispatchPartsBody,
 }
 
 /// The fields of [`CodecVariantDispatchParts`] beside the arm of the variant, in the same
-/// types: a source of what a value of `CodecVariantDispatch` says beside its arm
-/// ([`CodecVariantDispatchEnvelopeSource`]), which the entry of an arm is handed with that
-/// arm's body (docs/adr/0171).
+/// types: what the entry of an arm is handed with that arm's body
+/// (docs/adr/0171).
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecVariantDispatchEnvelopeParts {
 }
 
-impl<'a> CodecVariantDispatchEnvelopeSource for CodecVariantDispatchParts<'a> {
+impl ::sce_forge_runtime::__private::Form for CodecVariantDispatchParts {}
+
+impl ::sce_forge_runtime::__private::Form for CodecVariantDispatchEnvelopeParts {}
+
+impl CodecVariantDispatchEnvelopeForm for CodecVariantDispatchParts {
 }
 
-impl<'a> CodecVariantDispatchSource for CodecVariantDispatchParts<'a> {
-    fn body(&self) -> CodecVariantDispatchVariantSource<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource> {
+impl CodecVariantDispatchForm for CodecVariantDispatchParts {
+    fn body(&self) -> CodecVariantDispatchVariantForm<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm> {
         match &self.body {
-            CodecVariantDispatchPartsBody::CodecVariantSessionOpen(_b) => CodecVariantDispatchVariantSource::CodecVariantSessionOpen(*_b),
-            CodecVariantDispatchPartsBody::CodecVariantSessionClose(_b) => CodecVariantDispatchVariantSource::CodecVariantSessionClose(*_b),
-            CodecVariantDispatchPartsBody::Default { tag, body } => CodecVariantDispatchVariantSource::Default { tag: *tag, body: *body },
+            CodecVariantDispatchPartsBody::CodecVariantSessionOpen(_b) => CodecVariantDispatchVariantForm::CodecVariantSessionOpen(_b),
+            CodecVariantDispatchPartsBody::CodecVariantSessionClose(_b) => CodecVariantDispatchVariantForm::CodecVariantSessionClose(_b),
+            CodecVariantDispatchPartsBody::Default { tag, body } => CodecVariantDispatchVariantForm::Default { tag: *tag, body },
+        }
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantDispatchWire::write_printed(self, w)
+    }
+}
+
+impl CodecVariantDispatchEnvelopeForm for CodecVariantDispatchEnvelopeParts {
+}
+
+#[allow(dead_code)]
+impl CodecVariantDispatchParts {
+    /// The parts of what `src` says, each accessor of [`CodecVariantDispatchSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecVariantDispatchSource + ?Sized>(src: &S) -> Self {
+        Self {
+            body: src.body(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantDispatchWire::encode_form(self, w)
+    }
+}
+
+#[allow(dead_code)]
+impl CodecVariantDispatchEnvelopeParts {
+    /// The parts of what `src` says, each accessor of [`CodecVariantDispatchEnvelopeSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecVariantDispatchEnvelopeSource + ?Sized>(_src: &S) -> Self {
+        Self {
         }
     }
 }
 
-impl CodecVariantDispatchEnvelopeSource for CodecVariantDispatchEnvelopeParts {
+impl ::sce_forge_runtime::__private::Form for CodecVariantDispatch {}
+
+impl CodecVariantDispatchEnvelopeForm for CodecVariantDispatch {
 }
 
-impl CodecVariantDispatchEnvelopeSource for CodecVariantDispatch {
-}
-
-impl CodecVariantDispatchSource for CodecVariantDispatch {
-    fn body(&self) -> CodecVariantDispatchVariantSource<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource, impl super::codec_variant_session_close::CodecVariantSessionCloseSource> {
+impl CodecVariantDispatchForm for CodecVariantDispatch {
+    fn body(&self) -> CodecVariantDispatchVariantForm<'_, impl super::codec_variant_session_open::CodecVariantSessionOpenForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm, impl super::codec_variant_session_close::CodecVariantSessionCloseForm> {
         match &self.body {
-            CodecVariantDispatchVariant::CodecVariantSessionOpen(_b) => CodecVariantDispatchVariantSource::CodecVariantSessionOpen(_b),
-            CodecVariantDispatchVariant::CodecVariantSessionClose(_b) => CodecVariantDispatchVariantSource::CodecVariantSessionClose(_b),
-            CodecVariantDispatchVariant::Default { tag, body } => CodecVariantDispatchVariantSource::Default { tag: *tag, body },
+            CodecVariantDispatchVariant::CodecVariantSessionOpen(_b) => CodecVariantDispatchVariantForm::CodecVariantSessionOpen(_b),
+            CodecVariantDispatchVariant::CodecVariantSessionClose(_b) => CodecVariantDispatchVariantForm::CodecVariantSessionClose(_b),
+            CodecVariantDispatchVariant::Default { tag, body } => CodecVariantDispatchVariantForm::Default { tag: *tag, body },
         }
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantDispatchWire::write_printed(self, w)
     }
 }
 
-/// The codec `CodecVariantDispatch` itself: what writes a value read through
-/// [`CodecVariantDispatchSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecVariantDispatch` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecVariantDispatchParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecVariantDispatchWire;
 
 #[allow(dead_code)]
 impl CodecVariantDispatchWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecVariantDispatch::encode` writes for the value it holds, read through
-    /// [`CodecVariantDispatchSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecVariantDispatch::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecVariantDispatchSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecVariantDispatchForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// The tag of the arm `src` holds ([`CodecVariantDispatchVariantSource::tag`]).
-    pub fn tag_of<S: CodecVariantDispatchSource + ?Sized>(src: &S) -> u8 {
+    /// The tag of the arm `src` holds ([`CodecVariantDispatchVariantForm::tag`]).
+    pub fn tag_of<S: CodecVariantDispatchForm + ?Sized>(src: &S) -> u8 {
         src.body().tag()
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecVariantDispatchSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecVariantDispatchForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _d_msg_id: u8 = src.body().tag();
         w.write_u8(_d_msg_id)?;
         match src.body() {
-            CodecVariantDispatchVariantSource::CodecVariantSessionOpen(_b) => super::codec_variant_session_open::CodecVariantSessionOpenWire::write_source(_b, w)?,
-            CodecVariantDispatchVariantSource::CodecVariantSessionClose(_b) => super::codec_variant_session_close::CodecVariantSessionCloseWire::write_source(_b, w)?,
-            CodecVariantDispatchVariantSource::Default { body: _b, .. } => super::codec_variant_session_close::CodecVariantSessionCloseWire::write_source(_b, w)?,
+            CodecVariantDispatchVariantForm::CodecVariantSessionOpen(_b) => super::codec_variant_session_open::CodecVariantSessionOpenForm::write_form(_b, w)?,
+            CodecVariantDispatchVariantForm::CodecVariantSessionClose(_b) => super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(_b, w)?,
+            CodecVariantDispatchVariantForm::Default { body: _b, .. } => super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(_b, w)?,
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecVariantDispatchSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecVariantDispatchForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecVariantDispatchVariantSource::CodecVariantSessionOpen`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecVariantDispatchPartsBody::CodecVariantSessionOpen`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_session_open<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_open::CodecVariantSessionOpenSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_session_open<K: SceSink>(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_open::CodecVariantSessionOpenParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_session_open(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_session_open`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_session_open<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_open::CodecVariantSessionOpenSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_session_open<K: SceSink>(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_open::CodecVariantSessionOpenParts, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         let _d_msg_id: u8 = 1;
         w.write_u8(_d_msg_id)?;
-        super::codec_variant_session_open::CodecVariantSessionOpenWire::write_source(body, w)?;
+        super::codec_variant_session_open::CodecVariantSessionOpenForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_variant_session_open`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_variant_session_open<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_open::CodecVariantSessionOpenSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_variant_session_open(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_open::CodecVariantSessionOpenParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_variant_session_open(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecVariantDispatchVariantSource::CodecVariantSessionClose`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecVariantDispatchPartsBody::CodecVariantSessionClose`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_session_close<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_close::CodecVariantSessionCloseSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_session_close<K: SceSink>(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_session_close(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_session_close`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_session_close<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_close::CodecVariantSessionCloseSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_session_close<K: SceSink>(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         let _d_msg_id: u8 = 2;
         w.write_u8(_d_msg_id)?;
-        super::codec_variant_session_close::CodecVariantSessionCloseWire::write_source(body, w)?;
+        super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_variant_session_close`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_variant_session_close<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_close::CodecVariantSessionCloseSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_variant_session_close(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_variant_session_close(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
     /// the default arm, whose tag is `tag`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_close::CodecVariantSessionCloseSource + ?Sized, K: SceSink>(src: &S, tag: CodecVariantDispatchUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<K: SceSink>(src: &CodecVariantDispatchEnvelopeParts, tag: CodecVariantDispatchUnknownTag, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, tag, body, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_close::CodecVariantSessionCloseSource + ?Sized, K: SceSink>(src: &S, tag: CodecVariantDispatchUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<K: SceSink>(src: &CodecVariantDispatchEnvelopeParts, tag: CodecVariantDispatchUnknownTag, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         let _d_msg_id: u8 = tag.get();
         w.write_u8(_d_msg_id)?;
-        super::codec_variant_session_close::CodecVariantSessionCloseWire::write_source(body, w)?;
+        super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_default<S: CodecVariantDispatchEnvelopeSource + ?Sized, B: super::codec_variant_session_close::CodecVariantSessionCloseSource + ?Sized>(src: &S, tag: CodecVariantDispatchUnknownTag, body: &B) -> usize {
+    pub fn count_default(src: &CodecVariantDispatchEnvelopeParts, tag: CodecVariantDispatchUnknownTag, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_default(src, tag, body, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecVariantDispatchSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecVariantDispatchWire {
+impl<S: CodecVariantDispatchForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecVariantDispatchWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecVariantDispatchForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecVariantDispatchWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecVariantDispatchSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecVariantDispatchForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -505,9 +588,9 @@ impl CodecVariantDispatchWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecVariantDispatchSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecVariantDispatchForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecVariantDispatchForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

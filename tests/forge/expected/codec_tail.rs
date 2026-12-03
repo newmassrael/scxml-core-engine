@@ -88,12 +88,14 @@ pub trait CodecTailStated: CodecTailStorage + ::sce_forge_runtime::table::Stated
 impl<S: CodecTailStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecTailPayloadField>> CodecTailStated for S {}
 
 /// What an encode of `CodecTailIn` asks of a storage profile beside
-/// CodecTailStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecTailStated, docs/adr/0180, D2).
+/// CodecTailStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecTailStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecTailWrite: CodecTailStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecTailIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -103,7 +105,7 @@ pub trait CodecTailWrite: CodecTailStorage {
 impl<S: CodecTailStorage> CodecTailWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecTailIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecTailWire::encode_source(value, w)
+        CodecTailWire::write_printed(value, w)
     }
 }
 // `CodecTailIn<S>` is the one value this codec has, at the storage
@@ -233,7 +235,7 @@ impl<S: CodecTailStorage> CodecTailIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecTailWrite {
-        CodecTailWire::encode_source(self, w)
+        CodecTailWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -256,63 +258,113 @@ impl<S: CodecTailStorage> CodecTailIn<S> {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecTail` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecTailWire::encode_source`]).
-pub trait CodecTailSource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecTail` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecTailSource`], by filling the
+/// parts ([`CodecTailParts::of`]).
+#[doc(hidden)]
+pub trait CodecTailForm: ::sce_forge_runtime::__private::Form {
     /// The `msgId` field.
     fn msg_id(&self) -> u8;
     /// The `status` field.
     fn status(&self) -> u8;
     /// The `payload` field.
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 32>;
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+
+    /// The value read into the parts ([`CodecTailParts`]), handed to `then`: the
+    /// one form the printed body of a codec that lowers its values writes
+    /// (docs/adr/0058).
+    fn lowered<R>(&self, then: impl FnOnce(&CodecTailParts<'_>) -> R) -> R;
 }
 
-impl<T: CodecTailSource + ?Sized> CodecTailSource for &T {
+impl<T: CodecTailForm + ?Sized> CodecTailForm for &T {
     fn msg_id(&self) -> u8 {
         (**self).msg_id()
     }
     fn status(&self) -> u8 {
         (**self).status()
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 32> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32> {
         (**self).payload()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecTailParts<'_>) -> R) -> R {
+        (**self).lowered(then)
     }
 }
 
-/// A value of `CodecTail` held in the types a caller already has: a source
-/// ([`CodecTailSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecTail` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecTailParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecTailSource {
+    /// The `msgId` field.
+    fn msg_id(&self) -> u8;
+    /// The `status` field.
+    fn status(&self) -> u8;
+    /// The `payload` field.
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 32>;
+}
+
+/// A value of `CodecTail` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecTailParts<'a> {
     /// The `msgId` field.
     pub msg_id: u8,
     /// The `status` field.
     pub status: u8,
     /// The `payload` field.
-    pub payload: ::sce_forge_runtime::codec::Bytes<'a, 32>,
+    pub payload: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 32>,
 }
 
-impl<'a> CodecTailSource for CodecTailParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecTailParts<'a> {}
+
+impl<'a> CodecTailForm for CodecTailParts<'a> {
     fn msg_id(&self) -> u8 {
         self.msg_id
     }
     fn status(&self) -> u8 {
         self.status
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 32> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32> {
         self.payload
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecTailWire::write_printed(self, w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecTailParts<'_>) -> R) -> R {
+        then(self)
     }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecTailParts<'a> {
     /// The parts of what `src` says, each accessor of [`CodecTailSource`] read
-    /// once: the one form a codec that holds this one writes it from,
-    /// whatever form the value it is handed is in (docs/adr/0058).
-    #[doc(hidden)]
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
     pub fn of<S: CodecTailSource + ?Sized>(src: &'a S) -> Self {
         Self {
             msg_id: src.msg_id(),
@@ -320,72 +372,98 @@ impl<'a> CodecTailParts<'a> {
             payload: src.payload(),
         }
     }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecTailWire::encode_form(self, w)
+    }
 }
 
-impl<S: CodecTailStorage> CodecTailSource for CodecTailOwned<S> {
+impl<S: CodecTailWrite> ::sce_forge_runtime::__private::Form for CodecTailOwned<S> {}
+
+impl<S: CodecTailWrite> CodecTailForm for CodecTailOwned<S> {
     fn msg_id(&self) -> u8 {
         self.msg_id
     }
     fn status(&self) -> u8 {
         self.status
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 32> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32> {
         self.payload.as_bytes()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecTailWire::write_printed(self, w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecTailParts<'_>) -> R) -> R {
+        let _r_payload = self.payload.as_bytes();
+        then(&CodecTailParts { msg_id: self.msg_id, status: self.status, payload: ::sce_forge_runtime::codec::Bounded::lent(&_r_payload), })
     }
 }
 
-/// The codec `CodecTail` itself: what writes a value read through
-/// [`CodecTailSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecTail` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecTailParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecTailWire;
 
 #[allow(dead_code)]
 impl CodecTailWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecTail::encode` writes for the value it holds, read through
-    /// [`CodecTailSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecTail::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecTailSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecTailForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
+    /// `src` is read once into its parts, whatever form it is in, and the
+    /// wire is written from that one form (`write_parts`).
     #[doc(hidden)]
-    pub fn write_source<S: CodecTailSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecTailForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        src.lowered(|_p| Self::write_parts(_p, w))
+    }
+
+    /// The wire of `src`, the one form every form of this codec is read
+    /// into: one writer for each sink, however many forms are written.
+    fn write_parts<K: SceSink>(src: &CodecTailParts<'_>, w: &mut K) -> Result<(), K::Error> {
         w.write_u8(src.msg_id())?;
         w.write_u8(src.status())?;
         src.payload().write_to(w)?;
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecTailSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecTailForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecTailSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecTailWire {
+impl<S: CodecTailForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecTailWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecTailForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecTailWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecTailSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecTailForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -393,9 +471,9 @@ impl CodecTailWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecTailSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecTailForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecTailForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

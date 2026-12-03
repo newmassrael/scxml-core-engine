@@ -179,7 +179,7 @@ impl CodecChainPrevEntry {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecChainPrevEntryWire::encode_source(self, w)
+        CodecChainPrevEntryWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -245,20 +245,38 @@ impl CodecChainPrevEntryOverrides {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecChainPrevEntry` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecChainPrevEntryWire::encode_source`]).
-pub trait CodecChainPrevEntrySource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecChainPrevEntry` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecChainPrevEntrySource`], by filling the
+/// parts ([`CodecChainPrevEntryParts::of`]).
+#[doc(hidden)]
+pub trait CodecChainPrevEntryForm: ::sce_forge_runtime::__private::Form {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The `tag` field.
     fn tag(&self) -> Option<u8>;
     /// The fields `after_marker` decides, held together (docs/adr/0065 §6 R4).
     fn after_marker(&self) -> CodecChainPrevEntryAfterMarker;
+
+    /// [`Self::write_form`] with the flags a parent sets in place of the
+    /// ones the value holds.
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        self.write_form_in(w, &CodecChainPrevEntryOverrides::default())
+    }
 }
 
-impl<T: CodecChainPrevEntrySource + ?Sized> CodecChainPrevEntrySource for &T {
+impl<T: CodecChainPrevEntryForm + ?Sized> CodecChainPrevEntryForm for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
@@ -268,35 +286,48 @@ impl<T: CodecChainPrevEntrySource + ?Sized> CodecChainPrevEntrySource for &T {
     fn after_marker(&self) -> CodecChainPrevEntryAfterMarker {
         (**self).after_marker()
     }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error> {
+        (**self).write_form_in(w, over)
+    }
 }
 
-/// A value of `CodecChainPrevEntry` held in the types a caller already has: a source
-/// ([`CodecChainPrevEntrySource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecChainPrevEntry` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecChainPrevEntryParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecChainPrevEntrySource {
+    /// The `header` field.
+    fn header(&self) -> u8;
+    /// The `tag` field.
+    fn tag(&self) -> Option<u8>;
+    /// The fields `after_marker` decides, held together (docs/adr/0065 §6 R4).
+    fn after_marker(&self) -> CodecChainPrevEntryAfterMarker;
+}
+
+/// A value of `CodecChainPrevEntry` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecChainPrevEntryParts {
     /// The `header` field.
     pub header: u8,
     /// The `tag` field.
-    pub tag: Option<u8>,
+    pub tag: ::sce_forge_runtime::codec::Maybe<u8>,
     /// The fields `after_marker` decides, held together (docs/adr/0065 §6 R4).
     pub after_marker: CodecChainPrevEntryAfterMarker,
 }
 
-impl CodecChainPrevEntrySource for CodecChainPrevEntryParts {
-    fn after_marker(&self) -> CodecChainPrevEntryAfterMarker {
-        self.after_marker
-    }
-    fn header(&self) -> u8 {
-        self.header
-    }
-    fn tag(&self) -> Option<u8> {
-        self.tag
-    }
-}
+impl ::sce_forge_runtime::__private::Form for CodecChainPrevEntryParts {}
 
-impl CodecChainPrevEntrySource for CodecChainPrevEntry {
+impl CodecChainPrevEntryForm for CodecChainPrevEntryParts {
     fn after_marker(&self) -> CodecChainPrevEntryAfterMarker {
         self.after_marker
     }
@@ -306,50 +337,94 @@ impl CodecChainPrevEntrySource for CodecChainPrevEntry {
     fn tag(&self) -> Option<u8> {
         self.tag.as_option().copied()
     }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error> {
+        CodecChainPrevEntryWire::write_printed_in(self, w, over)
+    }
 }
 
-/// The codec `CodecChainPrevEntry` itself: what writes a value read through
-/// [`CodecChainPrevEntrySource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+#[allow(dead_code)]
+impl CodecChainPrevEntryParts {
+    /// The parts of what `src` says, each accessor of [`CodecChainPrevEntrySource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecChainPrevEntrySource + ?Sized>(src: &S) -> Self {
+        Self {
+            header: src.header(),
+            tag: src.tag().into(),
+            after_marker: src.after_marker(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainPrevEntryWire::encode_form(self, w)
+    }
+}
+
+impl ::sce_forge_runtime::__private::Form for CodecChainPrevEntry {}
+
+impl CodecChainPrevEntryForm for CodecChainPrevEntry {
+    fn after_marker(&self) -> CodecChainPrevEntryAfterMarker {
+        self.after_marker
+    }
+    fn header(&self) -> u8 {
+        self.header
+    }
+    fn tag(&self) -> Option<u8> {
+        self.tag.as_option().copied()
+    }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error> {
+        CodecChainPrevEntryWire::write_printed_in(self, w, over)
+    }
+}
+
+/// The codec `CodecChainPrevEntry` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecChainPrevEntryParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecChainPrevEntryWire;
 
 #[allow(dead_code)]
 impl CodecChainPrevEntryWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecChainPrevEntry::encode` writes for the value it holds, read through
-    /// [`CodecChainPrevEntrySource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecChainPrevEntry::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecChainPrevEntrySource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecChainPrevEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
     /// The flag-input `after_marker` that `src` says: set exactly when the value holds the side of `after_marker` present while it holds.
     /// A parent hands the decode this bit and derives it from here for the
     /// encode.
-    pub fn input_after_marker<S: CodecChainPrevEntrySource + ?Sized>(src: &S) -> bool {
-        matches!(CodecChainPrevEntrySource::after_marker(src), CodecChainPrevEntryAfterMarker::AfterMarker { .. })
+    pub fn input_after_marker<S: CodecChainPrevEntryForm + ?Sized>(src: &S) -> bool {
+        matches!(CodecChainPrevEntryForm::after_marker(src), CodecChainPrevEntryAfterMarker::AfterMarker { .. })
     }
 
     /// The flag-input `tagged` that `src` says: set exactly when `tag` is present.
     /// A parent hands the decode this bit and derives it from here for the
     /// encode.
-    pub fn input_tagged<S: CodecChainPrevEntrySource + ?Sized>(src: &S) -> bool {
-        CodecChainPrevEntrySource::tag(src).is_some()
+    pub fn input_tagged<S: CodecChainPrevEntryForm + ?Sized>(src: &S) -> bool {
+        CodecChainPrevEntryForm::tag(src).is_some()
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecChainPrevEntrySource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source_in(src, w, &CodecChainPrevEntryOverrides::default())
+    pub fn write_printed<S: CodecChainPrevEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed_in(src, w, &CodecChainPrevEntryOverrides::default())
     }
 
-    /// [`Self::write_source`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// [`Self::write_printed`] with the flags a parent sets in place of the
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_source_in<S: CodecChainPrevEntrySource + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error> {
+    pub fn write_printed_in<S: CodecChainPrevEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error> {
         let (_m_long_value, _m_short_value) = match src.after_marker() {
             CodecChainPrevEntryAfterMarker::AfterMarker { long_value } => (Some(long_value), None),
             CodecChainPrevEntryAfterMarker::NotAfterMarker { short_value } => (None, Some(short_value)),
@@ -372,31 +447,31 @@ impl CodecChainPrevEntryWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecChainPrevEntrySource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecChainPrevEntryForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecChainPrevEntrySource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainPrevEntryWire {
+impl<S: CodecChainPrevEntryForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecChainPrevEntryWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecChainPrevEntryForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecChainPrevEntryWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecChainPrevEntrySource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecChainPrevEntryForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -404,9 +479,9 @@ impl CodecChainPrevEntryWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecChainPrevEntrySource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecChainPrevEntryForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecChainPrevEntryForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

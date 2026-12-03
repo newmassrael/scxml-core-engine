@@ -88,12 +88,14 @@ pub trait CodecExtTimestampStated: CodecExtTimestampStorage + ::sce_forge_runtim
 impl<S: CodecExtTimestampStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecExtTimestampZidField>> CodecExtTimestampStated for S {}
 
 /// What an encode of `CodecExtTimestampIn` asks of a storage profile beside
-/// CodecExtTimestampStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecExtTimestampStated, docs/adr/0180, D2).
+/// CodecExtTimestampStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecExtTimestampStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecExtTimestampWrite: CodecExtTimestampStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecExtTimestampIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -103,7 +105,7 @@ pub trait CodecExtTimestampWrite: CodecExtTimestampStorage {
 impl<S: CodecExtTimestampStorage> CodecExtTimestampWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecExtTimestampIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecExtTimestampWire::encode_source(value, w)
+        CodecExtTimestampWire::write_printed(value, w)
     }
 }
 // `CodecExtTimestampIn<S>` is the one value this codec has, at the storage
@@ -241,7 +243,7 @@ impl<S: CodecExtTimestampStorage> CodecExtTimestampIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecExtTimestampWrite {
-        CodecExtTimestampWire::encode_source(self, w)
+        CodecExtTimestampWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -264,91 +266,165 @@ impl<S: CodecExtTimestampStorage> CodecExtTimestampIn<S> {
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecExtTimestamp` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecExtTimestampSource`], by filling the
+/// parts ([`CodecExtTimestampParts::of`]).
+#[doc(hidden)]
+pub trait CodecExtTimestampForm: ::sce_forge_runtime::__private::Form {
+    /// The `time` field.
+    fn time(&self) -> u64;
+    /// The `zid` field.
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+
+    /// The value read into the parts ([`CodecExtTimestampParts`]), handed to `then`: the
+    /// one form the printed body of a codec that lowers its values writes
+    /// (docs/adr/0058).
+    fn lowered<R>(&self, then: impl FnOnce(&CodecExtTimestampParts<'_>) -> R) -> R;
+}
+
+impl<T: CodecExtTimestampForm + ?Sized> CodecExtTimestampForm for &T {
+    fn time(&self) -> u64 {
+        (**self).time()
+    }
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16> {
+        (**self).zid()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecExtTimestampParts<'_>) -> R) -> R {
+        (**self).lowered(then)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecExtTimestamp` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecExtTimestampWire::encode_source`]).
+/// What a value of `CodecExtTimestamp` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecExtTimestampParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecExtTimestampSource {
     /// The `time` field.
     fn time(&self) -> u64;
     /// The `zid` field.
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16>;
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 16>;
 }
 
-impl<T: CodecExtTimestampSource + ?Sized> CodecExtTimestampSource for &T {
-    fn time(&self) -> u64 {
-        (**self).time()
-    }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16> {
-        (**self).zid()
-    }
-}
-
-/// A value of `CodecExtTimestamp` held in the types a caller already has: a source
-/// ([`CodecExtTimestampSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecExtTimestamp` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecExtTimestampParts<'a> {
     /// The `time` field.
     pub time: u64,
     /// The `zid` field.
-    pub zid: ::sce_forge_runtime::codec::Bytes<'a, 16>,
+    pub zid: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 16>,
 }
 
-impl<'a> CodecExtTimestampSource for CodecExtTimestampParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecExtTimestampParts<'a> {}
+
+impl<'a> CodecExtTimestampForm for CodecExtTimestampParts<'a> {
     fn time(&self) -> u64 {
         self.time
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16> {
         self.zid
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecExtTimestampWire::write_printed(self, w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecExtTimestampParts<'_>) -> R) -> R {
+        then(self)
     }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecExtTimestampParts<'a> {
     /// The parts of what `src` says, each accessor of [`CodecExtTimestampSource`] read
-    /// once: the one form a codec that holds this one writes it from,
-    /// whatever form the value it is handed is in (docs/adr/0058).
-    #[doc(hidden)]
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
     pub fn of<S: CodecExtTimestampSource + ?Sized>(src: &'a S) -> Self {
         Self {
             time: src.time(),
             zid: src.zid(),
         }
     }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecExtTimestampWire::encode_form(self, w)
+    }
 }
 
-impl<S: CodecExtTimestampStorage> CodecExtTimestampSource for CodecExtTimestampOwned<S> {
+impl<S: CodecExtTimestampWrite> ::sce_forge_runtime::__private::Form for CodecExtTimestampOwned<S> {}
+
+impl<S: CodecExtTimestampWrite> CodecExtTimestampForm for CodecExtTimestampOwned<S> {
     fn time(&self) -> u64 {
         self.time
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16> {
         self.zid.as_bytes()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecExtTimestampWire::write_printed(self, w)
+    }
+    fn lowered<R>(&self, then: impl FnOnce(&CodecExtTimestampParts<'_>) -> R) -> R {
+        let _r_zid = self.zid.as_bytes();
+        then(&CodecExtTimestampParts { time: self.time, zid: ::sce_forge_runtime::codec::Bounded::lent(&_r_zid), })
     }
 }
 
-/// The codec `CodecExtTimestamp` itself: what writes a value read through
-/// [`CodecExtTimestampSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecExtTimestamp` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecExtTimestampParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecExtTimestampWire;
 
 #[allow(dead_code)]
 impl CodecExtTimestampWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecExtTimestamp::encode` writes for the value it holds, read through
-    /// [`CodecExtTimestampSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecExtTimestamp::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecExtTimestampSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecExtTimestampForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
+    /// `src` is read once into its parts, whatever form it is in, and the
+    /// wire is written from that one form (`write_parts`).
     #[doc(hidden)]
-    pub fn write_source<S: CodecExtTimestampSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecExtTimestampForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        src.lowered(|_p| Self::write_parts(_p, w))
+    }
+
+    /// The wire of `src`, the one form every form of this codec is read
+    /// into: one writer for each sink, however many forms are written.
+    fn write_parts<K: SceSink>(src: &CodecExtTimestampParts<'_>, w: &mut K) -> Result<(), K::Error> {
         let _n_d_zid_size_0: usize = src.zid().len();
         let _d_zid_size: u8 = _n_d_zid_size_0 as u8;
         w.write_vle_u64(src.time())?;
@@ -357,31 +433,31 @@ impl CodecExtTimestampWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecExtTimestampSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecExtTimestampForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecExtTimestampSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecExtTimestampWire {
+impl<S: CodecExtTimestampForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecExtTimestampWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecExtTimestampForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecExtTimestampWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecExtTimestampSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecExtTimestampForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -389,9 +465,9 @@ impl CodecExtTimestampWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecExtTimestampSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecExtTimestampForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecExtTimestampForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

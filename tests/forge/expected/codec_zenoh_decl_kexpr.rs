@@ -81,22 +81,24 @@ pub trait CodecZenohDeclKexprStated: CodecZenohDeclKexprStorage + ::sce_forge_ru
 impl<S: CodecZenohDeclKexprStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_zenoh_wireexpr::CodecZenohWireexprStated> CodecZenohDeclKexprStated for S {}
 
 /// What an encode of `CodecZenohDeclKexprIn` asks of a storage profile beside
-/// CodecZenohDeclKexprStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecZenohDeclKexprStated, docs/adr/0180, D2).
+/// CodecZenohDeclKexprStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecZenohDeclKexprStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecZenohDeclKexprWrite: CodecZenohDeclKexprStorage {
+pub trait CodecZenohDeclKexprWrite: CodecZenohDeclKexprStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprWrite {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecZenohDeclKexprIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
         Self: Sized;
 }
 
-impl<S: CodecZenohDeclKexprStorage> CodecZenohDeclKexprWrite for S {
+impl<S: CodecZenohDeclKexprStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprWrite> CodecZenohDeclKexprWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecZenohDeclKexprIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohDeclKexprWire::encode_source(value, w)
+        CodecZenohDeclKexprWire::write_printed(value, w)
     }
 }
 // `CodecZenohDeclKexprIn<S>` is the one value this codec has, at the storage
@@ -225,7 +227,7 @@ impl<S: CodecZenohDeclKexprStorage> CodecZenohDeclKexprIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecZenohDeclKexprWrite {
-        CodecZenohDeclKexprWire::encode_source(self, w)
+        CodecZenohDeclKexprWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -248,123 +250,194 @@ impl<S: CodecZenohDeclKexprStorage> CodecZenohDeclKexprIn<S> {
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecZenohDeclKexpr` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecZenohDeclKexprSource`], by filling the
+/// parts ([`CodecZenohDeclKexprParts::of`]).
+#[doc(hidden)]
+pub trait CodecZenohDeclKexprForm: ::sce_forge_runtime::__private::Form {
+    /// The `id` field.
+    fn id(&self) -> u16;
+    /// The `wireexpr` field.
+    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecZenohDeclKexprForm + ?Sized> CodecZenohDeclKexprForm for &T {
+    fn id(&self) -> u16 {
+        (**self).id()
+    }
+    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
+        (**self).wireexpr()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohDeclKexpr` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecZenohDeclKexprWire::encode_source`]).
+/// What a value of `CodecZenohDeclKexpr` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecZenohDeclKexprParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecZenohDeclKexprSource {
     /// The `id` field.
     fn id(&self) -> u16;
     /// The `wireexpr` field.
-    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprSource;
+    fn wireexpr(&self) -> super::codec_zenoh_wireexpr::CodecZenohWireexprParts<'_>;
 }
 
-impl<T: CodecZenohDeclKexprSource + ?Sized> CodecZenohDeclKexprSource for &T {
-    fn id(&self) -> u16 {
-        (**self).id()
-    }
-    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprSource {
-        (**self).wireexpr()
-    }
-}
-
-/// A value of `CodecZenohDeclKexpr` held in the types a caller already has: a source
-/// ([`CodecZenohDeclKexprSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecZenohDeclKexpr` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecZenohDeclKexprParts<'a> {
     /// The `id` field.
     pub id: u16,
     /// The `wireexpr` field.
-    pub wireexpr: &'a super::codec_zenoh_wireexpr::CodecZenohWireexprParts<'a>,
+    pub wireexpr: super::codec_zenoh_wireexpr::CodecZenohWireexprParts<'a>,
 }
 
-impl<'a> CodecZenohDeclKexprSource for CodecZenohDeclKexprParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohDeclKexprParts<'a> {}
+
+impl<'a> CodecZenohDeclKexprForm for CodecZenohDeclKexprParts<'a> {
     fn id(&self) -> u16 {
         self.id
     }
-    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprSource {
-        self.wireexpr
-    }
-}
-
-impl<S: CodecZenohDeclKexprStorage> CodecZenohDeclKexprSource for CodecZenohDeclKexprOwned<S> {
-    fn id(&self) -> u16 {
-        self.id
-    }
-    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprSource {
+    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.wireexpr
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclKexprWire::write_printed(self, w)
+    }
 }
 
-impl<'a> CodecZenohDeclKexprSource for CodecZenohDeclKexprView<'a> {
+#[allow(dead_code)]
+impl<'a> CodecZenohDeclKexprParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecZenohDeclKexprSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecZenohDeclKexprSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            id: src.id(),
+            wireexpr: src.wireexpr(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclKexprWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecZenohDeclKexprWrite> ::sce_forge_runtime::__private::Form for CodecZenohDeclKexprOwned<S> {}
+
+impl<S: CodecZenohDeclKexprWrite> CodecZenohDeclKexprForm for CodecZenohDeclKexprOwned<S> {
     fn id(&self) -> u16 {
         self.id
     }
-    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprSource {
+    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.wireexpr
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclKexprWire::write_printed(self, w)
     }
 }
 
-/// The codec `CodecZenohDeclKexpr` itself: what writes a value read through
-/// [`CodecZenohDeclKexprSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohDeclKexprView<'a> {}
+
+impl<'a> CodecZenohDeclKexprForm for CodecZenohDeclKexprView<'a> {
+    fn id(&self) -> u16 {
+        self.id
+    }
+    fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
+        &self.wireexpr
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclKexprWire::write_printed(self, w)
+    }
+}
+
+/// The codec `CodecZenohDeclKexpr` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecZenohDeclKexprParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecZenohDeclKexprWire;
 
 #[allow(dead_code)]
 impl CodecZenohDeclKexprWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecZenohDeclKexpr::encode` writes for the value it holds, read through
-    /// [`CodecZenohDeclKexprSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecZenohDeclKexpr::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecZenohDeclKexprSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecZenohDeclKexprForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
     /// The flag-input `N` that `src` says: the input `N` that the body `wireexpr` says.
     /// A parent hands the decode this bit and derives it from here for the
     /// encode.
-    pub fn input_n<S: CodecZenohDeclKexprSource + ?Sized>(src: &S) -> bool {
-        super::codec_zenoh_wireexpr::CodecZenohWireexprWire::input_n(CodecZenohDeclKexprSource::wireexpr(src))
+    pub fn input_n<S: CodecZenohDeclKexprForm + ?Sized>(src: &S) -> bool {
+        super::codec_zenoh_wireexpr::CodecZenohWireexprWire::input_n(CodecZenohDeclKexprForm::wireexpr(src))
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecZenohDeclKexprSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecZenohDeclKexprForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         w.write_vle_u16(src.id())?;
-        super::codec_zenoh_wireexpr::CodecZenohWireexprWire::write_source(src.wireexpr(), w)?;
+        super::codec_zenoh_wireexpr::CodecZenohWireexprForm::write_form(src.wireexpr(), w)?;
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecZenohDeclKexprSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecZenohDeclKexprForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecZenohDeclKexprSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecZenohDeclKexprWire {
+impl<S: CodecZenohDeclKexprForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecZenohDeclKexprWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecZenohDeclKexprForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecZenohDeclKexprWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecZenohDeclKexprSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecZenohDeclKexprForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -372,9 +445,9 @@ impl CodecZenohDeclKexprWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecZenohDeclKexprSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecZenohDeclKexprForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecZenohDeclKexprForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }
@@ -597,7 +670,7 @@ impl<'a> CodecZenohDeclKexprView<'a> {
     /// from, so a frame `decode` accepted in a form that is not canonical is
     /// not passed on as it came.
     pub fn encode<S: SceSink>(&self, w: &mut S) -> Result<(), S::Error> {
-        CodecZenohDeclKexprWire::encode_source(self, w)
+        CodecZenohDeclKexprWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade over [`Self::encode`], which refuses no

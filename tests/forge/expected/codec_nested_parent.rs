@@ -89,22 +89,24 @@ pub trait CodecNestedParentStated: CodecNestedParentStorage + ::sce_forge_runtim
 impl<S: CodecNestedParentStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecNestedParentBodyListField> + super::codec_nested_body::CodecNestedBodyStated> CodecNestedParentStated for S {}
 
 /// What an encode of `CodecNestedParentIn` asks of a storage profile beside
-/// CodecNestedParentStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecNestedParentStated, docs/adr/0180, D2).
+/// CodecNestedParentStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecNestedParentStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecNestedParentWrite: CodecNestedParentStorage {
+pub trait CodecNestedParentWrite: CodecNestedParentStorage + super::codec_nested_body::CodecNestedBodyWrite {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecNestedParentIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
         Self: Sized;
 }
 
-impl<S: CodecNestedParentStorage> CodecNestedParentWrite for S {
+impl<S: CodecNestedParentStorage + super::codec_nested_body::CodecNestedBodyWrite> CodecNestedParentWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecNestedParentIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecNestedParentWire::encode_source(value, w)
+        CodecNestedParentWire::write_printed(value, w)
     }
 }
 // `CodecNestedParentIn<S>` is the one value this codec has, at the storage
@@ -277,7 +279,7 @@ impl<S: CodecNestedParentStorage> CodecNestedParentIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecNestedParentWrite {
-        CodecNestedParentWire::encode_source(self, w)
+        CodecNestedParentWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -300,144 +302,215 @@ impl<S: CodecNestedParentStorage> CodecNestedParentIn<S> {
     }
 }
 
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecNestedParent` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecNestedParentSource`], by filling the
+/// parts ([`CodecNestedParentParts::of`]).
+#[doc(hidden)]
+pub trait CodecNestedParentForm: ::sce_forge_runtime::__private::Form {
+    /// The `hdr` field.
+    fn hdr(&self) -> u8;
+    /// The `required_body` field.
+    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodyForm;
+    /// The `optional_body` field.
+    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm>;
+    /// The `body_list` field.
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+}
+
+impl<T: CodecNestedParentForm + ?Sized> CodecNestedParentForm for &T {
+    fn hdr(&self) -> u8 {
+        (**self).hdr()
+    }
+    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodyForm {
+        (**self).required_body()
+    }
+    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
+        (**self).optional_body()
+    }
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+        (**self).body_list()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+}
+
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecNestedParent` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecNestedParentWire::encode_source`]).
+/// What a value of `CodecNestedParent` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecNestedParentParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
 pub trait CodecNestedParentSource {
     /// The `hdr` field.
     fn hdr(&self) -> u8;
     /// The `required_body` field.
-    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodySource;
+    fn required_body(&self) -> super::codec_nested_body::CodecNestedBodyParts<'_>;
     /// The `optional_body` field.
-    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodySource>;
+    fn optional_body(&self) -> Option<super::codec_nested_body::CodecNestedBodyParts<'_>>;
     /// The `body_list` field.
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodySource> + Clone, 4>;
+    fn body_list(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_nested_body::CodecNestedBodyParts<'_>>, 4>;
 }
 
-impl<T: CodecNestedParentSource + ?Sized> CodecNestedParentSource for &T {
-    fn hdr(&self) -> u8 {
-        (**self).hdr()
-    }
-    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodySource {
-        (**self).required_body()
-    }
-    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodySource> {
-        (**self).optional_body()
-    }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodySource> + Clone, 4> {
-        (**self).body_list()
-    }
-}
-
-/// A value of `CodecNestedParent` held in the types a caller already has: a source
-/// ([`CodecNestedParentSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecNestedParent` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecNestedParentParts<'a> {
     /// The `hdr` field.
     pub hdr: u8,
     /// The `required_body` field.
-    pub required_body: &'a super::codec_nested_body::CodecNestedBodyParts<'a>,
+    pub required_body: super::codec_nested_body::CodecNestedBodyParts<'a>,
     /// The `optional_body` field.
-    pub optional_body: Option<&'a super::codec_nested_body::CodecNestedBodyParts<'a>>,
+    pub optional_body: ::sce_forge_runtime::codec::Maybe<super::codec_nested_body::CodecNestedBodyParts<'a>>,
     /// The `body_list` field.
-    pub body_list: ::sce_forge_runtime::codec::Bounded<&'a [super::codec_nested_body::CodecNestedBodyParts<'a>], 4>,
+    pub body_list: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_nested_body::CodecNestedBodyParts<'a>>, 4>,
 }
 
-impl<'a> CodecNestedParentSource for CodecNestedParentParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecNestedParentParts<'a> {}
+
+impl<'a> CodecNestedParentForm for CodecNestedParentParts<'a> {
     fn hdr(&self) -> u8 {
         self.hdr
     }
-    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodySource {
-        self.required_body
-    }
-    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodySource> {
-        self.optional_body
-    }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodySource> + Clone, 4> {
-        self.body_list.iter()
-    }
-}
-
-impl<S: CodecNestedParentStorage> CodecNestedParentSource for CodecNestedParentOwned<S> {
-    fn hdr(&self) -> u8 {
-        self.hdr
-    }
-    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodySource {
+    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodyForm {
         &self.required_body
     }
-    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodySource> {
+    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
         self.optional_body.as_option()
     }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodySource> + Clone, 4> {
-        self.body_list.list_iter()
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+        self.body_list.iter()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecNestedParentWire::write_printed(self, w)
     }
 }
 
-/// The codec `CodecNestedParent` itself: what writes a value read through
-/// [`CodecNestedParentSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+#[allow(dead_code)]
+impl<'a> CodecNestedParentParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecNestedParentSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecNestedParentSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            hdr: src.hdr(),
+            required_body: src.required_body(),
+            optional_body: src.optional_body().into(),
+            body_list: src.body_list(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecNestedParentWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecNestedParentWrite> ::sce_forge_runtime::__private::Form for CodecNestedParentOwned<S> {}
+
+impl<S: CodecNestedParentWrite> CodecNestedParentForm for CodecNestedParentOwned<S> {
+    fn hdr(&self) -> u8 {
+        self.hdr
+    }
+    fn required_body(&self) -> &impl super::codec_nested_body::CodecNestedBodyForm {
+        &self.required_body
+    }
+    fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
+        self.optional_body.as_option()
+    }
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+        self.body_list.list_iter()
+    }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecNestedParentWire::write_printed(self, w)
+    }
+}
+
+/// The codec `CodecNestedParent` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecNestedParentParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecNestedParentWire;
 
 #[allow(dead_code)]
 impl CodecNestedParentWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecNestedParent::encode` writes for the value it holds, read through
-    /// [`CodecNestedParentSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecNestedParent::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecNestedParentSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecNestedParentForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecNestedParentSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecNestedParentForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _k_body_list: usize = src.body_list().len();
         let _p_hdr_has_opt_0: bool = src.optional_body().is_some();
         let _d_m: u8 = _k_body_list as u8;
         let _c_hdr: u8 = (src.hdr() & !0x1) | u8::from(_p_hdr_has_opt_0);
         w.write_u8(_c_hdr)?;
         w.write_u8(_d_m)?;
-        super::codec_nested_body::CodecNestedBodyWire::write_source(src.required_body(), w)?;
+        super::codec_nested_body::CodecNestedBodyForm::write_form(src.required_body(), w)?;
         if let Some(_v) = src.optional_body() {
-            super::codec_nested_body::CodecNestedBodyWire::write_source(_v, w)?;
+            super::codec_nested_body::CodecNestedBodyForm::write_form(_v, w)?;
         }
         for _e in src.body_list() {
-            super::codec_nested_body::CodecNestedBodyWire::write_source(&_e, w)?;
+            super::codec_nested_body::CodecNestedBodyForm::write_form(&_e, w)?;
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecNestedParentSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecNestedParentForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecNestedParentSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecNestedParentWire {
+impl<S: CodecNestedParentForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecNestedParentWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecNestedParentForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecNestedParentWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecNestedParentSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecNestedParentForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -445,9 +518,9 @@ impl CodecNestedParentWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecNestedParentSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecNestedParentForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecNestedParentForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

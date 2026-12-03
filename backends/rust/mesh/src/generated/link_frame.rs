@@ -130,7 +130,7 @@ impl<'a> LinkFrame<'a> {
     /// Encode this map into `w`. No entry has a bound a value can break
     /// (docs/adr/0065), so the only error is the sink's own.
     pub fn encode<S: SceSink>(&self, w: &mut S) -> Result<(), S::Error> {
-        Self::encode_source(self, w)
+        Self::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
@@ -349,7 +349,7 @@ impl<S: LinkFrameStorage> LinkFrameOwned<S> {
     /// [`Self::as_borrowed`] gives, without the projection. The only error is
     /// the sink's own (docs/adr/0065).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        LinkFrame::encode_source(self, w)
+        LinkFrame::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
@@ -364,7 +364,7 @@ impl<S: LinkFrameStorage> LinkFrameOwned<S> {
 // ── Source (ADR 0058) ────────────────────────────────────────────────
 /// What a value of `LinkFrame` says: its entries. The count the map head holds
 /// is not among them; `LinkFrame` counts the entries present
-/// ([`LinkFrame::encode_source`]).
+/// ([`LinkFrame::encode_form`]).
 pub trait LinkFrameSource {
     /// The entry with key 0, required.
     fn version(&self) -> link_version::LinkVersion;
@@ -418,14 +418,14 @@ impl<'a> LinkFrame<'a> {
     /// ascending key order, every head in its shortest form. An entry past its
     /// declared bound is not one a value of it can break: the only error is
     /// the sink's (docs/adr/0065).
-    pub fn encode_source<S: LinkFrameSource + ?Sized, K: SceSink>(
+    pub fn encode_form<S: LinkFrameSource + ?Sized, K: SceSink>(
         src: &S,
         w: &mut K,
     ) -> Result<(), K::Error> {
         Self::write_source(src, w)
     }
 
-    /// [`Self::encode_source`] without the pre-pass a parent has already made.
+    /// [`Self::encode_form`] without the pre-pass a parent has already made.
     #[doc(hidden)]
     pub fn write_source<S: LinkFrameSource + ?Sized, K: SceSink>(
         src: &S,
@@ -472,7 +472,7 @@ impl<'a, S: LinkFrameSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S>
 
 #[allow(dead_code)]
 impl<'a> LinkFrame<'a> {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.

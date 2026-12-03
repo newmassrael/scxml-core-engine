@@ -88,12 +88,14 @@ pub trait CodecPresentIfLengthRefStated: CodecPresentIfLengthRefStorage + ::sce_
 impl<S: CodecPresentIfLengthRefStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecPresentIfLengthRefPayloadField>> CodecPresentIfLengthRefStated for S {}
 
 /// What an encode of `CodecPresentIfLengthRefIn` asks of a storage profile beside
-/// CodecPresentIfLengthRefStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecPresentIfLengthRefStated, docs/adr/0180, D2).
+/// CodecPresentIfLengthRefStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecPresentIfLengthRefStated, docs/adr/0180, D2).
 #[allow(dead_code)]
 pub trait CodecPresentIfLengthRefWrite: CodecPresentIfLengthRefStorage {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
     fn write_by_form<K: SceSink>(value: &CodecPresentIfLengthRefIn<Self>, w: &mut K) -> Result<(), K::Error>
     where
@@ -103,7 +105,7 @@ pub trait CodecPresentIfLengthRefWrite: CodecPresentIfLengthRefStorage {
 impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefWrite for S {
     #[inline]
     fn write_by_form<K: SceSink>(value: &CodecPresentIfLengthRefIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecPresentIfLengthRefWire::encode_source(value, w)
+        CodecPresentIfLengthRefWire::write_printed(value, w)
     }
 }
 /// The group `CodecPresentIfLengthRefFlagsHasPayload` as `CodecPresentIfLengthRefOwned` holds it, in the storage
@@ -271,7 +273,7 @@ impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecPresentIfLengthRefWrite {
-        CodecPresentIfLengthRefWire::encode_source(self, w)
+        CodecPresentIfLengthRefWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -318,35 +320,67 @@ impl<Payload: Default> Default for CodecPresentIfLengthRefFlagsHasPayload<Payloa
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecPresentIfLengthRef` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecPresentIfLengthRefWire::encode_source`]).
-pub trait CodecPresentIfLengthRefSource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// The forms of `CodecPresentIfLengthRef` its printed body writes, each read through these
+/// accessors and written by the form the build gives the codec. A length,
+/// a count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecPresentIfLengthRefSource`], by filling the
+/// parts ([`CodecPresentIfLengthRefParts::of`]).
+#[doc(hidden)]
+pub trait CodecPresentIfLengthRefForm: ::sce_forge_runtime::__private::Form {
     /// The `flags` field.
     fn flags(&self) -> u8;
     /// The fields `flags.has_payload` decides, held together (docs/adr/0065 §6 R4).
     fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
 }
 
-impl<T: CodecPresentIfLengthRefSource + ?Sized> CodecPresentIfLengthRefSource for &T {
+impl<T: CodecPresentIfLengthRefForm + ?Sized> CodecPresentIfLengthRefForm for &T {
     fn flags(&self) -> u8 {
         (**self).flags()
     }
     fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>> {
         (**self).flags_has_payload()
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        (**self).write_form(w)
+    }
+}
+
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecPresentIfLengthRef` says: its presented fields, each in the type
+/// its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecPresentIfLengthRefParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecPresentIfLengthRefSource {
+    /// The `flags` field.
+    fn flags(&self) -> u8;
+    /// The fields `flags.has_payload` decides, held together (docs/adr/0065 §6 R4).
+    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayloadParts<'_>;
 }
 
 /// The group `CodecPresentIfLengthRefFlagsHasPayload` as `CodecPresentIfLengthRefParts` holds it.
 #[allow(dead_code)]
-pub type CodecPresentIfLengthRefFlagsHasPayloadParts<'a> = CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bytes<'a, 32>>;
+pub type CodecPresentIfLengthRefFlagsHasPayloadParts<'a> = CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 32>>;
 
-/// A value of `CodecPresentIfLengthRef` held in the types a caller already has: a source
-/// ([`CodecPresentIfLengthRefSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// A value of `CodecPresentIfLengthRef` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecPresentIfLengthRefParts<'a> {
     /// The `flags` field.
     pub flags: u8,
@@ -354,7 +388,9 @@ pub struct CodecPresentIfLengthRefParts<'a> {
     pub flags_has_payload: CodecPresentIfLengthRefFlagsHasPayloadParts<'a>,
 }
 
-impl<'a> CodecPresentIfLengthRefSource for CodecPresentIfLengthRefParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecPresentIfLengthRefParts<'a> {}
+
+impl<'a> CodecPresentIfLengthRefForm for CodecPresentIfLengthRefParts<'a> {
     fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>> {
         match &self.flags_has_payload {
             CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload } => CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload: *payload },
@@ -364,9 +400,35 @@ impl<'a> CodecPresentIfLengthRefSource for CodecPresentIfLengthRefParts<'a> {
     fn flags(&self) -> u8 {
         self.flags
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecPresentIfLengthRefWire::write_printed(self, w)
+    }
 }
 
-impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefSource for CodecPresentIfLengthRefOwned<S> {
+#[allow(dead_code)]
+impl<'a> CodecPresentIfLengthRefParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecPresentIfLengthRefSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecPresentIfLengthRefSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            flags: src.flags(),
+            flags_has_payload: src.flags_has_payload(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecPresentIfLengthRefWire::encode_form(self, w)
+    }
+}
+
+impl<S: CodecPresentIfLengthRefWrite> ::sce_forge_runtime::__private::Form for CodecPresentIfLengthRefOwned<S> {}
+
+impl<S: CodecPresentIfLengthRefWrite> CodecPresentIfLengthRefForm for CodecPresentIfLengthRefOwned<S> {
     fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>> {
         match &self.flags_has_payload {
             CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload } => CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload: payload.as_bytes() },
@@ -376,29 +438,34 @@ impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefSource for CodecP
     fn flags(&self) -> u8 {
         self.flags
     }
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecPresentIfLengthRefWire::write_printed(self, w)
+    }
 }
 
-/// The codec `CodecPresentIfLengthRef` itself: what writes a value read through
-/// [`CodecPresentIfLengthRefSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecPresentIfLengthRef` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecPresentIfLengthRefParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecPresentIfLengthRefWire;
 
 #[allow(dead_code)]
 impl CodecPresentIfLengthRefWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecPresentIfLengthRef::encode` writes for the value it holds, read through
-    /// [`CodecPresentIfLengthRefSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecPresentIfLengthRef::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecPresentIfLengthRefSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecPresentIfLengthRefForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecPresentIfLengthRefSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_printed<S: CodecPresentIfLengthRefForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let (_m_payload, _m_payload_size) = match src.flags_has_payload() {
             CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload } => (Some(payload), None),
             CodecPresentIfLengthRefFlagsHasPayload::NotHasPayload { payload_size } => (None, Some(payload_size)),
@@ -422,31 +489,31 @@ impl CodecPresentIfLengthRefWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecPresentIfLengthRefSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecPresentIfLengthRefForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecPresentIfLengthRefSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecPresentIfLengthRefWire {
+impl<S: CodecPresentIfLengthRefForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecPresentIfLengthRefWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecPresentIfLengthRefForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecPresentIfLengthRefWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecPresentIfLengthRefSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecPresentIfLengthRefForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -454,9 +521,9 @@ impl CodecPresentIfLengthRefWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecPresentIfLengthRefSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecPresentIfLengthRefForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecPresentIfLengthRefForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }

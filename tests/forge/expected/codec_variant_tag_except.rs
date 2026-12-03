@@ -95,7 +95,7 @@ impl<B> CodecVariantTagExceptDefaultArm<B> {
 }
 
 #[allow(dead_code)]
-impl<B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource> CodecVariantTagExceptDefaultArm<B> {
+impl<B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm> CodecVariantTagExceptDefaultArm<B> {
     /// `tag` and `body` as the default arm's value, or `None` where the arm
     /// `body` holds is not the one the bits of `tag` name.
     pub fn new(tag: CodecVariantTagExceptUnknownTag, body: B) -> Option<Self> {
@@ -170,22 +170,24 @@ pub trait CodecVariantTagExceptStated: CodecVariantTagExceptStorage + ::sce_forg
 impl<S: CodecVariantTagExceptStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampStated + super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncStated> CodecVariantTagExceptStated for S {}
 
 /// What an encode of `CodecVariantTagExceptIn` asks of a storage profile beside
-/// CodecVariantTagExceptStorage: where the build writes the value by its table, that
-/// the profile states itself (CodecVariantTagExceptStated, docs/adr/0180, D2).
+/// CodecVariantTagExceptStorage: that each codec it holds is written at the profile
+/// too, and where the build writes the value by its table, that the profile
+/// states itself (CodecVariantTagExceptStated, docs/adr/0180, D2).
 #[allow(dead_code)]
-pub trait CodecVariantTagExceptWrite: CodecVariantTagExceptStorage {
+pub trait CodecVariantTagExceptWrite: CodecVariantTagExceptStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWrite + super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncWrite {
     /// Write `value` into `w` in the form the build gives it: by its table,
-    /// or by its printed body.
+    /// or by its printed body, with the flags a parent sets where the codec
+    /// has any (docs/adr/0180, D5).
     #[doc(hidden)]
-    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptIn<Self>, w: &mut K) -> Result<(), K::Error>
+    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptIn<Self>, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error>
     where
         Self: Sized;
 }
 
-impl<S: CodecVariantTagExceptStorage> CodecVariantTagExceptWrite for S {
+impl<S: CodecVariantTagExceptStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWrite + super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncWrite> CodecVariantTagExceptWrite for S {
     #[inline]
-    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptIn<S>, w: &mut K) -> Result<(), K::Error> {
-        CodecVariantTagExceptWire::encode_source(value, w)
+    fn write_by_form<K: SceSink>(value: &CodecVariantTagExceptIn<S>, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+        CodecVariantTagExceptWire::write_printed_in(value, w, over)
     }
 }
 // `CodecVariantTagExceptIn<S>` is the one value this codec has, at the storage
@@ -438,7 +440,7 @@ impl<S: CodecVariantTagExceptStorage> CodecVariantTagExceptIn<S> {
     /// has insufficient remaining capacity, and none from a sink that cannot
     /// refuse (`VecSink`, `CountSink`).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> where S: CodecVariantTagExceptWrite {
-        CodecVariantTagExceptWire::encode_source(self, w)
+        CodecVariantTagExceptWire::encode_form(self, w)
     }
 
     /// Heap-backed convenience facade. Pre-reserves
@@ -468,7 +470,7 @@ impl<S: CodecVariantTagExceptStorage> CodecVariantTagExceptIn<S> {
 // A default arm's tag is read by the codec that embeds this one and
 // derives its own carrier bits from the arm, which not every build uses.
 #[allow(dead_code)]
-pub enum CodecVariantTagExceptVariantSource<'s, A0: ?Sized, A1: ?Sized, A2: ?Sized, A3: ?Sized, D: ?Sized> {
+pub enum CodecVariantTagExceptVariantForm<'s, A0: ?Sized, A1: ?Sized, A2: ?Sized, A3: ?Sized, D: ?Sized> {
     CodecVariantTagExceptQos(&'s A0),
     CodecVariantTagExceptTimestamp(&'s A1),
     CodecVariantTagExceptNodeId(&'s A2),
@@ -476,7 +478,7 @@ pub enum CodecVariantTagExceptVariantSource<'s, A0: ?Sized, A1: ?Sized, A2: ?Siz
     Default(CodecVariantTagExceptDefaultArm<&'s D>),
 }
 
-impl<'s, A0: ?Sized, A1: ?Sized, A2: ?Sized, A3: ?Sized, D: ?Sized> CodecVariantTagExceptVariantSource<'s, A0, A1, A2, A3, D> {
+impl<'s, A0: ?Sized, A1: ?Sized, A2: ?Sized, A3: ?Sized, D: ?Sized> CodecVariantTagExceptVariantForm<'s, A0, A1, A2, A3, D> {
     /// The tag of the arm this is: the value the document gives a known
     /// arm, and the tag a default arm holds. It is the tag the encode
     /// writes, or the one a caller hands the decode for a variant whose
@@ -511,56 +513,103 @@ impl CodecVariantTagExceptOverrides {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecVariantTagExcept` says beside the arm of its variant: its
-/// presented fields. A length, a count or the flag a gated field is
-/// announced by is not among them; the encode computes those from what
-/// is. The entry of an arm (`CodecVariantTagExceptWire::encode_{arm}`) reads them here
-/// and the arm's body apart (docs/adr/0171).
-pub trait CodecVariantTagExceptEnvelopeSource {
+// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
+/// What a form of `CodecVariantTagExcept` says beside the arm of its variant: its presented
+/// fields, which the entry of an arm (`CodecVariantTagExceptWire::encode_{arm}`) reads
+/// apart from the arm's body (docs/adr/0171).
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecVariantTagExceptSource`], by filling the
+/// parts ([`CodecVariantTagExceptParts::of`]).
+#[doc(hidden)]
+pub trait CodecVariantTagExceptEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `header` field.
     fn header(&self) -> u8;
 }
 
-/// What a value of `CodecVariantTagExcept` says: its presented fields
-/// ([`CodecVariantTagExceptEnvelopeSource`]) and the arm of its variant it holds. A length, a
-/// count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is
-/// ([`CodecVariantTagExceptWire::encode_source`]).
-pub trait CodecVariantTagExceptSource: CodecVariantTagExceptEnvelopeSource {
+/// The forms of `CodecVariantTagExcept` its printed body writes: their fields
+/// ([`CodecVariantTagExceptEnvelopeForm`]) and the arm of the variant each holds, written by the
+/// form the build gives the codec.
+/// Sealed: the codec's own unit alone implements it, for its value, its view
+/// and its parts, so no writer is generic over a consumer's type; a
+/// consumer's value reaches the encode through [`CodecVariantTagExceptSource`], by filling the
+/// parts ([`CodecVariantTagExceptParts::of`]).
+#[doc(hidden)]
+pub trait CodecVariantTagExceptForm: CodecVariantTagExceptEnvelopeForm {
     /// The arm of the variant this value holds.
-    fn body(&self) -> CodecVariantTagExceptVariantSource<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource>;
+    fn body(&self) -> CodecVariantTagExceptVariantForm<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampForm, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdForm, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm>;
+
+    /// [`Self::write_form`] with the flags a parent sets in place of the
+    /// ones the value holds.
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error>;
+
+    /// Write the value into `w` by the form the build gives the codec: its
+    /// printed body, or its table. A parent writes a value it holds
+    /// through this, whatever form the value is in.
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        self.write_form_in(w, &CodecVariantTagExceptOverrides::default())
+    }
 }
 
-impl<T: CodecVariantTagExceptEnvelopeSource + ?Sized> CodecVariantTagExceptEnvelopeSource for &T {
+impl<T: CodecVariantTagExceptEnvelopeForm + ?Sized> CodecVariantTagExceptEnvelopeForm for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
 }
 
-impl<T: CodecVariantTagExceptSource + ?Sized> CodecVariantTagExceptSource for &T {
-    fn body(&self) -> CodecVariantTagExceptVariantSource<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource> {
+impl<T: CodecVariantTagExceptForm + ?Sized> CodecVariantTagExceptForm for &T {
+    fn body(&self) -> CodecVariantTagExceptVariantForm<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampForm, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdForm, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm> {
         (**self).body()
+    }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+        (**self).write_form_in(w, over)
     }
 }
 
-/// The arm of `CodecVariantTagExcept`'s variant that CodecVariantTagExceptParts holds.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub enum CodecVariantTagExceptPartsBody<'a> {
-    CodecVariantTagExceptQos(&'a super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts),
-    CodecVariantTagExceptTimestamp(&'a super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'a>),
-    CodecVariantTagExceptNodeId(&'a super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdParts),
-    CodecVariantTagExceptByEnc(&'a super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts),
-    /// The tag the grammar could not name, and the body it holds.
-    Default(CodecVariantTagExceptDefaultArm<&'a super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'a>>),
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecVariantTagExcept` says beside the arm of its variant: its presented
+/// fields, each in the type its parts hold it in.
+/// A consumer's type implements it, and its value reaches the encode through
+/// the parts it fills ([`CodecVariantTagExceptParts::of`]), the one way in. A length, a count or
+/// the flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecVariantTagExceptEnvelopeSource {
+    /// The `header` field.
+    fn header(&self) -> u8;
 }
 
-/// A value of `CodecVariantTagExcept` held in the types a caller already has: a source
-/// ([`CodecVariantTagExceptSource`]) whose lists are slices within their bounds and whose
-/// bodies are references.
+/// What a value of `CodecVariantTagExcept` says: its presented fields ([`CodecVariantTagExceptEnvelopeSource`]) and
+/// the arm of its variant it holds, as its parts hold it.
+pub trait CodecVariantTagExceptSource: CodecVariantTagExceptEnvelopeSource {
+    /// The arm of the variant this value holds.
+    fn body(&self) -> CodecVariantTagExceptPartsBody<'_>;
+}
+
+/// The arm of `CodecVariantTagExcept`'s variant that [`CodecVariantTagExceptParts`] holds, its body in place.
+// The arms hold bodies of different sizes in place, as the value's enum
+// does, which a table reads by its layout.
+#[allow(dead_code, clippy::large_enum_variant)]
+#[repr(C, u8)]
+#[derive(Debug, Clone)]
+pub enum CodecVariantTagExceptPartsBody<'a> {
+    CodecVariantTagExceptQos(super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts) = 0,
+    CodecVariantTagExceptTimestamp(super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'a>) = 1,
+    CodecVariantTagExceptNodeId(super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdParts) = 2,
+    CodecVariantTagExceptByEnc(super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts) = 3,
+    /// The tag the grammar could not name, and the body it holds.
+    Default(CodecVariantTagExceptDefaultArm<super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'a>>) = 4,
+}
+
+/// A value of `CodecVariantTagExcept` held in the types a caller already has, which the
+/// encode alone reads (docs/adr/0180, D5): each list a slice of its
+/// entries' parts within its bound, each body its own parts in place and
+/// each byte string a run of slices. A consumer's value is read into it
+/// by [`Self::of`], the one way it reaches the encode.
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecVariantTagExceptParts<'a> {
     /// The `header` field.
     pub header: u8,
@@ -569,91 +618,138 @@ pub struct CodecVariantTagExceptParts<'a> {
 }
 
 /// The fields of [`CodecVariantTagExceptParts`] beside the arm of the variant, in the same
-/// types: a source of what a value of `CodecVariantTagExcept` says beside its arm
-/// ([`CodecVariantTagExceptEnvelopeSource`]), which the entry of an arm is handed with that
-/// arm's body (docs/adr/0171).
+/// types: what the entry of an arm is handed with that arm's body
+/// (docs/adr/0171).
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CodecVariantTagExceptEnvelopeParts {
     /// The `header` field.
     pub header: u8,
 }
 
-impl<'a> CodecVariantTagExceptEnvelopeSource for CodecVariantTagExceptParts<'a> {
+impl<'a> ::sce_forge_runtime::__private::Form for CodecVariantTagExceptParts<'a> {}
+
+impl ::sce_forge_runtime::__private::Form for CodecVariantTagExceptEnvelopeParts {}
+
+impl<'a> CodecVariantTagExceptEnvelopeForm for CodecVariantTagExceptParts<'a> {
     fn header(&self) -> u8 {
         self.header
     }
 }
 
-impl<'a> CodecVariantTagExceptSource for CodecVariantTagExceptParts<'a> {
-    fn body(&self) -> CodecVariantTagExceptVariantSource<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource> {
+impl<'a> CodecVariantTagExceptForm for CodecVariantTagExceptParts<'a> {
+    fn body(&self) -> CodecVariantTagExceptVariantForm<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampForm, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdForm, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm> {
         match &self.body {
-            CodecVariantTagExceptPartsBody::CodecVariantTagExceptQos(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptQos(*_b),
-            CodecVariantTagExceptPartsBody::CodecVariantTagExceptTimestamp(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptTimestamp(*_b),
-            CodecVariantTagExceptPartsBody::CodecVariantTagExceptNodeId(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptNodeId(*_b),
-            CodecVariantTagExceptPartsBody::CodecVariantTagExceptByEnc(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptByEnc(*_b),
-            CodecVariantTagExceptPartsBody::Default(CodecVariantTagExceptDefaultArm { tag, body }) => CodecVariantTagExceptVariantSource::Default(CodecVariantTagExceptDefaultArm { tag: *tag, body: *body }),
+            CodecVariantTagExceptPartsBody::CodecVariantTagExceptQos(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptQos(_b),
+            CodecVariantTagExceptPartsBody::CodecVariantTagExceptTimestamp(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptTimestamp(_b),
+            CodecVariantTagExceptPartsBody::CodecVariantTagExceptNodeId(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptNodeId(_b),
+            CodecVariantTagExceptPartsBody::CodecVariantTagExceptByEnc(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptByEnc(_b),
+            CodecVariantTagExceptPartsBody::Default(CodecVariantTagExceptDefaultArm { tag, body }) => CodecVariantTagExceptVariantForm::Default(CodecVariantTagExceptDefaultArm { tag: *tag, body }),
+        }
+    }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+        CodecVariantTagExceptWire::write_printed_in(self, w, over)
+    }
+}
+
+impl CodecVariantTagExceptEnvelopeForm for CodecVariantTagExceptEnvelopeParts {
+    fn header(&self) -> u8 {
+        self.header
+    }
+}
+
+#[allow(dead_code)]
+impl<'a> CodecVariantTagExceptParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecVariantTagExceptSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecVariantTagExceptSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            header: src.header(),
+            body: src.body(),
+        }
+    }
+
+    /// Encode the parts into the caller-owned sink: the bytes the codec's
+    /// `encode` writes for the value they hold, by the form the build gives
+    /// the codec.
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantTagExceptWire::encode_form(self, w)
+    }
+}
+
+#[allow(dead_code)]
+impl CodecVariantTagExceptEnvelopeParts {
+    /// The parts of what `src` says, each accessor of [`CodecVariantTagExceptEnvelopeSource`] read
+    /// once: the one way a consumer's value reaches the encode
+    /// (docs/adr/0180, D5).
+    pub fn of<S: CodecVariantTagExceptEnvelopeSource + ?Sized>(src: &S) -> Self {
+        Self {
+            header: src.header(),
         }
     }
 }
 
-impl CodecVariantTagExceptEnvelopeSource for CodecVariantTagExceptEnvelopeParts {
+impl<S: CodecVariantTagExceptWrite> ::sce_forge_runtime::__private::Form for CodecVariantTagExceptOwned<S> {}
+
+impl<S: CodecVariantTagExceptWrite> CodecVariantTagExceptEnvelopeForm for CodecVariantTagExceptOwned<S> {
     fn header(&self) -> u8 {
         self.header
     }
 }
 
-impl<S: CodecVariantTagExceptStorage> CodecVariantTagExceptEnvelopeSource for CodecVariantTagExceptOwned<S> {
-    fn header(&self) -> u8 {
-        self.header
-    }
-}
-
-impl<S: CodecVariantTagExceptStorage> CodecVariantTagExceptSource for CodecVariantTagExceptOwned<S> {
-    fn body(&self) -> CodecVariantTagExceptVariantSource<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource> {
+impl<S: CodecVariantTagExceptWrite> CodecVariantTagExceptForm for CodecVariantTagExceptOwned<S> {
+    fn body(&self) -> CodecVariantTagExceptVariantForm<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm, impl super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampForm, impl super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdForm, impl super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm> {
         match &self.body {
-            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptQos(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptQos(_b),
-            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptTimestamp(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptTimestamp(_b),
-            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptNodeId(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptNodeId(_b),
-            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptByEnc(_b) => CodecVariantTagExceptVariantSource::CodecVariantTagExceptByEnc(_b),
-            CodecVariantTagExceptOwnedVariant::Default(CodecVariantTagExceptDefaultArm { tag, body }) => CodecVariantTagExceptVariantSource::Default(CodecVariantTagExceptDefaultArm { tag: *tag, body }),
+            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptQos(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptQos(_b),
+            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptTimestamp(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptTimestamp(_b),
+            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptNodeId(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptNodeId(_b),
+            CodecVariantTagExceptOwnedVariant::CodecVariantTagExceptByEnc(_b) => CodecVariantTagExceptVariantForm::CodecVariantTagExceptByEnc(_b),
+            CodecVariantTagExceptOwnedVariant::Default(CodecVariantTagExceptDefaultArm { tag, body }) => CodecVariantTagExceptVariantForm::Default(CodecVariantTagExceptDefaultArm { tag: *tag, body }),
         }
     }
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+        CodecVariantTagExceptWire::write_printed_in(self, w, over)
+    }
 }
 
-/// The codec `CodecVariantTagExcept` itself: what writes a value read through
-/// [`CodecVariantTagExceptSource`], holding no value and naming no storage profile. Every
-/// form of the value, a parent and a view write through it, so a profile
-/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+/// The codec `CodecVariantTagExcept` itself: what writes a form of its value (its value,
+/// its view or its parts, [`CodecVariantTagExceptParts`]), holding no value and naming no
+/// storage profile. A parent and every form write through it, so a
+/// profile that cannot hold some field is never asked for here
+/// (docs/adr/0077 §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodecVariantTagExceptWire;
 
 #[allow(dead_code)]
 impl CodecVariantTagExceptWire {
-    /// Encode what `src` says into the caller-owned sink: the bytes
-    /// `CodecVariantTagExcept::encode` writes for the value it holds, read through
-    /// [`CodecVariantTagExceptSource`]. A length, a count or a gate flag is computed from what
-    /// `src` presents. Every value `src` can present has a frame, so the
+    /// Encode the value `src` holds into the caller-owned sink: the bytes
+    /// `CodecVariantTagExcept::encode` writes for it. A length, a count or a gate flag is
+    /// computed from what
+    /// `src` holds. Every value `src` can hold has a frame, so the
     /// only error is the sink's (docs/adr/0065).
-    pub fn encode_source<S: CodecVariantTagExceptSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source(src, w)
+    pub fn encode_form<S: CodecVariantTagExceptForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed(src, w)
     }
 
-    /// The tag of the arm `src` holds ([`CodecVariantTagExceptVariantSource::tag`]).
-    pub fn tag_of<S: CodecVariantTagExceptSource + ?Sized>(src: &S) -> u8 {
+    /// The tag of the arm `src` holds ([`CodecVariantTagExceptVariantForm::tag`]).
+    pub fn tag_of<S: CodecVariantTagExceptForm + ?Sized>(src: &S) -> u8 {
         src.body().tag()
     }
 
-    /// [`Self::encode_source`] without the guard a parent has already made.
+    /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_source<S: CodecVariantTagExceptSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        Self::write_source_in(src, w, &CodecVariantTagExceptOverrides::default())
+    pub fn write_printed<S: CodecVariantTagExceptForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_printed_in(src, w, &CodecVariantTagExceptOverrides::default())
     }
 
-    /// [`Self::write_source`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// [`Self::write_printed`] with the flags a parent sets in place of the
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_source_in<S: CodecVariantTagExceptSource + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+    pub fn write_printed_in<S: CodecVariantTagExceptForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
         let _d_header: u8 = src.body().tag();
         let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
         if let Some(_o) = over.header_z {
@@ -661,195 +757,195 @@ impl CodecVariantTagExceptWire {
         }
         w.write_u8(_c_header)?;
         match src.body() {
-            CodecVariantTagExceptVariantSource::CodecVariantTagExceptQos(_b) => super::codec_variant_tag_except_qos::CodecVariantTagExceptQosWire::write_source(_b, w)?,
-            CodecVariantTagExceptVariantSource::CodecVariantTagExceptTimestamp(_b) => super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWire::write_source(_b, w)?,
-            CodecVariantTagExceptVariantSource::CodecVariantTagExceptNodeId(_b) => super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdWire::write_source(_b, w)?,
-            CodecVariantTagExceptVariantSource::CodecVariantTagExceptByEnc(_b) => super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::write_source(_b, w)?,
-            CodecVariantTagExceptVariantSource::Default(CodecVariantTagExceptDefaultArm { body: _b, .. }) => super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncWire::write_source(_b, w)?,
+            CodecVariantTagExceptVariantForm::CodecVariantTagExceptQos(_b) => super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm::write_form(_b, w)?,
+            CodecVariantTagExceptVariantForm::CodecVariantTagExceptTimestamp(_b) => super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampForm::write_form(_b, w)?,
+            CodecVariantTagExceptVariantForm::CodecVariantTagExceptNodeId(_b) => super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdForm::write_form(_b, w)?,
+            CodecVariantTagExceptVariantForm::CodecVariantTagExceptByEnc(_b) => super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm::write_form(_b, w)?,
+            CodecVariantTagExceptVariantForm::Default(CodecVariantTagExceptDefaultArm { body: _b, .. }) => super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm::write_form(_b, w)?,
         }
         Ok(())
     }
 
-    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// The bytes [`Self::write_printed`] writes for `src`, counted with
     /// nothing written.
     #[doc(hidden)]
-    pub fn count_source<S: CodecVariantTagExceptSource + ?Sized>(src: &S) -> usize {
+    pub fn count_printed<S: CodecVariantTagExceptForm + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_source(src, &mut _c);
+        let Ok(()) = Self::write_printed(src, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecVariantTagExceptVariantSource::CodecVariantTagExceptQos`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecVariantTagExceptPartsBody::CodecVariantTagExceptQos`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_tag_except_qos<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_tag_except_qos<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_qos(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_tag_except_qos`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_qos<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_qos<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_qos_in(src, body, w, &CodecVariantTagExceptOverrides::default())
     }
 
     /// [`Self::write_codec_variant_tag_except_qos`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_qos_in<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_qos_in<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
         let _d_header: u8 = 33;
         let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
         if let Some(_o) = over.header_z {
             _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
         }
         w.write_u8(_c_header)?;
-        super::codec_variant_tag_except_qos::CodecVariantTagExceptQosWire::write_source(body, w)?;
+        super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_qos`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_variant_tag_except_qos<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_variant_tag_except_qos(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_variant_tag_except_qos(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecVariantTagExceptVariantSource::CodecVariantTagExceptTimestamp`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecVariantTagExceptPartsBody::CodecVariantTagExceptTimestamp`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_tag_except_timestamp<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_tag_except_timestamp<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'_>, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_timestamp(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_tag_except_timestamp`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_timestamp<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_timestamp<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'_>, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_timestamp_in(src, body, w, &CodecVariantTagExceptOverrides::default())
     }
 
     /// [`Self::write_codec_variant_tag_except_timestamp`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_timestamp_in<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_timestamp_in<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'_>, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
         let _d_header: u8 = 66;
         let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
         if let Some(_o) = over.header_z {
             _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
         }
         w.write_u8(_c_header)?;
-        super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWire::write_source(body, w)?;
+        super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_timestamp`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_variant_tag_except_timestamp<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_variant_tag_except_timestamp(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'_>) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_variant_tag_except_timestamp(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecVariantTagExceptVariantSource::CodecVariantTagExceptNodeId`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecVariantTagExceptPartsBody::CodecVariantTagExceptNodeId`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_tag_except_node_id<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_tag_except_node_id<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_node_id(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_tag_except_node_id`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_node_id<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_node_id<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_node_id_in(src, body, w, &CodecVariantTagExceptOverrides::default())
     }
 
     /// [`Self::write_codec_variant_tag_except_node_id`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_node_id_in<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_node_id_in<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdParts, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
         let _d_header: u8 = 51;
         let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
         if let Some(_o) = over.header_z {
             _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
         }
         w.write_u8(_c_header)?;
-        super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdWire::write_source(body, w)?;
+        super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_node_id`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_variant_tag_except_node_id<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_variant_tag_except_node_id(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_node_id::CodecVariantTagExceptNodeIdParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_variant_tag_except_node_id(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
-    /// the arm `CodecVariantTagExceptVariantSource::CodecVariantTagExceptByEnc`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
+    /// the arm `CodecVariantTagExceptPartsBody::CodecVariantTagExceptByEnc`, into the caller-owned sink: the bytes
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_tag_except_by_enc<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_tag_except_by_enc<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_by_enc(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_tag_except_by_enc`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_by_enc<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_by_enc<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_by_enc_in(src, body, w, &CodecVariantTagExceptOverrides::default())
     }
 
     /// [`Self::write_codec_variant_tag_except_by_enc`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_by_enc_in<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_by_enc_in<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
         let _d_header: u8 = 4;
         let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
         if let Some(_o) = over.header_z {
             _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
         }
         w.write_u8(_c_header)?;
-        super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::write_source(body, w)?;
+        super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_by_enc`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_codec_variant_tag_except_by_enc<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitSource + ?Sized>(src: &S, body: &B) -> usize {
+    pub fn count_codec_variant_tag_except_by_enc(src: &CodecVariantTagExceptEnvelopeParts, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_codec_variant_tag_except_by_enc(src, body, &mut _c);
         _c.len()
     }
 
-    /// Encode what `src` says beside the arm and `body`, the body of
+    /// Encode the fields `src` holds beside the arm and `body`, the body of
     /// the default arm, whose tag and body are the pair `default`, into the caller-owned sink: the bytes
-    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource + ?Sized, K: SceSink>(src: &S, default: CodecVariantTagExceptDefaultArm<&B>, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, default: CodecVariantTagExceptDefaultArm<&super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>>, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, default, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource + ?Sized, K: SceSink>(src: &S, default: CodecVariantTagExceptDefaultArm<&B>, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, default: CodecVariantTagExceptDefaultArm<&super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>>, w: &mut K) -> Result<(), K::Error> {
         Self::write_default_in(src, default, w, &CodecVariantTagExceptOverrides::default())
     }
 
     /// [`Self::write_default`] with the flags a parent sets in place of the
-    /// ones `src` presents.
+    /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_default_in<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource + ?Sized, K: SceSink>(src: &S, default: CodecVariantTagExceptDefaultArm<&B>, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
+    pub fn write_default_in<K: SceSink>(src: &CodecVariantTagExceptEnvelopeParts, default: CodecVariantTagExceptDefaultArm<&super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>>, w: &mut K, over: &CodecVariantTagExceptOverrides) -> Result<(), K::Error> {
         let (tag, body) = (default.tag(), *default.body());
         let _d_header: u8 = tag.get();
         let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
@@ -857,35 +953,35 @@ impl CodecVariantTagExceptWire {
             _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
         }
         w.write_u8(_c_header)?;
-        super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncWire::write_source(body, w)?;
+        super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm::write_form(body, w)?;
         Ok(())
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
     /// counted with nothing written.
     #[doc(hidden)]
-    pub fn count_default<S: CodecVariantTagExceptEnvelopeSource + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncSource + ?Sized>(src: &S, default: CodecVariantTagExceptDefaultArm<&B>) -> usize {
+    pub fn count_default(src: &CodecVariantTagExceptEnvelopeParts, default: CodecVariantTagExceptDefaultArm<&super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>>) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_default(src, default, &mut _c);
         _c.len()
     }
 }
 
-impl<S: CodecVariantTagExceptSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecVariantTagExceptWire {
+impl<S: CodecVariantTagExceptForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecVariantTagExceptWire {
     type Error<E> = E;
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
-        Self::write_source(src, w)
+        <S as CodecVariantTagExceptForm>::write_form(src, w)
     }
 }
 
 #[allow(dead_code)]
 impl CodecVariantTagExceptWire {
-    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// The size of the frame [`Self::encode_form`] writes for `src`, found
     /// with nothing written: the encode refuses no value, so neither does
     /// this. The result writes the frame into a window of exactly that size
     /// and cannot fail.
-    pub fn measure<S: CodecVariantTagExceptSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+    pub fn measure<S: CodecVariantTagExceptForm + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
         let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
         measured
     }
@@ -893,9 +989,9 @@ impl CodecVariantTagExceptWire {
     /// Write `src` into `window` in one pass and return the bytes it is, for a
     /// window as large as the caller can spare. On an error the window holds a
     /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
-    pub fn write_window<S: CodecVariantTagExceptSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+    pub fn write_window<S: CodecVariantTagExceptForm + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
         let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
-        Self::write_source(src, &mut sink)?;
+        <S as CodecVariantTagExceptForm>::write_form(src, &mut sink)?;
         Ok(sink.position())
     }
 }
