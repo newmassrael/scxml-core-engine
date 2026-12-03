@@ -1169,7 +1169,7 @@ pub(in super::super) fn render(input: &Input<'_>) -> String {
 
     // The owned mirror (`{name}Owned<S>`, generated for every map with a string or
     // a byte string, each of which states its bound) says what it holds through
-    // the same interface, so `encode_source` writes it as it writes the view, and
+    // the same interface, so `encode_form` writes it as it writes the view, and
     // the mirror's `as_borrowed` reads each entry from here.
     let owned_impl = if cbor_codec::rust_owned_mirror(m) {
         let mut items = String::new();
@@ -1193,7 +1193,7 @@ pub(in super::super) fn render(input: &Input<'_>) -> String {
         "// ── Source (ADR 0058) ────────────────────────────────────────────────\n\
          /// What a value of `{name}` says: its entries. The count the map head holds\n\
          /// is not among them; `{name}` counts the entries present\n\
-         /// ([`{name}::encode_source`]).\n\
+         /// ([`{name}::encode_form`]).\n\
          pub trait {trait_name} {{\n{trait_items}}}\n\n\
          impl<T: {trait_name} + ?Sized> {trait_name} for &T {{\n{ref_items}}}\n\n\
          impl{lt} {trait_name} for {name}{lt} {{\n{builder_items}}}\n\n\
@@ -1203,11 +1203,11 @@ pub(in super::super) fn render(input: &Input<'_>) -> String {
          \x20   /// Encode what `src` says as one CBOR map into `w`: the entries present in\n\
          \x20   /// ascending key order, every head in its shortest form. An entry past its\n\
          {doc}\
-         \x20   pub fn encode_source<S: {trait_name} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\
+         \x20   pub fn encode_form<S: {trait_name} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\
          {guard}\
          \x20       Self::write_source(src, w)\n\
          \x20   }}\n\n\
-         \x20   /// [`Self::encode_source`] without the pre-pass a parent has already made.\n\
+         \x20   /// [`Self::encode_form`] without the pre-pass a parent has already made.\n\
          \x20   #[doc(hidden)]\n\
          {inline}\
          \x20   pub fn write_source<S: {trait_name} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\

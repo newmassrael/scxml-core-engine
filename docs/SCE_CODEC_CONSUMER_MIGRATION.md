@@ -5270,3 +5270,6 @@ unchanged.
   wrote `Gathered::new(&[first, second])` writes `FrameRun::new` over the slices as `FrameBytes`. Two runs are
   compared by their bytes, as two `Gathered` were. A codec whose parts were read from its source presented one
   slice (ADR 0171, decision 7); every codec now presents a run.
+- **A CBOR or content-line codec's encode is `encode_form` too**: `{Codec}::encode_source(src, w)` of a CBOR codec
+  and `{Codec}Wire::encode_source(src, w)` of a content-line codec are `encode_form`, so every codec's encode has
+  one name. They still take any `{Codec}Source`, as no table states either; a call renames, and nothing else moves.

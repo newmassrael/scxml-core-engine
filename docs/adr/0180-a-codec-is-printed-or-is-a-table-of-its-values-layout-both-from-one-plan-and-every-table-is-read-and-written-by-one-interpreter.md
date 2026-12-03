@@ -106,7 +106,7 @@
   them alone, which carries ADR 0058's amendment of 2026-11-25 from a chain's entries to every codec a parent may lower;
   a codec read by its table reads no form into its parts, so a parent lowers only a body the build prints. D5 is
   stated for positional codecs: a CBOR or a content-line codec, which no table states, keeps the writer over its
-  source it had.
+  source it had, its encode named `encode_form` as every codec's is.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value

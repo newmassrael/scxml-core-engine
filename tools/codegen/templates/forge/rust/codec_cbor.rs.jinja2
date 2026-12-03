@@ -159,7 +159,7 @@ impl{{ lifetime }} {{ struct_name }}{{ lifetime }} {
     /// Encode this map into `w`. An entry whose value breaks its declared
     /// bound — an exact length, a maximum size — is refused, not written.
     pub fn encode<S: SceSink>(&self, w: &mut S) -> Result<(), CodecError> where CodecError: From<S::Error> {
-        Self::encode_source(self, w)
+        Self::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`.
@@ -173,7 +173,7 @@ impl{{ lifetime }} {{ struct_name }}{{ lifetime }} {
     /// Encode this map into `w`. No entry has a bound a value can break
     /// (docs/adr/0065), so the only error is the sink's own.
     pub fn encode<S: SceSink>(&self, w: &mut S) -> Result<(), S::Error> {
-        Self::encode_source(self, w)
+        Self::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
@@ -312,7 +312,7 @@ impl{{ owned_generics_impl }} {{ struct_name }}Owned{{ owned_generics_args }} {
     /// [`Self::as_borrowed`] gives, without the projection, or the refusal that
     /// encode gives.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
-        {{ struct_name }}::encode_source(self, w)
+        {{ struct_name }}::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`.
@@ -329,7 +329,7 @@ impl{{ owned_generics_impl }} {{ struct_name }}Owned{{ owned_generics_args }} {
     /// [`Self::as_borrowed`] gives, without the projection. The only error is
     /// the sink's own (docs/adr/0065).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        {{ struct_name }}::encode_source(self, w)
+        {{ struct_name }}::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.

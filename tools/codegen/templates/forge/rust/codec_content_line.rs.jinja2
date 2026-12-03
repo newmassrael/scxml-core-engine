@@ -214,7 +214,7 @@ impl<S: {{ storage_trait }}> {{ struct_name }}In<S> {
     /// Encode this component into `w`. A value past its declared bound, or one
     /// a line could not carry, is refused (SCE_FORGE.md §4.6.4).
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
-        {{ struct_name }}Wire::encode_source(self, w)
+        {{ struct_name }}Wire::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`.
@@ -228,7 +228,7 @@ impl<S: {{ storage_trait }}> {{ struct_name }}In<S> {
     /// Encode this component into `w`. No value is one a line refuses
     /// (docs/adr/0065), so the only error is the sink's own.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        {{ struct_name }}Wire::encode_source(self, w)
+        {{ struct_name }}Wire::encode_form(self, w)
     }
 
     /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.

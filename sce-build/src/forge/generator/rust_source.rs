@@ -1677,7 +1677,7 @@ pub(super) fn measure_impl(
         name,
         lt,
         trait_name,
-        ("encode_source", "Self::write_source"),
+        ("encode_form", "Self::write_source"),
         inline_encode,
         may_fail,
     )

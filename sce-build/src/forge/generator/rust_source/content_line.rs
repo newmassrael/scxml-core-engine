@@ -490,11 +490,11 @@ impl Printer<'_> {
              \x20   /// Encode what `src` says as one component into `w`: the properties\n\
              \x20   /// present in declaration order, folded at 75 octets. A value the lines\n\
              {doc}\
-             \x20   pub fn encode_source<S: {trait_name} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\
+             \x20   pub fn encode_form<S: {trait_name} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\
              {guard}\
              \x20       Self::write_source(src, w)\n\
              \x20   }}\n\n\
-             \x20   /// [`Self::encode_source`] without the pre-pass a parent has already made.\n\
+             \x20   /// [`Self::encode_form`] without the pre-pass a parent has already made.\n\
              \x20   #[doc(hidden)]\n\
              {inline}\
              \x20   pub fn write_source<S: {trait_name} + ?Sized, K: SceSink>(src: &S, w: &mut K) -> {result} {{\n\

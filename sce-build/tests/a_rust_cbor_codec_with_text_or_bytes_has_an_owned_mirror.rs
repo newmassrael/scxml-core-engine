@@ -28,7 +28,7 @@
 //!   profile's.
 //! * The owned form is re-encoded exactly as the view is, through the codec's
 //!   source interface: it implements `{Name}Source`, `as_borrowed` reads through it,
-//!   and `encode` is `encode_source`.
+//!   and `encode` is `encode_form`.
 //! * A list, a record or a union an entry holds is held by value in both forms, so
 //!   `as_borrowed` takes it as the mirror holds it: a copy of a record of plain data,
 //!   whose payload derives `Copy`, and a clone of any other.
@@ -263,7 +263,7 @@ fn the_owned_form_is_written_through_the_source_interface_as_the_view_is() {
             // The re-borrow reads through it, and the encode is the one encode.
             "pub fn as_borrowed(&self) -> ProbeCbor<'_> {\n        ProbeCbor {\n            note: <Self as ProbeCborSource>::note(self),",
             "            label: <Self as ProbeCborSource>::label(self),",
-            "pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {\n        ProbeCbor::encode_source(self, w)\n    }",
+            "pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {\n        ProbeCbor::encode_form(self, w)\n    }",
             "pub fn encode_to_vec(&self) -> Vec<u8> {",
             "/// Encode `self` into the caller-owned sink, straight from the owned fields:",
         ],
