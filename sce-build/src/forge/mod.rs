@@ -73,6 +73,7 @@ pub mod model_answer;
 pub mod namespace;
 pub mod narrowing;
 pub mod native_action;
+pub(crate) mod normal_form;
 pub(crate) mod optional_record_call;
 pub mod ownership_contract;
 pub mod page;

@@ -1268,6 +1268,20 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
         }
     }
 
+    /// The text `write` writes of `text` into an empty text, under a bound of `N`
+    /// bytes the build proved the writing keeps to (docs/adr/0188, D4): what a
+    /// machine stores where it writes a normal form of a text, `write` the
+    /// normaliser, into a place whose bound is the text's times the form's
+    /// growth. A write past `N` breaks that proof and stops the program, as
+    /// [`within`](Self::within) does: the text is never cut.
+    pub fn written(text: &str, write: impl FnOnce(&str, &mut Self) -> core::fmt::Result) -> Self {
+        let mut held = Self::new();
+        match write(text, &mut held) {
+            Ok(()) => held,
+            Err(core::fmt::Error) => bound_proven_at_build_was_not(),
+        }
+    }
+
     /// The text of the literal `text`, whose length `L` [`sce_text!`] reads at
     /// build time and judges against `N` ([`Fits`]): a literal past the bound
     /// does not compile. The one way a literal is built with no `Result`; the
@@ -1358,6 +1372,16 @@ impl<const N: usize, S: ListStorage> PartialEq<&str> for SceString<N, S> {
 impl<const N: usize, S: ListStorage> core::fmt::Display for SceString<N, S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// A text is a sink of text: each write appends, and one that would pass `N`
+/// bytes is refused whole with `core::fmt::Error`, the text then as it was before
+/// it. What a writer of a normal form writes into (docs/adr/0188, D4).
+impl<const N: usize, S: ListStorage> core::fmt::Write for SceString<N, S> {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        self.try_push_str(text)
+            .map_err(|CapacityExceeded| core::fmt::Error)
     }
 }
 
@@ -2203,6 +2227,46 @@ mod tests {
     #[should_panic(expected = "proved within its place's bound")]
     fn a_text_that_breaks_its_proof_stops_the_program() {
         let _ = SceString::<2, Inline>::within::<2>("abc");
+    }
+
+    // docs/adr/0188, D4: a text is a sink a writer appends to, which refuses a
+    // write past its bound whole and keeps what it held.
+    #[test]
+    fn a_text_takes_writes_up_to_its_bound_and_refuses_one_past_it() {
+        use core::fmt::Write;
+        let mut text = SceString::<4, Inline>::new();
+        assert!(write!(text, "ab").is_ok());
+        assert!(text.write_char('\u{e9}').is_ok());
+        assert_eq!(text.as_str(), "ab\u{e9}");
+        assert!(text.write_str("c").is_err());
+        assert_eq!(text.as_str(), "ab\u{e9}");
+    }
+
+    // ... and the text a writer writes under a bound the build proved is the
+    // whole of what it wrote.
+    #[test]
+    fn a_text_written_within_its_proven_bound_is_held_whole() {
+        use core::fmt::Write;
+        let twice = |text: &str, into: &mut SceString<6, Inline>| {
+            into.write_str(text)?;
+            into.write_str(text)
+        };
+        assert_eq!(
+            SceString::<6, Inline>::written("abc", twice).as_str(),
+            "abcabc"
+        );
+        assert_eq!(
+            SceString::<0, Inline>::written("", |_, _| Ok(())).as_str(),
+            ""
+        );
+    }
+
+    // ... and a writer that breaks the proof stops the program, never cut.
+    #[test]
+    #[should_panic(expected = "proved within its place's bound")]
+    fn a_writer_that_breaks_its_proof_stops_the_program() {
+        use core::fmt::Write;
+        let _ = SceString::<2, Inline>::written("abc", |text, into| into.write_str(text));
     }
 
     // docs/adr/0086, section 16.3, item 3: every operation answers alike in

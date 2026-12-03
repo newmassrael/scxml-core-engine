@@ -59,6 +59,7 @@
 //   use explicit masking. Kotlin has `ushr` and Python promotes to big-int.
 
 use crate::forge::error::{ExprError, Spanned};
+use crate::forge::normal_form::{self, NormalForm};
 use crate::forge::regexp_literal;
 use crate::forge::ring_ops::{self, TotalOp};
 use crate::forge::rust_optional;
@@ -991,6 +992,11 @@ fn resolve_then_rename(
     // fragment of no type.
     reject_unlowered_optional(ast, target)?;
     reject_unserved_text_tests(ast, target)?;
+    // docs/adr/0188, D6: the bound of each normal form's text, read while each
+    // place is still the name the author wrote.
+    if matches!(target, ExprTarget::Rust) {
+        bound_rust_normal_forms(ast, ctx, source)?;
+    }
     if !lowerings.is_empty() {
         lower_stateful_import_calls(ast, lowerings);
     }
@@ -3735,6 +3741,8 @@ fn reject_call_argument_mismatches(
                 source,
             )?;
             judge_regexp_literal(test, &args[1], source)?;
+        } else if let Some(form) = normal_form_of(callee) {
+            judge_arguments(form.name(), &NORMAL_FORM_PARAMS, callee, args, source)?;
         }
     }
     for child in expr_children(expr) {
@@ -3752,6 +3760,19 @@ const TEXT_TEST_PARAMS: [InferredType; 2] = [InferredType::Str, InferredType::St
 fn text_test(callee: &TypedExpr) -> Option<Test> {
     match &callee.kind {
         ExprKind::Ident(name) => regexp_literal::test_named(name),
+        _ => None,
+    }
+}
+
+/// The parameter of a normal form of a text and of each test of one (docs/adr/0149, D5;
+/// docs/adr/0188, D1 and D2): the text.
+const NORMAL_FORM_PARAMS: [InferredType; 1] = [InferredType::Str];
+
+/// The normal form or the test of a text `callee` names: `nfc`, `is_nfc`, `nfkc`, `is_nfkc` or
+/// `is_stabilized`, the vocabulary's whatever the document declares, as `matches` is.
+fn normal_form_of(callee: &TypedExpr) -> Option<NormalForm> {
+    match &callee.kind {
+        ExprKind::Ident(name) => NormalForm::named(name),
         _ => None,
     }
 }
@@ -3840,17 +3861,33 @@ fn regexp_refusal(
 }
 
 /// Refuse `matches` and `search` on a lane that does not serve them (docs/adr/0149, D6): the
-/// automaton the build prints and its walk are Rust's, native and wasm32.
+/// automaton the build prints and its walk are Rust's, native and wasm32. So too a normal form of a
+/// text and each test of one (docs/adr/0149, D5; docs/adr/0188, D5): the pinned Unicode data they
+/// read is linked on Rust alone.
 fn reject_unserved_text_tests(expr: &TypedExpr, target: ExprTarget) -> Result<(), Refusal> {
     if target == ExprTarget::Rust {
         return Ok(());
     }
     if let ExprKind::Call { callee, .. } = &expr.kind {
+        let lane = || match target.language() {
+            Some(language) => language.canonical_name().to_string(),
+            None => "Interpreter".to_string(),
+        };
+        if let Some(form) = normal_form_of(callee) {
+            let name = form.name();
+            return Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "`{name}`, {}, on the {} lane: the lanes that serve it are rust ({})",
+                    form.what(),
+                    lane(),
+                    form.record()
+                ),
+                observed: Some(name.to_string()),
+            }
+            .at(callee.span.clone()));
+        }
         if let Some(test) = text_test(callee) {
-            let lane = match target.language() {
-                Some(language) => language.canonical_name().to_string(),
-                None => "Interpreter".to_string(),
-            };
+            let lane = lane();
             let name = regexp_literal::test_name(test);
             return Err(ExprError::UnsupportedConstruct {
                 construct: format!(
@@ -8103,7 +8140,20 @@ pub(crate) fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                     *call_params = TEXT_TEST_PARAMS.to_vec();
                     InferredType::Bool
                 }
-                None => InferredType::Unknown,
+                // A normal form of a text answers a text, and a test of one a
+                // `bool` (docs/adr/0149, D5; docs/adr/0188, D1 and D2); the
+                // parameter is recorded as `matches`'s are.
+                None => match normal_form_of(callee) {
+                    Some(form) => {
+                        *call_params = NORMAL_FORM_PARAMS.to_vec();
+                        if form.growth().is_some() {
+                            InferredType::Str
+                        } else {
+                            InferredType::Bool
+                        }
+                    }
+                    None => InferredType::Unknown,
+                },
             }
         }
         ExprKind::BytesView { source, len } => {
@@ -9526,16 +9576,32 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// bytes-comparison builtin; both lower to each backend's native idiom.
 /// `matches` and `search` test a text against a regular language
 /// (docs/adr/0149, D1), lowered to an automaton the build prints on the lane
-/// that serves them and refused by name on every other ([`text_test`]). Every
+/// that serves them and refused by name on every other ([`text_test`]).
+/// `nfc`, `is_nfc`, `nfkc`, `is_nfkc` and `is_stabilized` normalise a text and
+/// test it by the pinned Unicode data (docs/adr/0149, D5; docs/adr/0188),
+/// served on the same lane and refused by name on every other
+/// ([`NormalForm`]). Every
 /// other callable reaches a forge expression by being REGISTERED — a stateless
 /// cross-file import, an `<sce:helper>` declaration, or a stateful import's
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
 /// and saturating operations (docs/adr/0063) and `max` and `min` are the
 /// vocabulary too, but are never calls past the parser ([`total_operation`]).
-const EXPR_BUILTINS: [&str; 6] = ["len", "eq", "round", "floor", "matches", "search"];
+const EXPR_BUILTINS: [&str; 11] = [
+    "len",
+    "eq",
+    "round",
+    "floor",
+    "matches",
+    "search",
+    "nfc",
+    "is_nfc",
+    "nfkc",
+    "is_nfkc",
+    "is_stabilized",
+];
 
 /// Every name the forge expression vocabulary provides without the document
-/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the six builtins, the
+/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the eleven builtins, the
 /// eight wrapping and saturating operations, and `max` and `min`. A call of
 /// one of them is the vocabulary's, whatever the document declares, so a
 /// callable the document declares under one of these names could never be
@@ -10290,6 +10356,49 @@ fn lower_rust_lent_joins(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
     }
     if let Some(capacity) = text_capacity(expr, ctx) {
         form_rust_delay_text(expr, capacity, ctx);
+    }
+}
+
+/// On Rust, the bound of the text each normal form in `expr` answers, appended to its call as the
+/// capacity of the `SceString` it is written into ([`rust_normal_form`]): its operand's bound
+/// times the form's growth (docs/adr/0188, D6), read against `ctx` while each place is still the
+/// name the author wrote. A normal form of an operand with no bound has no storage to be written
+/// into, and is refused by name, naming the subexpression with none and why; `source` is the text
+/// the tree was parsed from.
+fn bound_rust_normal_forms(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    for child in expr_children_mut(expr) {
+        bound_rust_normal_forms(child, ctx, source)?;
+    }
+    let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
+        return Ok(());
+    };
+    let Some(form) = normal_form_of(callee) else {
+        return Ok(());
+    };
+    let (Some(growth), [text]) = (form.growth(), args.as_slice()) else {
+        return Ok(());
+    };
+    match crate::forge::text_bound::text_bound(text, ctx).times(growth) {
+        crate::forge::text_bound::TextBound::Bounded(bytes) => {
+            args.push(TypedExpr::new(ExprKind::Raw(bytes.to_string())));
+            Ok(())
+        }
+        crate::forge::text_bound::TextBound::Unbounded(why) => {
+            Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "`{}` of a text with no bound on the rust lane: the text it answers is held \
+                     in storage of its operand's bound times {growth} (docs/adr/0188, D6), and {}",
+                    form.name(),
+                    why.describe(source)
+                ),
+                observed: Some(why.subexpression(source).to_string()),
+            }
+            .at(why.span.clone()))
+        }
     }
 }
 
@@ -12671,6 +12780,46 @@ fn rust_text_test(test: Test, args: &[TypedExpr]) -> Result<RustExpr, Refusal> {
     Ok(regexp_literal::rust_test(&automaton, test, bytes))
 }
 
+/// `form` of the text `args` hands it on Rust (docs/adr/0188, D4): the call of
+/// `sce-rust-regexp`'s function over the text as a `&str`, which a machine holds as a `&str`, a
+/// `String` or a `SceString`, in a block that asserts the unit's Unicode version
+/// ([`normal_form::rust_call`]). A normal form carries the bound of the text it answers as its
+/// second argument, which [`bound_rust_normal_forms`] appended.
+fn rust_normal_form(form: NormalForm, args: &[TypedExpr]) -> Result<RustExpr, Refusal> {
+    let unread = || {
+        ExprError::UnsupportedConstruct {
+            construct: format!(
+                "`{}` whose text no bound was read for: the text it answers is held in storage of \
+                 its operand's bound times its growth (docs/adr/0188, D6)",
+                form.name()
+            ),
+            observed: Some(form.name().to_string()),
+        }
+        .at(None)
+    };
+    let (text, bound) = match (form.growth(), args) {
+        (None, [text]) => (text, None),
+        (Some(_), [text, bound]) => match &bound.kind {
+            ExprKind::Raw(bound) => (text, Some(bound.parse::<u64>().map_err(|_| unread())?)),
+            _ => return Err(unread()),
+        },
+        (Some(_), [_]) => return Err(unread()),
+        _ => {
+            return Err(ExprError::ArgumentCount {
+                callee: form.name().to_string(),
+                expected: NORMAL_FORM_PARAMS.len(),
+                actual: args.len(),
+            }
+            .at(None))
+        }
+    };
+    let text = RustExpr::path_call(
+        "::core::ops::Deref::deref",
+        vec![emit_rust(text, InferredType::Unknown)?.prefixed(RustUnOp::Ref)],
+    );
+    Ok(normal_form::rust_call(form, text, bound))
+}
+
 /// `len(value)`: Rust's `len`, a `usize`, which counts a text in its UTF-8
 /// bytes.
 fn rust_length(value: &TypedExpr) -> Result<RustExpr, Refusal> {
@@ -13222,6 +13371,9 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             }
             if let Some(test) = text_test(callee) {
                 return rust_text_test(test, args);
+            }
+            if let Some(form) = normal_form_of(callee) {
+                return rust_normal_form(form, args);
             }
             let mut emitted_args = Vec::with_capacity(args.len());
             for (i, a) in args.iter().enumerate() {
@@ -17566,6 +17718,113 @@ mod tests {
             tp_with("eq(entry.pattern, target)", ExprTarget::Rust, &ctx),
             "eq(entry.pattern.as_bytes(), target)"
         );
+    }
+
+    /// A context with `name`, a text of 32 bytes, and `loose`, a text nothing
+    /// bounds.
+    fn normal_form_ctx() -> TypeCtx<'static> {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("name", InferredType::Str);
+        ctx.insert_string_capacity("name", 32);
+        ctx.insert_var("loose", InferredType::Str);
+        ctx
+    }
+
+    // docs/adr/0188, D4 and D6: on Rust a normal form is written into a text of
+    // its operand's bound times its growth, and a test of one answers its
+    // `bool`, each under the unit's Unicode version.
+    #[test]
+    fn a_normal_form_is_written_on_rust_into_a_text_of_its_bound() {
+        let ctx = normal_form_ctx();
+        let nfkc = tp_with("nfkc(name)", ExprTarget::Rust, &ctx);
+        assert!(
+            nfkc.contains(
+                "::sce_portable_bytes::SceString::<352, SceStorage>::written(\
+                 ::core::ops::Deref::deref(&"
+            ) && nfkc.contains("::sce_rust_regexp::nfkc)"),
+            "{nfkc}"
+        );
+        assert!(
+            nfkc.contains("::sce_rust_regexp::is_unicode_version(UNICODE_VERSION)"),
+            "{nfkc}"
+        );
+        let nfc = tp_with("nfc(name)", ExprTarget::Rust, &ctx);
+        assert!(
+            nfc.contains("SceString::<96, SceStorage>::written("),
+            "{nfc}"
+        );
+        for (written, function) in [
+            (
+                "is_nfc(name)",
+                "::sce_rust_regexp::is_nfc(::core::ops::Deref::deref(&",
+            ),
+            (
+                "is_nfkc(name)",
+                "::sce_rust_regexp::is_nfkc(::core::ops::Deref::deref(&",
+            ),
+            (
+                "is_stabilized(name)",
+                "::sce_rust_regexp::is_stabilized(::core::ops::Deref::deref(&",
+            ),
+        ] {
+            let tested = tp_with(written, ExprTarget::Rust, &ctx);
+            assert!(tested.contains(function), "{written}: {tested}");
+        }
+    }
+
+    // ... and the normal form of a text nothing bounds has no storage to be
+    // written into, so it is refused naming the operand with no bound.
+    #[test]
+    fn a_normal_form_of_a_text_with_no_bound_is_refused_on_rust() {
+        let refused = transpile_typed(
+            "nfkc(loose)",
+            ExprTarget::Rust,
+            &normal_form_ctx(),
+            &empty_renames(),
+            InferredType::Unknown,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("`nfkc` of a text with no bound")
+                && refused.contains("`loose`")
+                && refused.contains("docs/adr/0188, D6"),
+            "{refused}"
+        );
+    }
+
+    // docs/adr/0188, D5: every other lane refuses each of the five by name.
+    #[test]
+    fn every_lane_but_rust_refuses_a_normal_form_by_name() {
+        let ctx = normal_form_ctx();
+        for target in ExprTarget::ALL
+            .into_iter()
+            .chain([ExprTarget::Js])
+            .filter(|target| *target != ExprTarget::Rust)
+        {
+            for (written, name) in [
+                ("nfc(name)", "nfc"),
+                ("is_nfc(name)", "is_nfc"),
+                ("nfkc(name)", "nfkc"),
+                ("is_nfkc(name)", "is_nfkc"),
+                ("is_stabilized(name)", "is_stabilized"),
+            ] {
+                let refused = transpile_typed(
+                    written,
+                    target,
+                    &ctx,
+                    &empty_renames(),
+                    InferredType::Unknown,
+                )
+                .unwrap_err()
+                .to_string();
+                assert!(
+                    refused.contains(&format!("`{name}`"))
+                        && refused.contains("the lanes that serve it are rust"),
+                    "{target:?} refuses {written} by name: {refused}"
+                );
+            }
+        }
     }
 
     #[test]

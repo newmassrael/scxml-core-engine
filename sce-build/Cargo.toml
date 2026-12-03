@@ -2045,6 +2045,15 @@ name = "a_regexp_literal_is_compiled_when_the_machine_is_built"
 path = "tests/a_regexp_literal_is_compiled_when_the_machine_is_built.rs"
 required-features = ["cli"]
 
+# A document normalises a text and tests it by the pinned Unicode data: the
+# bound of a normal form, the Rust that writes it, the Unicode version its unit
+# declares, and the lanes that refuse it (docs/adr/0188, Order of work step 4).
+# It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_text_is_normalised_by_the_pinned_unicode_data"
+path = "tests/a_text_is_normalised_by_the_pinned_unicode_data.rs"
+required-features = ["cli"]
+
 # A decimal is read with its precision and its scale, and refused by name by
 # every lane that does not serve it (docs/adr/0162, Order of work step 2).
 [[test]]

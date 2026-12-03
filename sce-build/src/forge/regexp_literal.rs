@@ -103,8 +103,24 @@ pub fn reason_text(reason: Reason) -> &'static str {
     }
 }
 
-/// The runtime a printed automaton is read with.
-const RUNTIME: &str = "::sce_rust_regexp";
+/// The runtime a printed automaton is read with, and a normal form of a text computed with
+/// ([`crate::forge::normal_form`]).
+pub(crate) const RUNTIME: &str = "::sce_rust_regexp";
+
+/// The items of a block that reads the pinned Unicode data through [`RUNTIME`]: the Unicode version
+/// the unit was built against, and the assertion, evaluated when the unit is compiled, that it is
+/// the runtime's own (docs/adr/0149, D4), which fails with `broken`.
+pub(crate) fn rust_unicode_version(broken: &str) -> Vec<String> {
+    vec![
+        format!(
+            "const UNICODE_VERSION: &str = \"{}\"",
+            sce_rust_regexp::UNICODE_VERSION
+        ),
+        format!(
+            "const _: () = assert!({RUNTIME}::is_unicode_version(UNICODE_VERSION), \"{broken}\")"
+        ),
+    ]
+}
 
 /// The Rust a machine tests the bytes `bytes` (an expression of `&[u8]`) by `test` with: a
 /// block whose items are the automaton's constants, the Unicode version its classes were expanded
@@ -113,16 +129,9 @@ const RUNTIME: &str = "::sce_rust_regexp";
 /// the tests it makes and nothing else, and its parts are checked when the unit is compiled: the
 /// table or the automaton is made by a `const fn` in a constant.
 pub(crate) fn rust_test(automaton: &Automaton, test: Test, bytes: RustExpr) -> RustExpr {
-    let mut items = vec![
-        format!(
-            "const UNICODE_VERSION: &str = \"{}\"",
-            sce_rust_regexp::UNICODE_VERSION
-        ),
-        format!(
-            "const _: () = assert!({RUNTIME}::is_unicode_version(UNICODE_VERSION), \
-             \"an automaton built from one Unicode version runs on a runtime of another\")"
-        ),
-    ];
+    let mut items = rust_unicode_version(
+        "an automaton built from one Unicode version runs on a runtime of another",
+    );
     let walk = match automaton {
         Automaton::Table(printed) => {
             let states = printed.accepting().len();

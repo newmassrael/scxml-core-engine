@@ -22,6 +22,9 @@
 //!   and `d`'s;
 //! - a number or a boolean, read as text, takes the longest text of its type
 //!   ([`longest_text`], the one table);
+//! - a normal form of a text takes its operand's times the form's growth,
+//!   `nfc(t)` three times `t`'s and `nfkc(t)` the pin's factor times it
+//!   (docs/adr/0188, D6);
 //! - a call takes the bound its callee's signature states on what it returns
 //!   (an algorithm's `string[N]`, a helper's `returns-max-size`); a call
 //!   whose callee states none has none;
@@ -107,6 +110,15 @@ impl TextBound {
             (TextBound::Unbounded(why), _) | (_, TextBound::Unbounded(why)) => {
                 TextBound::Unbounded(why)
             }
+        }
+    }
+
+    /// The bound of a text at most `factor` times as long as this one: the
+    /// saturating product, or none where this has none.
+    pub fn times(self, factor: u64) -> TextBound {
+        match self {
+            TextBound::Bounded(bytes) => TextBound::Bounded(bytes.saturating_mul(factor)),
+            unbounded @ TextBound::Unbounded(_) => unbounded,
         }
     }
 
@@ -208,7 +220,12 @@ fn text_of_a_string(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
             left,
             right,
         } => present_text_bound(left, ctx).larger(text_bound(right, ctx)),
-        ExprKind::Call { callee, .. } => call_bound(node, callee, ctx),
+        // A normal form grows its operand's text by its factor at most
+        // (docs/adr/0188, D6).
+        ExprKind::Call { callee, args, .. } => match (normal_form_growth(callee), args.first()) {
+            (Some(growth), Some(text)) => text_bound(text, ctx).times(growth),
+            _ => call_bound(node, callee, ctx),
+        },
         _ => TextBound::Unbounded(Unbounded::at(
             node,
             "is a text computed by an operation the bound of whose text is not known",
@@ -259,6 +276,16 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
             "is a text whose place declares no bound (`sce:capacity`, `sce:max-size` or \
              `string[B]`)",
         )),
+    }
+}
+
+/// The growth of the normal form `callee` names, for a call of `nfc` or `nfkc`
+/// ([`crate::forge::normal_form::NormalForm::growth`]).
+fn normal_form_growth(callee: &TypedExpr) -> Option<u64> {
+    match &callee.kind {
+        ExprKind::Ident(name) => crate::forge::normal_form::NormalForm::named(name)
+            .and_then(crate::forge::normal_form::NormalForm::growth),
+        _ => None,
     }
 }
 
@@ -473,6 +500,26 @@ mod tests {
             bound("note + _event.data.label + name"),
             TextBound::Bounded(26)
         );
+    }
+
+    // docs/adr/0188, D6: a normal form takes its operand's bound times its
+    // growth, and an operand nothing bounds leaves it none.
+    #[test]
+    fn a_normal_form_takes_its_operands_bound_times_its_growth() {
+        assert_eq!(bound("nfc(note)"), TextBound::Bounded(36));
+        assert_eq!(bound("nfkc(note)"), TextBound::Bounded(132));
+        // (8 + 2) * 11.
+        assert_eq!(bound("nfkc(name + 'ms')"), TextBound::Bounded(110));
+        // 1 + 6 * 11.
+        assert_eq!(
+            bound("'a' + nfkc(_event.data.label)"),
+            TextBound::Bounded(67)
+        );
+        let written = "nfkc(loose)";
+        let TextBound::Unbounded(why) = bound(written) else {
+            panic!("the normal form of a text nothing bounds has no bound");
+        };
+        assert_eq!(why.subexpression(written), "loose");
     }
 
     #[test]
