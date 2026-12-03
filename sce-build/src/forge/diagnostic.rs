@@ -199,8 +199,83 @@ pub(crate) fn forge_to_diagnostics<T: SingleDiagnostic>(
         {
             return unknown_scxml_diagnostics(&outer.to_single_diagnostic(), unknown);
         }
+        if let crate::forge::error::ValidationError::OutsideScxmlContentModel(outside) =
+            &**validation
+        {
+            return outside_content_model_diagnostics(&outer.to_single_diagnostic(), outside);
+        }
     }
     vec![outer.to_single_diagnostic()]
+}
+
+/// One record per SCXML child outside its content model, each at the child's
+/// tag, by the rule [`unknown_scxml_diagnostics`] follows: what the records
+/// share comes from `base`, and what differs per child is its payload, its
+/// message and its row, so the `id` is recomputed from those.
+fn outside_content_model_diagnostics(
+    base: &Diagnostic,
+    outside: &[crate::scxml_content_model::OutsideContentModel],
+) -> Vec<Diagnostic> {
+    outside
+        .iter()
+        .map(|o| {
+            let payload = outside_content_model_payload(o);
+            let location = base.location.clone().map(|l| Location {
+                line: Some(o.row),
+                col: Some(o.col),
+                ..l
+            });
+            Diagnostic {
+                id: compute_id(
+                    payload.code,
+                    payload.stage,
+                    location.as_ref().map(|l| l.file.as_str()),
+                    &payload.key_fragments,
+                ),
+                message: o.message(),
+                location,
+                expected: payload.expected,
+                actual: payload.actual,
+                fix: payload.fix,
+                ..base.clone()
+            }
+        })
+        .collect()
+}
+
+/// The payload of one SCXML child outside its content model: the child's tag
+/// as written is `actual`. Only a name SCXML does not define has a repair
+/// that can be applied without judgement, the nearest spelling the parent
+/// takes; a known element in the wrong place is moved, and where to is the
+/// author's choice among the parents the message names, so it carries none.
+/// The row is a key fragment, so two misplaced siblings of one name are two
+/// records.
+fn outside_content_model_payload(
+    outside: &crate::scxml_content_model::OutsideContentModel,
+) -> DiagnosticPayload {
+    let fix = match &outside.breach {
+        crate::scxml_content_model::Breach::Unknown { near } if !near.is_empty() => {
+            Some(Fix::ReplaceOneOf {
+                candidates: near
+                    .iter()
+                    .map(|name| outside.spelled_as_written(name))
+                    .collect(),
+            })
+        }
+        _ => None,
+    };
+    DiagnosticPayload {
+        code: DiagnosticCode::ValidationUnexpectedChildElement,
+        stage: Stage::Validation,
+        expected: None,
+        actual: Some(outside.child.clone()),
+        fix,
+        key_fragments: vec![
+            outside.parent.clone(),
+            outside.child.clone(),
+            outside.row.to_string(),
+        ],
+    }
 }
 
 /// One record per unknown SCXML attribute, each at the attribute itself, by
@@ -10223,6 +10298,18 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 key_fragments: Vec::new(),
             },
         },
+        // The summary shape, as for the unread `sce:` attributes above.
+        ValidationError::OutsideScxmlContentModel(outside) => match outside.first() {
+            Some(first) => outside_content_model_payload(first),
+            None => DiagnosticPayload {
+                code: DiagnosticCode::ValidationUnexpectedChildElement,
+                stage: Stage::Validation,
+                expected: None,
+                actual: None,
+                fix: None,
+                key_fragments: Vec::new(),
+            },
+        },
         ValidationError::MeshRpcMissingTarget => DiagnosticPayload {
             code: DiagnosticCode::ValidationMeshRpcMissingTarget,
             stage: Stage::Validation,
@@ -17161,6 +17248,40 @@ mod tests {
                 ])
                 .into(),
                 r#"{"v":1,"id":"fnv1a:a95459126721eef8","code":"validation/unknown-scxml-attribute","stage":"validation","spec":"W3C SCXML §A.1","message":"type is not an attribute of <state> in SCXML (it takes id, initial); a parser that read the document and ignored it would build something other than what it says: concurrent regions are written <parallel id=\"…\">, not <state type=\"parallel\">; read as an ordinary state it would enter only its first child","actual":"type","fix":{"kind":"remove_fields","location":"<state>","fields":["type"]}}"#,
+            ),
+            (
+                // A child its parent's content model does not admit, whose
+                // name SCXML does not define: the nearest child the parent
+                // takes is the candidate, spelled as the tag is.
+                "forge/scxml-child-outside-content-model",
+                ValidationError::OutsideScxmlContentModel(vec![
+                    crate::scxml_content_model::OutsideContentModel {
+                        parent: "state".into(),
+                        child: "trnsition".into(),
+                        row: 4,
+                        col: 6,
+                        takes: [
+                            "onentry",
+                            "onexit",
+                            "transition",
+                            "initial",
+                            "state",
+                            "parallel",
+                            "final",
+                            "history",
+                            "datamodel",
+                            "invoke",
+                        ]
+                        .iter()
+                        .map(|name| name.to_string())
+                        .collect(),
+                        breach: crate::scxml_content_model::Breach::Unknown {
+                            near: vec!["transition".into()],
+                        },
+                    },
+                ])
+                .into(),
+                r#"{"v":1,"id":"fnv1a:477c47294128d2d3","code":"validation/unexpected-child-element","stage":"validation","message":"<trnsition> is not an element of SCXML, and <state> takes no child of that name (it takes onentry, onexit, transition, initial, state, parallel, final, history, datamodel, invoke); did you mean <transition>","actual":"trnsition","fix":{"kind":"replace_one_of","candidates":["transition"]}}"#,
             ),
             (
                 "forge/sce-attribute-unread",

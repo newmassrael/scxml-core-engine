@@ -358,6 +358,10 @@ pub mod script_engine_analyzer;
 /// element, and the refusal of one it does not: `<state type="parallel">`
 /// was read as an ordinary state without a word.
 pub mod scxml_attributes;
+/// The children the SCXML Recommendation lets each element hold, and the
+/// refusal of one it does not: a `<transition>` written as a child of
+/// `<scxml>` was dropped, with its actions, without a word.
+pub mod scxml_content_model;
 /// Event-set exhaustiveness
 /// validator. Flags compound `<state>` parents whose sibling children
 /// disagree on event coverage with no parent fallthrough — the

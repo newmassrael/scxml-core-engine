@@ -2339,6 +2339,22 @@ pub enum ValidationError {
     #[error("{}", unknown_scxml_summary(.0))]
     UnknownScxmlAttributes(Vec<crate::scxml_attributes::NotAnScxmlAttribute>),
 
+    /// SCXML children an element holds outside the content model the
+    /// Recommendation gives it (`crate::scxml_content_model`): a
+    /// `<transition>` written as a child of `<scxml>`, an `<initial>` under a
+    /// `<parallel>`, a second `<datamodel>` in a state, a misspelt element.
+    ///
+    /// ⚠ The parsers ask each element for its children by name, so a child
+    /// written where none is asked for was dropped with exit 0: the
+    /// `<transition>` under `<scxml>`, and the actions inside it (reported
+    /// 2026-12-03).
+    ///
+    /// One variant for every such child in the document; each fans out to a
+    /// record of its own (`validation/unexpected-child-element`), located at
+    /// the child's tag.
+    #[error("{}", crate::scxml_content_model::summary(.0))]
+    OutsideScxmlContentModel(Vec<crate::scxml_content_model::OutsideContentModel>),
+
     /// `<invoke type="sce:mesh-rpc">` is missing both `src` and
     /// `srcexpr`. Exactly one must be present (SCE_MESH.md §9.5).
     #[error("<invoke type=\"sce:mesh-rpc\"> must declare exactly one of `src` or `srcexpr` — both are missing. Add `src=\"#<machine>\"` for a build-time target, or `srcexpr=\"...\"` to pick among declared bindings at runtime.")]

@@ -521,6 +521,12 @@ pub fn parse_forge_with_imports_and_plugin(
     // pipeline, whose `parse_file` runs the expander itself.
     crate::parser::reject_unexpanded_directives(&root, diag)?;
 
+    // The SCXML elements a forge document writes (its `<datamodel>`, the
+    // `<data>` in it) are held to the content model the statechart parser
+    // holds them to, before any kind reader asks for a child by name:
+    // `crate::scxml_content_model` says what a child written elsewhere cost.
+    crate::scxml_content_model::refuse_outside_content_model(&root, diag)?;
+
     // Placed here for the same reason as the line above: every forge
     // parse funnels through this function, so one call covers every
     // caller — the CLI's generate and check routes, the document-set
