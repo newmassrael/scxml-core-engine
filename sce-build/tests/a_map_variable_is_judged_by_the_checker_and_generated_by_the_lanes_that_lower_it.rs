@@ -506,7 +506,8 @@ fn rust_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
         "::sce_rust_runtime::BoundedMap<",
         "::sce_rust_runtime::BoundedSet<u32, 4, SceStorage>",
         "::sce_rust_runtime::MapSeeds::new(::sce_rust_runtime::map_seed())",
-        "::sce_rust_runtime::FromSeed::from_seed(sce_map_seeds.draw())",
+        "::sce_rust_runtime::FromSeed::write_from_seed(::core::ptr::addr_of_mut!((*sce_policy).",
+        "), sce_map_seeds.draw());",
         "::sce_rust_runtime::portable::map::holds(",
         "::sce_rust_runtime::portable::map::count(",
         "::sce_rust_runtime::portable::map::value(",
@@ -591,22 +592,29 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
              {bytes_writer})"
         ),
         format!(
-            "::sce_rust_runtime::saved_state::map_from_saved(saved.variable(\"blobs\")?, \
-             \"blobs\", {bytes_reader}, {bytes_reader})?"
+            "::sce_rust_runtime::saved_state::map_read_into(&mut policy.blobs, \
+             saved.variable(\"blobs\")?, \"blobs\", {bytes_reader}, {bytes_reader})?"
         ),
+        format!(">, saved.variable(\"blobs\")?, \"blobs\", {bytes_reader}, {bytes_reader})?"),
         format!(
             "::sce_rust_runtime::saved_state::map_to_saved(&policy.tags, {bytes_writer}, \
              {own_writer})"
         ),
         format!(
-            "::sce_rust_runtime::saved_state::map_from_saved(saved.variable(\"tags\")?, \
-             \"tags\", {bytes_reader}, {own_reader})?"
+            "::sce_rust_runtime::saved_state::map_read_into(&mut policy.tags, \
+             saved.variable(\"tags\")?, \"tags\", {bytes_reader}, {own_reader})?"
         ),
+        format!(">, saved.variable(\"tags\")?, \"tags\", {bytes_reader}, {own_reader})?"),
         format!("::sce_rust_runtime::saved_state::set_to_saved(&policy.ids, {bytes_writer})"),
         format!(
-            "::sce_rust_runtime::saved_state::set_from_saved(saved.variable(\"ids\")?, \
-             \"ids\", {bytes_reader})?"
+            "::sce_rust_runtime::saved_state::set_read_into(&mut policy.ids, \
+             saved.variable(\"ids\")?, \"ids\", {bytes_reader})?"
         ),
+        format!(">, saved.variable(\"ids\")?, \"ids\", {bytes_reader})?"),
+        // A judge reads a map or a set into one held on the heap, its type named
+        // by the variable's (docs/adr/0175, D2), and builds none at its bound.
+        "::sce_rust_runtime::saved_state::map_judge(::core::marker::PhantomData::<".to_string(),
+        "::sce_rust_runtime::saved_state::set_judge(::core::marker::PhantomData::<".to_string(),
         // A map of no byte string writes each part by its own form.
         format!(
             "::sce_rust_runtime::saved_state::map_to_saved(&policy.counts, {own_writer}, \

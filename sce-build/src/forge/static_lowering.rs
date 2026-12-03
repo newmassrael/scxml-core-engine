@@ -126,6 +126,35 @@ pub struct StaticField {
     /// machine starts; a template that declares the field writes no
     /// initializer for it.
     pub module_parameter: bool,
+    /// The variable starts as its type's empty collection: a list with no
+    /// element, or a map or a set with no entry (docs/adr/0108, D3), which
+    /// [`Self::init`] spells as a value. A backend that writes the machine
+    /// where it lives (docs/adr/0175, D1) writes the empty collection there
+    /// instead, so no frame holds the collection's bound.
+    pub starts_empty: bool,
+    /// For a `record:R` variable of a record that holds a composition, the
+    /// value each field of the record starts at, in the schema's order, where
+    /// the backend names the record's members
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::record_member`]):
+    /// what such a backend writes field by field where the record lives,
+    /// rather than the whole record [`Self::init`] spells (docs/adr/0175, D1).
+    /// Empty for every other variable, and for a backend that builds the record
+    /// whole.
+    pub parts: Vec<StaticFieldPart>,
+}
+
+/// One field of a record variable as it starts ([`StaticField::parts`]).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticFieldPart {
+    /// The record's member, as the backend names it.
+    pub name: String,
+    /// The value the member starts at.
+    pub init: String,
+    /// The member starts as an empty list of no lower count, which
+    /// [`Self::init`] spells as a value and a backend that writes the record
+    /// where it lives writes there, as it does a list variable
+    /// ([`StaticField::starts_empty`]).
+    pub empty_list: bool,
 }
 
 /// The form a saved state writes the keys and the values of a map or a set
@@ -9257,6 +9286,8 @@ fn union_variable_field(
         holds_bytes: false,
         seeded: false,
         module_parameter: false,
+        starts_empty: false,
+        parts: Vec::new(),
     })
 }
 
@@ -9313,7 +9344,7 @@ fn composed_record_start(
     initial: &dyn Fn(&str, InferredType) -> Result<String, GenerateError>,
     refused: &dyn Fn(String) -> GenerateError,
     what: &str,
-) -> Result<String, GenerateError> {
+) -> Result<(String, Vec<StaticFieldPart>), GenerateError> {
     use crate::forge::composed_lowering::{self as composed, RecordEnv};
     use crate::forge::model::FieldStart;
     let target = declarations.target;
@@ -9343,7 +9374,9 @@ fn composed_record_start(
         composed::machine_type(ty, Some(record.alias), held, enums, spelling).map_err(refused)
     };
     let mut fields = Vec::with_capacity(record.schema.fields.len());
+    let mut empty_lists = Vec::with_capacity(record.schema.fields.len());
     for field in &record.schema.fields {
+        empty_lists.push(matches!(field.start(), FieldStart::Empty));
         let value = match field.start() {
             FieldStart::Given => given
                 .next()
@@ -9375,12 +9408,28 @@ fn composed_record_start(
         };
         fields.push((field.id.clone(), value));
     }
-    spelling.record_of(record_ty, &fields).ok_or_else(|| {
+    let whole = spelling.record_of(record_ty, &fields).ok_or_else(|| {
         refused(format!(
             "{} spells no record built from its fields yet",
             target.name()
         ))
-    })
+    })?;
+    // The same fields one at a time, for a backend that names each member and
+    // writes the record where it lives (docs/adr/0175, D1); none for one that
+    // builds it whole.
+    let parts = fields
+        .into_iter()
+        .zip(empty_lists)
+        .map(|((id, init), empty_list)| {
+            spelling.record_member(&id).map(|name| StaticFieldPart {
+                name,
+                init,
+                empty_list,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    Ok((whole, parts))
 }
 
 /// The field a statechart's variable of `record:R` or `optional<record:R>` is
@@ -9428,9 +9477,9 @@ fn composed_record_variable_field(
     let record = ValueType::Record {
         alias: alias.to_string(),
     };
-    let (field_ty, init) = match start {
+    let (field_ty, init, parts) = match start {
         ComposedRecordStart::Built => {
-            let init = composed_record_start(
+            let (init, parts) = composed_record_start(
                 var,
                 alias,
                 &record_ty,
@@ -9442,7 +9491,7 @@ fn composed_record_variable_field(
                 &refused,
                 &what,
             )?;
-            (record_ty.clone(), init)
+            (record_ty.clone(), init, parts)
         }
         ComposedRecordStart::Absent => {
             let field_ty = composed::machine_type(
@@ -9455,7 +9504,11 @@ fn composed_record_variable_field(
                 &*spelling,
             )
             .map_err(refused)?;
-            (field_ty, absent_value(target, &record_ty, &what)?)
+            (
+                field_ty,
+                absent_value(target, &record_ty, &what)?,
+                Vec::new(),
+            )
         }
     };
     // A target that declares a type per shape of a composition (C11) declares
@@ -9499,6 +9552,8 @@ fn composed_record_variable_field(
         holds_bytes: false,
         seeded: false,
         module_parameter: false,
+        starts_empty: false,
+        parts,
     })
 }
 
@@ -10732,6 +10787,8 @@ pub fn lower(
                     holds_bytes: holds_bytes(schema),
                     seeded: false,
                     module_parameter: false,
+                    starts_empty: false,
+                    parts: Vec::new(),
                 });
                 continue;
             }
@@ -10827,6 +10884,8 @@ pub fn lower(
                     holds_bytes: false,
                     seeded: false,
                     module_parameter: false,
+                    starts_empty: true,
+                    parts: Vec::new(),
                 });
                 continue;
             }
@@ -10932,6 +10991,8 @@ pub fn lower(
                     holds_bytes: held.holds_bytes,
                     seeded: false,
                     module_parameter: false,
+                    starts_empty: true,
+                    parts: Vec::new(),
                 });
                 continue;
             }
@@ -10979,6 +11040,8 @@ pub fn lower(
                     holds_bytes: holds_bytes(&place.schema),
                     seeded: false,
                     module_parameter: false,
+                    starts_empty: false,
+                    parts: Vec::new(),
                 });
                 continue;
             }
@@ -11046,6 +11109,8 @@ pub fn lower(
                     holds_bytes: false,
                     seeded: crate::forge::static_datamodel::seed_slot(var).is_some(),
                     module_parameter: false,
+                    starts_empty: false,
+                    parts: Vec::new(),
                 });
                 continue;
             }
@@ -11099,6 +11164,8 @@ pub fn lower(
                     holds_bytes: false,
                     seeded: false,
                     module_parameter,
+                    starts_empty: false,
+                    parts: Vec::new(),
                 });
                 continue;
             }
@@ -11168,6 +11235,8 @@ pub fn lower(
                 seeded: !module_parameter
                     && crate::forge::static_datamodel::seed_slot(var).is_some(),
                 module_parameter,
+                starts_empty: false,
+                parts: Vec::new(),
             });
         }
     }

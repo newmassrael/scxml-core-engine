@@ -325,15 +325,25 @@ fn static_union(language: sce_build::generator::Language) -> String {
 
 /// Pinned by each backend's `record_of` and `empty_list` and by
 /// `absent_value`: `board` starts at its record built from its fields in the
-/// schema's order, its list of shapes empty and its pinned shape absent.
+/// schema's order, its list of shapes empty and its pinned shape absent. Rust
+/// names each member (`record_member`) and writes the record where it lives a
+/// member at a time, its list written empty there (docs/adr/0175, D1), so no
+/// frame holds the record; a destructuring checks the members are every one.
 #[test]
 fn each_backend_spells_the_start_of_the_built_record() {
     use sce_build::generator::Language;
+    holds(
+        &static_union(Language::Rust),
+        &[
+            "::sce_rust_runtime::portable::BoundedList::write_empty(\
+             ::core::ptr::addr_of_mut!((*sce_policy).board.shapes));",
+            "::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).board.pinned), \
+             || None);",
+            "self.board.shapes.clear();",
+            "let _every_member_is_listed",
+        ],
+    );
     for (language, start) in [
-        (
-            Language::Rust,
-            "shapes: ::sce_rust_runtime::portable::BoundedList::new(), pinned: None }",
-        ),
         (Language::Kotlin, "shapes = emptyList(), pinned = null)"),
         (Language::Go, "{}, pinned: optional.None["),
         (Language::Python, "shapes=[], pinned=None)"),

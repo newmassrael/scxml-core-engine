@@ -848,6 +848,10 @@ impl ComposedSpelling for RustComposed<'_> {
     fn empty_list(&self, _ty: &str) -> Option<String> {
         Some(RUST_EMPTY_LIST.to_string())
     }
+    // Each field named by its id, as the declaration and `record_of` name it.
+    fn record_member(&self, id: &str) -> Option<String> {
+        Some(id.to_string())
+    }
 
     // The machine's own sum, beside its records (docs/adr/0092, section 7, the
     // Rust row): named by the union's document, so one union is one type of

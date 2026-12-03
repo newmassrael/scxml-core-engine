@@ -695,6 +695,16 @@ pub trait ComposedSpelling {
     fn empty_list(&self, _ty: &str) -> Option<String> {
         None
     }
+    /// The member of a value of the machine's record that holds the field `id`,
+    /// for a backend that writes a record's fields one at a time where the
+    /// record lives rather than building the value [`Self::record_of`] spells
+    /// (docs/adr/0175, D1): what a statechart's `record:R` variable of a record
+    /// that holds a composition starts at, field by field
+    /// ([`crate::forge::static_lowering::StaticField::parts`]). `None` for a
+    /// backend that builds the record whole.
+    fn record_member(&self, _id: &str) -> Option<String> {
+        None
+    }
 
     /// The declaration that writes the composed record `alias` as a saved state
     /// does and reads it back (docs/adr/0092, section 6.1 item 7), for a backend

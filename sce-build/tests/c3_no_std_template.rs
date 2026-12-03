@@ -1678,7 +1678,8 @@ fn a_policy_is_written_into_its_slot_one_field_at_a_time() {
     // writes each field through its own address in a call of its own and checks
     // by a destructuring that it named every field. A variable a later initial
     // value reads is a local until the last write, as every variable was; every
-    // other is written where it lives, so no frame holds it.
+    // other is written where it lives, so no frame holds it, and a list that
+    // starts empty is written empty there, so no frame holds its bound either.
     let model = parse(READS_AN_EARLIER_VARIABLE, "reads_earlier");
     let code = generate(&model, &template_dir(), false).expect("template render must succeed");
     let write_of = |field: &str| {
@@ -1692,7 +1693,9 @@ fn a_policy_is_written_into_its_slot_one_field_at_a_time() {
         "let base: ".to_string(),
         format!("{} base);", write_of("base")),
         write_of("copied"),
-        write_of("items"),
+        "::sce_rust_runtime::portable::BoundedList::write_empty(\
+         ::core::ptr::addr_of_mut!((*sce_policy).items));"
+            .to_string(),
         write_of("session_id"),
     ] {
         assert!(
