@@ -2477,8 +2477,8 @@ mod tests {
             ] {
                 ctx.insert_var(name, InferredType::from_sce_type(&ty));
             }
-            ctx.insert_var("w", InferredType::ListBuffer(words.clone()));
-            ctx.insert_var("other", InferredType::ListBuffer(words.clone()));
+            ctx.insert_var("w", InferredType::ListBuffer(words));
+            ctx.insert_var("other", InferredType::ListBuffer(words));
             let params = vec![("x".to_string(), u32t())];
             let body = [
                 var("t", u32t(), "0"),
