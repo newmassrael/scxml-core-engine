@@ -29,7 +29,7 @@ use core::alloc::Layout;
 
 use sce_portable_bytes::raw;
 
-use super::layout::FrameSlice;
+use super::layout::{FrameRun, FrameSlice};
 use super::{Bits, Gate, Source, ROW_INPUTS};
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable};
 
@@ -395,6 +395,20 @@ pub enum Form {
         /// Its place.
         held: StringHeld,
     },
+    /// A byte string a sender lends as a run of slices
+    /// ([`super::FrameRun`]): what a codec's parts hold a byte string as
+    /// (docs/adr/0180, D5), which an encode alone reads. It is written as
+    /// [`Form::Bytes`] is, by the same code: its count the bytes of its
+    /// slices together, then each slice by one write. Its bound was checked
+    /// where the run was made, so the write does not check it again. A table
+    /// that holds one is read from no frame ([`CodecTable::decodable`]): a
+    /// decoded frame is one span, read as [`Form::Bytes`].
+    Run {
+        /// Where the count is read.
+        count: Count,
+        /// The fewest and the most bytes.
+        bound: Bound,
+    },
     /// A nested codec, read by its own table into a place of its type, handed
     /// `inputs`; where `length` is stated, it is read within that many bytes.
     Nested {
@@ -487,6 +501,7 @@ impl Form {
                     None => panic!("a byte string's storage is no larger than a type can be"),
                 }
             }
+            Form::Run { .. } => Some(Layout::new::<FrameRun<'static>>()),
             Form::Nested { table, .. } => Some(table.layout),
             Form::List { entry, held, .. } | Form::Chain { entry, held, .. } => {
                 match held.layout(entry.layout) {
@@ -1014,6 +1029,7 @@ impl CodecTable {
                 Form::Bytes { held, .. } | Form::Text { held, .. } => {
                     owns = owns || held.list().allocates();
                 }
+                Form::Run { .. } => decodable = false,
                 Form::List { held, .. } | Form::Chain { held, .. } => {
                     owns = owns || held.allocates();
                     decodable = decodable && !matches!(held, Held::Frame);
@@ -1069,8 +1085,8 @@ impl CodecTable {
     }
 
     /// Whether a frame is read into the type: false for a type that holds a
-    /// list lent by its sender ([`Held::Frame`] of a list), which an encode
-    /// alone reads.
+    /// list lent by its sender ([`Held::Frame`] of a list) or a byte string
+    /// lent as a run of slices ([`Form::Run`]), which an encode alone reads.
     pub const fn decodable(&self) -> bool {
         self.decodable
     }
@@ -1100,9 +1116,9 @@ const fn least_bytes(form: Form) -> u64 {
         Form::Fixed { bytes, .. } => bytes as u64,
         Form::Bits { .. } => 0,
         Form::ZInt { .. } => 1,
-        Form::Bytes { count, bound, .. } | Form::Text { count, bound, .. } => {
-            prefix_bytes(count).saturating_add(fewest(count, bound))
-        }
+        Form::Bytes { count, bound, .. }
+        | Form::Text { count, bound, .. }
+        | Form::Run { count, bound } => prefix_bytes(count).saturating_add(fewest(count, bound)),
         Form::Nested { table, length, .. } => match length {
             Some(Count::Fixed(n)) => n,
             Some(count) => prefix_bytes(count).saturating_add(table.least),
@@ -1351,7 +1367,9 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 );
             }
         }
-        Form::Bytes { count, bound, .. } | Form::Text { count, bound, .. } => {
+        Form::Bytes { count, bound, .. }
+        | Form::Text { count, bound, .. }
+        | Form::Run { count, bound } => {
             assert!(
                 count_valid(count, bound, rows, at),
                 "a byte string's count is read before it, within its bound"
@@ -1618,6 +1636,9 @@ const fn check_derivation(rows: &[CodecRow], at: usize, derivation: Derivation) 
                     count: Count::Kept { .. },
                     ..
                 } | Form::Text {
+                    count: Count::Kept { .. },
+                    ..
+                } | Form::Run {
                     count: Count::Kept { .. },
                     ..
                 } | Form::List {

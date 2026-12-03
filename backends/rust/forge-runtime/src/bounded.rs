@@ -26,7 +26,8 @@
 //! slice or `str`, and an owned buffer is held through [`Bounded::from_buf`] or
 //! [`Bounded::from_str_buf`]. A source presents a `bytes` field as a [`ByteRun`],
 //! its bytes as a run of slices, bounded by the bytes they hold together
-//! (docs/adr/0171, decision 7): one slice, or several held as [`Gathered`].
+//! (docs/adr/0171, decision 7): one slice, or several held as a
+//! [`FrameRun`](crate::table::FrameRun).
 
 use core::ops::Deref;
 
@@ -940,7 +941,7 @@ impl<const MAX: usize, const MIN: usize> PartialEq<&str>
 /// every slice together, so [`Bounded::new`] holds a run to the field's bound in
 /// bytes, and [`Bounded::len`] is the number a length field is written as. A run
 /// of one slice is `&[u8]` or the [`FrameBytes`](crate::table::FrameBytes)
-/// [`Bytes`] holds; [`Gathered`] holds several. A run is a borrowed account of
+/// [`Bytes`] holds; a [`FrameRun`](crate::table::FrameRun) holds several. A run is a borrowed account of
 /// bytes held elsewhere, so it is `Copy`, as `&[u8]` is: an encode reads it as
 /// often as it reads a slice.
 pub trait ByteRun: Entries + Copy {
@@ -1027,68 +1028,84 @@ impl ByteRun for crate::table::FrameBytes<'_> {
     }
 }
 
-/// A byte string that lies in several slices, held in order: a [`ByteRun`]
-/// whose length is the bytes of its slices together (docs/adr/0171, decision 7).
+/// A byte string a sender lends as several slices: a [`ByteRun`] whose length
+/// is the bytes of its slices together (docs/adr/0171, decision 7).
 ///
 /// A bare `&[&[u8]]` is a list of slices, and a [`Bounded`] of it counts the
-/// slices; a `Bounded<Gathered, MAX, MIN>` counts the bytes, so
+/// slices; a `Bounded<FrameRun, MAX, MIN>` counts the bytes, so
 /// [`Bounded::new`] refuses a run of more than `MAX` bytes however few slices
-/// hold them. Two runs are equal when they hold the same bytes, however each is
-/// cut.
-#[derive(Debug, Clone, Copy)]
-pub struct Gathered<'a>(&'a [&'a [u8]]);
-
-impl<'a> Gathered<'a> {
-    /// The slices `pieces`, in order, as one run.
-    pub const fn new(pieces: &'a [&'a [u8]]) -> Self {
-        Self(pieces)
-    }
-
-    /// The slices, in order.
-    pub const fn pieces(&self) -> &'a [&'a [u8]] {
-        self.0
-    }
-}
-
-impl<'a> Entries for Gathered<'a> {
-    /// A run counts its bytes, every slice's together. A count past
-    /// `usize::MAX`, which only slices of one memory named again and again can
-    /// make, is `usize::MAX`.
+/// hold them.
+impl<'a> Entries for crate::table::FrameRun<'a> {
     type Iter<'s>
-        = core::iter::Flatten<core::iter::Copied<core::slice::Iter<'a, &'a [u8]>>>
+        = core::iter::Flatten<RunSlices<'a>>
     where
         Self: 's;
 
     fn entry_count(&self) -> usize {
-        self.0
-            .iter()
-            .fold(0usize, |count, piece| count.saturating_add(piece.len()))
+        self.len()
     }
 
     fn entries(&self) -> Self::Iter<'_> {
-        self.0.iter().copied().flatten()
+        RunSlices::of(*self).flatten()
     }
 }
 
-impl ByteRun for Gathered<'_> {
+/// The slices of a [`FrameRun`](crate::table::FrameRun) in order, each as the
+/// `&[u8]` it lends.
+#[derive(Debug, Clone)]
+pub struct RunSlices<'a> {
+    slices: core::slice::Iter<'a, crate::table::FrameBytes<'a>>,
+}
+
+impl<'a> RunSlices<'a> {
+    /// The slices of `run`, from the first.
+    fn of(run: crate::table::FrameRun<'a>) -> Self {
+        Self {
+            slices: run.pieces().iter(),
+        }
+    }
+}
+
+impl<'a> Iterator for RunSlices<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        self.slices.next().map(|slice| slice.as_slice())
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.slices.size_hint()
+    }
+}
+
+impl ByteRun for crate::table::FrameRun<'_> {
     type Slices<'s>
-        = core::iter::Copied<core::slice::Iter<'s, &'s [u8]>>
+        = RunSlices<'s>
     where
         Self: 's;
 
     fn slices(&self) -> Self::Slices<'_> {
-        let pieces: &[&[u8]] = self.0;
-        pieces.iter().copied()
+        RunSlices::of(*self)
     }
 }
 
-impl PartialEq for Gathered<'_> {
+/// Two runs are equal when they hold the same bytes, however each is cut.
+impl PartialEq for crate::table::FrameRun<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.same_bytes(other)
     }
 }
 
-impl Eq for Gathered<'_> {}
+impl Eq for crate::table::FrameRun<'_> {}
+
+impl<'a, const MAX: usize, const MIN: usize> Bounded<crate::table::FrameRun<'a>, MAX, MIN> {
+    /// The run of the one slice `bytes` holds, within the same bound: the
+    /// bytes are the same, so the bound `bytes` was checked against holds
+    /// and is not checked again.
+    pub fn lent(bytes: &'a Bytes<'a, MAX, MIN>) -> Self {
+        Self(crate::table::FrameRun::one(&bytes.0))
+    }
+}
 
 impl<R: ByteRun, const MAX: usize, const MIN: usize> Bounded<R, MAX, MIN> {
     /// Write the bytes into `w` slice by slice ([`ByteRun::write_to`]): how a
@@ -1535,6 +1552,7 @@ pub(crate) fn entries_changed() -> ! {
 mod tests {
     use super::*;
     use crate::codec::SceSink;
+    use crate::table::{FrameBytes, FrameRun};
 
     /// A list of at most `N` entries held in the value, the inline profile's.
     type List<T, const N: usize> =
@@ -1989,22 +2007,35 @@ mod tests {
     }
 
     #[test]
-    fn a_gathered_run_is_as_long_as_its_slices_together_and_keeps_their_order() {
-        let pieces: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
-        let run = Gathered::new(&pieces);
+    fn a_run_is_as_long_as_its_slices_together_and_keeps_their_order() {
+        let pieces = [
+            FrameBytes::new(&[1, 2]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[3]),
+            FrameBytes::new(&[4, 5]),
+        ];
+        let run = FrameRun::new(&pieces);
         assert_eq!(run.entry_count(), 5);
-        assert!(run.slices().eq(pieces));
+        assert_eq!(run.len(), 5);
+        let slices: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
+        assert!(ByteRun::slices(&run).eq(slices));
         assert!(run.entries().copied().eq([1, 2, 3, 4, 5]));
-        let none: [&[u8]; 2] = [&[], &[]];
-        assert_eq!(Gathered::new(&none).entry_count(), 0);
-        assert_eq!(Gathered::new(&[]).entry_count(), 0);
+        let none = [FrameBytes::new(&[]), FrameBytes::new(&[])];
+        assert_eq!(FrameRun::new(&none).entry_count(), 0);
+        assert!(FrameRun::new(&[]).is_empty());
+        assert!(FrameRun::empty().is_empty());
     }
 
     #[test]
     fn a_run_is_written_one_write_for_each_slice_in_order() {
-        let pieces: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
+        let pieces = [
+            FrameBytes::new(&[1, 2]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[3]),
+            FrameBytes::new(&[4, 5]),
+        ];
         let mut gathered = Recording::default();
-        let Ok(()) = Gathered::new(&pieces).write_to(&mut gathered);
+        let Ok(()) = FrameRun::new(&pieces).write_to(&mut gathered);
         assert_eq!(gathered.bytes.as_slice(), &[1, 2, 3, 4, 5]);
         assert_eq!(gathered.writes, pieces.len());
         // One slice is a run of one: one write of the whole.
@@ -2013,8 +2044,14 @@ mod tests {
         let Ok(()) = whole.write_to(&mut one);
         assert_eq!(one.bytes, gathered.bytes);
         assert_eq!(one.writes, 1);
+        // A run of one lent slice writes it by one write too.
+        let lent = FrameBytes::new(whole);
+        let mut of_one = Recording::default();
+        let Ok(()) = FrameRun::one(&lent).write_to(&mut of_one);
+        assert_eq!(of_one.bytes, gathered.bytes);
+        assert_eq!(of_one.writes, 1);
         // A bounded run writes through its run.
-        let bounded = Bounded::<Gathered<'_>, 8>::new(Gathered::new(&pieces)).expect("five bytes");
+        let bounded = Bounded::<FrameRun<'_>, 8>::new(FrameRun::new(&pieces)).expect("five bytes");
         let mut through = Recording::default();
         let Ok(()) = bounded.write_to(&mut through);
         assert_eq!(through.bytes, gathered.bytes);
@@ -2022,41 +2059,63 @@ mod tests {
     }
 
     #[test]
-    fn a_gathered_run_is_bounded_by_its_bytes_not_by_its_slices() {
-        let pieces: [&[u8]; 3] = [&[1, 2, 3], &[], &[4, 5]];
+    fn a_run_is_bounded_by_its_bytes_not_by_its_slices() {
+        let pieces = [
+            FrameBytes::new(&[1, 2, 3]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[4, 5]),
+        ];
         // Three slices of five bytes: past a bound of four bytes, which three
         // slices are not.
-        assert!(Bounded::<Gathered<'_>, 4>::new(Gathered::new(&pieces)).is_none());
-        let at_most = Bounded::<Gathered<'_>, 5>::new(Gathered::new(&pieces))
+        assert!(Bounded::<FrameRun<'_>, 4>::new(FrameRun::new(&pieces)).is_none());
+        let at_most = Bounded::<FrameRun<'_>, 5>::new(FrameRun::new(&pieces))
             .expect("five bytes lie inside a bound of five");
         assert_eq!(at_most.len(), 5);
         assert!(!at_most.is_empty());
         // The fewest bytes are counted the same way.
-        assert!(Bounded::<Gathered<'_>, 8, 6>::new(Gathered::new(&pieces)).is_none());
-        assert!(Bounded::<Gathered<'_>, 8, 5>::new(Gathered::new(&pieces)).is_some());
-        let empty: [&[u8]; 2] = [&[], &[]];
-        assert!(Bounded::<Gathered<'_>, 8, 1>::new(Gathered::new(&empty)).is_none());
+        assert!(Bounded::<FrameRun<'_>, 8, 6>::new(FrameRun::new(&pieces)).is_none());
+        assert!(Bounded::<FrameRun<'_>, 8, 5>::new(FrameRun::new(&pieces)).is_some());
+        let empty = [FrameBytes::new(&[]), FrameBytes::new(&[])];
+        assert!(Bounded::<FrameRun<'_>, 8, 1>::new(FrameRun::new(&empty)).is_none());
         // A bare list of slices is a list, counted by the slice.
-        assert!(Bounded::<&[&[u8]], 4>::new(&pieces[..]).is_some());
+        assert!(Bounded::<&[FrameBytes<'_>], 4>::new(&pieces[..]).is_some());
+    }
+
+    #[test]
+    fn a_run_lent_from_bytes_keeps_their_bound_and_their_place() {
+        let frame: &[u8] = &[1, 2, 3];
+        let bytes = Bytes::<'_, 4, 1>::try_from(frame).expect("three bytes");
+        let run = Bounded::<FrameRun<'_>, 4, 1>::lent(&bytes);
+        assert_eq!(run.len(), 3);
+        assert_eq!(run.pieces().len(), 1);
+        assert_eq!(run.pieces()[0].as_slice().as_ptr(), frame.as_ptr());
+        assert!(run.same_bytes(&bytes));
     }
 
     #[test]
     fn two_runs_are_the_same_where_their_bytes_are_however_they_are_cut() {
-        let cut: [&[u8]; 3] = [&[1], &[], &[2, 3, 4]];
-        let other: [&[u8]; 2] = [&[1, 2, 3], &[4]];
+        let cut = [
+            FrameBytes::new(&[1]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[2, 3, 4]),
+        ];
+        let other = [FrameBytes::new(&[1, 2, 3]), FrameBytes::new(&[4])];
         let whole: &[u8] = &[1, 2, 3, 4];
-        assert!(Gathered::new(&cut).same_bytes(&Gathered::new(&other)));
-        assert!(Gathered::new(&cut).same_bytes(&whole));
-        assert!(whole.same_bytes(&Gathered::new(&other)));
-        assert_eq!(Gathered::new(&cut), Gathered::new(&other));
+        assert!(FrameRun::new(&cut).same_bytes(&FrameRun::new(&other)));
+        assert!(FrameRun::new(&cut).same_bytes(&whole));
+        assert!(whole.same_bytes(&FrameRun::new(&other)));
+        assert_eq!(FrameRun::new(&cut), FrameRun::new(&other));
         let shorter: &[u8] = &[1, 2, 3];
         let longer: &[u8] = &[1, 2, 3, 4, 5];
         let differs: &[u8] = &[1, 2, 3, 5];
-        assert!(!Gathered::new(&cut).same_bytes(&shorter));
-        assert!(!Gathered::new(&cut).same_bytes(&longer));
-        assert!(!Gathered::new(&cut).same_bytes(&differs));
-        assert_ne!(Gathered::new(&cut), Gathered::new(&[differs]));
-        let gathered = Bounded::<Gathered<'_>, 8>::new(Gathered::new(&cut)).expect("four bytes");
+        assert!(!FrameRun::new(&cut).same_bytes(&shorter));
+        assert!(!FrameRun::new(&cut).same_bytes(&longer));
+        assert!(!FrameRun::new(&cut).same_bytes(&differs));
+        assert_ne!(
+            FrameRun::new(&cut),
+            FrameRun::new(&[FrameBytes::new(differs)])
+        );
+        let gathered = Bounded::<FrameRun<'_>, 8>::new(FrameRun::new(&cut)).expect("four bytes");
         let bytes = Bytes::<'_, 4>::try_from(whole).expect("four bytes");
         assert!(gathered.same_bytes(&bytes));
         assert!(bytes.same_bytes(&gathered));

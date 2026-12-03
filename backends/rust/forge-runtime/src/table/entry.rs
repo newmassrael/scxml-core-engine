@@ -17,7 +17,7 @@ use core::ptr::NonNull;
 
 use super::layout::{TableLayout, TableType};
 use super::rows::TableKey;
-use super::walker;
+use super::walker::{self, SetFlag};
 use crate::codec::{CodecError, SceSink};
 use crate::reader::SceReader;
 use crate::records::{ChainHook, ChainSite, EntryRefused};
@@ -329,11 +329,31 @@ where
     K: SceSink,
     CodecError: From<K::Error>,
 {
+    write_setting(value, sink, &[])
+}
+
+/// [`write`] with each flag of `set` set or cleared in place of what `value`
+/// holds: the write of a table codec's value a printed parent writes as an
+/// entry of a chain, which sets the flag that says another entry follows
+/// (docs/adr/0065 §6 R7) as a chain a table states does.
+#[doc(hidden)]
+#[inline(always)]
+pub fn write_setting<T, K>(
+    value: &T,
+    sink: &mut K,
+    set: &[Option<SetFlag>],
+) -> Result<(), CodecError>
+where
+    T: TableType,
+    K: SceSink,
+    CodecError: From<K::Error>,
+{
     let () = T::LAID_OUT;
     let mut erased = ErasedSink::new(sink);
     // SAFETY: `T::TABLE` states `T`, and `value` is a `T`, which the encoder
     // reads and does not write.
-    let written = unsafe { walker::encode(T::TABLE, NonNull::from(value).cast(), &mut erased) };
+    let written =
+        unsafe { walker::encode(T::TABLE, NonNull::from(value).cast(), set, &mut erased) };
     match (written, erased.into_kept()) {
         (Err(_), Some(refused)) => Err(CodecError::from(refused)),
         (written, _) => written,
@@ -358,10 +378,31 @@ where
     T: TableType,
     K: SceSink,
 {
+    write_total_setting(value, sink, &[])
+}
+
+/// [`write_total`] with each flag of `set` set or cleared in place of what
+/// `value` holds, as [`write_setting`] is [`write`] with them.
+///
+/// # Panics
+///
+/// As [`write_total`]'s.
+#[doc(hidden)]
+#[inline(always)]
+pub fn write_total_setting<T, K>(
+    value: &T,
+    sink: &mut K,
+    set: &[Option<SetFlag>],
+) -> Result<(), K::Error>
+where
+    T: TableType,
+    K: SceSink,
+{
     let () = T::LAID_OUT;
     let mut erased = ErasedSink::new(sink);
-    // SAFETY: as `write`'s.
-    let written = unsafe { walker::encode(T::TABLE, NonNull::from(value).cast(), &mut erased) };
+    // SAFETY: as `write_setting`'s.
+    let written =
+        unsafe { walker::encode(T::TABLE, NonNull::from(value).cast(), set, &mut erased) };
     match (written, erased.into_kept()) {
         (Ok(()), _) => Ok(()),
         (Err(_), Some(refused)) => Err(refused),
@@ -384,7 +425,18 @@ fn refused_total(refusal: CodecError) -> ! {
 /// nothing written anywhere.
 #[inline(always)]
 pub fn measure<T: TableType>(value: &T) -> Result<usize, CodecError> {
+    measure_setting(value, &[])
+}
+
+/// [`measure`] with each flag of `set` set or cleared in place of what
+/// `value` holds, as [`write_setting`] writes it.
+#[doc(hidden)]
+#[inline(always)]
+pub fn measure_setting<T: TableType>(
+    value: &T,
+    set: &[Option<SetFlag>],
+) -> Result<usize, CodecError> {
     let () = T::LAID_OUT;
-    // SAFETY: as `write`'s.
-    unsafe { walker::measure(T::TABLE, NonNull::from(value).cast()) }
+    // SAFETY: as `write_setting`'s.
+    unsafe { walker::measure(T::TABLE, NonNull::from(value).cast(), set) }
 }

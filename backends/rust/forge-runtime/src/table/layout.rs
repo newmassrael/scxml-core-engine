@@ -11,7 +11,8 @@
 //! - [`FrameSlice`], [`FrameBytes`] and [`FrameText`]: a run lent by the
 //!   frame a view is read from, or by the sender that fills a codec's parts, as
 //!   a pointer and a count with the lifetime of what they borrow, since a Rust
-//!   slice's layout is not stable.
+//!   slice's layout is not stable; [`FrameRun`]: a byte string a sender lends
+//!   as several such slices.
 //! - [`TableType`]: a type and its table, and [`TableLayout`]: a type a frame
 //!   of a lifetime is read into through it, both implemented by generated code
 //!   alone.
@@ -430,6 +431,75 @@ impl PartialEq<&str> for FrameText<'_> {
 impl<'f> From<&'f str> for FrameText<'f> {
     fn from(text: &'f str) -> Self {
         Self::new(text)
+    }
+}
+
+/// A byte string a sender lends as a run of slices in order: a lent pointer
+/// and a count over [`FrameBytes`], `#[repr(C)]` (docs/adr/0171, decision 7,
+/// which docs/adr/0180, D5 carries into the table form). A field whose bytes
+/// lie in more than one place, a get's parameters and the suffix kept apart
+/// from them, is written from where it lies, each slice by one write, with
+/// nothing copied together first.
+///
+/// Its length is the bytes of its slices together, so a `Bounded` of it holds
+/// the field to its bound in bytes, checked once where the run is made. A
+/// decoded frame is one span and is read as [`FrameBytes`]; a run is what a
+/// codec's parts hold, which an encode alone reads ([`super::Form::Run`]).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FrameRun<'a> {
+    slices: FrameSlice<'a, FrameBytes<'a>>,
+}
+
+impl<'a> FrameRun<'a> {
+    /// The slices `slices`, in order, as one run.
+    pub const fn new(slices: &'a [FrameBytes<'a>]) -> Self {
+        Self {
+            slices: FrameSlice::new(slices),
+        }
+    }
+
+    /// The run of the one slice `bytes`, lent where it lies: nothing is
+    /// copied.
+    pub const fn one(bytes: &'a FrameBytes<'a>) -> Self {
+        Self::new(core::slice::from_ref(bytes))
+    }
+
+    /// The run of no slice.
+    pub const fn empty() -> Self {
+        Self::new(&[])
+    }
+
+    /// The slices, in order.
+    pub fn pieces(&self) -> &'a [FrameBytes<'a>] {
+        self.slices.as_slice()
+    }
+
+    /// The bytes of every slice together. A count past `usize::MAX`, which
+    /// only slices of one memory named again and again can make, is
+    /// `usize::MAX`.
+    pub fn len(&self) -> usize {
+        self.pieces()
+            .iter()
+            .fold(0usize, |count, slice| count.saturating_add(slice.len()))
+    }
+
+    /// Whether the run holds no byte.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl fmt::Debug for FrameRun<'_> {
+    /// The slices, as the list of them prints.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.pieces()).finish()
+    }
+}
+
+impl<'a> From<&'a [FrameBytes<'a>]> for FrameRun<'a> {
+    fn from(slices: &'a [FrameBytes<'a>]) -> Self {
+        Self::new(slices)
     }
 }
 

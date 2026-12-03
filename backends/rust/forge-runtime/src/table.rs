@@ -50,12 +50,14 @@ mod walker;
 mod walker_tests;
 
 pub use self::entry::{
-    measure, read, read_handed, read_hooked, read_in_place, read_in_place_handed, write,
-    write_total, ChainHookOf, ErasedSink, NoHook, ShownEntry, TableHook,
+    measure, measure_setting, read, read_handed, read_hooked, read_in_place, read_in_place_handed,
+    write, write_setting, write_total, write_total_setting, ChainHookOf, ErasedSink, NoHook,
+    ShownEntry, TableHook,
 };
 pub use self::layout::{
-    place_is, FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
-    StatedScalar, StatedString, StatesBytes, StatesList, StatesStr, TableLayout, TableType,
+    place_is, FrameBytes, FrameRun, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer,
+    StatedProfile, StatedScalar, StatedString, StatesBytes, StatesList, StatesStr, TableLayout,
+    TableType,
 };
 pub(crate) use self::rows::{headed_layout, headed_rest_at, span_layout};
 pub use self::rows::{
@@ -63,6 +65,7 @@ pub use self::rows::{
     Held, Order, Otherwise, Presence, Scalar, StringHeld, TableForm, TableKey, VariantRows,
     KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
+pub use self::walker::SetFlag;
 
 use crate::chain::{close_chain, take_one, ChainEnd};
 use crate::codec::{push_keeping, CodecError, NoKinds, SceSink};
@@ -1327,7 +1330,7 @@ pub fn read_chain_table<'f>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bounded::{ByteRun, Entries, Gathered};
+    use crate::bounded::{ByteRun, Entries};
     use crate::codec::SliceSink;
 
     /// What a test value's stores were handed, by row.
@@ -1780,7 +1783,7 @@ mod tests {
         id: Option<u16>,
         name: Option<&'static str>,
         body: Option<u8>,
-        bytes: Gathered<'static>,
+        bytes: FrameRun<'static>,
     }
 
     impl<E: core::fmt::Debug> TableSource<E> for Said {
@@ -1862,8 +1865,8 @@ mod tests {
     static WRITTEN: FieldTable = FieldTable::with_derived(ROWS, DERIVED);
 
     /// A byte string of one byte in one slice, and one of none.
-    const ONE_BYTE: &[&[u8]] = &[&[0x99]];
-    const NO_BYTE: &[&[u8]] = &[];
+    const ONE_BYTE: &[FrameBytes<'static>] = &[FrameBytes::new(&[0x99])];
+    const NO_BYTE: &[FrameBytes<'static>] = &[];
 
     #[test]
     fn a_table_writes_what_its_source_says_and_the_numbers_it_derives() {
@@ -1872,7 +1875,7 @@ mod tests {
             id: Some(42),
             name: Some("ok"),
             body: Some(0x77),
-            bytes: Gathered::new(ONE_BYTE),
+            bytes: FrameRun::new(ONE_BYTE),
         };
         let mut buf = [0u8; 16];
         let mut sink = SliceSink::new(&mut buf);
@@ -1894,7 +1897,7 @@ mod tests {
             id: None,
             name: None,
             body: None,
-            bytes: Gathered::new(NO_BYTE),
+            bytes: FrameRun::new(NO_BYTE),
         };
         let mut buf = [0u8; 16];
         let mut sink = SliceSink::new(&mut buf);
@@ -1911,7 +1914,7 @@ mod tests {
             id: Some(42),
             name: Some("ok"),
             body: Some(0x77),
-            bytes: Gathered::new(ONE_BYTE),
+            bytes: FrameRun::new(ONE_BYTE),
         };
         let mut buf = [0u8; 3];
         let mut sink = SliceSink::new(&mut buf);
@@ -1948,13 +1951,13 @@ mod tests {
     #[test]
     fn a_table_writes_a_byte_string_one_write_for_each_slice_and_counts_its_bytes() {
         // The header and the byte string alone: no id, no text, no body.
-        let write = |pieces: &'static [&'static [u8]]| -> ([u8; 16], usize, usize) {
+        let write = |pieces: &'static [FrameBytes<'static>]| -> ([u8; 16], usize, usize) {
             let said = Said {
                 header: 0x10,
                 id: None,
                 name: None,
                 body: None,
-                bytes: Gathered::new(pieces),
+                bytes: FrameRun::new(pieces),
             };
             let mut buf = [0u8; 16];
             let (n, writes) = {
@@ -1967,8 +1970,12 @@ mod tests {
             };
             (buf, n, writes)
         };
-        const CUT: &[&[u8]] = &[&[1], &[], &[2, 3]];
-        const WHOLE: &[&[u8]] = &[&[1, 2, 3]];
+        const CUT: &[FrameBytes<'static>] = &[
+            FrameBytes::new(&[1]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[2, 3]),
+        ];
+        const WHOLE: &[FrameBytes<'static>] = &[FrameBytes::new(&[1, 2, 3])];
         let (cut, cut_len, cut_writes) = write(CUT);
         let (whole, whole_len, whole_writes) = write(WHOLE);
         // The header's low nibble is the count of the bytes, not of the slices.
@@ -2714,11 +2721,15 @@ mod tests {
     fn a_value_written_by_a_table_is_read_back_by_the_same_table() {
         const NAMES: [&str; 4] = ["", "a", "ok", "12345678"];
         // Byte strings as runs of slices, an empty slice among them.
-        const BYTES: [&[&[u8]]; 4] = [
+        const BYTES: [&[FrameBytes<'static>]; 4] = [
             &[],
-            &[&[0x99]],
-            &[&[1], &[2, 3]],
-            &[&[0xFF, 0], &[], &[0xFF, 0]],
+            &[FrameBytes::new(&[0x99])],
+            &[FrameBytes::new(&[1]), FrameBytes::new(&[2, 3])],
+            &[
+                FrameBytes::new(&[0xFF, 0]),
+                FrameBytes::new(&[]),
+                FrameBytes::new(&[0xFF, 0]),
+            ],
         ];
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         for _ in 0..512 {
@@ -2726,7 +2737,7 @@ mod tests {
             let id = (draw & 1 == 1).then_some((draw >> 8) as u16);
             let name = (draw & 2 == 2).then_some(NAMES[(draw >> 24) as usize % NAMES.len()]);
             let body = (draw & 4 == 4).then_some((draw >> 32) as u8);
-            let bytes = Gathered::new(BYTES[(draw >> 40) as usize % BYTES.len()]);
+            let bytes = FrameRun::new(BYTES[(draw >> 40) as usize % BYTES.len()]);
             // The body's gate is the header's bit 4 clear, which the value
             // states; bits 5 and 6 are the value's own.
             let header = ((draw >> 48) as u8 & 0x60) | if body.is_some() { 0 } else { 0x10 };

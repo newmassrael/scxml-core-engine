@@ -137,6 +137,16 @@ pub mod __private {
     /// states its layout to the runtime's interpreter only where the generator
     /// printed its table and the assertions that hold the table to the type.
     pub trait Sealed {}
+
+    /// The supertrait of a codec's form trait (`{Codec}Form`), which seals
+    /// it (docs/adr/0180, D5): the values a codec's printed body writes are
+    /// its own owned value, its view and its parts, which its generated unit
+    /// alone marks, and a reference to one of them. A consumer's type is
+    /// presented through `{Codec}Source` by filling the parts, and no writer
+    /// is generic over it.
+    pub trait Form {}
+
+    impl<T: Form + ?Sized> Form for &T {}
 }
 
 #[cfg(test)]

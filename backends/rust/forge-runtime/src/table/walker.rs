@@ -43,7 +43,7 @@ use core::ptr::NonNull;
 use sce_portable_bytes::raw;
 
 use super::entry::{NoHook, ShownEntry, TableHook};
-use super::layout::{FrameBytes, FrameText};
+use super::layout::{FrameBytes, FrameRun, FrameText};
 use super::rows::{
     headed_rest_at, ArmBody, Bound, CodecRow, CodecTable, Count, DerivedFrom, Form, Held, HeldArm,
     Order, Otherwise, Presence, Scalar, StringHeld, VariantRows, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN,
@@ -568,6 +568,21 @@ unsafe fn decode_row<'f>(
             unsafe { store_text(place, held, text, reader) };
             widen_usize(text.len())
         }
+        // A run is held by a sender's parts alone, which no frame is read into
+        // (`CodecTable::decodable`): its bytes are read past, and the place
+        // holds the run of none, which cannot hold them.
+        Form::Run { count, bound } => {
+            let bytes = take_counted(reader, count, bound, numbers);
+            // SAFETY: the caller's contract: the place is a run's.
+            unsafe {
+                place
+                    .cast::<FrameRun<'_>>()
+                    .as_ptr()
+                    .write(FrameRun::empty())
+            };
+            reader.note_capacity();
+            widen_usize(bytes.len())
+        }
         Form::Nested {
             table,
             length,
@@ -691,11 +706,11 @@ impl Link {
 
     /// What a write of the entry at `index` of `len` sets on it: the flag that
     /// says another entry follows, on the carrier's row.
-    fn chained(self, index: usize, len: usize) -> Chained {
-        Chained {
-            carrier: usize::from(self.scan.carrier()),
+    fn chained(self, index: usize, len: usize) -> SetFlag {
+        SetFlag {
+            row: usize::from(self.scan.carrier()),
             flag: self.chain().continues(),
-            another: index.saturating_add(1) < len,
+            set: index.saturating_add(1) < len,
         }
     }
 }
@@ -1433,7 +1448,7 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
                     unsafe { drop_value(body.table, offset(place, body.at)) };
                 }
             }
-            Form::Fixed { .. } | Form::Bits { .. } | Form::ZInt { .. } => {}
+            Form::Fixed { .. } | Form::Bits { .. } | Form::ZInt { .. } | Form::Run { .. } => {}
         }
     }
 }
@@ -1470,7 +1485,8 @@ impl SceSink for Tally {
 /// (docs/adr/0180, D3). Two passes over the table, as the printed encode makes:
 /// the first computes every derived number and makes every refusal the table
 /// states into a sink that keeps nothing, so a refused value leaves `sink`
-/// untouched (docs/adr/0065), and the second writes.
+/// untouched (docs/adr/0065), and the second writes. Each flag of `set` is set
+/// or cleared in place of what the value holds, in both passes.
 ///
 /// # Safety
 ///
@@ -1480,18 +1496,20 @@ impl SceSink for Tally {
 pub(crate) unsafe fn encode(
     table: &'static CodecTable,
     value: NonNull<u8>,
+    set: &[Option<SetFlag>],
     sink: &mut dyn SceSink<Error = CodecError>,
 ) -> Result<(), CodecError> {
     let mut tally = Tally(0);
     // SAFETY: the caller's contract.
     unsafe {
-        emit(table, value, &[], None, &mut tally)?;
-        emit(table, value, &[], None, sink)
+        emit(table, value, &[], set, &mut tally)?;
+        emit(table, value, &[], set, sink)
     }
 }
 
-/// The bytes the value at `value` is written as, or the refusal its encode
-/// makes, with nothing written anywhere.
+/// The bytes the value at `value` is written as, each flag of `set` set or
+/// cleared as [`encode`] does, or the refusal its encode makes, with nothing
+/// written anywhere.
 ///
 /// # Safety
 ///
@@ -1499,25 +1517,34 @@ pub(crate) unsafe fn encode(
 pub(crate) unsafe fn measure(
     table: &'static CodecTable,
     value: NonNull<u8>,
+    set: &[Option<SetFlag>],
 ) -> Result<usize, CodecError> {
     let mut tally = Tally(0);
     // SAFETY: the caller's contract.
-    unsafe { emit(table, value, &[], None, &mut tally)? };
+    unsafe { emit(table, value, &[], set, &mut tally)? };
     Ok(tally.0)
 }
 
 /// What a chain sets on the entry it writes, in place of what the entry holds
-/// (docs/adr/0065 §6 R7): on the row `carrier`, the bits `flag`, set where
-/// `another` entry follows and clear on the last.
-#[derive(Clone, Copy)]
-struct Chained {
-    carrier: usize,
-    flag: u64,
-    another: bool,
+/// (docs/adr/0065 §6 R7): on the row `row`, the bits `flag`, set where `set`
+/// is, as where another entry follows, and clear where it is not, as on the
+/// last. A chain a table states sets it on each entry it writes; a printed
+/// parent hands it to the write of an entry whose codec is a table
+/// ([`super::write_setting`]).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetFlag {
+    /// The row whose number the flag is bits of: the entry's carrier.
+    pub row: usize,
+    /// The flag's bits.
+    pub flag: u64,
+    /// Whether the bits are set.
+    pub set: bool,
 }
 
-/// One pass of [`encode`] over `table`, handed `inputs`, the value an entry of
-/// a chain where `chained` says what the chain sets on it.
+/// One pass of [`encode`] over `table`, handed `inputs`, each flag of `set`
+/// set or cleared in place of what the value holds: what a chain sets on its
+/// entry, or a printed parent on a value it writes as one.
 ///
 /// # Safety
 ///
@@ -1526,7 +1553,7 @@ unsafe fn emit(
     table: &'static CodecTable,
     value: NonNull<u8>,
     inputs: &[u64],
-    chained: Option<Chained>,
+    set: &[Option<SetFlag>],
     sink: &mut dyn SceSink<Error = CodecError>,
 ) -> Result<(), CodecError> {
     let mut kept: Kept = [0; KEPT_NUMBERS];
@@ -1542,11 +1569,11 @@ unsafe fn emit(
         };
         // SAFETY: `place` is the row's place, of the kind its form writes.
         let mut number = unsafe { row_number(table, row, place, value, numbers)? };
-        if let Some(chained) = chained.filter(|chained| chained.carrier == index) {
-            number = if chained.another {
-                number | chained.flag
+        for flag in set.iter().flatten().filter(|flag| flag.row == index) {
+            number = if flag.set {
+                number | flag.flag
             } else {
-                number & !chained.flag
+                number & !flag.flag
             };
         }
         keep(&mut kept, row, number);
@@ -1651,6 +1678,7 @@ unsafe fn own_number(form: Form, place: NonNull<u8>) -> u64 {
                 };
                 widen_usize(string.entries().1)
             }
+            Form::Run { .. } => widen_usize(place.cast::<FrameRun<'_>>().as_ptr().read().len()),
             Form::List { entry, held, .. } | Form::Chain { entry, held, .. } => {
                 let list = ListPlace {
                     place,
@@ -1770,9 +1798,10 @@ unsafe fn derived(
             // SAFETY: the source's place, present.
             let count = unsafe { own_number(source.form, place) };
             let plus = match source.form {
-                Form::Bytes { count, .. } | Form::Text { count, .. } | Form::List { count, .. } => {
-                    plus_of(count)
-                }
+                Form::Bytes { count, .. }
+                | Form::Text { count, .. }
+                | Form::Run { count, .. }
+                | Form::List { count, .. } => plus_of(count),
                 _ => 0,
             };
             less_plus(count, plus)
@@ -1790,7 +1819,7 @@ unsafe fn derived(
             ) => {
                 let mut tally = Tally(0);
                 // SAFETY: the source's place, a value of the body's type.
-                unsafe { emit(body, place, &numbers.hand(wanted), None, &mut tally)? };
+                unsafe { emit(body, place, &numbers.hand(wanted), &[], &mut tally)? };
                 less_plus(widen_usize(tally.0), plus_of(length))
                     .map(Some)
                     .ok_or(CodecError::LengthOutOfRange)
@@ -1847,6 +1876,25 @@ fn admitted(n: u64, count: Count, bound: Bound, past_most: CodecError) -> Result
     }
 }
 
+/// Write a byte string of `n` bytes that lie in `slices` in order: its count
+/// where its wire prefixes one, then each slice by one write. The one body of
+/// a byte string, a text and a run ([`Form::Run`]), so a run is written by the
+/// code a byte string of one slice is.
+fn emit_string(
+    n: u64,
+    count: Count,
+    slices: &[FrameBytes<'_>],
+    sink: &mut dyn SceSink<Error = CodecError>,
+) -> Result<(), CodecError> {
+    if let Count::Prefix { bits } = count {
+        sink.write_vle_inner(n, u32::from(bits))?;
+    }
+    for slice in slices {
+        sink.write_bytes(slice.as_slice())?;
+    }
+    Ok(())
+}
+
 /// Write one row's field, its number `number`.
 ///
 /// # Safety
@@ -1894,10 +1942,26 @@ unsafe fn emit_row(
             };
             let n = widen_usize(bytes.len());
             admitted(n, count, bound, CodecError::LengthOutOfRange)?;
-            if let Count::Prefix { bits } = count {
-                sink.write_vle_inner(n, u32::from(bits))?;
-            }
-            sink.write_bytes(bytes)
+            emit_string(
+                n,
+                count,
+                core::slice::from_ref(&FrameBytes::new(bytes)),
+                sink,
+            )
+        }
+        Form::Run { count, .. } => {
+            // SAFETY: the caller's contract: an initialised run.
+            let run = unsafe { place.cast::<FrameRun<'_>>().as_ptr().read() };
+            let n = widen_usize(run.len());
+            // Its bound was checked where the run was made (docs/adr/0180,
+            // D5); its count is held to its wire as a byte string's is.
+            admitted(
+                n,
+                count,
+                Bound::most(u64::MAX),
+                CodecError::LengthOutOfRange,
+            )?;
+            emit_string(n, count, run.pieces(), sink)
         }
         Form::Nested {
             table: body,
@@ -1908,7 +1972,7 @@ unsafe fn emit_row(
             if let Some(length @ (Count::Prefix { .. } | Count::Fixed(_))) = length {
                 let mut tally = Tally(0);
                 // SAFETY: the caller's contract: a value of the body's type.
-                unsafe { emit(body, place, &handed, None, &mut tally)? };
+                unsafe { emit(body, place, &handed, &[], &mut tally)? };
                 let n = widen_usize(tally.0);
                 admitted(
                     n,
@@ -1921,7 +1985,7 @@ unsafe fn emit_row(
                 }
             }
             // SAFETY: as above.
-            unsafe { emit(body, place, &handed, None, sink) }
+            unsafe { emit(body, place, &handed, &[], sink) }
         }
         Form::List {
             entry,
@@ -1983,7 +2047,7 @@ unsafe fn emit_row(
                     body.table,
                     offset(place, body.at),
                     &numbers.hand(body.inputs),
-                    None,
+                    &[],
                     sink,
                 )
             }
@@ -2013,7 +2077,7 @@ unsafe fn emit_entries(
                     entry,
                     at,
                     handed,
-                    link.map(|link| link.chained(index, len)),
+                    core::slice::from_ref(&link.map(|link| link.chained(index, len))),
                     sink,
                 )?;
             }
@@ -2119,7 +2183,7 @@ unsafe fn emit_lent(
                 entry,
                 head,
                 handed,
-                link.map(|link| link.chained(0, len)),
+                core::slice::from_ref(&link.map(|link| link.chained(0, len))),
                 sink,
             )?
         };
@@ -2175,7 +2239,7 @@ unsafe fn emit_run(
                     entry,
                     at,
                     handed,
-                    link.map(|link| link.chained(index, len)),
+                    core::slice::from_ref(&link.map(|link| link.chained(index, len))),
                     sink,
                 )
             };

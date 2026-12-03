@@ -326,7 +326,7 @@ pub use crate::table::{
 // The places a codec's table writes whose layout the runtime states, which a
 // codec's public types hold (docs/adr/0180, D2): a field that may be absent
 // and the runs a frame or a sender lends.
-pub use crate::table::{FrameBytes, FrameSlice, FrameText, Maybe};
+pub use crate::table::{FrameBytes, FrameRun, FrameSlice, FrameText, Maybe};
 // A write whose most bytes the build proves an array holds, and that array
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
 pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};
@@ -336,7 +336,7 @@ pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};
 // (docs/adr/0065 §6 R5), spelled from the same path.
 pub use crate::bounded::{
     try_collect_bounded, Aligned, Bounded, BoundedIter, ByteRun, Bytes, Counted, Entries, Fewest,
-    FromEntries, Gathered, Text, Unfilled,
+    FromEntries, RunSlices, Text, Unfilled,
 };
 pub use crate::membership::{
     place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,

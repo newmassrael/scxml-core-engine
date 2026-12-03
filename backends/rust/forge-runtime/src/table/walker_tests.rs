@@ -545,6 +545,122 @@ fn a_view_lends_its_bytes_and_text_from_the_frame() {
     round_trips(&view, &NAMED_FRAME);
 }
 
+/// The parts a sender fills of `Named`: its byte string as a run of the
+/// slices it lies in (docs/adr/0180, D5).
+#[repr(C)]
+struct NamedParts<'a> {
+    data: crate::bounded::Bounded<FrameRun<'a>, 8>,
+    name: FrameText<'a>,
+}
+
+const NAMED_PARTS_ROWS: [CodecRow; 3] = [
+    CodecRow::new(0, carried(1))
+        .keeping(0)
+        .deriving(&DATA_COUNT),
+    CodecRow::new(
+        offset_of!(NamedParts<'static>, data),
+        Form::Run {
+            count: kept(0),
+            bound: Bound::most(8),
+        },
+    ),
+    CodecRow::new(
+        offset_of!(NamedParts<'static>, name),
+        Form::Text {
+            count: Count::Prefix { bits: 16 },
+            bound: Bound::new(1, 6),
+            held: <FrameText<'static> as StatedString>::HELD,
+        },
+    ),
+];
+const NAMED_PARTS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Named",
+        form: TableForm::Parts,
+    },
+    size_of::<NamedParts<'static>>(),
+    align_of::<NamedParts<'static>>(),
+    &NAMED_PARTS_ROWS,
+);
+impl Sealed for NamedParts<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for NamedParts<'_> {
+    const TABLE: &'static CodecTable = &NAMED_PARTS;
+}
+
+/// The parts of `Named` whose byte string lies in `data`.
+fn named_parts<'a>(data: &'a [FrameBytes<'a>]) -> NamedParts<'a> {
+    NamedParts {
+        data: crate::bounded::Bounded::new(FrameRun::new(data)).expect("at most eight bytes"),
+        name: FrameText::new("hi"),
+    }
+}
+
+// A byte string a sender lends as several slices is written as one slice of
+// the same bytes is, its count the bytes of its slices together, and the
+// parts that hold it are read from no frame.
+#[test]
+fn a_run_of_several_slices_and_a_run_of_one_write_the_same_frame() {
+    let cut = [
+        FrameBytes::new(&[0xAA]),
+        FrameBytes::new(&[]),
+        FrameBytes::new(&[0xBB, 0xCC]),
+    ];
+    round_trips(&named_parts(&cut), &NAMED_FRAME);
+    let whole = [FrameBytes::new(&[0xAA, 0xBB, 0xCC])];
+    round_trips(&named_parts(&whole), &NAMED_FRAME);
+    let one = FrameBytes::new(&[0xAA, 0xBB, 0xCC]);
+    let lent = NamedParts {
+        data: crate::bounded::Bounded::new(FrameRun::one(&one)).expect("three bytes"),
+        name: FrameText::new("hi"),
+    };
+    round_trips(&lent, &NAMED_FRAME);
+    assert!(!NAMED_PARTS.decodable());
+    assert!(NAMED_VIEW.decodable());
+}
+
+// A row's flag a caller sets is set or cleared in place of what the value
+// holds, in the count and the write alike: what a printed parent sets on an
+// entry of a chain whose codec is a table.
+#[test]
+fn a_flag_a_caller_sets_is_written_in_place_of_the_values() {
+    let whole = [FrameBytes::new(&[0xAA, 0xBB, 0xCC])];
+    let parts = named_parts(&whole);
+    // The frame written with `flags`, and its length, held to the count.
+    let written_with = |flags: &[Option<SetFlag>]| -> ([u8; 16], usize) {
+        let mut room = [0u8; 16];
+        let mut sink = SliceSink::new(&mut room);
+        write_setting(&parts, &mut sink, flags).expect("the parts are written");
+        let written = sink.position();
+        assert_eq!(measure_setting(&parts, flags), Ok(written));
+        (room, written)
+    };
+    let header = |flags: &[Option<SetFlag>]| -> u8 {
+        let (room, written) = written_with(flags);
+        assert_eq!(written, NAMED_FRAME.len());
+        assert_eq!(room.get(1..written), NAMED_FRAME.get(1..));
+        room[0]
+    };
+    let flag = |flag: u64, set: bool| [Some(SetFlag { row: 0, flag, set })];
+    assert_eq!(header(&flag(0x80, true)), 0x83);
+    assert_eq!(header(&flag(0x80, false)), 0x03);
+    assert_eq!(header(&flag(0x01, false)), 0x02);
+    // No flag, or one on a row the table has not, writes what the value holds.
+    assert_eq!(header(&[]), 0x03);
+    assert_eq!(
+        header(&[
+            None,
+            Some(SetFlag {
+                row: 9,
+                flag: 0x80,
+                set: true
+            })
+        ]),
+        0x03
+    );
+}
+
 // ── nested codecs ───────────────────────────────────────────────────────────
 
 #[repr(C)]
