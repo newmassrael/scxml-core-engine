@@ -1,0 +1,31 @@
+{
+  "machine": "static_lift_version",
+  "about": "The text of a version read into a record by the grammar of codec_semver_text.scxml (docs/adr/0163, D12), or its refusal kept as a record of sce:std/lift/refusal.scxml. Each text Semantic Versioning 2.0.0 writes replaces `version` and leaves `why` absent; each other leaves `version` as it was and keeps the code, the pointer to the place being read when the read stopped, the bound broken where there is one, and the offset of the byte refused (D6): a text the grammar does not read there (unexpected), a number past uint64 (outOfRange), a list past its bound (tooMany) and a text past its bound (tooLong). A 64-bit number is saved as the text of its digits. The statement raises nothing, so `lifts` counts every lift and `errors` stays 0. Expected values are derived from the text of each version, Semantic Versioning 2.0.0 and ADR 0163, D6, not observed from a backend.",
+  "steps": [
+    {"note":"nothing is lifted yet: no version and no refusal","expect":{"state":"lifting","variables":{"version":null,"why":null,"lifts":0,"errors":0}}},
+
+    {"note":"a version with a pre-release and build metadata (Semantic Versioning 2.0.0, items 9 and 10): `beta` is an alphanumeric identifier, 2 a numeric one, and each build identifier a text","event":"version.given","data":{"text":"1.4.0-beta.2+build.7"},"expect":{"variables":{"version":{"major":"1","minor":"4","patch":"0","pre":[{"kind":"alphanumeric","text":"beta"},{"kind":"numeric","number":"2"}],"build":["build","7"]},"why":null,"lifts":1,"errors":0}}},
+
+    {"note":"a hyphen and a letter make an identifier alphanumeric, leading digits among them (item 9), and a build identifier keeps its leading zeros (item 10)","event":"version.given","data":{"text":"1.0.0-alpha-1.0a.7+001"},"expect":{"variables":{"version":{"major":"1","minor":"0","patch":"0","pre":[{"kind":"alphanumeric","text":"alpha-1"},{"kind":"alphanumeric","text":"0a"},{"kind":"numeric","number":"7"}],"build":["001"]},"why":null,"lifts":2,"errors":0}}},
+
+    {"note":"the largest major a uint64 holds, with no pre-release and no build metadata: both lists empty","event":"version.given","data":{"text":"18446744073709551615.0.0"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":null,"lifts":3,"errors":0}}},
+
+    {"note":"a number with a leading zero (item 2): `0` is read as the major, and the `1` after it, where the grammar reads a `.`, is unexpected at offset 1, in the version itself; the version is what it was","event":"version.given","data":{"text":"01.0.0"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"unexpected","path":"","bound":null,"offset":1},"lifts":4,"errors":0}}},
+
+    {"note":"a version with no patch: the text ends at offset 3, where the grammar reads a `.`","event":"version.given","data":{"text":"1.0"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"unexpected","path":"","bound":null,"offset":3},"lifts":5,"errors":0}}},
+
+    {"note":"a pre-release opened by `-` holds one identifier at least (item 9): the text ends at offset 6, where its first identifier is read","event":"version.given","data":{"text":"1.0.0-"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"unexpected","path":"/pre/0","bound":null,"offset":6},"lifts":6,"errors":0}}},
+
+    {"note":"a numeric identifier with a leading zero (item 9): `0` is read as the identifier, and the `1` after it, where the list reads a `.`, a `+` or the end, is unexpected at offset 7, in the list","event":"version.given","data":{"text":"1.0.0-01"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"unexpected","path":"/pre","bound":null,"offset":7},"lifts":7,"errors":0}}},
+
+    {"note":"a major one past the largest a uint64 holds is out of range at the offset its number starts","event":"version.given","data":{"text":"18446744073709551616.0.0"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"outOfRange","path":"/major","bound":null,"offset":0},"lifts":8,"errors":0}}},
+
+    {"note":"a numeric identifier past uint64 is out of range at its number, inside the case of the union the list holds","event":"version.given","data":{"text":"1.0.0-18446744073709551616"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"outOfRange","path":"/pre/0/number","bound":null,"offset":6},"lifts":9,"errors":0}}},
+
+    {"note":"seventeen pre-release identifiers, past the sixteen the list holds: refused at offset 38, where the seventeenth starts, with the bound 16","event":"version.given","data":{"text":"1.0.0-a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"tooMany","path":"/pre","bound":16,"offset":38},"lifts":10,"errors":0}}},
+
+    {"note":"a build identifier of 65 bytes, past the 64 an element of the list holds: refused at offset 6, where it starts, with the bound 64","event":"version.given","data":{"text":"1.0.0+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"expect":{"variables":{"version":{"major":"18446744073709551615","minor":"0","patch":"0","pre":[],"build":[]},"why":{"code":"tooLong","path":"/build/0","bound":64,"offset":6},"lifts":11,"errors":0}}},
+
+    {"note":"a version the grammar reads again: it replaces the version whole and no refusal remains","event":"version.given","data":{"text":"2.0.0"},"expect":{"variables":{"version":{"major":"2","minor":"0","patch":"0","pre":[],"build":[]},"why":null,"lifts":12,"errors":0}}}
+  ]
+}
