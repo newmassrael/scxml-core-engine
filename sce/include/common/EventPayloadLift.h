@@ -43,9 +43,15 @@ enum class RefusalCode : uint8_t {
     /** A list short of the lower count its type states (docs/adr/0086, section 15) */
     TooFew = 14,
     /**
+     * Where a reader by a grammar stands, the text holds nothing it reads there
+     * (docs/adr/0163, section D12). No JSON lift answers it; the numbers 15 and 16 are no
+     * code's.
+     */
+    Unexpected = 17,
+    /**
      * A value with no text in the language a print writes, as a float that is not finite
-     * has no JSON number (docs/adr/0185, section D4). No lift answers it; the numbers 15
-     * to 18 are no code's.
+     * has no JSON number (docs/adr/0185, section D4). No lift answers it; the number 18 is
+     * no code's.
      */
     NotInLanguage = 19,
 };
@@ -148,6 +154,8 @@ public:
             return "nulInText";
         case RefusalCode::TooFew:
             return "tooFew";
+        case RefusalCode::Unexpected:
+            return "unexpected";
         case RefusalCode::NotInLanguage:
             return "notInLanguage";
         }
