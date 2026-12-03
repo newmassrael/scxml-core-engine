@@ -478,7 +478,7 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// `java.io.tmpdir` is [`TEMPORARY_DIR`] and `-metadir` [`META_DIR`], both in
 /// `work`, and `-XX:-UsePerfData` keeps the virtual machine out of the
 /// machine's `/tmp`: a run writes only inside its own directory.
-fn java_command(run: &Run<'_>, work: &Path) -> Command {
+pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
     let workers = run.resources.workers.to_string();
     let memory = run.resources.memory;
     let mut temporary = std::ffi::OsString::from("-Djava.io.tmpdir=");
