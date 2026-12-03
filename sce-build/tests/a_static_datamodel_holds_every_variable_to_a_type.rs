@@ -2837,6 +2837,14 @@ fn a_send_content_that_names_no_record_or_value_is_refused_on_its_line() {
             "a field of the payload of an entry, where none is in scope",
             r#"<state id="s"><onentry><send event="out"><content expr="_event.data.year"/></send></onentry></state>"#,
         ),
+    ] {
+        let (ok, out) = run_record(&["check"], &sending_content(states));
+        assert!(!ok, "{what}: no record or value is named alone:\n{out}");
+        assert_refused_at(&out, "scxml/static-datamodel-rule", 12);
+    }
+    // A <content> beside a <param> breaks the content model of <send>
+    // (§scxml-6.2), refused before any expression in it is typed.
+    for (what, states) in [
         (
             "a record beside a param",
             r#"<state id="s"><onentry><send event="out"><content expr="shown"/><param name="k" expr="1"/></send></onentry></state>"#,
@@ -2847,8 +2855,8 @@ fn a_send_content_that_names_no_record_or_value_is_refused_on_its_line() {
         ),
     ] {
         let (ok, out) = run_record(&["check"], &sending_content(states));
-        assert!(!ok, "{what}: no record or value is named alone:\n{out}");
-        assert_refused_at(&out, "scxml/static-datamodel-rule", 12);
+        assert!(!ok, "{what}: a content is written alone:\n{out}");
+        assert_refused_at(&out, "validation/unexpected-child-element", 12);
     }
 }
 
@@ -4120,6 +4128,14 @@ fn a_donedata_content_that_names_no_record_or_value_is_refused_on_its_line() {
             "a field of the payload, which no event has where a state is entered",
             r#"<content expr="_event.data.year"/>"#,
         ),
+    ] {
+        let (ok, out) = run_record(&["check"], &finishing_with_a_record(content));
+        assert!(!ok, "{what}: no record or value is named alone:\n{out}");
+        assert_refused_at(&out, "scxml/static-datamodel-rule", 12);
+    }
+    // A <content> beside a <param> breaks the content model of <donedata>
+    // (§scxml-5.5), refused before any expression in it is typed.
+    for (what, content) in [
         (
             "a record beside a param",
             r#"<content expr="shown"/><param name="k" expr="1"/>"#,
@@ -4130,8 +4146,8 @@ fn a_donedata_content_that_names_no_record_or_value_is_refused_on_its_line() {
         ),
     ] {
         let (ok, out) = run_record(&["check"], &finishing_with_a_record(content));
-        assert!(!ok, "{what}: no record or value is named alone:\n{out}");
-        assert_refused_at(&out, "scxml/static-datamodel-rule", 12);
+        assert!(!ok, "{what}: a content is written alone:\n{out}");
+        assert_refused_at(&out, "validation/unexpected-child-element", 12);
     }
 }
 
