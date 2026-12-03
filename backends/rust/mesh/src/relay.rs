@@ -63,8 +63,10 @@ impl GroupRelay {
             // A link to the relay carries envelopes and readiness; what a binding tells of a
             // peer that keeps what it sends (an interrupted exchange, a restarted mailbox, an
             // answer that does not verify, an acknowledgement, a fence) is the client side's,
-            // and an envelope the relay could not write is a loss it does not retry.
+            // and an envelope the relay could not write, or that was refused, is a loss it does
+            // not retry.
             LinkEvent::Unsent(..)
+            | LinkEvent::Refused(..)
             | LinkEvent::Interrupted(..)
             | LinkEvent::Restarted(_)
             | LinkEvent::Unauthenticated(..)

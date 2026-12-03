@@ -323,6 +323,12 @@ fn event_of(event: &LinkEvent) -> Value {
             "message": hex(&envelope_of(message)),
             "attempts": attempts_of(attempts),
         }),
+        LinkEvent::Refused(_, message, attempts, status) => json!({
+            "kind": "refused",
+            "message": hex(&envelope_of(message)),
+            "attempts": attempts_of(attempts),
+            "status": status,
+        }),
         LinkEvent::Lost(_, words) => json!({ "kind": "lost", "words": words }),
         LinkEvent::Interrupted(_, words) => json!({ "kind": "interrupted", "words": words }),
         LinkEvent::Restarted(_) => json!({ "kind": "restarted" }),

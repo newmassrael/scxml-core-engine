@@ -15,9 +15,9 @@
 //! * `{"count": "<label>"}`: an exchange, by the status its server answered (docs/adr/0109,
 //!   D16), as the label of `ExchangeOutcome`.
 //! * `{"tell": "ready" | "restarted", "peer"}`, `{"tell": "lost" | "interrupted" |
-//!   "unauthenticated", "peer", "words"}`, `{"tell": "arrived" | "unsent", "peer", "envelope"}`
-//!   and `{"tell": "carried" | "fenced", "peer", "envelopes"}`: a [`LinkEvent`], each envelope
-//!   in standard base64.
+//!   "unauthenticated", "peer", "words"}`, `{"tell": "arrived" | "unsent", "peer", "envelope"}`,
+//!   `{"tell": "refused", "peer", "envelope", "status"}` and `{"tell": "carried" | "fenced",
+//!   "peer", "envelopes"}`: a [`LinkEvent`], each envelope in standard base64.
 //! * `{"ask": "draw", "lane", "bytes"}`: draw that many random bytes and read the moment, then
 //!   [`BrowserClient::drawn`].
 //! * `{"ask": "sign", "lane", "base"}`: sign the base (standard base64 of its bytes) with the
@@ -190,10 +190,10 @@ impl BrowserClient {
     /// envelope is given as one never tried.
     pub fn transmitted(&mut self, envelope: &[u8]) -> String {
         match frame::frame(envelope, None) {
-            Ok(message) => self.run(Input::Transmitted(Transmission {
+            Ok(message) => self.run(Input::Transmitted(Transmission::new(
                 message,
-                attempts: Attempts::default(),
-            })),
+                Attempts::default(),
+            ))),
             Err(_) => Value::Array(alloc::vec![told(LinkEvent::Unsent(
                 self.server.clone(),
                 envelope.to_vec(),
@@ -601,6 +601,12 @@ fn told(event: LinkEvent) -> Value {
         LinkEvent::Unsent(peer, envelope, _) => {
             json!({ "tell": "unsent", "peer": peer, "envelope": STANDARD.encode(envelope) })
         }
+        LinkEvent::Refused(peer, envelope, _, status) => json!({
+            "tell": "refused",
+            "peer": peer,
+            "envelope": STANDARD.encode(envelope),
+            "status": status,
+        }),
         LinkEvent::Lost(peer, words) => json!({ "tell": "lost", "peer": peer, "words": words }),
         LinkEvent::Interrupted(peer, words) => {
             json!({ "tell": "interrupted", "peer": peer, "words": words })

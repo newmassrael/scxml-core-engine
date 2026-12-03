@@ -25,6 +25,13 @@
 //! refused, and after the lane's backoff when it does not. The values are in the trace, in the
 //! requests that sign them and the answers that give them.
 //!
+//! **A status the server answered** (docs/adr/0181, D13). Each status is of one class
+//! (`StatusClass`, which `tests/mesh/https_status_classes.json` holds the C++ core to as well),
+//! and the class says what becomes of what the request carried: taken in, sent again after load
+//! shed, handed back to go again under the retry policy, sent again once after a refusal of the
+//! credential, sent again one envelope to an exchange after a body too large, or refused for good
+//! ([`LinkEvent::Refused`]), each envelope with the attempts it was transmitted with.
+//!
 //! **An instance of an open machine** (docs/adr/0113, D4 and D5; docs/formal/OpenInstances.tla).
 //! A client whose URL names the pair `<machine>/<instance>` joins before it carries anything: the
 //! poll lane's exchange is a join, which names no incarnation and carries a nonce, the same one
@@ -130,12 +137,75 @@ pub(super) enum Input {
 /// carries it in (SCE_MESH.md section 22.2), which the shell made, for every other member of the
 /// group the server realises or for one alone, and the attempts the core made to send it before
 /// this one (section 16.7 row 3). The client keeps the attempts with the frame and hands them back
-/// with its envelope when an exchange did not deliver it ([`LinkEvent::Unsent`]), so that the
-/// core counts on from them; it counts nothing itself.
+/// with its envelope when an exchange did not deliver it ([`LinkEvent::Unsent`]) or its server
+/// refused it for good ([`LinkEvent::Refused`]), so that the core counts on from them. The one
+/// send the client makes again of its own that it counts is the one after a refusal of the
+/// credential (docs/adr/0181, D13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Transmission {
     pub(super) message: Vec<u8>,
     pub(super) attempts: Attempts,
+    /// Its server refused the credential of an exchange that carried it, and it goes again once
+    /// under the credential as it stands: a second refusal is final.
+    pub(super) credential_refused: bool,
+    /// An exchange of several envelopes carried it in a body its server found too large: it goes
+    /// again in an exchange of its own, where a `413` is final.
+    pub(super) alone: bool,
+}
+
+impl Transmission {
+    /// `message`, transmitted with the attempts made to send it before.
+    pub(super) fn new(message: Vec<u8>, attempts: Attempts) -> Self {
+        Transmission {
+            message,
+            attempts,
+            credential_refused: false,
+            alone: false,
+        }
+    }
+}
+
+/// What a status the server answered says of the request it answers, and so of what the request
+/// carried (SCE_MESH.md section 22.4; docs/adr/0181, D13). One table, which both cores are held
+/// to by `tests/mesh/https_status_classes.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusClass {
+    /// `200`: taken in (section 22.3).
+    Taken,
+    /// `429` and `503`: the server sheds load. What was carried goes again after the wait it
+    /// asks, and no attempt is counted (RFC 6585 section 4; RFC 9110 section 15.6.4).
+    Shed,
+    /// `408`, `421`, `425`, and every `5xx` but `501`, `503` and `505`: the server did not
+    /// take the request, and may when it is asked again. What was carried is handed back to go
+    /// again under the retry policy (RFC 9110 sections 15.5.9, 15.5.20 and 15.6; RFC 8470
+    /// section 5.2).
+    Retry,
+    /// `401`: the credential was refused. What was carried goes again once under the credential
+    /// as it stands, that send counted, and a second refusal is final (RFC 9110 section 15.5.2).
+    Credential,
+    /// `413`: the body was larger than the server takes. What several envelopes made goes again
+    /// one to an exchange, and a `413` of one alone is final (RFC 9110 section 15.5.14).
+    Smaller,
+    /// `412`: the fence of an exchange made under an incarnation (docs/adr/0113, D4); of an
+    /// exchange that named none, final (RFC 9110 section 15.5.13).
+    Fence,
+    /// Every other status: the server's final answer to the request, which asking again does not
+    /// change. What was carried is given up (RFC 9110 sections 15.5 and 15.6.2, 15.6.6).
+    Final,
+}
+
+/// The class of the status `status`.
+fn class_of(status: u16) -> StatusClass {
+    match status {
+        200 => StatusClass::Taken,
+        401 => StatusClass::Credential,
+        408 | 421 | 425 => StatusClass::Retry,
+        412 => StatusClass::Fence,
+        413 => StatusClass::Smaller,
+        429 | 503 => StatusClass::Shed,
+        500 | 502 | 504 | 506..=599 => StatusClass::Retry,
+        _ => StatusClass::Final,
+    }
 }
 
 /// What a lane's request needs that a core without a random source and a clock cannot make.
@@ -597,15 +667,20 @@ impl ClientCore {
     }
 
     /// The envelopes the next exchange carries, oldest first: as many as its bound holds, and at
-    /// least one.
+    /// least one; one that goes alone, alone.
     fn take_outbox(&mut self) -> Vec<Transmission> {
         let mut carried = Vec::new();
         let mut size = 0usize;
-        while let Some(length) = self
+        while let Some((length, alone)) = self
             .outbox
             .front()
-            .map(|transmission| transmission.message.len())
+            .map(|transmission| (transmission.message.len(), transmission.alone))
         {
+            // What a body too large carried goes again one envelope to an exchange (docs/adr/0181,
+            // D13).
+            if alone && !carried.is_empty() {
+                break;
+            }
             let grown = size.saturating_add(length);
             if !carried.is_empty() && grown > self.settings.max_body_bytes {
                 break;
@@ -613,6 +688,9 @@ impl ClientCore {
             size = grown;
             if let Some(transmission) = self.outbox.pop_front() {
                 carried.push(transmission);
+            }
+            if alone {
+                break;
             }
         }
         carried
@@ -746,86 +824,8 @@ impl ClientCore {
             self.hand_back(carried, effects);
             return Then::Stop;
         }
-        match outcome {
-            // docs/adr/0113, D4: the answer to a join.
-            Ok(response) if response.status == 200 && sent.asked == Asked::Join => {
-                self.take_offer(lane, &sent, &response, effects)
-            }
-            Ok(response) if response.status == 200 => {
-                // §mesh-22.9: a `200` that did not verify proves nothing of the server.
-                if let Some(why) = self.unverified(&sent, &response, verify_response) {
-                    return self.distrust(lane, carried, why, effects);
-                }
-                self.lane(lane).failures = 0;
-                self.unauthenticated = false;
-                // docs/adr/0113, D5: a `200` the client took covers what its exchange carried,
-                // which the server keeps the answer to, so the low-water mark may pass it.
-                if let Some(membership) = self.membership.as_mut() {
-                    membership.uncovered.retain(|envelope| {
-                        !carried
-                            .iter()
-                            .any(|transmission| transmission.message == *envelope)
-                    });
-                }
-                // docs/adr/0117, D4: the present value of the freshness step, which the next
-                // request signs.
-                if self.settings.signs {
-                    self.take_fresh(&response);
-                }
-                if !self.ready {
-                    self.ready = true;
-                    effects.push(Effect::Tell(LinkEvent::Ready(self.settings.server.clone())));
-                }
-                // docs/adr/0109, D10: under `receipt: durable` the server answers `200` only once
-                // a durable checkpoint holds what the request carried, which is the binding's
-                // acknowledgement of it: the host's core holds it no more.
-                if self.settings.durable {
-                    let carried = told_back(messages(carried));
-                    if !carried.is_empty() {
-                        effects.push(Effect::Tell(LinkEvent::Carried(
-                            self.settings.server.clone(),
-                            carried,
-                        )));
-                    }
-                }
-                self.take_mailbox(&sent.mark, &response, effects);
-                Then::Continue
-            }
-            // docs/adr/0117, D4: a refusal of the request for its freshness, which gives the
-            // present value of the step.
-            Ok(response)
-                if response.status == 401
-                    && self.settings.signs
-                    && response.header(FRESH_HEADER).is_some() =>
-            {
-                self.take_refusal(lane, carried, &sent, &response, effects)
-            }
-            // §mesh-22.4: load shed is neither a failure nor a lost server. What the request
-            // carried goes again after at least the wait `Retry-After` asks for.
-            Ok(response) if matches!(response.status, 429 | 503) => {
-                for transmission in carried.into_iter().rev() {
-                    self.outbox.push_front(transmission);
-                }
-                let backed_off = self.back_off(lane);
-                let asked = response
-                    .header("Retry-After")
-                    .and_then(read_retry_after)
-                    .map(|asked| match asked {
-                        RetryAfter::Delay(delay) => Wait::For(delay),
-                        RetryAfter::Date(moment) => Wait::Until(moment),
-                    });
-                Then::Wait(asked.unwrap_or(backed_off))
-            }
-            // docs/adr/0113, D4: the fence of an exchange made under an incarnation.
-            Ok(response) if response.status == 412 && matches!(sent.asked, Asked::Under(_)) => {
-                self.take_fence(lane, carried, &sent, &response, effects)
-            }
-            // A status the binding does not take in: the server answered, so the client stays as
-            // ready as it was, and what the request carried was not taken (§mesh-22.4).
-            Ok(_) => {
-                self.hand_back(carried, effects);
-                Then::Wait(self.back_off(lane))
-            }
+        let response = match outcome {
+            Ok(response) => response,
             // §mesh-22.4: a failure at the transport hands the envelopes back as not sent and ends
             // readiness until the next `200`.
             Err(failure) => {
@@ -840,9 +840,157 @@ impl ClientCore {
                         failure.to_string(),
                     )));
                 }
+                return Then::Wait(self.back_off(lane));
+            }
+        };
+        // docs/adr/0181, D13: what the server answered, by the class of its status. A status
+        // other than a `200` leaves the client as ready as it was, since the server is there
+        // (§mesh-22.4).
+        match class_of(response.status) {
+            // docs/adr/0113, D4: the answer to a join.
+            StatusClass::Taken if sent.asked == Asked::Join => {
+                self.take_offer(lane, &sent, &response, effects)
+            }
+            StatusClass::Taken => self.take_ok(lane, carried, &sent, &response, effects),
+            // docs/adr/0117, D4: a refusal of the request for its freshness, which gives the
+            // present value of the step.
+            StatusClass::Credential
+                if self.settings.signs && response.header(FRESH_HEADER).is_some() =>
+            {
+                self.take_refusal(lane, carried, &sent, &response, effects)
+            }
+            StatusClass::Credential => {
+                self.take_credential_refusal(lane, carried, response.status, effects)
+            }
+            StatusClass::Shed => self.take_shed(lane, carried, &response),
+            // docs/adr/0113, D4: the fence of an exchange made under an incarnation.
+            StatusClass::Fence if matches!(sent.asked, Asked::Under(_)) => {
+                self.take_fence(lane, carried, &sent, &response, effects)
+            }
+            // The server did not take the request, and may when it is asked again: what the
+            // request carried is handed back, to go again under the retry policy.
+            StatusClass::Retry => {
+                self.hand_back(carried, effects);
+                Then::Wait(self.back_off(lane))
+            }
+            // What several envelopes made was larger than the server takes: each goes again, at
+            // once and first, in an exchange of its own.
+            StatusClass::Smaller if carried.len() > 1 => {
+                for mut transmission in carried.into_iter().rev() {
+                    transmission.alone = true;
+                    self.outbox.push_front(transmission);
+                }
+                Then::Continue
+            }
+            // The server's final answer: a body of one envelope still too large, a `412` of an
+            // exchange that named no incarnation, and every status of no other class.
+            StatusClass::Smaller | StatusClass::Fence | StatusClass::Final => {
+                self.refuse(carried, response.status, effects);
                 Then::Wait(self.back_off(lane))
             }
         }
+    }
+
+    /// A `200` that is no answer to a join: taken in, when it verifies (SCE_MESH.md section 22.3).
+    fn take_ok(
+        &mut self,
+        lane: Lane,
+        carried: Vec<Transmission>,
+        sent: &Sent,
+        response: &HttpsResponse,
+        effects: &mut Vec<Effect>,
+    ) -> Then {
+        // §mesh-22.9: a `200` that did not verify proves nothing of the server.
+        if let Some(why) = self.unverified(sent, response, verify_response) {
+            return self.distrust(lane, carried, why, effects);
+        }
+        self.lane(lane).failures = 0;
+        self.unauthenticated = false;
+        // docs/adr/0113, D5: a `200` the client took covers what its exchange carried, which the
+        // server keeps the answer to, so the low-water mark may pass it.
+        if let Some(membership) = self.membership.as_mut() {
+            membership.uncovered.retain(|envelope| {
+                !carried
+                    .iter()
+                    .any(|transmission| transmission.message == *envelope)
+            });
+        }
+        // docs/adr/0117, D4: the present value of the freshness step, which the next request
+        // signs.
+        if self.settings.signs {
+            self.take_fresh(response);
+        }
+        if !self.ready {
+            self.ready = true;
+            effects.push(Effect::Tell(LinkEvent::Ready(self.settings.server.clone())));
+        }
+        // docs/adr/0109, D10: under `receipt: durable` the server answers `200` only once a
+        // durable checkpoint holds what the request carried, which is the binding's
+        // acknowledgement of it: the host's core holds it no more.
+        if self.settings.durable {
+            let carried = told_back(messages(carried));
+            if !carried.is_empty() {
+                effects.push(Effect::Tell(LinkEvent::Carried(
+                    self.settings.server.clone(),
+                    carried,
+                )));
+            }
+        }
+        self.take_mailbox(&sent.mark, response, effects);
+        Then::Continue
+    }
+
+    /// §mesh-22.4: load shed is neither a failure nor a lost server. What the request carried goes
+    /// again, first, after at least the wait `Retry-After` asks for, and no attempt of it is
+    /// counted.
+    fn take_shed(
+        &mut self,
+        lane: Lane,
+        carried: Vec<Transmission>,
+        response: &HttpsResponse,
+    ) -> Then {
+        for transmission in carried.into_iter().rev() {
+            self.outbox.push_front(transmission);
+        }
+        let backed_off = self.back_off(lane);
+        let asked = response
+            .header("Retry-After")
+            .and_then(read_retry_after)
+            .map(|asked| match asked {
+                RetryAfter::Delay(delay) => Wait::For(delay),
+                RetryAfter::Date(moment) => Wait::Until(moment),
+            });
+        Then::Wait(asked.unwrap_or(backed_off))
+    }
+
+    /// RFC 9110 section 15.5.2 (docs/adr/0181, D13): the server refused the credential the
+    /// request was made with, and a request made again with the same one is refused again. What
+    /// it carried goes again once, first, after the lane's backoff, under the credential as it
+    /// stands then (a token its host renewed, a signature made anew), and that send is counted as
+    /// an attempt of each envelope it carries. One refused again, or whose count cannot go on, is
+    /// refused for good: a credential that stays wrong ends each send rather than repeating it.
+    fn take_credential_refusal(
+        &mut self,
+        lane: Lane,
+        carried: Vec<Transmission>,
+        status: u16,
+        effects: &mut Vec<Effect>,
+    ) -> Then {
+        let mut again = Vec::new();
+        let mut refused = Vec::new();
+        for mut transmission in carried {
+            if !transmission.credential_refused && transmission.attempts.failed().is_some() {
+                transmission.credential_refused = true;
+                again.push(transmission);
+            } else {
+                refused.push(transmission);
+            }
+        }
+        self.refuse(refused, status, effects);
+        for transmission in again.into_iter().rev() {
+            self.outbox.push_front(transmission);
+        }
+        Then::Wait(self.back_off(lane))
     }
 
     /// Hand the core the envelopes of a `200` response, in mailbox order and each once, and move
@@ -968,10 +1116,11 @@ impl ClientCore {
     /// docs/adr/0117, D4: the server refused the request for the value of the freshness step it
     /// signed, or for signing none, before it took anything of it in, and gave the present value.
     /// A refusal that does not verify is distrusted as a `200` that does not verify is, and one
-    /// that gives no value of the profile is a status the binding does not take in. Otherwise the
-    /// value is taken, what the request carried goes again first, and the lane begins again at
-    /// once when the client now holds a value other than the one refused (`Held::again_at_once`),
-    /// and after its backoff when it does not.
+    /// that gives no value of the profile refuses the credential as any `401` does
+    /// ([`Self::take_credential_refusal`]). Otherwise the value is taken, what the request
+    /// carried goes again first, and the lane begins again at once when the client now holds a
+    /// value other than the one refused (`Held::again_at_once`), and after its backoff when it
+    /// does not.
     fn take_refusal(
         &mut self,
         lane: Lane,
@@ -984,8 +1133,7 @@ impl ClientCore {
             return self.distrust(lane, carried, why, effects);
         }
         if !self.take_fresh(response) {
-            self.hand_back(carried, effects);
-            return Then::Wait(self.back_off(lane));
+            return self.take_credential_refusal(lane, carried, response.status, effects);
         }
         for transmission in carried.into_iter().rev() {
             self.outbox.push_front(transmission);
@@ -1118,12 +1266,35 @@ impl ClientCore {
     /// The envelopes were not sent: hand them back, oldest first, each with the attempts it was
     /// transmitted with.
     fn hand_back(&self, transmissions: Vec<Transmission>, effects: &mut Vec<Effect>) {
-        for Transmission { message, attempts } in transmissions {
+        for Transmission {
+            message, attempts, ..
+        } in transmissions
+        {
             if let Some(envelope) = told_of(message) {
                 effects.push(Effect::Tell(LinkEvent::Unsent(
                     self.settings.server.clone(),
                     envelope,
                     attempts,
+                )));
+            }
+        }
+    }
+
+    /// The server answered what `transmissions` carried with `status`, its final answer
+    /// (docs/adr/0181, D13): tell each refused, oldest first, with the attempts it was transmitted
+    /// with, from which the host's core counts the refusal and gives the envelope up (SCE_MESH.md
+    /// section 16.7 row 3, or row 2 without a retry policy).
+    fn refuse(&self, transmissions: Vec<Transmission>, status: u16, effects: &mut Vec<Effect>) {
+        for Transmission {
+            message, attempts, ..
+        } in transmissions
+        {
+            if let Some(envelope) = told_of(message) {
+                effects.push(Effect::Tell(LinkEvent::Refused(
+                    self.settings.server.clone(),
+                    envelope,
+                    attempts,
+                    status,
                 )));
             }
         }
@@ -1297,10 +1468,7 @@ mod tests {
 
     /// The core of the machine transmitted `message`, a new envelope: no attempt made before.
     fn transmitted(message: Vec<u8>) -> Input {
-        Input::Transmitted(Transmission {
-            message,
-            attempts: Attempts::default(),
-        })
+        Input::Transmitted(Transmission::new(message, Attempts::default()))
     }
 
     /// A nonce and a moment drawn for a request of `lane`.
@@ -1316,6 +1484,15 @@ mod tests {
 
     fn told(event: LinkEvent) -> Effect {
         Effect::Tell(event)
+    }
+
+    fn refused(envelope: &[u8], attempts: Attempts, status: u16) -> Effect {
+        told(LinkEvent::Refused(
+            "cloud".to_string(),
+            envelope.to_vec(),
+            attempts,
+            status,
+        ))
     }
 
     fn unsent(envelope: &[u8]) -> Effect {
@@ -1491,8 +1668,8 @@ mod tests {
     /// RFC 9110 section 15.5.14: a `413` says the body was larger than the server takes, not that
     /// what it carried is refused. What an exchange of several envelopes carried goes again at once,
     /// first, each envelope in an exchange of its own, and what was transmitted meanwhile waits
-    /// behind them. Red if a `413` of several envelopes hands them back, or carries them together
-    /// again.
+    /// behind them; a `413` of one envelope alone is final. Red if a `413` of several envelopes
+    /// hands them back or carries them together again, or one of a single envelope is not final.
     #[test]
     fn a_body_too_large_goes_again_one_envelope_to_an_exchange() {
         let mut core = ready(settings());
@@ -1511,10 +1688,134 @@ mod tests {
             [counted(ExchangeOutcome::Ok), sent(&[2])]
         );
         assert_eq!(
+            core.step(answered(Lane::Send, status(413, &[]))),
+            [
+                counted(ExchangeOutcome::of_status(413)),
+                refused(&[2], Attempts::default(), 413),
+                wait_ms(Lane::Send, 250),
+            ],
+            "alone and still too large: final"
+        );
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[3])]);
+        assert_eq!(
             core.step(answered(Lane::Send, ok(None, &[]))),
-            [counted(ExchangeOutcome::Ok), sent(&[3])],
+            [counted(ExchangeOutcome::Ok)],
             "what waited behind them"
         );
+    }
+
+    /// RFC 9110 section 15.5: a status of no other class is the server's final answer to the
+    /// request, so what the request carried is refused, oldest first, each with the attempts it
+    /// was transmitted with, and the lane waits its backoff; a `501` and a `412` of an exchange
+    /// that named no incarnation are among them. Red if `take_outcome` hands a final answer back
+    /// to be sent again, or `refuse` drops the attempts.
+    #[test]
+    fn a_final_status_refuses_what_was_carried_with_its_attempts() {
+        let mut core = ready(settings());
+        let tried = Attempts::resumed(2, Some(20));
+        core.step(Input::Transmitted(Transmission::new(alloc::vec![1], tried)));
+        core.step(transmitted(alloc::vec![2]));
+        let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[1, 2])]);
+        assert_eq!(
+            core.step(answered(Lane::Send, status(404, &[]))),
+            [
+                counted(ExchangeOutcome::of_status(404)),
+                refused(&[1], tried, 404),
+                refused(&[2], Attempts::default(), 404),
+                wait_ms(Lane::Send, 250),
+            ]
+        );
+        for code in [501, 412] {
+            core.step(transmitted(alloc::vec![3]));
+            core.step(Input::Woken(Lane::Send));
+            assert_eq!(
+                core.step(answered(Lane::Send, status(code, &[]))),
+                [
+                    counted(ExchangeOutcome::of_status(code)),
+                    refused(&[3], Attempts::default(), code),
+                    wait_ms(Lane::Send, if code == 501 { 500 } else { 1000 }),
+                ],
+                "{code}"
+            );
+        }
+        assert!(core.ready, "the server answered");
+    }
+
+    /// RFC 9110 section 15.5.2: a `401` refused the credential the request was made with. What
+    /// it carried goes again once, after the lane's backoff, that send counted as an attempt; a
+    /// second refusal of it is final, with the attempts counted so far. What was transmitted
+    /// between them goes with the second exchange, and has its own one retry left. Red if a
+    /// refusal of the credential hands what was carried back, refuses it at once, or sends it
+    /// again without counting the send.
+    #[test]
+    fn a_refused_credential_goes_again_once_counted_and_then_is_refused() {
+        let mut core = ready(settings());
+        core.step(transmitted(alloc::vec![9]));
+        let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[9])]);
+        assert_eq!(
+            core.step(answered(
+                Lane::Send,
+                status(401, &[("WWW-Authenticate", "Bearer")])
+            )),
+            [
+                counted(ExchangeOutcome::Unauthorized),
+                wait_ms(Lane::Send, 250),
+            ],
+            "again once, after the backoff"
+        );
+        assert_eq!(core.step(transmitted(alloc::vec![10])), NOTHING);
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[9, 10])]);
+        assert_eq!(
+            core.step(answered(Lane::Send, status(401, &[]))),
+            [
+                counted(ExchangeOutcome::Unauthorized),
+                refused(&[9], Attempts::resumed(1, None), 401),
+                wait_ms(Lane::Send, 500),
+            ],
+            "refused again: final, its retry counted"
+        );
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[10])]);
+        assert_eq!(
+            core.step(answered(Lane::Send, status(401, &[]))),
+            [
+                counted(ExchangeOutcome::Unauthorized),
+                refused(&[10], Attempts::resumed(1, None), 401),
+                wait_ms(Lane::Send, 1000),
+            ]
+        );
+        assert!(core.ready, "the server answered");
+    }
+
+    /// The statuses of `tests/mesh/https_status_classes.json` (docs/adr/0181, D13), which the C++
+    /// core is held to as well (tests/mesh/HttpsClientCoreCorpusTest.cpp), are each of the class
+    /// the vector gives. Red if `class_of` and the vector part.
+    #[test]
+    fn every_status_is_of_the_class_the_shared_vector_gives() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/mesh/https_status_classes.json");
+        let text = std::fs::read_to_string(&path).expect("the status vector");
+        let vector: serde_json::Value = serde_json::from_str(&text).expect("the vector is JSON");
+        let cases = vector["cases"].as_array().expect("a list of cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let status = case["status"]
+                .as_u64()
+                .and_then(|status| u16::try_from(status).ok())
+                .expect("a status");
+            let class = match case["class"].as_str().expect("a class") {
+                "taken" => StatusClass::Taken,
+                "shed" => StatusClass::Shed,
+                "retry" => StatusClass::Retry,
+                "credential" => StatusClass::Credential,
+                "smaller" => StatusClass::Smaller,
+                "fence" => StatusClass::Fence,
+                "final" => StatusClass::Final,
+                other => panic!("a class the vector does not define: {other}"),
+            };
+            assert_eq!(class_of(status), class, "{status}");
+        }
     }
 
     /// Each lane's waits grow from its own failures, whatever they are, up to the longest, and
@@ -1536,9 +1837,9 @@ mod tests {
         }
         core.step(Input::Woken(Lane::Send));
         assert_eq!(
-            core.step(answered(Lane::Send, status(401, &[]))),
+            core.step(answered(Lane::Send, status(502, &[]))),
             [
-                counted(ExchangeOutcome::Unauthorized),
+                counted(ExchangeOutcome::Other),
                 unsent(&[9]),
                 wait_ms(Lane::Send, 250),
             ],
@@ -1785,10 +2086,7 @@ mod tests {
         let tried = Attempts::resumed(2, Some(20));
         let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
         assert_eq!(
-            core.step(Input::Transmitted(Transmission {
-                message: alloc::vec![1],
-                attempts: tried,
-            })),
+            core.step(Input::Transmitted(Transmission::new(alloc::vec![1], tried))),
             [wait_ms(Lane::Send, 0)]
         );
         core.step(transmitted(alloc::vec![2]));
@@ -1799,11 +2097,11 @@ mod tests {
             [sent(&[1, 2])],
             "shed, and carried again"
         );
-        let effects = core.step(answered(Lane::Send, status(401, &[])));
+        let effects = core.step(answered(Lane::Send, status(408, &[])));
         assert_eq!(
             effects[..3],
             [
-                counted(ExchangeOutcome::Unauthorized),
+                counted(ExchangeOutcome::of_status(408)),
                 told(LinkEvent::Unsent(
                     "cloud".to_string(),
                     alloc::vec![1],
@@ -2760,7 +3058,7 @@ mod tests {
     /// The tests above that drive the core by its steps alone, each a scenario of the trace corpus
     /// (docs/adr/0181, D7). One that reads what the core holds between steps
     /// (`take`, `at`) drives no step and is none of them.
-    const SCENARIOS: [(&str, fn()); 23] = [
+    const SCENARIOS: [(&str, fn()); 26] = [
         (
             "a_poll_is_held_and_the_next_acknowledges_what_it_brought",
             a_poll_is_held_and_the_next_acknowledges_what_it_brought,
@@ -2852,6 +3150,18 @@ mod tests {
         (
             "a_fence_that_does_not_verify_ends_nothing",
             a_fence_that_does_not_verify_ends_nothing,
+        ),
+        (
+            "a_body_too_large_goes_again_one_envelope_to_an_exchange",
+            a_body_too_large_goes_again_one_envelope_to_an_exchange,
+        ),
+        (
+            "a_final_status_refuses_what_was_carried_with_its_attempts",
+            a_final_status_refuses_what_was_carried_with_its_attempts,
+        ),
+        (
+            "a_refused_credential_goes_again_once_counted_and_then_is_refused",
+            a_refused_credential_goes_again_once_counted_and_then_is_refused,
         ),
     ];
 

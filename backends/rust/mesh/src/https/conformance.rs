@@ -463,6 +463,7 @@ impl ClientSide {
                     LinkEvent::Received(..)
                     | LinkEvent::Addressed(..)
                     | LinkEvent::Unsent(..)
+                    | LinkEvent::Refused(..)
                     | LinkEvent::Restarted(_)
                     | LinkEvent::Unauthenticated(..)
                     | LinkEvent::Carried(..)

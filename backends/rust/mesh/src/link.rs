@@ -39,6 +39,12 @@ pub enum LinkEvent {
     /// ones the endpoint handed the transport with it ([`Transport::transmit_attempt`]), so that
     /// the endpoint counts the failure on from them (SCE_MESH.md section 16.7 row 3).
     Unsent(String, Vec<u8>, Attempts),
+    /// An envelope queued for `peer` that `peer` refused for good: an HTTPS exchange that carried
+    /// it was answered with a status that asking again does not change (SCE_MESH.md section 22.4;
+    /// docs/adr/0181, D13), which is given. With the attempts made to send it before the one
+    /// refused, as [`Self::Unsent`] carries them, so that the endpoint counts the refusal on from
+    /// them and gives the envelope up: section 16.7 row 3 under a retry policy, row 2 without one.
+    Refused(String, Vec<u8>, Attempts, u16),
     /// The link to `peer` closed, failed, or stopped answering; the words say which. What `peer`
     /// held for this machine cannot reach it any more, so a request waiting on `peer` is lost.
     Lost(String, String),
@@ -85,6 +91,16 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
             TransportFailure {
                 retryable: true,
                 message: Some("the link closed before the envelope was written".to_string()),
+                queue_full: None,
+            },
+        ),
+        LinkEvent::Refused(peer, bytes, attempts, status) => endpoint.transmit_failed(
+            &peer,
+            bytes,
+            attempts,
+            TransportFailure {
+                retryable: false,
+                message: Some(alloc::format!("HTTP {status}")),
                 queue_full: None,
             },
         ),

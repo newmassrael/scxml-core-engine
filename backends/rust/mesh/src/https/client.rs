@@ -20,8 +20,9 @@
 //! server is ready (from the first exchange answered `200`), bytes arrived, an envelope the
 //! exchange could not deliver (handed back as [`LinkEvent::Unsent`] with the attempts the core
 //! transmitted it with, which the core counts on from as it sends it again under the binding's
-//! retry policy or raises it as SCE_MESH.md section 16.7 row 2 or row 3), the
-//! link was interrupted (an exchange failed at the transport, while the server keeps the mailbox
+//! retry policy or raises it as SCE_MESH.md section 16.7 row 2 or row 3), an envelope the server
+//! refused for good ([`LinkEvent::Refused`], a status that asking again does not change:
+//! docs/adr/0181, D13), the link was interrupted (an exchange failed at the transport, while the server keeps the mailbox
 //! and so every reply in it), the server started again without the mailbox (a response of a new
 //! incarnation), and the server was lost (the client stopped, and takes nothing in any more).
 //!
@@ -333,7 +334,7 @@ impl HttpsClientTransport {
         }
         self.shared.step(
             &mut state,
-            Input::Transmitted(Transmission { message, attempts }),
+            Input::Transmitted(Transmission::new(message, attempts)),
         );
         Ok(())
     }
@@ -1060,10 +1061,10 @@ mod tests {
         );
     }
 
-    /// What the core transmits is carried by an exchange that asks for no hold; a refusal the
-    /// server answered hands it back unsent and leaves the server ready.
+    /// What the core transmits is carried by an exchange that asks for no hold; a status its
+    /// server may answer otherwise later (`408`) hands it back unsent and leaves the server ready.
     #[test]
-    fn a_transmitted_envelope_is_carried_at_once_and_a_refusal_hands_it_back() {
+    fn a_transmitted_envelope_is_carried_at_once_and_a_status_to_retry_hands_it_back() {
         let port = Arc::new(Scripted::default());
         let (tx, rx) = mpsc::channel();
         let client = HttpsClient::start(settings(), port.clone(), move |event| {
@@ -1072,10 +1073,7 @@ mod tests {
         .unwrap();
         assert_eq!(next(&rx), LinkEvent::Ready("cloud".to_string()));
 
-        port.sends
-            .lock()
-            .unwrap()
-            .push_back(Ok(status(401, &[("WWW-Authenticate", "Bearer")])));
+        port.sends.lock().unwrap().push_back(Ok(status(408, &[])));
         let mut transport = client.transport();
         transport.transmit("cloud", &[0x09]).unwrap();
         assert_eq!(
@@ -1084,7 +1082,7 @@ mod tests {
         );
         assert!(
             rx.recv_timeout(Duration::from_millis(100)).is_err(),
-            "a refusal is not a lost server"
+            "a status the server answered is not a lost server"
         );
         let carried = port
             .asked

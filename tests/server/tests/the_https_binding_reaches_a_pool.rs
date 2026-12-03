@@ -159,6 +159,7 @@ impl ServerHost for PoolHost {
                 // group, so no client of it frames an envelope for one member of one.
                 LinkEvent::Addressed(..)
                 | LinkEvent::Unsent(..)
+                | LinkEvent::Refused(..)
                 | LinkEvent::Interrupted(..)
                 | LinkEvent::Restarted(_)
                 | LinkEvent::Unauthenticated(..)
@@ -450,7 +451,7 @@ impl Client {
             held.push(event);
             return;
         }
-        let failure = matches!(event, LinkEvent::Unsent(..));
+        let failure = matches!(event, LinkEvent::Unsent(..) | LinkEvent::Refused(..));
         let edge = matches!(event, LinkEvent::Interrupted(..) | LinkEvent::Lost(..));
         deliver(&mut self.endpoint, event);
         self.failed |= failure;
@@ -512,6 +513,7 @@ impl Client {
                     LinkEvent::Received(..)
                     | LinkEvent::Addressed(..)
                     | LinkEvent::Unsent(..)
+                    | LinkEvent::Refused(..)
                     | LinkEvent::Restarted(_)
                     | LinkEvent::Unauthenticated(..)
                     | LinkEvent::Carried(..)

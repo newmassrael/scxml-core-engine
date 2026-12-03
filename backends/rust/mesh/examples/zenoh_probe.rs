@@ -145,6 +145,7 @@ fn peer_of(event: &LinkEvent) -> &str {
         | LinkEvent::Received(p, _)
         | LinkEvent::Addressed(p, _, _)
         | LinkEvent::Unsent(p, _, _)
+        | LinkEvent::Refused(p, _, _, _)
         | LinkEvent::Lost(p, _)
         | LinkEvent::Interrupted(p, _)
         | LinkEvent::Restarted(p)
