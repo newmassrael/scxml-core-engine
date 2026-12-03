@@ -428,15 +428,24 @@ TakeEvent(m) ==
     IN  IF Fires(tk_sel) THEN Microstep(tk_sel, tk_raised)
         ELSE [m |-> tk_raised, told |-> NoTold]
 
-\* AppendixD.tla's NextInMacrostep.
+\* AppendixD.tla's NextInMacrostep. Its two branches, a microstep on the
+\* eventless selection and TakeEvent of the event taken off the internal
+\* queue, each end in a microstep; the selection that fires and the machine
+\* it runs on are chosen first, so the microstep is written once and a
+\* symbolic run expands it once (docs/adr/0156, D17, decision 7).
 \* @type: $fmachine => $fresult;
 NextInMacrostep(m) ==
     LET nm_sel == SelectEventlessTransitions(m)
         nm_raised == [m EXCEPT !.intq = @ \o nm_sel.raise, !.cut = @ \/ nm_sel.cut]
-    IN  IF Fires(nm_sel) THEN Microstep(nm_sel, nm_raised)
-        ELSE IF nm_raised.intq # <<>>
-        THEN TakeEvent([nm_raised EXCEPT !.intq = Tail(@), !.event = Head(nm_raised.intq)])
-        ELSE [m |-> nm_raised, told |-> NoTold]
+        nm_eventless == Fires(nm_sel)
+        nm_taken == [nm_raised EXCEPT !.intq = Tail(@), !.event = Head(nm_raised.intq)]
+        nm_evsel == SelectTransitions(nm_taken.event, nm_taken)
+        nm_in == IF nm_eventless THEN nm_raised
+                 ELSE [nm_taken EXCEPT !.intq = @ \o nm_evsel.raise, !.cut = @ \/ nm_evsel.cut]
+        nm_fsel == IF nm_eventless THEN nm_sel ELSE nm_evsel
+    IN  IF ~nm_eventless /\ nm_raised.intq = <<>> THEN [m |-> nm_raised, told |-> NoTold]
+        ELSE IF Fires(nm_fsel) THEN Microstep(nm_fsel, nm_in)
+        ELSE [m |-> nm_in, told |-> NoTold]
 
 \* AppendixD.tla's MacrostepDone.
 \* @type: $fmachine => Bool;
@@ -583,17 +592,44 @@ CutHere ==
     \/ CanExternal /\ ExternalResult.m.cut
     \/ CanStop /\ StopResult.m.cut
 
+\* The cut a step of the loop can reach. The start, the loop and the exit
+\* are distinct phases, so CutHere under a step's guard is its own phase's
+\* part; the loop's steps share all of the loop's, since an eventless step
+\* and an external one are both enabled where RunToCompletion is taken out.
+\* Each step carries only its phase's cut, so a symbolic run does not
+\* expand the other phases' results in it (docs/adr/0156, D17, decision 7).
 \* @type: Bool;
-Start == CanStart /\ ~CutHere /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
+CutInLoop ==
+    \/ EventlessSelection.cut
+    \/ (CanEventless \/ CanInternal) /\ EventlessResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+
 \* @type: Bool;
-Eventless == CanEventless /\ ~CutHere /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
+Start == CanStart /\ ~StartResult.m.cut /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* AppendixD.tla's Eventless and Internal, which the trace and properties
+\* modules name; Step takes them as Macrostep.
 \* @type: Bool;
-Internal == CanInternal /\ ~CutHere /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
+Eventless == CanEventless /\ ~CutInLoop /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
+
 \* @type: Bool;
-External == CanExternal /\ ~CutHere /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
+Internal == CanInternal /\ ~CutInLoop /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* Eventless \/ Internal: both results are NextInMacrostep(Machine), so the
+\* step is written with it once.
+\* @type: Bool;
+Macrostep ==
+    /\ CanEventless \/ CanInternal
+    /\ ~CutInLoop
+    /\ Becomes(EventlessResult)
+    /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
+
 \* @type: Bool;
 Stop ==
-    CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
+    CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
 \* AppendixD.tla's Due.
 \* @type: Int => Bool;
@@ -618,7 +654,7 @@ Arrive(e) ==
                    currentEvent, phase, outcome>>
 
 \* @type: Bool;
-Step == Start \/ Eventless \/ Internal \/ External \/ Stop
+Step == Start \/ Macrostep \/ External \/ Stop
 
 \* @type: Bool;
 Next ==
