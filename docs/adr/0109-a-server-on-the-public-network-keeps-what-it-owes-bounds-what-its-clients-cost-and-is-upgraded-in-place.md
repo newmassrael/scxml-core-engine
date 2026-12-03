@@ -39,6 +39,9 @@
   carries the member `sce:principal`, the instance and the person, its subject written as a personal value is, which
   the host writes from the person the engine lends its invoker (`EngineState::register_invoker_for`) and no document
   writes (docs/SCE_AUDIT_LOG.md section 2); the journal keeps who each fact was said for, from layout 13.
+- Amended by: ADR 0181 (D2), in D0: "C++, the client side" includes the instance of an open machine under transport
+  receipt, and does not include D10's durable receipt, which the generated C++ router refuses by name
+  (`mesh/codegen-durable-receipt-unsupported`) until a record of its own.
 - Date: 2026-11-19
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0109" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (the windows an endpoint keeps are bounded by its links, D1), §10.11 (`persistence:` and

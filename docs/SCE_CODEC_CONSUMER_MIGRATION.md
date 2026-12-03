@@ -5132,3 +5132,21 @@ on the wire moves to the Rust client core's, each change below.
   carries no `Accept`, and its fields come in the Rust core's order.
 - **What the C++ client keeps of its own** (D7): the retry policy of `ClientConfig::retry`, row 10 for a refused name,
   and a bearer token read for each exchange behave as before.
+
+## A generated C++ machine runs as an instance of an open machine (ADR 0181, steps 4 and 6)
+
+Landing: the commits that add this section. A deployment that declares an open machine (`instances: open`) is
+generated for C++ where the open machine is the one generated; every other machine of it is refused as before
+(`mesh/codegen-open-instances-unsupported`).
+
+- **`MeshEnvelope::instance`** (`std::optional<std::string>`, envelope key 21) names the instance that sent an
+  envelope, and `MeshEnvelopeCodec` writes and reads it. An aggregate that lists every field of `MeshEnvelope` adds
+  it; one that sets fields by name keeps working, the field empty.
+- **The router of an open machine** is constructed as every generated `TransportRouter` is, from its engines and a
+  `ClientHost`, whose `instance` the host sets to the id it keeps (`drawInstanceId()` at a first start). `init()`
+  answers false when the host gives no id or one `isInstanceId` refuses, and, for a machine that is not open, when it
+  gives one. Every envelope the router sends names the instance, and a fence is raised to the machine as
+  `error.communication` with `reason` `outcomeUnknown` (section 16.7 row 20), once for each request or envelope it
+  ended, none of which is sent again.
+- **Only `receipt: transport`.** A C++ instance under `receipt: durable` or `persistence: checkpoint` is refused as
+  every C++ machine under them is (`mesh/codegen-durable-receipt-unsupported`).

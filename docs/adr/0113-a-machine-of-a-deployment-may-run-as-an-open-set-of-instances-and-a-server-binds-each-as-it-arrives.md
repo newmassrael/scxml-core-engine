@@ -10,6 +10,10 @@
   a delegation the membership holds from the confirmation that bound it to the incarnation's end, ended by D5's
   condition of the write and the fence as every incarnation is; a fact a session says and an audit entry a run appends
   record the instance and that person (`Fact::actor`, `EngineState::register_invoker_for`).
+- Amended by: ADR 0181 (D1 to D9), in Scope and D7: the dialing side of an open machine is built in Rust and in C++,
+  the generated `TransportRouter`'s `https` arm, the C++ side under `receipt: transport` alone, its client core held to
+  the Rust core's trace; serving an open machine stays the Rust host core's (D2, D8 of this record). D7's refusal by
+  name stays for the serving side on C++ and for every machine of such a deployment on every other backend.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,

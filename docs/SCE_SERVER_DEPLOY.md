@@ -49,6 +49,11 @@ D1 to D7: a machine that runs as an open set of instances, whose server binds ea
 membership in the session store, fences an ended incarnation `412`, keeps an outbox per instance that ends with its
 membership, and whose client joins and is told an unknown outcome (sections 0 to 2).
 
+Amended by ADR 0181
+(`docs/adr/0181-a-generated-cpp-machine-may-be-an-instance-of-an-open-machine-under-transport-receipt-by-a-client-core-held-to-the-rust-cores-trace.md`),
+D1 to D9: the instance of an open machine may be a generated C++ machine under `receipt: transport`, whose client
+core is held to the Rust core's trace; the server stays the Rust host core's (section 0).
+
 SCE builds the parts of a server, as libraries of the Rust host core; it builds no server program. Each deployment
 writes the program that joins the parts to its machine, its keys and its credentials (section 1). What this document
 says of "the program" is what such a program must do.
@@ -65,7 +70,7 @@ says of "the program" is what such a program must do.
 | The checkpoint of a session | `sce_rust_mesh::checkpoint`, schema `schemas/sce-mesh-checkpoint.v1.schema.json` | SCE_MESH.md section 10.11 |
 | The `https` server | `sce_rust_mesh::https::server::HttpsServer`, feature `https` | SCE_MESH.md section 22 |
 | The `https` client, Rust | `sce_rust_mesh::https::client::HttpsClient` over `HyperTransport` | SCE_MESH.md sections 22.6 and 22.8 |
-| The `https` client, C++ | the generated `TransportRouter`'s `https` arm over `SCE::Mesh::HttpsTransport`, with `CurlHttpsTransport` or `WinHttpHttpsTransport` | SCE_MESH.md sections 22.6 and 22.8 |
+| The `https` client, C++ | the generated `TransportRouter`'s `https` arm over `SCE::Mesh::HttpsTransport`, with `CurlHttpsTransport` or `WinHttpHttpsTransport`; its decisions `SCE::Mesh::Https::ClientCore`, held to the Rust client core's trace | SCE_MESH.md sections 22.6 and 22.8; ADR 0181, D7 |
 | Message signatures: a `200` signed by the server's `sign` key and verified by a client under `verify:`, a request signed under the `key` authenticator | `sce_rust_mesh::https::signature` (server and Rust client); `SCE::Mesh::Https::Signatures` (C++ client), on libsodium | ADR 0109, D9; SCE_MESH.md section 22.9 |
 | A record signed and sealed by name and kept beyond the exchange: a machine's record signed, verified, sealed and opened as its deterministic CBOR, a record of an earlier revision read with the later revision's defaults | `sce:payload` on the four COSE operations; the record codecs `sce_rust_runtime::record_cbor` and `common/RecordCbor.h` | ADR 0109, D9; docs/SCE_HOST_FEATURES.md section 10 |
 | A durable client's outbox: what a session sends it kept in the store, appended by the write of the session's checkpoint, until the client acknowledges it; its window and its expiry | `SessionStore::write` and the outbox calls of `sce-rust-session-store` (`SqliteStore` from layout 5, sealed under `Sealed`); `sce_rust_mesh::outbox::Outboxes`, kept by the pool (`Pool::outboxes`, `Pool::expire`) and answered from by the server (`HttpsServer::keep_outboxes`) | ADR 0109, D10; SCE_MESH.md sections 10.11 and 22.3 |
@@ -86,7 +91,7 @@ says of "the program" is what such a program must do.
 | Health: whether a part takes work in, is stopping, and reaches its store | `HttpsServer::health`, `Pool::health` (`sce_rust_mesh::health::Health`) | ADR 0109, D16; section 10.4 |
 | The members of an open machine: a join offered an incarnation, confirmed by the next exchange, leased, and an exchange under an incarnation the store does not hold fenced `412`; a run kept only under the incarnations it was made under; the person an incarnation acts for | `MembershipStore` of `sce-rust-session-store` (`SqliteStore`, sealed under `Sealed`); `HttpsServer::keep_members` and `keep_principals`, `Listening::admits`; `Pool::with_members`, `Pool::receive_member_for`, `Pool::stand`, `Pool::end_members` | ADR 0113, D3 to D6; ADR 0116; SCE_MESH.md sections 10.9 (invariant 11), 10.11 and 22.3 |
 | An outbox per instance of a durable open binding, with its window, ended with its membership | `sce_rust_mesh::outbox::Outboxes` (`Outboxes::end`), kept by the pool and answered from by the server (`HttpsServer::keep_outboxes`) | ADR 0113, D4; SCE_MESH.md sections 10.11 and 22.3 |
-| The dialing side of an instance: joins, makes every exchange under its incarnation with its low-water mark, and on a fence tells its machine an unknown outcome and joins anew | `ClientSettings::instance`, `Router::speak_as_instance`, `LinkEvent::Fenced`, `Endpoint::peer_fenced` | ADR 0113, D4, D5 and D7; SCE_MESH.md sections 16.7 row 20 and 22.3 |
+| The dialing side of an instance: joins, makes every exchange under its incarnation with its low-water mark, and on a fence tells its machine an unknown outcome and joins anew | Rust: `ClientSettings::instance`, `Router::speak_as_instance`, `LinkEvent::Fenced`, `Endpoint::peer_fenced`. C++, under `receipt: transport`: `ClientHost::instance` (`isInstanceId`, `drawInstanceId`), `Credentials` keyed by `CredentialFor`, `ClientEvents::fenced`, and the generated `TransportRouter` of the open machine | ADR 0113, D4, D5 and D7; ADR 0181, D1 to D9; SCE_MESH.md sections 16.7 row 20 and 22.3 |
 
 The suite of ADR 0107 D10 holds these parts together, under `tests/server`: sessions killed at random points and
 restored, two processes against one store, the binding through proxies with responses lost on purpose, a durable
@@ -108,8 +113,9 @@ Not built, and a server must not count on them:
   checkpoint, and the Kotlin and Swift host cores refuse `persistence:` and `receipt: durable` by name
   (`mesh/codegen-durable-receipt-unsupported`).
 - A client of the `https` binding on the Kotlin and Swift host cores (SCE_MESH.md section 22.8).
-- An open machine on any backend but Rust's (ADR 0113, D7), which refuses it by name
-  (`mesh/codegen-open-instances-unsupported`).
+- The server of an open machine on any backend but Rust's, and an instance of one on any but Rust's and C++'s (ADR
+  0113, D7; ADR 0181, D8), each refused by name (`mesh/codegen-open-instances-unsupported`); and a C++ instance under
+  `receipt: durable` (ADR 0181, D2), refused as every durable receipt on C++ is.
 - The build's refusal of an open machine's binding under `authenticator: key` that names no `sign:` on the
   server's side or no `verify:` on the instance's (ADR 0113, D4): a deployment that declares a document reading
   the person an instance acts for is refused without them (`mesh/codegen-principal-unproved`), and any other is

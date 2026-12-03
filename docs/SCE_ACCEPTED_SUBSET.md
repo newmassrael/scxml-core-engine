@@ -1691,6 +1691,9 @@ in full (`mesh/external-unresolved-names`).
   their codes (`mesh/deploy-invalid-instances`, `mesh/deploy-invalid-members`,
   `mesh/topology-open-machine-named-literally`,
   `mesh/codegen-open-instances-unsupported`) are in the appendix.
+- Amended by: ADR 0181 (D2, D8 and D10): an open machine itself is generated
+  for C++ as well, an instance under `receipt: transport`; every other machine
+  of a deployment that declares one stays Rust's, below. No code is added.
 
 What a client may cost a server is bounded by keys of its own (amended
 by ADR 0109, decisions D1 and D2): a machine's `sessions:` takes
@@ -1757,9 +1760,14 @@ literal `<send target="#m">` or `<invoke type="sce:mesh-rpc" src="#m">` is
 refused when its machine is generated
 (`mesh/topology-open-machine-named-literally`): an instance is addressed by
 the origin its event carried, `<send targetexpr="_event.origin">`. A
-deployment that declares one is generated for Rust alone; every other backend
-refuses each of its machines by name
-(`mesh/codegen-open-instances-unsupported`).
+deployment that declares one is generated for Rust. For C++ the open machine
+itself is generated, as the dialing side of an instance under
+`receipt: transport` (docs/adr/0181, D2 and D8), and every other machine of
+the deployment, its server among them, is refused by name, as each of its
+machines is on every other backend
+(`mesh/codegen-open-instances-unsupported`). A C++ instance under
+`receipt: durable` or `persistence: checkpoint` is refused as every C++
+machine under them is (`mesh/codegen-durable-receipt-unsupported`).
 
 A machine whose document reads the person an instance acts for (`<scxml sce:principal>`,
 §2.15; docs/adr/0116, D10) is generated with its deployment only where a person is

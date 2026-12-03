@@ -4,6 +4,11 @@
   0113 D4's table (D4), and a change of person is a change of incarnation whose store is not carried over (D6). Its
   model (D10) was written and checked before any code it is of, and amended D5; the separation of the core (step 1)
   needs none.
+- Amended by: ADR 0181 (D6, D7), in D1 and D4: the client core has a second implementation, in C++
+  (`SCE::Mesh::Https::ClientCore`), held to this core's trace by a corpus the Rust core's tests write
+  (`tests/mesh/https_client_core_corpus.json`), and the client's rules of the freshness step are restated in C++
+  (`SCE::Mesh::Https::FreshStep`) and held to `https/fresh_step.rs` by a corpus
+  (`tests/mesh/https_fresh_step_corpus.json`).
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: the wasm32 target is the Rust lane, not another backend; the
