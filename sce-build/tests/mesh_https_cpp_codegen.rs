@@ -347,10 +347,12 @@ fn an_instance_stamps_every_envelope_it_sends_with_its_id() {
 }
 
 /// docs/adr/0181, D9: a fence reaches the router while the client holds its answer, and the router
-/// tells row 20 for each envelope the server had not acknowledged, forgets the correlation of a
-/// request still waiting and lets go of each before it returns, so the next incarnation's restart
-/// sends none again. A machine that runs once is told no fence. Red if the handler is not wired,
-/// raises another row, or lets go of a request after it is told.
+/// tells row 20 for each request that left and still waits, acknowledged or not, as the Rust
+/// router's `peer_fenced` does, and for each other envelope the server had not acknowledged,
+/// forgets the correlation of a request still waiting and lets go of each before it returns, so
+/// the next incarnation's restart sends none again. A machine that runs once is told no fence. Red
+/// if the handler is not wired, raises another row, tells only what was unacknowledged, or lets go
+/// of a request after it is told.
 #[test]
 fn a_fence_tells_row_twenty_and_lets_go_of_what_it_ended() {
     let open =
@@ -367,6 +369,13 @@ fn a_fence_tells_row_twenty_and_lets_go_of_what_it_ended() {
     let handler = &open[entry..];
     let end = handler.find("\n    }\n").expect("the handler's end");
     let handler = &handler[..end];
+    let still_waiting = handler
+        .find("waiting.stillWaiting(")
+        .expect("every request that still waits is ended, acknowledged or not");
+    let told = handler
+        .find("for (const auto& left : ended) {")
+        .expect("what the fence ended is told");
+    assert!(still_waiting < told);
     assert!(handler.contains("err.reason = ::SCE::Mesh::ReasonCode::OutcomeUnknown;"));
     assert!(handler.contains("pending_rpcs_.erase(CorrelationKey{*left.correlation_id});"));
     assert!(handler.contains("err.envelope_id = left.id;"));

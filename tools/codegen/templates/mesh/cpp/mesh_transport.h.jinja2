@@ -5648,20 +5648,34 @@ struct TransportRouter {
     }
 {% if open %}
 
-    /// What the server of the https binding to `peer_name` had not
-    /// acknowledged when it fenced this instance (docs/adr/0181, D9;
-    /// SCE_MESH.md section 16.7 row 20), each envelope told once: a request
-    /// that still waits with the id its reply is correlated by, its
-    /// correlation forgotten as row 5 forgets one, and any envelope but a
-    /// request with its `envelope_id`. A request that no longer waits was
-    /// answered or cancelled before, and nothing waits on it. Each is let go
-    /// of among the requests `waiting` keeps, before this returns and so
-    /// before the client takes in a later answer: the restart of the next
-    /// incarnation sends none of them again. A request the router held back
-    /// from the client never left, and goes under the next incarnation.
+    /// What the fence of this instance by the server of the https binding to
+    /// `peer_name` ended (docs/adr/0181, D9; docs/adr/0113, D4;
+    /// docs/formal/OpenInstances.tla, `CFenced`; SCE_MESH.md section 16.7
+    /// row 20), each envelope told once: every request that left under the
+    /// incarnation and still waits for its reply, whether or not the server
+    /// had acknowledged the exchange that carried it, with the id its reply is
+    /// correlated by, its correlation forgotten as row 5 forgets one; then
+    /// whatever else the server had not acknowledged, a request among it
+    /// likewise and any other envelope with its `envelope_id`. The Rust
+    /// router ends the same set (`Router::peer_fenced`). A request that no
+    /// longer waits was answered or cancelled before, and nothing waits on it.
+    /// Each is let go of among the requests `waiting` keeps, before this
+    /// returns and so before the client takes in a later answer: the restart
+    /// of the next incarnation sends none of them again. A request the router
+    /// held back from the client never left, and goes under the next
+    /// incarnation.
     void onHttpsFenced(const char* peer_name, SCE::Mesh::Https::WaitingRequests& waiting,
                        const std::vector<SCE::Mesh::MeshEnvelope>& unacknowledged) {
+        std::vector<SCE::Mesh::MeshEnvelope> ended =
+            waiting.stillWaiting([this](const SCE::Mesh::MeshEnvelope& kept) { return httpsRequestWaits(kept); });
         for (const auto& left : unacknowledged) {
+            const bool told = std::any_of(ended.begin(), ended.end(),
+                                          [&left](const SCE::Mesh::MeshEnvelope& e) { return e.id == left.id; });
+            if (!told) {
+                ended.push_back(left);
+            }
+        }
+        for (const auto& left : ended) {
             SCE::Mesh::CommunicationError err;
             err.reason = ::SCE::Mesh::ReasonCode::OutcomeUnknown;
             err.target = peer_name;
