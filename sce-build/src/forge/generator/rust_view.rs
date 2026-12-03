@@ -152,6 +152,12 @@ fn push_once(bounds: &mut Vec<String>, bound: String) {
 /// hook trait of each codec it hands its hook to, the trait of a feature's codec answering
 /// nothing in a build without the feature. `{Codec}TableHook` ([`table_hook_name`]) is the
 /// runtime's `TableHook` of a hook of the trait, which the table's read is handed.
+///
+/// The trait, the methods by which it answers and `{Codec}TableHook` are the same items in
+/// every build, whichever codecs it names hot or keeps printed, since no public type depends
+/// on the build's lists (docs/adr/0180, D2): where the view is no table of its build, no
+/// table shows an entry of its own chains, and the trait answers for the codecs it hands its
+/// hook to alone.
 pub(super) fn hook_item(
     m: &CodecModel,
     imports: &[ImportContext],
@@ -222,22 +228,16 @@ pub(super) fn hook_item(
             .and_then(|c| c.strip_suffix(")]"))
             .map(|c| format!("#[cfg(not({c}))]"))
             .expect("a build feature's cfg is an attribute #[cfg(..)]");
-        let (on, off) = if tabled {
-            (
-                format!(
-                    " {{
+        let on = format!(
+            " {{
 {}}}",
-                    table_answers(&[], &[child.clone()])
-                ),
-                format!(
-                    " {{
+            table_answers(&[], std::slice::from_ref(&child))
+        );
+        let off = format!(
+            " {{
 {}}}",
-                    table_answers(&[], &[])
-                ),
-            )
-        } else {
-            (" {}".to_string(), " {}".to_string())
-        };
+            table_answers(&[], &[])
+        );
         gated.push_str(&format!(
             "{cfg}\n\
              #[allow(dead_code)]\n\
@@ -264,19 +264,10 @@ pub(super) fn hook_item(
         let all = bounds.join(" + ");
         (format!(": {all}"), format!(" where H: {all}"))
     };
-    if !tabled {
-        return format!(
-            "{gated}\
-             /// What a read of `{type_name}View` asks of the hook it shows each chain entry to\n\
-             /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this\n\
-             /// codec's and those of every codec it reads. Every type that is all of them is one,\n\
-             /// `()` among them.\n\
-             #[allow(dead_code)]\n\
-             pub trait {name}<'f>{supertraits} {{}}\n\
-             \n\
-             impl<'f, H: ?Sized> {name}<'f> for H{where_clause} {{}}\n"
-        );
-    }
+    // A view no table of its build reads shows no entry of its own chains, so
+    // its trait answers none of them, and names no table of the entries'; the
+    // codecs it hands its hook to answer for theirs in every build.
+    let own: &[String] = if tabled { &entries } else { &[] };
     let adapter = table_hook_name(&type_name);
     format!(
         "{gated}\
@@ -313,7 +304,7 @@ pub(super) fn hook_item(
                  <H as {name}<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))\n    \
              }}\n\
          }}\n",
-        answers = table_answers(&entries, &children),
+        answers = table_answers(own, &children),
     )
 }
 
@@ -1843,7 +1834,9 @@ mod tests {
     /// for each entry the table shows: by the `ChainHook` of the entry's type
     /// for the codec's own chains, then by the hook trait of each codec the read
     /// hands its hook to; the hook the table is handed is the adapter over it.
-    /// The hook trait of a view that is no table answers nothing.
+    /// The hook trait of a view that is no table declares the same items, and
+    /// answers by the codecs it hands its hook to alone, naming no table of its
+    /// own chains' entries.
     #[test]
     fn a_hook_answers_the_table_of_its_view_by_the_type_of_the_entry_shown() {
         let m = codec("codec_chain_admit");
@@ -1880,11 +1873,21 @@ mod tests {
             assert!(tabled.contains(&answer), "{answer}\n---\n{tabled}");
         }
         let printed = hook_item(&m, &imports, &cfgs, false);
-        assert!(!printed.contains("table_admits"), "{printed}");
-        assert!(!printed.contains("CodecChainAdmitTableHook"), "{printed}");
+        let public = |item: &str| -> Vec<String> {
+            item.lines()
+                .map(str::trim)
+                .filter(|line| line.starts_with("pub ") || line.starts_with("fn "))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(public(&printed), public(&tabled), "{printed}");
         assert!(
-            printed.contains("pub trait CodecChainAdmitHook<'f>: "),
+            printed.contains(&format!(
+                "if let Some(admits) = <Self as {child}>::table_admits(self, entry) {{"
+            )),
             "{printed}"
         );
+        assert!(!printed.contains("TableType"), "{printed}");
+        assert!(!printed.contains("as_view::<"), "{printed}");
     }
 }
