@@ -3207,6 +3207,122 @@ fn a_fields_padding_is_read_past_and_written_as_zeros() {
     assert_eq!(value, Padded { a: 1, b: 0 });
 }
 
+// ── a table that breaks a rule ──────────────────────────────────────────────
+//
+// A table is checked where it is made, in the constant that holds it, so a
+// generated table that breaks a rule does not compile; made at run time, as
+// here, the same check panics with the rule it breaks.
+
+// A gate reads only numbers kept by the rows before it.
+#[test]
+#[should_panic(expected = "a row's gate reads numbers kept before it")]
+fn a_table_whose_gate_reads_a_number_kept_after_it_is_refused() {
+    const ROWS: [CodecRow; 2] = [
+        CodecRow::new(offset_of!(Either, d), fixed(1, Order::Big, u8::SCALAR)).gated(
+            Gate::Set(Bits::range(Source::Row(0), 2, 1)),
+            Maybe::<u8>::VALUE_OFFSET,
+        ),
+        CodecRow::new(offset_of!(Either, flags), fixed(1, Order::Big, u8::SCALAR)).keeping(0),
+    ];
+    let _ = CodecTable::new(
+        owned("Either"),
+        size_of::<Either>(),
+        align_of::<Either>(),
+        &ROWS,
+    );
+}
+
+// Each clause of a disjunction is a flag.
+#[test]
+#[should_panic(expected = "each clause a flag")]
+fn a_disjunction_with_a_clause_that_is_no_flag_is_refused() {
+    const NO_FLAG: [Gate; 1] = [Gate::Always];
+    const ROWS: [CodecRow; 2] = [
+        CodecRow::new(offset_of!(Either, flags), fixed(1, Order::Big, u8::SCALAR)).keeping(0),
+        CodecRow::new(offset_of!(Either, d), fixed(1, Order::Big, u8::SCALAR))
+            .gated(Gate::Any(&NO_FLAG), Maybe::<u8>::VALUE_OFFSET),
+    ];
+    let _ = CodecTable::new(
+        owned("Either"),
+        size_of::<Either>(),
+        align_of::<Either>(),
+        &ROWS,
+    );
+}
+
+// A ZInt is held to a width the reader reads.
+#[test]
+#[should_panic(expected = "a ZInt is held to 16, 32 or 64 bits")]
+fn a_zint_of_no_width_the_reader_reads_is_refused() {
+    const ROWS: [CodecRow; 1] = [CodecRow::new(
+        0,
+        Form::ZInt {
+            bits: 24,
+            into: None,
+        },
+    )];
+    let _ = CodecTable::new(
+        owned("Either"),
+        size_of::<Either>(),
+        align_of::<Either>(),
+        &ROWS,
+    );
+}
+
+// A number the encode derives is computed from a row of the table.
+#[test]
+#[should_panic(expected = "a derived number is computed from a row of the table")]
+fn a_derivation_from_no_row_of_the_table_is_refused() {
+    const PAST: [Derivation; 1] = [Derivation {
+        shift: 0,
+        width: 1,
+        from: DerivedFrom::Present(5),
+    }];
+    const ROWS: [CodecRow; 2] = [
+        CodecRow::new(offset_of!(Either, flags), fixed(1, Order::Big, u8::SCALAR))
+            .keeping(0)
+            .deriving(&PAST),
+        CodecRow::new(offset_of!(Either, d), fixed(1, Order::Big, u8::SCALAR)).gated(
+            Gate::Set(Bits::range(Source::Row(0), 2, 1)),
+            Maybe::<u8>::VALUE_OFFSET,
+        ),
+    ];
+    let _ = CodecTable::new(
+        owned("Either"),
+        size_of::<Either>(),
+        align_of::<Either>(),
+        &ROWS,
+    );
+}
+
+// A variant's known arms are in ascending tag order, each tag once.
+#[test]
+#[should_panic(expected = "a variant's known arms are ascending and distinct by tag")]
+fn a_variant_whose_arms_are_out_of_order_is_refused() {
+    const ARMS: [ArmRow; 2] = [
+        ArmRow {
+            tag: 2,
+            body: ArmBody::NotBuilt,
+        },
+        ArmRow {
+            tag: 1,
+            body: ArmBody::NotBuilt,
+        },
+    ];
+    let _ = VariantRows::new(2, 1, &ARMS, Otherwise::Refused, None);
+}
+
+// A variant's enum names its arms by a byte.
+#[test]
+#[should_panic(expected = "a variant's enum names its arms by a byte")]
+fn a_variant_of_more_arms_than_a_byte_names_is_refused() {
+    const ARMS: [ArmRow; 256] = [ArmRow {
+        tag: 0,
+        body: ArmBody::NotBuilt,
+    }; 256];
+    let _ = VariantRows::new(2, 1, &ARMS, Otherwise::Refused, None);
+}
+
 // ── the heap storage ────────────────────────────────────────────────────────
 
 #[cfg(feature = "alloc")]

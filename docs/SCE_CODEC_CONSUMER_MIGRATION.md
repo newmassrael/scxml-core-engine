@@ -5273,3 +5273,35 @@ unchanged.
 - **A CBOR or content-line codec's encode is `encode_form` too**: `{Codec}::encode_source(src, w)` of a CBOR codec
   and `{Codec}Wire::encode_source(src, w)` of a content-line codec are `encode_form`, so every codec's encode has
   one name. They still take any `{Codec}Source`, as no table states either; a call renames, and nothing else moves.
+
+## ADR 0155's table walker is removed from the Rust runtime (ADR 0180, step 7)
+
+Landing: the commits that add this section. No generated code has named what it removes since ADR 0180's step 3,
+so a consumer that regenerated at that step or later has nothing to change, and no codec reads, refuses or writes
+otherwise. A consumer that wrote against ADR 0155's walker by hand moves to the items below, each in
+`sce_forge_runtime::table` unless named otherwise; the vocabulary of rows (`Bits`, `Gate`, `Source`, `Span`,
+`Carry`, `ChainTable`, `ROW_INPUTS`) stays where it was, re-exported from `sce_forge_runtime::codec`.
+
+- **`FieldTable` is `CodecTable`**, the table of a value's `#[repr(C)]` layout, made by
+  `CodecTable::new(key, size, align, rows)` and checked there. Its rows are `CodecRow`s of a `Form`, gated by
+  `CodecRow::gated`, a number kept by `keeping` and derived by `deriving`: `Row` and `Read` are `CodecRow` and
+  `Form`, `Derive` and `Derived` are `Derivation` and `DerivedFrom`, and `TABLE_ROWS` is `KEPT_NUMBERS`, the
+  numbers a table keeps for the rows after the ones that read them, a table holding any number of rows.
+- **`TableOut`, `TableSource` and `ArmSource` are gone with nothing in their place**: the interpreter reads into and
+  writes from a value at the places its table states, through `TableType` (`TableType::TABLE`) and
+  `TableLayout<'f>`, which are sealed and which the generator alone implements, beside the value. A consumer's value
+  reaches an encode by filling the codec's parts (`{Codec}Parts::of`, ADR 0180 step 6, D5).
+- **`DynSink` is `ErasedSink`**, the sink the interpreter writes through; a caller hands an entry point its own
+  `SceSink`.
+- **`read_table`, `write_table` and `write_table_arm` are the entry points**: `read`, `read_hooked`,
+  `read_handed`, `read_in_place` and `read_in_place_handed` read, `write`, `write_setting`, `write_total` and
+  `write_total_setting` write, and `measure` and `measure_setting` count, each generic over the value's type. A
+  codec's own methods (`decode`, `encode`, an arm's `encode_{arm}`) call them, and are what a consumer calls.
+- **`ChainEntries`, `HeldEntries` and `read_chain_table` are a chain's row**: a chain is `Form::Chain` of its
+  codec's table, read and written by the entry points, its rule the `codec::ChainScanTable` over its `ChainTable`;
+  a view's printed scan of a chain is `codec::walk_chain_with` over the same rule. A chain a table states carries
+  nothing from one entry to the next; a chain that carries a value is read by its rule as a type
+  (`codec::ChainRule`).
+- **`VariantTable`, `VariantArm`, `VariantDefault` and `ArmAt` are `VariantRows`**: the known arms as `ArmRow`s
+  by ascending tag, each body an `ArmBody`, and `Otherwise` for a tag no arm names, made by `VariantRows::new`.
+  `VARIANT_ARMS` is gone: a variant holds at most 255 known arms, the most its enum's byte names.

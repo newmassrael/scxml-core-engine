@@ -251,7 +251,7 @@ pub trait EntryCarriers {
 
 /// The rule of a view's scan of one chain, as data (docs/adr/0173 decision 4):
 /// the site its entries are shown to a hook at (docs/adr/0171), compared by
-/// value; the chain's [`ChainTable`] (docs/adr/0155 section 5), which says how
+/// value; the chain's [`ChainTable`] (docs/adr/0180, D4), which says how
 /// it ends, its depth and the range of the entry's carrier that says another
 /// entry follows; the place, among the entry codec's fields, of the carrier
 /// that range is bits of ([`EntryCarriers`]); and what the chain admits of the

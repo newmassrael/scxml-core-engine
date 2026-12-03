@@ -315,14 +315,9 @@ pub use crate::chain::{
     ChainEnds, ChainRule, ChainScan, ChainScanRule, ChainScanTable, ChainScanned, EntryCarriers,
     KeptEntry, Repeat, KNOWN_IDENTITIES,
 };
-// The one walker of every cold codec's table and the one read of every chain
-// whose rule is data (docs/adr/0155).
-pub use crate::table::{
-    read_chain_table, read_table, write_table, write_table_arm, ArmAt, ArmSource, Bits, Carry,
-    ChainEntries, ChainTable, Derive, Derived, DynSink, FieldTable, Gate, HeldEntries, Read, Row,
-    Source, Span, TableOut, TableSource, VariantArm, VariantDefault, VariantTable, ROW_INPUTS,
-    TABLE_ROWS, VARIANT_ARMS,
-};
+// The vocabulary of a codec table's rows and of a chain's rule as data
+// (docs/adr/0180, D4).
+pub use crate::table::{Bits, Carry, ChainTable, Gate, Source, Span, ROW_INPUTS};
 // The places a codec's table writes whose layout the runtime states, which a
 // codec's public types hold (docs/adr/0180, D2): a field that may be absent
 // and the runs a frame or a sender lends.
