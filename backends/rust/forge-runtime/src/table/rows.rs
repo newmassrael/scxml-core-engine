@@ -604,11 +604,16 @@ impl VariantRows {
     /// The arms of an enum of `size` bytes at `align`, checked: the known
     /// arms are ascending and distinct by tag, at most 255; every body a build
     /// holds lies inside the enum at its table's alignment, past the
-    /// discriminant, and its table is one a frame is read into; a kept tag is
-    /// an integer inside the enum; and `made`, the index among `arms` of the
-    /// arm the value's default holds, or `None` where that is the default arm
-    /// (which keeps the tag 0), names an arm the build holds. A variant that
-    /// breaks one of these does not compile.
+    /// discriminant; a kept tag is an integer inside the enum; and `made`,
+    /// the index among `arms` of the arm the value's default holds, or `None`
+    /// where that is the default arm (which keeps the tag 0), names an arm the
+    /// build holds. A variant that breaks one of these does not compile.
+    ///
+    /// Whether a frame is read into the enum is not the variant's to say: a
+    /// body no frame is read into (the parts a sender fills, docs/adr/0180,
+    /// D5) makes the table that holds the variant one no frame is read into
+    /// ([`CodecTable::decodable`]), as a list lent by its sender does, and
+    /// a read of that table does not compile.
     pub const fn new(
         size: usize,
         align: usize,
@@ -769,10 +774,6 @@ const fn check_arm(body: ArmBody, value: Layout) {
         assert!(
             arm.at <= value.size() && place.size() <= value.size() - arm.at,
             "an arm's body lies inside the enum"
-        );
-        assert!(
-            arm.table.decodable,
-            "an arm's body is a value a frame is read into"
         );
     }
 }
@@ -1021,6 +1022,7 @@ impl CodecTable {
                     if let Some(body) = arms.body(b) {
                         depth = deeper(depth, body.table);
                         owns = owns || body.table.owns;
+                        decodable = decodable && body.table.decodable;
                     }
                     b += 1;
                 }
@@ -1086,7 +1088,9 @@ impl CodecTable {
 
     /// Whether a frame is read into the type: false for a type that holds a
     /// list lent by its sender ([`Held::Frame`] of a list) or a byte string
-    /// lent as a run of slices ([`Form::Run`]), which an encode alone reads.
+    /// lent as a run of slices ([`Form::Run`]), which an encode alone reads,
+    /// here, in a body or a list's entry it holds, or in the body of an arm of
+    /// its variant.
     pub const fn decodable(&self) -> bool {
         self.decodable
     }

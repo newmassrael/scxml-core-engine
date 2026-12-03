@@ -2929,6 +2929,102 @@ fn chosen(frame: &[u8]) -> Chosen {
     value
 }
 
+/// The parts a sender fills of a variant whose one arm is the parts of
+/// `Named`, as a parts table states a variant (docs/adr/0180, D5).
+#[repr(C, u8)]
+#[allow(dead_code)]
+enum NamedChoiceParts<'a> {
+    Named(NamedParts<'a>) = 0,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct NamedChoiceMirror<'a> {
+    discriminant: u8,
+    arms: NamedChoiceArms<'a>,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+union NamedChoiceArms<'a> {
+    named: ManuallyDrop<NamedParts<'a>>,
+}
+
+const NAMED_CHOICE_ARM_ROWS: [ArmRow; 1] = [ArmRow {
+    tag: 1,
+    body: ArmBody::Built(BuiltArm {
+        discriminant: 0,
+        at: offset_of!(NamedChoiceMirror<'static>, arms),
+        table: &NAMED_PARTS,
+        inputs: &[],
+    }),
+}];
+const NAMED_CHOICE_ARMS: VariantRows = VariantRows::new(
+    size_of::<NamedChoiceParts<'static>>(),
+    align_of::<NamedChoiceParts<'static>>(),
+    &NAMED_CHOICE_ARM_ROWS,
+    Otherwise::Refused,
+    Some(0),
+);
+
+/// A head the tag is derived into, and the variant of parts.
+#[repr(C)]
+#[allow(dead_code)]
+struct ChosenParts<'a> {
+    head: u8,
+    choice: NamedChoiceParts<'a>,
+}
+
+const CHOSEN_PARTS_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(ChosenParts<'static>, head),
+        fixed(1, Order::Big, u8::SCALAR),
+    )
+    .keeping(0)
+    .deriving(&CHOICE_TAG),
+    CodecRow::new(
+        offset_of!(ChosenParts<'static>, choice),
+        Form::Variant {
+            tag: Bits {
+                from: Source::Row(0),
+                shift: 0,
+                mask: 0xFF,
+            },
+            arms: &NAMED_CHOICE_ARMS,
+        },
+    ),
+];
+const CHOSEN_PARTS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Chosen",
+        form: TableForm::Parts,
+    },
+    size_of::<ChosenParts<'static>>(),
+    align_of::<ChosenParts<'static>>(),
+    &CHOSEN_PARTS_ROWS,
+);
+impl Sealed for ChosenParts<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for ChosenParts<'_> {
+    const TABLE: &'static CodecTable = &CHOSEN_PARTS;
+}
+
+// A variant whose arm's body is parts no frame is read into is a row of the
+// parts' table: the table that holds it is read from no frame, and writes the
+// tag of the arm the value holds and the arm's body by the body's table.
+#[test]
+fn a_variant_of_parts_is_written_and_read_from_no_frame() {
+    let whole = [FrameBytes::new(&[0xAA, 0xBB, 0xCC])];
+    let parts = ChosenParts {
+        head: 0,
+        choice: NamedChoiceParts::Named(named_parts(&whole)),
+    };
+    round_trips(&parts, &[0x01, 3, 0xAA, 0xBB, 0xCC, 2, b'h', b'i']);
+    assert!(!CHOSEN_PARTS.decodable());
+    assert!(CHOSEN.decodable());
+}
+
 // The mirror the offsets are read off is the enum's layout.
 #[test]
 fn a_variants_mirror_is_its_enums_layout() {
