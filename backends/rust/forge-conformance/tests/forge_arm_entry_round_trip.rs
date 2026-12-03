@@ -186,7 +186,7 @@ fn every_arm_of_the_push_is_written_by_its_entry() {
         written!(|w| Wire::encode_codec_zenoh_push_body(&envelope, &body, w)),
         Wire::count_codec_zenoh_push_body(&envelope, &body).counted(),
     );
-    decodes_to!(View<'_>, frame, Arm::CodecZenohPushBody(_));
+    decodes_to!(View, frame, Arm::CodecZenohPushBody(_));
 
     // A tag no arm names: the default arm keeps it, with a delete for its body.
     let frame: &[u8] = &[62, 2];
@@ -206,7 +206,7 @@ fn every_arm_of_the_push_is_written_by_its_entry() {
         written!(|w| Wire::encode_default(&envelope, tag, &body, w)),
         Wire::count_default(&envelope, tag, &body).counted(),
     );
-    decodes_to!(View<'_>, frame, Arm::Default { .. });
+    decodes_to!(View, frame, Arm::Default { .. });
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn every_arm_of_the_push_body_is_written_by_its_entry() {
         written!(|w| Wire::encode_codec_zenoh_put(&envelope, &body, w)),
         Wire::count_codec_zenoh_put(&envelope, &body).counted(),
     );
-    decodes_to!(View<'_>, frame, Arm::CodecZenohPut(_));
+    decodes_to!(View, frame, Arm::CodecZenohPut(_));
 
     let frame: &[u8] = &[34];
     let (envelope, body) = (Envelope { header: 34 }, CodecZenohDelParts {});
@@ -239,7 +239,7 @@ fn every_arm_of_the_push_body_is_written_by_its_entry() {
         written!(|w| Wire::encode_codec_zenoh_del(&envelope, &body, w)),
         Wire::count_codec_zenoh_del(&envelope, &body).counted(),
     );
-    decodes_to!(View<'_>, frame, Arm::CodecZenohDel(_));
+    decodes_to!(View, frame, Arm::CodecZenohDel(_));
 
     let frame: &[u8] = &[240, 1];
     let tag = Tag::new(16).expect("no arm names 16");
@@ -258,7 +258,7 @@ fn every_arm_of_the_push_body_is_written_by_its_entry() {
         written!(|w| Wire::encode_default(&envelope, tag, &body, w)),
         Wire::count_default(&envelope, tag, &body).counted(),
     );
-    decodes_to!(View<'_>, frame, Arm::Default { .. });
+    decodes_to!(View, frame, Arm::Default { .. });
 }
 
 #[test]
@@ -496,7 +496,9 @@ macro_rules! declaration_arm {
 fn every_arm_of_the_declaration_is_written_by_its_entry() {
     use codecs::codec_zenoh_decl_final::CodecZenohDeclFinalParts;
     use codecs::codec_zenoh_decl_kexpr::CodecZenohDeclKexprParts;
-    use codecs::codec_zenoh_decl_queryable::CodecZenohDeclQueryableParts;
+    use codecs::codec_zenoh_decl_queryable::{
+        CodecZenohDeclQueryableParts, CodecZenohDeclQueryableZ,
+    };
     use codecs::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberParts;
     use codecs::codec_zenoh_decl_token::CodecZenohDeclTokenParts;
     use codecs::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprParts;
@@ -546,8 +548,10 @@ fn every_arm_of_the_declaration_is_written_by_its_entry() {
         CodecZenohDeclQueryableParts {
             id: 1,
             wireexpr: wireexpr(5, None),
-            ext_type: Maybe::some(33),
-            ext_value: Maybe::some(1),
+            z: Some(CodecZenohDeclQueryableZ {
+                ext_type: 33,
+                ext_value: 1,
+            }),
         },
         CodecZenohDeclQueryable => encode_codec_zenoh_decl_queryable, count_codec_zenoh_decl_queryable
     );
