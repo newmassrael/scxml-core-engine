@@ -7,8 +7,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace SCE::parsing {
 
@@ -177,11 +181,151 @@ nlohmann::ordered_json SemanticUnsupportedDatamodel::to_json() const {
     return out;
 }
 
-nlohmann::ordered_json SemanticNoStates::to_json() const {
-    // `validation/empty-collection` carries no extra payload on the
-    // Rust side either (only `key_fragments` for id derivation, no
-    // `actual` / `fix` / `expected`); the C++ envelope mirrors that.
-    return baseEnvelope();
+namespace {
+
+// `<a>`, `<a> or <b>`, `<a>, <b> or <c>`. Rust `scxml_content_model::tags_listed`.
+std::string tagsListed(const std::vector<std::string> &names) {
+    std::string out;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (i != 0) {
+            out += i + 1 == names.size() ? " or " : ", ";
+        }
+        out += "<" + names[i] + ">";
+    }
+    return out;
+}
+
+std::string joined(const std::vector<std::string> &parts, const std::string &separator) {
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i != 0) {
+            out += separator;
+        }
+        out += parts[i];
+    }
+    return out;
+}
+
+// The name after the first `:` of a tag, or the whole tag when it has none,
+// as Rust's `split_once(':')` reads it.
+std::string localOf(const std::string &tag) {
+    const auto colon = tag.find(':');
+    return colon == std::string::npos ? tag : tag.substr(colon + 1);
+}
+
+}  // namespace
+
+std::string SemanticOutsideContentModel::spelledAsWritten(const std::string &parent,
+                                                          const std::optional<std::string> &child,
+                                                          const std::string &local) {
+    const std::string &tag = child ? *child : parent;
+    const auto colon = tag.find(':');
+    return colon == std::string::npos ? local : tag.substr(0, colon) + ":" + local;
+}
+
+std::string SemanticOutsideContentModel::renderMessage(const std::string &parent,
+                                                       const std::optional<std::string> &child, Breach breach,
+                                                       const std::vector<std::string> &named,
+                                                       const std::vector<std::string> &takes) {
+    const std::string written = child.value_or(std::string{});
+    const std::string local = localOf(written);
+    const std::string taken = takes.empty() ? std::string{"no SCXML element"} : joined(takes, ", ");
+    const std::string first = named.empty() ? std::string{} : named.front();
+    const auto spelled = [&](const std::vector<std::string> &names) {
+        std::vector<std::string> out;
+        out.reserve(names.size());
+        for (const auto &name : names) {
+            out.push_back(spelledAsWritten(parent, child, name));
+        }
+        return out;
+    };
+    switch (breach) {
+    case Breach::Unknown: {
+        std::string said = "<" + written + "> is not an element of SCXML, and <" + parent +
+                           "> takes no child of that name (it takes " + taken + ")";
+        if (!named.empty()) {
+            std::vector<std::string> near;
+            for (const auto &name : spelled(named)) {
+                near.push_back("<" + name + ">");
+            }
+            said += "; did you mean " + joined(near, " or ");
+        }
+        return said;
+    }
+    case Breach::NotTaken: {
+        const std::string under = named.empty() ? "no SCXML element takes <" + local + "> as a child"
+                                                : "SCXML writes <" + local + "> under " + tagsListed(named);
+        return "<" + written + "> is not a child of <" + parent + "> in SCXML (<" + parent + "> takes " + taken +
+               "); " + under;
+    }
+    case Breach::Repeated:
+        return "<" + parent + "> takes at most one <" + local + ">, and this <" + written + "> is one more";
+    case Breach::Excludes:
+        return "<" + parent + "> takes <" + local + "> or <" + first + "> but not both, and this <" + written +
+               "> is written beside a <" + first + ">";
+    case Breach::After:
+        return "<" + written + "> is written after the <" + first + "> of its <" + parent + ">, and every <" + local +
+               "> comes before the <" + first + ">";
+    case Breach::Absent:
+        return "<" + parent + "> holds no <" + spelledAsWritten(parent, child, first) + ">, and it takes exactly one";
+    case Breach::NoneOf:
+        return "<" + parent + "> holds no " + tagsListed(spelled(named)) + ", and a statechart's <" + parent +
+               "> holds at least one of them";
+    }
+    return {};
+}
+
+std::vector<std::string> SemanticOutsideContentModel::keyFragmentsFor(const std::string &parent,
+                                                                      const std::optional<std::string> &child,
+                                                                      Breach breach,
+                                                                      const std::vector<std::string> &named,
+                                                                      const std::optional<std::uint32_t> &row) {
+    // (parent, what the record is about, row): the row keeps two breaches of
+    // one name apart. What a lacking element lacks is spelled as it would be
+    // written, the children of a minimum among several joined by ",".
+    std::string about;
+    switch (breach) {
+    case Breach::Absent:
+    case Breach::NoneOf: {
+        std::vector<std::string> spelled;
+        for (const auto &name : named) {
+            spelled.push_back(spelledAsWritten(parent, child, name));
+        }
+        about = joined(spelled, ",");
+        break;
+    }
+    case Breach::Unknown:
+    case Breach::NotTaken:
+    case Breach::Repeated:
+    case Breach::Excludes:
+    case Breach::After:
+        about = child.value_or(std::string{});
+        break;
+    }
+    return {parent, about, row ? std::to_string(*row) : std::string{}};
+}
+
+nlohmann::ordered_json SemanticOutsideContentModel::to_json() const {
+    // The Rust `outside_content_model_payload`: no `expected` on any of the
+    // three codes; `actual` is the child as written, for a child that is
+    // written; the nearest spellings ride `fix` only for a name SCXML does
+    // not define, where the repair needs no judgement.
+    auto out = baseEnvelope();
+    if (breach_ == Breach::Absent || breach_ == Breach::NoneOf) {
+        return out;
+    }
+    out["actual"] = child_.value_or(std::string{});
+    if (breach_ == Breach::Unknown && !named_.empty()) {
+        std::vector<std::string> candidates;
+        for (const auto &name : named_) {
+            candidates.push_back(spelledAsWritten(parent_, child_, name));
+        }
+        nlohmann::ordered_json fix;
+        fix["kind"] = "replace_one_of";
+        fix["candidates"] = candidates;
+        out["fix"] = std::move(fix);
+    }
+    return out;
 }
 
 nlohmann::ordered_json SemanticTopLevelScriptUnloaded::to_json() const {

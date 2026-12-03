@@ -514,6 +514,7 @@ add_library(sce_runtime
     src/parsing/StateNodeParser.cpp
     src/parsing/TransitionParser.cpp
     src/parsing/SCXMLParser.cpp
+    src/parsing/ScxmlContentModel.cpp
     src/parsing/ActionParser.cpp
     src/parsing/GuardParser.cpp
     src/parsing/InvokeParser.cpp
@@ -581,6 +582,30 @@ endif()
 target_sources(sce_runtime PRIVATE
     src/parsing/PugiXMLParser.cpp
 )
+
+# The SCXML content model: the children each SCXML element takes, how many of
+# each, and in what order. One table, `src/parsing/scxml_content_model.json`,
+# which sce-build compiles in as well (`sce-build/src/scxml_content_model.rs`),
+# so the two engines refuse the same documents. Embedded at build time, as the
+# Lua preludes are, into a directory only `ScxmlContentModel.cpp` is given.
+set(_SCE_CONTENT_MODEL_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src/parsing/scxml_content_model.json")
+set(_SCE_CONTENT_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/content_model")
+set(_SCE_CONTENT_MODEL_HDR "${_SCE_CONTENT_MODEL_DIR}/scxml_content_model_json.h")
+add_custom_command(
+    OUTPUT "${_SCE_CONTENT_MODEL_HDR}"
+    COMMAND "${CMAKE_COMMAND}"
+        -D "TEXT_SRC=${_SCE_CONTENT_MODEL_SRC}"
+        -D "HDR_OUT=${_SCE_CONTENT_MODEL_HDR}"
+        -D "VAR_NAME=SCXML_CONTENT_MODEL_JSON"
+        -D "DELIMITER=JSON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedText.cmake"
+    DEPENDS "${_SCE_CONTENT_MODEL_SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedText.cmake"
+    COMMENT "Embedding scxml_content_model.json as a C++ string literal"
+    VERBATIM
+)
+target_sources(sce_runtime PRIVATE "${_SCE_CONTENT_MODEL_HDR}")
+set_source_files_properties(src/parsing/ScxmlContentModel.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${_SCE_CONTENT_MODEL_DIR}")
 
 # Runtime-specific include directories for short (unqualified) includes
 # sce_base already provides common/ and scripting/ flat paths.

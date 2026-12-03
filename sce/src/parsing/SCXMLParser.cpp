@@ -12,6 +12,7 @@
 #include "parsing/IXMLParser.h"
 #include "parsing/ParseError.h"
 #include "parsing/ParsingCommon.h"
+#include "parsing/ScxmlContentModel.h"
 #include "parsing/SemanticError.h"
 #include "parsing/TemplateError.h"
 #include "parsing/XIncludeError.h"
@@ -119,10 +120,17 @@ std::shared_ptr<SCE::SCXMLModel> SCE::SCXMLParser::parseFile(const std::string &
         return nullptr;
     } catch (SCE::parsing::SemanticError &se) {
         // §wire-W5 D5: SCXML semantic-validation throws (parseScxmlNode
-        // top-level-script + no-states; validateModel initial-state +
+        // top-level-script; validateModel initial-state +
         // transition-target + compound-state-initial +
         // history-default-missing) surface here.
         recordTypedFailure(se, filename, se.what());
+        return nullptr;
+    } catch (SCE::parsing::ContentModelRefusal &refusal) {
+        // Every breach of the content model is a record of its own, at its
+        // own tag, in document order, as the Rust pipeline emits them.
+        for (auto &record : refusal.records()) {
+            recordTypedFailure(record, filename, record.what());
+        }
         return nullptr;
     } catch (const std::exception &ex) {
         // §wire-W4 D1-C: wrap unexpected std::exception as typed
@@ -187,6 +195,11 @@ std::shared_ptr<SCE::SCXMLModel> SCE::SCXMLParser::parseContent(const std::strin
     } catch (SCE::parsing::SemanticError &se) {
         recordTypedFailure(se, /*documentPath=*/std::string{}, se.what());
         return nullptr;
+    } catch (SCE::parsing::ContentModelRefusal &refusal) {
+        for (auto &record : refusal.records()) {
+            recordTypedFailure(record, /*documentPath=*/std::string{}, record.what());
+        }
+        return nullptr;
     } catch (const std::exception &ex) {
         // §wire-W4 D1-C: wrap unexpected std::exception as typed
         // `ParseException`.
@@ -239,6 +252,18 @@ std::shared_ptr<SCE::SCXMLModel> SCE::SCXMLParser::parseAbstractDocument(std::sh
             throw SCE::parsing::SemanticWrongPipeline(kind);
         }
     }
+
+    // Every element takes the children its content model names, and the
+    // readers below ask for children by name, so a child written anywhere
+    // else was never read: dropped, with whatever it held, while the
+    // document ran. A child an element requires and lacks (the
+    // <transition> of an <initial>, the root's every state) was read as
+    // nothing in the same way. Judged here, on the expanded document and
+    // before the first read, from the table sce-build judges by
+    // (`parsing/ScxmlContentModel.h`), so the refusal names the element
+    // written in the wrong place, or the one that lacks a child, at its
+    // author position, rather than whatever that breaks further on.
+    SCE::parsing::refuseOutsideContentModel(rootElement, documentPositions_);
 
     SCE_LOG_INFO("Valid SCXML document found, parsing structure");
 
@@ -447,14 +472,9 @@ bool SCE::SCXMLParser::parseScxmlNode(const std::shared_ptr<IXMLElement> &scxmlN
     // so they are gathered into one list rather than handled per name.
     SCE_LOG_DEBUG("Looking for root state nodes");
 
+    // The list is never empty: the content model refused a root that holds
+    // none of the three before this was read (`parseAbstractDocument`).
     auto rootStateElements = SCE::ParsingCommon::findChildElementsAnyOf(scxmlNode, {"state", "parallel", "final"});
-
-    if (rootStateElements.empty()) {
-        // §wire-W5 D5: typed-throw — folded onto `validation/empty-collection`
-        // per W4 D4 fold (concept identity with forge "kind requires at
-        // least one X").
-        throw SCE::parsing::SemanticNoStates();
-    }
 
     SCE_LOG_INFO("Found {} root state nodes", rootStateElements.size());
 

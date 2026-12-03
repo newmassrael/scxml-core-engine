@@ -160,6 +160,36 @@ if(NOT EMSCRIPTEN)
     )
 endif()
 
+# The SCXML content model (`parsing/ScxmlContentModel.h`): the Interpreter's
+# parser refuses a child its parent does not take, and an element that lacks a
+# child it requires, from the table sce-build judges by. The table's path, so
+# the suite can hold what the build embedded to the file itself, and a
+# cross-producer fixture, read through `parseFile`.
+add_executable(scxml_content_model_test
+    ScxmlContentModel_test.cpp
+)
+
+target_link_libraries(scxml_content_model_test
+    PRIVATE
+        sce_runtime
+        sce_core
+        GTest::GTest
+        GTest::Main
+        pthread
+)
+
+target_compile_features(scxml_content_model_test PRIVATE cxx_std_17)
+
+target_compile_definitions(scxml_content_model_test
+    PRIVATE
+        SCE_CONTENT_MODEL_JSON_PATH="${CMAKE_SOURCE_DIR}/sce/src/parsing/scxml_content_model.json"
+        SCE_CONTENT_MODEL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cross_producer/semantic_initial_without_transition/main.scxml"
+)
+
+apply_sce_test_policies(scxml_content_model_test)
+
+add_test(NAME ScxmlContentModelTests COMMAND scxml_content_model_test)
+
 # Regression test for `PugiXMLElement::serializeChildContent` xmlns
 # propagation. Pins the W3C Test_338 / Test_347 / Test_530 interpreter
 # failure surfaced when `a46d2c27` flipped `isScxmlNamespace` strict.

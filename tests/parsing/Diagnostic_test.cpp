@@ -1144,15 +1144,86 @@ TEST(SemanticErrorWire, UnsupportedDatamodelConformsToV1Schema) {
         << "the message names the value it refuses: " << j.dump();
 }
 
-TEST(SemanticErrorWire, NoStatesConformsToV1Schema) {
-    const SemanticNoStates err;
+// The content-model leaf, one record per breach, against the golden records
+// the Rust producer pins for the same payloads
+// (`sce-build/src/forge/diagnostic.rs`, the `forge/scxml-child-*` and
+// `forge/scxml-root-holds-no-state` goldens): the same message, the same
+// `id` from the same key fragments, the same `actual` and `fix`. None of
+// the three carries a location, as none of the goldens does.
+namespace content_model_golden {
+
+using Breach = SemanticOutsideContentModel::Breach;
+
+const std::vector<std::string> kStateTakes{"onentry",  "onexit", "transition", "initial",   "state",
+                                           "parallel", "final",  "history",    "datamodel", "invoke"};
+
+}  // namespace content_model_golden
+
+TEST(SemanticErrorWire, OutsideContentModelUnknownChildConformsToV1Schema) {
+    // A child whose name SCXML does not define: `actual` is the tag as
+    // written, and the nearest child the parent takes is the one repair.
+    using namespace content_model_golden;
+    const SemanticOutsideContentModel err(/*parent=*/"state", /*child=*/std::string{"trnsition"}, Breach::Unknown,
+                                          /*named=*/{"transition"}, kStateTakes, /*row=*/4u);
+    const auto j = err.to_json();
+    semantic_conformance::assertSemanticBase(j, "validation/unexpected-child-element");
+    conformance::assertNoUnexpectedKeys(j);
+    EXPECT_EQ(j.at("id").get<std::string>(), "fnv1a:477c47294128d2d3") << j.dump();
+    EXPECT_EQ(j.at("message").get<std::string>(),
+              "<trnsition> is not an element of SCXML, and <state> takes no child of that name (it takes onentry, "
+              "onexit, transition, initial, state, parallel, final, history, datamodel, invoke); did you mean "
+              "<transition>");
+    EXPECT_EQ(j.at("actual").get<std::string>(), "trnsition");
+    ASSERT_TRUE(j.contains("fix")) << j.dump();
+    EXPECT_EQ(j.at("fix").at("kind").get<std::string>(), "replace_one_of");
+    EXPECT_EQ(j.at("fix").at("candidates"), nlohmann::ordered_json::array({"transition"}));
+    EXPECT_FALSE(j.contains("expected")) << j.dump();
+}
+
+TEST(SemanticErrorWire, OutsideContentModelAbsentChildConformsToV1Schema) {
+    // A child the element takes exactly one of, and lacks: nothing is
+    // written, so no `actual`, and what to write is the author's, so no fix.
+    using namespace content_model_golden;
+    const SemanticOutsideContentModel err(/*parent=*/"initial", /*child=*/std::nullopt, Breach::Absent,
+                                          /*named=*/{"transition"}, /*takes=*/{"transition"}, /*row=*/3u);
+    const auto j = err.to_json();
+    semantic_conformance::assertSemanticBase(j, "validation/missing-element");
+    conformance::assertNoUnexpectedKeys(j);
+    EXPECT_EQ(j.at("id").get<std::string>(), "fnv1a:9eb208a393b687be") << j.dump();
+    EXPECT_EQ(j.at("message").get<std::string>(), "<initial> holds no <transition>, and it takes exactly one");
+    EXPECT_FALSE(j.contains("actual")) << j.dump();
+    EXPECT_FALSE(j.contains("fix")) << j.dump();
+    EXPECT_FALSE(j.contains("expected")) << j.dump();
+}
+
+TEST(SemanticErrorWire, OutsideContentModelRootWithNoStateConformsToV1Schema) {
+    // A statechart's root that holds none of its states.
+    using namespace content_model_golden;
+    const SemanticOutsideContentModel err(/*parent=*/"scxml", /*child=*/std::nullopt, Breach::NoneOf,
+                                          /*named=*/{"state", "parallel", "final"},
+                                          /*takes=*/{"state", "parallel", "final", "datamodel", "script"},
+                                          /*row=*/1u);
     const auto j = err.to_json();
     semantic_conformance::assertSemanticBase(j, "validation/empty-collection");
     conformance::assertNoUnexpectedKeys(j);
-    // No payload extras — Rust counterpart emits no `actual` or `fix`
-    // for `validation/empty-collection` either.
-    EXPECT_FALSE(j.contains("actual"));
-    EXPECT_FALSE(j.contains("fix"));
+    EXPECT_EQ(j.at("id").get<std::string>(), "fnv1a:8f564f3d8780d43f") << j.dump();
+    EXPECT_EQ(j.at("message").get<std::string>(),
+              "<scxml> holds no <state>, <parallel> or <final>, and a statechart's <scxml> holds at least one of them");
+    EXPECT_FALSE(j.contains("actual")) << j.dump();
+    EXPECT_FALSE(j.contains("fix")) << j.dump();
+}
+
+TEST(SemanticErrorWire, OutsideContentModelSpellsWhatItNamesWithTheTagsPrefix) {
+    // A document that writes the namespace with a prefix is named as it is
+    // written: the child it lacks takes the prefix of the tag the record
+    // stands at, in the message and in the key the id is made from.
+    using namespace content_model_golden;
+    const SemanticOutsideContentModel prefixed("s:initial", std::nullopt, Breach::Absent, {"transition"},
+                                               {"transition"}, 3u);
+    const SemanticOutsideContentModel bare("initial", std::nullopt, Breach::Absent, {"transition"}, {"transition"}, 3u);
+    EXPECT_EQ(std::string{prefixed.what()}, "<s:initial> holds no <s:transition>, and it takes exactly one");
+    EXPECT_EQ(prefixed.keyFragments(), (std::vector<std::string>{"s:initial", "s:transition", "3"}));
+    EXPECT_NE(prefixed.to_json().at("id"), bare.to_json().at("id"));
 }
 
 TEST(SemanticErrorWire, MissingAttributeConformsToV1Schema) {
@@ -1315,7 +1386,8 @@ TEST(SemanticErrorWire, IdDiffersAcrossDifferentWireCodes) {
     // collide on id when message+payload match — the documented
     // α-strict tradeoff for the fold.
     const SemanticInitialStateUnknown a("x", SemanticInitialStateUnknown::Scope::DocumentRoot, "", {});
-    const SemanticNoStates b;
+    const SemanticOutsideContentModel b("scxml", std::nullopt, SemanticOutsideContentModel::Breach::NoneOf,
+                                        {"state", "parallel", "final"}, {"state"}, 1u);
     EXPECT_NE(a.to_json().at("id").get<std::string>(), b.to_json().at("id").get<std::string>())
         << "different wire codes must yield distinct ids";
 }
@@ -1370,10 +1442,24 @@ TEST(SemanticErrorConsumer, TypedCodeDistinguishesFailureClassHistoryDefaultMiss
     EXPECT_FALSE(json.contains("fix"));
 }
 
-TEST(SemanticErrorConsumer, TypedCodeDistinguishesFailureClassNoStates) {
-    const SemanticNoStates err;
-    auto dispatch = [](const SemanticError &e) { return e.code() == std::string_view{"validation/empty-collection"}; };
-    EXPECT_TRUE(dispatch(err));
+TEST(SemanticErrorConsumer, TypedCodeDistinguishesFailureClassOutsideContentModel) {
+    // One leaf, three codes: the code is the breach's, so a consumer
+    // dispatching on it tells a misplaced child from a lacking element and
+    // from an empty root without reading the leaf's type.
+    using Breach = SemanticOutsideContentModel::Breach;
+    const SemanticOutsideContentModel written("scxml", std::string{"transition"}, Breach::NotTaken,
+                                              {"state", "parallel", "initial", "history"}, {"state"}, 2u);
+    const SemanticOutsideContentModel absent("history", std::nullopt, Breach::Absent, {"transition"}, {"transition"},
+                                             2u);
+    const SemanticOutsideContentModel empty("scxml", std::nullopt, Breach::NoneOf, {"state", "parallel", "final"},
+                                            {"state"}, 1u);
+    const SemanticError &base = written;
+    EXPECT_EQ(base.code(), std::string_view{"validation/unexpected-child-element"});
+    EXPECT_EQ(absent.code(), std::string_view{"validation/missing-element"});
+    EXPECT_EQ(empty.code(), std::string_view{"validation/empty-collection"});
+    EXPECT_EQ(std::string{written.what()},
+              "<transition> is not a child of <scxml> in SCXML (<scxml> takes state); SCXML writes <transition> "
+              "under <state>, <parallel>, <initial> or <history>");
 }
 
 TEST(SemanticErrorConsumer, TypedCodeDistinguishesFailureClassTopLevelScriptUnloaded) {
@@ -1517,10 +1603,10 @@ TEST(SCXMLParserBoundary, ParseContentSurfacesTypedCompoundInitialUnknownDiagnos
     EXPECT_EQ(typed->parentId(), "outer");
 }
 
-TEST(SCXMLParserBoundary, ParseContentSurfacesTypedNoStatesDiagnostic) {
-    // Doc with no top-level state/parallel/final children. W3C SCXML
-    // §3.2 requires at least one — folded onto
-    // `validation/empty-collection` per §wire-W5 D2.
+TEST(SCXMLParserBoundary, ParseContentSurfacesTheEmptyRootAsAContentModelBreach) {
+    // Doc with no top-level state/parallel/final children: the root's
+    // content model requires at least one, and the content model refuses
+    // it at the <scxml> tag before any of the document is read.
     constexpr const char *kBrokenScxml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
                                          "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\""
                                          "       version=\"1.0\""
@@ -1534,6 +1620,14 @@ TEST(SCXMLParserBoundary, ParseContentSurfacesTypedNoStatesDiagnostic) {
     const auto &diags = parser.getDiagnostics();
     ASSERT_EQ(diags.size(), 1u);
     EXPECT_EQ(diags[0]->code(), std::string_view{"validation/empty-collection"});
+    const auto *typed = dynamic_cast<const SemanticOutsideContentModel *>(diags[0].get());
+    ASSERT_NE(typed, nullptr) << "diagnostic must preserve dynamic type";
+    EXPECT_EQ(typed->breach(), SemanticOutsideContentModel::Breach::NoneOf);
+    ASSERT_TRUE(diags[0]->location().has_value());
+    // The <scxml> tag's name begins at the 40th character of the one line,
+    // after the 38 of the declaration and the `<`.
+    EXPECT_EQ(diags[0]->location()->line, std::optional<std::uint32_t>{1u});
+    EXPECT_EQ(diags[0]->location()->col, std::optional<std::uint32_t>{40u});
 }
 
 TEST(SCXMLParserBoundary, ParseContentSurfacesTypedTopLevelScriptUnloadedDiagnostic) {

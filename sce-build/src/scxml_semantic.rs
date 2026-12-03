@@ -460,7 +460,12 @@ pub enum ScxmlSemanticError {
 
     /// SCXML document has no top-level `<state>`, `<parallel>`, or
     /// `<final>`. §scxml-3.2 requires at least one root state.
-    /// Mirrors C++ `SemanticNoStates`.
+    ///
+    /// The analyzer's refusal of a model with no state. A document the
+    /// parsers read is refused before a model is built, as a breach of the
+    /// root's content model (`crate::scxml_content_model`), by this engine
+    /// and the Interpreter alike; this variant is what a model built
+    /// otherwise meets.
     #[error("No state nodes found in SCXML document")]
     NoStates,
 
@@ -1541,7 +1546,6 @@ mod tests {
                 "validation/missing-element",
                 "SemanticHistoryDefaultMissing",
             ),
-            ("validation/empty-collection", "SemanticNoStates"),
             (
                 "scxml/top-level-script-unloaded",
                 "SemanticTopLevelScriptUnloaded",
@@ -1600,11 +1604,23 @@ mod tests {
                 "validation/native-action-release",
                 "SemanticNativeActionRelease",
             ),
+            // The content-model leaf: one judge, `crate::scxml_content_model`,
+            // read from one table in both engines, whose three breaches reuse
+            // three codes. A child the element does not take, a child it takes
+            // exactly one of and lacks, and a statechart's root that holds no
+            // state. The last is the refusal `NoStates` mirrored before the
+            // judge existed, which is why no leaf of that name remains.
+            (
+                "validation/unexpected-child-element",
+                "SemanticOutsideContentModel",
+            ),
+            ("validation/missing-element", "SemanticOutsideContentModel"),
+            ("validation/empty-collection", "SemanticOutsideContentModel"),
         ];
         assert_eq!(
             rust_to_cpp.len(),
-            14,
-            "Expected 14 W5 leaves (§wire-W5 D2 inventory: 1 NEW + 13 REUSED)"
+            16,
+            "Expected 16 (code, leaf) pairs (§wire-W5 D2 inventory: 1 NEW code, the rest REUSED)"
         );
 
         let expected_cpp: BTreeSet<&str> = rust_to_cpp.iter().map(|(_, cpp)| *cpp).collect();
@@ -1677,7 +1693,12 @@ mod tests {
                 "SemanticHistoryDefaultMissing",
                 "validation/missing-element",
             ),
-            ("SemanticNoStates", "validation/empty-collection"),
+            (
+                "SemanticOutsideContentModel",
+                "validation/unexpected-child-element",
+            ),
+            ("SemanticOutsideContentModel", "validation/missing-element"),
+            ("SemanticOutsideContentModel", "validation/empty-collection"),
             (
                 "SemanticTopLevelScriptUnloaded",
                 "scxml/top-level-script-unloaded",
@@ -1700,7 +1721,7 @@ mod tests {
                 "scxml/unsupported-datamodel",
             ),
         ];
-        assert_eq!(class_to_code.len(), 10);
+        assert_eq!(class_to_code.len(), 12);
 
         let hdr = include_str!("../../sce/include/parsing/SemanticError.h");
 
