@@ -117,6 +117,22 @@ inline constexpr const char *kEpochHeader = "Sce-Mesh-Epoch";
 /// How many random bytes name an incarnation; it is written as twice as many
 /// lowercase hexadecimal digits.
 inline constexpr std::size_t kEpochBytes = 16;
+/// The header that carries a value of the freshness step (docs/adr/0117, D4):
+/// on an answer, the present value the server gives; on a request, the value
+/// the client signs.
+inline constexpr const char *kFreshHeader = "Sce-Mesh-Fresh";
+/// The request header naming the incarnation of an instance's membership an
+/// exchange is made under (docs/adr/0113, D4), as a strong entity tag. A join
+/// carries none.
+inline constexpr const char *kIfMatchHeader = "If-Match";
+/// The response header naming the incarnation a join was offered
+/// (docs/adr/0113, D4), as a strong entity tag.
+inline constexpr const char *kETagHeader = "ETag";
+/// The request header naming an instance's low-water mark (docs/adr/0113, D5).
+inline constexpr const char *kMarkHeader = "Sce-Mesh-Mark";
+/// The request header of a join that says a proof of a person follows it
+/// (docs/adr/0116, D2).
+inline constexpr const char *kJoiningHeader = "Sce-Mesh-Joining";
 /// The transport's name in a CommunicationError.
 inline constexpr const char *kTransportName = "https";
 

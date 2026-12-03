@@ -8,22 +8,30 @@
 // (backends/rust/mesh/src/https/signature.rs).
 //
 // Two signatures, each under the label `sce`, with `alg="ed25519"` and
-// `tag="sce-mesh-1"`:
-//   * A response of status 200, signed by the server and verified here
-//     against the trust set the binding names (`verify:`), the key chosen by
-//     `keyid`: `@status`, `content-digest`, `sce-mesh-epoch`,
-//     `sce-mesh-first` when the response carries one, and of the request it
-//     answers (`;req`) `@method`, `@target-uri`, `sce-mesh-ack` and
-//     `sce-mesh-nonce`, 16 random bytes the client draws for each exchange.
+// `tag="sce-mesh-1"`, whose components are the rows of one table (kTable,
+// the Rust host core's TABLE row for row; docs/adr/0113 D4, docs/adr/0181 D7)
+// that the message carries:
+//   * An answer that changes what the client holds (a 200, the 412 that
+//     fences an instance, and the 401 that refuses a request for its
+//     freshness and gives the present value), signed by the server and
+//     verified here against the trust set the binding names (`verify:`), the
+//     key chosen by `keyid`: `@status`, `content-digest`, and each of
+//     `sce-mesh-epoch`, `sce-mesh-first`, `sce-mesh-fresh` and `etag` the
+//     answer carries; and of the request it answers (`;req`) `@method`,
+//     `@target-uri`, `sce-mesh-ack`, `sce-mesh-nonce` (16 random bytes the
+//     client draws for each exchange) and `if-match` when that request
+//     carried one.
 //   * A request of the `key` authenticator, signed here by the key the host
 //     generated once: `@method`, `@target-uri`, `content-digest`,
-//     `sce-mesh-ack`, `sce-mesh-epoch` when the request carries one,
-//     `sce-mesh-hold-ms` and `sce-mesh-nonce`, with `created`; `keyid` the
-//     key's COSE key thumbprint (RFC 9679) in base64url, the key itself
-//     offered in `Sce-Mesh-Key`.
+//     `sce-mesh-ack`, `sce-mesh-epoch` and `sce-mesh-fresh` when the
+//     request carries them, `sce-mesh-hold-ms`, `sce-mesh-nonce`, and
+//     `if-match`, `sce-mesh-mark` and `sce-mesh-joining` when it carries
+//     them, with `created`; `keyid` the key's COSE key thumbprint (RFC 9679)
+//     in base64url, the key itself offered in `Sce-Mesh-Key`.
 //
-// What a signature covers is fixed by the profile and by what the message
-// carries, never read from the message. The primitives (Ed25519, SHA-256,
+// What a signature covers is fixed by the table and by what the message
+// carries, never read from the message: a field added to or taken from a
+// signed message is refused either way. The primitives (Ed25519, SHA-256,
 // random bytes) are the host's, through host/CoseCrypto.h, which links no
 // library: the host hands its implementation (host/SodiumCoseCrypto.h) to the
 // client.
@@ -165,6 +173,117 @@ std::optional<std::string> contentDigest(StandardHost::CoseCrypto &crypto, const
 /// Whether `field`, a Content-Digest value, holds the SHA-256 of `body`.
 bool digestMatches(StandardHost::CoseCrypto &crypto, std::string_view field, const Bytes &body);
 
+// ── The one table of what is signed (SCE_MESH.md section 22.9; docs/adr/0113, D4) ──
+
+/// A field of the binding that a party acts on: each is a row of kTable, from
+/// which the signer and the verifier both build what a signature covers.
+enum class Field {
+    /// `@method`, a derived component.
+    Method,
+    /// `@target-uri`, a derived component.
+    TargetUri,
+    /// `@status`, a derived component of a response.
+    Status,
+    /// Content-Digest: the body.
+    ContentDigest,
+    /// Sce-Mesh-Ack: what the client acknowledged of its mailbox.
+    Ack,
+    /// Sce-Mesh-Epoch: the incarnation of the mailbox an acknowledgement or a
+    /// response counts in.
+    Epoch,
+    /// Sce-Mesh-First: the number of a response's first envelope.
+    First,
+    /// Sce-Mesh-Fresh: the value of the freshness step a request signs and an
+    /// answer gives (docs/adr/0117, D4).
+    Fresh,
+    /// ETag: the incarnation a join was offered (docs/adr/0113, D4).
+    ETag,
+    /// Sce-Mesh-Hold-Ms: how long a request asks to be held.
+    Hold,
+    /// Sce-Mesh-Nonce: what ties a response to the one request it answers.
+    Nonce,
+    /// If-Match: the incarnation an exchange is made under (docs/adr/0113, D4).
+    IfMatch,
+    /// Sce-Mesh-Mark: an instance's low-water mark (docs/adr/0113, D5).
+    Mark,
+    /// Sce-Mesh-Joining: a join that says a proof of a person follows
+    /// (docs/adr/0116, D2).
+    Joining,
+};
+
+/// Its component name (RFC 9421 section 2): the derived component's, or the
+/// field's name in lower case.
+const char *componentName(Field field);
+
+/// The header that carries it, as the binding spells it; null for a derived
+/// component.
+const char *headerName(Field field);
+
+/// Which message's signature covers a row of kTable.
+enum class Signer {
+    /// A request's, under the `key` authenticator.
+    Request,
+    /// A response's, under `sign:`.
+    Response,
+};
+
+/// When a row of kTable is covered.
+enum class When {
+    /// By every signature of its signer.
+    Always,
+    /// When the message (for a row read from the request a response answers,
+    /// that request) carries it.
+    Carried,
+};
+
+/// One row of kTable: the signature that covers the field, the field, whether
+/// it is read from the request a response answers (`;req`), and when it is
+/// covered.
+struct Row {
+    Signer signer;
+    Field field;
+    bool ofRequest;
+    When when;
+};
+
+/// Every field the binding defines and a party acts on, in the order each
+/// signature covers them: the rows of the Rust host core's TABLE
+/// (backends/rust/mesh/src/https/signature.rs), in its order. A request is
+/// signed over its method, target, body, acknowledgement, numbering, the value
+/// of the freshness step it carries, its hold and nonce, and the incarnation
+/// it is made under with its low-water mark, or the proof it says follows; an
+/// answer over its status, its body, what it numbers, gives or offers, and the
+/// request it answers, the incarnation that request named included.
+inline constexpr Row kTable[] = {
+    {Signer::Response, Field::Status, false, When::Always},
+    {Signer::Response, Field::ContentDigest, false, When::Always},
+    {Signer::Response, Field::Epoch, false, When::Carried},
+    {Signer::Response, Field::First, false, When::Carried},
+    {Signer::Response, Field::Fresh, false, When::Carried},
+    {Signer::Response, Field::ETag, false, When::Carried},
+    {Signer::Response, Field::Method, true, When::Always},
+    {Signer::Response, Field::TargetUri, true, When::Always},
+    {Signer::Response, Field::Ack, true, When::Always},
+    {Signer::Response, Field::Nonce, true, When::Always},
+    {Signer::Response, Field::IfMatch, true, When::Carried},
+    {Signer::Request, Field::Method, false, When::Always},
+    {Signer::Request, Field::TargetUri, false, When::Always},
+    {Signer::Request, Field::ContentDigest, false, When::Always},
+    {Signer::Request, Field::Ack, false, When::Always},
+    {Signer::Request, Field::Epoch, false, When::Carried},
+    {Signer::Request, Field::Fresh, false, When::Carried},
+    {Signer::Request, Field::Hold, false, When::Always},
+    {Signer::Request, Field::Nonce, false, When::Always},
+    {Signer::Request, Field::IfMatch, false, When::Carried},
+    {Signer::Request, Field::Mark, false, When::Carried},
+    {Signer::Request, Field::Joining, false, When::Carried},
+};
+
+/// The statuses an answer is signed with: those that change what the client
+/// holds (docs/adr/0113, D4). Any other is to a client that verifies no more
+/// than an exchange that failed at the transport.
+inline constexpr std::uint16_t kSignedStatuses[] = {200, 401, 412};
+
 /// The parts of the request a response answers that its signature covers.
 struct Answered {
     /// The request's target URI, normalized.
@@ -173,6 +292,9 @@ struct Answered {
     std::string ack;
     /// The request's Sce-Mesh-Nonce.
     std::string nonce;
+    /// The request's If-Match, the incarnation of an instance's membership it
+    /// was made under (docs/adr/0113, D4), when it carried one.
+    std::optional<std::string> ifMatch;
 };
 
 /// A signer of a trust set: its id and its Ed25519 public key.
@@ -201,11 +323,21 @@ enum class Refusal {
 /// The words a refusal is told with.
 const char *refusalText(Refusal refusal);
 
-/// Whether a response of `status` with `headers` and `body` is a 200 a key of
-/// `trusted` signed as the profile signs one, answering `answered`; the signer
-/// is chosen by `keyid` alone.
+/// Whether a response of `status` with `headers` and `body` is an answer of a
+/// signed status (kSignedStatuses) other than 401 that a key of `trusted`
+/// signed as the profile signs one, answering `answered`; the signer is chosen
+/// by `keyid` alone. A 401 is signed only as a refusal, which verifyRefusal
+/// reads.
 Refusal verifyResponse(StandardHost::CoseCrypto &crypto, const std::vector<TrustedKey> &trusted, std::uint16_t status,
                        const std::vector<HttpsHeader> &headers, const Bytes &body, const Answered &answered);
+
+/// Whether a response of `status` with `headers` and `body` is a 401 that
+/// refuses a request for its freshness and gives the present value in
+/// Sce-Mesh-Fresh (docs/adr/0117, D4), and that a key of `trusted` signed as
+/// the profile signs one, answering `answered`. A 401 of no value is no
+/// refusal of the profile.
+Refusal verifyRefusal(StandardHost::CoseCrypto &crypto, const std::vector<TrustedKey> &trusted, std::uint16_t status,
+                      const std::vector<HttpsHeader> &headers, const Bytes &body, const Answered &answered);
 
 /// What a client signs its requests with under the `key` authenticator: the
 /// seed of the Ed25519 key its host generated once, and the id and the offer
@@ -235,9 +367,10 @@ public:
     /// The fields that sign a POST to `targetUri` (normalized) whose other
     /// fields are `headers`, made at `created` (seconds since the Unix epoch):
     /// Sce-Mesh-Key, Signature-Input and Signature. `headers` holds
-    /// Content-Digest, Sce-Mesh-Ack, Sce-Mesh-Hold-Ms, Sce-Mesh-Nonce and,
-    /// when the request names one, Sce-Mesh-Epoch. Empty when one of those is
-    /// missing or the crypto signed nothing.
+    /// Content-Digest, Sce-Mesh-Ack, Sce-Mesh-Hold-Ms, Sce-Mesh-Nonce and
+    /// whichever other field of kTable the request carries, each of which the
+    /// signature covers. Empty when one of the first four is missing or the
+    /// crypto signed nothing.
     std::optional<std::vector<HttpsHeader>> sign(const std::string &targetUri, const std::vector<HttpsHeader> &headers,
                                                  std::int64_t created) const;
 

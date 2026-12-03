@@ -1,39 +1,418 @@
 {
   "about": [
-    "A request of the Mesh https binding signed under the `key` authenticator (SCE_MESH.md section",
-    "22.9; docs/adr/0109, D9), which the C++ client and the Rust host core agree on byte for byte.",
-    "The values were computed apart from both, with libsodium's Ed25519 through PyNaCl.",
+    "Requests and responses of the Mesh https binding signed as SCE_MESH.md section 22.9 says",
+    "(docs/adr/0109, D9; docs/adr/0113, D4; docs/adr/0117, D4), which the C++ client and the Rust",
+    "host core agree on byte for byte, one case for each shape of what a signature covers",
+    "(docs/adr/0181, D7). The values were computed apart from both, with libsodium's Ed25519",
+    "through PyNaCl, by tests/mesh/https_signature_cross_language.py, which names each case's",
+    "components itself rather than reading either table.",
     "",
-    "`seed` is the Ed25519 seed the client's host generated, `public_key` its public key; every",
-    "hexadecimal value is the bytes it spells. The client posts `body` to `url`, whose target URI as a",
-    "signature covers it is `target_uri`, with the fields `headers`, at `created` (seconds since the",
-    "Unix epoch). Signing it must add exactly the fields `signed`, in that order: the key it offers",
-    "(the COSE_Key of RFC 9679's thumbprint input, base64url), the Signature-Input whose keyid is that",
-    "key's thumbprint (base64url), and the Signature.",
+    "Every hexadecimal value is the bytes it spells. A request case: `seed` is the Ed25519 seed",
+    "the client's host generated and `public_key` its public key; the client posts `body` to `url`,",
+    "whose target URI as a signature covers it is `target_uri`, with the fields `headers`, at",
+    "`created` (seconds since the Unix epoch). Signing it adds exactly the fields `signed`, in that",
+    "order: the key it offers (the COSE_Key of RFC 9679's thumbprint input, base64url), the",
+    "Signature-Input whose keyid is that key's thumbprint, and the Signature.",
     "",
-    "The C++ client's RequestSigner signs these inputs into `signed`; the Rust server's verification",
-    "takes the request whole (`headers` and `signed`) under the offered key at `created`, and refuses",
-    "it with a covered field changed."
+    "A response case: `seed` is the server's signing key, known to clients as `key_id`; the",
+    "server answers `status` with `body` and the fields `headers` to the request `answered`",
+    "sums up (its normalized target URI, its acknowledgement, its nonce and, when it named one,",
+    "the incarnation in its If-Match), and signs it with exactly the fields `signed`.",
+    "",
+    "Each lane signs every request case into `signed` and verifies it; the Rust host core signs",
+    "every response case into `signed`, and each lane verifies it under `key_id` and refuses it",
+    "with a covered field changed."
   ],
-  "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-  "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
-  "url": "https://Cal.Example:9443/api/sce-mesh/1/phone",
-  "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone",
-  "body": "a10102",
-  "created": 1763600000,
-  "headers": [
-    ["Content-Digest", "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:"],
-    ["Sce-Mesh-Ack", "3"],
-    ["Sce-Mesh-Epoch", "0123456789abcdef0123456789abcdef"],
-    ["Sce-Mesh-Hold-Ms", "0"],
-    ["Sce-Mesh-Nonce", "AAECAwQFBgcICQoLDA0ODw"]
-  ],
-  "signed": [
-    ["Sce-Mesh-Key", "owEBIAYhWCADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuA"],
-    [
-      "Signature-Input",
-      "sce=(\"@method\" \"@target-uri\" \"content-digest\" \"sce-mesh-ack\" \"sce-mesh-epoch\" \"sce-mesh-hold-ms\" \"sce-mesh-nonce\");created=1763600000;keyid=\"vl3i9LzcODrdP8mCfTRfGjfGoGAms4aW-zIpwAOzX0k\";alg=\"ed25519\";tag=\"sce-mesh-1\""
-    ],
-    ["Signature", "sce=:H1Oytph6aijXqYYbHk2Ryll762XEe2FbXsPx6YoFy7Vmj8xLk14KNxtXGDM7E3Kq+CxfRnWbn2VAMkf0P97aBQ==:"]
+  "cases": [
+    {
+      "name": "closed",
+      "kind": "request",
+      "about": "A closed client's request: the case this vector held before instances, byte for byte.",
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "url": "https://Cal.Example:9443/api/sce-mesh/1/phone",
+      "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone",
+      "body": "a10102",
+      "created": 1763600000,
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:"
+        ],
+        [
+          "Sce-Mesh-Ack",
+          "3"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-Hold-Ms",
+          "0"
+        ],
+        [
+          "Sce-Mesh-Nonce",
+          "AAECAwQFBgcICQoLDA0ODw"
+        ]
+      ],
+      "signed": [
+        [
+          "Sce-Mesh-Key",
+          "owEBIAYhWCADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuA"
+        ],
+        [
+          "Signature-Input",
+          "sce=(\"@method\" \"@target-uri\" \"content-digest\" \"sce-mesh-ack\" \"sce-mesh-epoch\" \"sce-mesh-hold-ms\" \"sce-mesh-nonce\");created=1763600000;keyid=\"vl3i9LzcODrdP8mCfTRfGjfGoGAms4aW-zIpwAOzX0k\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:H1Oytph6aijXqYYbHk2Ryll762XEe2FbXsPx6YoFy7Vmj8xLk14KNxtXGDM7E3Kq+CxfRnWbn2VAMkf0P97aBQ==:"
+        ]
+      ]
+    },
+    {
+      "name": "join",
+      "kind": "request",
+      "about": "An instance's join: no incarnation, no mailbox yet, and a proof of a person to follow.",
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "url": "https://Cal.Example:9443/api/sce-mesh/1/phone/a1",
+      "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+      "body": "",
+      "created": 1763600010,
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ],
+        [
+          "Sce-Mesh-Ack",
+          "0"
+        ],
+        [
+          "Sce-Mesh-Hold-Ms",
+          "0"
+        ],
+        [
+          "Sce-Mesh-Nonce",
+          "EBESExQVFhcYGRobHB0eHw"
+        ],
+        [
+          "Sce-Mesh-Joining",
+          "proof"
+        ]
+      ],
+      "signed": [
+        [
+          "Sce-Mesh-Key",
+          "owEBIAYhWCADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuA"
+        ],
+        [
+          "Signature-Input",
+          "sce=(\"@method\" \"@target-uri\" \"content-digest\" \"sce-mesh-ack\" \"sce-mesh-hold-ms\" \"sce-mesh-nonce\" \"sce-mesh-joining\");created=1763600010;keyid=\"vl3i9LzcODrdP8mCfTRfGjfGoGAms4aW-zIpwAOzX0k\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:IzQpo2tlM7AfkkJBv4WCLQNz0EBvtR4WiNmTIIZOUF/0tqxg/J/CBinuMyjt4f7uJ54oGdAPWJHe64A2Z6H1CA==:"
+        ]
+      ]
+    },
+    {
+      "name": "under",
+      "kind": "request",
+      "about": "An instance's request under the incarnation it was offered, with its low-water mark.",
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "url": "https://Cal.Example:9443/api/sce-mesh/1/phone/a1",
+      "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+      "body": "a10102",
+      "created": 1763600020,
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:"
+        ],
+        [
+          "Sce-Mesh-Ack",
+          "3"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-Hold-Ms",
+          "0"
+        ],
+        [
+          "Sce-Mesh-Nonce",
+          "ICEiIyQlJicoKSorLC0uLw"
+        ],
+        [
+          "If-Match",
+          "\"7\""
+        ],
+        [
+          "Sce-Mesh-Mark",
+          "2"
+        ]
+      ],
+      "signed": [
+        [
+          "Sce-Mesh-Key",
+          "owEBIAYhWCADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuA"
+        ],
+        [
+          "Signature-Input",
+          "sce=(\"@method\" \"@target-uri\" \"content-digest\" \"sce-mesh-ack\" \"sce-mesh-epoch\" \"sce-mesh-hold-ms\" \"sce-mesh-nonce\" \"if-match\" \"sce-mesh-mark\");created=1763600020;keyid=\"vl3i9LzcODrdP8mCfTRfGjfGoGAms4aW-zIpwAOzX0k\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:mLvC1TjXQz+eoz5OfGzuuUovaYLN5lRUnHF0gx9x5qtVdF+uVFej3p2+K5nq7WRRUKvbDynWQYCki3begNBcDQ==:"
+        ]
+      ]
+    },
+    {
+      "name": "under_fresh",
+      "kind": "request",
+      "about": "The same request signing the value of the freshness step its server gave.",
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "url": "https://Cal.Example:9443/api/sce-mesh/1/phone/a1",
+      "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+      "body": "a10102",
+      "created": 1763600030,
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:"
+        ],
+        [
+          "Sce-Mesh-Ack",
+          "3"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-Hold-Ms",
+          "0"
+        ],
+        [
+          "Sce-Mesh-Nonce",
+          "ICEiIyQlJicoKSorLC0uLw"
+        ],
+        [
+          "If-Match",
+          "\"7\""
+        ],
+        [
+          "Sce-Mesh-Mark",
+          "2"
+        ],
+        [
+          "Sce-Mesh-Fresh",
+          "28333333.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ]
+      ],
+      "signed": [
+        [
+          "Sce-Mesh-Key",
+          "owEBIAYhWCADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuA"
+        ],
+        [
+          "Signature-Input",
+          "sce=(\"@method\" \"@target-uri\" \"content-digest\" \"sce-mesh-ack\" \"sce-mesh-epoch\" \"sce-mesh-fresh\" \"sce-mesh-hold-ms\" \"sce-mesh-nonce\" \"if-match\" \"sce-mesh-mark\");created=1763600030;keyid=\"vl3i9LzcODrdP8mCfTRfGjfGoGAms4aW-zIpwAOzX0k\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:r6o67vDYFSInBCFZT4a/07VCMwGjXU586T/ue6gktJPOyvt4Lt6rIbb4aAseopOolZG7/ijIC9sGih4y5ea0Cg==:"
+        ]
+      ]
+    },
+    {
+      "name": "mailbox",
+      "kind": "response",
+      "about": "A 200 that carries a closed client's mailbox, numbered from its first envelope.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 200,
+      "body": "a10203",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:4FwGRkUCPUWckvkXWO4MmmaE4qYSRWhPpNK2RE5YW6k=:"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-First",
+          "4"
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone",
+        "ack": "3",
+        "nonce": "AAECAwQFBgcICQoLDA0ODw"
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-first\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:ULiQQg69FxTihaWfs87Cg6Zkgt+xKoF7YW4OO2ucBeG0QhKREe0gKdE8cmdqvK2LO+INqt4Kyeuwq/S6iiWEBA==:"
+        ]
+      ]
+    },
+    {
+      "name": "offer",
+      "kind": "response",
+      "about": "The 200 that answers a join and offers an incarnation in its ETag.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 200,
+      "body": "",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ],
+        [
+          "ETag",
+          "\"7\""
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+        "ack": "0",
+        "nonce": "EBESExQVFhcYGRobHB0eHw"
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"etag\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:/Is+1wCJgVFFg0p7Sh7wpWrAj9TGlotL/QHaQ7y5R1BnOb2E87v/spABWvx/Rgw/TLerwbs14kdyPlbmARvMCg==:"
+        ]
+      ]
+    },
+    {
+      "name": "taken",
+      "kind": "response",
+      "about": "A 200 to a request under an incarnation, with an empty mailbox and the present value.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 200,
+      "body": "",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-Fresh",
+          "28333333.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+        "ack": "3",
+        "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "if_match": "\"7\""
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:iCM6cqxXix3YwdPamBx27eUvgHLVGQG0qs8WdSoa4Ktnhbx+e1FomGybZmFib1lmMKJmnA/4JYIkSDkA/JxpBQ==:"
+        ]
+      ]
+    },
+    {
+      "name": "fence",
+      "kind": "response",
+      "about": "The 412 that fences a request made under an incarnation the server no longer holds.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 412,
+      "body": "",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+        "ack": "3",
+        "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "if_match": "\"7\""
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:tm6XRD6AKWyIzX8zpDYOU0mT7V/gDE1YkCn/X6KrTfN7lqVpr5xGlaIE3SHuMISLErXTdLW4A/fJTFi4wncGAA==:"
+        ]
+      ]
+    },
+    {
+      "name": "refusal",
+      "kind": "response",
+      "about": "The 401 that refuses a request for its freshness and gives the present value.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 401,
+      "body": "",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ],
+        [
+          "Sce-Mesh-Fresh",
+          "28333333.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+        "ack": "3",
+        "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "if_match": "\"7\""
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:aPtsphyHz58ImJOwRE0WqYAy7EOVbdyy0TKqU+7KH8Klu5Qq22nxeHJYUJkC+UPP1UqqYnA3ujM9jUzbySHHAQ==:"
+        ]
+      ]
+    }
   ]
 }

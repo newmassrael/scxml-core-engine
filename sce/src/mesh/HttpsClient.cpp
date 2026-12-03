@@ -726,7 +726,7 @@ Client::Verdict Client::judge(const HttpsExchange &answer, const Mark &sent) {
         // SCE_MESH.md §mesh-22.9: under `verify:` a `200` is the server's
         // only when a key of the trust set signed it for this request.
         if (trusted_ && host_.crypto != nullptr) {
-            const Signatures::Answered answered{target_uri_, std::to_string(sent.ack), sent.nonce};
+            const Signatures::Answered answered{target_uri_, std::to_string(sent.ack), sent.nonce, std::nullopt};
             const auto refusal = Signatures::verifyResponse(*host_.crypto, *trusted_, answer.status, answer.headers,
                                                             answer.body, answered);
             if (refusal != Signatures::Refusal::None) {

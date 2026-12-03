@@ -11,6 +11,7 @@
 #include "mesh/transports/HttpsClient.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace SCE::Mesh::Https::Signatures {
 
@@ -343,34 +344,107 @@ void serializeParameters(const Parameters &parameters, std::string &out) {
     }
 }
 
-/// The components a response signature covers, given whether the response
-/// carries Sce-Mesh-First.
-std::vector<Component> responseComponents(bool hasFirst) {
-    std::vector<Component> covered = {
-        {"@status", false}, {lowered(kContentDigestHeader), false}, {lowered(kEpochHeader), false}};
-    if (hasFirst) {
-        covered.push_back({lowered(kFirstHeader), false});
+/// The value of `field` among `headers`; empty when the message does not
+/// carry it, and for a derived component, which no header carries.
+std::optional<std::string> readField(const std::vector<HttpsHeader> &headers, Field field) {
+    const char *header = headerName(field);
+    if (header == nullptr) {
+        return std::nullopt;
     }
-    covered.push_back({"@method", true});
-    covered.push_back({"@target-uri", true});
-    covered.push_back({lowered(kAckHeader), true});
-    covered.push_back({lowered(kNonceHeader), true});
+    return fieldValue(headers, header);
+}
+
+/// The components `signer`'s signature covers, in the table's order;
+/// `carried(field, ofRequest)` says whether the message carries a field, or,
+/// of a row read from the request a response answers, whether that request
+/// does.
+template <typename Carried> std::vector<Component> components(Signer signer, const Carried &carried) {
+    std::vector<Component> covered;
+    for (const Row &row : kTable) {
+        if (row.signer != signer || (row.when == When::Carried && !carried(row.field, row.ofRequest))) {
+            continue;
+        }
+        covered.push_back({componentName(row.field), row.ofRequest});
+    }
     return covered;
 }
 
-/// The components a request signature covers, given whether the request
-/// carries Sce-Mesh-Epoch.
-std::vector<Component> requestComponents(bool hasEpoch) {
-    std::vector<Component> covered = {{"@method", false},
-                                      {"@target-uri", false},
-                                      {lowered(kContentDigestHeader), false},
-                                      {lowered(kAckHeader), false}};
-    if (hasEpoch) {
-        covered.push_back({lowered(kEpochHeader), false});
+/// The field of the table whose component name is `name`.
+std::optional<Field> fieldNamed(const std::string &name) {
+    for (const Row &row : kTable) {
+        if (name == componentName(row.field)) {
+            return row.field;
+        }
     }
-    covered.push_back({lowered(kHoldHeader), false});
-    covered.push_back({lowered(kNonceHeader), false});
+    return std::nullopt;
+}
+
+/// The value of a component of the request `answered` sums up: `@method` and
+/// `@target-uri` derived, and the fields it carried.
+std::optional<std::string> answeredValue(const Answered &answered, Field field) {
+    if (field == Field::Method) {
+        return std::string("POST");
+    }
+    if (field == Field::TargetUri) {
+        return answered.targetUri;
+    }
+    if (field == Field::Ack) {
+        return answered.ack;
+    }
+    if (field == Field::Nonce) {
+        return answered.nonce;
+    }
+    if (field == Field::IfMatch) {
+        return answered.ifMatch;
+    }
+    return std::nullopt;
+}
+
+/// The components a response covers, given what it carries and the request
+/// it answers.
+std::vector<Component> responseComponents(const std::vector<HttpsHeader> &headers, const Answered &answered) {
+    return components(Signer::Response, [&](Field field, bool ofRequest) {
+        return ofRequest ? answeredValue(answered, field).has_value() : readField(headers, field).has_value();
+    });
+}
+
+/// The components a request covers, given what it carries.
+std::vector<Component> requestComponents(const std::vector<HttpsHeader> &headers) {
+    return components(Signer::Request, [&](Field field, bool) { return readField(headers, field).has_value(); });
+}
+
+/// Components and the values a signature base holds for them, in order.
+using Covered = std::vector<std::pair<Component, std::string>>;
+
+/// The values of a response's `expected` components: its status, its fields,
+/// and those of the request it answers. Empty when one is absent.
+std::optional<Covered> responseValues(const std::vector<Component> &expected, std::uint16_t status,
+                                      const std::vector<HttpsHeader> &headers, const Answered &answered) {
+    Covered covered;
+    for (const auto &component : expected) {
+        const auto named = fieldNamed(component.name);
+        if (!named) {
+            return std::nullopt;
+        }
+        std::optional<std::string> value;
+        if (*named == Field::Status && !component.req) {
+            value = std::to_string(status);
+        } else if (component.req) {
+            value = answeredValue(answered, *named);
+        } else {
+            value = readField(headers, *named);
+        }
+        if (!value) {
+            return std::nullopt;
+        }
+        covered.emplace_back(component, std::move(*value));
+    }
     return covered;
+}
+
+/// Whether `status` is one an answer is signed with.
+bool signedStatus(std::uint16_t status) {
+    return std::find(std::begin(kSignedStatuses), std::end(kSignedStatuses), status) != std::end(kSignedStatuses);
 }
 
 /// The parameter `name` of `parameters`, if it is there.
@@ -702,6 +776,76 @@ bool digestMatches(StandardHost::CoseCrypto &crypto, std::string_view field, con
     return false;
 }
 
+// ── The table ──
+
+const char *componentName(Field field) {
+    switch (field) {
+    case Field::Method:
+        return "@method";
+    case Field::TargetUri:
+        return "@target-uri";
+    case Field::Status:
+        return "@status";
+    case Field::ContentDigest:
+        return "content-digest";
+    case Field::Ack:
+        return "sce-mesh-ack";
+    case Field::Epoch:
+        return "sce-mesh-epoch";
+    case Field::First:
+        return "sce-mesh-first";
+    case Field::Fresh:
+        return "sce-mesh-fresh";
+    case Field::ETag:
+        return "etag";
+    case Field::Hold:
+        return "sce-mesh-hold-ms";
+    case Field::Nonce:
+        return "sce-mesh-nonce";
+    case Field::IfMatch:
+        return "if-match";
+    case Field::Mark:
+        return "sce-mesh-mark";
+    case Field::Joining:
+        return "sce-mesh-joining";
+    }
+    return "";
+}
+
+const char *headerName(Field field) {
+    switch (field) {
+    case Field::Method:
+    case Field::TargetUri:
+    case Field::Status:
+        return nullptr;
+    case Field::ContentDigest:
+        return kContentDigestHeader;
+    case Field::Ack:
+        return kAckHeader;
+    case Field::Epoch:
+        return kEpochHeader;
+    case Field::First:
+        return kFirstHeader;
+    case Field::Fresh:
+        return kFreshHeader;
+    case Field::ETag:
+        return kETagHeader;
+    case Field::Hold:
+        return kHoldHeader;
+    case Field::Nonce:
+        return kNonceHeader;
+    case Field::IfMatch:
+        return kIfMatchHeader;
+    case Field::Mark:
+        return kMarkHeader;
+    case Field::Joining:
+        return kJoiningHeader;
+    }
+    return nullptr;
+}
+
+// ── Verification ──
+
 const char *refusalText(Refusal refusal) {
     switch (refusal) {
     case Refusal::None:
@@ -720,14 +864,13 @@ const char *refusalText(Refusal refusal) {
     return "a signature that does not verify";
 }
 
-Refusal verifyResponse(StandardHost::CoseCrypto &crypto, const std::vector<TrustedKey> &trusted, std::uint16_t status,
-                       const std::vector<HttpsHeader> &headers, const Bytes &body, const Answered &answered) {
-    // SCE_MESH.md §mesh-22.9: the list a response's signature covers is the
-    // profile's, built here from what the response carries and never read
-    // from it; a signature of any other list is refused.
-    if (status != 200) {
-        return Refusal::Profile;
-    }
+namespace {
+
+/// Whether a response of `status` with `headers` and `body` carries a
+/// signature over exactly what kTable covers of what it carries, by a key of
+/// `trusted` chosen by `keyid`, answering `answered`.
+Refusal verifyAnswer(StandardHost::CoseCrypto &crypto, const std::vector<TrustedKey> &trusted, std::uint16_t status,
+                     const std::vector<HttpsHeader> &headers, const Bytes &body, const Answered &answered) {
     const auto digest = fieldValue(headers, kContentDigestHeader);
     if (!digest || !digestMatches(crypto, *digest, body)) {
         return Refusal::Digest;
@@ -747,7 +890,7 @@ Refusal verifyResponse(StandardHost::CoseCrypto &crypto, const std::vector<Trust
         return Refusal::Unsigned;
     }
     const Member &carried = input->second;
-    const std::vector<Component> expected = responseComponents(fieldValue(headers, kFirstHeader).has_value());
+    const std::vector<Component> expected = responseComponents(headers, answered);
     if (carried.items.size() != expected.size() || !parametersAre(carried.parameters, {"keyid", "alg", "tag"})) {
         return Refusal::Profile;
     }
@@ -765,32 +908,40 @@ Refusal verifyResponse(StandardHost::CoseCrypto &crypto, const std::vector<Trust
     if (signer == trusted.end()) {
         return Refusal::UnknownKey;
     }
-    std::vector<std::pair<Component, std::string>> covered;
-    for (const auto &component : expected) {
-        std::optional<std::string> value;
-        if (component.name == "@status") {
-            value = std::to_string(status);
-        } else if (component.name == "@method") {
-            value = "POST";
-        } else if (component.name == "@target-uri") {
-            value = answered.targetUri;
-        } else if (component.req && component.name == lowered(kAckHeader)) {
-            value = answered.ack;
-        } else if (component.req && component.name == lowered(kNonceHeader)) {
-            value = answered.nonce;
-        } else {
-            value = fieldValue(headers, component.name);
-        }
-        if (!value) {
-            return Refusal::Profile;
-        }
-        covered.emplace_back(component, std::move(*value));
+    const auto covered = responseValues(expected, status, headers, answered);
+    if (!covered) {
+        return Refusal::Profile;
     }
-    const std::string base = signatureBase(covered, serializeInnerList(carried.items, carried.parameters));
+    const std::string base = signatureBase(*covered, serializeInnerList(carried.items, carried.parameters));
     if (!crypto.ed25519Verify(signer->publicKey, Bytes(base.begin(), base.end()), signature->second.item.bare.bytes)) {
         return Refusal::Signature;
     }
     return Refusal::None;
+}
+
+}  // namespace
+
+Refusal verifyResponse(StandardHost::CoseCrypto &crypto, const std::vector<TrustedKey> &trusted, std::uint16_t status,
+                       const std::vector<HttpsHeader> &headers, const Bytes &body, const Answered &answered) {
+    // SCE_MESH.md §mesh-22.9: the list a response's signature covers is the
+    // profile's, built here from what the response carries and never read
+    // from it; a signature of any other list is refused. A 401 is signed only
+    // as the refusal of docs/adr/0117 D4, which verifyRefusal reads.
+    if (!signedStatus(status) || status == 401) {
+        return Refusal::Profile;
+    }
+    return verifyAnswer(crypto, trusted, status, headers, body, answered);
+}
+
+Refusal verifyRefusal(StandardHost::CoseCrypto &crypto, const std::vector<TrustedKey> &trusted, std::uint16_t status,
+                      const std::vector<HttpsHeader> &headers, const Bytes &body, const Answered &answered) {
+    // docs/adr/0117, D4: a refusal that gives a value is signed as a 200 is,
+    // and one of any other status, or without the value, is not a refusal of
+    // this profile.
+    if (status != 401 || !fieldValue(headers, kFreshHeader)) {
+        return Refusal::Profile;
+    }
+    return verifyAnswer(crypto, trusted, status, headers, body, answered);
 }
 
 // ── The request signer ──
@@ -852,8 +1003,8 @@ std::optional<std::vector<HttpsHeader>>
 RequestSigner::sign(const std::string &targetUri, const std::vector<HttpsHeader> &headers, std::int64_t created) const {
     // SCE_MESH.md §mesh-22.9: the `key` authenticator's request signature,
     // over the request's method, target, body digest, numbering, hold and
-    // nonce, made at `created`.
-    const std::vector<Component> expected = requestComponents(fieldValue(headers, kEpochHeader).has_value());
+    // nonce, and what else of the table it carries, made at `created`.
+    const std::vector<Component> expected = requestComponents(headers);
     std::vector<std::pair<Component, std::string>> covered;
     std::vector<Item> items;
     for (const auto &component : expected) {

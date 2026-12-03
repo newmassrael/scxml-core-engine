@@ -8,8 +8,10 @@
 // host's crypto (host/SodiumCoseCrypto.h):
 //   * RFC 9421 Appendix B.2.6, the Ed25519 example, signed byte for byte;
 //   * RFC 9530's Content-Digest example;
-//   * the request of tests/mesh/https_signature_cross_language.json signed
-//     into exactly the fields the Rust server verifies;
+//   * every request case of tests/mesh/https_signature_cross_language.json
+//     signed into exactly the fields the Rust server verifies, every response
+//     case the Rust server signed verified and refused when changed, and the
+//     cases held to cover every row of the signature table;
 //   * a client under `verify:` that takes nothing of a response whose
 //     Sce-Mesh-First or body was altered or that was replayed, acknowledges
 //     nothing and says so once (SCE_MESH.md section 16.7 row 19), and takes
@@ -24,6 +26,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -158,26 +161,188 @@ std::vector<HttpsHeader> headersOf(const nlohmann::json &list) {
     return out;
 }
 
+/// The cases of tests/mesh/https_signature_cross_language.json of `kind`.
+std::vector<nlohmann::json> casesOf(const std::string &kind) {
+    std::vector<nlohmann::json> out;
+    for (const auto &c : crossLanguageVector().at("cases")) {
+        if (c.at("kind").get<std::string>() == kind) {
+            out.push_back(c);
+        }
+    }
+    EXPECT_FALSE(out.empty()) << "the vector holds " << kind << " cases";
+    return out;
+}
+
+/// The request a response case answers.
+Sig::Answered answeredOf(const nlohmann::json &c) {
+    const auto &a = c.at("answered");
+    Sig::Answered answered{a.at("target_uri").get<std::string>(), a.at("ack").get<std::string>(),
+                           a.at("nonce").get<std::string>(), std::nullopt};
+    if (a.contains("if_match")) {
+        answered.ifMatch = a.at("if_match").get<std::string>();
+    }
+    return answered;
+}
+
+/// What the signature among `signedFields` covers, as its Signature-Input
+/// names it: each component's name, and whether it is read from the request a
+/// response answers (`;req`).
+std::vector<std::pair<std::string, bool>> coveredBy(const std::vector<HttpsHeader> &signedFields) {
+    std::vector<std::pair<std::string, bool>> out;
+    const auto input = Sig::parseDictionary(Sig::fieldValue(signedFields, Sig::kSignatureInputHeader).value_or(""));
+    EXPECT_TRUE(input.has_value());
+    if (!input) {
+        return out;
+    }
+    for (const auto &[label, member] : *input) {
+        if (label != Sig::kLabel) {
+            continue;
+        }
+        for (const auto &item : member.items) {
+            const bool req = item.parameters.size() == 1 && item.parameters.front().first == "req";
+            out.emplace_back(item.bare.text, req);
+        }
+    }
+    return out;
+}
+
 /// tests/mesh/https_signature_cross_language.json: the C++ client's signer,
-/// given the vector's seed, target, fields and moment, adds exactly the
-/// vector's fields, which the Rust server's verification takes
-/// (backends/rust/mesh/tests/https_signature_cross_language.rs). Red if the
-/// C++ request signature moves a byte away from the Rust one.
-TEST(HttpsSignatureTest, TheCrossLanguageRequestIsSignedByteForByte) {
+/// given each request case's seed, target, fields and moment, adds exactly the
+/// case's fields, which the Rust server's verification takes and the Rust
+/// signer writes (backends/rust/mesh/tests/https_signature_cross_language.rs).
+/// Red if the C++ request signature moves a byte away from the Rust one, the
+/// closed client's case included, or a row of kTable leaves its place.
+TEST(HttpsSignatureTest, EveryRequestCaseIsSignedByteForByte) {
     SCE::StandardHost::SodiumCoseCrypto crypto;
-    const auto v = crossLanguageVector();
-    EXPECT_EQ(Sig::normalizeTargetUri(v.at("url").get<std::string>()).value_or(""),
-              v.at("target_uri").get<std::string>());
-    auto signer = Sig::RequestSigner::make(crypto, fromHex(v.at("seed").get<std::string>()));
-    ASSERT_TRUE(signer.has_value());
-    EXPECT_EQ(signer->publicKey(), fromHex(v.at("public_key").get<std::string>()));
-    const auto headers = headersOf(v.at("headers"));
-    EXPECT_TRUE(Sig::digestMatches(crypto, *Sig::fieldValue(headers, Sig::kContentDigestHeader),
-                                   fromHex(v.at("body").get<std::string>())));
-    const auto signedFields =
-        signer->sign(v.at("target_uri").get<std::string>(), headers, v.at("created").get<std::int64_t>());
-    ASSERT_TRUE(signedFields.has_value());
-    EXPECT_EQ(*signedFields, headersOf(v.at("signed")));
+    ASSERT_TRUE(crypto.ready());
+    for (const auto &c : casesOf("request")) {
+        SCOPED_TRACE(c.at("name").get<std::string>());
+        EXPECT_EQ(Sig::normalizeTargetUri(c.at("url").get<std::string>()).value_or(""),
+                  c.at("target_uri").get<std::string>());
+        auto signer = Sig::RequestSigner::make(crypto, fromHex(c.at("seed").get<std::string>()));
+        ASSERT_TRUE(signer.has_value());
+        EXPECT_EQ(signer->publicKey(), fromHex(c.at("public_key").get<std::string>()));
+        const auto headers = headersOf(c.at("headers"));
+        const auto digest = Sig::fieldValue(headers, Sig::kContentDigestHeader);
+        ASSERT_TRUE(digest.has_value());
+        EXPECT_TRUE(Sig::digestMatches(crypto, *digest, fromHex(c.at("body").get<std::string>())));
+        const auto signedFields =
+            signer->sign(c.at("target_uri").get<std::string>(), headers, c.at("created").get<std::int64_t>());
+        ASSERT_TRUE(signedFields.has_value());
+        EXPECT_EQ(*signedFields, headersOf(c.at("signed")));
+    }
+}
+
+/// Every response case, which the Rust server signs byte for byte, verifies
+/// at the C++ client under the key its trust set knows by `key_id`: a 401
+/// as a refusal (verifyRefusal), any other as an answer (verifyResponse), and
+/// neither as the other. Red if the C++ verification builds another list than
+/// the Rust signer from what an answer carries (a 200 without Sce-Mesh-Epoch,
+/// an ETag, a Sce-Mesh-Fresh, the If-Match of the request), or takes an answer
+/// with a covered field changed, taken away, or answering another request.
+TEST(HttpsSignatureTest, EveryResponseCaseVerifiesAndAChangedOneIsRefused) {
+    SCE::StandardHost::SodiumCoseCrypto crypto;
+    ASSERT_TRUE(crypto.ready());
+    for (const auto &c : casesOf("response")) {
+        SCOPED_TRACE(c.at("name").get<std::string>());
+        const auto publicKey = crypto.ed25519PublicKey(fromHex(c.at("seed").get<std::string>()));
+        ASSERT_TRUE(publicKey.has_value());
+        ASSERT_EQ(*publicKey, fromHex(c.at("public_key").get<std::string>()));
+        const std::vector<Sig::TrustedKey> trusted = {{c.at("key_id").get<std::string>(), *publicKey}};
+        const auto status = c.at("status").get<std::uint16_t>();
+        const Bytes body = fromHex(c.at("body").get<std::string>());
+        const auto own = headersOf(c.at("headers"));
+        std::vector<HttpsHeader> headers = own;
+        for (const auto &field : headersOf(c.at("signed"))) {
+            headers.push_back(field);
+        }
+        const Sig::Answered answered = answeredOf(c);
+        const bool refusal = status == 401;
+        const auto verify = refusal ? Sig::verifyRefusal : Sig::verifyResponse;
+        const auto other = refusal ? Sig::verifyResponse : Sig::verifyRefusal;
+
+        EXPECT_EQ(verify(crypto, trusted, status, headers, body, answered), Sig::Refusal::None);
+        EXPECT_EQ(other(crypto, trusted, status, headers, body, answered), Sig::Refusal::Profile)
+            << "a refusal is read as a refusal and an answer as an answer";
+        EXPECT_EQ(verify(crypto, {}, status, headers, body, answered), Sig::Refusal::UnknownKey);
+
+        Sig::Answered anotherRequest = answered;
+        anotherRequest.nonce = "AAAAAAAAAAAAAAAAAAAAAA";
+        EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherRequest), Sig::Refusal::Signature)
+            << "an answer to another request";
+        Sig::Answered anotherIncarnation = answered;
+        anotherIncarnation.ifMatch = answered.ifMatch ? std::nullopt : std::optional<std::string>("\"8\"");
+        EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherIncarnation), Sig::Refusal::Profile)
+            << "an answer to a request made under another incarnation, or under none";
+        if (!refusal) {
+            const std::uint16_t otherStatus = status == 200 ? 412 : 200;
+            EXPECT_EQ(verify(crypto, trusted, otherStatus, headers, body, answered), Sig::Refusal::Signature)
+                << "another status";
+        }
+
+        // The last of the answer's own fields: its body's digest, or what it
+        // numbers, gives or offers.
+        const std::string last = own.back().first;
+        const bool isDigest = last == Sig::kContentDigestHeader;
+        std::vector<HttpsHeader> changed = headers;
+        std::vector<HttpsHeader> without;
+        for (auto &[name, value] : changed) {
+            if (name == last) {
+                value += "0";
+            }
+        }
+        for (const auto &field : headers) {
+            if (field.first != last) {
+                without.push_back(field);
+            }
+        }
+        EXPECT_EQ(verify(crypto, trusted, status, changed, body, answered),
+                  isDigest ? Sig::Refusal::Digest : Sig::Refusal::Signature)
+            << last << " changed";
+        EXPECT_EQ(verify(crypto, trusted, status, without, body, answered),
+                  isDigest ? Sig::Refusal::Digest : Sig::Refusal::Profile)
+            << last << " taken away";
+    }
+}
+
+/// Between them the cases cover every row of kTable, and each row covered
+/// when carried is left out by a case of its signer and each row covered
+/// always is covered by every case of it; every status of kSignedStatuses
+/// has a case. The Rust test holds TABLE to the same cases. Red if a row is
+/// added to the table without a case that covers it.
+TEST(HttpsSignatureTest, TheCasesCoverEveryRowOfTheTable) {
+    std::vector<std::pair<Sig::Signer, std::vector<std::pair<std::string, bool>>>> lists;
+    std::vector<std::uint16_t> statuses;
+    for (const auto &c : crossLanguageVector().at("cases")) {
+        const bool request = c.at("kind").get<std::string>() == "request";
+        if (!request) {
+            statuses.push_back(c.at("status").get<std::uint16_t>());
+        }
+        lists.emplace_back(request ? Sig::Signer::Request : Sig::Signer::Response,
+                           coveredBy(headersOf(c.at("signed"))));
+    }
+    for (const Sig::Row &row : Sig::kTable) {
+        const std::pair<std::string, bool> component{Sig::componentName(row.field), row.ofRequest};
+        SCOPED_TRACE(component.first + (row.ofRequest ? ";req" : ""));
+        std::size_t cases = 0;
+        std::size_t covering = 0;
+        for (const auto &[signer, list] : lists) {
+            if (signer != row.signer) {
+                continue;
+            }
+            ++cases;
+            covering += std::find(list.begin(), list.end(), component) != list.end() ? 1 : 0;
+        }
+        EXPECT_GT(covering, 0u) << "a case covers it";
+        if (row.when == Sig::When::Always) {
+            EXPECT_EQ(covering, cases) << "every case of its signer covers it";
+        } else {
+            EXPECT_LT(covering, cases) << "a case of its signer leaves it out";
+        }
+    }
+    for (const auto status : Sig::kSignedStatuses) {
+        EXPECT_TRUE(std::find(statuses.begin(), statuses.end(), status) != statuses.end()) << status;
+    }
 }
 
 // ── The client ──
