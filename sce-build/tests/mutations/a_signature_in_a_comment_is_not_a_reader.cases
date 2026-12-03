@@ -54,9 +54,9 @@ mutation_targets sce-build/tests/workflow_trigger_coverage.rs
 
 mutation_case "the detector reads the file's prose as well as its code" <<'PY'
 edit("sce-build/tests/workflow_trigger_coverage.rs",
-     """fn inputs_outgrow_a_filter(src: &str, helpers: &BTreeSet<String>) -> bool {
+     """fn inputs_outgrow_a_filter(src: &str, reach: &Reach<'_>) -> bool {
     let code = code_only(src);""",
-     """fn inputs_outgrow_a_filter(src: &str, helpers: &BTreeSet<String>) -> bool {
+     """fn inputs_outgrow_a_filter(src: &str, reach: &Reach<'_>) -> bool {
     let code = src.to_string();""")
 PY
 

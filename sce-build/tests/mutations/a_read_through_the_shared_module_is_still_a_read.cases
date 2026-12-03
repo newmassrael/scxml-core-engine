@@ -34,15 +34,18 @@ mutation_targets sce-build/tests/common/rust_source.rs
 # before this round, so a repair that derived the helpers and then forgot to
 # ask them is caught here.
 #
-# The set is bound and dropped rather than removed from the signature: taking
-# the parameter away leaves it unused, `-D warnings` refuses the tree, and the
-# case reports INCONCLUSIVE instead of a red. That is how this one first came
-# back — discriminator ① of the same family as the import deletions.
+# The shared arm is emptied at its predicate rather than removed: taking it
+# away leaves the field unread, `-D warnings` refuses the tree, and the case
+# reports INCONCLUSIVE instead of a red. That is how this one first came back —
+# discriminator ① of the same family as the import deletions. No helper is
+# named by the empty string, so the arm still runs and never answers yes. The
+# library arm beside it stays: it is a different door, measured by the
+# library rows in the test file.
 
 mutation_case "the detector reads the test's own source and nothing else" <<'PY'
 edit("sce-build/tests/workflow_trigger_coverage.rs",
-     "    tree_wide_reads(&code) > 0 || helpers.iter().any(|h| names_ident(&code, h))",
-     "    let _ = helpers;\n    tree_wide_reads(&code) > 0")
+     "        || reach.shared.iter().any(|h| names_ident(&code, h))",
+     "        || reach.shared.iter().any(|h| h.is_empty())")
 PY
 
 # ── A wrapper is the next shape of a module written to be the one reader ──
@@ -127,14 +130,19 @@ PY
 #
 # Capturing it as well puts a private word into the set a test is matched
 # against, and attributes one read to two names — which is what turns the
-# equality below into something a double count can satisfy.
+# equality below into something a double count can satisfy. Since the walk
+# also follows the braces between functions, resuming inside a body leaves
+# that body's closing brace closing nothing the walk opened, and the walk
+# refuses the file outright: the red arrives earlier, for the same mistake.
 
 mutation_case "a nested function is registered beside the one holding it" <<'PY'
 edit("sce-build/tests/workflow_trigger_coverage.rs",
-     """        out.push((name, c[open + 1..close].iter().collect()));
-        i = close + 1;""",
-     """        out.push((name, c[open + 1..close].iter().collect()));
-        i = open + 1;""")
+     """                name,
+            });
+            i = close + 1;""",
+     """                name,
+            });
+            i = open + 1;""")
 PY
 
 # ── The module is what its own declaration says it is ──────────────

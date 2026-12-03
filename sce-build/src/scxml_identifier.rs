@@ -89,13 +89,14 @@
 //! answers a different number on every machine, because it counts whatever
 //! the last build wrote.
 //!
-//! ⚠ The enumeration is NAMED here and spelled only in that test, and the
-//! asymmetry is required rather than stylistic:
-//! `workflow_trigger_coverage::no_library_this_suite_links_reads_past_a_filter_unattributed`
-//! refuses a tree-wide read signature appearing in a LIBRARY source, because
-//! a test that calls into one inherits its input set while the detector
-//! follows only the module tree a test declares. Writing the command back
-//! into this paragraph reddens that gate — measured 2026-09-14, by doing it.
+//! ⚠ The enumeration is NAMED here and spelled only in that test. A library
+//! source that spells a tree-wide read signature in its code must hold it
+//! inside a function, so that a test calling into it inherits the input set
+//! by that function's name:
+//! `workflow_trigger_coverage::every_tree_wide_read_in_a_linked_library_sits_inside_a_named_function`.
+//! Until 2026-12-03 that gate read raw text, and writing the command back
+//! into this paragraph reddened it (measured 2026-09-14, by doing it); it now
+//! reads code, so a comment no longer trips it.
 //!
 //! # A third grammar: the names the generated code spells
 //!

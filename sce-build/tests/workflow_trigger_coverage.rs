@@ -28,9 +28,10 @@
 // which makes it one of the gates it describes; it is registered below
 // and runs beside `roadmap_marker_gate` in the same unfiltered workflow.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 mod common;
 use common::rust_source::{code_mask, code_only, continues_ident};
@@ -568,7 +569,46 @@ fn names_ident(text: &str, ident: &str) -> bool {
     })
 }
 
-/// Every function in one module source, paired with the text of its body.
+/// Every function in one module source, paired with the text of its body:
+/// [`fn_items`] with only what the shared module's derivation asks of it.
+fn fn_bodies(code: &str, mask: &str) -> Vec<(String, String)> {
+    fn_items(code, mask)
+        .into_iter()
+        .map(|item| (item.name, item.body))
+        .collect()
+}
+
+/// One outermost function of a source, with what a caller in another file
+/// needs to name it.
+struct FnItem {
+    name: String,
+    /// The body as code, literals kept: where a read's signature is spelled.
+    body: String,
+    /// The same body with its literals blanked: where a call is spelled.
+    body_mask: String,
+    /// The inline `mod NAME { .. }` blocks around it, outermost first.
+    inline: Vec<String>,
+    /// The type, and the trait, of the `impl` (or `trait`) block around it.
+    owners: Vec<String>,
+    /// Takes `self`, so `value.name(..)` calls it.
+    method: bool,
+    /// Callable from outside its module: declared `pub` in any form, or a
+    /// trait's, which is as visible as the trait.
+    public: bool,
+}
+
+/// A brace the walk is inside of, as far as naming an item goes.
+enum Block {
+    /// `mod NAME { .. }`: its functions sit one module further down.
+    Module(String),
+    /// `impl [Trait for] Type { .. }` or `trait Name { .. }`: the names a
+    /// path qualifies its functions by, and whether it is a trait's.
+    Owner { names: Vec<String>, of_trait: bool },
+    /// Any other brace: a struct, an enum, a `const` block.
+    Other,
+}
+
+/// Every function in one module source, with its body and what encloses it.
 ///
 /// The structure is read off the MASK and the body sliced out of the code
 /// at the same offsets, because a `{` inside a string literal is data: a
@@ -580,7 +620,12 @@ fn names_ident(text: &str, ident: &str) -> bool {
 /// Outermost only. A nested `fn` is not a name a test can call, and
 /// attributing its read to both itself and the body it sits in would count
 /// one read twice — which is exactly what the equality below measures.
-fn fn_bodies(code: &str, mask: &str) -> Vec<(String, String)> {
+///
+/// The braces between functions are followed too, so that each function
+/// knows the inline module and the `impl` it sits in: the names another
+/// file has to spell to reach it. A `}` that closes nothing the walk
+/// opened, or a block still open at the end, is the same hard error.
+fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
     let c: Vec<char> = code.chars().collect();
     let m: Vec<char> = mask.chars().collect();
     assert_eq!(
@@ -592,64 +637,316 @@ fn fn_bodies(code: &str, mask: &str) -> Vec<(String, String)> {
         c.len()
     );
 
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut out: Vec<FnItem> = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
     let mut i = 0usize;
     while i < m.len() {
-        let Some(after_kw) = keyword_at(&m, i, "fn") else {
-            i += 1;
-            continue;
-        };
-        let mut j = after_kw;
-        while j < m.len() && m[j].is_whitespace() {
-            j += 1;
-        }
-        let start = j;
-        while j < m.len() && continues_ident(m[j]) {
-            j += 1;
-        }
-        if j == start {
-            i += 1;
-            continue;
-        }
-        let name: String = m[start..j].iter().collect();
-
-        // A declaration without a body ends at the `;` before any brace.
-        let Some(open) = m[j..]
-            .iter()
-            .position(|c| *c == '{' || *c == ';')
-            .map(|k| j + k)
-            .filter(|k| m[*k] == '{')
-        else {
-            i = j;
-            continue;
-        };
-
-        let mut depth = 0usize;
-        let mut k = open;
-        let close = loop {
-            match m[k] {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break k;
-                    }
-                }
-                _ => {}
+        if let Some(after_kw) = keyword_at(&m, i, "fn") {
+            let start = skip_whitespace(&m, after_kw);
+            let end = ident_end(&m, start);
+            if end == start {
+                i += 1;
+                continue;
             }
-            k += 1;
-            assert!(
-                k < m.len(),
-                "the body of `fn {name}` never closes: the mask still carries a \
-                 brace that belongs to a literal, so the structure being read \
-                 is not the file's"
-            );
-        };
+            let name: String = m[start..end].iter().collect();
 
-        out.push((name, c[open + 1..close].iter().collect()));
-        i = close + 1;
+            // A declaration without a body ends at the `;` before any brace.
+            let Some(open) = block_opening(&m, end) else {
+                i = end;
+                continue;
+            };
+
+            let mut depth = 0usize;
+            let mut k = open;
+            let close = loop {
+                match m[k] {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break k;
+                        }
+                    }
+                    _ => {}
+                }
+                k += 1;
+                assert!(
+                    k < m.len(),
+                    "the body of `fn {name}` never closes: the mask still carries a \
+                     brace that belongs to a literal, so the structure being read \
+                     is not the file's"
+                );
+            };
+
+            let (owners, of_trait) = blocks
+                .iter()
+                .rev()
+                .find_map(|block| match block {
+                    Block::Owner { names, of_trait } => Some((names.clone(), *of_trait)),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            out.push(FnItem {
+                inline: blocks
+                    .iter()
+                    .filter_map(|block| match block {
+                        Block::Module(module) => Some(module.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                owners,
+                method: receives_self(&m[end..open]),
+                public: of_trait || declared_public(&m, i),
+                body: c[open + 1..close].iter().collect(),
+                body_mask: m[open + 1..close].iter().collect(),
+                name,
+            });
+            i = close + 1;
+            continue;
+        }
+        if let Some(after_kw) = keyword_at(&m, i, "impl") {
+            match block_opening(&m, after_kw) {
+                Some(open) => {
+                    let names = impl_owners(&m[after_kw..open]);
+                    let of_trait = names.len() > 1;
+                    blocks.push(Block::Owner { names, of_trait });
+                    i = open + 1;
+                }
+                None => i = after_kw,
+            }
+            continue;
+        }
+        if let Some(after_kw) = keyword_at(&m, i, "trait") {
+            let start = skip_whitespace(&m, after_kw);
+            let end = ident_end(&m, start);
+            match block_opening(&m, after_kw) {
+                Some(open) if end > start => {
+                    blocks.push(Block::Owner {
+                        names: vec![m[start..end].iter().collect()],
+                        of_trait: true,
+                    });
+                    i = open + 1;
+                }
+                _ => i = after_kw,
+            }
+            continue;
+        }
+        if let Some(after_kw) = keyword_at(&m, i, "mod") {
+            let start = skip_whitespace(&m, after_kw);
+            let end = ident_end(&m, start);
+            let brace = skip_whitespace(&m, end);
+            if end > start && m.get(brace) == Some(&'{') {
+                blocks.push(Block::Module(m[start..end].iter().collect()));
+                i = brace + 1;
+            } else {
+                i = after_kw;
+            }
+            continue;
+        }
+        match m[i] {
+            '{' => blocks.push(Block::Other),
+            '}' => assert!(
+                blocks.pop().is_some(),
+                "a `}}` at character {i} closes no block the walk opened: the mask \
+                 still carries a brace that belongs to a literal, so the structure \
+                 being read is not the file's"
+            ),
+            _ => {}
+        }
+        i += 1;
     }
+    assert!(
+        blocks.is_empty(),
+        "{} block(s) never close: the mask still carries a brace that belongs \
+         to a literal, so the structure being read is not the file's",
+        blocks.len()
+    );
     out
+}
+
+/// Where the block an item opens at or after `from` starts: the first `{`,
+/// unless a `;` ends the item first.
+fn block_opening(m: &[char], from: usize) -> Option<usize> {
+    m[from..]
+        .iter()
+        .position(|c| *c == '{' || *c == ';')
+        .map(|k| from + k)
+        .filter(|k| m[*k] == '{')
+}
+
+/// The first character at or after `from` that is not whitespace.
+fn skip_whitespace(s: &[char], from: usize) -> usize {
+    let mut j = from;
+    while j < s.len() && s[j].is_whitespace() {
+        j += 1;
+    }
+    j
+}
+
+/// Where the whitespace that ends at `end` starts.
+fn skip_whitespace_back(s: &[char], end: usize) -> usize {
+    let mut j = end;
+    while j > 0 && s[j - 1].is_whitespace() {
+        j -= 1;
+    }
+    j
+}
+
+/// Where the identifier that starts at `from` ends.
+fn ident_end(s: &[char], from: usize) -> usize {
+    let mut j = from;
+    while j < s.len() && continues_ident(s[j]) {
+        j += 1;
+    }
+    j
+}
+
+/// Past the `<..>` that opens at `from`. The `>` of a `->` closes nothing.
+fn past_angles(s: &[char], from: usize) -> usize {
+    let mut depth = 0usize;
+    let mut k = from;
+    while k < s.len() {
+        match s[k] {
+            '<' => depth += 1,
+            '>' if k > 0 && s[k - 1] == '-' => {}
+            '>' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return k + 1;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    s.len()
+}
+
+/// The names an `impl` header gives its functions' paths: the type, and
+/// the trait when it is `impl Trait for Type`.
+fn impl_owners(header: &[char]) -> Vec<String> {
+    let mut j = skip_whitespace(header, 0);
+    if header.get(j) == Some(&'<') {
+        j = past_angles(header, j);
+    }
+    let rest = &header[j..];
+    let mut depth = 0usize;
+    let mut end = rest.len();
+    let mut for_at = None;
+    let mut k = 0usize;
+    while k < rest.len() {
+        match rest[k] {
+            '<' => depth += 1,
+            '>' if k > 0 && rest[k - 1] == '-' => {}
+            '>' => depth = depth.saturating_sub(1),
+            _ if depth == 0 && keyword_at(rest, k, "where").is_some() => {
+                end = k;
+                break;
+            }
+            _ if depth == 0 && for_at.is_none() && keyword_at(rest, k, "for").is_some() => {
+                for_at = Some(k);
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    match for_at {
+        Some(at) => [owner_name(&rest[at + 3..end]), owner_name(&rest[..at])]
+            .into_iter()
+            .flatten()
+            .collect(),
+        None => owner_name(&rest[..end]).into_iter().collect(),
+    }
+}
+
+/// The last segment of the type path `part` spells: `Judge` of
+/// `&'a mut crate::seams::Judge<'_>`.
+fn owner_name(part: &[char]) -> Option<String> {
+    let text: String = part.iter().collect();
+    let mut t = text.trim().trim_start_matches(['!', '&']).trim_start();
+    if let Some(lifetime) = t.strip_prefix('\'') {
+        t = lifetime.trim_start_matches(continues_ident).trim_start();
+    }
+    for qualifier in ["mut ", "dyn "] {
+        if let Some(rest) = t.strip_prefix(qualifier) {
+            t = rest.trim_start();
+        }
+    }
+    let path: String = t
+        .chars()
+        .take_while(|c| continues_ident(*c) || *c == ':')
+        .collect();
+    path.rsplit("::")
+        .find(|segment| !segment.is_empty())
+        .map(str::to_string)
+}
+
+/// Whether a signature's first parameter is `self` in any of its forms.
+fn receives_self(signature: &[char]) -> bool {
+    let mut j = skip_whitespace(signature, 0);
+    if signature.get(j) == Some(&'<') {
+        j = past_angles(signature, j);
+    }
+    let Some(open) = signature[j..].iter().position(|c| *c == '(').map(|k| j + k) else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let mut end = open + 1;
+    while end < signature.len() {
+        match signature[end] {
+            '(' | '[' | '<' => depth += 1,
+            '>' if signature[end - 1] == '-' => {}
+            ')' | ']' | '>' if depth > 0 => depth -= 1,
+            ')' | ',' if depth == 0 => break,
+            _ => {}
+        }
+        end += 1;
+    }
+    let first: String = signature[open + 1..end].iter().collect();
+    names_ident(&first, "self")
+}
+
+/// Whether the `fn` at `fn_at` is declared `pub` in any form, past the
+/// qualifiers that may stand between the two.
+fn declared_public(m: &[char], fn_at: usize) -> bool {
+    let mut end = fn_at;
+    loop {
+        end = skip_whitespace_back(m, end);
+        if end > 0 && m[end - 1] == ')' {
+            // `pub(crate)`, `pub(super)`, `pub(in path)`.
+            let mut depth = 0usize;
+            let mut k = end;
+            while k > 0 {
+                k -= 1;
+                match m[k] {
+                    ')' => depth += 1,
+                    '(' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let close = skip_whitespace_back(m, k);
+            let mut start = close;
+            while start > 0 && continues_ident(m[start - 1]) {
+                start -= 1;
+            }
+            return m[start..close].iter().collect::<String>() == "pub";
+        }
+        let mut start = end;
+        while start > 0 && continues_ident(m[start - 1]) {
+            start -= 1;
+        }
+        let word: String = m[start..end].iter().collect();
+        match word.as_str() {
+            // An `extern` ABI's literal is blanked, so it reads as whitespace.
+            "const" | "async" | "unsafe" | "extern" => end = start,
+            _ => return word == "pub",
+        }
+    }
 }
 
 /// Whether the word `kw` starts at `i`, and where it ends if so.
@@ -841,16 +1138,40 @@ fn shared_module_sources() -> Vec<(String, String)> {
 /// one is one, because the caller's caller gets the same input set and a
 /// thin wrapper is the obvious next shape of a module written to be the
 /// single reader.
-fn tree_wide_helpers(sources: &[(String, String)]) -> BTreeSet<String> {
+///
+/// A helper that calls a linked library's reader by a name it can be called
+/// by is one too: the module is test code, and it links the library like
+/// the test does (see `library_helpers` for which names those are).
+fn tree_wide_helpers(
+    sources: &[(String, String)],
+    library: &BTreeSet<LibraryFn>,
+) -> BTreeSet<String> {
     let bodies: Vec<(String, String)> = sources
         .iter()
         .flat_map(|(_, text)| fn_bodies(&code_only(text), &code_mask(text)))
+        .collect();
+
+    let calling_a_library: Vec<String> = sources
+        .iter()
+        .flat_map(|(name, text)| {
+            let mask = code_mask(text);
+            let site = test_site(name, &mask);
+            fn_items(&code_only(text), &mask)
+                .into_iter()
+                .filter(|item| {
+                    let said = mentions(&item.body_mask);
+                    library.iter().any(|helper| reaches(&site, &said, helper))
+                })
+                .map(|item| item.name)
+                .collect::<Vec<_>>()
+        })
         .collect();
 
     let mut marked: BTreeSet<String> = bodies
         .iter()
         .filter(|(_, body)| tree_wide_reads(body) > 0)
         .map(|(name, _)| name.clone())
+        .chain(calling_a_library)
         .collect();
 
     loop {
@@ -885,9 +1206,49 @@ fn tree_wide_helpers(sources: &[(String, String)]) -> BTreeSet<String> {
 /// from a detector that reads call sites only. That direction is the quiet
 /// one — the registry would then call a needed entry `stale` and invite
 /// somebody to delete it — so the helpers are derived rather than listed.
-fn inputs_outgrow_a_filter(src: &str, helpers: &BTreeSet<String>) -> bool {
+///
+/// A call into a linked library counts the same way, by the names that
+/// library's modules give its readers (`library_helpers`). A test that runs
+/// the `sce-codegen` binary reaches library code through its arguments
+/// instead, which no name in its source shows: see `library_helpers` for
+/// that limit and what was checked against it.
+fn inputs_outgrow_a_filter(src: &str, reach: &Reach<'_>) -> bool {
     let code = code_only(src);
-    tree_wide_reads(&code) > 0 || helpers.iter().any(|h| names_ident(&code, h))
+    tree_wide_reads(&code) > 0
+        || reach.shared.iter().any(|h| names_ident(&code, h))
+        || reaches_a_library_reader(src, reach.library)
+}
+
+/// Every name a test can reach a read past a filter through.
+struct Reach<'a> {
+    /// The shared module's helpers, by bare name: that module is compiled
+    /// into the test, so its names are the test's own.
+    shared: BTreeSet<String>,
+    /// The linked libraries' readers, by the names their modules give them.
+    library: &'a BTreeSet<LibraryFn>,
+}
+
+/// Where a test-side source sits: no module of a library, so its `crate`,
+/// `self` and `super` resolve to none, and no file of one, so no bare name
+/// it spells is a library's.
+fn test_site(name: &str, mask: &str) -> Site {
+    Site {
+        file: format!("tests/{name}"),
+        module: None,
+        uses: use_entries(mask),
+    }
+}
+
+/// Whether a test-side source calls any of `library` by a name it can be
+/// called by from there.
+fn reaches_a_library_reader(src: &str, library: &BTreeSet<LibraryFn>) -> bool {
+    if library.is_empty() {
+        return false;
+    }
+    let mask = code_mask(src);
+    let site = test_site("", &mask);
+    let said = mentions(&mask);
+    library.iter().any(|helper| reaches(&site, &said, helper))
 }
 
 fn integration_test_sources() -> Vec<(String, String)> {
@@ -1197,10 +1558,14 @@ fn the_pre_push_hook_runs_every_unfilterable_gate() {
 
 #[test]
 fn the_registry_lists_every_gate_whose_inputs_outgrow_a_filter() {
-    let helpers = tree_wide_helpers(&shared_module_sources());
+    let readers = &library().helpers;
+    let reach = Reach {
+        shared: tree_wide_helpers(&shared_module_sources(), readers),
+        library: readers,
+    };
     let detected: BTreeSet<String> = integration_test_sources()
         .into_iter()
-        .filter(|(_, src)| inputs_outgrow_a_filter(src, &helpers))
+        .filter(|(_, src)| inputs_outgrow_a_filter(src, &reach))
         .map(|(stem, _)| stem)
         .collect();
     let registered: BTreeSet<String> = UNFILTERABLE_GATES.iter().map(|s| s.to_string()).collect();
@@ -1324,7 +1689,11 @@ fn the_detector_reads_the_code_and_not_the_prose() {
 
     // No helpers: every row here is about what the file itself spells, and
     // handing the detector a set would let a row pass on the other arm.
-    let none = BTreeSet::new();
+    let no_library = BTreeSet::new();
+    let none = Reach {
+        shared: BTreeSet::new(),
+        library: &no_library,
+    };
     for (src, expected, what) in cases {
         assert_eq!(
             inputs_outgrow_a_filter(src, &none),
@@ -1386,7 +1755,8 @@ fn shared_module_fixture() -> Vec<(String, String)> {
 /// a suite that drops its own `read_dir` in favour of the shared reader.
 #[test]
 fn a_read_reached_through_the_shared_module_is_still_a_read() {
-    let helpers = tree_wide_helpers(&shared_module_fixture());
+    let no_library = BTreeSet::new();
+    let helpers = tree_wide_helpers(&shared_module_fixture(), &no_library);
     let expected: BTreeSet<String> = ["every_text", "outer", "texts"]
         .iter()
         .map(|s| s.to_string())
@@ -1432,9 +1802,13 @@ fn a_read_reached_through_the_shared_module_is_still_a_read() {
          measuring one direction as soon as either side empties"
     );
 
+    let reach = Reach {
+        shared: helpers,
+        library: &no_library,
+    };
     for (src, expected, what) in cases {
         assert_eq!(
-            inputs_outgrow_a_filter(src, &helpers),
+            inputs_outgrow_a_filter(src, &reach),
             *expected,
             "{what}: the detector answered {} for:\n{src}",
             !expected
@@ -1453,12 +1827,7 @@ fn a_read_reached_through_the_shared_module_is_still_a_read() {
 #[test]
 fn every_tree_wide_read_in_the_shared_module_sits_inside_a_helper() {
     for (name, text) in shared_module_sources() {
-        let code = code_only(&text);
-        let whole = tree_wide_reads(&code);
-        let attributed: usize = fn_bodies(&code, &code_mask(&text))
-            .iter()
-            .map(|(_, body)| tree_wide_reads(body))
-            .sum();
+        let (whole, attributed) = attribution(&text);
         assert_eq!(
             whole, attributed,
             "{name} spells {whole} read(s) past a filter and the walk \
@@ -1553,60 +1922,1084 @@ fn rust_sources_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The third door, and it is measured shut rather than assumed shut.
+// ── Library functions, named the way the language names them ────────
+
+/// What one stretch of masked code names, read once so that asking it about
+/// a function is a lookup rather than another scan.
+#[derive(Default)]
+struct Mentions {
+    /// Every identifier, wherever it stands.
+    words: BTreeSet<String>,
+    /// Each `a::b::name`, as its qualifier (`[a, b]`) and its last name.
+    paths: Vec<(Vec<String>, String)>,
+    /// Each `value.name(` and `value.name::<`: a method called by name.
+    methods: BTreeSet<String>,
+}
+
+/// What `mask` names. A literal is blanked in the mask, so a function's name
+/// spelled inside a string is not a call of it.
+fn mentions(mask: &str) -> Mentions {
+    let m: Vec<char> = mask.chars().collect();
+    let mut said = Mentions::default();
+    let mut i = 0usize;
+    while i < m.len() {
+        if !continues_ident(m[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i = ident_end(&m, start);
+        if m[start].is_numeric() {
+            continue;
+        }
+        let word: String = m[start..i].iter().collect();
+        let before = skip_whitespace_back(&m, start);
+        if before >= 2 && m[before - 1] == ':' && m[before - 2] == ':' {
+            let qualifier = qualifier_of(&m, before - 2);
+            if !qualifier.is_empty() {
+                said.paths.push((qualifier, word.clone()));
+            }
+        } else if before >= 1 && m[before - 1] == '.' && (before < 2 || m[before - 2] != '.') {
+            let next = skip_whitespace(&m, i);
+            if m.get(next) == Some(&'(') || m[next..].starts_with(&[':', ':']) {
+                said.methods.insert(word.clone());
+            }
+        }
+        said.words.insert(word);
+    }
+    said
+}
+
+/// The path segments written before the `::` at `colons`, nearest last.
 ///
-/// A test target's inputs are whatever its code reaches: its own source
-/// (matched directly), the module tree it declares (attributed above), and
-/// the libraries it links. Measured 2026-09-03 over 130 files — this
-/// crate's 96 and the 34 in the two crates its manifest binds by path —
-/// the signature appears in NONE of them, so no library call is a read
-/// past a filter today.
+/// A segment closed by `>` (`<T as Trait>::name`, `Vec::<u8>::new`) ends
+/// the walk: the type inside the brackets is not read, and the `>` stands
+/// for it, which no qualifier a file can bind matches.
+fn qualifier_of(m: &[char], colons: usize) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut at = colons;
+    loop {
+        let end = skip_whitespace_back(m, at);
+        if end > 0 && m[end - 1] == '>' {
+            segments.push(">".to_string());
+            break;
+        }
+        let mut start = end;
+        while start > 0 && continues_ident(m[start - 1]) {
+            start -= 1;
+        }
+        if start == end {
+            break;
+        }
+        segments.push(m[start..end].iter().collect());
+        let before = skip_whitespace_back(m, start);
+        if before >= 2 && m[before - 1] == ':' && m[before - 2] == ':' {
+            at = before - 2;
+        } else {
+            break;
+        }
+    }
+    segments.reverse();
+    segments
+}
+
+/// One name a `use` item binds.
+struct UseEntry {
+    /// The path it names, braces and `self` resolved away.
+    path: Vec<String>,
+    /// The name it binds in the file: the path's last segment, its `as`
+    /// rename, or `*` for a glob, which binds every public name of `path`.
+    bound: String,
+}
+
+/// Every name the `use` items of one source bind, read off its mask.
 ///
-/// It is asserted rather than attributed on purpose, and the reason is
-/// what makes it a gate instead of scaffolding: attribution over an empty
-/// population measures nothing and no mutation can redden it, while THIS
-/// can be reddened by putting a read into any one of the 130 files. When
-/// it fires, the repair is to bring that crate into the walk above — not
-/// to delete the read, and not to add the file to an exemption list.
+/// A `use` inside a function body binds only there; it is read as the
+/// file's, which can only over-report.
+fn use_entries(mask: &str) -> Vec<UseEntry> {
+    let m: Vec<char> = mask.chars().collect();
+    let mut entries = Vec::new();
+    let mut i = 0usize;
+    while i < m.len() {
+        let Some(after_kw) = keyword_at(&m, i, "use") else {
+            i += 1;
+            continue;
+        };
+        let mut depth = 0usize;
+        let mut end = after_kw;
+        while end < m.len() {
+            match m[end] {
+                '{' => depth += 1,
+                '}' if depth == 0 => break,
+                '}' => depth -= 1,
+                ';' if depth == 0 => break,
+                _ => {}
+            }
+            end += 1;
+        }
+        let tree = m[after_kw..end]
+            .iter()
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        parse_use_tree(&tree, &[], &mut entries);
+        i = end;
+    }
+    entries
+}
+
+/// Flatten one use tree, under `prefix`, into the names it binds.
+fn parse_use_tree(tree: &str, prefix: &[String], entries: &mut Vec<UseEntry>) {
+    let tree = tree.trim();
+    if let Some(open) = tree.find('{') {
+        let mut path = prefix.to_vec();
+        path.extend(path_segments(tree[..open].trim_end().trim_end_matches(':')));
+        let inner = tree[open + 1..].trim_end();
+        let inner = inner.strip_suffix('}').unwrap_or(inner);
+        for part in split_top_level(inner) {
+            parse_use_tree(part, &path, entries);
+        }
+        return;
+    }
+    let (spelled, rename) = match tree.split_once(" as ") {
+        Some((spelled, rename)) => (spelled, Some(rename.trim())),
+        None => (tree, None),
+    };
+    let mut path = prefix.to_vec();
+    path.extend(path_segments(spelled));
+    let Some(last) = path.pop() else {
+        return;
+    };
+    let bound = if last == "*" {
+        last
+    } else if last == "self" {
+        let Some(module) = path.last() else {
+            return;
+        };
+        rename.unwrap_or(module.as_str()).to_string()
+    } else {
+        let bound = rename.unwrap_or(last.as_str()).to_string();
+        path.push(last);
+        bound
+    };
+    entries.push(UseEntry { path, bound });
+}
+
+/// The items of a brace list, split at its own commas and not a nested one's.
+fn split_top_level(list: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (at, c) in list.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&list[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&list[start..]);
+    parts
+        .into_iter()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// The segments of a path as written, a leading `::` dropped.
+fn path_segments(path: &str) -> Vec<String> {
+    path.split("::")
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Where a source sits, for resolving the paths it spells.
+struct Site {
+    /// The file: a bare name reaches only what this file declares.
+    file: String,
+    /// Its module path, crate name first. None on the test side, whose
+    /// `crate`, `self` and `super` name no module of a library.
+    module: Option<Vec<String>>,
+    uses: Vec<UseEntry>,
+}
+
+/// A library function as a caller in another file has to name it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LibraryFn {
+    file: String,
+    /// Its module path, crate name first: `sce_build::formal::seams`.
+    module: Vec<String>,
+    /// The type, and the trait, of the `impl` or `trait` block holding it.
+    owners: Vec<String>,
+    name: String,
+    /// Takes `self`.
+    method: bool,
+    /// Callable from outside its module.
+    public: bool,
+}
+
+impl LibraryFn {
+    /// `module::Owner::name`, the way a fully qualified call spells it.
+    fn label(&self) -> String {
+        let mut path = self.module.clone();
+        path.extend(self.owners.first().cloned());
+        path.push(self.name.clone());
+        path.join("::")
+    }
+}
+
+/// The module a path that starts `crate`, `self` or `super` names, from
+/// the module `here`.
+fn resolve_relative(path: &[String], here: Option<&[String]>) -> Option<Vec<String>> {
+    let here = here?;
+    let (first, rest) = path.split_first()?;
+    let mut module = match first.as_str() {
+        "crate" => vec![here.first()?.clone()],
+        "self" => here.to_vec(),
+        "super" => here[..here.len().saturating_sub(1)].to_vec(),
+        _ => return None,
+    };
+    for segment in rest {
+        match segment.as_str() {
+            "super" => {
+                module.pop();
+            }
+            "self" => {}
+            _ => module.push(segment.clone()),
+        }
+    }
+    (!module.is_empty()).then_some(module)
+}
+
+/// Whether `path`, spelled at `site`, names the module `module`.
 ///
-/// The asymmetry with the module walk is deliberate and worth stating:
-/// there the population is real (17 test sources declare a module, and the
-/// module holds a reader), so the answer is derived and every part of the
-/// derivation can be shown red. Here it is empty, so a derivation would be
-/// a machine nothing drives.
+/// A path from `crate`, `self` or `super` is resolved and compared whole.
+/// Any other is compared by its last segment: an absolute path, a path
+/// relative to the current module, and a path through a re-export of the
+/// module under its own name all end in that segment, and comparing the
+/// rest would need the re-exports this walk does not read.
+fn refers_to(path: &[String], site: &Site, module: &[String]) -> bool {
+    match path.first().map(String::as_str) {
+        None => false,
+        Some("crate" | "self" | "super") => resolve_relative(path, site.module.as_deref())
+            .is_some_and(|resolved| resolved == module),
+        Some(_) => path.last() == module.last(),
+    }
+}
+
+/// The name `entry` binds `helper` to at `site`, if it imports it.
+fn imported_as<'a>(entry: &'a UseEntry, site: &Site, helper: &'a LibraryFn) -> Option<&'a str> {
+    if !helper.owners.is_empty() {
+        // A function of an `impl` is reached through its type, not imported.
+        return None;
+    }
+    if entry.bound == "*" {
+        return refers_to(&entry.path, site, &helper.module).then_some(helper.name.as_str());
+    }
+    let (last, module) = entry.path.split_last()?;
+    (*last == helper.name && !module.is_empty() && refers_to(module, site, &helper.module))
+        .then_some(entry.bound.as_str())
+}
+
+/// The names `site` can qualify `helper` by. For a free function: its
+/// module's last segment and every name the file binds that module to. For
+/// one of an `impl` or a `trait`: its owners' names where the file sees
+/// them, in the file that declares them or through a `use` of them.
+fn qualifiers(site: &Site, helper: &LibraryFn) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    if helper.owners.is_empty() {
+        names.extend(helper.module.last().cloned());
+        names.extend(
+            site.uses
+                .iter()
+                .filter(|entry| entry.bound != "*" && refers_to(&entry.path, site, &helper.module))
+                .map(|entry| entry.bound.clone()),
+        );
+        return names;
+    }
+    if site.file == helper.file {
+        names.extend(helper.owners.iter().cloned());
+        names.insert("Self".to_string());
+    }
+    for entry in &site.uses {
+        if entry.bound == "*" {
+            if refers_to(&entry.path, site, &helper.module) {
+                names.extend(helper.owners.iter().cloned());
+            }
+            continue;
+        }
+        let Some((last, module)) = entry.path.split_last() else {
+            continue;
+        };
+        if helper.owners.contains(last)
+            && !module.is_empty()
+            && refers_to(module, site, &helper.module)
+        {
+            names.insert(entry.bound.clone());
+        }
+    }
+    names
+}
+
+/// Whether code at `site` that names `said` calls `helper`.
 ///
-/// The scan reads raw text. That can only over-report, never under-report:
-/// stripping prose removes characters and never adds them, so a signature
-/// the code spells is a signature the file spells. An over-report here
-/// costs a sentence in a comment; an under-report costs the gate.
-#[test]
-fn no_library_this_suite_links_reads_past_a_filter_unattributed() {
-    let mut offenders: Vec<String> = Vec::new();
-    for root in linked_crate_roots() {
-        let sources = rust_sources_under(&root);
+/// Four ways, and only these:
+/// - in the file that declares it, by its bare name (a method on `self`
+///   included);
+/// - by a name a `use` item binds it to: its own, an `as` rename, a glob;
+/// - by a path whose qualifier is one `qualifiers` gives, or a path from
+///   `crate`, `self` or `super` that resolves to its module (or to its
+///   module and its type);
+/// - for a method, by `.name(` where the method is visible: public, or
+///   called from its own module or one below it. The receiver's type is not
+///   resolved, so every such call counts.
+fn reaches(site: &Site, said: &Mentions, helper: &LibraryFn) -> bool {
+    if site.file == helper.file && said.words.contains(&helper.name) {
+        return true;
+    }
+    if site
+        .uses
+        .iter()
+        .filter_map(|entry| imported_as(entry, site, helper))
+        .any(|bound| said.words.contains(bound))
+    {
+        return true;
+    }
+    if helper.method
+        && said.methods.contains(&helper.name)
+        && (helper.public
+            || site
+                .module
+                .as_deref()
+                .is_some_and(|here| here.starts_with(&helper.module)))
+    {
+        return true;
+    }
+    let paths: Vec<&Vec<String>> = said
+        .paths
+        .iter()
+        .filter(|(_, name)| *name == helper.name)
+        .map(|(qualifier, _)| qualifier)
+        .collect();
+    if paths.is_empty() {
+        return false;
+    }
+    let names = qualifiers(site, helper);
+    let modules = qualifiers(
+        site,
+        &LibraryFn {
+            owners: Vec::new(),
+            ..helper.clone()
+        },
+    );
+    paths.into_iter().any(|qualifier| {
+        let Some((last, before)) = qualifier.split_last() else {
+            return false;
+        };
+        if matches!(qualifier[0].as_str(), "crate" | "self" | "super") {
+            return resolve_relative(qualifier, site.module.as_deref()).is_some_and(|resolved| {
+                if helper.owners.is_empty() {
+                    resolved == helper.module
+                } else {
+                    resolved.split_last().is_some_and(|(owner, module)| {
+                        helper.owners.contains(owner) && module == helper.module.as_slice()
+                    })
+                }
+            });
+        }
+        names.contains(last)
+            || (helper.owners.contains(last)
+                && before.last().is_some_and(|module| modules.contains(module)))
+    })
+}
+
+/// One source of a linked library, with the module path the compiler gives it.
+struct LibrarySource {
+    file: String,
+    module: Vec<String>,
+    text: String,
+}
+
+/// One function of a linked library, as the derivation below reads it.
+struct LibraryItem {
+    /// Index of the source it sits in.
+    site: usize,
+    helper: LibraryFn,
+    /// The reads past a filter its own body spells.
+    reads: usize,
+    said: Mentions,
+}
+
+/// The functions of the linked libraries whose reading outgrows a filter,
+/// each keyed by the module path the language names it by.
+///
+/// Seeded by the signature and closed over calls, as the shared module's
+/// helpers are, with one difference that decides the answer: a bare name
+/// does not cross a file. Inside a file a bare name is the file's own
+/// function, or a method on `self`, so it is followed there. Outside it
+/// the same word is, in a library, almost always somebody else's: closed
+/// over bare names across `sce-build/src`, the two readers in
+/// `formal::seams` marked about 13,500 functions (measured 2026-12-03),
+/// because `list`, `parse`, `declared` and `check` are names every
+/// module has, and nearly every integration target would then be
+/// registered as reading the whole tree. So another file reaches a
+/// function only the way the compiler lets it (`reaches`): through a path
+/// qualified by its module or its type, through a name a `use` binds to
+/// it, or, for a method, through `.name(` where the method is visible. A
+/// `use` in a library file is itself a name for the function in that
+/// file's module, so a re-export is followed to the path it publishes.
+///
+/// What this cannot follow, stated so its silence is not read as an
+/// answer:
+/// - a test that runs the `sce-codegen` binary reaches library code
+///   through its arguments, not by a name. `cli::main` dispatches on the
+///   command line, so `formal seams` reaches `seams::list` and
+///   `seams::check` with no name of either in the test's source, and the
+///   test never names `cli::main` either. Checked 2026-12-03: no source
+///   under `sce-build/tests` runs `formal seams`; the `formal` runs there
+///   are `models`, `theorems`, `properties`, `paths`, `schedules` and
+///   `toolchain`. A test that starts running it has to be registered by
+///   hand;
+/// - a trait method the language calls without its name: an operator, a
+///   `for` loop, a `Drop`, a derive's expansion, `<T as Trait>::f`;
+/// - a module re-exported under another name, and a `#[path]` written
+///   inside an inline module.
+fn library_helpers(sources: &[LibrarySource]) -> BTreeSet<LibraryFn> {
+    let mut sites: Vec<Site> = Vec::new();
+    let mut items: Vec<LibraryItem> = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let mask = code_mask(&source.text);
+        for item in fn_items(&code_only(&source.text), &mask) {
+            let mut module = source.module.clone();
+            module.extend(item.inline);
+            let helper = LibraryFn {
+                file: source.file.clone(),
+                module,
+                owners: item.owners,
+                name: item.name,
+                method: item.method,
+                public: item.public,
+            };
+            items.push(LibraryItem {
+                site: index,
+                reads: tree_wide_reads(&item.body),
+                said: mentions(&item.body_mask),
+                helper,
+            });
+        }
+        sites.push(Site {
+            file: source.file.clone(),
+            module: Some(source.module.clone()),
+            uses: use_entries(&mask),
+        });
+    }
+
+    let mut marked: BTreeSet<LibraryFn> = BTreeSet::new();
+    let mut queue: Vec<LibraryFn> = Vec::new();
+    for item in &items {
+        if item.reads > 0 && marked.insert(item.helper.clone()) {
+            queue.push(item.helper.clone());
+        }
+    }
+    while let Some(reader) = queue.pop() {
+        let mut found: Vec<LibraryFn> = items
+            .iter()
+            .filter(|item| {
+                !marked.contains(&item.helper) && reaches(&sites[item.site], &item.said, &reader)
+            })
+            .map(|item| item.helper.clone())
+            .collect();
+        for site in &sites {
+            for entry in &site.uses {
+                if let Some(bound) = imported_as(entry, site, &reader) {
+                    found.push(LibraryFn {
+                        file: site.file.clone(),
+                        module: site.module.clone().unwrap_or_default(),
+                        owners: Vec::new(),
+                        name: bound.to_string(),
+                        method: false,
+                        public: true,
+                    });
+                }
+            }
+        }
+        for helper in found {
+            if marked.insert(helper.clone()) {
+                queue.push(helper);
+            }
+        }
+    }
+    marked
+}
+
+/// The name a crate's library is linked by: its `[lib] name`, or its
+/// package name with `-` read as `_`, as cargo derives it.
+fn library_name(src: &Path) -> String {
+    let manifest_path = src
+        .parent()
+        .unwrap_or_else(|| panic!("{} has no parent directory", src.display()))
+        .join("Cargo.toml");
+    let manifest = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("read {}: {}", manifest_path.display(), e));
+    let mut section = "";
+    let mut package = None;
+    let mut lib = None;
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            section = t;
+            continue;
+        }
+        let Some(value) = t
+            .strip_prefix("name")
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix('='))
+            .map(|rest| rest.trim().trim_matches('"'))
+        else {
+            continue;
+        };
+        match section {
+            "[package]" => package = package.or(Some(value)),
+            "[lib]" => lib = lib.or(Some(value)),
+            _ => {}
+        }
+    }
+    lib.or(package)
+        .unwrap_or_else(|| panic!("{} names no package", manifest_path.display()))
+        .replace('-', "_")
+}
+
+/// The module path of the file at `relative` under a crate's `src`, by the
+/// default rule: `formal/seams.rs` is `formal::seams`, a `mod.rs` is its
+/// directory, `lib.rs` and `main.rs` are the crate, and `bin/NAME.rs` (or
+/// `bin/NAME/main.rs`) is a crate of its own named `NAME`.
+fn module_of(relative: &Path, krate: &str) -> Vec<String> {
+    let mut parts: Vec<String> = relative
+        .iter()
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect();
+    let file = parts
+        .pop()
+        .unwrap_or_else(|| panic!("{} names no file", relative.display()));
+    let stem = file.strip_suffix(".rs").unwrap_or(&file).to_string();
+    let is_bin = parts.first().is_some_and(|part| part == "bin");
+    let depth = parts.len() - usize::from(is_bin);
+    let crate_root = match (is_bin, depth) {
+        (false, 0) => stem == "lib" || stem == "main",
+        (true, 1) => stem == "main",
+        _ => false,
+    };
+    let mut module = if is_bin {
+        Vec::new()
+    } else {
+        vec![krate.to_string()]
+    };
+    module.extend(parts.into_iter().skip(usize::from(is_bin)));
+    if stem != "mod" && !crate_root {
+        module.push(stem);
+    }
+    module
+}
+
+/// The modules a source places by `#[path]`: each declared name, and the
+/// file it names, from the directory that holds the declaring file (the
+/// rule for an attribute outside an inline module).
+fn path_declarations(path: &Path, text: &str) -> Vec<(String, PathBuf)> {
+    let c: Vec<char> = code_only(text).chars().collect();
+    let m: Vec<char> = code_mask(text).chars().collect();
+    let marker: Vec<char> = "#[path".chars().collect();
+    let dir = path
+        .parent()
+        .unwrap_or_else(|| panic!("{} has no parent directory", path.display()));
+    (0..m.len())
+        .filter(|at| m[*at..].starts_with(&marker))
+        .map(|at| {
+            let literal: String = c[at..]
+                .iter()
+                .skip_while(|ch| **ch != '"')
+                .skip(1)
+                .take_while(|ch| **ch != '"')
+                .collect();
+            let name = (at..m.len())
+                .find_map(|k| keyword_at(&m, k, "mod"))
+                .map(|after| {
+                    let start = skip_whitespace(&m, after);
+                    m[start..ident_end(&m, start)].iter().collect::<String>()
+                })
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: a `#[path]` is followed by no `mod NAME`, so the module it \
+                         places has no name this walk can key it by",
+                        path.display()
+                    )
+                });
+            let target = dir.join(&literal);
+            assert!(
+                target.is_file(),
+                "{}: `#[path = {literal:?}]` names {}, which is no file; the walk \
+                 resolves an attribute from the declaring file's directory, so \
+                 the module it places would go unread",
+                path.display(),
+                target.display()
+            );
+            (name, target)
+        })
+        .collect()
+}
+
+/// A path as the file system names it, so two spellings of one file agree.
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .unwrap_or_else(|e| panic!("canonicalize {}: {}", path.display(), e))
+}
+
+/// Every source of every crate this suite links, with the module path the
+/// compiler gives it.
+///
+/// The module path is read off the file path (`module_of`), except where a
+/// `#[path]` attribute places a file: there it is the declaring module's
+/// path and the declared name. A file placed outside `src` (a
+/// specification beside the crate, a generated tree) is read as well, with
+/// every module it declares in turn. Without that, a read in such a file
+/// would be keyed by a name no caller spells, or not read at all.
+fn library_sources() -> Vec<LibrarySource> {
+    let mut out: Vec<LibrarySource> = Vec::new();
+    let roots: BTreeSet<PathBuf> = linked_crate_roots().into_iter().collect();
+    for root in &roots {
+        let krate = library_name(root);
+        let files = rust_sources_under(root);
         // Every arm carries its own floor: a root that yields nothing has
         // stopped contributing to the sweep, and the sweep as a whole would
         // still look busy on the strength of the others.
         assert!(
-            !sources.is_empty(),
+            !files.is_empty(),
             "no Rust source under {}; that crate is linked and unexamined",
             root.display()
         );
-        for path in sources {
+        let mut by_rule: Vec<(PathBuf, String, Vec<String>)> = Vec::new();
+        for path in files {
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-            if tree_wide_reads(&text) > 0 {
-                offenders.push(path.display().to_string());
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or_else(|_| panic!("{} is not under {}", path.display(), root.display()));
+            let module = module_of(relative, &krate);
+            by_rule.push((path, text, module));
+        }
+        let mut placed: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+        for (path, text, module) in by_rule
+            .iter()
+            .filter(|(_, text, _)| text.contains("#[path"))
+        {
+            for (name, target) in path_declarations(path, text) {
+                let mut placed_module = module.clone();
+                placed_module.push(name);
+                placed.insert(canonical(&target), placed_module);
             }
         }
+        for (path, text, module) in by_rule {
+            let module = placed.remove(&canonical(&path)).unwrap_or(module);
+            out.push(LibrarySource {
+                file: path.display().to_string(),
+                module,
+                text,
+            });
+        }
+        // What is left was placed outside `src`.
+        let mut queue: Vec<(PathBuf, Vec<String>)> = placed.into_iter().collect();
+        while let Some((path, module)) = queue.pop() {
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+            let here = child_dir(&path, false);
+            for name in declared_submodules(&path, &code_mask(&text)) {
+                let mut child = module.clone();
+                child.push(name.clone());
+                queue.push((resolve_submodule(&here, &name), child));
+            }
+            out.push(LibrarySource {
+                file: path.display().to_string(),
+                module,
+                text,
+            });
+        }
     }
+    out
+}
+
+/// The linked libraries, read and derived once for this target: two tests
+/// ask, and the read is every source of every crate.
+struct Library {
+    sources: Vec<LibrarySource>,
+    helpers: BTreeSet<LibraryFn>,
+}
+
+fn library() -> &'static Library {
+    static LIBRARY: OnceLock<Library> = OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        let sources = library_sources();
+        let helpers = library_helpers(&sources);
+        Library { sources, helpers }
+    })
+}
+
+/// How many reads past a filter a source spells, and how many of them sit
+/// inside a function a caller can name.
+fn attribution(text: &str) -> (usize, usize) {
+    let code = code_only(text);
+    let attributed: usize = fn_items(&code, &code_mask(text))
+        .iter()
+        .map(|item| tree_wide_reads(&item.body))
+        .sum();
+    (tree_wide_reads(&code), attributed)
+}
+
+/// The library sources that spell a read outside every named function, each
+/// with its two counts.
+fn unattributed_reads(sources: &[LibrarySource]) -> Vec<String> {
+    sources
+        .iter()
+        // Stripping removes characters and never adds them, so a source whose
+        // raw text spells no read spells none in its code either.
+        .filter(|source| tree_wide_reads(&source.text) > 0)
+        .filter_map(|source| {
+            let (whole, attributed) = attribution(&source.text);
+            (whole != attributed).then(|| {
+                format!(
+                    "{}: {whole} read(s), {attributed} inside a function",
+                    source.file
+                )
+            })
+        })
+        .collect()
+}
+
+/// Every read past a filter in a library this suite links sits inside a
+/// function a caller can name.
+///
+/// A test target's inputs are whatever its code reaches: its own source
+/// (matched directly), the module tree it declares (the shared module
+/// above), and the libraries it links. The last held no read until the Kani
+/// seams of docs/adr/0170 put two `git` enumerations into
+/// `formal::seams`: `seam_documents`, which `list` calls, and
+/// `Judge::built_from`, which the discharge `check` reaches. Those are
+/// product reads over a work tree the caller names, so they are attributed
+/// rather than forbidden: `library_helpers` keys each by the name its
+/// module gives it, and the registry test above asks every integration
+/// target whether it reaches one.
+///
+/// That derivation can only follow what sits inside a named function. A
+/// read in a `const`, a `static` or a macro body belongs to no name a
+/// caller spells, so this counts the reads of each source on both sides and
+/// refuses any difference, as the shared module's test does. The count
+/// reads code, not prose: a comment naming the workflow directory is a file
+/// explaining a read, as everywhere else in this gate.
+///
+/// Red when a library source spells a read outside every function, when a
+/// crate the manifest binds yields no source, or when a `#[path]` names a
+/// file that is not there.
+#[test]
+fn every_tree_wide_read_in_a_linked_library_sits_inside_a_named_function() {
+    let unattributed = unattributed_reads(&library().sources);
     assert!(
-        offenders.is_empty(),
-        "library source(s) now read past any `paths:` filter: {offenders:?}\n\
-         A test calling into one inherits that input set, and the detector \
-         above only follows the module tree the test declares. Extend \
-         `shared_module_sources` to walk that crate so the read is attributed \
-         to a name, then this list is empty again for the right reason."
+        unattributed.is_empty(),
+        "library source(s) spell a read past any `paths:` filter outside every \
+         named function: {unattributed:?}\n\
+         A test calling into one inherits that input set, and the derivation \
+         follows a read only through the function that holds it. Move the read \
+         into a function; do not delete it, and do not exempt the file."
+    );
+}
+
+/// A small library, written out, so that every way of reaching a reader from
+/// another file is a row.
+///
+/// `seams` holds two readers: `seam_documents`, a free function, and
+/// `Judge::built_from`, a method. `list` and `Judge::implementation` reach
+/// them by bare name inside the file, and `nested::walk` through
+/// `super::`. `cli::main` reaches `list` from another file through a
+/// module import. `formal` re-exports `list` as `seam_list`. `other`
+/// declares a `list` of its own that reads nothing, and `every` calls it
+/// bare: the word is the reader's, the function is not. `parse` and
+/// `version` read nothing; `version` spells `seams::list` inside a literal.
+///
+/// The literal in `seam_documents` carries an unbalanced `{` and the word
+/// `fn`, as the shared module's fixture does.
+fn library_fixture() -> Vec<LibrarySource> {
+    // Assembled here for the reason `tree_wide_reads` assembles it: spelled
+    // out, this file would carry a signature it does not use.
+    let enumeration = concat!("ls-", "files");
+    let seams = format!(
+        "pub fn seam_documents(root: &Path) -> Vec<String> {{\n\
+         \x20   let hint = \"{{ fn not_a_function() \";\n\
+         \x20   run(Command::new(\"git\").arg(\"-C\").arg(root).arg(\"{enumeration}\"), hint)\n\
+         }}\n\
+         pub fn list(root: &Path) -> Vec<String> {{\n\
+         \x20   seam_documents(root)\n\
+         }}\n\
+         pub fn parse(text: &str) -> usize {{\n\
+         \x20   text.len()\n\
+         }}\n\
+         pub struct Judge;\n\
+         impl Judge {{\n\
+         \x20   pub fn built_from(&self) -> usize {{\n\
+         \x20       Command::new(\"git\").arg(\"{enumeration}\").status();\n\
+         \x20       0\n\
+         \x20   }}\n\
+         \x20   fn implementation(&self) -> usize {{\n\
+         \x20       self.built_from()\n\
+         \x20   }}\n\
+         }}\n\
+         pub mod nested {{\n\
+         \x20   pub fn walk(root: &Path) -> usize {{\n\
+         \x20       super::seam_documents(root).len()\n\
+         \x20   }}\n\
+         }}\n"
+    );
+    let cli = "use crate::formal::seams;\n\
+               pub fn main() {\n\
+               \x20   seams::list(&root());\n\
+               }\n\
+               pub fn version() -> &'static str {\n\
+               \x20   \"seams::list\"\n\
+               }\n";
+    let formal = "pub mod seams;\npub use self::seams::list as seam_list;\n";
+    let other = "pub fn list() -> Vec<String> {\n\
+                 \x20   Vec::new()\n\
+                 }\n\
+                 pub fn every() -> Vec<String> {\n\
+                 \x20   list()\n\
+                 }\n";
+    [
+        (
+            "lib/src/formal/seams.rs",
+            &["lib", "formal", "seams"][..],
+            seams.as_str(),
+        ),
+        ("lib/src/cli/mod.rs", &["lib", "cli"][..], cli),
+        ("lib/src/formal/mod.rs", &["lib", "formal"][..], formal),
+        ("lib/src/other.rs", &["lib", "other"][..], other),
+    ]
+    .into_iter()
+    .map(|(file, module, text)| LibrarySource {
+        file: file.to_string(),
+        module: module.iter().map(|segment| segment.to_string()).collect(),
+        text: text.to_string(),
+    })
+    .collect()
+}
+
+/// A library's reader is followed by the names its module gives it, and by
+/// no other.
+///
+/// Both directions are rows, because each costs something different. A path
+/// the derivation fails to follow leaves a test that reads the whole tree
+/// judged by a filter that never starts it; a bare name it follows across a
+/// file registers, on 2026-12-03's tree, nearly every integration target as
+/// reading the whole tree, and fills the workflow that runs on every push.
+///
+/// Red when the derived set differs from the one written here (a reader
+/// missed, a wrapper not followed, a same-named function taken for the
+/// reader), or when any row's verdict flips.
+#[test]
+fn a_librarys_reader_is_followed_by_the_names_its_module_gives_it() {
+    let helpers = library_helpers(&library_fixture());
+    let derived: BTreeSet<String> = helpers.iter().map(LibraryFn::label).collect();
+    let expected: BTreeSet<String> = [
+        "lib::cli::main",
+        "lib::formal::seam_list",
+        "lib::formal::seams::Judge::built_from",
+        "lib::formal::seams::Judge::implementation",
+        "lib::formal::seams::list",
+        "lib::formal::seams::nested::walk",
+        "lib::formal::seams::seam_documents",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(
+        derived, expected,
+        "the library functions whose reading outgrows a filter were derived as {derived:?}"
+    );
+
+    let cases: &[(&str, bool, &str)] = &[
+        (
+            "use lib::formal::seams;\nfn t() { seams::list(&p); }\n",
+            true,
+            "a module imported, then its reader called through it",
+        ),
+        (
+            "fn t() { lib::formal::seams::list(&p); }\n",
+            true,
+            "the reader by its full path",
+        ),
+        (
+            "use lib::formal::seams::{parse, list as listed};\nfn t() { listed(&p); }\n",
+            true,
+            "the reader imported under another name, in a group",
+        ),
+        (
+            "use lib::formal::seams::*;\nfn t() { list(&p); }\n",
+            true,
+            "the reader brought in by a glob",
+        ),
+        (
+            "use lib::formal::seams as s;\nfn t() { s::list(&p); }\n",
+            true,
+            "the module imported under another name",
+        ),
+        (
+            "fn t() { lib::cli::main(); }\n",
+            true,
+            "a wrapper in another file of the library",
+        ),
+        (
+            "fn t() { lib::formal::seam_list(&p); }\n",
+            true,
+            "the path a re-export publishes",
+        ),
+        (
+            "fn t() { lib::formal::seams::nested::walk(&p); }\n",
+            true,
+            "a function of an inline module, by its module",
+        ),
+        (
+            "fn t(judge: &Judge) { judge.built_from(); }\n",
+            true,
+            "a public method called on a value",
+        ),
+        (
+            "use lib::formal::seams::Judge;\nfn t() { Judge::built_from(&j); }\n",
+            true,
+            "a method through its imported type",
+        ),
+        (
+            "fn t() { lib::formal::seams::Judge::built_from(&j); }\n",
+            true,
+            "a method by its full path",
+        ),
+        (
+            "fn t() { list(&p); }\n",
+            false,
+            "the reader's bare name, from another file",
+        ),
+        (
+            "fn t() { lib::other::list(); }\n",
+            false,
+            "a function of the same name in another module",
+        ),
+        (
+            "use lib::other::list;\nfn t() { list(); }\n",
+            false,
+            "a function of the same name imported from another module",
+        ),
+        (
+            "fn t(judge: &Judge) { judge.implementation(); }\n",
+            false,
+            "a private method, from outside its module",
+        ),
+        (
+            "fn t() { other::Judge::built_from(&j); }\n",
+            false,
+            "a type of the same name in another module",
+        ),
+        (
+            "fn t() { lib::formal::seams::parse(\"seams::list\"); }\n",
+            false,
+            "a function of the module that reads nothing, the reader in a literal",
+        ),
+        (
+            "fn t() { lib::cli::version(); }\n",
+            false,
+            "a function that spells the reader's path only inside a literal",
+        ),
+    ];
+
+    let yes = cases.iter().filter(|(_, expected, _)| *expected).count();
+    let no = cases.len() - yes;
+    assert!(
+        yes >= 8 && no >= 6,
+        "the table has {yes} positive and {no} negative row(s); it stops \
+         measuring one direction as soon as either side empties"
+    );
+
+    let reach = Reach {
+        shared: BTreeSet::new(),
+        library: &helpers,
+    };
+    for (src, expected, what) in cases {
+        assert_eq!(
+            inputs_outgrow_a_filter(src, &reach),
+            *expected,
+            "{what}: the detector answered {} for:\n{src}",
+            !expected
+        );
+    }
+}
+
+/// A read outside every named function is refused, and one inside any of
+/// them is not.
+///
+/// The derivation keys a read by the function that holds it, so a read in a
+/// `const` or a macro body is one no caller can be followed to. The written
+/// library above must come back clean, which keeps this from passing on a
+/// count that refuses everything.
+///
+/// Red when the count stops seeing a read outside a function, or starts
+/// refusing one that sits in a function, a method or an inline module's
+/// function.
+#[test]
+fn a_read_outside_every_named_function_is_refused() {
+    let enumeration = concat!("ls-", "files");
+    let cases: &[(String, (usize, usize), &str)] = &[
+        (
+            format!("const ARGS: &[&str] = &[\"{enumeration}\"];\npub fn f() {{}}\n"),
+            (1, 0),
+            "a read in a `const`",
+        ),
+        (
+            format!("macro_rules! m {{\n    () => {{ \"{enumeration}\" }};\n}}\n"),
+            (1, 0),
+            "a read in a macro body",
+        ),
+        (
+            format!(
+                "pub fn f() {{\n    g(\"{enumeration}\");\n}}\n\
+                 impl S {{\n    pub fn h(&self) {{\n        g(\"{enumeration}\");\n    }}\n}}\n\
+                 mod inner {{\n    pub fn k() {{\n        g(\"{enumeration}\");\n    }}\n}}\n"
+            ),
+            (3, 3),
+            "reads in a function, a method and an inline module's function",
+        ),
+    ];
+    for (text, expected, what) in cases {
+        assert_eq!(
+            attribution(text),
+            *expected,
+            "{what}: (spelled, inside a function) for:\n{text}"
+        );
+    }
+
+    let outside = [LibrarySource {
+        file: "lib/src/args.rs".to_string(),
+        module: vec!["lib".to_string(), "args".to_string()],
+        text: cases[0].0.clone(),
+    }];
+    assert_eq!(
+        unattributed_reads(&outside).len(),
+        1,
+        "a read in a `const` was not refused"
+    );
+    let written = unattributed_reads(&library_fixture());
+    assert!(
+        written.is_empty(),
+        "the written library holds every read inside a function and was refused: {written:?}"
     );
 }
 

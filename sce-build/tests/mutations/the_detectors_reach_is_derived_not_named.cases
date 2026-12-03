@@ -35,6 +35,17 @@
 # spells: the scan can over-report and cannot under-report. That is the safe
 # direction for a tripwire, and it is why the last case below works by adding
 # a comment.
+#
+# Superseded 2026-12-03. The Kani seams of docs/adr/0170 put two real reads
+# into `sce-build/src/formal/seams.rs`, so the library population is no longer
+# empty and the tripwire became a derivation: `library_helpers` keys each read
+# by the name its module gives the function holding it, and the registry test
+# follows those names into every integration target. What remains of the
+# tripwire is the attribution count, and it reads code, not prose, like the
+# rest of the gate: a comment is a file explaining a read. The last case below
+# therefore puts a read into code outside every function, which no name can
+# carry. The derivation's own rows are measured against a written-out library
+# in the test file, not here.
 
 mutation_tests -p sce-build --features cli --test workflow_trigger_coverage
 mutation_targets sce-build/tests/workflow_trigger_coverage.rs
@@ -134,16 +145,17 @@ PY
 
 # ── And the door itself, opened ────────────────────────────────────
 #
-# This is the case the tripwire exists for, and the only one that proves it is
-# a tripwire rather than a comment. A library gains a mention of the workflow
-# directory; a test calling into that crate would inherit the input set, and
-# the module walk above does not reach there.
+# A library gains a read of the workflow directory that sits in no function: a
+# test calling into that crate would inherit the input set, and the derivation
+# can follow a read only through the function that holds it. The leading
+# underscore keeps the item from being reported as unused, so the tree still
+# compiles under `-D warnings` and the red is the gate's.
 
-mutation_case "a library this suite links starts naming the workflow tree" <<'PY'
+mutation_case "a library this suite links reads the workflow tree outside any function" <<'PY'
 edit("sce-build/src/lib.rs",
-     "// sce-build — SCXML code generator for sce-rust-runtime.",
-     "// sce-build — SCXML code generator for sce-rust-runtime.\n"
-     "// Lane list read from .github/workflows at build time.")
+     "pub mod formal;\n",
+     "pub mod formal;\n"
+     "const _LANES: &str = \".github/workflows\";\n")
 PY
 
 # Two mutations deliberately NOT written, for two different reasons:
