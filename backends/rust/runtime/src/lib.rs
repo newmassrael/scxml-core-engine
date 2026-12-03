@@ -295,9 +295,10 @@ pub type SendIdString<const N: usize> = ::heapless::String<N>;
 /// It is `sce_portable_bytes::BoundedList<u8, N, S>`, whose bound is hard on
 /// every storage (docs/adr/0086, section 7.4): `from_slice`, `push` and
 /// `extend_from_slice` refuse past `N`. Its storage `S` is a parameter of
-/// the type (section 16.3), `Inline` (`heapless::Vec<u8, N>`, in the value)
-/// or `Heap` (`Vec<u8>`, which exists under the leaf crate's `alloc`
-/// feature), which a generated machine names from its deployment.
+/// the type (section 16.3), `Inline` (`BoundedList<u8, N, Inline>`, the `N`
+/// bytes in the value) or `Heap` (grown as it fills and never past `N`,
+/// which exists under the leaf crate's `alloc` feature), which a generated
+/// machine names from its deployment.
 ///
 /// Derefs to `[u8]`, so `&payload.<field>` coerces to the `&[u8]` a generated
 /// `Actions` trait method takes whatever its storage.
