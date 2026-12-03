@@ -58,6 +58,13 @@
 //! second with [`Thompson`], the simulation above. Both are checked when the unit that prints
 //! them is compiled (`Table::printed`, [`Thompson::printed`]), as is the Unicode version the
 //! classes were expanded from ([`is_unicode_version`]).
+//!
+//! # The normal forms of a text
+//!
+//! [`nfc`] writes the NFC of a text into a sink the caller holds and [`is_nfc`] tests whether a
+//! text is in it (docs/adr/0149, D5), by ICU4X's composing normaliser over the data of the same
+//! pin. A unit that calls one declares the Unicode version it was built against and asserts it
+//! as a unit that prints an automaton does.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -70,6 +77,7 @@ mod automaton;
 #[cfg(feature = "build")]
 mod bytes;
 mod nfa;
+mod normal;
 mod printed;
 #[cfg(feature = "build")]
 mod reach;
@@ -85,6 +93,7 @@ pub use automaton::{Dfa, Lookahead, PastBound, Printed};
 #[cfg(feature = "build")]
 pub use bytes::{Compiled, Expanded, Refused, Step, Test};
 pub use nfa::{Class, Range, State};
+pub use normal::{is_nfc, nfc, NFC_GROWTH};
 pub use printed::{Scratch, Thompson};
 #[cfg(feature = "build")]
 pub use reach::{Grammar, Relation, Summaries, Symbol};

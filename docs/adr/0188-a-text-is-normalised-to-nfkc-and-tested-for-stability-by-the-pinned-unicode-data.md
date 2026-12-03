@@ -155,9 +155,14 @@ decomposition of an assigned code point is assigned code points.
 
 ### D7. The conformance data is part of the pin
 
-- `unicode/NormalizationTest.txt` is the Unicode Consortium's file of the pinned version, committed beside the pin
-  as it was published; `unicode/pin.toml` names its version and its SHA-256 (`[conformance]`). A move of the pin
-  moves the file, its hash, the requirements and the lock in one change, judged by every test that reads them.
+- `unicode/NormalizationTest.txt` is the Unicode Consortium's file of the pinned version, committed beside the pin.
+  Every column, part line and the header with its terms of use are as published; each data line's trailing comment
+  is removed. That comment renders the line's columns in their own characters and names their code points: it
+  repeats what the columns state, and no test reads it.
+- `unicode/pin.toml` names the published file's SHA-256 and the committed file's (`[conformance]`), and
+  `the_unicode_pin_names_the_data_the_lock_holds` holds the committed file to its hash and its header to the pinned
+  version. A move of the pin moves the file, its hashes, the requirements and the lock in one change, judged by
+  every test that reads them.
 - The tests of the module read it: the conformance of NFC and NFKC on every line and on every code point part 1
   does not list, the agreement of `is_nfc` and `is_nfkc`, and the growth of every line under the bound of D1.
 - **Not the record of upstream sources** (`third_party/dependencies.json`, ADR 0176): that record names the sources
@@ -196,7 +201,7 @@ host.
 - The bound of an NFKC result is the pin's, not a guarantee: a pin that raises `nfkc_growth` changes the type of
   every `nfkc` result, and the test of D1 makes that change visible where the pin moves.
 - A machine that normalises carries ICU4X's normalisation data on the Rust lane; one that does not carries none.
-- The repository holds the conformance file of the pinned Unicode version, about 2.8 MB.
+- The repository holds the conformance file of the pinned Unicode version, about 1.1 MB.
 
 ## Alternatives rejected
 

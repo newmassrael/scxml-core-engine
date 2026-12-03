@@ -5,10 +5,16 @@
 //! `Cargo.lock` resolves is at the ICU4X version `unicode/pin.toml` names, and every `icu_*`
 //! crate the workspace requires, it requires exactly at that version. So the Unicode a build
 //! reads moves only with the pin, never with a refresh of the lock.
+//!
+//! The conformance data of the normal forms is part of the pin (docs/adr/0188, D7): the committed
+//! `unicode/NormalizationTest.txt` is the file the pin hashes, of the Unicode version it names.
+
+use sha2::{Digest, Sha256};
 
 const PIN: &str = include_str!("../../unicode/pin.toml");
 const LOCK: &str = include_str!("../../Cargo.lock");
 const WORKSPACE: &str = include_str!("../../Cargo.toml");
+const CONFORMANCE: &[u8] = include_bytes!("../../unicode/NormalizationTest.txt");
 
 fn table(text: &str, file: &str) -> toml::Table {
     text.parse()
@@ -81,5 +87,39 @@ fn the_unicode_pin_names_the_data_the_lock_holds() {
     assert!(
         pinned > 0,
         "[workspace.dependencies] requires no icu_* crate"
+    );
+}
+
+#[test]
+fn the_conformance_data_is_the_file_the_pin_hashes_of_the_version_it_names() {
+    let pin = table(PIN, "unicode/pin.toml");
+    let conformance = pin["conformance"]
+        .as_table()
+        .expect("unicode/pin.toml has a [conformance] table");
+    assert_eq!(
+        conformance
+            .get("normalization_test")
+            .and_then(toml::Value::as_str),
+        Some("NormalizationTest.txt"),
+        "unicode/pin.toml names the conformance data this test reads"
+    );
+    let digest = format!("{:x}", Sha256::digest(CONFORMANCE));
+    assert_eq!(
+        conformance.get("sha256").and_then(toml::Value::as_str),
+        Some(digest.as_str()),
+        "unicode/pin.toml names the SHA-256 of the committed unicode/NormalizationTest.txt"
+    );
+
+    let unicode = pin["versions"]["unicode"]
+        .as_str()
+        .expect("unicode/pin.toml names the Unicode version");
+    let header = std::str::from_utf8(CONFORMANCE)
+        .expect("unicode/NormalizationTest.txt is UTF-8")
+        .lines()
+        .next();
+    assert_eq!(
+        header,
+        Some(format!("# NormalizationTest-{unicode}.txt").as_str()),
+        "unicode/NormalizationTest.txt is the conformance data of Unicode {unicode}"
     );
 }

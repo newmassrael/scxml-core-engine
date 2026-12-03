@@ -4206,6 +4206,7 @@ dependencies = [
 name = "sce-rust-regexp"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "icu_properties",
  "regex",
  "sce-rust-regexp",

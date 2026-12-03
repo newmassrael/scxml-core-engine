@@ -11,7 +11,7 @@ rust-version = "1.87"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Regular expressions as I-Regexp (RFC 9485) writes them: read by its grammar, built into Thompson's automaton over code points, and matched in time linear in the text, with no heap; tokens read by the longest match, and the operations on automata a grammar is checked with"
+description = "Regular expressions as I-Regexp (RFC 9485) writes them: read by its grammar, built into Thompson's automaton over code points, and matched in time linear in the text, with no heap; tokens read by the longest match, and the operations on automata a grammar is checked with; the normal forms of a text by the pinned Unicode data"
 publish = false
 
 # One reader of the grammar and one construction for a regular expression written in a document
@@ -35,6 +35,10 @@ build = []
 # The General_Category of a code point, from ICU4X's compiled data at the version
 # `unicode/pin.toml` names (docs/adr/0158, D6).
 icu_properties.workspace = true
+# The normal forms of a text (docs/adr/0149, D5), by ICU4X's composing normaliser over the compiled
+# data of the same version. Its buffer of the combining marks after one starter spills to the heap
+# only past seventeen of them, which the crate's `alloc` serves.
+icu_normalizer.workspace = true
 
 [dev-dependencies]
 # The oracle the language is held to (docs/adr/0149, D7): a matcher that is linear itself, given

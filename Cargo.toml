@@ -111,6 +111,7 @@ sha2 = "0.10"
 # exactly, so a refresh of the lock cannot move the Unicode a build reads; a move of the pin moves
 # this line, the pin file and the lock together.
 icu_properties = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_normalizer = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 
 # Release profile optimized for W3C test throughput
 [profile.release]

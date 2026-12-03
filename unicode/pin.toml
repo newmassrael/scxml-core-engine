@@ -4,7 +4,8 @@
 # The one Unicode every build reads (docs/adr/0158, D6): ICU4X's compiled data at one version,
 # which `[workspace.dependencies]` of the root Cargo.toml requires exactly, and the Unicode and
 # CLDR versions that data was made from. The regular expressions' classes read it
-# (docs/adr/0149), and so will normalisation, plural rules and collation.
+# (docs/adr/0149), as do the normal forms of a text (docs/adr/0149, D5; docs/adr/0188), and so will
+# plural rules and collation.
 #
 # A change of the pin is one change: the exact requirements, this file and Cargo.lock together,
 # judged by every test that reads the data. `the_unicode_pin_names_the_data_the_lock_holds`
@@ -16,3 +17,15 @@ icu4x = "2.2.0"
 # `icu_properties_data` 2.2.0: icuexport `release-78.1rc`, cldr `48.2.0`); ICU 78 is Unicode 17.
 unicode = "17.0.0"
 cldr = "48.2.0"
+
+# The conformance data of the normal forms at the pinned Unicode version (docs/adr/0188, D7),
+# beside this file. `published_sha256` is the file the Unicode Consortium publishes at
+# https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt; the committed file is that one
+# with each data line's trailing comment removed, which renders the line's columns in their own
+# characters and names their code points, repeating what the columns state. Every column, every
+# part line and the header with its terms of use are as published. `sha256` is the committed
+# file's, which `the_unicode_pin_names_the_data_the_lock_holds` holds it to.
+[conformance]
+normalization_test = "NormalizationTest.txt"
+published_sha256 = "5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db"
+sha256 = "437f84e715febc5bd8285020560768318045eb51d3e06cfa8c2a54fed2dddcc3"
