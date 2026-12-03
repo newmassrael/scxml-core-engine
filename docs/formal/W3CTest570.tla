@@ -12,14 +12,14 @@ EXTENDS W3CTest570Flat
 DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)
 
 \* Appendix D's Guard and Execute, which read the configuration as a set,
-\* over the document's, which read it as the flat module holds it.
+\* over the document's, which read it as the record the flat module holds.
 \* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
-    DocGuard(cond, data, event, [s \in FlatStates |-> s \in conf])
+    DocGuard(cond, data, event, ConfRecord(conf))
 
 \* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
 RefExecute(block, data, event, conf) ==
-    DocExecute(block, data, event, [s \in FlatStates |-> s \in conf])
+    DocExecute(block, data, event, ConfRecord(conf))
 
 \* Appendix D over the tables (docs/adr/0156, D17): the reference each step
 \* of the flat module is checked against.
@@ -39,7 +39,10 @@ Ref == INSTANCE AppendixD WITH
     Done <- DocDone,
     Structure <- DocStructure,
     Guard <- RefGuard,
-    Execute <- RefExecute
+    Execute <- RefExecute,
+    internalQueue <- QueueSeq(internalQueue),
+    externalQueue <- QueueSeq(externalQueue),
+    delayed <- DelayedSeq(delayed)
 
 ASSUME Ref!TablesHold
 
@@ -62,6 +65,9 @@ Promise == INSTANCE AppendixD WITH
     Structure <- DocStructure,
     Guard <- RefGuard,
     Execute <- RefExecute,
+    internalQueue <- QueueSeq(internalQueue),
+    externalQueue <- QueueSeq(externalQueue),
+    delayed <- DelayedSeq(delayed),
     ExitOrder <- TRUE,
     EntryOrder <- TRUE,
     RemoveConflicts <- TRUE,
@@ -81,11 +87,14 @@ Promise == INSTANCE AppendixD WITH
     FailureEndsBlock <- TRUE
 
 \* A machine and a step's result of the flat module as AppendixD.tla holds
-\* them: the configuration and the history values as the sets their
-\* characteristic functions are.
+\* them: the configuration and the history values as the sets their records
+\* stand for, and each queue as the sequence its slots hold.
 LiftMachine(m) ==
-    [m EXCEPT !.conf = {s \in FlatStates : m.conf[s]},
-              !.hist = [h \in FlatHistories |-> {s \in FlatStates : m.hist[h][s]}]]
+    [m EXCEPT !.conf = ConfSet(m.conf),
+              !.hist = HistSets(m.hist),
+              !.intq = QueueSeq(m.intq),
+              !.extq = QueueSeq(m.extq),
+              !.delayed = DelayedSeq(m.delayed)]
 
 LiftResult(r) == [r EXCEPT !.m = LiftMachine(r.m)]
 
