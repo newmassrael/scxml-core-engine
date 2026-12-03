@@ -514,7 +514,11 @@ COST_MEASURED: dict[str, str] = {
 # first gate of the bodies of the seams under Kani (docs/adr/0170, D6), with
 # the judge's own run on a build machine for its cost and no timing of its
 # script. Its first run reads it.
-UNMEASURED_COST_CEILING = 40
+# 40 -> 41 on 2026-12-04, the same direction: `formal-symbolic` arrived when the
+# symbolic runs of docs/adr/0156 D17 left `formal-models` for a lane of their
+# own, with the sum of Apalache's runs on a build machine for its cost and no
+# timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 41
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

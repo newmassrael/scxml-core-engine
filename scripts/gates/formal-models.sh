@@ -19,15 +19,25 @@
 # models manifest, its runs under TLC; its theorem is proved by TLAPS, which the
 # host image does not carry, so no gate proves it yet.
 #
+# This repository's manifest is judged with `--units runs`: its runs under TLC
+# and its inductive runs under Apalache. Its symbolic runs (docs/adr/0156, D17)
+# are the gate formal-symbolic's (scripts/gates/formal-symbolic.sh), since each
+# costs what the SMT solver takes at its bound, not what its run's count of
+# states says: measured 2026-12-04, Apalache took about 95 minutes on one of
+# them, and mixed into this gate's parts of 75 minutes one part held two of them
+# and never ended. The TLC search of each run a symbolic run names stays here,
+# and holds the depth that bounds it to the one TLC finds. The fixtures are
+# judged whole; they name no symbolic run.
+#
 # Runs in the host image. The pinned Java runtime, TLC and Apalache are fetched
 # by `sce-codegen formal install` below and admitted by their digests, or found
 # in the image's home; the judge itself never fetches, and never runs the JDK the
 # image carries for the Kotlin lanes (Apalache is built for Java 21). Apalache
-# checks the inductive invariants a manifest states (docs/adr/0115, D3) and
-# the symbolic runs it names (docs/adr/0156, D17), and gives TLC the standard
-# modules `Apalache` and `Variants` a model extends. Without the pinned
-# runtime, TLC or Apalache the judge exits 15 (`formal/tool-unavailable`), which
-# is "could not run" and no verdict about the models.
+# checks the inductive invariants a manifest states (docs/adr/0115, D3), and
+# gives TLC the standard modules `Apalache` and `Variants` a model extends.
+# Without the pinned runtime, TLC or Apalache the judge exits 15
+# (`formal/tool-unavailable`), which is "could not run" and no verdict about
+# the models.
 #
 # The first part also judges docs/formal/quantities.json with
 # `sce-codegen formal quantities` (docs/adr/0119, D4): each JANI model of a
@@ -41,9 +51,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # `target/debug/sce-codegen` is built by `codegen-build`, which the registry
 # names as this gate's dependency.
 # In parts (ADR 0120, D3): when SCE_FORMAL_MODELS_SHARD names `k/N`, as the
-# lane's jobs and a landing's units do, the k-th part of this repository's runs,
-# spread by their recorded weight (`shard_runs` in sce-build/src/formal/models.rs,
-# whose unit test holds the parts to every run once). Unset, every run. Whole,
+# lane's jobs and a landing's units do, the k-th part of this repository's runs
+# and inductive runs (`--units runs`), spread by their recorded weight
+# (`shard_runs` in sce-build/src/formal/models.rs, whose unit test holds the
+# parts to every run once). Unset, every run. Whole,
 # the runs took 1042 s on a hosted runner (job 138489726305, 2026-11-24). The
 # consumer fixture is four states and is judged by the first part alone.
 SHARD_ARGS=()
@@ -153,7 +164,7 @@ quantities() {
     esac
 }
 
-judge docs/formal/models.json ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
+judge docs/formal/models.json --units runs ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
 # Each scenario written into `$1` is the one committed, and each committed one
 # was written: a scenario TLC no longer gives, or gives otherwise, moves the
 # runs every lane recorded of it (docs/adr/0115, D15).
