@@ -39,7 +39,8 @@
               "backends/rust/view-reference/src/lib.rs",
               "backends/rust/view-reference/src/lifted.rs",
               "backends/rust/formal-spec/**",
-              "stdlib/link/link_tx.scxml"],
+              "stdlib/link/link_tx.scxml",
+              "backends/rust/seam-conformance/documents/stock.scxml"],
     # Not timed yet: git reads each commit of the push and its parent's
     # manifests, a second or two for the pushes this repository makes; the
     # generator it runs is `codegen-build`'s cost. Its first run reads it

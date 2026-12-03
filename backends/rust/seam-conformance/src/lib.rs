@@ -6,8 +6,18 @@
 //!
 //! The seam is `documents/stock.scxml`: a shelf below it, an operation that
 //! reserves what is wanted of the shelf and answers what it gave, and one that
-//! puts items back. Its Rust unit is generated into `src/generated`, committed
-//! as the tree `seam-conformance` (tools/codegen/trees/seam-conformance.toml),
-//! which the regeneration step of that name writes.
+//! puts items back. Its Rust unit is generated into [`generated`], committed as
+//! the tree `seam-conformance` (tools/codegen/trees/seam-conformance.toml),
+//! which the regeneration step of that name writes. The body this crate gives
+//! is [`stock_bodies::ShelfStock`], declared in docs/formal/seams.json and
+//! proved against the seam's contracts by its Kani harness
+//! (`sce-codegen formal seams`).
+//!
+//! The statechart `documents/shop.scxml` calls both operations. sce-rust-tests
+//! generates its machine beside this crate's unit of the seam
+//! (tools/codegen/trees/rust-integration.toml) and runs it over the proved
+//! body, through the checked caller the unit generates.
 
 #![no_std]
+
+pub mod stock_bodies;

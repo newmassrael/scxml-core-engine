@@ -4306,6 +4306,7 @@ dependencies = [
  "sce-rust-regexp",
  "sce-rust-runtime",
  "sce-rust-scenarios",
+ "sce-seam-conformance",
  "serde_json",
 ]
 

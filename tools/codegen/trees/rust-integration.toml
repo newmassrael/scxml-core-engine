@@ -169,6 +169,18 @@ arguments = ["generate", "sce-build/tests/fixtures/event_schema/statechart_nativ
 place = "backends/rust/tests/src/integration/native_action"
 keep = ["*_sm.rs"]
 
+# A statechart that calls a seam (docs/adr/0170, the amendment of order step
+# 6): its machine calls the seam `stock` through the checked caller its host
+# answers, and tests/a_statechart_calls_a_proved_seam_body.rs runs it over the
+# body sce-seam-conformance gives and docs/formal/seams.json proves. The
+# machine names the seam's unit as its sibling (`super::stock`), and the unit
+# is that crate's, the one the body implements, which the directory's index
+# re-exports; so only the machine is kept here.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/shop.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/seam_call"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by
@@ -266,6 +278,7 @@ directories = "backends/rust/tests/src/integration/*"
 except = [
     "backends/rust/tests/src/integration/static_datamodel",
     "backends/rust/tests/src/integration/static_datamodel_large",
+    "backends/rust/tests/src/integration/seam_call",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -273,3 +286,16 @@ entries = [
     { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
     { files = "*_transition_function.rs", line = "pub mod {module};\n" },
 ]
+
+# The index of the machine that calls a seam: the machine as every other, and
+# the seam's unit it names as its sibling, which is sce-seam-conformance's, so
+# the host hands the machine a caller of the body that crate gives.
+[[index]]
+directories = "backends/rust/tests/src/integration/seam_call"
+file = "mod.rs"
+header = """// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)
+
+pub use sce_seam_conformance::generated::stock;
+
+"""
+entries = [{ files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" }]

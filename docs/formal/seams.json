@@ -50,6 +50,24 @@
           "to": "0..0"
         }
       ]
+    },
+    {
+      "seam": "backends/rust/seam-conformance/documents/stock.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/seam-conformance",
+      "type": "ShelfStock",
+      "file": "backends/rust/seam-conformance/src/stock_bodies.rs",
+      "interface": "crate::generated::stock",
+      "mutants": [
+        {
+          "breaks": "a reservation answers more than was wanted",
+          "from": "world.take(wanted)\n",
+          "to": "world.take(wanted) + 1\n"
+        }
+      ]
     }
+  ],
+  "statecharts": [
+    "backends/rust/seam-conformance/documents/shop.scxml"
   ]
 }

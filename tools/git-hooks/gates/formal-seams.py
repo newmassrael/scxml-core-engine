@@ -31,7 +31,8 @@
               "tools/codegen/templates/forge/rust/seam.rs.jinja2",
               "tools/codegen/templates/forge/rust/seam_harness.rs.jinja2",
               "stdlib/link/**", "stdlib/seam/**",
-              "backends/rust/link-runtime/**", "backends/rust/portable-bytes/**"],
+              "backends/rust/link-runtime/**", "backends/rust/portable-bytes/**",
+              "backends/rust/seam-conformance/**"],
     "ci_only": "Each body is proved by Kani, and each of its mutants refused, one "
                "process at a time: 1400s for the three bodies of link_tx and their "
                "four mutants, measured 2026-12-02 on a build machine with Kani, which "

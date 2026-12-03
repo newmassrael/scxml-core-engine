@@ -408,8 +408,12 @@ on, must be refused by the condition, a harness or a cover. A body whose every v
 cache under `kani` and is not run again while what it reads is the same; a mutant is judged on every run. `--list`
 names every seam document of the tree and each implementation of it. The first seam is `stdlib/link/link_tx.scxml`,
 whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx` the Link runtime gives
-(`backends/rust/link-runtime/src/link_tx_bodies.rs`). The gate `formal-seams` runs the judge, in the lane
-`formal-seams.yml`.
+(`backends/rust/link-runtime/src/link_tx_bodies.rs`). The second is `backends/rust/seam-conformance/documents/stock.scxml`,
+whose body `ShelfStock` (`backends/rust/seam-conformance/src/stock_bodies.rs`) the statechart `shop.scxml` beside it
+calls (docs/adr/0170, the amendment of order step 6). The manifest's `statecharts` names the statecharts the repository
+runs, and the judge lists each premise of one that no seam covers: an `<sce:action>` of a statechart that imports no
+seam, a host-run `<invoke>` of another type than `sce:seam`, and a seam imported with no implementation declared. A
+premise is reported, not refused. The gate `formal-seams` runs the judge, in the lane `formal-seams.yml`.
 
 What a check says (a promise, a property, a contract, what a run must answer, a seam document an implementation is held
 to, an implementation of `seams.json` and a change of its body it must refuse) is changed by a commit of its own with its

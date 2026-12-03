@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  shop.scxml - a statechart that calls the seam stock.scxml beside it
+  (docs/adr/0170, the amendment of order step 6). As it starts it reserves
+  what it wants through <invoke type="sce:seam">, and when the shelf gave all
+  of it, it puts it back through <sce:action>. It ends in granted when both
+  calls kept their contracts, in short when the shelf gave less than was
+  wanted, and in broken or late when a call broke its contract or returned
+  later than its operation allows.
+
+  backends/rust/tests/tests/a_statechart_calls_a_proved_seam_body.rs runs it
+  over the body docs/formal/seams.json declares and proves, and over bodies
+  that break the contract.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="shop">
+  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="3"/>
+    <data id="got" sce:type="uint16" expr="0"/>
+  </datamodel>
+  <state id="asking">
+    <invoke type="sce:seam" id="reserve" sce:operation="stock.reserve">
+      <param name="wanted" expr="want"/>
+    </invoke>
+    <transition event="done.invoke.reserve" target="counting">
+      <assign location="got" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <state id="counting">
+    <transition cond="got === want" target="restocking"/>
+    <transition target="short"/>
+  </state>
+  <state id="restocking">
+    <onentry>
+      <sce:action name="stock.restock" effect="notice"><sce:arg name="count" expr="got"/></sce:action>
+      <assign location="got" expr="0"/>
+      <raise event="restocked"/>
+    </onentry>
+    <transition event="restocked" target="granted"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <!-- A breach ends the block its action is in, so got still holds what
+         was reserved when the breach is taken. -->
+    <transition event="error.seam.timeout" cond="got === want" target="late"/>
+  </state>
+  <final id="granted"/>
+  <final id="short"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
