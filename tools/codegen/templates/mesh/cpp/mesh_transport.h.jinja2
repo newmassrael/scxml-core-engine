@@ -856,6 +856,15 @@ dispatchToSession({{ env_name }}, {{ session_idx_expr }})
 {%- for target in targets if target.retry %}
 {%-   set has_any_retry.v = true %}
 {%- endfor %}
+{#- docs/adr/0181, D12: an https binding's `retry:` is the router's too. Its
+    client hands back what no answered exchange took with the attempts it was
+    offered with, and a RetryingDispatcher of the binding's sends it again on
+    the same scheduler, counted on from them. #}
+{%- set has_https_retry = namespace(v=false) %}
+{%- for target in targets if target.state.kind == "https" and target.state.retry %}
+{%-   set has_https_retry.v = true %}
+{%-   set has_any_retry.v = true %}
+{%- endfor %}
 {% if has_any_retry.v %}
 #include "mesh/RetryingDispatcher.h"
 {% endif %}
@@ -1633,6 +1642,14 @@ struct TransportRouter {
     // Built in init(): its callbacks capture `this`, and it starts threads
     // that must not run before the router is whole. `unique_ptr` because a
     // client is not movable (it owns its threads).
+{% if target.state.retry %}
+    // docs/adr/0181, D12: what the client hands back goes again under the
+    // binding's `retry:`, counted on from the attempts it came back with, and
+    // is raised as SCE_MESH.md section 16.7 row 3 when it may not. Built in
+    // init() with the client, and declared before it so that it outlives the
+    // client's threads, which hand back into it.
+    std::unique_ptr<SCE::Mesh::RetryingDispatcher> {{ target.target_snake }}_https_retry_;
+{% endif %}
     std::unique_ptr<SCE::Mesh::Https::Client> {{ target.target_snake }}_https_;
     // SCE_MESH.md section 22.4: each request sent to {{ target.target }}, as it
     // left, so that a server that started again without its reply is asked
@@ -2787,11 +2804,13 @@ struct TransportRouter {
 {%-       set transport_literal = "\"someip\"" %}
 {%-     elif target.state.kind == "https" %}
 {#- docs/adr/0107, D2: the buffer releases an envelope to the https client's
-    outbox; the exchange that carries it is the client's, and so are its
-    retry policy and the section 16.7 row 2 or 3 it raises when no answered
-    exchange carried it. Neither refusal here is worth a retry: a client not
-    started will not start on its own, and a full outbox is backpressure the
-    buffer reports as the transport declining the send. #}
+    outbox; the exchange that carries it is the client's. What no answered
+    exchange carried comes back from the client (ClientEvents::unsent) to the
+    binding's retry layer, `<target>_https_retry_`, under `retry:`
+    (docs/adr/0181, D12), and is the client's section 16.7 row 2 without one.
+    Neither refusal here is worth a retry: a client not started will not
+    start on its own, and a full outbox is backpressure the buffer reports as
+    the transport declining the send. #}
 {%-       set dispatch = "[this](const SCE::Mesh::MeshEnvelope& env) -> SCE::Mesh::SendResult { if (!" ~ target.target_snake ~ "_https_) return SCE::Mesh::SendResult::failure(\"https client not started\", /*retryable=*/false); switch (" ~ target.target_snake ~ "_https_->offer(env)) { case SCE::Mesh::Https::Client::Offer::Queued: return SCE::Mesh::SendResult::success(); case SCE::Mesh::Https::Client::Offer::Full: return SCE::Mesh::SendResult::failure(\"https client outbox full\", /*retryable=*/false); case SCE::Mesh::Https::Client::Offer::Stopped: break; } return SCE::Mesh::SendResult::failure(\"https client stopped\", /*retryable=*/false); }" %}
 {%-       set transport_literal = "\"https\"" %}
 {%-     else %}
@@ -4856,16 +4875,54 @@ struct TransportRouter {
             https_config.verify = std::string({{ target.state.verify }});
 {% endif %}
 {% if target.state.retry %}
-            // SCE_MESH.md section 16.7 row 3: the binding's retry policy,
-            // which the client applies to an exchange no answer confirmed.
-            https_config.retry = SCE::Mesh::Https::RetryPolicy{
-                /*max_retries=*/{{ target.state.retry.max_retries }},
-                /*initial_backoff=*/std::chrono::milliseconds({{ target.state.retry.initial_backoff_ms }}),
-                /*backoff_multiplier=*/{{ target.state.retry.backoff_multiplier }},
-                /*max_backoff=*/std::chrono::milliseconds({{ target.state.retry.max_backoff_ms }}),
+            // SCE_MESH.md section 22.4: the binding's retry policy shapes the
+            // waits of each lane of the client after a failed exchange.
+            https_config.backoff = SCE::Mesh::Https::LaneBackoff{
+                /*initial=*/std::chrono::milliseconds({{ target.state.retry.initial_backoff_ms }}),
+                /*multiplier=*/{{ target.state.retry.backoff_multiplier }},
+                /*max=*/std::chrono::milliseconds({{ target.state.retry.max_backoff_ms }}),
                 /*jitter_pct=*/{{ target.state.retry.jitter_pct }}};
 {% endif %}
             SCE::Mesh::Https::ClientEvents https_events;
+{% if target.state.retry %}
+            // docs/adr/0181, D12 (SCE_MESH.md section 16.7 row 3): the
+            // policy's retries are the router's, as the Rust router's are.
+            // What the client hands back is counted on from the attempts it
+            // came back with and offered again after the policy's next wait,
+            // with the attempts made; past the last retry it is row 3, every
+            // attempt counted. An offer the client refuses is one more failed
+            // attempt, but for a client that was never built.
+            {{ target.target_snake }}_https_retry_ = std::make_unique<SCE::Mesh::RetryingDispatcher>(
+                deadline_scheduler_,
+                SCE::Mesh::RetryingDispatcher::Policy{
+                    /*max_retries=*/{{ target.state.retry.max_retries }},
+                    /*initial_backoff=*/std::chrono::milliseconds({{ target.state.retry.initial_backoff_ms }}),
+                    /*backoff_multiplier=*/{{ target.state.retry.backoff_multiplier }},
+                    /*max_backoff=*/std::chrono::milliseconds({{ target.state.retry.max_backoff_ms }}),
+                    /*jitter_pct=*/{{ target.state.retry.jitter_pct }},
+                    /*transport=*/"https",
+                    /*target=*/"{{ target.target }}"},
+                SCE::Mesh::RetryingDispatcher::CountedDispatcher(
+                    [this](const SCE::Mesh::MeshEnvelope& env, SCE::Mesh::RetryAttempts attempts) -> SCE::Mesh::SendResult {
+                        if (!{{ target.target_snake }}_https_) {
+                            return SCE::Mesh::SendResult::failure("https client not started", /*retryable=*/false);
+                        }
+                        switch ({{ target.target_snake }}_https_->offer(env, attempts)) {
+                        case SCE::Mesh::Https::Client::Offer::Queued:
+                            return SCE::Mesh::SendResult::success();
+                        case SCE::Mesh::Https::Client::Offer::Full:
+                            return SCE::Mesh::SendResult::failure("https client outbox full", /*retryable=*/true);
+                        case SCE::Mesh::Https::Client::Offer::Stopped:
+                            break;
+                        }
+                        return SCE::Mesh::SendResult::failure("https client stopped", /*retryable=*/true);
+                    }),
+                [this](SCE::Mesh::CommunicationError err) { raiseCommunicationError(std::move(err)); });
+            https_events.unsent = [this](SCE::Mesh::MeshEnvelope env, SCE::Mesh::RetryAttempts attempts,
+                                         std::string words) {
+                {{ target.target_snake }}_https_retry_->handedBack(env, attempts, std::move(words));
+            };
+{% endif %}
             // The client carries every mailbox envelope once, in mailbox
             // order. The machine name is baked in: this client reads only
             // the mailbox the server keeps for this machine at
@@ -5085,6 +5142,14 @@ struct TransportRouter {
         if ({{ target.target_snake }}_app_) {{ target.target_snake }}_app_->stop();
         if ({{ target.target_snake }}_thread_.joinable()) {{ target.target_snake }}_thread_.join();
 {% endfor %}
+{% if has_https_retry.v %}
+        // docs/adr/0181, D12: the retry layer of an https binding offers
+        // again on the scheduler's thread, through the client stopped below.
+        // The scheduler is drained first, which joins that thread, so no
+        // retry reaches a client being stopped or released; what waited for
+        // one is dropped, as the router is going. Idempotent.
+        deadline_scheduler_.shutdown();
+{% endif %}
 {% for target in targets if target.state.kind == "https" %}
         // docs/adr/0107, D2: stop() cancels the exchanges in flight through
         // the adapter and joins the client's threads, so no callback of it
@@ -5397,8 +5462,10 @@ struct TransportRouter {
             return {{ target.target_snake }}_outbound_.admit({{ leaving }});
 {% else %}
             // Queued for the client's next send; an answered exchange is
-            // what delivers it, and the client raises section 16.7 row 2
-            // or 3 itself when none did. A full outbox raises row 9.
+            // what delivers it. What none did comes back from the client,
+            // to go again under the binding's `retry:` (docs/adr/0181,
+            // D12) or as section 16.7 row 2 without one. A full outbox
+            // raises row 9.
             if (!{{ target.target_snake }}_https_) {
                 return false;  // init() has not built the client
             }
@@ -6968,6 +7035,11 @@ struct TransportRouter {
         const std::array<std::uint8_t, 16>& envelope_id) noexcept {
 {% for target in targets if target.retry %}
         (void){{ target.target_snake }}_retry_.cancelEnvelopeRetry(envelope_id);
+{% endfor %}
+{% for target in targets if target.state.kind == "https" and target.state.retry %}
+        if ({{ target.target_snake }}_https_retry_) {
+            (void){{ target.target_snake }}_https_retry_->cancelEnvelopeRetry(envelope_id);
+        }
 {% endfor %}
     }
 

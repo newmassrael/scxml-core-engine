@@ -131,10 +131,11 @@ Input Input::started() {
     return input;
 }
 
-Input Input::transmitted(Message sent) {
+Input Input::transmitted(Message sent, RetryAttempts made) {
     Input input;
     input.kind = Kind::Transmitted;
     input.message = std::move(sent);
+    input.attempts = made;
     return input;
 }
 
@@ -190,7 +191,7 @@ std::vector<Effect> ClientCore::step(Input input) {
         start(effects);
         break;
     case Input::Kind::Transmitted:
-        transmit(std::move(input.message), effects);
+        transmit(std::move(input.message), input.attempts, effects);
         break;
     case Input::Kind::Drawn:
         takeDrawn(input.lane, std::move(input.drawn), effects);
@@ -218,17 +219,18 @@ void ClientCore::start(std::vector<Effect> &effects) {
     }
 }
 
-void ClientCore::transmit(Message message, std::vector<Effect> &effects) {
+void ClientCore::transmit(Message message, RetryAttempts attempts, std::vector<Effect> &effects) {
     // What the router sends waits for the send lane's next exchange; a wait of
     // no time lets the router go on first, so that what it sends together is
-    // carried together. A client that stopped hands it back.
+    // carried together. A client that stopped hands it back. Either way it
+    // keeps the attempts it came with (docs/adr/0181, D12).
     if (stopped_) {
         std::vector<Pending> refused;
-        refused.push_back(Pending{std::move(message), 0});
-        handBack(std::move(refused), kStoppedWords, false, effects);
+        refused.push_back(Pending{std::move(message), attempts});
+        handBack(std::move(refused), kStoppedWords, effects);
         return;
     }
-    outbox_.push_back(Pending{std::move(message), 0});
+    outbox_.push_back(Pending{std::move(message), attempts});
     if (send_.phase == Phase::Idle) {
         waitFor(Lane::Send, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
     }
@@ -251,7 +253,7 @@ void ClientCore::stop(std::vector<Effect> &effects) {
     stopped_ = true;
     std::vector<Pending> waiting(std::make_move_iterator(outbox_.begin()), std::make_move_iterator(outbox_.end()));
     outbox_.clear();
-    handBack(std::move(waiting), kStoppedWords, false, effects);
+    handBack(std::move(waiting), kStoppedWords, effects);
     ready_ = false;
     LinkEvent lost;
     lost.kind = LinkEvent::Kind::Lost;
@@ -499,7 +501,7 @@ ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const Htt
     if (stopped_) {
         // The client stopped while the exchange was in flight: it told the
         // router its server is lost, and takes nothing more in.
-        handBack(std::move(carried), kStoppedWords, false, effects);
+        handBack(std::move(carried), kStoppedWords, effects);
         return Then{Then::Kind::Stop, Https::Wait{}};
     }
     if (answer.kind == HttpsExchange::Kind::Failure) {
@@ -507,7 +509,7 @@ ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const Htt
         // carried back and ends readiness, and loses nothing: the server keeps
         // the mailbox, so the link is interrupted, not lost.
         const std::string words = failureWords(answer);
-        handBack(std::move(carried), words, true, effects);
+        handBack(std::move(carried), words, effects);
         if (ready_) {
             ready_ = false;
             LinkEvent interrupted;
@@ -652,7 +654,7 @@ ClientCore::Then ClientCore::distrust(Lane lane, std::vector<Pending> carried, c
     // acknowledged; what the request carried is handed back, since nothing
     // says the server took it; readiness stands as it was, and the router is
     // told once per run of them (section 16.7 row 19).
-    handBack(std::move(carried), why, true, effects);
+    handBack(std::move(carried), why, effects);
     if (!unauthenticated_) {
         unauthenticated_ = true;
         LinkEvent event;
@@ -712,8 +714,7 @@ ClientCore::Then ClientCore::refuse(Lane lane, std::vector<Pending> carried, std
         event.error.transport_status = std::to_string(status);
         tell(std::move(event), effects);
     }
-    const bool transient = status == 408 || (status >= 500 && status <= 599);
-    handBack(std::move(carried), "HTTP " + std::to_string(status), transient, effects);
+    handBack(std::move(carried), "HTTP " + std::to_string(status), effects);
     return Then{Then::Kind::Wait, backOff(lane)};
 }
 
@@ -821,40 +822,19 @@ ClientCore::Then ClientCore::takeFence(Lane lane, std::vector<Pending> carried, 
     return Then{};
 }
 
-void ClientCore::handBack(std::vector<Pending> carried, const std::string &why, bool retryable,
-                          std::vector<Effect> &effects) {
+void ClientCore::handBack(std::vector<Pending> carried, const std::string &why, std::vector<Effect> &effects) {
     // SCE_MESH.md section 22.4: what no answered exchange took is told not
-    // sent (section 16.7 row 2). Under the C++ client's own retry policy
-    // (docs/adr/0181, D7) it goes again while it may and is row 3 when it may
-    // not; a client that stopped sends nothing again.
-    if (!settings_.retry || stopped_) {
-        for (auto &pending : carried) {
-            LinkEvent unsent;
-            unsent.kind = LinkEvent::Kind::Unsent;
-            unsent.message = std::move(pending.message);
-            unsent.words = why;
-            tell(std::move(unsent), effects);
-        }
-        return;
-    }
-    std::vector<Pending> again;
+    // sent, each with the attempts it was transmitted with, from which the
+    // router counts this failure on under its retry policy (docs/adr/0181,
+    // D12), or raises section 16.7 row 2 when it has none.
     for (auto &pending : carried) {
-        pending.attempts += 1;
-        if (retryable && pending.attempts <= settings_.retry->max_retries) {
-            again.push_back(std::move(pending));
-            continue;
-        }
-        LinkEvent exhausted;
-        exhausted.kind = LinkEvent::Kind::Fault;
-        exhausted.error = linkError(ReasonCode::DeliveryExhausted, settings_.target);
-        exhausted.error.transport_error = why;
-        exhausted.error.attempts = static_cast<std::int64_t>(pending.attempts);
-        if (const auto env = envelopeOf(pending.message)) {
-            exhausted.error.envelope_id = env->id;
-        }
-        tell(std::move(exhausted), effects);
+        LinkEvent unsent;
+        unsent.kind = LinkEvent::Kind::Unsent;
+        unsent.message = std::move(pending.message);
+        unsent.attempts = pending.attempts;
+        unsent.words = why;
+        tell(std::move(unsent), effects);
     }
-    putBack(std::move(again));
 }
 
 void ClientCore::putBack(std::vector<Pending> carried) {

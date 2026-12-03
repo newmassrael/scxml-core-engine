@@ -61,12 +61,16 @@
 //     still waiting on the peer again (section 22.4, WaitingRequests below).
 //     Not the first incarnation the client learns, and not a late response
 //     in the incarnation its own request was sent in;
+//   * `unsent`: an envelope no exchange the server answered took (a `413`
+//     among them), with the attempts it was offered with (docs/adr/0181,
+//     D12), for a router that sends it again under the binding's `retry:`
+//     and counts the failure on from them toward section 16.7 row 3;
 //   * `fault`: section 16.7 row 2 for an envelope no exchange the server
-//     answered took (a `413` among them), row 3 for one its retry policy gave
-//     up on, row 4 for a mailbox envelope that does not decode, row 9 for an
-//     envelope the outbox has no room for, row 10 for a name the server's
-//     authenticator refused (once per run of refusals), and row 19 for an
-//     answer that did not verify under `verify:` (once per run of them);
+//     answered took when the router takes no `unsent`, row 4 for a mailbox
+//     envelope that does not decode, row 9 for an envelope the outbox has no
+//     room for, row 10 for a name the server's authenticator refused (once
+//     per run of refusals), and row 19 for an answer that did not verify
+//     under `verify:` (once per run of them);
 //   * `fenced`: what an instance's server had not acknowledged when it
 //     fenced the instance, each of an outcome that cannot be known and none
 //     sent again (docs/adr/0181, D9), before any later answer is taken in.
@@ -92,6 +96,7 @@
 #include "host/Metrics.h"
 #include "mesh/CommunicationError.h"
 #include "mesh/MeshEnvelope.h"
+#include "mesh/RetryAttempts.h"
 #include "mesh/transports/HttpsSignature.h"
 #include "mesh/transports/HttpsTransport.h"
 
@@ -241,14 +246,16 @@ public:
     }
 };
 
-/// The binding's retry policy (deploy.yaml `retry:`, section 16.7 row 3), in
-/// the shape of RetryingDispatcher::Policy without the router's scheduler: the
-/// client is where an exchange's answer is seen, so it retries there.
-struct RetryPolicy {
-    std::uint32_t max_retries = 0;
-    std::chrono::milliseconds initial_backoff{100};
-    double backoff_multiplier = 2.0;
-    std::chrono::milliseconds max_backoff{5000};
+/// The waits of each lane after a failed exchange, as the binding's `retry:`
+/// shapes them: its initial backoff, grown by its multiplier up to its
+/// ceiling, each spread by its jitter. What of a send goes again is the
+/// router's, under the same policy (RetryingDispatcher::handedBack), from what
+/// the client hands back (ClientEvents::unsent).
+struct LaneBackoff {
+    std::chrono::milliseconds initial{100};
+    double multiplier = 2.0;
+    std::chrono::milliseconds max{5000};
+    /// How far a wait is spread either way, in percent; 0 spreads none.
     std::uint32_t jitter_pct = 10;
 };
 
@@ -265,9 +272,10 @@ struct ClientConfig {
     Authenticator authenticator = Authenticator::Bearer;
     /// The binding's `hold_ms`.
     std::chrono::milliseconds hold{25000};
-    /// The binding's `retry:`, if it declared one: the waits of each lane
-    /// after a failed exchange, and what of a send goes again.
-    std::optional<RetryPolicy> retry;
+    /// The waits of each lane after a failed exchange, when the binding
+    /// declared `retry:`; the reconnect defaults (kInitialReconnectBackoff
+    /// doubling to kMaxReconnectBackoff) when it did not.
+    std::optional<LaneBackoff> backoff;
     /// The most bytes of envelopes one send carries.
     std::size_t max_body_bytes = kDefaultMaxBodyBytes;
     /// The binding's `verify:`: the name of the trust set of the host's that
@@ -283,6 +291,12 @@ struct ClientEvents {
     std::function<void()> ready;
     std::function<void(CommunicationError)> notReady;
     std::function<void(CommunicationError)> fault;
+    /// An envelope no exchange the server answered took, with the attempts
+    /// made before the send that failed, as offered (Client::offer), and the
+    /// words of why (docs/adr/0181, D12). The router sends it again, or gives
+    /// it up, as its retry policy says. When unset the client raises it as
+    /// section 16.7 row 2 through `fault`.
+    std::function<void(MeshEnvelope, RetryAttempts, std::string)> unsent;
     /// Runs while the client holds the response it is taking in, so the
     /// router's requests are sent again before that response's envelopes
     /// reach it; it may queue envelopes on this client (send, offer).
@@ -531,8 +545,10 @@ public:
     /// dispatcher does. An envelope with no wire form (an entry past its
     /// bound, MeshEnvelopeCodec.h) is raised as section 16.7 row 2 here and
     /// carried by no exchange; it answers Queued, as what became of it was
-    /// told.
-    Offer offer(const MeshEnvelope &env);
+    /// told. `attempts` are the attempts made to send it before this one,
+    /// kept with it and handed back with it should no exchange carry it
+    /// (ClientEvents::unsent).
+    Offer offer(const MeshEnvelope &env, RetryAttempts attempts = {});
 
     /// Queue an envelope for the next send. False when the client is not
     /// running, or the outbox is full, which raises section 16.7 row 9.

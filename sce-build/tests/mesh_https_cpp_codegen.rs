@@ -10,8 +10,9 @@
 // construction, each binding gets one client built in init() from the
 // binding's resolved fields, what the client receives enters through one
 // inbound path with the reply admission the other addressed transports
-// share, and the binding's retry policy is the client's rather than a
-// RetryingDispatcher wrapped around a send that only queues. The side that
+// share, and the binding's retry policy is the router's, sending again what
+// the client hands back with the attempts it came back with (docs/adr/0181,
+// D12) rather than wrapping a send that only queues. The side that
 // accepts is refused by name, since the C++ router has no server for it. The
 // router of an open machine runs as an instance (docs/adr/0181, D8 and D9):
 // it starts under its host's instance id, names it in what it sends, and
@@ -386,8 +387,15 @@ fn a_fence_tells_row_twenty_and_lets_go_of_what_it_ended() {
     assert!(!closed.contains("onHttpsFenced"));
 }
 
+/// docs/adr/0181, D12: an https binding's `retry:` is the router's, as the Rust
+/// router's is. What the client hands back reaches a RetryingDispatcher of the
+/// binding with the attempts it came back with, which offers it again with the
+/// attempts made, and the client keeps only the lanes' waits of the policy. A
+/// binding without `retry:` builds no such dispatcher and leaves the client to
+/// raise row 2. Red if the template hands the policy to the client again, or
+/// drops the hand-back or the attempts on the way.
 #[test]
-fn the_retry_policy_is_the_clients_and_wraps_no_dispatcher() {
+fn the_retry_policy_is_the_routers_and_counts_what_the_client_hands_back() {
     let code = generate(
         "retry",
         &format!("{DIALING}            retry:\n              max_retries: 3\n"),
@@ -395,15 +403,41 @@ fn the_retry_policy_is_the_clients_and_wraps_no_dispatcher() {
     )
     .expect("an https binding with a retry policy generates");
 
-    assert!(
-        code.contains("https_config.retry = SCE::Mesh::Https::RetryPolicy{"),
-        "the client applies the policy to an exchange no answer confirmed"
-    );
+    assert!(code.contains("#include \"mesh/RetryingDispatcher.h\""));
+    assert!(code.contains("SCE::Mesh::MeshDeadlineScheduler deadline_scheduler_;"));
+    assert!(code.contains("std::unique_ptr<SCE::Mesh::RetryingDispatcher> motor_https_retry_;"));
     assert!(code.contains("/*max_retries=*/3"));
+    assert!(
+        code.contains("motor_https_retry_->handedBack(env, attempts, std::move(words));"),
+        "what the client hands back reaches the router's retry layer with its attempts"
+    );
+    assert!(
+        code.contains("motor_https_->offer(env, attempts)"),
+        "a retry hands the client the attempts made"
+    );
+    assert!(
+        code.contains("https_config.backoff = SCE::Mesh::Https::LaneBackoff{"),
+        "the policy shapes the lanes' waits"
+    );
+    assert!(
+        !code.contains("https_config.retry"),
+        "the client keeps no retry policy of its own"
+    );
     assert!(
         !code.contains("RetryingDispatcher motor_retry_"),
         "a dispatcher around a send that only queues would retry nothing"
     );
+    let drained = code
+        .find("deadline_scheduler_.shutdown();")
+        .expect("the scheduler the retries run on is drained at shutdown");
+    let stopped = code
+        .find("motor_https_->stop();")
+        .expect("the client is stopped at shutdown");
+    assert!(drained < stopped, "no retry reaches a client being stopped");
+
+    let plain = generate("no-retry", DIALING, "").expect("a dialing https binding generates");
+    assert!(!plain.contains("motor_https_retry_"));
+    assert!(!plain.contains("https_events.unsent"));
 }
 
 /// §mesh-22.9 (docs/adr/0109, D9): a binding that names `verify` hands its client the

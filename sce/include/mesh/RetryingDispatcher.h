@@ -32,6 +32,14 @@
 //     config state), the retry layer fast-fails with
 //     `attempts=1`. The author can branch on `_event.data.attempts==1`
 //     vs `>1` to distinguish "config error" from "tried and gave up".
+//   * An envelope a transport took into a queue of its own and handed
+//     back unsent later (the client of the `https` binding) comes back
+//     through `handedBack` with the attempts made before the send that
+//     failed (docs/adr/0181, D12): the failure is counted on from them,
+//     the next wait grows from the last one chosen, and the retry hands
+//     the transport the attempts again (CountedDispatcher), so that a
+//     send the transport keeps handing back reaches row 3 rather than
+//     going again at the first wait for as long as that lasts.
 //   * `cancelEnvelopeRetry(envelope_id)` (Q7) erases pending state
 //     and the scheduler entry — used by §mesh-9.5 deadline preemption so
 //     a mid-backoff envelope does not race the deadline's own
@@ -75,12 +83,15 @@
 #include "mesh/MeshEnvelope.h"
 #include "mesh/MeshUuidKey.h"
 #include "mesh/OutboundBuffer.h"
+#include "mesh/RetryAttempts.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -95,6 +106,12 @@ public:
     /// RetryingDispatcher wraps one of these and is itself installed
     /// as the OutboundBuffer's dispatcher.
     using InnerDispatcher = OutboundBuffer::Dispatcher;
+
+    /// Inner transport-send closure that is handed the attempts made
+    /// before the send it makes (docs/adr/0181, D12), for a transport
+    /// that keeps them with what it queues and hands them back with an
+    /// envelope it did not send (`handedBack`).
+    using CountedDispatcher = std::function<SendResult(const MeshEnvelope &, RetryAttempts)>;
 
     /// Raise callback used when the retry budget is exhausted.
     /// Mirrors the OutboundBuffer's `ErrorRaiseCallback` shape so the
@@ -118,6 +135,10 @@ public:
     };
 
     RetryingDispatcher(MeshDeadlineScheduler &scheduler, Policy policy, InnerDispatcher inner, ErrorRaiseCallback raise)
+        : RetryingDispatcher(scheduler, std::move(policy), countless(std::move(inner)), std::move(raise)) {}
+
+    RetryingDispatcher(MeshDeadlineScheduler &scheduler, Policy policy, CountedDispatcher inner,
+                       ErrorRaiseCallback raise)
         : scheduler_(scheduler), policy_(std::move(policy)), inner_(std::move(inner)), raise_(std::move(raise)),
           rng_(std::random_device{}()) {}
 
@@ -144,7 +165,7 @@ public:
     /// layer — one synchronous attempt, then queue for exponential-backoff
     /// retry; exhaustion raises `error.communication` reason DELIVERY_EXHAUSTED.
     SendResult send_with_retry(const MeshEnvelope &env) {
-        SendResult result = inner_(env);
+        SendResult result = inner_(env, RetryAttempts{});
         if (result.ok) {
             return SendResult::success();
         }
@@ -177,6 +198,7 @@ public:
             st.attempts = 1;
             st.last_transport_error = std::move(result.transport_error);
             st.next_backoff = policy_.initial_backoff;
+            st.serial = ++serial_;
             next_backoff = jitter(st.next_backoff);
             state_.emplace(key, std::move(st));
         }
@@ -190,6 +212,53 @@ public:
             return SendResult::failure();
         }
         return SendResult::success();
+    }
+
+    /// An envelope the inner transport took (its send answered success)
+    /// and handed back later unsent, with `attempts`, the attempts made
+    /// before the send that failed, as the transport was handed them
+    /// (docs/adr/0181, D12; the Rust router's `Endpoint::transmit_failed`).
+    /// The failure is counted on from them: past `max_retries` (or at a
+    /// count that cannot go on) it is SCE_MESH.md section 16.7 row 3 with
+    /// every attempt counted; otherwise the envelope goes again after the
+    /// next wait, the initial backoff when none was chosen and grown from
+    /// the last one when one was, and that retry hands the transport the
+    /// attempts made. A retry of the same envelope id still pending is the
+    /// one this hand-back replaces. Safe from any thread; a scheduler that
+    /// shut down drops the envelope, as the router is going.
+    void handedBack(const MeshEnvelope &env, RetryAttempts attempts, std::optional<std::string> transport_error) {
+        const bool counted = attempts.made != std::numeric_limits<std::uint32_t>::max();
+        const std::uint32_t made = counted ? attempts.made + 1 : attempts.made;
+        if (!counted || made > policy_.max_retries) {
+            emitExhausted(env, made, std::move(transport_error));
+            return;
+        }
+        const std::chrono::milliseconds backoff =
+            attempts.last_backoff ? grown(*attempts.last_backoff) : policy_.initial_backoff;
+        const auto &key = env.id;
+        std::chrono::milliseconds wait;
+        std::uint64_t serial = 0;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            RetryState st;
+            st.env = env;
+            st.attempts = made;
+            st.last_transport_error = std::move(transport_error);
+            st.next_backoff = backoff;
+            st.serial = ++serial_;
+            serial = st.serial;
+            wait = jitter(st.next_backoff);
+            state_.insert_or_assign(key, std::move(st));
+        }
+        (void)scheduler_.cancelDeadline(key);
+        const bool scheduled = scheduler_.registerDeadline(key, wait, [this, key]() { onRetryFire(key); });
+        if (!scheduled) {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            const auto it = state_.find(key);
+            if (it != state_.end() && it->second.serial == serial) {
+                state_.erase(it);
+            }
+        }
     }
 
     /// Cancel a pending retry for `envelope_id` (RFC Q7 — used by
@@ -221,13 +290,31 @@ private:
         std::uint32_t attempts;  // count of attempts ALREADY MADE
         std::optional<std::string> last_transport_error;
         std::chrono::milliseconds next_backoff;
+        /// Which entry of the envelope id this is: a hand-back that
+        /// replaces an entry while its retry is being sent leaves that
+        /// retry nothing to erase or count.
+        std::uint64_t serial = 0;
     };
+
+    static CountedDispatcher countless(InnerDispatcher inner) {
+        return [inner = std::move(inner)](const MeshEnvelope &env, RetryAttempts) { return inner(env); };
+    }
+
+    /// The wait after `previous`: grown by the multiplier, at most
+    /// `max_backoff`.
+    std::chrono::milliseconds grown(std::chrono::milliseconds previous) const {
+        const auto raw_next =
+            static_cast<long long>(static_cast<double>(previous.count()) * policy_.backoff_multiplier);
+        return std::chrono::milliseconds(std::min<long long>(raw_next, policy_.max_backoff.count()));
+    }
 
     /// SCE_MESH.md §mesh-16.7 row 3: the retry-timer callback that re-sends a
     /// queued envelope, re-arms exponential backoff, and raises
     /// DELIVERY_EXHAUSTED once `max_retries` attempts are reached.
     void onRetryFire(const MeshDeadlineScheduler::Key &key) {
         MeshEnvelope env_copy;
+        RetryAttempts attempts;
+        std::uint64_t serial = 0;
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             auto it = state_.find(key);
@@ -235,11 +322,16 @@ private:
                 return;  // cancelled while we were waiting
             }
             env_copy = it->second.env;
+            attempts = RetryAttempts{it->second.attempts, it->second.next_backoff};
+            serial = it->second.serial;
         }
-        SendResult result = inner_(env_copy);
+        SendResult result = inner_(env_copy, attempts);
         if (result.ok) {
             std::lock_guard<std::mutex> lock(state_mutex_);
-            state_.erase(key);
+            const auto it = state_.find(key);
+            if (it != state_.end() && it->second.serial == serial) {
+                state_.erase(it);
+            }
             return;
         }
         // Failure on retry. Re-enter the mutex to update state.
@@ -251,8 +343,9 @@ private:
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             auto it = state_.find(key);
-            if (it == state_.end()) {
-                // Cancelled between the unlock above and re-acquire.
+            if (it == state_.end() || it->second.serial != serial) {
+                // Cancelled between the unlock above and re-acquire, or
+                // replaced by a hand-back of the retry just sent.
                 return;
             }
             auto &st = it->second;
@@ -270,10 +363,7 @@ private:
                 state_.erase(it);
             } else {
                 // Bump backoff with multiplier cap.
-                const auto raw_next =
-                    static_cast<long long>(static_cast<double>(st.next_backoff.count()) * policy_.backoff_multiplier);
-                const auto capped = std::min<long long>(raw_next, policy_.max_backoff.count());
-                st.next_backoff = std::chrono::milliseconds(capped);
+                st.next_backoff = grown(st.next_backoff);
                 next_backoff = jitter(st.next_backoff);
             }
         }
@@ -330,11 +420,13 @@ private:
 
     MeshDeadlineScheduler &scheduler_;
     Policy policy_;
-    InnerDispatcher inner_;
+    CountedDispatcher inner_;
     ErrorRaiseCallback raise_;
 
     mutable std::mutex state_mutex_;
     std::unordered_map<MeshDeadlineScheduler::Key, RetryState, MeshUuidKeyHash> state_;
+    /// The serial of the last entry made, under `state_mutex_`.
+    std::uint64_t serial_ = 0;
 
     std::mutex rng_mutex_;
     std::mt19937 rng_;

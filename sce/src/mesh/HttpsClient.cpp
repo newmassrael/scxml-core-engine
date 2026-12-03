@@ -618,15 +618,14 @@ bool Client::start() {
         settings.crypto = host_.crypto;
         // A lane's waits after a failed exchange: the binding's retry policy's
         // when it declared one, the reconnect defaults when it did not.
-        if (config_.retry) {
-            settings.backoff.initial = config_.retry->initial_backoff;
-            settings.backoff.max = config_.retry->max_backoff;
-            settings.backoff.factor = config_.retry->backoff_multiplier;
-            settings.backoff.jitter = config_.retry->jitter_pct > 0;
+        if (config_.backoff) {
+            settings.backoff.initial = config_.backoff->initial;
+            settings.backoff.max = config_.backoff->max;
+            settings.backoff.factor = config_.backoff->multiplier;
+            settings.backoff.jitter = config_.backoff->jitter_pct > 0;
         }
         // The C++ client's own (docs/adr/0181, D7), which the generated router
         // relies on.
-        settings.retry = config_.retry;
         settings.tellsRefusedName = true;
         settings.bearer = config_.authenticator == Authenticator::Bearer;
         // SCE_MESH.md section 22.9: what a signature covers of the exchange
@@ -732,7 +731,7 @@ void Client::stop() {
     running_ = false;
 }
 
-Client::Offer Client::offer(const MeshEnvelope &env) {
+Client::Offer Client::offer(const MeshEnvelope &env, RetryAttempts attempts) {
     // SCE_MESH.md §mesh-22.2: what an exchange carries of an envelope is its
     // CBOR bytes, made once, here.
     Message bytes = encodeEnvelope(env);
@@ -748,7 +747,7 @@ Client::Offer Client::offer(const MeshEnvelope &env) {
             return Offer::Full;
         }
         if (!unencodable) {
-            effects = core_->step(Input::transmitted(std::move(bytes)));
+            effects = core_->step(Input::transmitted(std::move(bytes), attempts));
         }
     }
     if (unencodable) {
@@ -850,11 +849,19 @@ void Client::tell(LinkEvent event) {
         break;
     }
     case LinkEvent::Kind::Unsent: {
-        // Section 16.7 row 2: an envelope no answered exchange took.
+        // An envelope no answered exchange took: the router's to send again
+        // under its retry policy, counted on from the attempts it came back
+        // with (docs/adr/0181, D12), or section 16.7 row 2 when the router
+        // takes none.
+        MeshEnvelope env;
+        const bool decoded = decodeEnvelope(event.message.data(), event.message.size(), env);
+        if (decoded && events_.unsent) {
+            events_.unsent(std::move(env), event.attempts, std::move(event.words));
+            break;
+        }
         auto err = linkError(ReasonCode::SendFailed, config_.target);
         err.transport_error = std::move(event.words);
-        MeshEnvelope env;
-        if (decodeEnvelope(event.message.data(), event.message.size(), env)) {
+        if (decoded) {
             err.envelope_id = std::move(env.id);
         }
         raise(std::move(err));
@@ -934,15 +941,15 @@ void Client::runLane(Lane lane) {
         }
         case Task::Kind::Wake: {
             // SCE_MESH.md §mesh-22.4: the wait the core named: spread by the
-            // retry policy's jitter, or by the reconnect default when the
-            // binding declared none; or until a moment, one already past no
-            // wait at all.
+            // jitter of the binding's retry policy, or by the reconnect default
+            // when the binding declared none; or until a moment, one already
+            // past no wait at all.
             std::chrono::milliseconds wait = task.wait.duration;
             switch (task.wait.kind) {
             case Wait::Kind::For:
                 break;
             case Wait::Kind::Spread:
-                wait = withJitter(wait, config_.retry ? config_.retry->jitter_pct : kBackoffJitterPct);
+                wait = withJitter(wait, config_.backoff ? config_.backoff->jitter_pct : kBackoffJitterPct);
                 break;
             case Wait::Kind::Until: {
                 const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(

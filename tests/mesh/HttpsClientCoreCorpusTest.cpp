@@ -9,14 +9,15 @@
 // C++ core gives are written in the corpus's form and compared whole. The C++
 // vocabulary is mapped where it differs: an envelope told not sent carries no
 // words in the Rust event, and a draw is the Rust core's when it draws a
-// nonce. The C++ client's own behaviours (a retry policy, row 10 for a refused
-// name, a bearer token drawn for each exchange) are off in every run.
+// nonce. The C++ client's own behaviours (row 10 for a refused name, a bearer
+// token drawn for each exchange) are off in every run.
 //
 // A run the C++ core does not serve is listed below by its scenario's name
 // with the reason, and the list is held to the corpus, so a name that is no
 // scenario of it is an error.
 
 #include "host/SodiumCoseCrypto.h"
+#include "mesh/RetryAttempts.h"
 #include "mesh/transports/HttpsClient.h"
 #include "mesh/transports/HttpsClientCore.h"
 
@@ -24,6 +25,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -157,6 +159,23 @@ std::uint64_t msOf(std::chrono::milliseconds duration) {
     return duration.count() < 0 ? 0 : static_cast<std::uint64_t>(duration.count());
 }
 
+/// The attempts carried with an envelope as the corpus writes them (docs/adr/0181,
+/// D12): the sends made, and the wait last chosen in milliseconds or null.
+SCE::Mesh::RetryAttempts attemptsOf(const Json &written) {
+    SCE::Mesh::RetryAttempts attempts;
+    attempts.made = written.at("made").get<std::uint32_t>();
+    const Json &last = written.at("last_backoff_ms");
+    if (!last.is_null()) {
+        attempts.last_backoff = std::chrono::milliseconds(last.get<std::int64_t>());
+    }
+    return attempts;
+}
+
+Json attemptsJson(const SCE::Mesh::RetryAttempts &attempts) {
+    return Json{{"made", attempts.made},
+                {"last_backoff_ms", attempts.last_backoff ? Json(attempts.last_backoff->count()) : Json(nullptr)}};
+}
+
 // ── The corpus's inputs, read ──
 
 Lane laneOf(const Json &lane) {
@@ -228,7 +247,8 @@ std::optional<Input> inputOf(const Json &written) {
         return Input::started();
     }
     if (kind == "transmitted") {
-        return Input::transmitted(bytesOf(written.at("message").get<std::string>()));
+        return Input::transmitted(bytesOf(written.at("message").get<std::string>()),
+                                  attemptsOf(written.at("attempts")));
     }
     if (kind == "drawn") {
         const Json &drawn = written.at("drawn");
@@ -280,9 +300,9 @@ Json eventOf(const LinkEvent &event) {
     case LinkEvent::Kind::Received:
         return Json{{"kind", "received"}, {"message", hexOf(event.message)}};
     case LinkEvent::Kind::Unsent:
-        // The Rust event names the envelope alone; the words are the C++
-        // shell's, for the row it raises.
-        return Json{{"kind", "unsent"}, {"message", hexOf(event.message)}};
+        // The Rust event names the envelope and its attempts; the words are
+        // the C++ shell's, for the row it raises.
+        return Json{{"kind", "unsent"}, {"message", hexOf(event.message)}, {"attempts", attemptsJson(event.attempts)}};
     case LinkEvent::Kind::Lost:
         return Json{{"kind", "lost"}, {"words", event.words}};
     case LinkEvent::Kind::Interrupted:

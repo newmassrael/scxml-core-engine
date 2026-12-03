@@ -142,6 +142,26 @@ public:
         return e;
     }
 
+    /// What the client handed back to a router that takes it
+    /// (ClientEvents::unsent).
+    struct Unsent {
+        MeshEnvelope env;
+        SCE::Mesh::RetryAttempts attempts;
+        std::string words;
+    };
+
+    /// events(), and what the client hands back taken, as a router with a
+    /// retry policy takes it.
+    Https::ClientEvents eventsTakingUnsent() {
+        Https::ClientEvents e = events();
+        e.unsent = [this](MeshEnvelope env, SCE::Mesh::RetryAttempts attempts, std::string words) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            unsent_.push_back(Unsent{std::move(env), attempts, std::move(words)});
+            changed_.notify_all();
+        };
+        return e;
+    }
+
     /// Wait until `done` holds, at most `bound`. Whether it held. Asked again
     /// at every event and every 20 ms, since a predicate may read the mailbox,
     /// which tells this object nothing.
@@ -169,6 +189,8 @@ public:
     std::vector<CommunicationError> faults_;
     /// What each fence told, in order.
     std::vector<std::vector<MeshEnvelope>> fenced_;
+    /// What was handed back, in order, under eventsTakingUnsent().
+    std::vector<Unsent> unsent_;
 
     std::size_t faultsOf(ReasonCode reason) const {
         std::size_t n = 0;
@@ -852,63 +874,36 @@ TEST(HttpsClient, ASendNoAnswerConfirmedIsSendFailedWithoutAPolicy) {
     }
 }
 
-TEST(HttpsClient, ARetryPolicyCarriesASendAgainAndThenGivesUpAsDeliveryExhausted) {
-    // Two failures, then an answer: three retries are enough.
-    {
-        Scripted transport;
-        transport.onSend = [](const HttpsRequest &, int attempt) {
-            return attempt <= 2 ? HttpsExchange::failed(HttpsExchange::Failure::Timeout, "slow")
-                                : HttpsExchange::response(200, {}, {});
-        };
-        MemoryCredentials credentials("token");
-        Observed seen;
-        auto c = config();
-        c.retry = Https::RetryPolicy{3, 10ms, 2.0, 100ms, 0};
-        Https::Client client(c, Https::ClientHost{&transport, &credentials}, seen.events());
-        ASSERT_TRUE(client.start());
-        ASSERT_TRUE(client.send(envelope("service.request.a", 5)));
-        ASSERT_TRUE(seen.waitFor([&] { return transport.bodies().size() == 3; }));
-        client.stop();
-        EXPECT_EQ(seen.faultsOf(ReasonCode::SendFailed), 0u);
-        EXPECT_EQ(seen.faultsOf(ReasonCode::DeliveryExhausted), 0u);
-    }
-    // Always failing, one retry: two attempts, then row 3.
-    {
-        Scripted transport;
-        transport.onSend = [](const HttpsRequest &, int) {
-            return HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused");
-        };
-        MemoryCredentials credentials("token");
-        Observed seen;
-        auto c = config();
-        c.retry = Https::RetryPolicy{1, 10ms, 2.0, 100ms, 0};
-        Https::Client client(c, Https::ClientHost{&transport, &credentials}, seen.events());
-        ASSERT_TRUE(client.start());
-        ASSERT_TRUE(client.send(envelope("service.request.a", 6)));
-        ASSERT_TRUE(seen.waitFor([&] { return seen.faultsOf(ReasonCode::DeliveryExhausted) == 1; }));
-        client.stop();
-        EXPECT_EQ(transport.bodies().size(), 2u);
-        for (const auto &f : seen.faults_) {
-            if (f.reason == ReasonCode::DeliveryExhausted) {
-                EXPECT_EQ(f.attempts, std::optional<std::int64_t>(2));
-            }
-        }
-    }
-    // A refusal is not worth a retry: one attempt, then row 3.
-    {
-        Scripted transport;
-        transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(404, {}, {}); };
-        MemoryCredentials credentials("token");
-        Observed seen;
-        auto c = config();
-        c.retry = Https::RetryPolicy{5, 10ms, 2.0, 100ms, 0};
-        Https::Client client(c, Https::ClientHost{&transport, &credentials}, seen.events());
-        ASSERT_TRUE(client.start());
-        ASSERT_TRUE(client.send(envelope("service.request.a", 7)));
-        ASSERT_TRUE(seen.waitFor([&] { return seen.faultsOf(ReasonCode::DeliveryExhausted) == 1; }));
-        client.stop();
-        EXPECT_EQ(transport.bodies().size(), 1u);
-    }
+// docs/adr/0181, D12: what no answered exchange took goes back to the router
+// that takes it with the attempts it was offered with, and is no row 2 of the
+// client's; the router counts on from them under its retry policy. Each offer
+// is handed back with its own. Red if the shell raises row 2 while the router
+// takes what is handed back, or hands back other attempts than it was offered
+// with.
+TEST(HttpsClient, WhatNoExchangeTookGoesBackToTheRouterWithTheAttemptsItWasOfferedWith) {
+    Scripted transport;
+    transport.onSend = [](const HttpsRequest &, int) {
+        return HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused");
+    };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::Client client(config(), Https::ClientHost{&transport, &credentials}, seen.eventsTakingUnsent());
+    ASSERT_TRUE(client.start());
+    const auto first = envelope("service.request.a", 5);
+    const SCE::Mesh::RetryAttempts tried{2, 30ms};
+    ASSERT_TRUE(client.offer(first, tried) == Https::Client::Offer::Queued);
+    ASSERT_TRUE(seen.waitFor([&] { return seen.unsent_.size() == 1; }));
+    const auto second = envelope("service.request.b", 6);
+    ASSERT_TRUE(client.send(second));
+    ASSERT_TRUE(seen.waitFor([&] { return seen.unsent_.size() == 2; }));
+    client.stop();
+    EXPECT_EQ(seen.faultsOf(ReasonCode::SendFailed), 0u);
+    EXPECT_EQ(seen.faultsOf(ReasonCode::DeliveryExhausted), 0u);
+    EXPECT_EQ(seen.unsent_[0].env.id, first.id);
+    EXPECT_TRUE(seen.unsent_[0].attempts == tried);
+    EXPECT_EQ(seen.unsent_[0].words, "no connection could be opened");
+    EXPECT_EQ(seen.unsent_[1].env.id, second.id);
+    EXPECT_TRUE(seen.unsent_[1].attempts == SCE::Mesh::RetryAttempts{});
 }
 
 // docs/adr/0181, step 5: a send carries what the outbox holds up to the
@@ -1015,7 +1010,7 @@ TEST(HttpsClient, AnAnsweredStatusLeavesAReadyClientReadyAndOnlyATransportFailur
         Observed seen;
         auto c = config();
         // A short backoff keeps the run fast; readiness does not depend on it.
-        c.retry = Https::RetryPolicy{1, 10ms, 2.0, 40ms, 0};
+        c.backoff = Https::LaneBackoff{10ms, 2.0, 40ms, 0};
         Https::Client client(c, Https::ClientHost{&transport, &credentials}, seen.events());
         running = &client;
         ASSERT_TRUE(client.start());
@@ -1064,7 +1059,7 @@ TEST(HttpsClient, WithoutARetryPolicyAFailedPollIsTriedAgainAfter250MsDoubling) 
 // instead of reconnectBackoff.
 TEST(HttpsClient, AShedThatNamesNoWaitIsAskedAgainOnTheClientsBackoff) {
     auto c = config();
-    c.retry = Https::RetryPolicy{1, 20ms, 2.0, 40ms, 0};
+    c.backoff = Https::LaneBackoff{20ms, 2.0, 40ms, 0};
     // The poll.
     {
         Scripted transport;
@@ -1328,7 +1323,7 @@ TEST(HttpsClient, EveryExchangeIsReportedByTheStatusItsServerAnswered) {
     MemoryCredentials credentials("token");
     Observed seen;
     auto c = config();
-    c.retry = Https::RetryPolicy{1, 10ms, 2.0, 40ms, 0};
+    c.backoff = Https::LaneBackoff{10ms, 2.0, 40ms, 0};
     SCE::Metrics::Recording recording;
     Https::ClientHost host{&transport, &credentials};
     host.metrics = &recording;

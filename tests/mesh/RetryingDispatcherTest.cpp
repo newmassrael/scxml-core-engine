@@ -22,6 +22,10 @@
 //     `max_backoff`.
 //   * Jitter: bounded — every observed interval lies within
 //     `[base*(1-pct/100), base*(1+pct/100)]`.
+//   * A hand-back (docs/adr/0181, D12): an envelope a transport took and
+//     handed back later is counted on from the attempts it came back
+//     with, its retry hands the transport the attempts made, and a
+//     hand-back of the retry being sent is the one that stands.
 //
 // Uses a `MockTransport` that records calls + lets the test drive
 // per-attempt success/failure. The MeshDeadlineScheduler is real —
@@ -37,12 +41,18 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
+#include <limits>
 #include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 using SCE::Mesh::CommunicationError;
 using SCE::Mesh::MeshDeadlineScheduler;
 using SCE::Mesh::MeshEnvelope;
+using SCE::Mesh::RetryAttempts;
 using SCE::Mesh::RetryingDispatcher;
 using SCE::Mesh::SendResult;
 using namespace std::chrono_literals;
@@ -123,6 +133,49 @@ private:
     std::condition_variable cv_;
     std::vector<CommunicationError> raised_;
 };
+
+// A counted inner dispatcher: records the attempts each send is handed and
+// answers it with `answer`, or success when that is unset. Thread-safe.
+class CountedMock {
+public:
+    std::function<SendResult(const MeshEnvelope &, RetryAttempts)> answer;
+
+    SendResult operator()(const MeshEnvelope &env, RetryAttempts attempts) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            handed_.push_back(attempts);
+            cv_.notify_all();
+        }
+        return answer ? answer(env, attempts) : SendResult::success();
+    }
+
+    [[nodiscard]] bool waitFor(std::size_t count, std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mu_);
+        return cv_.wait_for(lock, timeout, [this, count] { return handed_.size() >= count; });
+    }
+
+    std::vector<RetryAttempts> handed() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return handed_;
+    }
+
+private:
+    mutable std::mutex mu_;
+    std::condition_variable cv_;
+    std::vector<RetryAttempts> handed_;
+};
+
+// Whether `dispatcher` holds no retry within `timeout`.
+bool settles(const RetryingDispatcher &dispatcher, std::chrono::milliseconds timeout) {
+    const auto until = std::chrono::steady_clock::now() + timeout;
+    while (dispatcher.pendingCount() != 0) {
+        if (std::chrono::steady_clock::now() >= until) {
+            return false;
+        }
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
 
 RetryingDispatcher::Policy small_policy(std::uint32_t max_retries) {
     return RetryingDispatcher::Policy{
@@ -431,4 +484,137 @@ TEST(RetryingDispatcherTest, JitterStaysWithinDeclaredBand) {
         EXPECT_GE(gap_ms, 15);
         EXPECT_LE(gap_ms, 100);
     }
+}
+
+// docs/adr/0181, D12: what a transport hands back is counted on from the
+// attempts it came back with. Each retry hands the transport the attempts made
+// and the wait just chosen, the waits grow from the last one, and the hand-back
+// past the last retry is row 3 with every attempt counted. Red if handedBack
+// counts from a fresh history, or onRetryFire hands the transport none.
+TEST(RetryingDispatcherTest, AHandBackCountsOnFromTheAttemptsItCameBackWith) {
+    MeshDeadlineScheduler scheduler;
+    CountedMock mock;
+    RaiseRecorder recorder;
+    RetryingDispatcher dispatcher(
+        scheduler, small_policy(/*max_retries=*/3),
+        RetryingDispatcher::CountedDispatcher(
+            [&mock](const MeshEnvelope &env, RetryAttempts attempts) { return mock(env, attempts); }),
+        [&recorder](CommunicationError err) { recorder(std::move(err)); });
+
+    const auto env = make_envelope();
+    dispatcher.handedBack(env, RetryAttempts{}, std::string("HTTP 500"));
+    ASSERT_TRUE(mock.waitFor(1, 1000ms));
+    dispatcher.handedBack(env, mock.handed()[0], std::string("HTTP 500"));
+    ASSERT_TRUE(mock.waitFor(2, 1000ms));
+    dispatcher.handedBack(env, mock.handed()[1], std::string("HTTP 500"));
+    ASSERT_TRUE(mock.waitFor(3, 1000ms));
+    dispatcher.handedBack(env, mock.handed()[2], std::string("HTTP 500"));
+    ASSERT_TRUE(recorder.waitFor(1, 1000ms));
+
+    const auto handed = mock.handed();
+    ASSERT_EQ(handed.size(), 3u);
+    EXPECT_TRUE(handed[0] == (RetryAttempts{1, 10ms}));
+    EXPECT_TRUE(handed[1] == (RetryAttempts{2, 20ms}));
+    EXPECT_TRUE(handed[2] == (RetryAttempts{3, 40ms}));
+    const auto raised = recorder.snapshot();
+    ASSERT_EQ(raised.size(), 1u);
+    EXPECT_EQ(raised[0].reason, ::SCE::Mesh::ReasonCode::DeliveryExhausted);
+    EXPECT_EQ(raised[0].attempts, std::optional<std::int64_t>(4));
+    EXPECT_EQ(raised[0].transport_error, std::optional<std::string>("HTTP 500"));
+    EXPECT_EQ(raised[0].envelope_id, (std::optional<std::array<std::uint8_t, 16>>(env.id)));
+    EXPECT_EQ(raised[0].transport, "zenoh_keyexpr");
+    EXPECT_EQ(raised[0].target, "motor");
+    EXPECT_TRUE(settles(dispatcher, 1000ms));
+    EXPECT_EQ(mock.handed().size(), 3u);
+}
+
+// A hand-back past the last retry is row 3 at once, the transport handed
+// nothing, and a count that cannot go on is past every policy's last retry.
+// Red if handedBack schedules a retry the policy has no room for.
+TEST(RetryingDispatcherTest, AHandBackPastTheLastRetryRaisesRowThreeAndSendsNothing) {
+    MeshDeadlineScheduler scheduler;
+    CountedMock mock;
+    RaiseRecorder recorder;
+    RetryingDispatcher dispatcher(
+        scheduler, small_policy(/*max_retries=*/2),
+        RetryingDispatcher::CountedDispatcher(
+            [&mock](const MeshEnvelope &env, RetryAttempts attempts) { return mock(env, attempts); }),
+        [&recorder](CommunicationError err) { recorder(std::move(err)); });
+
+    const auto env = make_envelope();
+    dispatcher.handedBack(env, RetryAttempts{2, 20ms}, std::string("HTTP 401"));
+    dispatcher.handedBack(env, RetryAttempts{std::numeric_limits<std::uint32_t>::max(), std::nullopt}, std::nullopt);
+
+    const auto raised = recorder.snapshot();
+    ASSERT_EQ(raised.size(), 2u);
+    EXPECT_EQ(raised[0].reason, ::SCE::Mesh::ReasonCode::DeliveryExhausted);
+    EXPECT_EQ(raised[0].attempts, std::optional<std::int64_t>(3));
+    EXPECT_EQ(raised[0].transport_error, std::optional<std::string>("HTTP 401"));
+    EXPECT_EQ(raised[1].reason, ::SCE::Mesh::ReasonCode::DeliveryExhausted);
+    EXPECT_EQ(raised[1].attempts,
+              std::optional<std::int64_t>(static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max())));
+    EXPECT_EQ(dispatcher.pendingCount(), 0u);
+    std::this_thread::sleep_for(50ms);
+    EXPECT_TRUE(mock.handed().empty());
+}
+
+// A retry of a hand-back that the transport refuses at once is one more
+// failed attempt: the next retry is handed the count and the grown wait. Red
+// if the failure path of onRetryFire hands the transport the attempts it was
+// handed before.
+TEST(RetryingDispatcherTest, ARetryRefusedAtOnceCountsOnAndHandsTheCountAgain) {
+    MeshDeadlineScheduler scheduler;
+    CountedMock mock;
+    RaiseRecorder recorder;
+    mock.answer = [](const MeshEnvelope &, RetryAttempts attempts) {
+        return attempts.made == 1 ? SendResult::failure("https client outbox full", /*retryable=*/true)
+                                  : SendResult::success();
+    };
+    RetryingDispatcher dispatcher(
+        scheduler, small_policy(/*max_retries=*/3),
+        RetryingDispatcher::CountedDispatcher(
+            [&mock](const MeshEnvelope &env, RetryAttempts attempts) { return mock(env, attempts); }),
+        [&recorder](CommunicationError err) { recorder(std::move(err)); });
+
+    dispatcher.handedBack(make_envelope(), RetryAttempts{}, std::string("HTTP 500"));
+    ASSERT_TRUE(mock.waitFor(2, 1000ms));
+    EXPECT_TRUE(settles(dispatcher, 1000ms));
+    const auto handed = mock.handed();
+    ASSERT_EQ(handed.size(), 2u);
+    EXPECT_TRUE(handed[0] == (RetryAttempts{1, 10ms}));
+    EXPECT_TRUE(handed[1] == (RetryAttempts{2, 20ms}));
+    EXPECT_EQ(recorder.count(), 0u);
+}
+
+// The transport may hand a retry back before the send that carried it
+// returned (the https client's thread races the scheduler's). That hand-back
+// is the entry that stands: the retry's success leaves it, and it goes again
+// counted on. Red if onRetryFire erases or counts an entry that a hand-back
+// replaced while its send was out.
+TEST(RetryingDispatcherTest, AHandBackWhileItsRetryIsBeingSentIsTheOneThatStands) {
+    MeshDeadlineScheduler scheduler;
+    CountedMock mock;
+    RaiseRecorder recorder;
+    RetryingDispatcher *self = nullptr;
+    mock.answer = [&self](const MeshEnvelope &env, RetryAttempts attempts) {
+        if (attempts.made == 1) {
+            self->handedBack(env, attempts, std::string("the link closed"));
+        }
+        return SendResult::success();
+    };
+    RetryingDispatcher dispatcher(
+        scheduler, small_policy(/*max_retries=*/3),
+        RetryingDispatcher::CountedDispatcher(
+            [&mock](const MeshEnvelope &env, RetryAttempts attempts) { return mock(env, attempts); }),
+        [&recorder](CommunicationError err) { recorder(std::move(err)); });
+    self = &dispatcher;
+
+    dispatcher.handedBack(make_envelope(), RetryAttempts{}, std::string("HTTP 500"));
+    ASSERT_TRUE(mock.waitFor(2, 1000ms));
+    EXPECT_TRUE(settles(dispatcher, 1000ms));
+    const auto handed = mock.handed();
+    ASSERT_EQ(handed.size(), 2u);
+    EXPECT_TRUE(handed[0] == (RetryAttempts{1, 10ms}));
+    EXPECT_TRUE(handed[1] == (RetryAttempts{2, 20ms}));
+    EXPECT_EQ(recorder.count(), 0u);
 }

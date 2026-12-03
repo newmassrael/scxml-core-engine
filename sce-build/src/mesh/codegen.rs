@@ -394,12 +394,13 @@ enum TargetStateView {
         /// nothing.
         #[serde(skip_serializing_if = "Option::is_none")]
         verify: Option<String>,
-        /// The binding's §16.7 row 3 retry policy, carried by the client
-        /// rather than by the router's `RetryingDispatcher`: an https send is
-        /// confirmed when an exchange that carried it is answered, after
-        /// `route_send` has returned, so the retry belongs where the answer
-        /// is seen. Moved here from [`TargetContext::retry`] where the target
-        /// context is built.
+        /// The binding's §16.7 row 3 retry policy. An https send is confirmed
+        /// when an exchange that carried it is answered, after `route_send`
+        /// has returned, so the router wraps no `RetryingDispatcher` around
+        /// the send: the binding's own one takes what the client hands back,
+        /// with the attempts it came back with (docs/adr/0181, D12), and the
+        /// policy shapes the client's waits. Moved here from
+        /// [`TargetContext::retry`] where the target context is built.
         #[serde(skip_serializing_if = "Option::is_none")]
         retry: Option<RetryPolicyContext>,
     },
@@ -1863,9 +1864,9 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
                 retry,
             } = peer_policy(t, desc);
             // An https client confirms a send when an exchange that carried it
-            // is answered, after `route_send` returned, so its retry policy is
-            // the client's and the router wraps no `RetryingDispatcher` around
-            // a send that only queues.
+            // is answered, after `route_send` returned, so the router wraps no
+            // `RetryingDispatcher` around a send that only queues; the binding's
+            // own one takes what the client hands back (docs/adr/0181, D12).
             let (state, retry) = match TargetStateView::from_topology(&t.state) {
                 TargetStateView::Https {
                     url,

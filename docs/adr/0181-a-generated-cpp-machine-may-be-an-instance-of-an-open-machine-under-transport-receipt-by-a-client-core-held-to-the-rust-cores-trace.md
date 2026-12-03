@@ -227,13 +227,17 @@ sides:
 
 **What the C++ client keeps of its own.** Three behaviours of the closed C++ client have no counterpart in the Rust
 core, and the generated C++ router relies on each. The C++ core keeps them as settings of its own
-(`CoreSettings::retry`, `tellsRefusedName` and `bearer`), every one off in every run of the corpus, so the replay
-compares the Rust core's behaviour and nothing else; the closed client is brought to the Rust core's everywhere else
-(step 5). Each is a listed exception with an end:
+(`CoreSettings::retry` until step 10, `tellsRefusedName` and `bearer`), every one off in every run of the corpus, so
+the replay compares the Rust core's behaviour and nothing else; the closed client is brought to the Rust core's
+everywhere else (step 5). Each is a listed exception with an end:
 
 1. **The retry policy** (deploy.yaml `retry:`, §16.7 row 3). The Rust core hands back what no `200` took
    (`LinkEvent::Unsent`), and its router sends it again under the policy; the generated C++ router hands the policy to
    its client, whose core puts back what may go again and raises row 3 for what may not. It ends with step 10.
+   Ended by step 10 (D12): the C++ core hands back what no exchange took with the attempts it was transmitted with,
+   and the generated router's `RetryingDispatcher` of the binding sends it again under the policy, counted on from
+   them, as the Rust router does; `CoreSettings::retry` and `ClientConfig::retry` are gone, and the policy gives the
+   client only its lanes' waits (`ClientConfig::backoff`).
 2. **Row 10 for a name the server refused.** The Rust core hands back what a `401` answered and tells nothing more;
    the C++ core tells its router row 10 once per run of refusals, which the generated router raises. It ends when the
    Rust core tells a refused name, or the C++ router reads one from what was handed back.
@@ -427,8 +431,10 @@ each step commits whole.
    paragraph of key 21; `docs/SCE_ACCEPTED_SUBSET.md` §2.8; `docs/SCE_SERVER_DEPLOY.md` section 0; ADR 0113, ADR 0117
    and ADR 0109.
 10. **Retry in the C++ router.** The generated C++ router sends again under `retry:` what its client hands back, as the
-    Rust router does, and the C++ core's retry policy goes (D7's first exception). Tests: the router's retry cases
-    against a scripted client (`cpp-suite`); the corpus replay unchanged, since no run of it retries.
+    Rust router does, and the C++ core's retry policy goes (D7's first exception). Tests: the hand-back cases of
+    `RetryingDispatcherTest`; the router generated from `tests/mesh/https_instance/deploy_retry.yaml` against a
+    scripted server (`mesh_https_instance_retry_router_verification`); and the corpus replay, which reads the attempts
+    each transmission carries and each hand-back returns (D12).
 
 Step 3 needs step 2. Step 5 needs steps 1 to 4, step 6 needs step 5, and step 7 needs step 6; step 8 may land after step
 5, and step 10 after step 6.

@@ -5130,8 +5130,8 @@ on the wire moves to the Rust client core's, each change below.
   `position`; a `Retry-After` that names a date is waited until that moment; a `200` without `Sce-Mesh-Epoch` is
   taken nothing of, where its body was raised as row 4. The first poll goes after a wait of no time, the request
   carries no `Accept`, and its fields come in the Rust core's order.
-- **What the C++ client keeps of its own** (D7): the retry policy of `ClientConfig::retry`, row 10 for a refused name,
-  and a bearer token read for each exchange behave as before.
+- **What the C++ client keeps of its own** (D7): row 10 for a refused name and a bearer token read for each exchange
+  behave as before. The retry policy of `ClientConfig::retry` moved to the router with step 10 (the section below).
 
 ## A generated C++ machine runs as an instance of an open machine (ADR 0181, steps 4 and 6)
 
@@ -5150,3 +5150,23 @@ generated for C++ where the open machine is the one generated; every other machi
   ended, none of which is sent again.
 - **Only `receipt: transport`.** A C++ instance under `receipt: durable` or `persistence: checkpoint` is refused as
   every C++ machine under them is (`mesh/codegen-durable-receipt-unsupported`).
+
+## The generated C++ router sends again what its https client hands back (ADR 0181, step 10 and D12)
+
+Landing: the commits that add this section. The binding's `retry:` on an `https` binding is the router's, as the Rust
+router's is; the client keeps no retry policy of its own. A generated router changes nothing for its host. A host that
+builds `SCE::Mesh::Https::Client` itself changes what it sets.
+
+- **`ClientConfig::retry` is gone**, and with it `Https::RetryPolicy`. `ClientConfig::backoff`
+  (`std::optional<Https::LaneBackoff>`: `initial`, `multiplier`, `max`, `jitter_pct`) holds what the policy gave the
+  lanes, the waits after a failed exchange; none keeps the reconnect defaults, as no `retry` did.
+- **What no exchange took goes back to the router.** `ClientEvents::unsent` (`MeshEnvelope`, `RetryAttempts`, the
+  words of why) is told each envelope no answered exchange took, with the attempts it was offered with;
+  `Client::offer(env, attempts)` takes them, none for a first send. A host that sets no `unsent` gets section 16.7 row 2
+  through `fault`, as a client without a policy did; the client raises row 3 no more.
+- **`RetryingDispatcher::handedBack`** counts such a hand-back on from its attempts, sends it again after the policy's
+  next wait with the attempts made (`CountedDispatcher`), and raises row 3 past the last retry, every attempt counted.
+  A send that every exchange hands back was a first failure each time before, sent again at the first wait for as
+  long as that lasted; it is row 3 after the policy's attempts now. A status the server answered that is no transient
+  one (a `404`, a `401`) is retried as any hand-back is, where the client gave it up at once as row 3 with one
+  attempt.

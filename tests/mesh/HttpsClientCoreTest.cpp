@@ -6,8 +6,8 @@
 // effects each gives: no thread, no clock and no transport, so each case is a
 // trace the core is held to step by step. The runs of the Rust core's own
 // tests are replayed by HttpsClientCoreCorpusTest.cpp; the cases here hold
-// what the C++ core keeps of its own (a retry policy, row 10 for a refused
-// name, a bearer token drawn for each exchange) and the C++ API besides. The
+// what the C++ core keeps of its own (row 10 for a refused name, a bearer
+// token drawn for each exchange) and the C++ API besides. The
 // client it is the core of is held to the wire by HttpsClientTest.cpp.
 
 #include "mesh/transports/HttpsClientCore.h"
@@ -449,42 +449,46 @@ TEST(HttpsClientCore, ABodyTooBigIsHandedBackAsAnyRefusalIs) {
     EXPECT_EQ(core.outboxSize(), 0u);
 }
 
-// The C++ client's own (docs/adr/0181, D7): under a retry policy what no
-// answered exchange took is put back while it may go again, and is row 3
-// when it may not; the lane's backoff is the one the shell gave, spread when
-// it says so. Red if handBack tells it not sent under a policy, or retries
-// past max_retries.
-TEST(HttpsClientCore, TheRetryPolicyPutsBackWhatMayGoAgainAndGivesUpAfterItsLastRetry) {
+// docs/adr/0181, D12: what no answered exchange took is told not sent, each
+// with the attempts it was transmitted with, whatever the status, and what a
+// shed puts back keeps them; the router counts on from them, and the core
+// gives up nothing itself. The lane's backoff is the one the shell gave,
+// spread when it says so. Red if handBack or putBack drops the attempts, or
+// the core holds back a status it does not take in.
+TEST(HttpsClientCore, WhatIsHandedBackKeepsTheAttemptsItWasTransmittedWith) {
     CoreSettings settings = plain();
-    Https::RetryPolicy policy;
-    policy.max_retries = 1;
-    policy.initial_backoff = 100ms;
-    settings.retry = policy;
     settings.backoff.initial = 100ms;
     settings.backoff.jitter = true;
     ClientCore core = polling(std::move(settings));
 
     const MeshEnvelope one = envelope("one", 1);
-    (void)sending(core, {one});
-    auto effects = core.step(Input::answered(Lane::Send, bare(500)));
-    ASSERT_EQ(effects.size(), 2u);
-    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(500)));
-    EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::Spread, 100ms));
-    EXPECT_EQ(core.outboxSize(), 1u);
+    const MeshEnvelope two = envelope("two", 2);
+    const SCE::Mesh::RetryAttempts tried{2, 20ms};
+    (void)core.step(Input::transmitted(bytes(one), tried));
+    (void)core.step(Input::transmitted(bytes(two)));
+    auto effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
 
+    effects = core.step(Input::answered(Lane::Send, bare(503)));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::Spread, 100ms));
+    EXPECT_EQ(core.outboxSize(), 2u);
     effects = core.step(Input::woken(Lane::Send));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[0].task.request.body, bytes(one));
 
-    effects = core.step(Input::answered(Lane::Send, bare(500)));
-    ASSERT_EQ(effects.size(), 3u);
-    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
-    EXPECT_EQ(effects[1].event.error.reason, ReasonCode::DeliveryExhausted);
-    EXPECT_EQ(effects[1].event.error.attempts.value_or(0), 2);
-    EXPECT_EQ(effects[1].event.error.transport_error.value_or(""), "HTTP 500");
-    EXPECT_TRUE(effects[1].event.error.envelope_id == one.id);
-    EXPECT_TRUE(waits(effects[2], Lane::Send, Wait::Kind::Spread, 200ms));
+    effects = core.step(Input::answered(Lane::Send, bare(404)));
+    ASSERT_EQ(effects.size(), 4u);
+    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(404)));
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Unsent));
+    EXPECT_EQ(effects[1].event.message, bytes(one));
+    EXPECT_TRUE(effects[1].event.attempts == tried);
+    EXPECT_EQ(effects[1].event.words, "HTTP 404");
+    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Unsent));
+    EXPECT_EQ(effects[2].event.message, bytes(two));
+    EXPECT_TRUE(effects[2].event.attempts == SCE::Mesh::RetryAttempts{});
+    EXPECT_TRUE(waits(effects[3], Lane::Send, Wait::Kind::Spread, 200ms));
     EXPECT_EQ(core.outboxSize(), 0u);
 }
 

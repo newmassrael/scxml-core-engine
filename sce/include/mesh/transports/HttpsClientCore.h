@@ -44,11 +44,13 @@
 // router every envelope the server had not acknowledged
 // (LinkEvent::Kind::Fenced), carries none of it again, and joins anew.
 //
-// What the C++ client keeps of its own (docs/adr/0181, D7): a retry policy
-// (CoreSettings::retry), row 10 for a name its server refused
-// (CoreSettings::tellsRefusedName) and a bearer token drawn for each exchange
-// (CoreSettings::bearer). The generated C++ router relies on each; none is the
-// Rust core's, and each is off in every run of the corpus.
+// What the C++ client keeps of its own (docs/adr/0181, D7): row 10 for a name
+// its server refused (CoreSettings::tellsRefusedName) and a bearer token drawn
+// for each exchange (CoreSettings::bearer). The generated C++ router relies on
+// each; neither is the Rust core's, and each is off in every run of the
+// corpus. What no exchange took is handed back with the attempts it was
+// transmitted with (docs/adr/0181, D12), and the router sends it again under
+// its retry policy, as the Rust router does.
 //
 // What the shell owes the core: it gives one input at a time; it tells its
 // host the effects of a step in their order, and those of one step before
@@ -62,6 +64,7 @@
 #include "host/CoseCrypto.h"
 #include "host/Metrics.h"
 #include "mesh/CommunicationError.h"
+#include "mesh/RetryAttempts.h"
 #include "mesh/transports/HttpsClient.h"
 #include "mesh/transports/HttpsFreshStep.h"
 #include "mesh/transports/HttpsSignature.h"
@@ -164,6 +167,9 @@ struct Input {
     Lane lane = Lane::Poll;
     /// Transmitted: the envelope's bytes.
     Message message;
+    /// Transmitted: the attempts made to send the envelope before this one,
+    /// kept with it and handed back with it (docs/adr/0181, D12).
+    RetryAttempts attempts;
     /// Drawn: what was drawn, or none when the random source gave nothing.
     std::optional<Https::Drawn> drawn;
     /// Signed: the fields that sign the request, or none when they could not
@@ -173,7 +179,7 @@ struct Input {
     HttpsExchange answer;
 
     static Input started();
-    static Input transmitted(Message sent);
+    static Input transmitted(Message sent, RetryAttempts made = {});
     static Input drew(Lane of, std::optional<Https::Drawn> what);
     static Input signedWith(Lane of, std::optional<std::vector<HttpsHeader>> made);
     static Input answered(Lane of, HttpsExchange came);
@@ -191,8 +197,8 @@ struct LinkEvent {
         /// that are no envelope are handed on as they are, for the shell to
         /// raise (section 16.7 row 4), so that nothing is dropped unseen.
         Received,
-        /// `message`, which no exchange the server answered took: not sent.
-        /// `words` say why.
+        /// `message`, which no exchange the server answered took: not sent,
+        /// with `attempts`, those it was transmitted with. `words` say why.
         Unsent,
         /// The client stopped, and what the server holds for it cannot reach
         /// it any more; `words` say so.
@@ -211,13 +217,14 @@ struct LinkEvent {
         /// what it had not acknowledged, each of an outcome that cannot be
         /// known, and none is carried again.
         Fenced,
-        /// The C++ client's own: `error`, raised as it is (a retry policy's
-        /// row 3, or row 10 for a refused name).
+        /// The C++ client's own: `error`, raised as it is (row 10 for a
+        /// refused name).
         Fault,
     };
     Kind kind = Kind::Ready;
     Message message;
     std::vector<Message> messages;
+    RetryAttempts attempts;
     std::string words;
     CommunicationError error;
 };
@@ -309,9 +316,6 @@ struct CoreSettings {
     // The C++ client's own (docs/adr/0181, D7), each off for the Rust core's
     // behaviour.
 
-    /// A retry policy: what no answered exchange took goes again while it may,
-    /// and is raised as row 3 when it may not, rather than told not sent.
-    std::optional<RetryPolicy> retry;
     /// Whether a `401` that refused the name is told as row 10, once per run
     /// of refusals.
     bool tellsRefusedName = false;
@@ -358,10 +362,11 @@ public:
     }
 
 private:
-    /// A message waiting for a send, with the times a retry policy sent it.
+    /// A message waiting for a send, with the attempts made to send it before
+    /// the router transmitted it, which it is handed back with.
     struct Pending {
         Message message;
-        std::uint32_t attempts = 0;
+        RetryAttempts attempts;
     };
 
     /// Where a request's acknowledgement stood: the highest number handed on
@@ -467,7 +472,7 @@ private:
     }
 
     void start(std::vector<Effect> &effects);
-    void transmit(Message message, std::vector<Effect> &effects);
+    void transmit(Message message, RetryAttempts attempts, std::vector<Effect> &effects);
     void wake(Lane lane, std::vector<Effect> &effects);
     void stop(std::vector<Effect> &effects);
     void begin(Lane lane, std::vector<Effect> &effects);
@@ -509,9 +514,9 @@ private:
     Then takeFence(Lane lane, std::vector<Pending> carried, const Sent &sent, const HttpsExchange &answer,
                    std::vector<Effect> &effects);
     /// What no answered exchange took, handed back oldest first, `why` it was
-    /// not taken: told not sent, or under a retry policy put back to go again
-    /// while it may (`retryable`) and raised as row 3 when it may not.
-    void handBack(std::vector<Pending> carried, const std::string &why, bool retryable, std::vector<Effect> &effects);
+    /// not taken: each told not sent, with the attempts it was transmitted
+    /// with.
+    void handBack(std::vector<Pending> carried, const std::string &why, std::vector<Effect> &effects);
     /// Put `carried` back at the front of the outbox, in its order.
     void putBack(std::vector<Pending> carried);
     /// The wait the lane's exchanges since its last `200` ask for, this one
