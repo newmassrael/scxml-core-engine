@@ -2125,6 +2125,14 @@ name = "a_statechart_sends_a_composed_value_by_its_name"
 path = "tests/a_statechart_sends_a_composed_value_by_its_name.rs"
 required-features = ["cli"]
 
+# A send's <content expr> that names a record carries it whole as the event's
+# data (docs/adr/0086, section 5.2). It runs `sce-codegen`, so it carries the
+# `cli` gate.
+[[test]]
+name = "a_send_carries_a_whole_record_as_its_content"
+path = "tests/a_send_carries_a_whole_record_as_its_content.rs"
+required-features = ["cli"]
+
 # A lift reads a text into a record or keeps why not, on every backend
 # (docs/adr/0087, section 2). It runs `sce-codegen`, so it carries the `cli` gate.
 [[test]]
