@@ -1179,6 +1179,11 @@ impl Analysis<'_, '_> {
                 }
                 match (value, own) {
                     (Some(v), Some(own)) if every_branch_integer => Some(v.clamp(own)),
+                    // A conditional whose branches are untyped literals
+                    // (`v === 62 ? 45 : 95`) has no type of its own: its value
+                    // is the join of its branches, as a literal's is the literal,
+                    // and a conditional around it reads that join, not nothing.
+                    (Some(v), None) if every_branch_integer => Some(v),
                     _ => own,
                 }
             }
@@ -2239,6 +2244,40 @@ mod tests {
         assert_eq!(
             kinds(&[append("cp")]),
             vec![("cp".to_string(), HazardKind::NotAScalarValue)]
+        );
+    }
+
+    /// A code point chosen by nested conditionals whose innermost one picks
+    /// between two untyped literals is the join of what each test lets
+    /// through: the base64url alphabet of sce:std/text/base64url_32.scxml
+    /// (RFC 4648 section 5) is proven a scalar value, and a literal past one is
+    /// still found.
+    #[test]
+    fn a_conditional_of_literals_is_as_wide_as_its_literals() {
+        let append = |expr: &str| AlgorithmStmt::Append {
+            target: "out".into(),
+            target_spelling: None,
+            expr: expr.into(),
+            expr_spelling: None,
+        };
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("v", InferredType::from_sce_type(&SceType::Uint32));
+        ctx.insert_var("out", InferredType::TextBuffer);
+        let params = vec![("v".to_string(), AlgorithmValueType::Scalar(SceType::Uint32))];
+        let kinds = |body: &[AlgorithmStmt]| -> Vec<(String, HazardKind)> {
+            hazards(&params, None, body, &ctx, &BTreeMap::new())
+                .expect("the body types")
+                .into_iter()
+                .map(|h| (h.expr, h.kind))
+                .collect()
+        };
+        let alphabet =
+            "v < 26 ? 65 + v : (v < 52 ? 71 + v : (v < 62 ? v - 4 : (v === 62 ? 45 : 95)))";
+        assert!(kinds(&[append(alphabet)]).is_empty());
+        let surrogate = "v < 26 ? 65 + v : (v === 26 ? 45 : 55296)";
+        assert_eq!(
+            kinds(&[append(surrogate)]),
+            vec![(surrogate.to_string(), HazardKind::NotAScalarValue)]
         );
     }
 
