@@ -83,7 +83,7 @@ const CHECKER_BODY: &str = r#"    <sce:foreach item="g" in="a.grants">
         <sce:return expr="true"/>
       </sce:if>
     </sce:foreach>
-    <sce:var name="some" type="bool" init="Any(a.grants)"/>
+    <sce:var name="some" type="bool" init="AnyGrant(a.grants)"/>
     <sce:return expr="some &amp;&amp; len(a.grants) &gt; 3"/>"#;
 
 /// An algorithm `probe_checker` over the fixtures that imports `imports` beside
@@ -94,7 +94,7 @@ fn checker(imports: &str, body: &str) -> String {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_checker" version="1.0">
   <sce:import kind="event-schema" src="probe_request.scxml" as="Request"/>
-  <sce:import kind="algorithm" src="probe_any.scxml" as="Any"/>
+  <sce:import kind="algorithm" src="probe_any.scxml" as="AnyGrant"/>
   {imports}
   <sce:signature>
     <sce:param name="a" type="record:Request"/>
