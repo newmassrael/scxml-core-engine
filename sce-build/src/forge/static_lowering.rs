@@ -10706,7 +10706,6 @@ pub fn lower(
         event_aliases,
         enum_vars: crate::forge::static_datamodel::enum_variables(&scope, &model.imported_records),
         payload_enum_paths: Default::default(),
-        payload_fields: Default::default(),
         loop_records: Default::default(),
         lists: list_vars,
         strings: string_vars,
@@ -11492,22 +11491,29 @@ pub fn lower(
             // carries: it is lowered below as the typed value its own type is
             // (`DoneData::native_content_value`), as a `<send>`'s is.
             let noted = rewrites.sites.borrow().len();
-            let mut content_value = false;
-            if let Some(record) = &record {
-                match rewrites.content_fields(record) {
-                    Some(fields) => done.fold_content_record_into_params(record, &fields),
-                    None if target.lowers_scalar_content() => content_value = true,
-                    None => {
-                        return Err(GenerateError::unsupported(format!(
-                            "a <donedata> whose <content expr=\"{record}\"> names a value has no \
-                             {lang} lowering yet"
-                        )))
-                    }
-                }
+            let fields = record
+                .as_deref()
+                .and_then(|record| rewrites.content_fields(&plain_ctx, record));
+            let content_value = record.is_some() && fields.is_none();
+            if content_value && !target.lowers_scalar_content() {
+                return Err(GenerateError::unsupported(format!(
+                    "a <donedata> whose <content expr=\"{}\"> names a value has no {lang} \
+                     lowering yet",
+                    record.as_deref().unwrap_or_default()
+                )));
             }
+            done.fold_payload_into_params(fields.as_deref());
             let pairs = lower_done_params(&mut done.params, &plain_ctx, &plain_renames, &rewrites)?;
-            if record.is_some() && !content_value {
+            if let (Some(record), Some(_)) = (&record, &fields) {
                 rewrites.sites.borrow_mut().truncate(noted);
+                note_content_record(
+                    record,
+                    done.content_spelling.as_ref(),
+                    done.params
+                        .iter()
+                        .map(|param| (param.name.as_str(), param.native_value.as_str())),
+                    &rewrites,
+                );
             }
             // The value is read once, as a param's is, when the state is
             // entered, and the expression is cleared once it is lowered so no
@@ -14602,9 +14608,6 @@ struct Rewrites<'m> {
     /// holds, by `_event.data.<field>` path — [`Self::open_payload`]. Written
     /// through a shared reference for the reason [`Self::sites`] is.
     payload_enum_paths: std::cell::RefCell<Vec<(String, String)>>,
-    /// The fields of the payload of the transition the walk is in, which
-    /// `_event.data` taken whole is a record of — [`Self::open_payload`].
-    payload_fields: std::cell::RefCell<Option<Vec<String>>>,
     /// The record items of the `<foreach>`es the walk is inside, each with the
     /// alias of the schema it holds.
     loop_records: std::cell::RefCell<Vec<(String, String)>>,
@@ -14876,8 +14879,7 @@ impl Rewrites<'_> {
 
     /// Opens the walk of a transition whose event's payload `schema` is
     /// declared (`None` for a walk that has none in scope): the enum fields it
-    /// holds are values of the enums the schema names, and the payload taken
-    /// whole is a record of its fields. `whole` is the schema the event
+    /// holds are values of the enums the schema names. `whole` is the schema the event
     /// declares whatever its fields hold, which the enum fields are read from
     /// as the judge reads them ([`crate::forge::static_datamodel::enum_fields`]);
     /// `schema` is its view of one entry per field, absent for a schema that
@@ -14895,8 +14897,6 @@ impl Rewrites<'_> {
                 )
             })
             .unwrap_or_default();
-        *self.payload_fields.borrow_mut() =
-            schema.map(|schema| schema.fields.iter().map(|f| f.id.clone()).collect());
         *self.payload_schema.borrow_mut() = schema.cloned();
     }
 
@@ -15159,28 +15159,25 @@ impl Rewrites<'_> {
         })
     }
 
-    /// The ids of the fields of the record a `<send>`'s `<content expr>` names:
-    /// a record variable, a loop's record item, or the payload of the
-    /// transition's event. The judge accepted only these
-    /// ([`crate::forge::static_datamodel`]), so `None` is a lowering this walk
-    /// lacks and not a mistake in the document.
-    fn content_fields(&self, written: &str) -> Option<Vec<String>> {
-        let ids = |schema: &EntrySchema| schema.fields.iter().map(|f| f.id.clone()).collect();
-        if let Some((_, schema)) = self.whole_record(written) {
-            return Some(ids(schema));
-        }
-        if let Some((_, alias)) = self
-            .loop_records
-            .borrow()
-            .iter()
-            .find(|(item, _)| item == written)
-        {
-            return self.schemas.get(alias).map(ids);
-        }
-        if written == crate::forge::event_schema_check::EVENT_DATA_PATH {
-            return self.payload_fields.borrow().clone();
-        }
-        None
+    /// The ids of the fields of the record a `<send>`'s or a `<donedata>`'s
+    /// `<content expr>` names, read as the judge reads them
+    /// ([`crate::forge::static_datamodel::content_record_of`]): a place that
+    /// holds a record, typed through `ctx`, or a loop's record item. `None` for an
+    /// expression that names no record, which is the one value the element
+    /// carries.
+    fn content_fields(
+        &self,
+        ctx: &crate::forge::types::TypeCtx<'_>,
+        written: &str,
+    ) -> Option<Vec<String>> {
+        crate::forge::static_datamodel::content_record_of(
+            ctx,
+            &self.type_scope,
+            &self.loop_records.borrow(),
+            &self.schemas,
+            written,
+        )
+        .map(|record| record.fields)
     }
 
     /// The alias of the enum the variable, record field or payload field at
@@ -29054,20 +29051,19 @@ fn lower_action(
             // carries: it is lowered below, once the pairs are, as the typed
             // value its own type is (`Action::native_content_value`).
             let content = action.contentexpr.trim().to_string();
-            let mut content_value = false;
-            if !content.is_empty() {
-                match rewrites.content_fields(&content) {
-                    Some(fields) => action.fold_content_record_into_params(&content, &fields),
-                    None if target.lowers_scalar_content() => content_value = true,
-                    None => {
-                        return Err(GenerateError::unsupported(format!(
-                            "a <send> whose <content expr=\"{content}\"> names a value has no \
-                             {lang} lowering yet"
-                        )))
-                    }
-                }
+            let fields = if content.is_empty() {
+                None
+            } else {
+                rewrites.content_fields(ctx, &content)
+            };
+            let content_value = !content.is_empty() && fields.is_none();
+            if content_value && !target.lowers_scalar_content() {
+                return Err(GenerateError::unsupported(format!(
+                    "a <send> whose <content expr=\"{content}\"> names a value has no {lang} \
+                     lowering yet"
+                )));
             }
-            action.fold_namelist_into_params();
+            action.fold_payload_into_params(fields.as_deref());
             let noted = rewrites.sites.borrow().len();
             // Each pair's name with the most bytes of the JSON its value is
             // written as (docs/adr/0086, section 8.6 (c)).
@@ -29094,11 +29090,20 @@ fn lower_action(
                     reads(crate::forge::static_datamodel::WireParam::of_param(param).written);
             }
             // The pairs of a record are the fields of the one value `<content
-            // expr>` names, which a backend that runs the document's own
-            // element reads as the object it is: they have no attribute of
-            // their own to be rewritten at.
-            if !content.is_empty() && !content_value {
+            // expr>` names: they have no attribute of their own to be rewritten
+            // at, and a backend that runs the document's own element reads the
+            // content as the record of them ([`note_content_record`]).
+            if fields.is_some() {
                 rewrites.sites.borrow_mut().truncate(noted);
+                note_content_record(
+                    &content,
+                    action.contentexpr_spelling.as_ref(),
+                    action
+                        .params
+                        .iter()
+                        .map(|param| (param.name.as_str(), param.native_value.as_str())),
+                    rewrites,
+                );
             }
             // The value is read once, as a param's is, and the attribute is
             // cleared once it is lowered so no template evaluates it a second
@@ -31404,6 +31409,32 @@ fn lower_wire_param(
             None => literal_json(param.is_static_literal, &param.static_value),
         },
     )
+}
+
+/// Note, for a backend that runs the document's own element (the Interpreter),
+/// that the `<content expr>` `content` (written in the attribute `spelling`)
+/// of a `<send>` or a `<donedata>` lowered to the record of its pairs: each
+/// field's id with the value its pair was lowered to. The element's data is
+/// then the record every other backend writes, field for field, a wide integer
+/// as its digits, and not the place the expression names read whole
+/// (docs/adr/0086, section 5.2, amended 2026-12-03). A backend that generates
+/// the element writes the pairs themselves and is noted nothing.
+fn note_content_record<'p>(
+    content: &str,
+    spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+    pairs: impl Iterator<Item = (&'p str, &'p str)>,
+    rewrites: &Rewrites<'_>,
+) {
+    if !rewrites.target.lowers_host_action_arguments() {
+        return;
+    }
+    let Some(composed) = rewrites.target.composed_send_spelling(rewrites.machine) else {
+        return;
+    };
+    let fields: Vec<(String, String)> = pairs
+        .map(|(id, value)| (id.to_string(), value.to_string()))
+        .collect();
+    rewrites.note(content, spelling, &composed.write_record(&fields));
 }
 
 /// Refuse by name a composed value written as the statements that write it

@@ -57,6 +57,10 @@ pub(crate) struct WireParam<'a> {
     pub written: &'a str,
     pub spelling: Option<&'a crate::attribute_spelling::AttributeSpelling>,
     pub source_location: Option<&'a crate::forge::error::SourceLocation>,
+    /// The `<content expr>` whose record holds this pair as a field, as written;
+    /// `None` for a pair written as a `<param>` or a `namelist` name. What a
+    /// refusal of it names ([`Self::construct`]).
+    pub within: Option<&'a str>,
 }
 
 impl<'a> WireParam<'a> {
@@ -72,6 +76,83 @@ impl<'a> WireParam<'a> {
             written,
             spelling,
             source_location: param.source_location.as_ref(),
+            within: None,
+        }
+    }
+
+    /// A pair a `<send>` carries ([`Action::payload_pairs`]), read as the
+    /// element it was written in: its own `<param>`, a name of the `namelist`
+    /// placed at the attribute, or a field of the record the `<content expr>`
+    /// names, placed at that attribute.
+    pub(crate) fn of_pair(pair: &'a crate::model::PayloadPair<'_>, action: &'a Action) -> Self {
+        match pair.origin {
+            crate::model::PairOrigin::Param => Self::of_param(&pair.param),
+            crate::model::PairOrigin::Namelist => Self::of_namelist_name(
+                &pair.param.name,
+                pair.param
+                    .name_spelling
+                    .as_ref()
+                    .or_else(|| action.spellings.get("namelist")),
+                None,
+            ),
+            crate::model::PairOrigin::Content => Self::of_content_field(
+                &pair.param.name,
+                &pair.param.expr,
+                action.contentexpr.trim(),
+                action.contentexpr_spelling.as_ref(),
+            ),
+        }
+    }
+
+    /// A pair a `<donedata>` hands the done event ([`crate::model::DoneData::payload_pairs`]),
+    /// read as [`Self::of_pair`] reads a `<send>`'s.
+    pub(crate) fn of_done_pair(
+        pair: &'a crate::model::PayloadPair<'_, DoneDataParam>,
+        done: &'a crate::model::DoneData,
+    ) -> Self {
+        match (pair.origin, &done.content) {
+            (
+                crate::model::PairOrigin::Content,
+                crate::model::DoneDataContent::Expression(content),
+            ) => Self::of_content_field(
+                &pair.param.name,
+                pair.param.expr.as_deref().unwrap_or_default(),
+                content.trim(),
+                done.content_spelling.as_ref(),
+            ),
+            _ => Self::of_done_param(&pair.param),
+        }
+    }
+
+    /// The field `name` of the record the `<content expr>` `content` names, read
+    /// as `written` (`content.name`): the `<param>` it abbreviates, held to the
+    /// rule one is, and placed at the attribute the content is written in.
+    pub(crate) fn of_content_field(
+        name: &'a str,
+        written: &'a str,
+        content: &'a str,
+        spelling: Option<&'a crate::attribute_spelling::AttributeSpelling>,
+    ) -> Self {
+        Self {
+            name,
+            is_static_literal: false,
+            written,
+            spelling,
+            source_location: None,
+            within: Some(content),
+        }
+    }
+
+    /// The element a refusal of this pair names, `element` the one it is
+    /// carried by: the `<param>` written, or the `<content expr>` whose record
+    /// holds it as a field.
+    pub(crate) fn construct(&self, element: &str) -> String {
+        match self.within {
+            Some(content) => format!(
+                "<content expr=\"{content}\"> of {element}, its field `{}`",
+                self.name
+            ),
+            None => format!("<param name=\"{}\"> of {element}", self.name),
         }
     }
 
@@ -91,6 +172,7 @@ impl<'a> WireParam<'a> {
             written: name,
             spelling,
             source_location: at,
+            within: None,
         }
     }
 
@@ -108,6 +190,7 @@ impl<'a> WireParam<'a> {
             written,
             spelling,
             source_location: None,
+            within: None,
         }
     }
 
@@ -128,6 +211,7 @@ impl<'a> WireParam<'a> {
             written,
             spelling,
             source_location: param.source_location.as_ref(),
+            within: None,
         }
     }
 }
@@ -147,6 +231,59 @@ struct ContentExpr<'a> {
     beside: bool,
     /// How the element carries the value ([`Carrier`]).
     carrier: Carrier,
+    /// The event whose data the content is, where the element names one: a
+    /// `<send event>`'s. `None` for a `<donedata>`, and for a send whose event an
+    /// expression computes.
+    event: Option<&'a str>,
+}
+
+/// The record a `<content expr>` names whole, which the element carries as the
+/// pairs of its fields ([`crate::model::Action::payload_pairs`]).
+pub(crate) struct ContentRecord {
+    /// The ids of the record's fields, in the order its schema declares them.
+    pub(crate) fields: Vec<String>,
+    /// The place that holds the record, typed; `None` for the item of a
+    /// `<foreach>` over a list of records, which the scope types by its schema.
+    pub(crate) place: Option<crate::forge::value_path::Place>,
+}
+
+/// The record the `<content expr>` `written` names, as the judge and the
+/// lowering both read it, so the pairs a send carries are one list for both: a
+/// place that holds a record (docs/adr/0086, section 5.2, amended 2026-12-03) —
+/// a record variable, a field of one, the payload of the event the transition is
+/// on (`_event.data`) or a record within it — typed through `ctx`, whose
+/// records `base` declares; or the item of a `<foreach>` over a list of records
+/// (`loop_records`, each item with the alias of the schema `schemas` holds it
+/// by). `None` for an expression that names no record.
+pub(crate) fn content_record_of(
+    ctx: &TypeCtx<'_>,
+    base: &crate::forge::value_type::TypeScope,
+    loop_records: &[(String, String)],
+    schemas: &std::collections::BTreeMap<String, crate::forge::model::EntrySchema>,
+    written: &str,
+) -> Option<ContentRecord> {
+    let written = written.trim();
+    if let Some(place) =
+        crate::forge::expr::written_place(written).and_then(|path| ctx.value_of(&path))
+    {
+        let crate::forge::value_type::ValueType::Record { alias } = &place.ty else {
+            return None;
+        };
+        let record = crate::forge::value_path::scope_at(base, &place.scope)?
+            .records
+            .get(alias)?;
+        let fields = record.fields.iter().map(|(id, _)| id.clone()).collect();
+        return Some(ContentRecord {
+            fields,
+            place: Some(place),
+        });
+    }
+    let (_, alias) = loop_records.iter().find(|(item, _)| item == written)?;
+    let schema = schemas.get(alias)?;
+    Some(ContentRecord {
+        fields: schema.fields.iter().map(|f| f.id.clone()).collect(),
+        place: None,
+    })
 }
 
 /// The most bytes of the id a machine generates for a `<send idlocation>`:
@@ -404,20 +541,11 @@ pub fn check(
             judge.invoke(&plain, invoke, &state.id)?;
         }
         if let Some(done) = &state.donedata {
-            for param in &done.params {
-                judge.wire_param(
-                    &plain,
-                    &WireParam::of_done_param(param),
-                    "<donedata>",
-                    Carrier::Json,
-                    &state.id,
-                )?;
-            }
             // The record it names crosses as the pairs of its fields, and any
             // other expression as the one value it computes, read when the state
             // is entered, where no event's payload is in scope.
-            if let crate::model::DoneDataContent::Expression(expr) = &done.content {
-                judge.content_record(
+            let content = match &done.content {
+                crate::model::DoneDataContent::Expression(expr) => judge.content_payload(
                     &plain,
                     &ContentExpr {
                         element: "<donedata>",
@@ -425,7 +553,20 @@ pub fn check(
                         spelling: done.content_spelling.as_ref(),
                         beside: !done.params.is_empty(),
                         carrier: Carrier::Json,
+                        event: None,
                     },
+                    &state.id,
+                )?,
+                crate::model::DoneDataContent::None
+                | crate::model::DoneDataContent::InlineText(_) => None,
+            };
+            let pairs = done.payload_pairs(content.as_deref());
+            for pair in &pairs {
+                judge.wire_param(
+                    &plain,
+                    &WireParam::of_done_pair(pair, done),
+                    "<donedata>",
+                    Carrier::Json,
                     &state.id,
                 )?;
             }
@@ -968,6 +1109,25 @@ pub(crate) fn holds_whole_union(ty: &crate::forge::value_type::ValueType) -> boo
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
+    }
+}
+
+/// Whether a value of `ty` is a list, a map or a set, present or optional: a
+/// collection, which crosses as a field of an event's record and is never an
+/// event's data whole (docs/adr/0086, section 5.2, amended 2026-12-03).
+fn holds_a_collection(ty: &crate::forge::value_type::ValueType) -> bool {
+    use crate::forge::value_type::ValueType;
+    match ty {
+        ValueType::List { .. } | ValueType::Map { .. } | ValueType::Set { .. } => true,
+        ValueType::Optional { elem } => holds_a_collection(elem),
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
         | ValueType::Inductive { .. } => false,
@@ -5297,29 +5457,37 @@ impl<'a> Judge<'a> {
     }
 
     /// The `<content expr>` of a `<send>` or of a `<final>`'s `<donedata>`
-    /// (`element`): the one value this model has that is an object, a record,
-    /// taken whole by name — a record variable, the item of a `<foreach>` over a
-    /// list of records, or the payload of the event the transition is on
-    /// (`_event.data`). It crosses as the pairs of its fields, each the
-    /// `<param name="f" expr="record.f"/>` it abbreviates
-    /// ([`crate::model::Action::fold_content_record_into_params`]) and held to
-    /// the rule a param is. The element carries its data one way, as content or
+    /// (`element`): the data of the event it is written for, whole: the
+    /// receiver's `_event.data` is the value `<content>` gave (docs/adr/0086,
+    /// section 5.2, amended 2026-12-03). The element carries its data one way, as content or
     /// as pairs, so a `<param>` or a `namelist` `beside` it is refused.
     ///
-    /// An expression that names no record is the one value the event carries,
-    /// and is judged as a param's value is ([`WireParam::of_content`]).
-    fn content_record(
+    /// A place that holds a record ([`content_record_of`]) is that data, a record
+    /// of the event's schema: where the build knows the schema, the record is held
+    /// to it as one value ([`Self::content_fits_schema`]). It crosses as the pairs
+    /// of its fields, each the `<param name="f" expr="record.f"/>` it abbreviates
+    /// and held to the rule that param is, a composed field included, which the
+    /// element's pairs carry ([`crate::model::Action::payload_pairs`]): the
+    /// fields are what this answers.
+    ///
+    /// A place that holds a list, a map or a set is no event's data: a typed
+    /// event is a record of the fields its schema declares, and such a value
+    /// crosses as one of them, by name. Any other expression is the one value the
+    /// event carries, judged as a param's value is ([`WireParam::of_content`]),
+    /// and answers `None`.
+    fn content_payload(
         &self,
         ctx: &TypeCtx<'_>,
         content: &ContentExpr<'_>,
         state: &str,
-    ) -> Result<(), Located<ForgeError>> {
+    ) -> Result<Option<Vec<String>>, Located<ForgeError>> {
         let ContentExpr {
             element,
             written,
             spelling,
             beside,
             carrier,
+            event,
         } = *content;
         let written = written.trim();
         let (line, col) = (spelling.map(|s| s.row()), spelling.map(|s| s.col()));
@@ -5337,62 +5505,130 @@ impl<'a> Judge<'a> {
                 written,
             ));
         }
-        let Some(fields) = self.content_fields(written) else {
-            // Anything else is the one value the element carries: what the
-            // expression computes is the event's data as it is, held to the
-            // rule a param's value is.
-            return self.wire_param(
-                ctx,
-                &WireParam::of_content(written, spelling),
-                element,
-                carrier,
-                state,
-            );
-        };
-        for field in &fields {
-            let path = format!("{written}.{field}");
-            let pair = WireParam {
-                name: field,
-                is_static_literal: false,
-                written: &path,
-                spelling,
-                source_location: None,
-            };
-            self.wire_param(ctx, &pair, element, carrier, state)?;
+        let record = content_record_of(
+            ctx,
+            &self.scope.type_scope,
+            &self.loop_records.borrow(),
+            self.schemas,
+            written,
+        );
+        if let Some(record) = record {
+            if let (Some(event), Some(place)) = (event, &record.place) {
+                self.content_fits_schema(event, place, &record.fields, content, state)?;
+            }
+            return Ok(Some(record.fields));
         }
-        Ok(())
+        if let Some(place) = crate::forge::expr::written_place(written)
+            .and_then(|path| ctx.value_of(&path))
+            .filter(|place| holds_a_collection(&place.ty))
+        {
+            return Err(self.rule_at(
+                construct,
+                &format!(
+                    "`{written}` holds `{}`, and the data of an event of this data model is a \
+                     record of the fields its schema declares: a list, a map or a set crosses as \
+                     a field of that record, by the name of the place that holds it \
+                     (<param name=\"f\" expr=\"{written}\"/>)",
+                    place.ty
+                ),
+                line,
+                col,
+                state,
+                written,
+            ));
+        }
+        // Anything else is the one value the element carries: what the
+        // expression computes is the event's data as it is, held to the rule a
+        // param's value is.
+        self.wire_param(
+            ctx,
+            &WireParam::of_content(written, spelling),
+            element,
+            carrier,
+            state,
+        )?;
+        Ok(None)
     }
 
-    /// The ids of the fields of the record `written` names, or `None` when it
-    /// names no record: a record variable, a loop's record item, or the payload
-    /// of the transition's event when that event declares a schema.
-    fn content_fields(&self, written: &str) -> Option<Vec<String>> {
-        let ids = |schema: &crate::forge::model::EntrySchema| {
-            schema.fields.iter().map(|f| f.id.clone()).collect()
+    /// The record `place` holds, which the `<content expr>` `content` names, is
+    /// the data of `event` whole, so it is held to the schema this document
+    /// imports for that event as one value (docs/adr/0086, section 5.2, amended
+    /// 2026-12-03). It fits where it is a record of that schema (section 5.1: one
+    /// document, or two revisions of one schema). A record of another document is
+    /// the object of its `fields`, as the same pairs written as params are: it
+    /// fits where it holds no field the schema does not declare and every field
+    /// the schema's first revision declares (a field a later revision added is
+    /// read where a delivery lacks it), and each field is then held to the
+    /// schema's field of its name as that param is ([`Self::composed_param`],
+    /// [`Self::received`]). One that does not fit is refused once, naming the
+    /// schema, the record and the field. An event this document imports no
+    /// schema for has nothing to hold it to.
+    fn content_fits_schema(
+        &self,
+        event: &str,
+        place: &crate::forge::value_path::Place,
+        fields: &[String],
+        content: &ContentExpr<'_>,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        use crate::forge::value_type::ValueType;
+        let Some((alias, schema)) = self
+            .lift_schemas
+            .iter()
+            .find(|(_, schema)| schema.event_name == event)
+        else {
+            return Ok(());
         };
-        let by_alias = |alias: &str| self.schemas.get(alias).map(ids);
-        if let Some(alias) = self
-            .scope
-            .variables
+        let base = &self.scope.type_scope;
+        let names = ScopedNames {
+            from: crate::forge::value_path::scope_at(base, &place.scope),
+            to: Some(base),
+        };
+        let whole = ValueType::Record {
+            alias: alias.clone(),
+        };
+        if crate::forge::value_type::fits(&place.ty, &whole, &names).is_ok() {
+            return Ok(());
+        }
+        let Some(declared) = base.records.get(alias) else {
+            return Ok(());
+        };
+        let written = content.written.trim();
+        let spelling = content.spelling;
+        let refuse = |why: String| {
+            self.rule_at(
+                format!("<content expr=\"{written}\"> of <send event=\"{event}\">"),
+                &format!(
+                    "the schema `{}` this document declares `{event}` by reads the content as \
+                     the event's data whole, and `{written}` is a `{}`, {why}: the content is a \
+                     record of that schema's fields, so no delivery of it fits that schema, and \
+                     each would be refused where it arrives",
+                    schema.name, place.ty
+                ),
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                written,
+            )
+        };
+        if let Some(stray) = fields
             .iter()
-            .find(|v| v.id == written)
-            .and_then(|v| v.value_type.as_ref())
-            .and_then(crate::forge::model::AlgorithmValueType::record_alias)
+            .find(|field| !declared.fields.iter().any(|(id, _)| id == *field))
         {
-            return by_alias(alias);
+            return Err(refuse(format!(
+                "which holds the field `{stray}` that schema does not declare"
+            )));
         }
-        if let Some((_, alias)) = self
-            .loop_records
-            .borrow()
+        if let Some((missing, _)) = declared
+            .fields
             .iter()
-            .find(|(item, _)| item == written)
+            .find(|(id, _)| !declared.added.contains_key(id) && !fields.contains(id))
         {
-            return by_alias(alias);
+            return Err(refuse(format!(
+                "which lacks the field `{missing}` that schema's first revision declares"
+            )));
         }
-        if written == crate::forge::event_schema_check::EVENT_DATA_PATH {
-            return self.payload_schema.borrow().as_ref().map(ids);
-        }
-        None
+        Ok(())
     }
 
     /// A `<param>` of a `<send>`, of an `<invoke>` the host runs or of a
@@ -5460,11 +5696,10 @@ impl<'a> Judge<'a> {
                 format!("<content expr=\"{written}\"> of {element}"),
                 "a <content expr>",
             )
+        } else if param.within.is_some() {
+            (param.construct(element), "a field of a <content expr>")
         } else {
-            (
-                format!("<param name=\"{}\"> of {element}", param.name),
-                "a <param>",
-            )
+            (param.construct(element), "a <param>")
         };
         if crate::forge::expr::references_event_data_lexically(written)
             && !self.payload_declared.get()
@@ -6027,10 +6262,7 @@ impl<'a> Judge<'a> {
             (None, Some(spelling)) => (Some(spelling.row()), Some(spelling.col())),
             (None, None) => (None, None),
         };
-        let construct = format!(
-            "<param name=\"{}\"> of <send event=\"{}\">",
-            param.name, action.event
-        );
+        let construct = param.construct(&format!("<send event=\"{}\">", action.event));
         let reader = format!(
             "the schema `{}` this document declares `{}` by reads it as its field `{}`",
             schema.name, action.event, param.name
@@ -6073,22 +6305,47 @@ impl<'a> Judge<'a> {
         // variable states (docs/adr/0086, sections 15.6 and 15.7): the send
         // holds that count when it runs, and the lowering writes the check
         // (`composed_wire_value`). Everything else is proven here or refused.
-        crate::forge::value_type::fits_but_for_count(&place.ty, &field.ty, &names).map_err(
-            |misfit| {
-                self.rule_at(
+        let least = match crate::forge::value_type::fits_but_for_count(&place.ty, &field.ty, &names)
+        {
+            Ok(least) => least,
+            Err(misfit) => {
+                return Err(self.rule_at(
                     construct,
                     &format!(
                         "{reader}, and {}: a delivery of it may not fit that schema, so the send \
-                     is refused here rather than where it arrives",
+                         is refused here rather than where it arrives",
                         misfit.sentence(written.trim())
                     ),
                     line,
                     col,
                     state,
                     written,
-                )
-            },
-        )?;
+                ))
+            }
+        };
+        // A field of a `<content expr>` is sent with the record that holds it,
+        // the event's data whole, which holds no count of a part of it when it
+        // runs: a list whose count the place does not prove is sent as the
+        // `<param>` whose send holds it (docs/adr/0086, sections 5.2 and 15.6).
+        if let (Some(least), Some(content)) = (least, param.within) {
+            return Err(self.rule_at(
+                construct,
+                &format!(
+                    "{reader}, which asks at least {least} elements, and `{}` is a `{}`, which \
+                     states no such count: a field of the record `{content}` names crosses with \
+                     the record whole, where no count is held, so send the list as \
+                     <param name=\"{}\" expr=\"{}\"/>, whose send holds it",
+                    written.trim(),
+                    place.ty,
+                    param.name,
+                    written.trim()
+                ),
+                line,
+                col,
+                state,
+                written,
+            ));
+        }
         Ok(true)
     }
 
@@ -6221,10 +6478,7 @@ impl<'a> Judge<'a> {
                     ),
                 };
                 return Err(self.rule_at(
-                    format!(
-                        "<param name=\"{}\"> of <send event=\"{}\">",
-                        param.name, action.event
-                    ),
+                    param.construct(&format!("<send event=\"{}\">", action.event)),
                     &format!(
                         "{reader} reads it as its field `{}`, and {consequence}",
                         field.id
@@ -6818,25 +7072,37 @@ impl<'a> Judge<'a> {
             }
             "send" => {
                 let carrier = Carrier::of_send(action);
-                for param in &action.params {
-                    let wire = WireParam::of_param(param);
+                // The record a `<content expr>` names is the event's data whole,
+                // judged as one value, and crosses as the pairs of its fields.
+                let content = if action.contentexpr.trim().is_empty() {
+                    None
+                } else {
+                    self.content_payload(
+                        ctx,
+                        &ContentExpr {
+                            element: "<send>",
+                            written: &action.contentexpr,
+                            spelling: action.contentexpr_spelling.as_ref(),
+                            beside: !action.params.is_empty() || !action.namelist.trim().is_empty(),
+                            carrier,
+                            event: (!action.event.is_empty()).then_some(action.event.as_str()),
+                        },
+                        state,
+                    )?
+                };
+                // Every pair the send carries, as every reader of it reads them
+                // ([`Action::payload_pairs`]): a `<param>`, a `namelist` name
+                // (placed at the attribute) and a field of the content's record
+                // (placed at the `<content expr>`), each held to the rule a param
+                // is, a composed value by its name.
+                let pairs = action.payload_pairs(content.as_deref());
+                for pair in &pairs {
+                    let wire = WireParam::of_pair(pair, action);
                     if self.composed_param(ctx, action, &wire, state)? {
                         continue;
                     }
                     self.wire_param(ctx, &wire, "<send>", carrier, state)?;
                     self.received(ctx, action, &wire, state)?;
-                }
-                // A `namelist` name is the `<param name="x" expr="x"/>` it
-                // abbreviates ([`Action::fold_namelist_into_params`]), held to
-                // the rule a param is, and placed at the attribute.
-                for name in action.namelist.split_whitespace() {
-                    let namelist =
-                        WireParam::of_namelist_name(name, action.spellings.get("namelist"), None);
-                    if self.composed_param(ctx, action, &namelist, state)? {
-                        continue;
-                    }
-                    self.wire_param(ctx, &namelist, "<send>", carrier, state)?;
-                    self.received(ctx, action, &namelist, state)?;
                 }
                 if !action.eventexpr.is_empty() {
                     self.event_expr(ctx, action, state)?;
@@ -6852,19 +7118,6 @@ impl<'a> Judge<'a> {
                 }
                 if !action.idlocation.is_empty() {
                     self.send_idlocation(action, state)?;
-                }
-                if !action.contentexpr.is_empty() {
-                    self.content_record(
-                        ctx,
-                        &ContentExpr {
-                            element: "<send>",
-                            written: &action.contentexpr,
-                            spelling: action.contentexpr_spelling.as_ref(),
-                            beside: !action.params.is_empty() || !action.namelist.trim().is_empty(),
-                            carrier,
-                        },
-                        state,
-                    )?;
                 }
             }
             "cancel" => {

@@ -361,14 +361,14 @@ PY
 # need again, which the manifest of a pure-static machine would then deny.
 mutation_case "a namelist name is not judged" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
-     "                    self.wire_param(ctx, &namelist, \"<send>\", carrier, state)?;\n",
-     "                    let _ = (&namelist, ctx, carrier, state);\n")
+     "                    self.wire_param(ctx, &wire, \"<send>\", carrier, state)?;\n",
+     "                    if pair.origin != crate::model::PairOrigin::Namelist {\n                        self.wire_param(ctx, &wire, \"<send>\", carrier, state)?;\n                    }\n")
 PY
 
 mutation_case "a namelist needs a script engine again" <<'PY'
 edit("sce-build/src/script_engine_analyzer.rs",
-     "            // (`Action::fold_namelist_into_params`).\n            | C::SendNamelist { .. }\n",
-     "            // (`Action::fold_namelist_into_params`).\n")
+     "            // (`Action::fold_payload_into_params`).\n            | C::SendNamelist { .. }\n",
+     "            // (`Action::fold_payload_into_params`).\n")
 edit("sce-build/src/script_engine_analyzer.rs",
      "            C::GlobalScript\n            | C::UnresolvedExternalScript\n",
      "            C::GlobalScript\n            | C::SendNamelist { .. }\n            | C::UnresolvedExternalScript\n")
@@ -382,8 +382,8 @@ PY
 # which carries a name once.
 mutation_case "a content that names no record is admitted" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
-     "        let Some(fields) = self.content_fields(written) else {",
-     "        let Some(fields) = self.content_fields(written).or(Some(Vec::new())) else {")
+     "        if let Some(record) = record {\n",
+     "        if let Some(record) = record.or(Some(ContentRecord {\n            fields: Vec::new(),\n            place: None,\n        })) {\n")
 PY
 
 mutation_case "a content is admitted beside a param" <<'PY'
@@ -675,8 +675,8 @@ PY
 # The case lets the value through unjudged, and both are accepted.
 mutation_case "a send content value is not held to the rule a param's value is" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
-     "            return self.wire_param(\n                ctx,\n                &WireParam::of_content(written, spelling),\n                element,\n                carrier,\n                state,\n            );",
-     "            return Ok(());")
+     "        self.wire_param(\n            ctx,\n            &WireParam::of_content(written, spelling),\n            element,\n            carrier,\n            state,\n        )?;\n        Ok(None)\n",
+     "        let _ = (element, carrier);\n        Ok(None)\n")
 PY
 
 # A `<donedata>` carries its data as content or as pairs and never as both, so a

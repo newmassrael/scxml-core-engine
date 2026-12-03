@@ -1881,9 +1881,10 @@ fn unsupported_action(action: &Action) -> Option<String> {
         // The pairs of its `<param>`s are expressions the walk lowers, in the
         // attribute each is written in, and the Interpreter's own `<send>` reads
         // them once, when it runs. A `<content expr>` the judge let through names
-        // a record, which that `<send>` reads as the object it holds: the fields
-        // the generated backends carry as pairs; or one value, which it reads as
-        // the event's data, as the generated backends carry it whole.
+        // a record, which the walk rewrites to the object of the pairs the
+        // generated backends carry (`note_content_record`); or one value, which
+        // that `<send>` reads as the event's data, as the generated backends
+        // carry it whole.
         "send" => None,
         "sce_append" | "sce_clear" => None,
         // A put and a remove are replaced by the `<assign>` or the `<script>` that

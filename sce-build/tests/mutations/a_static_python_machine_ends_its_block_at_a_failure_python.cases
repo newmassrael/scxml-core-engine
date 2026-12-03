@@ -146,8 +146,8 @@ PY
 
 mutation_case "a send's namelist is not folded into its params" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            action.fold_namelist_into_params();\n",
-     "")
+     "            action.fold_payload_into_params(fields.as_deref());\n",
+     "            let namelist = std::mem::take(&mut action.namelist);\n            action.fold_payload_into_params(fields.as_deref());\n            action.namelist = namelist;\n")
 PY
 
 # ── A send's content record is the pairs of its fields ─────────────
@@ -159,8 +159,8 @@ PY
 
 mutation_case "a send's content record is not folded into its pairs" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                    Some(fields) => action.fold_content_record_into_params(&content, &fields),\n",
-     "                    Some(fields) => drop(fields),\n")
+     "            action.fold_payload_into_params(fields.as_deref());\n",
+     "            action.fold_payload_into_params(None);\n")
 PY
 
 # `static_donedata_record`: a final's `<content expr="shown"/>` is the pairs of the
@@ -168,8 +168,8 @@ PY
 # the content hands the templates a donedata with no pairs.
 mutation_case "a donedata content record is not folded into its pairs" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                    Some(fields) => done.fold_content_record_into_params(record, &fields),\n",
-     "                    Some(fields) => drop(fields),\n")
+     "            done.fold_payload_into_params(fields.as_deref());\n",
+     "            done.fold_payload_into_params(None);\n")
 PY
 
 # ── A send's delay is a string the machine computes ─────────────────

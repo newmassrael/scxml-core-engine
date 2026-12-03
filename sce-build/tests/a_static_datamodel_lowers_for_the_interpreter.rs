@@ -617,6 +617,35 @@ fn a_donedata_content_that_names_a_value_is_lowered_in_its_attribute() {
     );
 }
 
+/// A `<content expr>` that names a record, a `<send>`'s or a `<donedata>`'s, is
+/// the event's data, the record of the pairs the generated backends carry
+/// (docs/adr/0086, section 5.2, amended 2026-12-03): the attribute is rewritten to
+/// the object of each field's id with the value its pair was lowered to, so the
+/// Interpreter's own element sends what they send, field for field, and not the
+/// place it names read whole.
+#[test]
+fn a_content_that_names_a_record_is_lowered_to_the_object_of_its_pairs() {
+    for machine in ["static_send_content", "static_donedata_record"] {
+        let lowered = lowered_fixture(machine);
+        let parsed = roxmltree::Document::parse(&lowered).expect("well-formed");
+        let contents: Vec<&str> = parsed
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "content")
+            .filter_map(|n| n.attribute("expr"))
+            .collect();
+        assert!(
+            !contents.is_empty(),
+            "{machine}: the <content expr> stands: {lowered}"
+        );
+        for expr in contents {
+            assert!(
+                expr.starts_with("({") && expr.contains("'layout': ") && expr.contains("'zoom': "),
+                "{machine}: the content is the object of its pairs: {expr}"
+            );
+        }
+    }
+}
+
 /// An invocation a host runs keeps its element, typed request and result
 /// included, and its `<param>`s are lowered in the attributes they are written
 /// in (docs/adr/0084, D7): a 64-bit integer crosses as the text of its digits, as

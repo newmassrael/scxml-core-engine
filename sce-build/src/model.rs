@@ -1147,34 +1147,80 @@ impl Action {
         !self.native_delay.is_empty() || !self.native_delay_ms.is_empty()
     }
 
-    /// §scxml-6.2.4: a `<send>`'s `namelist`, each name as the
-    /// `<param name="x" expr="x"/>` it abbreviates, after the `<param>`s the
-    /// element writes, and the `namelist` itself cleared — so a backend that
-    /// reads one list of pairs reads them all, as it does for an
-    /// `<invoke>`'s ([`ScxmlInvokeInfo::arguments`]). A name carries no
-    /// position of its own: the attribute is the only place the model records.
-    pub fn fold_namelist_into_params(&mut self) {
-        let names = std::mem::take(&mut self.namelist);
-        self.params
-            .extend(names.split_whitespace().map(|name| Param {
-                name: name.to_string(),
-                expr: name.to_string(),
-                ..Param::default()
-            }));
+    /// §scxml-6.2.4: the pairs a `<send>` carries, the one list every reader of
+    /// a send reads (the schema check, the judge of the static data model and
+    /// the lowering of each backend): the `<param>`s the element writes, each
+    /// name of its `namelist` as the `<param name="x" expr="x"/>` it
+    /// abbreviates, and, where its `<content expr>` names a record whose
+    /// `content_fields` the reader typed, each field as the
+    /// `<param name="f" expr="holder.f"/>` that carries it: a record is the
+    /// object of its fields, which is what the event's data is made of for the
+    /// same pairs written as params (docs/adr/0086, section 5.2, amended
+    /// 2026-12-03). `None` for a send whose content names no record, which
+    /// carries the one value it computes, or has none.
+    ///
+    /// A field carries no position of its own: the `<content expr>` it is read
+    /// through is the only place the model records, which
+    /// [`PayloadPair::origin`] names. A name's `name_spelling` is its word of
+    /// the `namelist` attribute.
+    pub fn payload_pairs(&self, content_fields: Option<&[String]>) -> Vec<PayloadPair<'_>> {
+        let written = self.params.iter().map(|param| PayloadPair {
+            param: std::borrow::Cow::Borrowed(param),
+            origin: PairOrigin::Param,
+        });
+        // Each name is placed at the word of the attribute it is, so a refusal
+        // of it (a field the event's schema does not declare) names that word.
+        let names = self.namelist.trim();
+        let attribute = self.spellings.get("namelist");
+        let mut searched = 0;
+        let named = names.split_whitespace().map(move |name| {
+            let start = names[searched..]
+                .find(name)
+                .map_or(searched, |at| searched + at);
+            searched = start + name.len();
+            PayloadPair {
+                param: std::borrow::Cow::Owned(Param {
+                    name: name.to_string(),
+                    name_spelling: attribute
+                        .and_then(|spelling| spelling.piece_trimmed(start..searched)),
+                    expr: name.to_string(),
+                    ..Param::default()
+                }),
+                origin: PairOrigin::Namelist,
+            }
+        });
+        let holder = self.contentexpr.trim();
+        let fields = content_fields
+            .unwrap_or_default()
+            .iter()
+            .map(|field| PayloadPair {
+                param: std::borrow::Cow::Owned(Param {
+                    name: field.clone(),
+                    expr: format!("{holder}.{field}"),
+                    ..Param::default()
+                }),
+                origin: PairOrigin::Content,
+            });
+        written.chain(named).chain(fields).collect()
     }
 
-    /// §scxml-6.2.4: a `<send>`'s `<content expr>` that names a record `holder`,
-    /// each of the record's `fields` as the `<param name="f" expr="holder.f"/>`
-    /// that carries it, and the `contentexpr` itself cleared — a record is the
-    /// object of its fields, which is what the event's data is made of for the
-    /// same pairs written as params. A pair carries no position of its own.
-    pub fn fold_content_record_into_params(&mut self, holder: &str, fields: &[String]) {
-        self.contentexpr.clear();
-        self.params.extend(fields.iter().map(|field| Param {
-            name: field.clone(),
-            expr: format!("{holder}.{field}"),
-            ..Param::default()
-        }));
+    /// [`Self::payload_pairs`] made the send's own `params`, and the
+    /// `namelist` and a `<content expr>` that names a record cleared, so a
+    /// backend that reads one list of pairs reads them all, as it does for an
+    /// `<invoke>`'s ([`ScxmlInvokeInfo::arguments`]). A content that names no
+    /// record (`content_fields` `None`) is left as it is: it is the one value the
+    /// event carries.
+    pub fn fold_payload_into_params(&mut self, content_fields: Option<&[String]>) {
+        let pairs: Vec<Param> = self
+            .payload_pairs(content_fields)
+            .into_iter()
+            .map(|pair| pair.param.into_owned())
+            .collect();
+        self.params = pairs;
+        self.namelist.clear();
+        if content_fields.is_some() {
+            self.contentexpr.clear();
+        }
     }
 
     /// Which of this struct's fields each `action_type` actually uses.
@@ -1493,6 +1539,24 @@ impl Action {
     pub fn branch_conditions(&self) -> impl Iterator<Item = &ElseIfBranch> {
         self.elseif_branches.iter()
     }
+}
+
+/// One pair of the data a `<send>` or a `<donedata>` carries
+/// ([`Action::payload_pairs`], [`DoneData::payload_pairs`]): the param as every
+/// reader reads it, and where it was written.
+pub struct PayloadPair<'a, P: Clone = Param> {
+    pub param: std::borrow::Cow<'a, P>,
+    pub origin: PairOrigin,
+}
+
+/// Where a [`PayloadPair`] was written, which places a refusal of it: its own
+/// `<param>`, the `namelist` attribute its name is in, or the
+/// `<content expr>` whose record holds it as a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairOrigin {
+    Param,
+    Namelist,
+    Content,
 }
 
 /// §scxml-6.2.4: Send parameter
@@ -1888,18 +1952,53 @@ pub struct DoneData {
 }
 
 impl DoneData {
-    /// §scxml-5.5: a `<content expr>` that names a record `holder`, each of the
-    /// record's `fields` as the `<param name="f" expr="holder.f"/>` that carries
-    /// it, and the content itself cleared — as
-    /// [`Action::fold_content_record_into_params`] does for a `<send>`. A pair
-    /// carries no position of its own.
-    pub fn fold_content_record_into_params(&mut self, holder: &str, fields: &[String]) {
+    /// §scxml-5.5: the pairs a `<donedata>` hands the done event, as
+    /// [`Action::payload_pairs`] reads a `<send>`'s: its `<param>`s and, where
+    /// its `<content expr>` names a record whose `content_fields` the reader
+    /// typed, each field as the `<param name="f" expr="holder.f"/>` that
+    /// carries it. A field carries no position of its own.
+    pub fn payload_pairs(
+        &self,
+        content_fields: Option<&[String]>,
+    ) -> Vec<PayloadPair<'_, DoneDataParam>> {
+        let written = self.params.iter().map(|param| PayloadPair {
+            param: std::borrow::Cow::Borrowed(param),
+            origin: PairOrigin::Param,
+        });
+        let holder = match &self.content {
+            DoneDataContent::Expression(expr) => expr.trim(),
+            DoneDataContent::None | DoneDataContent::InlineText(_) => "",
+        };
+        let fields = content_fields
+            .unwrap_or_default()
+            .iter()
+            .map(|field| PayloadPair {
+                param: std::borrow::Cow::Owned(DoneDataParam {
+                    name: field.clone(),
+                    expr: Some(format!("{holder}.{field}")),
+                    ..DoneDataParam::default()
+                }),
+                origin: PairOrigin::Content,
+            });
+        written.chain(fields).collect()
+    }
+
+    /// [`Self::payload_pairs`] made the element's own `params`, and a
+    /// `<content expr>` that names a record cleared, as
+    /// [`Action::fold_payload_into_params`] does for a `<send>`. A content that
+    /// names no record (`content_fields` `None`) is left as it is: it is the one
+    /// value the done event carries.
+    pub fn fold_payload_into_params(&mut self, content_fields: Option<&[String]>) {
+        if content_fields.is_none() {
+            return;
+        }
+        let pairs: Vec<DoneDataParam> = self
+            .payload_pairs(content_fields)
+            .into_iter()
+            .map(|pair| pair.param.into_owned())
+            .collect();
+        self.params = pairs;
         self.content = DoneDataContent::None;
-        self.params.extend(fields.iter().map(|field| DoneDataParam {
-            name: field.clone(),
-            expr: Some(format!("{holder}.{field}")),
-            ..DoneDataParam::default()
-        }));
     }
 }
 

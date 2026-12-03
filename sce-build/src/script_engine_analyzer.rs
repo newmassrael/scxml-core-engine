@@ -199,7 +199,7 @@ impl ScriptEngineCauseKind {
             | C::StaticInvokeNamelist { .. }
             // A `<send>`'s `namelist` names variables the machine holds, and
             // is lowered as the `<param>`s it abbreviates
-            // (`Action::fold_namelist_into_params`).
+            // (`Action::fold_payload_into_params`).
             | C::SendNamelist { .. }
             // A `<cancel>`'s `sendidexpr` the model admits is a string over the
             // machine's fields, lowered to the id the scheduler is handed

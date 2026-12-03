@@ -2593,9 +2593,14 @@ fn check_send_action(
     let Some(schema) = imported_schemas.get(&action.event) else {
         return Ok(());
     };
-    for param in &action.params {
+    // The pairs the send carries, its `namelist`'s names among them: a name
+    // the schema does not declare is a field no reader reads. A `<content
+    // expr>` that names a record is judged whole against the schema where the
+    // static data model types it (docs/adr/0086, section 5.2, amended
+    // 2026-12-03); this check has no types to read a record's fields by.
+    for pair in action.payload_pairs(None) {
         check_send_param(
-            param,
+            &pair.param,
             action,
             schema,
             imported_enums,

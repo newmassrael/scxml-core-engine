@@ -161,53 +161,167 @@ const HELD: &str = r#"<data id="held" sce:type="record:Pair">
       <sce:set name="right" expr="2"/>
     </data>"#;
 
-// What the build did before a content record was judged as the event's data
-// whole: a record or a list anywhere in the payload refused, and a record of
-// another schema's fields accepted.
+/// A record of one number the statechart holds, `PAIR`'s first field alone.
+const SINGLED: &str = r#"<data id="singled" sce:type="record:Single">
+      <sce:set name="left" expr="1"/>
+    </data>"#;
+
+/// Whether `sce-codegen` refused with the static data model's rule and said
+/// `why`.
+fn refused_saying(out: &str, why: &str) -> bool {
+    out.contains("scxml/static-datamodel-rule") && out.contains(why)
+}
 
 /// The relay of the administration client: a request that holds a record,
-/// forwarded under its own name by `<content expr="_event.data"/>`.
+/// forwarded under its own name by `<content expr="_event.data"/>`. The
+/// payload is a record of the event's own schema, so it fits, and the record it
+/// holds crosses as a composed field by its name.
 #[test]
-fn a_relay_of_a_payload_that_holds_a_record_is_refused() {
+fn a_relay_of_a_payload_that_holds_a_record_carries_it_whole() {
     let (ok, out) = check(&statechart(
         "",
         &relay("policy.create", "policy.create", "_event.data"),
     ));
-    assert!(!ok, "the payload holds a record:\n{out}");
-    assert!(out.contains("scxml/static-datamodel-rule"), "{out}");
+    assert!(ok, "the payload is a record of the event's schema:\n{out}");
 }
 
-/// An answer that holds a record and a list, forwarded whole.
+/// An answer that holds a record and a list, forwarded whole: the list crosses
+/// as a field of the record, as the same pair written as a param does.
 #[test]
-fn a_relay_of_a_payload_that_holds_a_record_and_a_list_is_refused() {
+fn a_relay_of_a_payload_that_holds_a_record_and_a_list_carries_it_whole() {
     let (ok, out) = check(&statechart(
         "",
         &relay("policy.read", "policy.read", "_event.data"),
     ));
-    assert!(!ok, "the payload holds a record and a list:\n{out}");
-    assert!(out.contains("scxml/static-datamodel-rule"), "{out}");
+    assert!(ok, "the payload is a record of the event's schema:\n{out}");
 }
 
 /// A record variable whose record holds a list, sent as the event its schema
 /// declares.
 #[test]
-fn a_record_variable_that_holds_a_list_is_refused() {
+fn a_record_variable_that_holds_a_list_is_carried_whole() {
     let (ok, out) = check(&statechart(KEPT, &relay("pair.sent", "terms.held", "kept")));
-    assert!(!ok, "the record holds a list:\n{out}");
-    assert!(out.contains("scxml/static-datamodel-rule"), "{out}");
+    assert!(ok, "the record is of the event's schema:\n{out}");
+}
+
+/// A record within the payload, named by its path, is the data of an event of
+/// its schema.
+#[test]
+fn a_record_named_by_a_path_is_carried_whole() {
+    let (ok, out) = check(&statechart(
+        "",
+        &relay("policy.create", "terms.held", "_event.data.terms"),
+    ));
+    assert!(
+        ok,
+        "the record the path names is of the event's schema:\n{out}"
+    );
 }
 
 /// A record of two fields sent as an event whose schema declares one of them:
-/// the second is a field no reader declares, and nothing holds the content's
-/// fields to the event's schema.
+/// the second is a field no reader declares, so no delivery of it fits.
 #[test]
-fn a_record_of_a_field_the_events_schema_does_not_declare_is_accepted() {
+fn a_record_of_a_field_the_events_schema_does_not_declare_is_refused() {
     let (ok, out) = check(&statechart(
         HELD,
         &relay("pair.sent", "single.sent", "held"),
     ));
     assert!(
-        ok,
-        "no check reads the content's fields against the schema:\n{out}"
+        !ok,
+        "the record holds a field the schema does not declare:\n{out}"
+    );
+    assert!(
+        refused_saying(&out, "which holds the field `right`"),
+        "the refusal names the field:\n{out}"
+    );
+}
+
+/// A request relayed as another event, whose schema declares other fields: the
+/// payload is refused once, naming the first field that schema lacks.
+#[test]
+fn a_relay_under_a_schema_of_other_fields_is_refused() {
+    let (ok, out) = check(&statechart(
+        "",
+        &relay("policy.create", "policy.read", "_event.data"),
+    ));
+    assert!(!ok, "the payload is no record of that schema:\n{out}");
+    assert!(
+        refused_saying(&out, "which holds the field `policy_id`"),
+        "the refusal names the field:\n{out}"
+    );
+}
+
+/// A record of one field sent as an event whose schema declares two: a
+/// delivery of it lacks the second.
+#[test]
+fn a_record_that_lacks_a_field_the_events_schema_declares_is_refused() {
+    let (ok, out) = check(&statechart(
+        SINGLED,
+        &relay("pair.sent", "pair.sent", "singled"),
+    ));
+    assert!(!ok, "the record lacks a field of the schema:\n{out}");
+    assert!(
+        refused_saying(&out, "which lacks the field `right`"),
+        "the refusal names the field:\n{out}"
+    );
+}
+
+/// A list named whole is no event's data: a typed event is a record of the
+/// fields its schema declares, and a list crosses as one of them.
+#[test]
+fn a_list_named_as_the_content_is_refused() {
+    let (ok, out) = check(&statechart(
+        "",
+        &relay("policy.read", "pair.sent", "_event.data.entitlements"),
+    ));
+    assert!(!ok, "a list is no record:\n{out}");
+    assert!(
+        refused_saying(&out, "holds `list"),
+        "the refusal names what the place holds:\n{out}"
+    );
+}
+
+/// An event this document declares no schema for has no field to hold a
+/// composed value to, so a list a record holds is refused by name, as the same
+/// pair written as a param is.
+#[test]
+fn a_record_that_holds_a_list_sent_as_an_event_of_no_schema_is_refused() {
+    let (ok, out) = check(&statechart(
+        KEPT,
+        &relay("pair.sent", "terms.copied", "kept"),
+    ));
+    assert!(!ok, "no schema reads the list:\n{out}");
+    assert!(
+        refused_saying(&out, "its field `features`"),
+        "the refusal names the content's field:\n{out}"
+    );
+}
+
+/// A send carries its data as `<content>` or as params, never as both.
+#[test]
+fn a_content_record_beside_a_param_is_refused() {
+    let transition = r#"<transition event="pair.sent" type="internal">
+      <send event="pair.sent">
+        <param name="left" expr="1"/>
+        <content expr="held"/>
+      </send>
+    </transition>"#;
+    let (ok, out) = check(&statechart(HELD, transition));
+    assert!(!ok, "a param beside the content:\n{out}");
+    assert!(refused_saying(&out, "never as both"), "{out}");
+}
+
+/// A `namelist` name is a pair the send carries as a `<param>` is, so a name
+/// the event's schema does not declare is refused as that param's would be.
+#[test]
+fn a_namelist_name_the_events_schema_does_not_declare_is_refused() {
+    let transition = r#"<transition event="pair.sent" type="internal">
+      <send event="single.sent" namelist="relays"/>
+    </transition>"#;
+    let (ok, out) = check(&statechart("", transition));
+    assert!(!ok, "the schema declares no field `relays`:\n{out}");
+    assert!(
+        out.contains("validation/event-payload-field-unknown"),
+        "the name is refused as a param's would be:\n{out}"
     );
 }
