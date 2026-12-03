@@ -1,10 +1,10 @@
 # ADR 0182 — The machines of one deployment that keep their sessions in one store send to each other through it: an envelope is appended by the write that keeps the checkpoint that sent it, and taken in once by the session it names
 
-- Status: Proposed (2026-12-03) under the owner's standing rule (the most long-term correct structure, textbook in its
-  foundations, cost ignored; decided rather than asked). The requester confirmed the scope the same day (section
-  "What the requester fixed"). Nothing of it is built but step 1 of "Order of work", a defect fix that needs no record
-  (ADR 0109 D10, amended 2026-12-03). Its model (D9) is written and checked before any code, as ADR 0113 D8 and ADR
-  0114 D7 were.
+- Status: Accepted (2026-12-03) under the owner's standing order for this line of records (the most long-term correct
+  structure, textbook in its foundations, cost ignored; decided rather than asked), the requester having confirmed the
+  scope the same day (section "What the requester fixed"). Proposed the same day under that order. Nothing of it is
+  built but step 1 of "Order of work", a defect fix that needs no record (ADR 0109 D10, amended 2026-12-03). Its model
+  (D9) is written and checked before any code, as ADR 0113 D8 and ADR 0114 D7 were.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
