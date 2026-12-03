@@ -620,6 +620,16 @@ impl Dfa {
     /// then one dead state for all the others, if there are any; and a class for each set of bytes
     /// on which every state goes alike, numbered in the order of their least bytes.
     pub fn print(&self) -> Printed {
+        self.print_numbered().0
+    }
+
+    /// The printed form, as [`Dfa::print`] makes it, with the number it gives each state of this
+    /// automaton: `Some` for a state the start reaches from which an accepting state can be
+    /// reached, and `None` for every other, which the printed form holds as its dead state or not
+    /// at all. What a build that labels the states of an automaton reads each label's printed
+    /// state from: a scanner's accepting states each tell which token was read (docs/adr/0163,
+    /// D2 item 4).
+    pub fn print_numbered(&self) -> (Printed, Vec<Option<u32>>) {
         let live = self.live();
         let mut number = vec![u32::MAX; self.states()];
         let mut order: Vec<u32> = Vec::new();
@@ -684,13 +694,18 @@ impl Dfa {
         }
         let mut accepting: Vec<bool> = order.iter().map(|&state| self.accepts(state)).collect();
         accepting.extend(dead.map(|_| false));
-        Printed {
+        let printed = Printed {
             classes,
             next,
             accepting,
             start: if order.is_empty() { dead_number } else { 0 },
             dead,
-        }
+        };
+        let numbers = number
+            .into_iter()
+            .map(|n| (n != u32::MAX).then_some(n))
+            .collect();
+        (printed, numbers)
     }
 }
 

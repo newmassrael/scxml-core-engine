@@ -329,12 +329,25 @@ impl<'a, 'w, S: StateId> Tabulation<'a, 'w, S> {
         text: &'a [u8],
         storage: &'w mut [u8],
     ) -> Result<Self, Shortage> {
+        let mut walk = Self::resume(table, text, storage)?;
+        walk.failed.fill(0);
+        Ok(walk)
+    }
+
+    /// The walk of `table` over `text` taken up again over the bits an earlier walk of the same
+    /// table over the same text recorded in `storage`, which is not cleared: what a reader that
+    /// reads one text with several tables, each at its own tokens, keeps each table's table of
+    /// failures in from one token to the next (docs/adr/0163, D2 item 4). A configuration recorded
+    /// accepts nothing more whichever walk recorded it, so the walks of one table read as one walk
+    /// and their steps stay within its bound. Storage that holds the bits of another table or
+    /// another text stops a walk where it would not stop; it is the caller's to clear it first.
+    pub fn resume(
+        table: Table<'a, S>,
+        text: &'a [u8],
+        storage: &'w mut [u8],
+    ) -> Result<Self, Shortage> {
         let bytes = failure_bits(text.len(), table.states()).div_ceil(8);
-        if storage.len() < bytes {
-            return Err(Shortage::Failures);
-        }
-        let failed = &mut storage[..bytes];
-        failed.fill(0);
+        let failed = storage.get_mut(..bytes).ok_or(Shortage::Failures)?;
         Ok(Tabulation {
             table,
             text,
