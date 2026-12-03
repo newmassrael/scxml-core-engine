@@ -5032,15 +5032,16 @@ to its offset, which it kept printed before. What a codec reads, refuses and wri
   the table `{Codec}TableHook`, an adapter over the hook, and `{Codec}Hook<'f>` gains two hidden provided methods,
   `table_admits` and `show_table_entry`, by which it answers for each entry type it is a `ChainHook` of. A hook
   implements the `ChainHook`s it did; an `ADMITS` of false is an observer whose entries no admission judges, as
-  in the printed read. `table::TableHook` gains the provided method `admits`, true where a hook judges, which
-  `table::ChainHookOf` answers by its `ChainHook`'s `ADMITS`.
+  in the printed read. The trait's methods and `{Codec}TableHook` are declared in every build, the same items
+  whichever codecs the build names hot or keeps printed. `table::TableHook` gains the provided method `admits`, true
+  where a hook judges, which `table::ChainHookOf` answers by its `ChainHook`'s `ADMITS`.
 - **The owned value's read judges no chain entry by what its chain admits**, as its printed eager read judges
   none; the view's read judges each.
 - **`view::NonEmptyListView` is `#[repr(C)]` and implements `table::StatedContainer`**, its first entry held in
   place. Its methods are as before.
-- **The reasons a unit gives for a codec no table states change**: a chain and a variant are no longer reasons. A
-  codec stays printed for a variant whose tag is a byte its arm's body reads again, a variant of more than 255 arms,
-  an arm a value made by default holds under a build feature, a body its caller's tag dispatches that a field or a
-  list holds or that no row hands a tag, an arm whose body is handed bits the encode derives from that body's arm, a
-  chain whose rule is read off a field of its entry that is no number every entry holds, or an arm whose codec, or
-  the codec that arm holds, states no layout.
+- **The reasons a unit gives for a codec no table states change**: a chain, a variant and a codec of no field are no
+  longer reasons; a codec of no field is a table of no row. A codec stays printed for a variant whose tag is a byte
+  its arm's body reads again, a variant of more than 255 arms, an arm a value made by default holds under a build
+  feature, a body its caller's tag dispatches that a field or a list holds or that no row hands a tag, an arm whose
+  body is handed bits the encode derives from that body's arm, a chain whose rule is read off a field of its entry
+  that is no number every entry holds, or an arm whose codec, or the codec that arm holds, states no layout.

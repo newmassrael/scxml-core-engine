@@ -67,7 +67,10 @@
   step 6 states parts; a body its caller's tag dispatches is a table where the variant hands it the bits of its tag
   at the default arm, a known arm whose tag fixes those bits holding the one arm of the body they name, and stays
   printed where a field or a list holds it, where no row hands it a tag, or where the encode derives the bits from
-  the arm the body holds; a variant whose tag is a byte its arm's body reads again stays printed.
+  the arm the body holds; a variant whose tag is a byte its arm's body reads again stays printed; a codec of no field
+  is a table of no row, so a codec that holds one is a table as it is with any other body; the hook trait's answers
+  and `{Codec}TableHook` are declared in every build, the same items whichever codecs it names hot (D2), and a view
+  no table of its build reads answers by the codecs it hands its hook to alone.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
