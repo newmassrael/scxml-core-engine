@@ -148,7 +148,9 @@ sce_generated_tree_clear() {
 # `link-runtime` follows them: the Link runtime's transmit side, the seam
 # `link_tx` and the enumerations it imports (docs/adr/0170, the amendment of
 # order step 3, item 12). The generator is not built from it either, so it is
-# set aside and settled as they are.
+# set aside and settled as they are. `seam-conformance`, the seam a statechart
+# calls and its proved body (docs/adr/0170, the amendment of order step 6), is
+# set aside and settled the same way.
 #
 # The Rust test trees have no step: they are build outputs of the crates that
 # compile them (`build.rs`, docs/adr/0097 landing 1), and no checkout holds them.
@@ -161,6 +163,7 @@ sce_regen_steps() {
         runtime-swift \
         runtime-c \
         link-runtime \
+        seam-conformance \
         kotlin-tests \
         kotlin-method-size \
         go-w3c \
@@ -236,6 +239,9 @@ sce_generated_trees() {
             ;;
         link-runtime)
             printf '%s\n' backends/rust/link-runtime/src/generated
+            ;;
+        seam-conformance)
+            printf '%s\n' backends/rust/seam-conformance/src/generated
             ;;
         kotlin-tests)
             printf '%s\n' \

@@ -1447,6 +1447,70 @@ inputs = [
 ]
 outputs = ["backends/rust/link-runtime/src/generated/**"]
 
+# The tree of the seam a statechart calls (tools/codegen/trees/seam-conformance.toml), written under
+# the crate's `src`, beside the body `formal seams` proves against it. Its seam document is the
+# crate's own (`documents`), which no other action reads.
+[actions.regen-seam-conformance]
+run = 'scripts/regen_all_committed_trees.sh seam-conformance'
+inputs = [
+    ".cargo/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "backends/rust/*/Cargo.toml",
+    "sce-build-wasm/Cargo.toml",
+    "sce-revision/Cargo.toml",
+    "sce-specs/Cargo.toml",
+    "sce-ttcn3-validator/Cargo.toml",
+    "sce-build/**",
+    "tools/codegen/**",
+    "stdlib/**",
+    "backends/rust/seam-conformance/documents/**",
+    "schemas/**",
+    "apis/**",
+    "kind-examples/**",
+    "docs/SCE_ACCEPTED_SUBSET.md",
+    "SCE_ERROR_CONTRACT.md",
+    "SCE_MESH.md",
+    "sce/include/*.h",
+    "sce/include/actions/**",
+    "sce/include/backends/**",
+    "sce/include/common/**",
+    "sce/include/core/**",
+    "sce/include/dispatchers/**",
+    "sce/include/events/**",
+    "sce/include/factory/**",
+    "sce/include/host/**",
+    "sce/include/mesh/**",
+    "sce/include/model/**",
+    "sce/include/parsing/**",
+    "sce/include/runtime/**",
+    "sce/include/saved/**",
+    "sce/include/scripting/**",
+    "sce/include/static/**",
+    "sce/include/test/**",
+    "sce/include/wrappers/**",
+    "backends/c/forge-runtime/include/**",
+    "backends/rust/runtime/src/**",
+    "backends/python/runtime/pyproject.toml",
+    "backends/python/runtime/sce_runtime/*.py",
+    "backends/python/runtime/sce_runtime/scripting/**",
+    "backends/python/runtime/sce_runtime/testprofile/**",
+    "backends/rust/tests/src/harness.rs",
+    "backends/go/tests/harness/**",
+    "backends/go/tests/go.sum",
+    "backends/python/tests/conftest.py",
+    "backends/kotlin/tests/src/test/kotlin/com/sce/w3c/VirtualDrive.kt",
+    "backends/kotlin/tests/src/test/kotlin/com/sce/w3c/W3CHttpTestBase.kt",
+    "backends/kotlin/tests/src/test/kotlin/com/sce/w3c/W3CTestBase.kt",
+    "tests/fixtures/**",
+    "tests/forge/resources/**",
+    "tests/mesh/**",
+    "scripts/lib/**",
+    "scripts/regen_all_committed_trees.sh",
+]
+outputs = ["backends/rust/seam-conformance/src/generated/**"]
+
 [actions.regen-kotlin-tests]
 run = 'scripts/regen_all_committed_trees.sh kotlin-tests'
 inputs = [

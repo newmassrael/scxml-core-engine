@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-seam-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "A seam a statechart calls and a body of it, proved (docs/adr/0170, the amendment of order step 6): the seam documents/stock.scxml generated into src/generated, the body that implements it, which docs/formal/seams.json declares and `sce-codegen formal seams` proves, and the statechart documents/shop.scxml that calls it, which sce-rust-tests runs over it."
+publish = false
+
+[lib]
+name = "sce_seam_conformance"
+path = "src/lib.rs"
+
+# No dependencies: the seam's types are integers, so its generated unit names no
+# crate, and `formal seams` compiles the crate under Kani with nothing else.
+
+[lints]
+workspace = true

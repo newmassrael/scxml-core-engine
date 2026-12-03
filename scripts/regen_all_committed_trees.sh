@@ -160,6 +160,20 @@ step_link_runtime() {
     "$CODEGEN" materialize link-runtime --into "$REPO_ROOT" --replace
 }
 
+# ── seam-conformance: the seam a statechart calls ───────────────────────
+#
+# A declared tree (tools/codegen/trees/seam-conformance.toml): the seam
+# backends/rust/seam-conformance/documents/stock.scxml generated for Rust into
+# backends/rust/seam-conformance/src/generated, the interface the crate's body
+# implements, `formal seams` proves it against, and the machine of the
+# statechart that calls it names as its sibling (docs/adr/0170, the amendment
+# of order step 6).
+step_seam_conformance() {
+    require_codegen
+    stage "Seam conformance tree"
+    "$CODEGEN" materialize seam-conformance --into "$REPO_ROOT" --replace
+}
+
 # The Rust test trees (tools/codegen/trees/rust-w3c.toml, rust-integration.toml,
 # rust-static-datamodel.toml) have no step: the build scripts of the crates
 # that compile them write them into OUT_DIR (ADR 0097, landing 1).

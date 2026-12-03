@@ -4348,6 +4348,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-seam-conformance"
+version = "0.1.0"
+
+[[package]]
 name = "sce-server-suite"
 version = "0.1.0"
 dependencies = [

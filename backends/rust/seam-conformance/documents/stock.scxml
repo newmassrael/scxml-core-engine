@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  stock.scxml - the seam a statechart of this repository calls and a body of
+  it is proved against (docs/adr/0170, the amendment of order step 6).
+
+  Below the seam is the world: a shelf, which gives up to what is wanted of
+  it and takes back what is put on it. The operation reserve asks the shelf
+  for a positive number of items and answers at most that many; restock puts
+  a positive number of items back and returns within 500 microseconds. A
+  body that answers more than was wanted breaks the postcondition: its proof
+  refuses it (docs/adr/0170, D4), and the checked caller a machine calls it
+  through raises error.seam.contract where it runs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stock">
+  <sce:world>
+    <sce:call name="take" result="uint16">
+      <sce:param name="wanted" type="uint16"/>
+      <sce:ensure cond="result &lt;= wanted"/>
+    </sce:call>
+    <sce:call name="put">
+      <sce:param name="count" type="uint16"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="reserve" result="uint16">
+    <sce:param name="wanted" type="uint16"/>
+    <sce:require cond="wanted &gt; 0"/>
+    <sce:ensure cond="result &lt;= wanted"/>
+  </sce:operation>
+  <sce:operation name="restock">
+    <sce:param name="count" type="uint16"/>
+    <sce:returns within="500us"/>
+    <sce:require cond="count &gt; 0"/>
+  </sce:operation>
+</scxml>

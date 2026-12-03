@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The seam a statechart of this repository calls, generated (docs/adr/0170,
+# the amendment of order step 6): the seam
+# backends/rust/seam-conformance/documents/stock.scxml generated for Rust into
+# backends/rust/seam-conformance/src/generated. The body the crate gives
+# (src/stock_bodies.rs) implements the interface, and `sce-codegen formal
+# seams` proves it against it. The machine of the statechart that calls the
+# seam is no part of this tree: sce-rust-tests generates it
+# (rust-integration.toml) and names this unit as its sibling.
+#
+# The tree is committed and written by the regeneration step
+# `seam-conformance` (`[actions.regen-seam-conformance]` in bx.toml). No
+# generator is compiled from it, so it is set aside and settled as every other
+# tree is.
+
+[tree]
+name = "seam-conformance"
+roots = ["backends/rust/seam-conformance/src/generated"]
+
+# The seam. Its types are integers, so it imports no enumeration.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/stock.scxml", "--language", "rust", "--output-dir", "{out}"]
+place = "backends/rust/seam-conformance/src/generated"
+keep = ["*.rs"]
+
+# `mod.rs` in the directory, which `lib.rs` declares as `pub mod generated`.
+[[index]]
+directories = "backends/rust/seam-conformance/src/generated"
+file = "mod.rs"
+header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The seam `documents/stock.scxml`, generated.
+//!
+//! GENERATED -- DO NOT EDIT (tools/codegen/trees/seam-conformance.toml).
+
+"""
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
+
+[[format]]
+tool = "rustfmt"
+directories = ["backends/rust/seam-conformance/src/generated"]
