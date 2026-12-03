@@ -9,7 +9,8 @@
 //! printed from, so the two forms read and write the same frames.
 //!
 //! A variant is a row over the value's enum, each arm's body read by its own
-//! table at its offset in the enum ([`VariantOf`], docs/adr/0180, D4).
+//! table at its offset in the enum ([`VariantOf`], docs/adr/0180, D4). A codec
+//! of no field is a table of no row, which reads and writes nothing.
 //!
 //! A codec whose forms no table states keeps its printed form, and the lowering
 //! answers why ([`NotATable`]): a codec of another encoding, a variant on a
@@ -176,9 +177,6 @@ fn lower_with(
     }
     if !m.flag_inputs.is_empty() {
         return no("its caller hands it flag inputs, which no table reads".into());
-    }
-    if m.fields.is_empty() && m.variant.is_none() {
-        return no("it has no field".into());
     }
     let plan = EncodePlan::of(m, imports);
     if !plan.groups().is_empty() {
@@ -2010,6 +2008,23 @@ mod tests {
                     .into()
             ))
         );
+    }
+
+    /// A codec of no field, an arm's body whose tag says all there is, is a
+    /// table of no row, so a codec that holds it is a table where it would be
+    /// with any other body: its value has no place, and the owned type and the
+    /// view state it alike.
+    #[test]
+    fn a_codec_of_no_field_is_a_table_of_no_row() {
+        let empty = model_of("", "");
+        let owned = lower(&empty, &[]).expect("a table states a codec of no field");
+        assert!(owned.rows.is_empty(), "{:?}", owned.rows);
+        assert!(owned.places.is_empty());
+        assert!(owned.consts.is_empty());
+        assert_eq!(why_not_a_table(&empty, &[]), None);
+        let view =
+            lower_view(&empty, &[], &|_: &str| -> Option<String> { None }).expect("and its view");
+        assert!(view.rows.is_empty(), "{:?}", view.rows);
     }
 
     /// A codec whose caller hands it flag inputs stays printed: a table reads
