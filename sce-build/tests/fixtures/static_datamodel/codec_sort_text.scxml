@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The text of a sort key (docs/adr/0163): a field's name, then, where the text
+  states a direction, `:` and `asc` or `desc`. `Created:DESC` is the key of the
+  field `created`, descending: a name is read in either case and held in small
+  letters, and a direction is matched in either case and printed as written.
+  `created` has no direction, and `created:` is refused where it ends.
+
+  The encode refuses a field that is no name in small letters (D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="codec_sort_text"
+       sce:encoding="grammar"
+       sce:type="record:SortKey"
+       sce:encode-may-fail="true">
+  <sce:import kind="event-schema" src="sort_key.scxml" as="SortKey"/>
+  <sce:import kind="enum" src="enum_sort_direction.scxml" as="Direction"/>
+  <sce:token name="name" regexp="[A-Za-z_][A-Za-z0-9_]*" value="text" case="ascii-lower"/>
+  <sce:rule name="key" type="record:SortKey">
+    <sce:field name="field" token="name"/>
+    <sce:option field="direction">
+      <sce:prefix>:</sce:prefix>
+      <sce:value rule="direction"/>
+    </sce:option>
+  </sce:rule>
+  <sce:rule name="direction" type="enum:Direction">
+    <sce:cases>
+      <sce:case name="asc">
+        <sce:literal case="ascii-insensitive">asc</sce:literal>
+      </sce:case>
+      <sce:case name="desc">
+        <sce:literal case="ascii-insensitive">desc</sce:literal>
+      </sce:case>
+    </sce:cases>
+  </sce:rule>
+</scxml>

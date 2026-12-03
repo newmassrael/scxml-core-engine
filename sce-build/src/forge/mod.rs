@@ -55,6 +55,8 @@ pub mod extern_emit;
 pub mod extern_unit;
 pub mod extern_validator;
 pub mod generator;
+pub mod grammar;
+pub mod grammar_codec;
 pub mod host_invoker_interface;
 pub mod import_source;
 pub mod import_use;

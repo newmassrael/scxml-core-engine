@@ -43,10 +43,11 @@ use crate::forge::model::{
     BufferPoolModel, BufferPoolVariant, CachePolicy, CallArg, CborEntry, CodecEncoding, CodecField,
     CodecModel, CodecTestVector, CodecVariant, ContentLineEntry, ContentLineModel, ContractClause,
     CountRef, DecodedField, DecodedFieldValue, DecodedValue, Endian, FlagDef, FlagInput, FoldBody,
-    PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
-    ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
-    ProcedureTransition, TestVector, TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId,
-    TlvKnown, TlvRepeat, TlvTerminateStrategy, VariantArm,
+    GrammarCase, GrammarLiteral, GrammarModel, GrammarPart, GrammarRead, GrammarRule, GrammarToken,
+    GrammarTokenValue, PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope,
+    ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction,
+    ProcedureState, ProcedureTransition, TestVector, TestVectorValue, TlvAdmission,
+    TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvTerminateStrategy, VariantArm,
 };
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
@@ -57,6 +58,7 @@ use crate::forge::model::{
     SceType, SchemaField, ThresholdMonitor, TimerModel, TransformModel, ValidatorModel,
     ValidatorRules, WorkerModel,
 };
+use crate::forge::value_type::ValueType;
 use crate::provenance::RequirementId;
 
 /// Why a rendering could not be read back.
@@ -2633,6 +2635,7 @@ fn parse_cbor_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, P
         cbor_entries: entries,
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
+        grammar: None,
     })
 }
 
@@ -2753,7 +2756,259 @@ fn parse_content_line_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<Codec
         cbor_entries: Vec::new(),
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: states_encode_may_fail(&w),
+        grammar: None,
     })
+}
+
+/// `codec <name> encoding grammar [encode-may-fail]`, then `type <T>`, a `token`
+/// line for each token and a `rule` block for each rule (docs/adr/0163), as
+/// `pseudo::render_grammar_codec` writes them.
+fn parse_grammar_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseError> {
+    let w: Vec<&str> = head.text.split_whitespace().collect();
+    let mut sce_type = None;
+    let mut tokens = Vec::new();
+    let mut rules = Vec::new();
+    for (line, kids) in group(body) {
+        let lw: Vec<&str> = line.text.split_whitespace().collect();
+        let fail = |why: String| ParseError {
+            line: line.number,
+            why,
+        };
+        match lw.first().copied() {
+            Some("type") => sce_type = Some(grammar_type(after_words(line.text, 1), line.number)?),
+            Some("token") => tokens.push(parse_grammar_token(&lw, line.number)?),
+            Some("rule") => {
+                if lw.get(2).copied() != Some("type") {
+                    return Err(fail("a grammar rule is `rule <name> type <T>`".to_string()));
+                }
+                rules.push(GrammarRule {
+                    name: undo_word(lw.get(1).copied().unwrap_or(""), line.number)?,
+                    line: None,
+                    sce_type: grammar_type(after_words(line.text, 3), line.number)?,
+                    body: parse_grammar_parts(&kids)?,
+                });
+            }
+            _ => {
+                return Err(fail(format!(
+                    "`{}` is not a grammar codec body line",
+                    line.text
+                )))
+            }
+        }
+    }
+    let sce_type = sce_type.ok_or_else(|| ParseError {
+        line: head.number,
+        why: "a grammar codec states its type, `type <T>`".to_string(),
+    })?;
+    Ok(CodecModel {
+        name: undo(w.get(1).copied().unwrap_or(""), head.number)?,
+        default_endian: Endian::Big,
+        input_length: None,
+        fields: Vec::new(),
+        variant: None,
+        flag_inputs: Vec::new(),
+        test_vectors: Vec::new(),
+        source_location: None,
+        encoding: CodecEncoding::Grammar,
+        cbor_entries: Vec::new(),
+        content_line: None,
+        encode_may_fail: states_encode_may_fail(&w),
+        grammar: Some(GrammarModel {
+            sce_type,
+            tokens,
+            rules,
+        }),
+    })
+}
+
+/// A grammar's type, as `type` and `rule` lines write it.
+fn grammar_type(text: &str, line: usize) -> Result<ValueType, ParseError> {
+    let fail = |why: String| ParseError { line, why };
+    crate::forge::value_type::WrittenType::read(text)
+        .map_err(|_| fail(format!("`{text}` is not an sce:type")))?
+        .bounded()
+        .map_err(|why| fail(format!("`{text}`: {}", why.rule())))
+}
+
+/// `token <name> <value> [lower] [over <token>]... regexp <regexp>`.
+fn parse_grammar_token(lw: &[&str], line: usize) -> Result<GrammarToken, ParseError> {
+    let fail = |why: String| ParseError { line, why };
+    let value = match lw.get(2).copied() {
+        Some("text") => GrammarTokenValue::Text,
+        Some("decimal") => GrammarTokenValue::Decimal,
+        Some("hex") => GrammarTokenValue::Hex,
+        other => {
+            return Err(fail(format!(
+                "`{}` is not a token's conversion",
+                other.unwrap_or("")
+            )))
+        }
+    };
+    let mut token = GrammarToken {
+        name: undo_word(lw.get(1).copied().unwrap_or(""), line)?,
+        line: None,
+        regexp: String::new(),
+        value,
+        lower: false,
+        over: Vec::new(),
+    };
+    let mut rest = lw.iter().skip(3);
+    let mut regexp = None;
+    while let Some(word) = rest.next() {
+        let mut operand = |what: &str| {
+            rest.next()
+                .ok_or_else(|| fail(format!("`{what}` needs a value")))
+                .and_then(|v| undo_word(v, line))
+        };
+        match *word {
+            "lower" => token.lower = true,
+            "over" => token.over.push(operand("over")?),
+            "regexp" => regexp = Some(operand("regexp")?),
+            other => return Err(fail(format!("`{other}` is not a token clause"))),
+        }
+    }
+    token.regexp = regexp.ok_or_else(|| fail("a token states its `regexp`".to_string()))?;
+    Ok(token)
+}
+
+/// `token <name>` or `rule <name>`: what reads a part's value.
+fn grammar_read(words: &[&str], line: usize) -> Result<GrammarRead, ParseError> {
+    match words {
+        ["token", name] => Ok(GrammarRead::Token(undo_word(name, line)?)),
+        ["rule", name] => Ok(GrammarRead::Rule(undo_word(name, line)?)),
+        _ => Err(ParseError {
+            line,
+            why: "a part is read by `token <name>` or `rule <name>`".to_string(),
+        }),
+    }
+}
+
+/// `<text> [insensitive] [over <token>]...`: a fixed text of a grammar.
+fn grammar_literal(words: &[&str], line: usize) -> Result<GrammarLiteral, ParseError> {
+    let fail = |why: String| ParseError { line, why };
+    let mut literal = GrammarLiteral {
+        text: undo_word(
+            words
+                .first()
+                .copied()
+                .ok_or_else(|| fail("a literal needs its text".to_string()))?,
+            line,
+        )?,
+        insensitive: false,
+        over: Vec::new(),
+        line: None,
+    };
+    let mut rest = words.iter().skip(1);
+    while let Some(word) = rest.next() {
+        match *word {
+            "insensitive" => literal.insensitive = true,
+            "over" => literal.over.push(undo_word(
+                rest.next()
+                    .ok_or_else(|| fail("`over` needs a token".to_string()))?,
+                line,
+            )?),
+            other => return Err(fail(format!("`{other}` is not a literal clause"))),
+        }
+    }
+    Ok(literal)
+}
+
+/// The parts of a grammar rule or case, as `pseudo::render_grammar_parts` writes
+/// them.
+fn parse_grammar_parts(lines: &[&Line<'_>]) -> Result<Vec<GrammarPart>, ParseError> {
+    let mut parts = Vec::new();
+    for (line, kids) in group(lines) {
+        let lw: Vec<&str> = line.text.split_whitespace().collect();
+        let fail = |why: String| ParseError {
+            line: line.number,
+            why,
+        };
+        let named = |at: usize| undo_word(lw.get(at).copied().unwrap_or(""), line.number);
+        // An option's and a list's literals, each on a line of its own under it.
+        let literals = |clauses: &[&str]| -> Result<Vec<(String, GrammarLiteral)>, ParseError> {
+            kids.iter()
+                .map(|kid| {
+                    let kw: Vec<&str> = kid.text.split_whitespace().collect();
+                    match kw.first() {
+                        Some(clause) if clauses.contains(clause) => Ok((
+                            (*clause).to_string(),
+                            grammar_literal(&kw[1..], kid.number)?,
+                        )),
+                        _ => Err(ParseError {
+                            line: kid.number,
+                            why: format!("`{}` is not one of {clauses:?}", kid.text),
+                        }),
+                    }
+                })
+                .collect()
+        };
+        let taken = |found: &mut Vec<(String, GrammarLiteral)>, clause: &str| {
+            found
+                .iter()
+                .position(|(c, _)| c == clause)
+                .map(|at| found.remove(at).1)
+        };
+        // Each literal is written once: a clause written twice is no page this
+        // renderer writes.
+        let once = |found: &[(String, GrammarLiteral)]| match found.first() {
+            None => Ok(()),
+            Some((clause, _)) => Err(ParseError {
+                line: line.number,
+                why: format!("`{clause}` is written twice"),
+            }),
+        };
+        parts.push(match lw.first().copied() {
+            Some("literal") => GrammarPart::Literal {
+                literal: grammar_literal(&lw[1..], line.number)?,
+            },
+            Some("field") => GrammarPart::Field {
+                name: named(1)?,
+                read: grammar_read(lw.get(2..).unwrap_or(&[]), line.number)?,
+            },
+            Some("option") => {
+                let mut found = literals(&["prefix"][..])?;
+                let prefix = taken(&mut found, "prefix");
+                once(&found)?;
+                GrammarPart::Optional {
+                    field: named(1)?,
+                    prefix,
+                    value: grammar_read(lw.get(2..).unwrap_or(&[]), line.number)?,
+                }
+            }
+            Some("list") => {
+                let mut found = literals(&["prefix", "separator"][..])?;
+                let prefix = taken(&mut found, "prefix");
+                let separator = taken(&mut found, "separator");
+                once(&found)?;
+                GrammarPart::List {
+                    field: named(1)?,
+                    prefix,
+                    separator,
+                    element: grammar_read(lw.get(2..).unwrap_or(&[]), line.number)?,
+                }
+            }
+            Some("cases") => {
+                let mut cases = Vec::new();
+                for (case, body) in group(&kids) {
+                    let cw: Vec<&str> = case.text.split_whitespace().collect();
+                    if cw.first().copied() != Some("case") {
+                        return Err(ParseError {
+                            line: case.number,
+                            why: format!("`{}` is not a case", case.text),
+                        });
+                    }
+                    cases.push(GrammarCase {
+                        name: undo_word(cw.get(1).copied().unwrap_or(""), case.number)?,
+                        line: None,
+                        body: parse_grammar_parts(&body)?,
+                    });
+                }
+                GrammarPart::Cases { cases }
+            }
+            _ => return Err(fail(format!("`{}` is not a grammar part", line.text))),
+        });
+    }
+    Ok(parts)
 }
 
 /// `codec <name> endian <e> [input-length <n>] [encode-may-fail]`.
@@ -2763,6 +3018,7 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         return match w.get(3).copied() {
             Some("cbor") => parse_cbor_codec(head, body),
             Some("content-line") => parse_content_line_codec(head, body),
+            Some("grammar") => parse_grammar_codec(head, body),
             other => Err(ParseError {
                 line: head.number,
                 why: format!("`{}` is not a codec encoding", other.unwrap_or("")),
@@ -2785,6 +3041,7 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
+        grammar: None,
     };
 
     for (line, kids) in group(body) {

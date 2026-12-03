@@ -13071,6 +13071,11 @@ pub(crate) fn rust_storage_fields(m: &CodecModel) -> Vec<serde_json::Value> {
     if m.encoding == CodecEncoding::ContentLine {
         return crate::forge::content_line_codec::rust_storage(m).fields;
     }
+    // A text a grammar reads holds no value of its own: what it reads is the
+    // record of its type, whose storage is that record's (docs/adr/0163, D3).
+    if m.encoding == CodecEncoding::Grammar {
+        return Vec::new();
+    }
     m.fields
         .iter()
         .filter_map(|f| {
@@ -15317,6 +15322,16 @@ fn render_codec(
     } else {
         ReadSite::Entry
     };
+    // docs/adr/0163: a text a grammar reads has no frame for anything below to
+    // lay out. It is printed as its plan where its reader is (docs/adr/0185,
+    // D8), and refused by name on every other lane.
+    if m.encoding == CodecEncoding::Grammar {
+        crate::forge::grammar::refuse_unserved(
+            m,
+            crate::forge::standard_host::HostLane::Generated(lang),
+        )?;
+        return crate::forge::grammar_codec::render_rust(env, m, imports);
+    }
     if matches!(lang, crate::generator::Language::C11) {
         c11_refuse_a_field_it_cannot_hold(m)?;
     }

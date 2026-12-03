@@ -67,6 +67,10 @@ pub enum RefusalKind {
     /// A repeated content-line property of more lines than its
     /// `sce:max-count`.
     LineTooMany,
+    /// A value a grammar codec's printer has no text for: one outside the
+    /// language its token reads where it is printed, or a case no alternative
+    /// reads (docs/adr/0163, D4).
+    NotInLanguage,
     /// A codec this one holds refuses.
     Child,
 }
@@ -84,6 +88,7 @@ impl RefusalKind {
             RefusalKind::LineBadValue => "LineBadValue",
             RefusalKind::LineRequiredMissing => "LineRequiredMissing",
             RefusalKind::LineTooMany => "LineTooMany",
+            RefusalKind::NotInLanguage => "NotInLanguage",
             RefusalKind::Child => return None,
         })
     }
@@ -242,6 +247,12 @@ pub fn may_fail(m: &CodecModel, imports: &[ImportContext]) -> bool {
 /// A CBOR entry is judged by the shape of its type at every depth
 /// (docs/adr/0101, section 5.2), whether or not a printer lowers it yet.
 pub fn check(m: &CodecModel, imports: &[ImportContext]) -> Result<(), ForgeError> {
+    // docs/adr/0163, D2 and D3: a grammar is held to its checks and its
+    // bindings before its refusals are counted, which a grammar refused has
+    // none of.
+    if m.encoding == CodecEncoding::Grammar {
+        crate::forge::grammar::plan(m, &crate::forge::generator::import_type_scope(imports))?;
+    }
     let totality = analyse(m, &mut Resolved(imports));
     match (m.encode_may_fail, totality.refusals().first()) {
         (false, Some(r)) => Err(
@@ -317,6 +328,10 @@ pub fn analyse(m: &CodecModel, imports: &mut dyn Imports) -> Totality {
             if let Some(model) = &m.content_line {
                 content_line(model, &mut refusals);
             }
+        }
+        // docs/adr/0163, D4: the places the printer has no text for a value.
+        CodecEncoding::Grammar => {
+            refusals.extend(crate::forge::grammar::refusals(m, &imports.type_scope()));
         }
     }
     Totality {

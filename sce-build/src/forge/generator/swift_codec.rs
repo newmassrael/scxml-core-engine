@@ -170,6 +170,7 @@ pub(super) fn unlowered(
         CodecEncoding::Positional => {}
         CodecEncoding::Cbor => return cbor_unlowered(m),
         CodecEncoding::ContentLine => return content_line_unlowered(m),
+        CodecEncoding::Grammar => return Some(GRAMMAR_CODEC.to_string()),
     }
     if let Some(variant) = &m.variant {
         if let Some(why) = variant_unlowered(m, variant, element) {
@@ -233,8 +234,13 @@ pub(super) fn document_refusal(
         CodecEncoding::ContentLine => crate::forge::content_line_codec::refusal(Language::Swift, m)
             .or_else(|| content_line_unlowered(m).map(|construct| refusal(m, &construct))),
         CodecEncoding::Positional => unlowered(m, element).map(|construct| refusal(m, &construct)),
+        CodecEncoding::Grammar => Some(refusal(m, GRAMMAR_CODEC)),
     }
 }
+
+/// What a `sce:encoding="grammar"` codec is to Swift: a text codec, which only the lanes of
+/// [`crate::forge::print::TEXT_CODEC_LANES`] serve (docs/adr/0163, D18).
+const GRAMMAR_CODEC: &str = "a text codec read by a grammar";
 
 /// What of the content-line codec `m` (SCE_FORGE.md section 4.6.4) the Swift codec does not lower yet:
 /// an entry, or a parameter of one, named for a member of the struct, which the struct would declare
@@ -268,6 +274,7 @@ pub(super) fn element_unlowered(
         CodecEncoding::Positional => unlowered(m, element),
         CodecEncoding::Cbor => Some("a `sce:encoding=\"cbor\"` codec".to_string()),
         CodecEncoding::ContentLine => Some("a `sce:encoding=\"content-line\"` codec".to_string()),
+        CodecEncoding::Grammar => Some("a `sce:encoding=\"grammar\"` codec".to_string()),
     }
 }
 
@@ -1309,6 +1316,17 @@ pub(super) fn render(
     // runtime's.
     if m.encoding == CodecEncoding::ContentLine {
         return crate::forge::content_line_codec::render(env, m, imports, Language::Swift);
+    }
+    // A text a grammar reads is served where its reader is printed (docs/adr/0185, D8).
+    if m.encoding == CodecEncoding::Grammar {
+        crate::forge::grammar::refuse_unserved(
+            m,
+            crate::forge::standard_host::HostLane::Generated(Language::Swift),
+        )?;
+        return Err(ForgeError::from(GenerateError::unsupported_at(
+            refusal(m, GRAMMAR_CODEC),
+            m.source_location.clone(),
+        )));
     }
     let l = LangCtx::new(crate::generator::Language::Swift, imports);
     let sequential = is_sequential(m);

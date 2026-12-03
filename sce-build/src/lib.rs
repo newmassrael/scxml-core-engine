@@ -5969,6 +5969,12 @@ pub fn compile_forge_from_parsed(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::codec_totality::check(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // A text a grammar reads (docs/adr/0163), held to its checks above, is
+        // served only where its reader is printed (docs/adr/0185, D8).
+        forge::grammar::refuse_unserved(m, forge::standard_host::HostLane::Generated(language))
+            .map_err(|e| {
+                Located::in_file(forge::error::ForgeError::from(e), label.diagnostic_label)
+            })?;
         // A value a CBOR entry holds is held in the type its unit declares
         // (docs/adr/0101, section 5.3): an enum, a record or a union whose
         // document did not resolve, and a record of no field, are refused here,
