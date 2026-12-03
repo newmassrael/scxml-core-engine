@@ -301,6 +301,38 @@ fn hot_options(sites: &BodyReadSites, names: &[&str], views: bool) -> ForgeCompi
     }
 }
 
+/// `options` with every codec outside the hot closure printed, as the build the
+/// tables are measured against prints them (`ColdCodecs::Printed`,
+/// docs/adr/0180, D1): the form whose fields are read and written out of line
+/// (docs/adr/0173 decision 3) and whose body reads keep the rule of their sites
+/// (docs/adr/0137). The default build makes each of those codecs a table where
+/// its forms allow, whose reads and writes are one call of the runtime's
+/// interpreter each, held in place wherever it is called (docs/adr/0180, D8).
+fn printed_cold(options: &ForgeCompileOptions) -> ForgeCompileOptions {
+    ForgeCompileOptions {
+        cold_codecs: ColdCodecs::Printed,
+        ..options.clone()
+    }
+}
+
+/// The name of the function the trimmed `line` declares `pub`, or none where it
+/// declares no function.
+fn function_name(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("pub")?;
+    let rest = match rest.strip_prefix('(') {
+        Some(scoped) => scoped.split_once(')')?.1,
+        None => rest,
+    };
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix("const ").unwrap_or(rest);
+    let rest = rest.strip_prefix("unsafe ").unwrap_or(rest);
+    let name = rest.strip_prefix("fn ")?;
+    let end = name
+        .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+        .unwrap_or(name.len());
+    Some(&name[..end])
+}
+
 /// The statements of `body` after its signature.
 fn statements(body: &str) -> Vec<&str> {
     body.lines()
@@ -538,22 +570,26 @@ fn a_hot_body_is_held_in_place_and_its_entry_points_keep_the_rule_of_its_cold_si
     );
 }
 
-/// A codec the build does not name and no hot body reads keeps the rule of its
-/// sites, and prints what it prints with no codec named but for its fields,
-/// which it reads and writes out of line (docs/adr/0173 decision 3): a hot codec
-/// makes the codecs it reads hot, never the codecs that read it (docs/adr/0137,
-/// docs/adr/0140).
+/// A codec the build does not name and no hot body reads is a table where its
+/// forms allow (docs/adr/0180, D1), whose read is one call of the interpreter
+/// held in place wherever it is called (D8); printed, as a build keeps it off
+/// its hot path, it keeps the rule of its sites and prints what it prints with
+/// no codec named but for its fields, which it reads and writes out of line
+/// (docs/adr/0173 decision 3): a hot codec makes the codecs it reads hot, never
+/// the codecs that read it (docs/adr/0137, docs/adr/0140).
 #[test]
 fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
     let sites = sites_of(&["codec_zenoh_oam.scxml"], true);
     let options = hot_options(&sites, &["codec_zenoh_ext_unit"], true);
+    let printed = printed_cold(&options);
     let cold = ForgeCompileOptions {
         views: true,
         body_reads: sites,
         ..ForgeCompileOptions::default()
     };
 
-    let code = rust_with("codec_zenoh_ext_entry", &options);
+    // Printed, the entry keeps the rule of its sites.
+    let code = rust_with("codec_zenoh_ext_entry", &printed);
     let (before, body) = eager_body_read("codec_zenoh_ext_entry", &code);
     assert!(
         !before.starts_with("#[inline"),
@@ -582,6 +618,29 @@ fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
         in_place(&plain),
         "codec_zenoh_ext_entry, which no hot body reads, prints otherwise than with no \
          codec named, its fields aside"
+    );
+
+    // A table, the entry's eager read is one call of the interpreter, held in
+    // place whatever its sites (docs/adr/0180, D8); a view the build still
+    // prints keeps the rule of its sites.
+    let code = rust_with("codec_zenoh_ext_entry", &options);
+    let (before, body) = eager_body_read("codec_zenoh_ext_entry", &code);
+    assert_eq!(
+        (before, body.contains("::read_into_by_form(cursor, _out)")),
+        ("#[inline(always)]", true),
+        "codec_zenoh_ext_entry is a table and its eager read is not one call of the \
+         interpreter held in place:\n{body}"
+    );
+    let (before, body) = view_body_read("codec_zenoh_ext_entry", &code);
+    let held = if body.contains("::sce_forge_runtime::table::read") {
+        "#[inline(always)]"
+    } else {
+        "#[inline(never)]"
+    };
+    assert_eq!(
+        before, held,
+        "codec_zenoh_ext_entry's view, read from two sites, keeps neither its table's rule \
+         nor its sites':\n{body}"
     );
 
     // The ZInt extension is cold and read by the runtime's one interpreter over
@@ -689,17 +748,27 @@ fn a_child_of_a_hot_and_a_cold_parent_prints_both_forms_and_each_parent_calls_it
         "the rule held in place of codec_zenoh_msg_put is not private to its module:\n{put}"
     );
 
-    let del = rust_with("codec_zenoh_msg_del", &options);
+    // The cold delete, printed, reads the timestamp and its chain's entries by
+    // their entry points; a table, it reads by the interpreter alone
+    // (docs/adr/0180, D1). Neither holds or calls a form held in place.
+    let del = rust_with("codec_zenoh_msg_del", &printed_cold(&options));
     let del_reads = child_reads(&del);
     assert!(
         del_reads.iter().any(|line| line.contains("timestamp"))
             && del_reads.iter().any(|line| line.contains("(_r")),
         "codec_zenoh_msg_del reads no timestamp or no chain entry: {del_reads:#?}"
     );
+    let table = rust_with("codec_zenoh_msg_del", &options);
     assert!(
-        !del.contains("_inline"),
-        "the cold codec_zenoh_msg_del calls or holds a form held in place:\n{del}"
+        child_reads(&table).contains(&"::sce_forge_runtime::table::read(cursor)"),
+        "the cold codec_zenoh_msg_del is not read by its table:\n{table}"
     );
+    for (form, del) in [("printed", &del), ("a table", &table)] {
+        assert!(
+            !del.contains("_inline"),
+            "the cold codec_zenoh_msg_del ({form}) calls or holds a form held in place:\n{del}"
+        );
+    }
 }
 
 /// The body of the `ChainRule` impl of the chain rule `rule` the code declares.
@@ -810,8 +879,9 @@ fn the_hot_closure_is_transitive_and_a_hot_site_calls_no_entry_point() {
 
 /// A hot body's form held in place reads its ZInts by the frame reader's reads
 /// held in place, and its entry point by the reader's one read out of line
-/// (docs/adr/0140); a body outside the hot closure reads each by the runtime's
-/// read out of line (docs/adr/0173 decision 3).
+/// (docs/adr/0140); a body outside the hot closure, printed, reads each by the
+/// runtime's read out of line (docs/adr/0173 decision 3), and is otherwise a
+/// table, which reads none itself (docs/adr/0180, D1).
 #[test]
 fn a_hot_body_reads_its_zints_held_in_place() {
     let sites = sites_of(&["codec_zenoh_oam.scxml"], false);
@@ -840,9 +910,10 @@ fn a_hot_body_reads_its_zints_held_in_place() {
         "codec_zenoh_ext_zint with no codec named does not call the reader's one ZInt \
          read:\n{code}"
     );
-    // The frame, not hot, reads its own ZInt by the runtime's read out of
-    // line, and writes it by the runtime's write.
-    let code = rust_with("codec_zenoh_oam", &hot);
+    // The frame, not hot and printed, reads its own ZInt by the runtime's read
+    // out of line, and writes it by the runtime's write.
+    let table = rust_with("codec_zenoh_oam", &hot);
+    let code = rust_with("codec_zenoh_oam", &printed_cold(&hot));
     assert!(
         code.contains("let id = ::sce_forge_runtime::cold::read_vle_u16(cursor);")
             && !code.contains("cursor.read_vle_u16")
@@ -853,6 +924,11 @@ fn a_hot_body_reads_its_zints_held_in_place() {
         code.contains("::sce_forge_runtime::cold::put_vle(w, u64::from(src.id()), 16)?;")
             && !code.contains("w.write_vle_u16("),
         "the cold codec_zenoh_oam does not call the runtime's ZInt write:\n{code}"
+    );
+    // A table, it is read by the interpreter, and holds no read in place.
+    assert!(
+        table.contains("::sce_forge_runtime::table::read") && !table.contains("_inline"),
+        "the cold codec_zenoh_oam is not read by its table, or holds a read in place:\n{table}"
     );
 }
 
@@ -931,15 +1007,26 @@ fn a_body_within_a_length_is_read_held_in_place_at_a_hot_site() {
 /// of line (docs/adr/0173 decision 3): the forms held in place are printed for
 /// hot bodies alone, a cold scan of a hot entry's chain reads by the list's one
 /// walk, and no golden of a build that names none moves (docs/adr/0140). A cold
-/// codec read through the table of its value's layout declares what it
-/// declares with no codec named, and only its reads and writes differ
-/// (docs/adr/0180, D2 and D3).
+/// codec read through the table of its value's layout declares the types and
+/// the fields it declares with no codec named (docs/adr/0180, D2), and every
+/// function it declares is one it declares there; the functions it lacks are
+/// the printed writers, `write_*` and `count_*`, since its table writes each of
+/// its forms (docs/adr/0180, D5).
 #[test]
 fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
+    // Each line that declares a `pub` item or field that is no function.
     let declarations = |code: &str| -> Vec<String> {
         code.lines()
             .map(str::trim)
             .filter(|line| line.starts_with("pub ") || line.starts_with("pub("))
+            .filter(|line| function_name(line).is_none())
+            .map(str::to_string)
+            .collect()
+    };
+    // The name of each `pub` function declared.
+    let functions = |code: &str| -> std::collections::BTreeSet<String> {
+        code.lines()
+            .filter_map(|line| function_name(line.trim()))
             .map(str::to_string)
             .collect()
     };
@@ -964,6 +1051,22 @@ fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
                     declarations(&plain),
                     "{name}, a table outside the hot closure, declares otherwise than with no \
                      codec named (views: {views})"
+                );
+                let (table, printed) = (functions(&code), functions(&plain));
+                let added: Vec<&String> = table.difference(&printed).collect();
+                assert!(
+                    added.is_empty(),
+                    "{name}, a table outside the hot closure, declares functions it does not \
+                     declare printed (views: {views}): {added:?}"
+                );
+                let lacked: Vec<&String> = printed
+                    .difference(&table)
+                    .filter(|f| !f.starts_with("write_") && !f.starts_with("count_"))
+                    .collect();
+                assert!(
+                    lacked.is_empty(),
+                    "{name}, a table outside the hot closure, lacks functions other than the \
+                     printed writers (views: {views}): {lacked:?}"
                 );
             } else {
                 assert!(
@@ -1067,18 +1170,25 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     let field = format!(
         "pub extensions: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, {walk}, 0>, {{ usize::MAX }}, 1>>,"
     );
+    // The delete is a table where the build makes tables (docs/adr/0180, D1),
+    // and names the same list printed.
     let put = rust_with("codec_zenoh_msg_put", &options);
-    let del = rust_with("codec_zenoh_msg_del", &options);
-    for (name, code) in [("codec_zenoh_msg_put", &put), ("codec_zenoh_msg_del", &del)] {
+    let table = rust_with("codec_zenoh_msg_del", &options);
+    let del = rust_with("codec_zenoh_msg_del", &printed_cold(&options));
+    for (name, code) in [
+        ("codec_zenoh_msg_put", &put),
+        ("codec_zenoh_msg_del", &table),
+        ("codec_zenoh_msg_del printed", &del),
+    ] {
         assert!(
             code.contains(&field),
             "{name}'s view does not name the entry's one walk in its list:\n{code}"
         );
     }
     // The put's form held in place scans by the walk held in place, its entry
-    // point by the one walk; the delete by the one walk, holding no form held
-    // in place. The chain carries nothing, so each scan reads its rule as data
-    // (docs/adr/0173).
+    // point by the one walk; the delete printed by the one walk, holding no
+    // form held in place, and as a table by the interpreter. The chain carries
+    // nothing, so each printed scan reads its rule as data (docs/adr/0173).
     let (_, held) = held_view_body_read("codec_zenoh_msg_put", &put);
     assert!(
         held.contains(&format!("walk_chain_with::<{held_walk}, ")),
@@ -1094,6 +1204,10 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     assert!(
         del.contains(&format!("walk_chain_with::<{walk}, ")) && !del.contains("_inline"),
         "the cold codec_zenoh_msg_del scans its chain by a read held in place:\n{del}"
+    );
+    assert!(
+        table.contains("::sce_forge_runtime::table::read") && !table.contains("_inline"),
+        "the cold codec_zenoh_msg_del is not read by its table, or holds a read in place:\n{table}"
     );
 
     // With no codec named, the one walk reads by the entry point and no walk
