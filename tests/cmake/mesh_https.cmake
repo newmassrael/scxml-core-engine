@@ -10,6 +10,10 @@
 #       The client's core (mesh/transports/HttpsClientCore.h, docs/adr/0181
 #       D7) over its inputs and the effects each gives: no thread, no clock,
 #       no transport, every platform.
+#   mesh_https_fresh_step_verification
+#       The C++ rules of the freshness step (mesh/transports/HttpsFreshStep.h,
+#       docs/adr/0181 D6) against the corpus the Rust rules write
+#       (tests/mesh/https_fresh_step_corpus.json): every platform.
 #   mesh_https_signature_verification
 #       The client's message signatures (mesh/transports/HttpsSignature.h,
 #       docs/adr/0109 D9) against a signing server in this process, on
@@ -67,6 +71,23 @@ target_link_libraries(mesh_https_client_core_test
 )
 apply_sce_test_policies(mesh_https_client_core_test)
 add_test(NAME mesh_https_client_core_verification COMMAND mesh_https_client_core_test)
+
+# The freshness step's rules, restated in C++, held to the corpus the proved
+# Rust rules write (docs/adr/0181, D6).
+add_executable(mesh_https_fresh_step_test
+    ${MESH_TEST_DIR}/HttpsFreshStepTest.cpp
+)
+target_link_libraries(mesh_https_fresh_step_test
+    PRIVATE
+        sce_mesh_common
+        GTest::gtest_main
+)
+target_compile_definitions(mesh_https_fresh_step_test
+    PRIVATE
+        SCE_HTTPS_FRESH_STEP_CORPUS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh/https_fresh_step_corpus.json"
+)
+apply_sce_test_policies(mesh_https_fresh_step_test)
+add_test(NAME mesh_https_fresh_step_verification COMMAND mesh_https_fresh_step_test)
 
 # The client's message signatures (docs/adr/0109, D9): RFC 9421's Ed25519
 # example, the request vector the Rust server verifies, and a client under

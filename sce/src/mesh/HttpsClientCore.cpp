@@ -10,9 +10,12 @@
 #include "mesh/MeshEnvelopeCodec.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace SCE::Mesh::Https {
@@ -29,6 +32,16 @@ std::chrono::milliseconds grow(std::chrono::milliseconds initial, double multipl
         wait *= multiplier;
     }
     return std::chrono::milliseconds(static_cast<long long>(std::min(wait, ceiling)));
+}
+
+/// `text` without the space around it.
+std::string trimmed(std::string_view text) {
+    constexpr std::string_view kSpace = " \t\r\n\v\f";
+    const std::size_t begin = text.find_first_not_of(kSpace);
+    if (begin == std::string_view::npos) {
+        return std::string();
+    }
+    return std::string(text.substr(begin, text.find_last_not_of(kSpace) - begin + 1));
 }
 
 }  // namespace
@@ -153,7 +166,7 @@ void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
         }
     }
     const std::chrono::milliseconds hold = lane == Lane::Poll ? settings_.hold : std::chrono::milliseconds(0);
-    line.sent = Sent{acknowledged_, epoch_, std::string()};
+    line.sent = Sent{acknowledged_, epoch_, std::string(), 0};
     // SCE_MESH.md section 22.1: the headers every request carries, the
     // acknowledgement and the incarnation it counts in (section 22.3; none
     // before the first `200`), the hold and the credential.
@@ -166,6 +179,13 @@ void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
         request.headers.emplace_back(kEpochHeader, line.sent.epoch);
     }
     request.headers.emplace_back(kHoldHeader, std::to_string(hold.count()));
+    // docs/adr/0117, D4: a client that signs signs the last value of the
+    // freshness step its server gave it, and records which, so that a refusal
+    // of it is told from one of another.
+    if (settings_.signs && freshValue_) {
+        request.headers.emplace_back(kFreshHeader, *freshValue_);
+        line.sent.fresh = fresh_.generation;
+    }
     if (lane == Lane::Send) {
         request.body = encodeBody(envelopes);
     }
@@ -285,11 +305,22 @@ void ClientCore::takeAnswer(Lane lane, const HttpsExchange &answer, std::chrono:
         return;
     }
     const Verdict verdict = judge(answer, line.sent, at, effects);
+    if (verdict.kind == Verdict::Kind::Stale) {
+        // docs/adr/0117, D4: a refusal for freshness took nothing in, on
+        // either lane, and is the lanes' alike.
+        takeRefusal(lane, answer, effects);
+        return;
+    }
     const Wait backoff = verdict.kind == Verdict::Kind::Taken ? Wait{} : reconnectBackoff(line.failures + 1);
     if (lane == Lane::Poll) {
         switch (verdict.kind) {
         case Verdict::Kind::Taken:
             line.failures = 0;
+            // docs/adr/0117, D4: the present value of the freshness step,
+            // which the next request signs.
+            if (settings_.signs) {
+                takeFresh(answer);
+            }
             becomeReady(effects);
             takeIn(answer, line.sent, effects);
             begin(Lane::Poll, effects);
@@ -327,6 +358,9 @@ void ClientCore::takeAnswer(Lane lane, const HttpsExchange &answer, std::chrono:
             becomeNotReady(verdict.error, effects);
             waitFor(Lane::Poll, backoff, effects);
             break;
+        case Verdict::Kind::Stale:
+            // takeRefusal's, above.
+            break;
         }
         return;
     }
@@ -338,6 +372,9 @@ void ClientCore::takeAnswer(Lane lane, const HttpsExchange &answer, std::chrono:
     line.batch.clear();
     switch (verdict.kind) {
     case Verdict::Kind::Taken:
+        if (settings_.signs) {
+            takeFresh(answer);
+        }
         becomeReady(effects);
         batchLimit_ = kMaxBatch;
         takeIn(answer, line.sent, effects);
@@ -379,6 +416,9 @@ void ClientCore::takeAnswer(Lane lane, const HttpsExchange &answer, std::chrono:
     case Verdict::Kind::Failed:
         becomeNotReady(verdict.error, effects);
         failEnvelopes(std::move(batch), verdict.error, true, effects);
+        break;
+    case Verdict::Kind::Stale:
+        // takeRefusal's, above.
         break;
     }
 }
@@ -444,10 +484,24 @@ ClientCore::Verdict ClientCore::judge(const HttpsExchange &answer, const Sent &s
         // SCE_MESH.md section 22.9: under `verify:` a `200` is the server's
         // only when a key of the trust set signed it for this request.
         if (settings_.verify && settings_.crypto != nullptr) {
-            const Signatures::Answered answered{settings_.targetUri, std::to_string(sent.ack), sent.nonce,
-                                                std::nullopt};
             const auto refusal = Signatures::verifyResponse(*settings_.crypto, *settings_.verify, answer.status,
-                                                            answer.headers, answer.body, answered);
+                                                            answer.headers, answer.body, answeredBy(sent));
+            if (refusal != Signatures::Refusal::None) {
+                verdict.kind = Verdict::Kind::Unverified;
+                verdict.error = Signatures::refusalText(refusal);
+            }
+        }
+    } else if (status == 401 && settings_.signs && headerValue(answer.headers, kFreshHeader)) {
+        // docs/adr/0117, D4: a refusal of the request for its freshness, which
+        // gives the present value of the step. Under `verify:` it is the
+        // server's only when a key of the trust set signed it for this
+        // request, and one that gives no value of the profile is a refusal of
+        // the name as any other `401` is.
+        verdict.kind = FreshStep::stepOf(*headerValue(answer.headers, kFreshHeader)) ? Verdict::Kind::Stale
+                                                                                     : Verdict::Kind::Refused;
+        if (settings_.verify && settings_.crypto != nullptr) {
+            const auto refusal = Signatures::verifyRefusal(*settings_.crypto, *settings_.verify, answer.status,
+                                                           answer.headers, answer.body, answeredBy(sent));
             if (refusal != Signatures::Refusal::None) {
                 verdict.kind = Verdict::Kind::Unverified;
                 verdict.error = Signatures::refusalText(refusal);
@@ -468,6 +522,47 @@ ClientCore::Verdict ClientCore::judge(const HttpsExchange &answer, const Sent &s
         verdict.kind = Verdict::Kind::Refused;
     }
     return verdict;
+}
+
+Signatures::Answered ClientCore::answeredBy(const Sent &sent) const {
+    return Signatures::Answered{settings_.targetUri, std::to_string(sent.ack), sent.nonce, std::nullopt};
+}
+
+bool ClientCore::takeFresh(const HttpsExchange &answer) {
+    const auto field = headerValue(answer.headers, kFreshHeader);
+    if (!field) {
+        return false;
+    }
+    const std::string value = trimmed(*field);
+    const auto step = FreshStep::stepOf(value);
+    if (!step) {
+        return false;
+    }
+    const bool other = freshValue_ != value;
+    if (fresh_.give(*step, other)) {
+        freshValue_ = value;
+    }
+    return true;
+}
+
+void ClientCore::takeRefusal(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects) {
+    LaneState &line = state(lane);
+    // The verdict was Stale, so the answer gives a value of the profile.
+    takeFresh(answer);
+    // Nothing of the request was taken in: what it carried goes again first.
+    std::vector<Pending> batch = std::move(line.batch);
+    line.batch.clear();
+    putBack(std::move(batch));
+    if (fresh_.againAtOnce(line.sent.fresh)) {
+        if (lane == Lane::Poll) {
+            begin(Lane::Poll, effects);
+        } else {
+            sendNext(effects);
+        }
+        return;
+    }
+    line.failures += 1;
+    waitFor(lane, reconnectBackoff(line.failures), effects);
 }
 
 void ClientCore::takeIn(const HttpsExchange &answer, const Sent &sent, std::vector<Effect> &effects) {

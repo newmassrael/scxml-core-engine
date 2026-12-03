@@ -1,0 +1,10681 @@
+{
+  "about": [
+    "The rules of the freshness step over numbers (docs/adr/0117, D4), as",
+    "backends/rust/mesh/src/https/fresh_step.rs answers them, over a bounded",
+    "domain, and the step that the text of a value names, as",
+    "freshness::step_of reads it. Written by the Rust test",
+    "https::fresh_step_corpus under UPDATE_GOLDEN, which otherwise fails when",
+    "this file differs from what the rules answer; replayed by the C++",
+    "restatement's test (tests/mesh/HttpsFreshStepTest.cpp; docs/adr/0181, D6).",
+    "Every number is a u64."
+  ],
+  "new": {
+    "step": null,
+    "generation": 0
+  },
+  "admitted": [
+    {
+      "present": 0,
+      "step": 0,
+      "taken": true
+    },
+    {
+      "present": 0,
+      "step": 1,
+      "taken": false
+    },
+    {
+      "present": 0,
+      "step": 2,
+      "taken": false
+    },
+    {
+      "present": 0,
+      "step": 3,
+      "taken": false
+    },
+    {
+      "present": 0,
+      "step": 4,
+      "taken": false
+    },
+    {
+      "present": 0,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 0,
+      "step": 18446744073709551614,
+      "taken": false
+    },
+    {
+      "present": 0,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 1,
+      "step": 0,
+      "taken": true
+    },
+    {
+      "present": 1,
+      "step": 1,
+      "taken": true
+    },
+    {
+      "present": 1,
+      "step": 2,
+      "taken": false
+    },
+    {
+      "present": 1,
+      "step": 3,
+      "taken": false
+    },
+    {
+      "present": 1,
+      "step": 4,
+      "taken": false
+    },
+    {
+      "present": 1,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 1,
+      "step": 18446744073709551614,
+      "taken": false
+    },
+    {
+      "present": 1,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 2,
+      "step": 0,
+      "taken": false
+    },
+    {
+      "present": 2,
+      "step": 1,
+      "taken": true
+    },
+    {
+      "present": 2,
+      "step": 2,
+      "taken": true
+    },
+    {
+      "present": 2,
+      "step": 3,
+      "taken": false
+    },
+    {
+      "present": 2,
+      "step": 4,
+      "taken": false
+    },
+    {
+      "present": 2,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 2,
+      "step": 18446744073709551614,
+      "taken": false
+    },
+    {
+      "present": 2,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 3,
+      "step": 0,
+      "taken": false
+    },
+    {
+      "present": 3,
+      "step": 1,
+      "taken": false
+    },
+    {
+      "present": 3,
+      "step": 2,
+      "taken": true
+    },
+    {
+      "present": 3,
+      "step": 3,
+      "taken": true
+    },
+    {
+      "present": 3,
+      "step": 4,
+      "taken": false
+    },
+    {
+      "present": 3,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 3,
+      "step": 18446744073709551614,
+      "taken": false
+    },
+    {
+      "present": 3,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 4,
+      "step": 0,
+      "taken": false
+    },
+    {
+      "present": 4,
+      "step": 1,
+      "taken": false
+    },
+    {
+      "present": 4,
+      "step": 2,
+      "taken": false
+    },
+    {
+      "present": 4,
+      "step": 3,
+      "taken": true
+    },
+    {
+      "present": 4,
+      "step": 4,
+      "taken": true
+    },
+    {
+      "present": 4,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 4,
+      "step": 18446744073709551614,
+      "taken": false
+    },
+    {
+      "present": 4,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 5,
+      "step": 0,
+      "taken": false
+    },
+    {
+      "present": 5,
+      "step": 1,
+      "taken": false
+    },
+    {
+      "present": 5,
+      "step": 2,
+      "taken": false
+    },
+    {
+      "present": 5,
+      "step": 3,
+      "taken": false
+    },
+    {
+      "present": 5,
+      "step": 4,
+      "taken": true
+    },
+    {
+      "present": 5,
+      "step": 5,
+      "taken": true
+    },
+    {
+      "present": 5,
+      "step": 18446744073709551614,
+      "taken": false
+    },
+    {
+      "present": 5,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 0,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 1,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 2,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 3,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 4,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 18446744073709551614,
+      "taken": true
+    },
+    {
+      "present": 18446744073709551614,
+      "step": 18446744073709551615,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 0,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 1,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 2,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 3,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 4,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 5,
+      "taken": false
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 18446744073709551614,
+      "taken": true
+    },
+    {
+      "present": 18446744073709551615,
+      "step": 18446744073709551615,
+      "taken": true
+    }
+  ],
+  "give": [
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": null,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": null,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 0,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 0,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 1,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 1,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 2,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 2,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 3,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 3,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 0
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 0
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 1
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 1
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 2
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 2
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 3
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551614
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": true,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 0,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 1,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 2,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 3,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": false,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    },
+    {
+      "held": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      },
+      "step": 18446744073709551615,
+      "other": true,
+      "replaced": false,
+      "after": {
+        "step": 18446744073709551615,
+        "generation": 18446744073709551615
+      }
+    }
+  ],
+  "sequences": [
+    {
+      "gives": [],
+      "answers": [],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 3
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 0,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 1,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        false
+      ],
+      "held": {
+        "step": null,
+        "generation": 0
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        false,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 1
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        false,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          0,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          1,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          false
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        false
+      ],
+      "held": {
+        "step": 2,
+        "generation": 2
+      }
+    },
+    {
+      "gives": [
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ],
+        [
+          2,
+          true
+        ]
+      ],
+      "answers": [
+        true,
+        true,
+        true
+      ],
+      "held": {
+        "step": 2,
+        "generation": 3
+      }
+    }
+  ],
+  "again_at_once": [
+    {
+      "generation": 0,
+      "sent": 0,
+      "again": false
+    },
+    {
+      "generation": 0,
+      "sent": 1,
+      "again": false
+    },
+    {
+      "generation": 0,
+      "sent": 2,
+      "again": false
+    },
+    {
+      "generation": 0,
+      "sent": 3,
+      "again": false
+    },
+    {
+      "generation": 0,
+      "sent": 18446744073709551615,
+      "again": false
+    },
+    {
+      "generation": 1,
+      "sent": 0,
+      "again": true
+    },
+    {
+      "generation": 1,
+      "sent": 1,
+      "again": false
+    },
+    {
+      "generation": 1,
+      "sent": 2,
+      "again": false
+    },
+    {
+      "generation": 1,
+      "sent": 3,
+      "again": false
+    },
+    {
+      "generation": 1,
+      "sent": 18446744073709551615,
+      "again": false
+    },
+    {
+      "generation": 2,
+      "sent": 0,
+      "again": true
+    },
+    {
+      "generation": 2,
+      "sent": 1,
+      "again": true
+    },
+    {
+      "generation": 2,
+      "sent": 2,
+      "again": false
+    },
+    {
+      "generation": 2,
+      "sent": 3,
+      "again": false
+    },
+    {
+      "generation": 2,
+      "sent": 18446744073709551615,
+      "again": false
+    },
+    {
+      "generation": 3,
+      "sent": 0,
+      "again": true
+    },
+    {
+      "generation": 3,
+      "sent": 1,
+      "again": true
+    },
+    {
+      "generation": 3,
+      "sent": 2,
+      "again": true
+    },
+    {
+      "generation": 3,
+      "sent": 3,
+      "again": false
+    },
+    {
+      "generation": 3,
+      "sent": 18446744073709551615,
+      "again": false
+    },
+    {
+      "generation": 18446744073709551615,
+      "sent": 0,
+      "again": true
+    },
+    {
+      "generation": 18446744073709551615,
+      "sent": 1,
+      "again": true
+    },
+    {
+      "generation": 18446744073709551615,
+      "sent": 2,
+      "again": true
+    },
+    {
+      "generation": 18446744073709551615,
+      "sent": 3,
+      "again": true
+    },
+    {
+      "generation": 18446744073709551615,
+      "sent": 18446744073709551615,
+      "again": false
+    }
+  ],
+  "values": [
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": 5
+    },
+    {
+      "text": "0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": 0
+    },
+    {
+      "text": "18446744073709551615.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": 18446744073709551615
+    },
+    {
+      "text": "18446744073709551616.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "00000000000000000007.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": 7
+    },
+    {
+      "text": "000000000000000000007.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": ".AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "5",
+      "step": null
+    },
+    {
+      "text": "5.",
+      "step": null
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+      "step": null
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "step": 5
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw",
+      "step": 5
+    },
+    {
+      "text": " 5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ",
+      "step": 5
+    },
+    {
+      "text": "+5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "-5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "step": null
+    },
+    {
+      "text": "5.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+/",
+      "step": null
+    },
+    {
+      "text": "5.-_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": 5
+    },
+    {
+      "text": "5.1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    },
+    {
+      "text": "",
+      "step": null
+    },
+    {
+      "text": "a.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "step": null
+    }
+  ]
+}

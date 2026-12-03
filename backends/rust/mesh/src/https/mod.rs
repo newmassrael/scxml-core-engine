@@ -41,6 +41,8 @@ mod client_mailbox;
 #[cfg(feature = "https-conformance")]
 pub mod conformance;
 mod fresh_step;
+#[cfg(test)]
+mod fresh_step_corpus;
 pub mod freshness;
 pub mod principal;
 pub mod principal_conformance;

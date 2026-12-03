@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -472,6 +473,235 @@ TEST(HttpsClientCore, StoppingEndsBothLanesAndLetsTheOutboxGo) {
     EXPECT_TRUE(core.step(Input::woken(Lane::Send)).empty());
     EXPECT_TRUE(core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {}), at())).empty());
     EXPECT_TRUE(core.step(Input::started()).empty());
+}
+
+// ── The freshness step (docs/adr/0117, D4) ──
+
+/// The cryptography of a client that signs, as far as its core reads it: a
+/// body's digest, here 32 zero bytes. The signature is the shell's, and
+/// nothing else is asked of it.
+class DigestOnly : public SCE::StandardHost::CoseCrypto {
+public:
+    using Bytes = SCE::StandardHost::Cose::Bytes;
+
+    bool ready() override {
+        return true;
+    }
+
+    std::optional<Bytes> ed25519PublicKey(const Bytes &) override {
+        return std::nullopt;
+    }
+
+    std::optional<Bytes> ed25519Sign(const Bytes &, const Bytes &) override {
+        return std::nullopt;
+    }
+
+    bool ed25519Verify(const Bytes &, const Bytes &, const Bytes &) override {
+        return false;
+    }
+
+    std::optional<Bytes> aeadSeal(const Bytes &, const Bytes &, const Bytes &, const Bytes &) override {
+        return std::nullopt;
+    }
+
+    std::optional<Bytes> aeadOpen(const Bytes &, const Bytes &, const Bytes &, const Bytes &) override {
+        return std::nullopt;
+    }
+
+    std::optional<Bytes> hmacSha256(const Bytes &, const Bytes &) override {
+        return std::nullopt;
+    }
+
+    std::optional<Bytes> sha256(const Bytes &) override {
+        return Bytes(32, 0);
+    }
+
+    std::optional<Bytes> random(std::size_t) override {
+        return std::nullopt;
+    }
+
+    bool sameSecret(const Bytes &a, const Bytes &b) override {
+        return a == b;
+    }
+
+    void wipe(Bytes &bytes) override {
+        bytes.assign(bytes.size(), 0);
+    }
+
+    std::optional<std::string> base64Url(const Bytes &) override {
+        return std::nullopt;
+    }
+};
+
+/// A binding under the `key` authenticator: every request is signed, and with
+/// it the last value of the freshness step.
+CoreSettings signing(DigestOnly &crypto) {
+    CoreSettings settings = plain();
+    settings.signs = true;
+    settings.crypto = &crypto;
+    return settings;
+}
+
+/// A value of the freshness step made for `step`, its tag of `letter`: two
+/// letters, two values of one step.
+std::string fresh(std::uint64_t step, char letter = 'A') {
+    return std::to_string(step) + "." + std::string(42, letter) + "A";
+}
+
+/// A `200` of no mailbox that gives `value`.
+HttpsExchange okGiving(const std::string &value) {
+    std::vector<HttpsHeader> headers;
+    headers.emplace_back(Https::kEpochHeader, kEpochA);
+    headers.emplace_back(Https::kFreshHeader, value);
+    return HttpsExchange::response(200, std::move(headers), {});
+}
+
+/// A refusal for freshness that gives `value`.
+HttpsExchange refusalGiving(const std::string &value) {
+    std::vector<HttpsHeader> headers;
+    headers.emplace_back("WWW-Authenticate", "SCE-Signature error=\"use_fresh\"");
+    headers.emplace_back(Https::kFreshHeader, value);
+    return HttpsExchange::response(401, std::move(headers), {});
+}
+
+/// Draw and sign for the exchange `lane` began, which the core asked to draw
+/// for; the effect signing gave, the carry of the signed request.
+Effect drawnAndSigned(ClientCore &core, Lane lane) {
+    Https::Drawn drawn;
+    drawn.nonce = "bm9uY2U";
+    drawn.moment = 1800000000;
+    const auto sign = core.step(Input::drew(lane, drawn));
+    EXPECT_EQ(sign.size(), 1u);
+    EXPECT_TRUE(!sign.empty() && asks(sign[0], lane, Task::Kind::Sign));
+    std::vector<HttpsHeader> fields;
+    fields.emplace_back("Signature", "sce=:AA==:");
+    const auto carry = core.step(Input::signedWith(lane, fields));
+    EXPECT_EQ(carry.size(), 1u);
+    return carry.empty() ? Effect{} : carry[0];
+}
+
+TEST(HttpsClientCore, ASigningClientSignsTheLatestValueItWasGiven) {
+    DigestOnly crypto;
+    ClientCore core(signing(crypto));
+    auto effects = core.step(Input::started());
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Draw));
+    EXPECT_TRUE(effects[0].task.nonce);
+
+    // Before any value was given the request signs none.
+    Effect carry = drawnAndSigned(core, Lane::Poll);
+    ASSERT_TRUE(asks(carry, Lane::Poll, Task::Kind::Carry));
+    EXPECT_EQ(field(carry, Https::kFreshHeader), "<none>");
+    EXPECT_EQ(field(carry, Https::Signatures::kNonceHeader), "bm9uY2U");
+    EXPECT_NE(field(carry, Https::Signatures::kContentDigestHeader), "<none>");
+    EXPECT_EQ(field(carry, "Signature"), "sce=:AA==:");
+
+    effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(5)), at()));
+    ASSERT_EQ(effects.size(), 3u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
+    EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
+    ASSERT_TRUE(asks(effects[2], Lane::Poll, Task::Kind::Draw));
+    carry = drawnAndSigned(core, Lane::Poll);
+    EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5));
+
+    // An answer that arrives late puts back no value a later one replaced.
+    effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(4)), at()));
+    ASSERT_EQ(effects.size(), 2u);
+    carry = drawnAndSigned(core, Lane::Poll);
+    EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5));
+}
+
+TEST(HttpsClientCore, ARefusalForFreshnessIsSignedAgainAtOnceWithTheValueItGives) {
+    DigestOnly crypto;
+    ClientCore core(signing(crypto));
+    (void)core.step(Input::started());
+    (void)drawnAndSigned(core, Lane::Poll);
+
+    // A value other than the one refused: the lane signs again at once, and
+    // the server is told nothing of a name refused.
+    auto effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5)), at()));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
+    ASSERT_TRUE(asks(effects[1], Lane::Poll, Task::Kind::Draw));
+    Effect carry = drawnAndSigned(core, Lane::Poll);
+    EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5));
+
+    // The value refused is the one held: the lane waits its backoff.
+    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5)), at()));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
+    EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 250ms));
+
+    // Another value of the same step is the server's present one under a key
+    // it drew again: taken, and signed at once.
+    effects = core.step(Input::woken(Lane::Poll));
+    ASSERT_EQ(effects.size(), 1u);
+    (void)drawnAndSigned(core, Lane::Poll);
+    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5, 'B')), at()));
+    ASSERT_EQ(effects.size(), 2u);
+    ASSERT_TRUE(asks(effects[1], Lane::Poll, Task::Kind::Draw));
+    carry = drawnAndSigned(core, Lane::Poll);
+    EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5, 'B'));
+}
+
+TEST(HttpsClientCore, WhatARefusalForFreshnessLeftUntakenGoesAgainFirst) {
+    DigestOnly crypto;
+    ClientCore core(signing(crypto));
+    (void)core.step(Input::started());
+    const MeshEnvelope one = envelope("one", 1);
+    const MeshEnvelope two = envelope("two", 2);
+    auto effects = core.step(Input::transmitted(one));
+    ASSERT_EQ(effects.size(), 1u);
+    effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Draw));
+    Effect carry = drawnAndSigned(core, Lane::Send);
+    EXPECT_EQ(carry.task.request.body, Https::encodeBody({one}));
+    EXPECT_TRUE(core.step(Input::transmitted(two)).empty());
+
+    effects = core.step(Input::answered(Lane::Send, refusalGiving(fresh(7)), at()));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
+    ASSERT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Draw));
+    EXPECT_EQ(core.outboxSize(), 0u);
+    carry = drawnAndSigned(core, Lane::Send);
+    EXPECT_EQ(carry.task.request.body, Https::encodeBody({one, two}));
+    EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(7));
+}
+
+TEST(HttpsClientCore, ARefusalThatGivesNoValueOfTheProfileRefusesTheName) {
+    DigestOnly crypto;
+    ClientCore core(signing(crypto));
+    (void)core.step(Input::started());
+    (void)drawnAndSigned(core, Lane::Poll);
+    std::vector<HttpsHeader> headers;
+    headers.emplace_back(Https::kFreshHeader, "5");
+    auto effects = core.step(Input::answered(Lane::Poll, HttpsExchange::response(401, std::move(headers), {}), at()));
+    ASSERT_EQ(effects.size(), 3u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
+    EXPECT_EQ(effects[1].event.error.reason, ReasonCode::Unauthorized);
+    EXPECT_TRUE(waits(effects[2], Lane::Poll, Wait::Kind::For, 250ms));
+
+    // Nothing was taken: the next request signs no value.
+    effects = core.step(Input::woken(Lane::Poll));
+    ASSERT_EQ(effects.size(), 1u);
+    const Effect carry = drawnAndSigned(core, Lane::Poll);
+    EXPECT_EQ(field(carry, Https::kFreshHeader), "<none>");
+}
+
+TEST(HttpsClientCore, AClientThatDoesNotSignTakesNoValue) {
+    ClientCore core = polling(plain());
+    auto effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(5)), at()));
+    ASSERT_EQ(effects.size(), 3u);
+    ASSERT_TRUE(asks(effects[2], Lane::Poll, Task::Kind::Carry));
+    EXPECT_EQ(field(effects[2], Https::kFreshHeader), "<none>");
+
+    // A refusal that gives a value is a refusal of the name to it.
+    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(6)), at()));
+    ASSERT_EQ(effects.size(), 3u);
+    EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
+    EXPECT_TRUE(waits(effects[2], Lane::Poll, Wait::Kind::For, 250ms));
 }
 
 }  // namespace

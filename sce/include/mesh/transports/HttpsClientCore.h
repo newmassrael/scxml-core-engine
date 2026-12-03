@@ -17,6 +17,15 @@
 // (CoreSettings::crypto), for a body's digest and a signature's verification,
 // both functions of their bytes; it never draws from its random source.
 //
+// The freshness step (docs/adr/0117, D4): a client that signs signs, with
+// each request, the last value of the freshness step its server gave it, and
+// takes a value from a `200` it took and from a `401` that refuses a request
+// for its freshness, each verified under `verify:` when the binding verifies.
+// A refusal took nothing in: what the request carried goes again, at once when
+// the client now holds a value other than the one refused, and after the
+// lane's backoff when it does not. Which value it holds is FreshStep's rules
+// (HttpsFreshStep.h).
+//
 // What the shell owes the core: it gives one input at a time; it tells its
 // host the effects of a step in their order, and those of one step before
 // those of the next; it does what a lane is asked one task at a time, in the
@@ -29,6 +38,7 @@
 #include "mesh/CommunicationError.h"
 #include "mesh/MeshEnvelope.h"
 #include "mesh/transports/HttpsClient.h"
+#include "mesh/transports/HttpsFreshStep.h"
 #include "mesh/transports/HttpsSignature.h"
 #include "mesh/transports/HttpsTransport.h"
 
@@ -213,7 +223,8 @@ struct CoreSettings {
     /// Whether each request's Authorization is read from what the shell drew
     /// for it (`bearer`): a token the host renews is used at once.
     bool bearer = false;
-    /// Whether the client signs its requests (`key`). The key is the shell's.
+    /// Whether the client signs its requests (`key`), and with each the value
+    /// of the freshness step its server gave it last. The key is the shell's.
     bool signs = false;
     /// The keys a `200` is verified under, when the binding verifies.
     std::optional<std::vector<Signatures::TrustedKey>> verify;
@@ -272,13 +283,15 @@ private:
         std::uint32_t attempts = 0;
     };
 
-    /// Where a request's acknowledgement stood when it was made, and the
-    /// nonce it carried (empty when it carried none), which a response's
-    /// signature answers.
+    /// Where a request's acknowledgement stood when it was made, the nonce it
+    /// carried (empty when it carried none), which a response's signature
+    /// answers, and the generation of the value of the freshness step it
+    /// signed (0 for none).
     struct Sent {
         std::uint64_t ack = 0;
         std::string epoch;
         std::string nonce;
+        std::uint64_t fresh = 0;
     };
 
     /// What one exchange's answer means for the client.
@@ -289,6 +302,10 @@ private:
             /// `200` that did not verify under `verify:`: nothing of it is
             /// taken (SCE_MESH.md section 22.9).
             Unverified,
+            /// `401` that refused the request for its freshness and gave the
+            /// present value of the step (docs/adr/0117, D4): nothing of it
+            /// was taken in.
+            Stale,
             /// `429` or `503`: wait, then make the same exchange again.
             Shed,
             /// `413`: the body was too big.
@@ -351,6 +368,18 @@ private:
 
     Verdict judge(const HttpsExchange &answer, const Sent &sent, std::chrono::system_clock::time_point at,
                   std::vector<Effect> &effects);
+    /// What of the request made with `sent` an answer's signature covers.
+    Signatures::Answered answeredBy(const Sent &sent) const;
+    /// Take the value of the freshness step `answer` gives, when it gives one
+    /// of the profile: the client signs it from now on unless it holds a later
+    /// one (FreshStep::Held::give). Whether the answer gave one.
+    bool takeFresh(const HttpsExchange &answer);
+    /// The server refused the exchange of `lane` for the value of the
+    /// freshness step it signed, or for signing none, and gave the present
+    /// value, which is taken: what the exchange carried goes again first, at
+    /// once when the client now holds another value, and after the lane's
+    /// backoff when it does not (FreshStep::Held::againAtOnce).
+    void takeRefusal(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects);
     void takeIn(const HttpsExchange &answer, const Sent &sent, std::vector<Effect> &effects);
     void becomeReady(std::vector<Effect> &effects);
     void becomeNotReady(const std::string &why, std::vector<Effect> &effects);
@@ -379,6 +408,10 @@ private:
     bool refused_ = false;
     /// Whether the last `200` did not verify, so a run of them is told once.
     bool unauthenticated_ = false;
+    /// What the client knows of the value of the freshness step it signs, and
+    /// the value's text; read only by a client that signs.
+    FreshStep::Held fresh_;
+    std::optional<std::string> freshValue_;
     bool stopped_ = false;
     LaneState poll_;
     LaneState send_;
