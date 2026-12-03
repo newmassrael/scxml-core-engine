@@ -35,7 +35,8 @@
 //! beside anything, for tlapm proves every obligation of them and the judge of
 //! theorems refuses what a proof takes on trust, so no edit of a proof passes a
 //! theorem that is false. The count of obligations a theorem must prove moves by
-//! itself, as the count of states a run must find and the depth of its search do.
+//! itself, as the count of states a run must find does, and the depth of the
+//! search of a run a symbolic run names (docs/adr/0156, D17).
 //!
 //! The body of an implementation of a seam is no check either, nor the
 //! abstraction and the invariant written beside it (docs/adr/0170, D3): the judge
@@ -46,9 +47,9 @@
 //!
 //! A commit that changes one of these may carry documents beside it (`docs/**.md`)
 //! and nothing more: not the rest of the same module, the counts of states a run
-//! must find and the depths of its search, a bound of a configuration, the code
-//! of the proved file, the judges, or any other file. It names its reason in a bullet of its message that
-//! begins `- Spec: `.
+//! must find and the depths of the searches symbolic runs rest on, a bound of a
+//! configuration, the code of the proved file, the judges, or any other file. It
+//! names its reason in a bullet of its message that begins `- Spec: `.
 //!
 //! The judges are among those other files, and are named by no path of their
 //! own: the judge is the command a consumer runs over its own commits
@@ -543,7 +544,10 @@ fn contract_of(source: &str) -> (String, String) {
 const THEOREM_STATES: [&str; 4] = ["spec", "refines", "assumptions", "without"];
 
 /// The keys of a run that record what its search measured (`--record`), which
-/// move by themselves, each with what a change of it is said to move.
+/// move by themselves, each with what a change of it is said to move. A depth
+/// is recorded only of a run a symbolic run names (docs/adr/0156, D17), which
+/// the judge of the declaration holds; here a depth that moved is a measure
+/// wherever it is.
 const RUN_MEASURES: [(&str, &str); 2] = [
     ("states", "the states it must find"),
     ("depth", "the depth of the search it must make"),
@@ -1346,7 +1350,9 @@ mod tests {
     }
 
     /// Turns red if the depth of a run's search, recorded or moved by itself,
-    /// is read as a change of a check, or moved beside one is let through.
+    /// is read as a change of a check, or moved beside one is let through. The
+    /// depth moves only on a run a symbolic run names; which run that is, is
+    /// the judge of the declaration's to hold, not this one's.
     #[test]
     fn a_depth_recorded_alone_is_no_change_of_a_check() {
         let f = Fixture::new();

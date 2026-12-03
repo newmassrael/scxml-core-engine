@@ -16,10 +16,12 @@
 //! invariants the eccentricity of the initial states, where the reachability
 //! diameter is the threshold of every property (Biere, Cimatti, Clarke and
 //! Zhu, "Symbolic model checking without BDDs", TACAS 1999; Kroening and
-//! Strichman, VMCAI 2003). With several workers TLC's search is breadth first
-//! only nearly, and a state may be first reached by a longer execution than
-//! its shortest; the depth TLC reports is then larger than the eccentricity,
-//! never smaller, and the bound still covers every state. So Apalache, which
+//! Strichman, VMCAI 2003). Only a search by one worker is breadth first
+//! exactly: with more, a state may be reached first along a longer path, and
+//! the depth TLC reports is only an upper bound, which moves from run to run.
+//! So TLC searches a run a symbolic run names by one worker whatever the judge
+//! was given ([`models::run_resources`]), and only such a run records a
+//! depth. So Apalache, which
 //! encodes the module as constraints and reads it as its own type checker
 //! types it, judges the same invariants over the same states TLC enumerated:
 //! the two tools agree on what the model is, or the module says something one
@@ -139,6 +141,16 @@ pub fn modules(model: &Model) -> impl Iterator<Item = &str> {
         Symbolic::Run(_) => None,
         Symbolic::Over(over) => Some(over.module.as_str()),
     })
+}
+
+/// Whether a symbolic run of `model` names the run of `config`: the one run
+/// whose depth is recorded, judged and searched by one worker
+/// ([`models::run_resources`]).
+pub fn names_run(model: &Model, config: &str) -> bool {
+    model
+        .symbolic
+        .iter()
+        .any(|symbolic| symbolic.run() == config)
 }
 
 /// The steps Apalache explores for `run`: the recorded depth of its search,
@@ -491,6 +503,8 @@ mod tests {
         assert_eq!(over.unit(), "MFlat.cfg [symbolic]");
         assert_eq!(configs(&m).collect::<Vec<_>>(), ["MFlat.cfg"]);
         assert_eq!(modules(&m).collect::<Vec<_>>(), ["MFlat"]);
+        assert!(names_run(&m, "M.cfg"));
+        assert!(!names_run(&m, "MFlat.cfg"));
         assert!(serde_json::from_value::<Model>(
             json!({"module": "M", "symbolic": [{"module": "MFlat", "config": "MFlat.cfg"}]})
         )

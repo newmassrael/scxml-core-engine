@@ -239,7 +239,7 @@
         "depth": {
           "type": "integer",
           "minimum": 0,
-          "description": "The depth of a holding run's complete search, as TLC reports it: an initial state is at depth 1, so every state the run explores is reached in at most this many steps less one."
+          "description": "The depth of the complete search of a holding run a symbolic run of its model names, as TLC reports it of a search by one worker: an initial state is at depth 1, so every state the run explores is reached in at most this many steps less one. Recorded of such a run and of no other, since only a one-worker breadth-first search reports it exactly; it bounds the executions Apalache checks (docs/adr/0156, D17)."
         },
         "invariant": {
           "$ref": "#/definitions/name"

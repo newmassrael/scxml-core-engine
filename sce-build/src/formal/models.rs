@@ -7,11 +7,12 @@
 //! A run either holds or finds the violation it names, and both are verdicts:
 //!
 //! - A run that HOLDS explores every reachable state of its configuration and
-//!   must explore exactly the number of distinct states the manifest records,
-//!   in a search of exactly the depth it records. A model whose behaviour shrank
-//!   (a guard that became false, a variable that no longer moves) still reports
-//!   "no error", so the count is what says the model is the one that was judged;
-//!   the depth bounds the executions a symbolic run checks ([`symbolic`]).
+//!   must explore exactly the number of distinct states the manifest records. A
+//!   model whose behaviour shrank (a guard that became false, a variable that no
+//!   longer moves) still reports "no error", so the count is what says the model
+//!   is the one that was judged. A run a symbolic run names records the depth of
+//!   its search too, searched by one worker, which bounds the executions
+//!   Apalache checks ([`symbolic`], [`run_resources`]).
 //! - A run that VIOLATES takes one part of the protocol out, and TLC must find a
 //!   violation of the invariant it names, and of no other. A model that cannot
 //!   fail shows nothing, and one that fails for another reason shows something
@@ -47,6 +48,7 @@
 //! manifest whole, and the parts are every run once.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -167,9 +169,10 @@ pub struct RunDecl {
     pub against: Option<String>,
     #[serde(default)]
     pub states: Option<Value>,
-    /// The depth of the complete search of a holding run, as TLC reports it:
-    /// an initial state is at depth 1, so every reachable state is reached in
-    /// at most this many steps less one.
+    /// The depth of the complete search of a holding run a symbolic run names,
+    /// as TLC reports it of a search by one worker: an initial state is at
+    /// depth 1, so every reachable state is reached in at most this many steps
+    /// less one. No other run records one.
     #[serde(default)]
     pub depth: Option<Value>,
     #[serde(default)]
@@ -634,6 +637,14 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         for run in &model.runs {
             let config = &run.config;
             configs.push(config.clone());
+            // docs/adr/0156, D17: a depth is read only as the bound of a
+            // symbolic run, and TLC searches only the run one names by one
+            // worker, the one search whose depth is exact.
+            if run.depth.is_some() && !symbolic::names_run(model, config) {
+                problems.push(format!(
+                    "{config}: records the depth of its search, which no symbolic run reads"
+                ));
+            }
             let stray = unknown_keys(&run.other, RUN_KEYS);
             if !stray.is_empty() {
                 problems.push(format!(
@@ -675,11 +686,6 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                 if run.recorded_states().is_none() {
                     problems.push(format!(
                         "{config}: a run that holds records its distinct states"
-                    ));
-                }
-                if run.recorded_depth().is_none() {
-                    problems.push(format!(
-                        "{config}: a run that holds records the depth of its search"
                     ));
                 }
                 if let Some(promise) = &model.promise {
@@ -931,18 +937,6 @@ pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
                 "{count} distinct states, and the manifest records {recorded}"
             ));
         }
-        let Some(depth) = tlc::search_depth(output) else {
-            return Some("TLC reported no depth of its search".to_string());
-        };
-        if run.recorded_depth() != Some(depth) {
-            let recorded = run
-                .depth
-                .as_ref()
-                .map_or("none".to_string(), Value::to_string);
-            return Some(format!(
-                "a search of depth {depth}, and the manifest records {recorded}"
-            ));
-        }
         return None;
     }
     if status != tlc::SAFETY && status != tlc::LIVENESS {
@@ -965,6 +959,44 @@ pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
         ));
     }
     None
+}
+
+/// What is wrong with the depth TLC's search of `run`, a holding run a
+/// symbolic run names, reached, or None where it is the depth the manifest
+/// records. The depth bounds the executions Apalache checks, so it is judged
+/// as exactly as the count of states.
+pub fn depth_judged(run: &RunDecl, output: &str) -> Option<String> {
+    let Some(depth) = tlc::search_depth(output) else {
+        return Some("TLC reported no depth of its search".to_string());
+    };
+    if run.recorded_depth() == Some(depth) {
+        return None;
+    }
+    let recorded = run
+        .depth
+        .as_ref()
+        .map_or("none".to_string(), Value::to_string);
+    Some(format!(
+        "a search of depth {depth}, and the manifest records {recorded}"
+    ))
+}
+
+/// The processors and memory TLC is given for `run` of `model`: the
+/// judge's, except that a run a symbolic run names is searched by one worker.
+/// Its depth is a completeness threshold that the symbolic bound rests on, and
+/// only a one-worker breadth-first search reports the eccentricity of the
+/// initial states: with more, a state may be reached first along a longer
+/// path, so the depth TLC reports is only an upper bound, and moves from run
+/// to run with the workers a judge is given.
+pub fn run_resources(model: &Model, run: &RunDecl, given: tlc::Resources) -> tlc::Resources {
+    if symbolic::names_run(model, &run.config) {
+        tlc::Resources {
+            workers: NonZeroUsize::MIN,
+            ..given
+        }
+    } else {
+        given
+    }
 }
 
 /// What is wrong with TLC's answer to the promise of a run that takes a part
@@ -1320,7 +1352,7 @@ pub fn check(
                 ),
                 None => (model.module.as_str(), &[][..], read_config),
             };
-            let tlc_run = |config: &str| {
+            let tlc_run = |config: &str, resources: tlc::Resources| {
                 tlc::run(&tlc::Run {
                     tools,
                     sources: formal,
@@ -1328,16 +1360,18 @@ pub fn check(
                     config_name: &run.config,
                     config_text: config,
                     extra: beside,
-                    resources: options.resources,
+                    resources,
                     write_graph: false,
                 })
             };
-            let answer = tlc_run(&config_text)?;
+            // The depth of a run a symbolic run names bounds that run's
+            // executions, and is read of this search alone.
+            let bounds = run.holds() && symbolic::names_run(model, &run.config);
+            let answer = tlc_run(&config_text, run_resources(model, run, options.resources))?;
             let mut output = answer.output.clone();
             if options.record && run.holds() && answer.status == tlc::HOLDS {
-                if let (Some(states), Some(depth)) =
-                    (answer.distinct_states(), answer.search_depth())
-                {
+                if let Some(states) = answer.distinct_states() {
+                    let depth = if bounds { answer.search_depth() } else { None };
                     recorded.push((run.config.clone(), Measured { states, depth }));
                 }
             }
@@ -1346,6 +1380,9 @@ pub fn check(
             } else {
                 judged(run, answer.status, &answer.output)
             };
+            if wrong.is_none() && bounds {
+                wrong = depth_judged(run, &answer.output);
+            }
             if wrong.is_none() {
                 if let Some(predicate) = &run.possible {
                     wrong = match run_possible(
@@ -1363,7 +1400,8 @@ pub fn check(
             }
             if wrong.is_none() && run.promise.is_some() {
                 if let Some(promise) = &model.promise {
-                    let promised = tlc_run(&promise_only(&config_text, promise))?;
+                    let promised =
+                        tlc_run(&promise_only(&config_text, promise), options.resources)?;
                     output = promised.output.clone();
                     wrong = promise_judged(run, promised.status);
                 }
@@ -1418,7 +1456,7 @@ pub fn check(
             let depth = recorded
                 .iter()
                 .find(|(recorded_config, _)| recorded_config == symbolic_run.run())
-                .map(|(_, measured)| measured.depth)
+                .and_then(|(_, measured)| measured.depth)
                 .or_else(|| run.recorded_depth());
             let Some(length) = depth.and_then(symbolic::length_of) else {
                 let why = "the run records no depth of its search to bound the executions";
@@ -1481,14 +1519,15 @@ fn apalache_found(
 pub struct Measured {
     /// The distinct states it found.
     pub states: u64,
-    /// The depth of the search.
-    pub depth: u64,
+    /// The depth of the search, of a run a symbolic run names alone.
+    pub depth: Option<u64>,
 }
 
-/// `text` with the distinct states and the depth of the search of each named
-/// holding run set to what TLC measured, and nothing else of it moved: each is
-/// replaced where the run records it, the count written after its
-/// `"expect": "holds"` and the depth after its count where it records none.
+/// `text` with the distinct states of each named holding run, and the depth of
+/// its search where it measured one, set to what TLC measured, and nothing else
+/// of it moved: each is replaced where the run records it, the count written
+/// after its `"expect": "holds"` and the depth after its count where it
+/// records none.
 /// What is written is read back and must be the manifest with those measures.
 pub fn record_counts(text: &str, counts: &[(String, Measured)]) -> Result<String, String> {
     let mut written = text.to_string();
@@ -1525,8 +1564,8 @@ pub fn record_counts(text: &str, counts: &[(String, Measured)]) -> Result<String
     Ok(written)
 }
 
-/// `manifest` with the distinct states and the depth of every holding run of
-/// `config` set to `measured`.
+/// `manifest` with the distinct states of every holding run of `config`, and
+/// the depth where one was measured, set to `measured`.
 fn set_run_measured(manifest: &mut Value, config: &str, measured: Measured) {
     let runs = manifest["models"]
         .as_array_mut()
@@ -1536,17 +1575,23 @@ fn set_run_measured(manifest: &mut Value, config: &str, measured: Measured) {
     for run in runs {
         if run["config"] == config {
             run["states"] = Value::from(measured.states);
-            run["depth"] = Value::from(measured.depth);
+            if let Some(depth) = measured.depth {
+                run["depth"] = Value::from(depth);
+            }
         }
     }
 }
 
-/// `text` with the count and the depth of the run object whose `"config"` key
-/// is at byte `at` set to `measured`: the count written after its
-/// `"expect": "holds"`, and the depth after the count, where it records none.
+/// `text` with the count of the run object whose `"config"` key is at byte
+/// `at`, and its depth where one was measured, set to `measured`: the count
+/// written after its `"expect": "holds"`, and the depth after the count, where
+/// it records none.
 fn with_measured(text: &str, at: usize, measured: Measured) -> Result<String, String> {
     let counted = with_field(text, at, "states", measured.states, "\"expect\": \"holds\"")?;
-    with_field(&counted, at, "depth", measured.depth, "\"states\": ")
+    match measured.depth {
+        Some(depth) => with_field(&counted, at, "depth", depth, "\"states\": "),
+        None => Ok(counted),
+    }
 }
 
 /// `text` with the field `key` of the run object whose `"config"` key is at
@@ -1637,7 +1682,7 @@ mod tests {
             json!({"v": 1, "models": [{
                 "module": "M", "parts": {"Part": "TRUE"}, "no_progress": "a model of one step",
                 "runs": [
-                    {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4},
+                    {"config": "M.cfg", "expect": "holds", "states": 7},
                     {"config": "M_without_part.cfg", "expect": "violates", "invariant": "Safe", "without": "Part"},
                 ],
             }]})
@@ -2045,25 +2090,43 @@ mod tests {
         assert!(f.finds(&manifest, "records its distinct states"));
     }
 
-    /// Turns red if a holding run that records no depth of its search, which
-    /// bounds its symbolic runs, is let through, or one that records it is not.
+    /// docs/adr/0156, D17: a depth is recorded of a run a symbolic run names,
+    /// and of no other. Turns red if a depth on a run no symbolic run reads
+    /// passes, holding or violating; or a run a symbolic run names passes
+    /// without one; or a whole one does not.
     #[test]
-    fn a_holding_run_without_a_depth_is_found() {
+    fn a_depth_is_recorded_only_where_a_symbolic_run_reads_it() {
         let f = Fixture::new();
-        let needle = "M.cfg: a run that holds records the depth of its search";
-        assert!(
-            !f.finds(&f.manifest(), needle),
-            "{:?}",
-            f.declared(&f.manifest())
-        );
+        assert_eq!(f.declared(&f.manifest()), Vec::<String>::new());
+        let unread = "records the depth of its search, which no symbolic run reads";
         let mut manifest = f.manifest();
+        manifest["models"][0]["runs"][0]["depth"] = json!(4);
+        manifest["models"][0]["runs"][1]["depth"] = json!(2);
+        let found = f.declared(&manifest);
+        for config in ["M.cfg", "M_without_part.cfg"] {
+            assert!(
+                found.contains(&format!("{config}: {unread}")),
+                "{config}: {found:?}"
+            );
+        }
+        manifest["models"][0]["runs"][1]
+            .as_object_mut()
+            .expect("run")
+            .remove("depth");
+        manifest["models"][0]["symbolic"] = json!(["M.cfg"]);
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
         manifest["models"][0]["runs"][0]
             .as_object_mut()
             .expect("run")
             .remove("depth");
-        assert!(f.finds(&manifest, needle), "{:?}", f.declared(&manifest));
-        manifest["models"][0]["runs"][0]["depth"] = json!("4");
-        assert!(f.finds(&manifest, needle), "{:?}", f.declared(&manifest));
+        assert!(
+            f.finds(
+                &manifest,
+                "M: M.cfg [symbolic]: the run records no depth of its search"
+            ),
+            "{:?}",
+            f.declared(&manifest)
+        );
     }
 
     #[test]
@@ -2078,14 +2141,9 @@ mod tests {
 
     #[test]
     fn a_state_space_that_moved_is_found() {
-        let holding = run(json!({"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}));
-        let searched = |states: u64, depth: u64| {
-            format!(
-                "{states} distinct states found\nThe depth of the complete state graph search is {depth}."
-            )
-        };
-        assert_eq!(judged(&holding, 0, &searched(7, 4)), None);
-        assert!(judged(&holding, 0, &searched(6, 4)).is_some());
+        let holding = run(json!({"config": "M.cfg", "expect": "holds", "states": 7}));
+        assert_eq!(judged(&holding, 0, "7 distinct states found"), None);
+        assert!(judged(&holding, 0, "6 distinct states found").is_some());
         assert!(judged(&holding, 0, "nothing").is_some());
         assert!(judged(
             &holding,
@@ -2096,24 +2154,94 @@ mod tests {
     }
 
     /// Turns red if a search of another depth than the one recorded, or a
-    /// report with no depth, or a run that records none, passes as the state
-    /// space that was judged, though its count of states did not move.
+    /// report with no depth, or a run that records none, passes as the search
+    /// a symbolic run's bound rests on, though its count of states did not
+    /// move; or the depth recorded is refused.
     #[test]
     fn a_search_whose_depth_moved_is_found() {
         let holding = run(json!({"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}));
-        let deeper = "7 distinct states found\nThe depth of the complete state graph search is 5.";
+        let searched = |depth: u64| {
+            format!(
+                "7 distinct states found\nThe depth of the complete state graph search is {depth}."
+            )
+        };
+        assert_eq!(depth_judged(&holding, &searched(4)), None);
         assert_eq!(
-            judged(&holding, 0, deeper).as_deref(),
+            depth_judged(&holding, &searched(5)).as_deref(),
             Some("a search of depth 5, and the manifest records 4")
         );
         assert_eq!(
-            judged(&holding, 0, "7 distinct states found").as_deref(),
+            depth_judged(&holding, "7 distinct states found").as_deref(),
             Some("TLC reported no depth of its search")
         );
         let unrecorded = run(json!({"config": "M.cfg", "expect": "holds", "states": 7}));
         assert_eq!(
-            judged(&unrecorded, 0, deeper).as_deref(),
+            depth_judged(&unrecorded, &searched(5)).as_deref(),
             Some("a search of depth 5, and the manifest records none")
+        );
+    }
+
+    /// Turns red if the run whose depth bounds a symbolic run is searched by
+    /// the judge's workers, whose search reports a depth that is only an upper
+    /// bound and moves with them, or another run loses the judge's count.
+    #[test]
+    fn a_run_whose_depth_bounds_a_symbolic_run_is_searched_by_one_worker() {
+        let model: Model = serde_json::from_value(json!({"module": "M", "symbolic": ["M.cfg"],
+            "runs": [
+                {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4},
+                {"config": "N.cfg", "expect": "holds", "states": 7}]}))
+        .expect("a model");
+        let given = tlc::Resources {
+            workers: NonZeroUsize::new(4).expect("4 is not 0"),
+            memory: tlc::Memory::of_total(4096),
+        };
+        let arguments = |run: &RunDecl| -> Vec<String> {
+            let staged = tlc::Run {
+                tools: tlc::Tools {
+                    java: Path::new("/opt/jre/bin/java"),
+                    jar: Path::new("tla2tools.jar"),
+                    library: None,
+                },
+                sources: Path::new("."),
+                module: "M",
+                config_name: &run.config,
+                config_text: "",
+                extra: &[],
+                resources: run_resources(&model, run, given),
+                write_graph: false,
+            };
+            tlc::java_command(&staged, Path::new("."))
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let after = |args: &[String], flag: &str| {
+            args.iter()
+                .position(|arg| arg == flag)
+                .and_then(|at| args.get(at + 1))
+                .cloned()
+        };
+        let bounding = arguments(&model.runs[0]);
+        assert_eq!(
+            after(&bounding, "-workers").as_deref(),
+            Some("1"),
+            "{bounding:?}"
+        );
+        assert!(
+            bounding
+                .iter()
+                .any(|arg| arg == "-XX:ActiveProcessorCount=1"),
+            "{bounding:?}"
+        );
+        let other = arguments(&model.runs[1]);
+        assert_eq!(after(&other, "-workers").as_deref(), Some("4"), "{other:?}");
+        assert!(
+            other.iter().any(|arg| arg == "-XX:ActiveProcessorCount=4"),
+            "{other:?}"
+        );
+        assert_eq!(
+            run_resources(&model, &model.runs[0], given).memory,
+            given.memory
         );
     }
 
@@ -2405,21 +2533,22 @@ mod tests {
         }
     }
 
-    fn measured(states: u64, depth: u64) -> Measured {
+    fn measured(states: u64, depth: Option<u64>) -> Measured {
         Measured { states, depth }
     }
 
     /// Turns red if a count or a depth is not written where it belongs (in
     /// place of the one recorded, or on a line of its own after the
-    /// `"expect"` or the count it follows), or anything else of the text moves.
+    /// `"expect"` or the count it follows), a depth is written of a run that
+    /// measured none, or anything else of the text moves.
     #[test]
     fn a_count_is_recorded_and_nothing_else_moves() {
         let text = "{\n  \"models\": [\n    {\n      \"module\": \"M\",\n      \"runs\": [\n        {\n          \"config\": \"M.cfg\",\n          \"expect\": \"holds\",\n          \"states\": 7,\n          \"depth\": 3\n        },\n        {\n          \"config\": \"M_new.cfg\",\n          \"expect\": \"holds\"\n        }\n      ]\n    }\n  ]\n}\n";
         let written = record_counts(
             text,
             &[
-                ("M.cfg".to_string(), measured(9, 4)),
-                ("M_new.cfg".to_string(), measured(4, 2)),
+                ("M.cfg".to_string(), measured(9, Some(4))),
+                ("M_new.cfg".to_string(), measured(4, None)),
             ],
         )
         .expect("recorded");
@@ -2428,19 +2557,17 @@ mod tests {
             "{written}"
         );
         assert!(
-            written.contains(
-                "\"expect\": \"holds\",\n          \"states\": 4,\n          \"depth\": 2\n"
-            ),
+            written.contains("\"expect\": \"holds\",\n          \"states\": 4\n"),
             "{written}"
         );
         assert_eq!(
             written
                 .replace("\"states\": 9", "\"states\": 7")
                 .replace("\"depth\": 4", "\"depth\": 3")
-                .replace(",\n          \"states\": 4,\n          \"depth\": 2", ""),
+                .replace(",\n          \"states\": 4", ""),
             text
         );
-        assert!(record_counts(text, &[("Nowhere.cfg".to_string(), measured(1, 1))]).is_err());
+        assert!(record_counts(text, &[("Nowhere.cfg".to_string(), measured(1, None))]).is_err());
     }
 
     /// Turns red if a run that records its count and no depth (a manifest
@@ -2451,7 +2578,7 @@ mod tests {
     fn a_count_goes_to_the_run_of_a_configuration_an_inductive_run_names_too() {
         let text = "{\n  \"models\": [\n    {\n      \"module\": \"M\",\n      \"runs\": [\n        {\n          \"config\": \"M.cfg\",\n          \"expect\": \"holds\",\n          \"states\": 7\n        }\n      ],\n      \"inductive\": [\n        {\n          \"invariant\": \"Inv\",\n          \"runs\": [\n            {\n              \"config\": \"M.cfg\",\n              \"expect\": \"holds\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}\n";
         let written =
-            record_counts(text, &[("M.cfg".to_string(), measured(9, 5))]).expect("recorded");
+            record_counts(text, &[("M.cfg".to_string(), measured(9, Some(5)))]).expect("recorded");
         assert_eq!(
             written,
             text.replace("\"states\": 7", "\"states\": 9,\n          \"depth\": 5")
