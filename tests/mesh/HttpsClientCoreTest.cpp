@@ -431,22 +431,30 @@ TEST(HttpsClientCore, WhatTheRouterSendsTogetherIsCarriedTogetherUpToTheBound) {
     }
 }
 
-// docs/adr/0181, step 5: a `413` is handed back as any refusal is, not
-// carried again in halves. Red if the core splits the send.
-TEST(HttpsClientCore, ABodyTooBigIsHandedBackAsAnyRefusalIs) {
+// docs/adr/0181, D13 (RFC 9110 section 15.5.14): a `413` of several
+// envelopes says the body was larger than the server takes, not that they
+// are refused: each goes again at once, first, in an exchange of its own, and
+// what was sent meanwhile waits behind them. Red if the core hands them back,
+// or carries them together again.
+TEST(HttpsClientCore, ABodyTooLargeGoesAgainOneEnvelopeToAnExchange) {
     ClientCore core = polling(plain());
     const std::vector<MeshEnvelope> mail{envelope("e1", 1), envelope("e2", 2)};
     (void)sending(core, mail);
-    const auto effects = core.step(Input::answered(Lane::Send, bare(413)));
-    ASSERT_EQ(effects.size(), 4u);
+    const MeshEnvelope third = envelope("e3", 3);
+    EXPECT_TRUE(core.step(Input::transmitted(bytes(third))).empty());
+    auto effects = core.step(Input::answered(Lane::Send, bare(413)));
+    ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::PayloadTooLarge));
-    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Unsent));
-    EXPECT_EQ(effects[1].event.message, bytes(mail[0]));
-    EXPECT_EQ(effects[1].event.words, "HTTP 413");
-    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Unsent));
-    EXPECT_EQ(effects[2].event.message, bytes(mail[1]));
-    EXPECT_TRUE(waits(effects[3], Lane::Send, Wait::Kind::For, 250ms));
-    EXPECT_EQ(core.outboxSize(), 0u);
+    ASSERT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Carry));
+    EXPECT_EQ(effects[1].task.request.body, bytes(mail[0]));
+    effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {})));
+    ASSERT_FALSE(effects.empty());
+    ASSERT_TRUE(asks(effects.back(), Lane::Send, Task::Kind::Carry));
+    EXPECT_EQ(effects.back().task.request.body, bytes(mail[1]));
+    effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {})));
+    ASSERT_FALSE(effects.empty());
+    ASSERT_TRUE(asks(effects.back(), Lane::Send, Task::Kind::Carry));
+    EXPECT_EQ(effects.back().task.request.body, bytes(third)) << "what waited behind them";
 }
 
 // docs/adr/0181, D12: what no answered exchange took is told not sent, each

@@ -25,7 +25,11 @@
 //      retry policy, counted on from the attempts the client hands it back
 //      with, and is row 3 after the last retry (red if the client's
 //      hand-back reaches no retry layer, or the layer counts each hand-back
-//      as a first failure, docs/adr/0181, D12).
+//      as a first failure, docs/adr/0181, D12);
+//   6. a send its server answers finally is row 3 after one exchange, and
+//      one refused for its credential after one counted retry (red if a
+//      final answer or a second refusal of the credential is sent again,
+//      docs/adr/0181, D13).
 
 #include "phone_transport.h"
 
@@ -198,10 +202,12 @@ std::vector<MeshEnvelope> envelopesOf(const std::vector<std::uint8_t> &body) {
 #if defined(SCE_HTTPS_INSTANCE_RETRY)
 
 /// The server of a machine that runs once and whose sends it never takes:
-/// the first is refused `401`, and every later one gets no connection. A
-/// poll ends its hold soon with nothing to say.
+/// the nth exchange that carries something is answered as `answer(n)` says,
+/// from 1. A poll ends its hold soon with nothing to say.
 class Refusing : public SCE::Mesh::HttpsTransport {
 public:
+    explicit Refusing(std::function<HttpsExchange(std::size_t)> answer) : answer_(std::move(answer)) {}
+
     HttpsExchange exchange(const HttpsRequest &request) override {
         if (request.body.empty()) {
             for (int i = 0; i < 4; ++i) {
@@ -218,10 +224,7 @@ public:
             bodies_.push_back(request.body);
             sent = bodies_.size();
         }
-        if (sent == 1) {
-            return HttpsExchange::response(401, {}, {});
-        }
-        return HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused");
+        return answer_(sent);
     }
 
     std::vector<std::vector<std::uint8_t>> bodies() const {
@@ -230,41 +233,89 @@ public:
     }
 
 private:
+    std::function<HttpsExchange(std::size_t)> answer_;
     mutable std::mutex mutex_;
     std::vector<std::vector<std::uint8_t>> bodies_;
 };
 
-// docs/adr/0181, D12: a send its server refuses and then cannot be reached
-// for is handed back by the client each time with the attempts it was
-// offered with. The router's retry layer counts on from them, sends it again
-// after the policy's waits, and after its last retry (max_retries 2) raises
-// row 3 with three attempts made, the send carried three times and never
-// again, and no row 2. The envelope is the same each time.
-TEST(HttpsRetryRouter, ASendItsServerKeepsRefusingRunsOutOfItsRetries) {
-    Refusing server;
-    Token token;
+/// One send of the router's to `#cloud` over a server that answers as
+/// `answer` says, until a row gives it up and long enough after for one more
+/// exchange to carry it, were one made: what the machine was told, and what
+/// the exchanges that carried it carried, each the same envelope.
+struct GivenUp {
     TestSenderEngine sender;
-    Router router({&sender}, Https::ClientHost(&server, &token));
+    std::vector<std::vector<std::uint8_t>> bodies;
+};
+
+void giveUp(GivenUp &out, std::function<HttpsExchange(std::size_t)> answer) {
+    Refusing server(std::move(answer));
+    Token token;
+    Router router({&out.sender}, Https::ClientHost(&server, &token));
     ASSERT_TRUE(router.init());
-    ASSERT_TRUE(static_cast<bool>(sender.mesh_send_cb_));
-    ASSERT_TRUE(sender.mesh_send_cb_("#cloud", "note", "", "", ""));
-    ASSERT_TRUE(waitFor([&sender] { return raised(sender, "deliveryExhausted", "") >= 1; }));
-    // Long enough for a retry past the last to be carried, were one made.
+    ASSERT_TRUE(static_cast<bool>(out.sender.mesh_send_cb_));
+    ASSERT_TRUE(out.sender.mesh_send_cb_("#cloud", "note", "", "", ""));
+    TestSenderEngine &sender = out.sender;
+    ASSERT_TRUE(
+        waitFor([&sender] { return raised(sender, "deliveryExhausted", "") + raised(sender, "sendFailed", "") >= 1; }));
     std::this_thread::sleep_for(200ms);
     router.shutdown();
-
-    EXPECT_EQ(raised(sender, "deliveryExhausted", "\"attempts\":3"), 1u);
-    EXPECT_EQ(raised(sender, "deliveryExhausted", ""), 1u);
-    EXPECT_EQ(raised(sender, "sendFailed", ""), 0u);
-    const auto bodies = server.bodies();
-    ASSERT_EQ(bodies.size(), 3u) << "the send went again other than under the policy";
-    const auto first = envelopesOf(bodies[0]);
+    out.bodies = server.bodies();
+    ASSERT_FALSE(out.bodies.empty());
+    const auto first = envelopesOf(out.bodies[0]);
     ASSERT_EQ(first.size(), 1u);
-    for (const auto &body : bodies) {
+    for (const auto &body : out.bodies) {
         const auto carried = envelopesOf(body);
         ASSERT_EQ(carried.size(), 1u);
         EXPECT_EQ(carried[0].id, first[0].id) << "a retry is the same envelope";
     }
+}
+
+// docs/adr/0181, D12: a send its server refuses for its credential and then
+// cannot be reached for comes back to the router each time with the attempts
+// it was offered with, the client's one retry after the refusal among them.
+// The router's retry layer counts on from them, sends it again after the
+// policy's waits, and after its last retry (max_retries 2) raises row 3 with
+// three attempts made, the send carried three times and never again, and no
+// row 2.
+TEST(HttpsRetryRouter, ASendItsServerKeepsRefusingRunsOutOfItsRetries) {
+    GivenUp given;
+    giveUp(given, [](std::size_t sent) {
+        return sent == 1 ? HttpsExchange::response(401, {}, {})
+                         : HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused");
+    });
+    EXPECT_EQ(raised(given.sender, "deliveryExhausted", "\"attempts\":3"), 1u);
+    EXPECT_EQ(raised(given.sender, "deliveryExhausted", ""), 1u);
+    EXPECT_EQ(raised(given.sender, "sendFailed", ""), 0u);
+    EXPECT_EQ(given.bodies.size(), 3u) << "the send went again other than under the policy";
+}
+
+// docs/adr/0181, D13 (RFC 9110 section 15.5): a `404` is the server's final
+// answer, so the send is row 3 after the one exchange that carried it, with
+// that one attempt, the retry policy notwithstanding. Red if the client hands
+// a final answer back to be sent again, or the router retries a refusal.
+TEST(HttpsRetryRouter, ASendItsServerAnswersFinallyIsGivenUpAfterOneExchange) {
+    GivenUp given;
+    giveUp(given, [](std::size_t) { return HttpsExchange::response(404, {}, {}); });
+    EXPECT_EQ(raised(given.sender, "deliveryExhausted", "\"attempts\":1"), 1u);
+    EXPECT_EQ(raised(given.sender, "deliveryExhausted", ""), 1u);
+    EXPECT_EQ(raised(given.sender, "sendFailed", ""), 0u);
+    EXPECT_EQ(given.bodies.size(), 1u) << "a final answer was asked again";
+}
+
+// docs/adr/0181, D13 (RFC 9110 section 15.5.2): a credential that stays wrong
+// is refused at every exchange. The client sends the send once more under the
+// credential as it stands, that send counted, and the second refusal is
+// final: row 3 with two attempts made, under a policy whose two retries are
+// not spent, and no third exchange. Red if a refusal of the credential is
+// retried under the policy (three attempts), given up at once (one), or
+// retried without being counted.
+TEST(HttpsRetryRouter, ACredentialThatStaysWrongEndsTheSendAfterOneCountedRetry) {
+    GivenUp given;
+    giveUp(given, [](std::size_t) { return HttpsExchange::response(401, {}, {}); });
+    EXPECT_EQ(raised(given.sender, "deliveryExhausted", "\"attempts\":2"), 1u);
+    EXPECT_EQ(raised(given.sender, "deliveryExhausted", ""), 1u);
+    EXPECT_EQ(raised(given.sender, "sendFailed", ""), 0u);
+    EXPECT_EQ(given.bodies.size(), 2u) << "the send and its one retry";
 }
 
 #elif !defined(SCE_HTTPS_INSTANCE_CLOSED)

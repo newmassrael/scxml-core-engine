@@ -906,6 +906,37 @@ TEST(HttpsClient, WhatNoExchangeTookGoesBackToTheRouterWithTheAttemptsItWasOffer
     EXPECT_TRUE(seen.unsent_[1].attempts == SCE::Mesh::RetryAttempts{});
 }
 
+// docs/adr/0181, D13 (RFC 9110 section 15.5.2): a credential that stays wrong
+// ends the send without a router's retry layer too: the client sends it once
+// more under the credential as it stands, and the second refusal is section
+// 16.7 row 2, its words the status, after two exchanges. Red if the client
+// raises row 2 at the first refusal, or sends it again for as long as the
+// server refuses it.
+TEST(HttpsClient, ACredentialThatStaysWrongIsRowTwoAfterItsOneRetry) {
+    Scripted transport;
+    transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(401, {}, {}); };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    auto c = config();
+    c.backoff = Https::LaneBackoff{10ms, 2.0, 40ms, 0};
+    Https::Client client(c, Https::ClientHost{&transport, &credentials}, seen.events());
+    ASSERT_TRUE(client.start());
+    const auto env = envelope("service.request.a", 5);
+    ASSERT_TRUE(client.send(env));
+    ASSERT_TRUE(seen.waitFor([&] { return seen.faultsOf(ReasonCode::SendFailed) == 1; }));
+    // Long enough for a third exchange to carry it, were one made.
+    std::this_thread::sleep_for(100ms);
+    client.stop();
+    EXPECT_EQ(seen.faultsOf(ReasonCode::SendFailed), 1u);
+    EXPECT_EQ(transport.bodies().size(), 2u);
+    for (const auto &f : seen.faults_) {
+        if (f.reason == ReasonCode::SendFailed) {
+            EXPECT_EQ(f.envelope_id, (std::optional<std::array<std::uint8_t, 16>>(env.id)));
+            EXPECT_EQ(f.transport_error, std::optional<std::string>("HTTP 401"));
+        }
+    }
+}
+
 // docs/adr/0181, step 5: a send carries what the outbox holds up to the
 // binding's `max_body_bytes`, as the Rust core's does, not a count of
 // envelopes. Here the bound holds one envelope and not two. Red if takeOutbox
