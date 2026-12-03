@@ -5021,10 +5021,13 @@ Landing: the commits that add this section; the Rust goldens and generated trees
 that gives `--inline-decode-for` now reads and writes by its table a codec with a chain, a variant or a field padded
 to its offset, which it kept printed before. What a codec reads, refuses and writes does not change.
 
-- **A variant's enum is `#[repr(C, u8)]` where the build lays its codec out**, each arm's discriminant written out,
-  the default arm last; the owned enum, the borrowed one and the view's alike. Code that matched the enum reads it as
-  before; code that cast an arm to an integer reads the discriminant the attribute fixes. `{Codec}UnknownTag` is
-  `#[repr(transparent)]` over its integer in every build.
+- **A variant's enum is `#[repr(C, u8)]` in every build wherever a table can state its codec**, whether or not the
+  build reads it by its table, so naming a codec hot changes no layout; each arm's discriminant is written out, the
+  default arm last; the owned enum, the borrowed one and the view's alike. Code that matched the enum reads it as
+  before; code that cast an arm to an integer reads the discriminant the attribute fixes. An enum can be larger than
+  it was where the compiler had folded its tag into a niche of an arm's body, or had placed a default arm's tag in the
+  bytes after the discriminant. A codec that stays printed for its shape keeps its enum as before.
+  `{Codec}UnknownTag` is `#[repr(transparent)]` over its integer in every build.
 - **A body its caller's tag dispatches is read by `table::read_handed` and `table::read_in_place_handed`**, new
   entry points that hand a table the values its caller gives it, here the tag. The codec's read keeps its `tag: u8`
   parameter, so no call a consumer wrote changes.

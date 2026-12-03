@@ -52,25 +52,25 @@
   prints from the context the printed scan reads, and, in the view of a document that states what the chain admits,
   judged by its `ChainAdmit`: the walker reads each entry by the entry's table, judges it before it shows it to the
   hook, and writes the flag that says another entry follows; a view's list of one entry or more (`NonEmptyListView`)
-  is `#[repr(C)]`, its first entry held in place (`Held::Headed`). A variant is a row over its value's enum, which
-  a build that lays it out declares `#[repr(C, u8)]`, each arm's discriminant its place among the arms and the
-  default arm last, its unknown tag `#[repr(transparent)]`: its tag is the bits of a number a row keeps, into which
-  the encode derives the tag of the arm the value holds, keeping the bits `tag-except` leaves out, or the tag its
-  caller hands it (`read_handed`); its arms are `VariantRows` by ascending tag, each body read by its own table at
-  its offset in the enum; an arm under a build feature is a body a build without the feature refuses
-  (`ArmBody::NotBuilt`). A field past a byte no field holds states its padding, read past and written as zeros.
-  Where the text left a shape open the code reads it this way: the owned value's read judges no entry by what its
-  chain admits, as the printed eager read judges none, and the view's does; a view read by its table shows each chain
-  entry to its hook through `{Codec}TableHook`, which answers as the hook trait's `ChainHook` of the entry's type,
-  so an arm's codec, through whose hook trait the view answers, states its layout as the codec its arm holds does;
-  an arm's entry is the table's `write` of a value holding that arm, the printed `encode_{arm}` entries kept until
-  step 6 states parts; a body its caller's tag dispatches is a table where the variant hands it the bits of its tag
-  at the default arm, a known arm whose tag fixes those bits holding the one arm of the body they name, and stays
-  printed where a field or a list holds it, where no row hands it a tag, or where the encode derives the bits from
-  the arm the body holds; a variant whose tag is a byte its arm's body reads again stays printed; a codec of no field
-  is a table of no row, so a codec that holds one is a table as it is with any other body; the hook trait's answers
-  and `{Codec}TableHook` are declared in every build, the same items whichever codecs it names hot (D2), and a view
-  no table of its build reads answers by the codecs it hands its hook to alone.
+  is `#[repr(C)]`, its first entry held in place (`Held::Headed`). A variant is a row over its value's enum, which is
+  `#[repr(C, u8)]` in every build wherever a table can state the codec, read by its table or not (D2), each arm's
+  discriminant its place among the arms and the default arm last, its unknown tag `#[repr(transparent)]`: its tag is
+  the bits of a number a row keeps, into which the encode derives the tag of the arm the value holds, keeping the bits
+  `tag-except` leaves out, or the tag its caller hands it (`read_handed`); its arms are `VariantRows` by ascending
+  tag, each body read by its own table at its offset in the enum; an arm under a build feature is a body a build
+  without the feature refuses (`ArmBody::NotBuilt`). A field past a byte no field holds states its padding, read past
+  and written as zeros. Where the text left a shape open the code reads it this way: the owned value's read judges no
+  entry by what its chain admits, as the printed eager read judges none, and the view's does; a view read by its table
+  shows each chain entry to its hook through `{Codec}TableHook`, which answers as the hook trait's `ChainHook` of the
+  entry's type, so an arm's codec, through whose hook trait the view answers, states its layout as the codec its arm
+  holds does; an arm's entry is the table's `write` of a value holding that arm, the printed `encode_{arm}` entries
+  kept until step 6 states parts; a body its caller's tag dispatches is a table where the variant hands it the bits of
+  its tag at the default arm, a known arm whose tag fixes those bits holding the one arm of the body they name, and
+  stays printed where a field or a list holds it, where no row hands it a tag, or where the encode derives the bits
+  from the arm the body holds; a variant whose tag is a byte its arm's body reads again stays printed; a codec of no
+  field is a table of no row, so a codec that holds one is a table as it is with any other body; the hook trait's
+  answers and `{Codec}TableHook` are declared in every build, the same items whichever codecs it names hot (D2), and a
+  view no table of its build reads answers by the codecs it hands its hook to alone.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
