@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -457,12 +458,123 @@ TEST(HttpsClientCore, ABodyTooLargeGoesAgainOneEnvelopeToAnExchange) {
     EXPECT_EQ(effects.back().task.request.body, bytes(third)) << "what waited behind them";
 }
 
-// docs/adr/0181, D12: what no answered exchange took is told not sent, each
-// with the attempts it was transmitted with, whatever the status, and what a
-// shed puts back keeps them; the router counts on from them, and the core
-// gives up nothing itself. The lane's backoff is the one the shell gave,
-// spread when it says so. Red if handBack or putBack drops the attempts, or
-// the core holds back a status it does not take in.
+// docs/adr/0181, D13 (RFC 9110 section 15.5.14): a `413` of one envelope,
+// alone after a split or alone from the first, is final: it is told refused
+// with the attempts it was transmitted with, and the lane waits its backoff.
+// Red if a `413` of one envelope hands it back to be sent again.
+TEST(HttpsClientCore, ABodyTooLargeOfOneEnvelopeIsRefused) {
+    ClientCore core = polling(plain());
+    const MeshEnvelope one = envelope("one", 1);
+    const SCE::Mesh::RetryAttempts tried{1, 10ms};
+    (void)core.step(Input::transmitted(bytes(one), tried));
+    (void)core.step(Input::woken(Lane::Send));
+    const auto effects = core.step(Input::answered(Lane::Send, bare(413)));
+    ASSERT_EQ(effects.size(), 3u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::PayloadTooLarge));
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Refused));
+    EXPECT_EQ(effects[1].event.message, bytes(one));
+    EXPECT_TRUE(effects[1].event.attempts == tried);
+    EXPECT_EQ(effects[1].event.status, 413);
+    EXPECT_EQ(effects[1].event.words, "HTTP 413");
+    EXPECT_TRUE(waits(effects[2], Lane::Send, Wait::Kind::For, 250ms));
+    EXPECT_EQ(core.outboxSize(), 0u);
+}
+
+// docs/adr/0181, D13 (RFC 9110 section 15.5): a status of no other class is
+// the server's final answer, so what the request carried is told refused,
+// oldest first, each with the attempts it was transmitted with, and the lane
+// waits its backoff; a `501` and a `412` of an exchange that named no
+// incarnation are among them. Readiness stands. Red if takeOutcome hands a
+// final answer back to be sent again, or refuse drops the attempts.
+TEST(HttpsClientCore, AFinalStatusRefusesWhatWasCarriedWithItsAttempts) {
+    ClientCore core = polling(plain());
+    (void)core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {})));
+    ASSERT_TRUE(core.ready());
+    const MeshEnvelope one = envelope("one", 1);
+    const MeshEnvelope two = envelope("two", 2);
+    const SCE::Mesh::RetryAttempts tried{2, 20ms};
+    (void)core.step(Input::transmitted(bytes(one), tried));
+    (void)core.step(Input::transmitted(bytes(two)));
+    (void)core.step(Input::woken(Lane::Send));
+    auto effects = core.step(Input::answered(Lane::Send, bare(404)));
+    ASSERT_EQ(effects.size(), 4u);
+    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(404)));
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Refused));
+    EXPECT_EQ(effects[1].event.message, bytes(one));
+    EXPECT_TRUE(effects[1].event.attempts == tried);
+    EXPECT_EQ(effects[1].event.status, 404);
+    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Refused));
+    EXPECT_EQ(effects[2].event.message, bytes(two));
+    EXPECT_TRUE(effects[2].event.attempts == SCE::Mesh::RetryAttempts{});
+    EXPECT_TRUE(waits(effects[3], Lane::Send, Wait::Kind::For, 250ms));
+
+    const std::array<std::pair<std::uint16_t, std::chrono::milliseconds>, 2> finals = {{{501, 500ms}, {412, 1000ms}}};
+    for (const auto &[status, wait] : finals) {
+        SCOPED_TRACE("status " + std::to_string(status));
+        (void)core.step(Input::transmitted(bytes(envelope("three", 3))));
+        (void)core.step(Input::woken(Lane::Send));
+        effects = core.step(Input::answered(Lane::Send, bare(status)));
+        ASSERT_EQ(effects.size(), 3u);
+        ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Refused));
+        EXPECT_EQ(effects[1].event.status, status);
+        EXPECT_TRUE(waits(effects[2], Lane::Send, Wait::Kind::For, wait));
+    }
+    EXPECT_TRUE(core.ready()) << "the server answered";
+}
+
+// docs/adr/0181, D13 (RFC 9110 section 15.5.2): a `401` refused the
+// credential the request was made with. What it carried goes again once,
+// after the lane's backoff, that send counted as an attempt; a second refusal
+// of it is final, with the attempts counted so far. What was sent between
+// them goes with the second exchange and has its own one retry left. Red if a
+// refusal of the credential hands what was carried back, refuses it at once,
+// or sends it again without counting the send.
+TEST(HttpsClientCore, ARefusedCredentialGoesAgainOnceCountedAndThenIsRefused) {
+    ClientCore core = polling(plain());
+    (void)core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {})));
+    const MeshEnvelope nine = envelope("nine", 9);
+    const MeshEnvelope ten = envelope("ten", 10);
+    (void)core.step(Input::transmitted(bytes(nine)));
+    auto effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
+
+    effects = core.step(Input::answered(Lane::Send, bare(401)));
+    ASSERT_EQ(effects.size(), 2u) << "again once, after the backoff";
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
+    EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::For, 250ms));
+    EXPECT_EQ(core.outboxSize(), 1u);
+
+    EXPECT_TRUE(core.step(Input::transmitted(bytes(ten))).empty());
+    effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    EXPECT_EQ(effects[0].task.request.body, Https::encodeBody({nine, ten}));
+
+    effects = core.step(Input::answered(Lane::Send, bare(401)));
+    ASSERT_EQ(effects.size(), 3u);
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Refused)) << "refused again: final";
+    EXPECT_EQ(effects[1].event.message, bytes(nine));
+    EXPECT_TRUE(effects[1].event.attempts == (SCE::Mesh::RetryAttempts{1, std::nullopt})) << "its retry counted";
+    EXPECT_EQ(effects[1].event.status, 401);
+    EXPECT_TRUE(waits(effects[2], Lane::Send, Wait::Kind::For, 500ms));
+
+    effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    EXPECT_EQ(effects[0].task.request.body, bytes(ten));
+    effects = core.step(Input::answered(Lane::Send, bare(401)));
+    ASSERT_EQ(effects.size(), 3u);
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Refused));
+    EXPECT_EQ(effects[1].event.message, bytes(ten));
+    EXPECT_TRUE(effects[1].event.attempts == (SCE::Mesh::RetryAttempts{1, std::nullopt}));
+    EXPECT_TRUE(core.ready()) << "the server answered";
+}
+
+// docs/adr/0181, D12: what no answered exchange took, a status the server
+// may answer otherwise later (`408`) among them, is told not sent, each with
+// the attempts it was transmitted with, and what a shed puts back keeps them;
+// the router counts on from them. The lane's backoff is the one the shell
+// gave, spread when it says so. Red if handBack or putBack drops the
+// attempts, or the core holds back a status to retry.
 TEST(HttpsClientCore, WhatIsHandedBackKeepsTheAttemptsItWasTransmittedWith) {
     CoreSettings settings = plain();
     settings.backoff.initial = 100ms;
@@ -486,13 +598,13 @@ TEST(HttpsClientCore, WhatIsHandedBackKeepsTheAttemptsItWasTransmittedWith) {
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
 
-    effects = core.step(Input::answered(Lane::Send, bare(404)));
+    effects = core.step(Input::answered(Lane::Send, bare(408)));
     ASSERT_EQ(effects.size(), 4u);
-    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(404)));
+    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(408)));
     ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Unsent));
     EXPECT_EQ(effects[1].event.message, bytes(one));
     EXPECT_TRUE(effects[1].event.attempts == tried);
-    EXPECT_EQ(effects[1].event.words, "HTTP 404");
+    EXPECT_EQ(effects[1].event.words, "HTTP 408");
     ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Unsent));
     EXPECT_EQ(effects[2].event.message, bytes(two));
     EXPECT_TRUE(effects[2].event.attempts == SCE::Mesh::RetryAttempts{});

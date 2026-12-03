@@ -40,6 +40,9 @@
 //     the transport the attempts again (CountedDispatcher), so that a
 //     send the transport keeps handing back reaches row 3 rather than
 //     going again at the first wait for as long as that lasts.
+//   * An envelope its server refused for good (docs/adr/0181, D13) comes
+//     back through `refusedBack`: row 3 with the refused send counted, and
+//     no retry.
 //   * `cancelEnvelopeRetry(envelope_id)` (Q7) erases pending state
 //     and the scheduler entry — used by §mesh-9.5 deadline preemption so
 //     a mid-backoff envelope does not race the deadline's own
@@ -227,8 +230,8 @@ public:
     /// one this hand-back replaces. Safe from any thread; a scheduler that
     /// shut down drops the envelope, as the router is going.
     void handedBack(const MeshEnvelope &env, RetryAttempts attempts, std::optional<std::string> transport_error) {
-        const bool counted = attempts.made != std::numeric_limits<std::uint32_t>::max();
-        const std::uint32_t made = counted ? attempts.made + 1 : attempts.made;
+        const std::optional<std::uint32_t> counted = withTheFailure(attempts);
+        const std::uint32_t made = counted.value_or(attempts.made);
         if (!counted || made > policy_.max_retries) {
             emitExhausted(env, made, std::move(transport_error));
             return;
@@ -259,6 +262,18 @@ public:
                 state_.erase(it);
             }
         }
+    }
+
+    /// An envelope the inner transport took and its server then refused for
+    /// good, a status that asking again does not change (docs/adr/0181, D13;
+    /// the Rust router's `Endpoint::transmit_failed` with a failure that is
+    /// not retryable), with `attempts`, those made before the send refused:
+    /// SCE_MESH.md section 16.7 row 3 with that send counted, and no retry,
+    /// whatever the policy leaves. A retry of the same envelope id still
+    /// pending goes with it. Safe from any thread.
+    void refusedBack(const MeshEnvelope &env, RetryAttempts attempts, std::optional<std::string> transport_error) {
+        (void)cancelEnvelopeRetry(env.id);
+        emitExhausted(env, withTheFailure(attempts).value_or(attempts.made), std::move(transport_error));
     }
 
     /// Cancel a pending retry for `envelope_id` (RFC Q7 — used by
@@ -295,6 +310,16 @@ private:
         /// retry nothing to erase or count.
         std::uint64_t serial = 0;
     };
+
+    /// The attempts made once the send that failed is counted on from
+    /// `attempts`; none when as many were made as the count holds (the Rust
+    /// router's `Attempts::failed`).
+    static std::optional<std::uint32_t> withTheFailure(RetryAttempts attempts) {
+        if (attempts.made == std::numeric_limits<std::uint32_t>::max()) {
+            return std::nullopt;
+        }
+        return attempts.made + 1;
+    }
 
     static CountedDispatcher countless(InnerDispatcher inner) {
         return [inner = std::move(inner)](const MeshEnvelope &env, RetryAttempts) { return inner(env); };

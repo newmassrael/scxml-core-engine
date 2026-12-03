@@ -102,6 +102,32 @@ std::chrono::milliseconds millisecondsOf(std::uint64_t seconds) {
 
 }  // namespace
 
+StatusClass classOf(std::uint16_t status) {
+    switch (status) {
+    case 200:
+        return StatusClass::Taken;
+    case 401:
+        return StatusClass::Credential;
+    case 408:
+    case 421:
+    case 425:
+        return StatusClass::Retry;
+    case 412:
+        return StatusClass::Fence;
+    case 413:
+        return StatusClass::Smaller;
+    case 429:
+    case 503:
+        return StatusClass::Shed;
+    case 501:
+    case 505:
+        return StatusClass::Final;
+    default:
+        break;
+    }
+    return status >= 500 && status <= 599 ? StatusClass::Retry : StatusClass::Final;
+}
+
 CommunicationError linkError(ReasonCode reason, const std::string &target) {
     CommunicationError err;
     err.reason = reason;
@@ -357,10 +383,14 @@ void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
 
 std::vector<ClientCore::Pending> ClientCore::takeOutbox() {
     // As many as the bound of one exchange holds, oldest first, and at least
-    // one.
+    // one; one that goes alone, alone (docs/adr/0181, D13).
     std::vector<Pending> carried;
     std::size_t size = 0;
     while (!outbox_.empty()) {
+        const bool alone = outbox_.front().alone;
+        if (alone && !carried.empty()) {
+            break;
+        }
         const std::size_t length = outbox_.front().message.size();
         const std::size_t grown = size > std::numeric_limits<std::size_t>::max() - length
                                       ? std::numeric_limits<std::size_t>::max()
@@ -371,6 +401,9 @@ std::vector<ClientCore::Pending> ClientCore::takeOutbox() {
         size = grown;
         carried.push_back(std::move(outbox_.front()));
         outbox_.pop_front();
+        if (alone) {
+            break;
+        }
     }
     return carried;
 }
@@ -520,10 +553,14 @@ ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const Htt
         return Then{Then::Kind::Wait, backOff(lane)};
     }
     const std::uint16_t status = answer.status;
-    if (status == 200 && sent.asked == Asked::Join) {
-        return takeOffer(lane, sent, answer, effects);
-    }
-    if (status == 200) {
+    // docs/adr/0181, D13: what the server answered, by the class of its
+    // status. A status other than a `200` leaves the client as ready as it
+    // was, since the server is there (SCE_MESH.md section 22.4).
+    switch (classOf(status)) {
+    case StatusClass::Taken: {
+        if (sent.asked == Asked::Join) {
+            return takeOffer(lane, sent, answer, effects);
+        }
         // SCE_MESH.md section 22.9: a `200` that did not verify proves nothing
         // of the server.
         if (const auto why = unverified(sent, answer, false)) {
@@ -559,14 +596,16 @@ ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const Htt
         takeMailbox(sent.mark, answer, effects);
         return Then{};
     }
-    if (status == 401 && settings_.signs && headerValue(answer.headers, kFreshHeader)) {
-        // docs/adr/0117, D4: a refusal of the request for its freshness.
-        return takeRefusal(lane, std::move(carried), sent, answer, effects);
-    }
-    if (status == 429 || status == 503) {
+    case StatusClass::Credential:
+        if (settings_.signs && headerValue(answer.headers, kFreshHeader)) {
+            // docs/adr/0117, D4: a refusal of the request for its freshness.
+            return takeRefusal(lane, std::move(carried), sent, answer, effects);
+        }
+        return refuseCredential(lane, std::move(carried), status, effects);
+    case StatusClass::Shed: {
         // SCE_MESH.md section 22.4: load shed is neither a failure nor a lost
         // server. What was carried goes again, first, after at least the wait
-        // `Retry-After` asks for.
+        // `Retry-After` asks for, and no attempt of it is counted.
         putBack(std::move(carried));
         const Https::Wait backedOff = backOff(lane);
         const auto field = headerValue(answer.headers, "Retry-After");
@@ -578,14 +617,38 @@ ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const Htt
             asked->kind == RetryAfter::Kind::Delay ? Https::Wait::Kind::For : Https::Wait::Kind::Until;
         return Then{Then::Kind::Wait, Https::Wait{kind, millisecondsOf(asked->seconds)}};
     }
-    if (status == 412 && sent.asked == Asked::Under) {
-        // docs/adr/0113, D4: the fence of an exchange made under an
-        // incarnation.
-        return takeFence(lane, std::move(carried), sent, answer, effects);
+    case StatusClass::Fence:
+        if (sent.asked == Asked::Under) {
+            // docs/adr/0113, D4: the fence of an exchange made under an
+            // incarnation.
+            return takeFence(lane, std::move(carried), sent, answer, effects);
+        }
+        break;
+    case StatusClass::Retry:
+        // The server did not take the request, and may when it is asked
+        // again: what it carried is handed back, to go again under the
+        // router's retry policy.
+        handBack(std::move(carried), "HTTP " + std::to_string(status), effects);
+        return Then{Then::Kind::Wait, backOff(lane)};
+    case StatusClass::Smaller:
+        if (carried.size() > 1) {
+            // What several envelopes made was larger than the server takes:
+            // each goes again, at once and first, in an exchange of its own.
+            for (Pending &pending : carried) {
+                pending.alone = true;
+            }
+            putBack(std::move(carried));
+            return Then{};
+        }
+        break;
+    case StatusClass::Final:
+        break;
     }
-    // A status the binding does not take in: the server answered, so the
-    // client stays as ready as it was (SCE_MESH.md section 22.4).
-    return refuse(lane, std::move(carried), status, effects);
+    // The server's final answer: a body of one envelope still too large, a
+    // `412` of an exchange that named no incarnation, and every status of no
+    // other class.
+    refuse(std::move(carried), status, effects);
+    return Then{Then::Kind::Wait, backOff(lane)};
 }
 
 void ClientCore::takeMailbox(const Mark &sent, const HttpsExchange &answer, std::vector<Effect> &effects) {
@@ -686,14 +749,14 @@ ClientCore::Then ClientCore::takeRefusal(Lane lane, std::vector<Pending> carried
                                          const HttpsExchange &answer, std::vector<Effect> &effects) {
     // docs/adr/0117, D4: a refusal that does not verify is distrusted as a
     // `200` that does not verify is, and one that gives no value of the
-    // profile is a status the binding does not take in. Otherwise the value is
-    // taken, what was carried goes again first, and the lane begins again at
+    // profile refuses the credential as any `401` does (refuseCredential).
+    // Otherwise the value is taken, what was carried goes again first, and the lane begins again at
     // once when the client now holds another value than the one refused.
     if (const auto why = unverified(sent, answer, true)) {
         return distrust(lane, std::move(carried), *why, effects);
     }
     if (!takeFresh(answer)) {
-        return refuse(lane, std::move(carried), answer.status, effects);
+        return refuseCredential(lane, std::move(carried), answer.status, effects);
     }
     putBack(std::move(carried));
     if (fresh_.againAtOnce(sent.fresh)) {
@@ -702,11 +765,11 @@ ClientCore::Then ClientCore::takeRefusal(Lane lane, std::vector<Pending> carried
     return Then{Then::Kind::Wait, backOff(lane)};
 }
 
-ClientCore::Then ClientCore::refuse(Lane lane, std::vector<Pending> carried, std::uint16_t status,
-                                    std::vector<Effect> &effects) {
+ClientCore::Then ClientCore::refuseCredential(Lane lane, std::vector<Pending> carried, std::uint16_t status,
+                                              std::vector<Effect> &effects) {
     // The C++ client's own (docs/adr/0181, D7): a `401` refused the name,
     // section 16.7 row 10, told once per run of refusals.
-    if (settings_.tellsRefusedName && status == 401 && !refused_) {
+    if (settings_.tellsRefusedName && !refused_) {
         refused_ = true;
         LinkEvent event;
         event.kind = LinkEvent::Kind::Fault;
@@ -714,8 +777,42 @@ ClientCore::Then ClientCore::refuse(Lane lane, std::vector<Pending> carried, std
         event.error.transport_status = std::to_string(status);
         tell(std::move(event), effects);
     }
-    handBack(std::move(carried), "HTTP " + std::to_string(status), effects);
+    // RFC 9110 section 15.5.2 (docs/adr/0181, D13): a request made again with
+    // the credential refused is refused again, so what was carried goes again
+    // once, under the credential as it stands then (a token the host renewed,
+    // a signature made anew), and that send is counted; a second refusal, or
+    // a count that cannot go on, is final. A credential that stays wrong ends
+    // each send rather than repeating it.
+    std::vector<Pending> again;
+    std::vector<Pending> ended;
+    for (Pending &pending : carried) {
+        if (!pending.credentialRefused && pending.attempts.made != std::numeric_limits<std::uint32_t>::max()) {
+            pending.attempts.made += 1;
+            pending.credentialRefused = true;
+            again.push_back(std::move(pending));
+        } else {
+            ended.push_back(std::move(pending));
+        }
+    }
+    refuse(std::move(ended), status, effects);
+    putBack(std::move(again));
     return Then{Then::Kind::Wait, backOff(lane)};
+}
+
+void ClientCore::refuse(std::vector<Pending> carried, std::uint16_t status, std::vector<Effect> &effects) {
+    // docs/adr/0181, D13: the server's final answer. Each envelope is told
+    // refused, with the attempts it was transmitted with, from which the
+    // router counts the refusal and gives it up: section 16.7 row 3, or row 2
+    // when it has no retry policy.
+    for (Pending &pending : carried) {
+        LinkEvent refused;
+        refused.kind = LinkEvent::Kind::Refused;
+        refused.message = std::move(pending.message);
+        refused.attempts = pending.attempts;
+        refused.status = status;
+        refused.words = "HTTP " + std::to_string(status);
+        tell(std::move(refused), effects);
+    }
 }
 
 std::uint64_t ClientCore::carrying(const std::vector<Pending> &carried) {

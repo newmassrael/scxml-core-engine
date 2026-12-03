@@ -848,15 +848,18 @@ void Client::tell(LinkEvent event) {
         }
         break;
     }
-    case LinkEvent::Kind::Unsent: {
+    case LinkEvent::Kind::Unsent:
+    case LinkEvent::Kind::Refused: {
         // An envelope no answered exchange took: the router's to send again
         // under its retry policy, counted on from the attempts it came back
-        // with (docs/adr/0181, D12), or section 16.7 row 2 when the router
-        // takes none.
+        // with (docs/adr/0181, D12). One its server refused for good: the
+        // router's to give up, counted on from them (D13). Either is section
+        // 16.7 row 2 when the router takes none.
         MeshEnvelope env;
         const bool decoded = decodeEnvelope(event.message.data(), event.message.size(), env);
-        if (decoded && events_.unsent) {
-            events_.unsent(std::move(env), event.attempts, std::move(event.words));
+        const auto &taken = event.kind == LinkEvent::Kind::Unsent ? events_.unsent : events_.refused;
+        if (decoded && taken) {
+            taken(std::move(env), event.attempts, std::move(event.words));
             break;
         }
         auto err = linkError(ReasonCode::SendFailed, config_.target);

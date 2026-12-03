@@ -961,10 +961,10 @@ TEST(HttpsClient, ASendCarriesWhatTheOutboxHoldsUpToMaxBodyBytes) {
     EXPECT_TRUE(seen.faults_.empty());
 }
 
-// docs/adr/0181, step 5: a `413` is a refusal like any other, as the Rust core
-// takes it: what the send carried is told not sent (section 16.7 row 2) and is
-// not carried again in smaller sends. Red if the core halves the send and
-// carries it again, or tells nothing.
+// docs/adr/0181, D13 (RFC 9110 section 15.5.14): a `413` of an exchange that
+// carried one envelope is final: without a router that takes refusals it is
+// section 16.7 row 2, and no exchange carries it again. Red if the core sends
+// a lone envelope again, or tells nothing.
 TEST(HttpsClient, ABodyTooBigIsToldNotSent) {
     Scripted transport;
     transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(413, {}, {}); };

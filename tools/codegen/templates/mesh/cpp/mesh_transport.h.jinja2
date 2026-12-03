@@ -4922,6 +4922,12 @@ struct TransportRouter {
                                          std::string words) {
                 {{ target.target_snake }}_https_retry_->handedBack(env, attempts, std::move(words));
             };
+            // docs/adr/0181, D13: what its server refused for good is row 3
+            // with the refused send counted, and goes no more.
+            https_events.refused = [this](SCE::Mesh::MeshEnvelope env, SCE::Mesh::RetryAttempts attempts,
+                                          std::string words) {
+                {{ target.target_snake }}_https_retry_->refusedBack(env, attempts, std::move(words));
+            };
 {% endif %}
             // The client carries every mailbox envelope once, in mailbox
             // order. The machine name is baked in: this client reads only

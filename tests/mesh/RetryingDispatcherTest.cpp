@@ -618,3 +618,43 @@ TEST(RetryingDispatcherTest, AHandBackWhileItsRetryIsBeingSentIsTheOneThatStands
     EXPECT_TRUE(handed[1] == (RetryAttempts{2, 20ms}));
     EXPECT_EQ(recorder.count(), 0u);
 }
+
+// docs/adr/0181, D13: an envelope its server refused for good is row 3 at
+// once, the refused send counted on from the attempts it came back with,
+// whatever retries the policy leaves, and is sent no more; a retry of it
+// still pending goes with it. Red if refusedBack schedules a retry, counts
+// the refused send as the first, or leaves a pending retry to fire.
+TEST(RetryingDispatcherTest, ARefusalIsRowThreeAtOnceWithTheRefusedSendCounted) {
+    MeshDeadlineScheduler scheduler;
+    CountedMock mock;
+    RaiseRecorder recorder;
+    // A first wait long enough that the retry is still pending when the
+    // refusal comes.
+    RetryingDispatcher::Policy policy = small_policy(/*max_retries=*/3);
+    policy.initial_backoff = std::chrono::milliseconds(500);
+    RetryingDispatcher dispatcher(
+        scheduler, policy,
+        RetryingDispatcher::CountedDispatcher(
+            [&mock](const MeshEnvelope &env, RetryAttempts attempts) { return mock(env, attempts); }),
+        [&recorder](CommunicationError err) { recorder(std::move(err)); });
+
+    const auto env = make_envelope();
+    dispatcher.handedBack(env, RetryAttempts{}, std::string("HTTP 500"));
+    EXPECT_EQ(dispatcher.pendingCount(), 1u);
+    dispatcher.refusedBack(env, RetryAttempts{1, std::nullopt}, std::string("HTTP 404"));
+
+    const auto raised = recorder.snapshot();
+    ASSERT_EQ(raised.size(), 1u);
+    EXPECT_EQ(raised[0].reason, ::SCE::Mesh::ReasonCode::DeliveryExhausted);
+    EXPECT_EQ(raised[0].attempts, std::optional<std::int64_t>(2));
+    EXPECT_EQ(raised[0].transport_error, std::optional<std::string>("HTTP 404"));
+    EXPECT_EQ(raised[0].envelope_id, (std::optional<std::array<std::uint8_t, 16>>(env.id)));
+    EXPECT_EQ(dispatcher.pendingCount(), 0u);
+    std::this_thread::sleep_for(50ms);
+    EXPECT_TRUE(mock.handed().empty()) << "the retry pending went with the refusal";
+
+    dispatcher.refusedBack(env, RetryAttempts{std::numeric_limits<std::uint32_t>::max(), std::nullopt}, std::nullopt);
+    ASSERT_EQ(recorder.count(), 2u);
+    EXPECT_EQ(recorder.snapshot()[1].attempts,
+              std::optional<std::int64_t>(static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max())));
+}

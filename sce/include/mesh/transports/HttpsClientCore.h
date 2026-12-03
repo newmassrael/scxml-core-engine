@@ -52,6 +52,14 @@
 // transmitted with (docs/adr/0181, D12), and the router sends it again under
 // its retry policy, as the Rust router does.
 //
+// A status the server answered (docs/adr/0181, D13) is of one class
+// (StatusClass), which says what becomes of what the request carried: taken
+// in, sent again after load shed, handed back to go again under the retry
+// policy, sent again once after a refusal of the credential, sent again one
+// envelope to an exchange after a body too large, or refused for good
+// (LinkEvent::Kind::Refused), each envelope with the attempts it was
+// transmitted with.
+//
 // What the shell owes the core: it gives one input at a time; it tells its
 // host the effects of a step in their order, and those of one step before
 // those of the next; it does what a lane is asked one task at a time, in the
@@ -86,6 +94,43 @@ CommunicationError linkError(ReasonCode reason, const std::string &target);
 
 /// One message of the client's link: an envelope's CBOR bytes.
 using Message = std::vector<std::uint8_t>;
+
+/// What a status the server answered says of the request it answers, and so
+/// of what the request carried (SCE_MESH.md section 22.4; docs/adr/0181, D13):
+/// the Rust core's `StatusClass`, one table which both cores are held to by
+/// tests/mesh/https_status_classes.json.
+enum class StatusClass {
+    /// `200`: taken in (section 22.3).
+    Taken,
+    /// `429` and `503`: the server sheds load. What was carried goes again
+    /// after the wait it asks, and no attempt is counted (RFC 6585 section 4;
+    /// RFC 9110 section 15.6.4).
+    Shed,
+    /// `408`, `421`, `425`, and every `5xx` but `501`, `503` and `505`:
+    /// the server did not take the request, and may when it is asked again.
+    /// What was carried is handed back to go again under the retry policy
+    /// (RFC 9110 sections 15.5.9, 15.5.20 and 15.6; RFC 8470 section 5.2).
+    Retry,
+    /// `401`: the credential was refused. What was carried goes again once
+    /// under the credential as it stands, that send counted, and a second
+    /// refusal is final (RFC 9110 section 15.5.2).
+    Credential,
+    /// `413`: the body was larger than the server takes. What several
+    /// envelopes made goes again one to an exchange, and a `413` of one alone
+    /// is final (RFC 9110 section 15.5.14).
+    Smaller,
+    /// `412`: the fence of an exchange made under an incarnation
+    /// (docs/adr/0113, D4); of an exchange that named none, final (RFC 9110
+    /// section 15.5.13).
+    Fence,
+    /// Every other status: the server's final answer to the request, which
+    /// asking again does not change. What was carried is given up (RFC 9110
+    /// sections 15.5, 15.6.2 and 15.6.6).
+    Final,
+};
+
+/// The class of the status `status`.
+StatusClass classOf(std::uint16_t status);
 
 /// One of the client's two lines of exchanges, each with at most one in
 /// flight.
@@ -200,6 +245,11 @@ struct LinkEvent {
         /// `message`, which no exchange the server answered took: not sent,
         /// with `attempts`, those it was transmitted with. `words` say why.
         Unsent,
+        /// `message`, which the server refused for good, answering `status`
+        /// (docs/adr/0181, D13): with `attempts`, those it was transmitted
+        /// with, from which the router counts the refusal and gives it up.
+        /// `words` say why.
+        Refused,
         /// The client stopped, and what the server holds for it cannot reach
         /// it any more; `words` say so.
         Lost,
@@ -225,6 +275,8 @@ struct LinkEvent {
     Message message;
     std::vector<Message> messages;
     RetryAttempts attempts;
+    /// Refused: the status the server answered.
+    std::uint16_t status = 0;
     std::string words;
     CommunicationError error;
 };
@@ -363,10 +415,20 @@ public:
 
 private:
     /// A message waiting for a send, with the attempts made to send it before
-    /// the router transmitted it, which it is handed back with.
+    /// the router transmitted it, which it is handed back with, the one send
+    /// the client makes again of its own after a refusal of the credential
+    /// counted among them (docs/adr/0181, D13).
     struct Pending {
         Message message;
         RetryAttempts attempts;
+        /// Its server refused the credential of an exchange that carried it,
+        /// and it goes again once under the credential as it stands: a second
+        /// refusal is final.
+        bool credentialRefused = false;
+        /// An exchange of several envelopes carried it in a body its server
+        /// found too large: it goes again in an exchange of its own, where a
+        /// `413` is final.
+        bool alone = false;
     };
 
     /// Where a request's acknowledgement stood: the highest number handed on
@@ -502,9 +564,16 @@ private:
     bool takeFresh(const HttpsExchange &answer);
     Then takeRefusal(Lane lane, std::vector<Pending> carried, const Sent &sent, const HttpsExchange &answer,
                      std::vector<Effect> &effects);
-    /// A status the binding does not take in: what was carried is handed back
-    /// and the lane waits its backoff.
-    Then refuse(Lane lane, std::vector<Pending> carried, std::uint16_t status, std::vector<Effect> &effects);
+    /// RFC 9110 section 15.5.2 (docs/adr/0181, D13): the server refused the
+    /// credential. What was carried goes again once, first, after the lane's
+    /// backoff, under the credential as it stands then, that send counted as
+    /// an attempt; what was refused before, or whose count cannot go on, is
+    /// refused for good.
+    Then refuseCredential(Lane lane, std::vector<Pending> carried, std::uint16_t status, std::vector<Effect> &effects);
+    /// The server answered what was carried with `status`, its final answer
+    /// (docs/adr/0181, D13): each told refused, oldest first, with the
+    /// attempts it was transmitted with.
+    void refuse(std::vector<Pending> carried, std::uint16_t status, std::vector<Effect> &effects);
     /// The low-water mark of an exchange under an incarnation that carries
     /// `carried`, each uncovered from now on (docs/adr/0113, D5).
     std::uint64_t carrying(const std::vector<Pending> &carried);

@@ -387,13 +387,14 @@ fn a_fence_tells_row_twenty_and_lets_go_of_what_it_ended() {
     assert!(!closed.contains("onHttpsFenced"));
 }
 
-/// docs/adr/0181, D12: an https binding's `retry:` is the router's, as the Rust
-/// router's is. What the client hands back reaches a RetryingDispatcher of the
-/// binding with the attempts it came back with, which offers it again with the
-/// attempts made, and the client keeps only the lanes' waits of the policy. A
-/// binding without `retry:` builds no such dispatcher and leaves the client to
-/// raise row 2. Red if the template hands the policy to the client again, or
-/// drops the hand-back or the attempts on the way.
+/// docs/adr/0181, D12 and D13: an https binding's `retry:` is the router's, as
+/// the Rust router's is. What the client hands back reaches a RetryingDispatcher
+/// of the binding with the attempts it came back with, which offers it again
+/// with the attempts made, what its server refused for good reaches it to be
+/// given up, and the client keeps only the lanes' waits of the policy. A binding
+/// without `retry:` builds no such dispatcher and leaves the client to raise
+/// row 2. Red if the template hands the policy to the client again, or drops the
+/// hand-back, the refusal or the attempts on the way.
 #[test]
 fn the_retry_policy_is_the_routers_and_counts_what_the_client_hands_back() {
     let code = generate(
@@ -410,6 +411,10 @@ fn the_retry_policy_is_the_routers_and_counts_what_the_client_hands_back() {
     assert!(
         code.contains("motor_https_retry_->handedBack(env, attempts, std::move(words));"),
         "what the client hands back reaches the router's retry layer with its attempts"
+    );
+    assert!(
+        code.contains("motor_https_retry_->refusedBack(env, attempts, std::move(words));"),
+        "what its server refused for good reaches the router's retry layer with its attempts"
     );
     assert!(
         code.contains("motor_https_->offer(env, attempts)"),
@@ -438,6 +443,7 @@ fn the_retry_policy_is_the_routers_and_counts_what_the_client_hands_back() {
     let plain = generate("no-retry", DIALING, "").expect("a dialing https binding generates");
     assert!(!plain.contains("motor_https_retry_"));
     assert!(!plain.contains("https_events.unsent"));
+    assert!(!plain.contains("https_events.refused"));
 }
 
 /// §mesh-22.9 (docs/adr/0109, D9): a binding that names `verify` hands its client the

@@ -303,6 +303,12 @@ Json eventOf(const LinkEvent &event) {
         // The Rust event names the envelope and its attempts; the words are
         // the C++ shell's, for the row it raises.
         return Json{{"kind", "unsent"}, {"message", hexOf(event.message)}, {"attempts", attemptsJson(event.attempts)}};
+    case LinkEvent::Kind::Refused:
+        // The Rust event names the envelope, its attempts and the status.
+        return Json{{"kind", "refused"},
+                    {"message", hexOf(event.message)},
+                    {"attempts", attemptsJson(event.attempts)},
+                    {"status", event.status}};
     case LinkEvent::Kind::Lost:
         return Json{{"kind", "lost"}, {"words", event.words}};
     case LinkEvent::Kind::Interrupted:
@@ -380,6 +386,41 @@ Json effectOf(const Effect &effect) {
 // Every scenario the list names is one of the corpus, so the list cannot hold
 // a name that excuses nothing. Red if a scenario is renamed or dropped in Rust
 // and the list here is not.
+// docs/adr/0181, D13: the statuses of tests/mesh/https_status_classes.json,
+// which the Rust core is held to as well
+// (https::client_core::tests::every_status_is_of_the_class_the_shared_vector_gives),
+// are each of the class the vector gives. Red if classOf and the vector part.
+TEST(HttpsClientCoreCorpus, EveryStatusIsOfTheClassTheSharedVectorGives) {
+    std::ifstream in(SCE_HTTPS_STATUS_CLASSES_PATH);
+    ASSERT_TRUE(in.is_open()) << SCE_HTTPS_STATUS_CLASSES_PATH;
+    std::stringstream text;
+    text << in.rdbuf();
+    const Json vector = Json::parse(text.str());
+    const Json &cases = vector.at("cases");
+    ASSERT_FALSE(cases.empty());
+    const std::array<std::pair<const char *, Https::StatusClass>, 7> classes = {{
+        {"taken", Https::StatusClass::Taken},
+        {"shed", Https::StatusClass::Shed},
+        {"retry", Https::StatusClass::Retry},
+        {"credential", Https::StatusClass::Credential},
+        {"smaller", Https::StatusClass::Smaller},
+        {"fence", Https::StatusClass::Fence},
+        {"final", Https::StatusClass::Final},
+    }};
+    for (const Json &c : cases) {
+        const auto status = c.at("status").get<std::uint16_t>();
+        const auto name = c.at("class").get<std::string>();
+        std::optional<Https::StatusClass> expected;
+        for (const auto &entry : classes) {
+            if (name == entry.first) {
+                expected = entry.second;
+            }
+        }
+        ASSERT_TRUE(expected.has_value()) << "a class the vector does not define: " << name;
+        EXPECT_TRUE(Https::classOf(status) == *expected) << status;
+    }
+}
+
 TEST(HttpsClientCoreCorpus, EveryRunNotServedIsAScenarioOfTheCorpus) {
     const Json written = corpus();
     const Json &scenarios = written.at("scenarios");

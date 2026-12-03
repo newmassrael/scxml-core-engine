@@ -61,16 +61,20 @@
 //     still waiting on the peer again (section 22.4, WaitingRequests below).
 //     Not the first incarnation the client learns, and not a late response
 //     in the incarnation its own request was sent in;
-//   * `unsent`: an envelope no exchange the server answered took (a `413`
-//     among them), with the attempts it was offered with (docs/adr/0181,
-//     D12), for a router that sends it again under the binding's `retry:`
-//     and counts the failure on from them toward section 16.7 row 3;
+//   * `unsent`: an envelope no exchange the server answered took, with the
+//     attempts it was offered with (docs/adr/0181, D12), for a router that
+//     sends it again under the binding's `retry:` and counts the failure on
+//     from them toward section 16.7 row 3;
+//   * `refused`: an envelope its server refused for good, a status that
+//     asking again does not change (docs/adr/0181, D13), with the attempts
+//     it was offered with, for a router that gives it up as row 3;
 //   * `fault`: section 16.7 row 2 for an envelope no exchange the server
-//     answered took when the router takes no `unsent`, row 4 for a mailbox
-//     envelope that does not decode, row 9 for an envelope the outbox has no
-//     room for, row 10 for a name the server's authenticator refused (once
-//     per run of refusals), and row 19 for an answer that did not verify
-//     under `verify:` (once per run of them);
+//     answered took, or one it refused, when the router takes no `unsent`
+//     or `refused`, row 4 for a mailbox envelope that does not decode, row 9
+//     for an envelope the outbox has no room for, row 10 for a name the
+//     server's authenticator refused (once per run of refusals), and row 19
+//     for an answer that did not verify under `verify:` (once per run of
+//     them);
 //   * `fenced`: what an instance's server had not acknowledged when it
 //     fenced the instance, each of an outcome that cannot be known and none
 //     sent again (docs/adr/0181, D9), before any later answer is taken in.
@@ -297,6 +301,12 @@ struct ClientEvents {
     /// it up, as its retry policy says. When unset the client raises it as
     /// section 16.7 row 2 through `fault`.
     std::function<void(MeshEnvelope, RetryAttempts, std::string)> unsent;
+    /// An envelope its server refused for good, a status that asking again
+    /// does not change (docs/adr/0181, D13), with the attempts made before
+    /// the send refused and the words of why. The router gives it up:
+    /// section 16.7 row 3, counted on from them. When unset the client raises
+    /// it as section 16.7 row 2 through `fault`.
+    std::function<void(MeshEnvelope, RetryAttempts, std::string)> refused;
     /// Runs while the client holds the response it is taking in, so the
     /// router's requests are sent again before that response's envelopes
     /// reach it; it may queue envelopes on this client (send, offer).
