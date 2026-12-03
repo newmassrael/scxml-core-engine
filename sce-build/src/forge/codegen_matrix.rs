@@ -551,10 +551,11 @@ pub const ALGORITHM_UNION_BACKENDS: &[Language] = &[
 pub const ALGORITHM_LIST_CALL_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends on which an algorithm takes a record whose schema holds a list
-/// of numbers or `bool`s (docs/adr/0086, section 7.3), as a parameter it reads
-/// and does not write, lent by reference in the type the schema's unit declares
-/// (Rust: `&Payload`, its list a `BoundedList<T, N>`): read by `len`, an index
-/// and a `<sce:foreach>`, and lent whole to another algorithm's list parameter.
+/// of numbers, `bool`s or records (docs/adr/0086, section 7.3), as a parameter
+/// it reads and does not write, lent by reference in the type the schema's unit
+/// declares (Rust: `&Payload`, its list a `BoundedList<T, N>`): read by `len`,
+/// a `<sce:foreach>` and, for a number or a `bool`, an index, and lent whole to
+/// another algorithm's list parameter.
 /// A backend not listed refuses such a record by name
 /// (`generate/unsupported-feature`), naming the schema and the field.
 pub const ALGORITHM_LISTED_RECORD_BACKENDS: &[Language] = &[Language::Rust];

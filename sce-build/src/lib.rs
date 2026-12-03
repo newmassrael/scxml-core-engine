@@ -9382,15 +9382,16 @@ fn validate_and_enrich_imports(
                     schema_base,
                 ));
                 // An algorithm holds a record one entry per field, and, on a
-                // backend that lowers one, a field that holds a list of numbers
-                // or `bool`s beside them, as a parameter it reads (docs/adr/0086,
-                // section 7.3). Any other schema whose field is a list, a record
-                // or an optional over either is named here and refused by name
-                // where an algorithm names it.
+                // backend that lowers one, a field that holds a list of numbers,
+                // `bool`s or records beside them, as a parameter it reads
+                // (docs/adr/0086, section 7.3). Any other schema whose field is a
+                // list, a record or an optional over either is named here and
+                // refused by name where an algorithm names it.
                 let mut lists = Vec::new();
+                let listed = listed_record_fields(full, ctx.record_type.as_ref());
                 let sm = match full.entry_schema() {
                     Ok(sm) => Some(sm),
-                    Err(composed) => match listed_record_fields(full) {
+                    Err(composed) => match listed {
                         Some(listed)
                             if forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS
                                 .contains(language) =>
@@ -11418,14 +11419,19 @@ fn algorithm_record_slots(
     Ok(Some(AlgorithmSlots { params, ret }))
 }
 
-/// The fields of the schema `full` that hold a list of numbers or `bool`s, each
-/// as an algorithm's record parameter holds it, when every other field is one
-/// entry ([`forge::generator::RecordListField`], docs/adr/0086, section 7.3).
-/// `None` for a schema with no such field, and for one with a field that is
-/// neither, which no algorithm holds in a record yet.
+/// The fields of the schema `full` that hold a list of numbers, `bool`s or
+/// records, each as an algorithm's record parameter holds it, when every other
+/// field is one entry ([`forge::generator::RecordListField`], docs/adr/0086,
+/// section 7.3). A record element is named by its schema's identity, read from
+/// `scoped`, the record as its own document's imports name its types: the alias
+/// the schema writes means nothing in the algorithm that reads the list. `None`
+/// for a schema with no such field, and for one with a field that is none of
+/// these, which no algorithm holds in a record yet.
 fn listed_record_fields(
     full: &forge::model::EventSchemaModel,
+    scoped: Option<&forge::value_type::ScopedRecord>,
 ) -> Option<Vec<forge::generator::RecordListField>> {
+    use forge::generator::RecordListElem;
     use forge::value_type::ValueType;
     let mut lists = Vec::new();
     for field in &full.fields {
@@ -11435,15 +11441,24 @@ fn listed_record_fields(
         let ValueType::List { elem, .. } = &field.sce_type else {
             return None;
         };
-        let ValueType::Scalar(scalar) = &**elem else {
-            return None;
+        let elem = match &**elem {
+            ValueType::Scalar(scalar)
+                if forge::model::AlgorithmValueType::list_elem_admitted(scalar) =>
+            {
+                RecordListElem::Scalar(scalar.clone())
+            }
+            ValueType::Record { alias } => {
+                let record = scoped?.scope.records.get(alias)?;
+                RecordListElem::Record(forge::types::RecordId::intern(
+                    &record.identity,
+                    &record.name,
+                ))
+            }
+            _ => return None,
         };
-        if !forge::model::AlgorithmValueType::list_elem_admitted(scalar) {
-            return None;
-        }
         lists.push(forge::generator::RecordListField {
             id: field.id.clone(),
-            elem: scalar.clone(),
+            elem,
             ty: field.sce_type.clone(),
         });
     }
