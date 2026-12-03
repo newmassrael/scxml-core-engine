@@ -54,6 +54,10 @@ public enum RefusalCode: UInt8, CaseIterable, Equatable {
     case nulInText = 13
     /// A list short of the lower count its type states (docs/adr/0086, section 15).
     case tooFew = 14
+    /// A value with no text in the language a print writes, as a float that is not
+    /// finite has no JSON number (docs/adr/0185, section D4). No lift answers it; the
+    /// numbers 15 to 18 are no code's.
+    case notInLanguage = 19
 
     /// The name the enum declares the code by: the case's own name.
     public var declaredName: String {

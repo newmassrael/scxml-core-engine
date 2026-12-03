@@ -154,7 +154,8 @@ private func bytesOfHex(_ hex: String) -> [UInt8] {
         encoding: .utf8)
     #expect(document.components(separatedBy: "<sce:variant ").count - 1 == RefusalCode.allCases.count)
     for code in RefusalCode.allCases {
-        let variant = "<sce:variant name=\"\(code.declaredName)\" value=\"\(code.rawValue)\"/>"
+        // A variant a later revision declares carries its `sce:since` after the number.
+        let variant = "<sce:variant name=\"\(code.declaredName)\" value=\"\(code.rawValue)\""
         #expect(document.contains(variant), "\(code): \(variant)")
         #expect(RefusalCode(declaredName: code.declaredName) == code)
     }

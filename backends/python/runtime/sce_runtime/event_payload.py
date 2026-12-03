@@ -256,6 +256,10 @@ class RefusalCode(enum.IntEnum):
     NUL_IN_TEXT = 13
     #: A list short of the lower count its type states (docs/adr/0086, section 15).
     TOO_FEW = 14
+    #: A value with no text in the language a print writes, as a float that is
+    #: not finite has no JSON number (docs/adr/0185, section D4). No lift
+    #: answers it; the numbers 15 to 18 are no code's.
+    NOT_IN_LANGUAGE = 19
 
     @property
     def declared_name(self) -> str:

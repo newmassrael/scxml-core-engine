@@ -88,7 +88,11 @@ typedef enum {
     SCE_PAYLOAD_CODE_NOT_BYTE_TEXT = 12,
     SCE_PAYLOAD_CODE_NUL_IN_TEXT = 13,
     /* A list short of the lower count its type states (docs/adr/0086, section 15). */
-    SCE_PAYLOAD_CODE_TOO_FEW = 14
+    SCE_PAYLOAD_CODE_TOO_FEW = 14,
+    /* A value with no text in the language a print writes, as a float that is not finite
+       has no JSON number (docs/adr/0185, section D4). No lift answers it; the numbers 15
+       to 18 are no code's. */
+    SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE = 19
 } sce_payload_code_t;
 
 /* Each sentence is one array, so a refusal is told by the storage it points at and
@@ -255,11 +259,25 @@ SCE_C_UNUSED static inline uint8_t sce_payload_refusal_code(const char *refusal)
 
 /* The name the enum declares `code` by (`notJson`); "" for a number it does not declare. */
 SCE_C_UNUSED static inline const char *sce_payload_code_name(uint8_t code) {
+    /* Indexed by the code, so a number no code has (0, 15 to 18) holds no name. */
     static const char *const names[] = {
-        "",          "notJson",    "notObject", "tooDeep", "missing",        "nullNotOptional", "wrongKind",
-        "badNumber", "outOfRange", "tooLong",   "tooMany", "unknownVariant", "notByteText",     "nulInText",
-        "tooFew"};
-    return code < sizeof(names) / sizeof(names[0]) ? names[code] : "";
+        [SCE_PAYLOAD_CODE_NOT_JSON] = "notJson",
+        [SCE_PAYLOAD_CODE_NOT_OBJECT] = "notObject",
+        [SCE_PAYLOAD_CODE_TOO_DEEP] = "tooDeep",
+        [SCE_PAYLOAD_CODE_MISSING] = "missing",
+        [SCE_PAYLOAD_CODE_NULL_NOT_OPTIONAL] = "nullNotOptional",
+        [SCE_PAYLOAD_CODE_WRONG_KIND] = "wrongKind",
+        [SCE_PAYLOAD_CODE_BAD_NUMBER] = "badNumber",
+        [SCE_PAYLOAD_CODE_OUT_OF_RANGE] = "outOfRange",
+        [SCE_PAYLOAD_CODE_TOO_LONG] = "tooLong",
+        [SCE_PAYLOAD_CODE_TOO_MANY] = "tooMany",
+        [SCE_PAYLOAD_CODE_UNKNOWN_VARIANT] = "unknownVariant",
+        [SCE_PAYLOAD_CODE_NOT_BYTE_TEXT] = "notByteText",
+        [SCE_PAYLOAD_CODE_NUL_IN_TEXT] = "nulInText",
+        [SCE_PAYLOAD_CODE_TOO_FEW] = "tooFew",
+        [SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE] = "notInLanguage",
+    };
+    return code < sizeof(names) / sizeof(names[0]) && names[code] != NULL ? names[code] : "";
 }
 
 /* Whether a refusal of class `code` names the bound the value broke: the bound the

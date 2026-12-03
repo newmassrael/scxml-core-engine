@@ -94,6 +94,11 @@ const (
 	// RefusalTooFew: a list short of the lower count its type states
 	// (docs/adr/0086, section 15).
 	RefusalTooFew
+	// RefusalNotInLanguage: a value with no text in the language a print
+	// writes, as a float that is not finite has no JSON number
+	// (docs/adr/0185, section D4). No lift answers it; the numbers 15 to 18
+	// are no code's.
+	RefusalNotInLanguage RefusalCode = 19
 )
 
 // refusalCodeNames are the names the enum declares the codes by, indexed by
@@ -113,6 +118,7 @@ var refusalCodeNames = [...]string{
 	RefusalNotByteText:     "notByteText",
 	RefusalNulInText:       "nulInText",
 	RefusalTooFew:          "tooFew",
+	RefusalNotInLanguage:   "notInLanguage",
 }
 
 // Name is the name the enum declares the code by; "" for a number it does not

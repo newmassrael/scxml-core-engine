@@ -346,19 +346,31 @@ static int check_codes(void) {
     for (const char *at = strstr(document, "<sce:variant "); at != NULL; at = strstr(at + 1, "<sce:variant ")) {
         declared++;
     }
-    /* SCE_PAYLOAD_CODE_TOO_FEW is the last code (docs/adr/0086, section 15.11). */
-    if (declared != SCE_PAYLOAD_CODE_TOO_FEW) {
-        fprintf(stderr, "FAIL: the enum declares %d variants\n", declared);
-        failures++;
-    }
-    for (uint8_t code = SCE_PAYLOAD_CODE_NOT_JSON; code <= SCE_PAYLOAD_CODE_TOO_FEW; ++code) {
+    /* The numbers are not dense (15 to 18 are no code's), so the codes are the numbers up to
+       SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE, the last, that this runtime names. */
+    int named = 0;
+    for (uint8_t code = SCE_PAYLOAD_CODE_NOT_JSON; code <= SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE; ++code) {
+        if (sce_payload_code_name(code)[0] == '\0') {
+            continue;
+        }
+        named++;
+        /* A variant a later revision declares carries its sce:since after the number, so the
+           number is matched up to its quote. */
         char variant[NAME_CAP];
-        snprintf(variant, sizeof(variant), "<sce:variant name=\"%s\" value=\"%u\"/>", sce_payload_code_name(code),
+        snprintf(variant, sizeof(variant), "<sce:variant name=\"%s\" value=\"%u\"", sce_payload_code_name(code),
                  (unsigned)code);
         if (strstr(document, variant) == NULL) {
             fprintf(stderr, "FAIL: the enum does not declare %s\n", variant);
             failures++;
         }
+    }
+    if (sce_payload_code_name(SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE + 1)[0] != '\0') {
+        fprintf(stderr, "FAIL: a code past notInLanguage is named\n");
+        failures++;
+    }
+    if (declared != named) {
+        fprintf(stderr, "FAIL: the enum declares %d variants, this runtime names %d codes\n", declared, named);
+        failures++;
     }
     free(document);
     return failures;

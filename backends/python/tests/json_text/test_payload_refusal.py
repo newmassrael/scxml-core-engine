@@ -163,7 +163,8 @@ def test_every_code_is_the_variant_the_standard_enum_declares() -> None:
     document = (_REPO_ROOT / "stdlib" / "lift" / "refusal_code.scxml").read_text(encoding="utf-8")
     assert document.count("<sce:variant ") == len(RefusalCode)
     for code in RefusalCode:
-        variant = f'<sce:variant name="{code.declared_name}" value="{int(code)}"/>'
+        # A variant a later revision declares carries its sce:since after the number.
+        variant = f'<sce:variant name="{code.declared_name}" value="{int(code)}"'
         assert variant in document, variant
         assert RefusalCode.named(code.declared_name) is code
 

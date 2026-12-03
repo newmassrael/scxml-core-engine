@@ -100,11 +100,16 @@ pub enum RefusalCode {
     /// A list short of the lower count its type states (docs/adr/0086,
     /// section 15).
     TooFew = 14,
+    /// A value with no text in the language a print writes, as a float that
+    /// is not finite has no JSON number (docs/adr/0185, section D4). No lift
+    /// answers it; it is declared so that the machine's enum of the standard
+    /// document, which a print's refusal is written into, is matched whole.
+    NotInLanguage = 19,
 }
 
 impl RefusalCode {
     /// Every code, in the order of their numbers.
-    pub const ALL: [RefusalCode; 14] = [
+    pub const ALL: [RefusalCode; 15] = [
         RefusalCode::NotJson,
         RefusalCode::NotObject,
         RefusalCode::TooDeep,
@@ -119,6 +124,7 @@ impl RefusalCode {
         RefusalCode::NotByteText,
         RefusalCode::NulInText,
         RefusalCode::TooFew,
+        RefusalCode::NotInLanguage,
     ];
 
     /// The number the enum declares the code at.
@@ -143,6 +149,7 @@ impl RefusalCode {
             RefusalCode::NotByteText => "notByteText",
             RefusalCode::NulInText => "nulInText",
             RefusalCode::TooFew => "tooFew",
+            RefusalCode::NotInLanguage => "notInLanguage",
         }
     }
 
@@ -1763,8 +1770,10 @@ mod tests {
         let declared = document.matches("<sce:variant ").count();
         assert_eq!(declared, RefusalCode::ALL.len(), "one code per variant");
         for code in RefusalCode::ALL {
+            // A variant a later revision declares carries its `sce:since`
+            // after the number, so the number is matched up to its quote.
             let variant = format!(
-                "<sce:variant name=\"{}\" value=\"{}\"/>",
+                "<sce:variant name=\"{}\" value=\"{}\"",
                 code.name(),
                 code.number()
             );

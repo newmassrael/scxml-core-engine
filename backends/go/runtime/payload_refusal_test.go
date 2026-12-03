@@ -233,12 +233,21 @@ func TestEveryCodeIsTheVariantTheStandardEnumDeclares(t *testing.T) {
 		t.Fatalf("the standard refusal code: %v", err)
 	}
 	document := string(raw)
-	// RefusalTooFew is the last code (docs/adr/0086, section 15.11).
-	if declared := strings.Count(document, "<sce:variant "); declared != int(RefusalTooFew) {
-		t.Fatalf("the enum declares %d variants, this runtime %d codes", declared, RefusalTooFew)
+	// The numbers are not dense (15 to 18 are no code's), so the codes are the
+	// numbers this runtime names.
+	var codes []RefusalCode
+	for number := range refusalCodeNames {
+		if code := RefusalCode(number); code.Name() != "" {
+			codes = append(codes, code)
+		}
 	}
-	for code := RefusalNotJSON; code <= RefusalTooFew; code++ {
-		variant := fmt.Sprintf(`<sce:variant name="%s" value="%d"/>`, code.Name(), code)
+	if declared := strings.Count(document, "<sce:variant "); declared != len(codes) {
+		t.Fatalf("the enum declares %d variants, this runtime %d codes", declared, len(codes))
+	}
+	for _, code := range codes {
+		// A variant a later revision declares carries its sce:since after the
+		// number, so the number is matched up to its quote.
+		variant := fmt.Sprintf(`<sce:variant name="%s" value="%d"`, code.Name(), code)
 		if !strings.Contains(document, variant) {
 			t.Errorf("code %d: %s", code, variant)
 		}

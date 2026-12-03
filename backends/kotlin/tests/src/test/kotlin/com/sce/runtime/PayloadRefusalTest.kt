@@ -169,7 +169,8 @@ class PayloadRefusalTest {
         val document = File("stdlib/lift/refusal_code.scxml").readText()
         assertEquals(EventPayload.RefusalCode.entries.size, document.split("<sce:variant ").size - 1)
         for (code in EventPayload.RefusalCode.entries) {
-            val variant = "<sce:variant name=\"${code.declaredName}\" value=\"${code.number}\"/>"
+            // A variant a later revision declares carries its `sce:since` after the number.
+            val variant = "<sce:variant name=\"${code.declaredName}\" value=\"${code.number}\""
             assertTrue(document.contains(variant), "$code: $variant")
             assertEquals(code, EventPayload.RefusalCode.named(code.declaredName))
         }
