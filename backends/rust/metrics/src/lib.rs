@@ -563,6 +563,8 @@ label_set! {
         CredentialRevoke => "sce-host-credential-revoke",
         AuditAppend => "sce-host-audit-append",
         JournalRead => "sce-host-journal-read",
+        PasswordHash => "sce-host-password-hash",
+        PasswordVerify => "sce-host-password-verify",
     }
 }
 

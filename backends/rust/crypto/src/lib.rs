@@ -11,6 +11,8 @@
 //! - [`credential`]: the bearer tokens a host issues, kept as their digests, and the check of a
 //!   server that reads them (ADR 0109, D3);
 //! - [`mac`]: HMAC-SHA-256 (RFC 2104) and its verification through that comparison;
+//! - [`password`]: a password a person chooses, kept as its Argon2id hash (RFC 9106) in the PHC
+//!   string format, and its verification through that comparison (ADR 0183);
 //! - [`random`]: where random bytes come from, the operating system's source unless a test gives
 //!   another;
 //! - [`ed25519`]: the one Ed25519 signature (RFC 8032), which a `COSE_Sign1` and an HTTP message
@@ -38,6 +40,7 @@ pub mod ed25519;
 pub mod equal;
 pub mod keyring;
 pub mod mac;
+pub mod password;
 pub mod random;
 pub mod sealed;
 pub mod wrap;

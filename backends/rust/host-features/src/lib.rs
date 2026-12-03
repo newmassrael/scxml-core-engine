@@ -27,6 +27,12 @@
 //! A host given a metrics port ([`ReferenceHost::set_metrics`], docs/adr/0109,
 //! D16) reports how long each start took to answer and each failure code by
 //! the operation's type, and each entry appended to the audit log.
+//!
+//! A start is begun under whatever lock the embedding holds the host behind
+//! ([`ReferenceHost::begin_for`]) and is answered there, but for a password's
+//! hash and verification (docs/adr/0183, D7): those are a [`password::Work`]
+//! that owns what it computes with, so [`serve`] lets the host's lock go before
+//! it finishes them, and a hash of tens of MiB holds up no other session.
 
 pub mod audit;
 mod bounds;
@@ -40,6 +46,7 @@ pub mod keys;
 mod kv;
 mod model;
 mod notify;
+pub mod password;
 mod serve;
 
 use std::collections::BTreeMap;
@@ -104,7 +111,7 @@ impl Invocation {
 
 /// Every operation type of the standard host features, in the order the
 /// specification lists them.
-pub const TYPES: [&str; 28] = [
+pub const TYPES: [&str; 30] = [
     "sce-host-clock-now",
     "sce-host-clock-zone",
     "sce-host-kv-get",
@@ -133,6 +140,8 @@ pub const TYPES: [&str; 28] = [
     credentials::CREDENTIAL_REVOKE,
     audit::AUDIT_APPEND,
     journal::JOURNAL_READ,
+    password::PASSWORD_HASH,
+    password::PASSWORD_VERIFY,
 ];
 
 /// What a host answers a start with.
@@ -147,6 +156,26 @@ pub enum Outcome {
     Refuse(&'static str),
     /// The host has started it and answers later, or never.
     Hold,
+}
+
+/// What a start comes to under the host's lock ([`ReferenceHost::begin_for`]):
+/// its answer, or a password's hash or verification, which is computed after
+/// the lock is let go (docs/adr/0183, D7).
+pub enum Begun {
+    /// The start is answered.
+    Answered(Outcome),
+    /// The start is a hash or a verification still to compute.
+    Started(password::Work),
+}
+
+impl Begun {
+    /// The start's answer: the one it was given, or the one its work computes.
+    pub fn finish(self) -> Outcome {
+        match self {
+            Begun::Answered(outcome) => outcome,
+            Begun::Started(work) => work.finish(),
+        }
+    }
 }
 
 /// The refusal the specification gives an argument the operation does not
@@ -214,6 +243,10 @@ pub struct ReferenceHost<T: Transport> {
     /// What the host reports to (docs/adr/0109, D16): none until the
     /// embedding gives one.
     pub(crate) metrics: Option<Arc<dyn Metrics>>,
+    /// What a password's hash costs and how many are computed at once, with
+    /// the count of those in flight (docs/SCE_HOST_FEATURES.md, section 17):
+    /// [`password::PasswordPolicy::STANDARD`] until the embedding gives another.
+    pub(crate) passwords: password::Passwords,
 }
 
 /// A start the host was given: the operation, the invocation's id, the
@@ -269,6 +302,7 @@ impl<T: Transport> ReferenceHost<T> {
             journal: Arc::new(MemoryStore::new()),
             bounds: NamedBounds::LIBRARY,
             metrics: None,
+            passwords: password::Passwords::default(),
         }
     }
 
@@ -429,7 +463,16 @@ impl<T: Transport> ReferenceHost<T> {
         self.bounds = bounds;
     }
 
+    /// Hash and verify passwords under `policy` from here on: the cost a hash
+    /// is made at, the most a stored hash may ask, and how many are computed at
+    /// once (docs/adr/0183, D3, D5 and D6). The hashes in flight keep the
+    /// policy they began under, and count against the new bound until they end.
+    pub fn set_password_policy(&mut self, policy: password::PasswordPolicy) {
+        self.passwords.policy = policy;
+    }
+
     /// The starts the host was given since this was last called, oldest first.
+    /// A password and a hash a start carried are recorded as `sce-secret`.
     pub fn take_starts(&mut self) -> Vec<Start> {
         std::mem::take(&mut self.starts)
     }
@@ -534,61 +577,64 @@ impl<T: Transport> ReferenceHost<T> {
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
     ) -> Option<Outcome> {
+        Some(
+            self.begin_for(operation, invocation, params, acting)?
+                .finish(),
+        )
+    }
+
+    /// [`Self::start`] as far as the host's state takes it: the answer of
+    /// every start but a password's hash or verification that passed its
+    /// judgement, which is the [`password::Work`] its [`Begun::finish`]
+    /// computes, apart from the host (docs/adr/0183, D7). An embedding that
+    /// holds the host behind a lock begins under it and finishes after it lets
+    /// it go, as [`serve`] does.
+    pub fn begin(
+        &mut self,
+        operation: &str,
+        invocation: &Invocation,
+        params: &Params,
+    ) -> Option<Begun> {
+        self.begin_for(operation, invocation, params, None)
+    }
+
+    /// [`Self::begin`] for an invocation started in a run made for `acting`,
+    /// as [`Self::start_for`] is.
+    pub fn begin_for(
+        &mut self,
+        operation: &str,
+        invocation: &Invocation,
+        params: &Params,
+        acting: Option<&sce_rust_runtime::Principal>,
+    ) -> Option<Begun> {
         if !TYPES.contains(&operation) {
             return None;
         }
         let began = Instant::now();
-        let outcome = self.answer(operation, invocation, params, acting);
-        self.report(operation, &outcome, began);
-        Some(outcome)
-    }
-
-    /// Report what the start of `operation`, begun at `began`, came to
-    /// (docs/adr/0109, D16): how long it took to answer, and the code of a
-    /// failure or a refusal. A start the host holds is answered later or never,
-    /// and is not measured.
-    fn report(&self, operation: &str, outcome: &Outcome, began: Instant) {
-        let (Some(metrics), Some(measured)) = (&self.metrics, HostOperation::of(operation)) else {
-            return;
-        };
-        let code = match outcome {
-            Outcome::Hold => return,
-            Outcome::Refuse(reason) => Some(member_text(reason, "reason").unwrap_or_default()),
-            Outcome::Done(data) => member_text(data, "error").filter(|code| !code.is_empty()),
-        };
-        metrics.observe(
-            Histogram::HostOperationDuration {
-                operation: measured,
-            },
-            began.elapsed().as_secs_f64(),
-        );
-        if let Some(code) = code {
-            metrics.count(
-                Counter::HostOperationFailures {
-                    operation: measured,
-                    code: HostFailure::of(&code),
-                },
-                1,
-            );
+        let begun = self.answer(operation, invocation, params, acting, began);
+        if let Begun::Answered(outcome) = &begun {
+            report_to(self.metrics.as_ref(), operation, outcome, began);
         }
+        Some(begun)
     }
 
     /// The answer to a start of `operation`, a standard type, as [`Self::start`]
-    /// describes it.
+    /// describes it, or the work a password's start computes after it.
     fn answer(
         &mut self,
         operation: &str,
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-    ) -> Outcome {
+        began: Instant,
+    ) -> Begun {
         let id = invocation.id.as_str();
         self.starts.push(Start {
             operation: operation.to_string(),
             id: id.to_string(),
             session_id: invocation.session_id.clone(),
             start: invocation.start,
-            params: params.clone(),
+            params: password::recorded(operation, params),
         });
         if operation == kv::PUT_IF {
             if let Some(first) = kv::first(self, invocation) {
@@ -597,10 +643,10 @@ impl<T: Transport> ReferenceHost<T> {
                     invocation.start,
                     invocation.session_id
                 );
-                return first;
+                return Begun::Answered(first);
             }
         }
-        self.perform(operation, invocation, params, acting)
+        self.perform(operation, invocation, params, acting, began)
     }
 
     /// The operation itself, as [`Self::start`] describes it, for a start that is
@@ -611,7 +657,8 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-    ) -> Outcome {
+        began: Instant,
+    ) -> Begun {
         let id = invocation.id.as_str();
         let argument = |name: &str| params.get(name).map(String::as_str).unwrap_or("");
         let refused = match operation {
@@ -636,21 +683,27 @@ impl<T: Transport> ReferenceHost<T> {
             }
             audit::AUDIT_APPEND => audit::refuses(params),
             journal::JOURNAL_READ => journal::refuses(params, &self.bounds),
+            of_passwords if password::OPERATIONS.contains(&of_passwords) => {
+                password::refuses(params)
+            }
             _ => false,
         };
         if refused {
-            return Outcome::Refuse(INVALID_ARGUMENT);
+            return Begun::Answered(Outcome::Refuse(INVALID_ARGUMENT));
         }
         if let Some(code) = self.faults.get(operation) {
             sce_rust_runtime::sce_log_info!("{operation} {id}: fails {code}, injected");
             // A put-if's failure is its first result too, which a repeat is
             // answered with (docs/SCE_HOST_FEATURES.md section 3).
             if operation == kv::PUT_IF {
-                return kv::keep_failure(self, invocation, code);
+                return Begun::Answered(kv::keep_failure(self, invocation, code));
             }
-            return failure(operation, code);
+            return Begun::Answered(failure(operation, code));
         }
-        match operation {
+        if password::OPERATIONS.contains(&operation) {
+            return password::begin(self, operation, invocation, params, began);
+        }
+        Begun::Answered(match operation {
             "sce-host-clock-now" => clock::now(self),
             "sce-host-clock-zone" => clock::zone(self),
             "sce-host-kv-get" => kv::get(self, argument("key")),
@@ -695,7 +748,7 @@ impl<T: Transport> ReferenceHost<T> {
             audit::AUDIT_APPEND => audit::perform(self, invocation, params, acting),
             journal::JOURNAL_READ => journal::perform(self, params),
             _ => unreachable!("the type was checked against TYPES"),
-        }
+        })
     }
 
     /// The host is told to stop invocation `id`, because its state exited or its
@@ -703,6 +756,41 @@ impl<T: Transport> ReferenceHost<T> {
     pub fn cancel(&mut self, id: &str) {
         self.held.retain(|held| held != id);
         self.cancelled.push(id.to_string());
+    }
+}
+
+/// Report to `metrics` what the start of `operation`, begun at `began`, came
+/// to (docs/adr/0109, D16): how long it took to answer, and the code of a
+/// failure or a refusal. A start the host holds is answered later or never,
+/// and is not measured; a password's start is measured when its work ends.
+pub(crate) fn report_to(
+    metrics: Option<&Arc<dyn Metrics>>,
+    operation: &str,
+    outcome: &Outcome,
+    began: Instant,
+) {
+    let (Some(metrics), Some(measured)) = (metrics, HostOperation::of(operation)) else {
+        return;
+    };
+    let code = match outcome {
+        Outcome::Hold => return,
+        Outcome::Refuse(reason) => Some(member_text(reason, "reason").unwrap_or_default()),
+        Outcome::Done(data) => member_text(data, "error").filter(|code| !code.is_empty()),
+    };
+    metrics.observe(
+        Histogram::HostOperationDuration {
+            operation: measured,
+        },
+        began.elapsed().as_secs_f64(),
+    );
+    if let Some(code) = code {
+        metrics.count(
+            Counter::HostOperationFailures {
+                operation: measured,
+                code: HostFailure::of(&code),
+            },
+            1,
+        );
     }
 }
 
@@ -771,6 +859,8 @@ pub(crate) fn failure(operation: &str, code: &str) -> Outcome {
         journal::JOURNAL_READ => {
             serde_json::json!({ "horizon": "0", "as_of_position": "0", "entries": "" })
         }
+        password::PASSWORD_HASH => serde_json::json!({ "hash": "" }),
+        password::PASSWORD_VERIFY => serde_json::json!({ "valid": false, "rehash": false }),
         other => unreachable!("`{other}` is not a standard host operation"),
     };
     let Outcome::Done(text) = record(zero) else {

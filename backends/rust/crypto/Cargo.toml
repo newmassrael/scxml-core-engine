@@ -10,7 +10,7 @@ rust-version = "1.87"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The cryptography a host of SCE holds for its machines, in one place: COSE signing and sealing, keyed digests, a constant-time comparison, random bytes, and a key store's keys wrapped under a key-encryption key"
+description = "The cryptography a host of SCE holds for its machines, in one place: COSE signing and sealing, keyed digests, a constant-time comparison, random bytes, password hashes, and a key store's keys wrapped under a key-encryption key"
 publish = false
 
 # One crate for the primitives every Rust host of SCE uses (ADR 0109, D5 to D7 and D9): the
@@ -19,6 +19,10 @@ publish = false
 # secret or a key's lifecycle has one implementation. Nothing here knows an engine.
 
 [dependencies]
+# A password a person chooses, kept as its Argon2id hash (RFC 9106; ADR 0183): RustCrypto's, the
+# version `sce-rust-trust` links, without the PHC types of `password-hash` (the string is read and
+# written here, strictly) and with the memory of each hash wiped when it is freed.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 # The RustCrypto crates `sce-rust-trust` links, with the features it takes, so one build of each
 # serves both.
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "zeroize"] }

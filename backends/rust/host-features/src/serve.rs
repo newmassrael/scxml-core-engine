@@ -21,6 +21,11 @@ pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
 /// person the run that started it acts for (docs/adr/0116, D7). The
 /// cancel the engine delivers when a state exits or a deadline passes reaches
 /// the host too.
+///
+/// A start is begun under the host's lock and the lock is let go before it is
+/// finished, so a password's hash or verification, which a start begins and
+/// does not compute ([`crate::Begun::Started`]), is computed on the session's
+/// thread while every other session reaches the host (docs/adr/0183, D7).
 pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
     engine: &mut Engine<P>,
     host: &Shared<T>,
@@ -40,11 +45,13 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
                 // starts it again under.
                 let invocation =
                     Invocation::new(&request.session_id, &request.invoke_id, request.start);
-                let outcome = host
+                // The guard is a temporary of this statement, so the lock is
+                // let go before the work a password's start began is computed.
+                let begun = host
                     .lock()
                     .expect("the host is not left mid-update")
-                    .start_for(operation, &invocation, &params, acting);
-                match outcome? {
+                    .begin_for(operation, &invocation, &params, acting)?;
+                match begun.finish() {
                     Outcome::Done(data) => Some(HostInvokeResponse {
                         done_data: Some(data),
                         refusal: None,
