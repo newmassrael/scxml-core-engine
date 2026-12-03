@@ -53,10 +53,9 @@ use sce_forge_runtime::codec::VecSink;
 {% endif %}
 {% if emit_views %}
 
-{% if has_view_lists %}
-use sce_forge_runtime::codec::{Bounded, ListView};
-{% endif %}
-{% for stmt in view_imports %}
+{# Each a name the view's code may name bare; the generator keeps each line
+   where the rendered unit names it (`rust_view::keep_named_uses`). #}
+{% for stmt in view_uses %}
 {{ stmt }}
 {% endfor %}
 {% endif %}

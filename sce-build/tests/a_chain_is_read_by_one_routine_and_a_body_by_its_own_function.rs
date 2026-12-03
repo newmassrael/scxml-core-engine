@@ -24,6 +24,7 @@
 
 use std::path::PathBuf;
 
+use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -135,6 +136,98 @@ fn a_view_imports_the_view_of_a_codec_it_embeds_and_not_of_one_it_only_chains() 
         0,
         "codec_zenoh_msg_put imports the view of an entry it only chains:\n{code}"
     );
+}
+
+/// Whether `code` names `name` bare: a whole word, no field or path segment,
+/// outside a comment and a use line.
+fn names_bare(code: &str, name: &str) -> bool {
+    let in_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    code.lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//") && !line.starts_with("use "))
+        .any(|line| {
+            let bytes = line.as_bytes();
+            line.match_indices(name).any(|(at, _)| {
+                let before = at.checked_sub(1).map(|i| bytes[i]);
+                let after = bytes.get(at + name.len()).copied();
+                !before.is_some_and(|b| in_word(b) || b == b'.' || b == b':')
+                    && !after.is_some_and(in_word)
+            })
+        })
+}
+
+/// The names each `use` line of `code` brings in, by the line.
+fn used_names(code: &str) -> Vec<(String, String)> {
+    code.lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            line.strip_prefix("use ")?
+                .strip_suffix(';')
+                .map(|p| (line, p))
+        })
+        .flat_map(|(line, path)| {
+            let names: Vec<String> = match path.split_once("::{") {
+                Some((_, list)) => list
+                    .trim_end_matches('}')
+                    .split(',')
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect(),
+                None => path
+                    .rsplit("::")
+                    .next()
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect(),
+            };
+            names.into_iter().map(move |name| (line.to_string(), name))
+        })
+        .collect()
+}
+
+/// A unit imports only what its code names, whichever forms the build prints:
+/// a view its table reads prints no read of its lists, so a unit of the build
+/// that reads every codec by its table imports neither the runtime's list nor
+/// the view of an entry its rows name by path (docs/adr/0180, D8), and a build
+/// that prints every codec imports what its reads name. An unused import is
+/// refused under `-D warnings`.
+#[test]
+fn a_unit_imports_only_what_its_code_names_in_either_form() {
+    for name in [
+        "codec_chain_admit",
+        "codec_chain_depth_plain",
+        "codec_declared_bounds",
+        "codec_declared_bounds_to_end",
+        "codec_repeat_basic",
+        "codec_until_eof_basic",
+        "codec_variant_tag_except_chain",
+        "codec_zenoh_ext_envelope",
+    ] {
+        let document = resource_dir()
+            .join(format!("{name}.scxml"))
+            .display()
+            .to_string();
+        let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+        let none_hot = sites
+            .hot_codecs(core::iter::empty::<&str>())
+            .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+        for cold_codecs in [ColdCodecs::Tables, ColdCodecs::Printed] {
+            let options = ForgeCompileOptions {
+                views: true,
+                inline_decode: InlineDecode::Codecs(none_hot.clone()),
+                body_reads: sites.clone(),
+                cold_codecs,
+                ..ForgeCompileOptions::default()
+            };
+            let code = rust_with(name, &options);
+            for (line, used) in used_names(&code) {
+                assert!(
+                    names_bare(&code, &used),
+                    "{name} ({cold_codecs:?}) imports `{used}` by `{line}` and names it nowhere:\n{code}"
+                );
+            }
+        }
+    }
 }
 
 /// A chain that carries a value from one entry to the next reads by a walk of

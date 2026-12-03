@@ -412,7 +412,7 @@ pub(super) struct ScanWalk {
 /// writes no such walk), has a walk of its own.
 ///
 /// It is the one answer to how a list reads its entries: [`list_walk`] prints the list's walk
-/// by it, and [`named_views`] reads from it whether a chain names its entry's view.
+/// by it.
 pub(super) fn shared_entry_walk<'i>(
     f: &CodecField,
     m: &CodecModel,
@@ -434,36 +434,75 @@ pub(super) fn shared_entry_walk<'i>(
         .then_some(imp)
 }
 
-/// The imported codecs whose views the view of codec `m` names by their bare `{Type}View`,
-/// by alias: the views its module imports, and no other (an import it does not name is an
-/// unused import, refused under `-D warnings`).
-///
-/// An embedded body is held as its view, and an arm of a variant holds its body's view. A
-/// repeat names its entry's view in its scan, which reads each entry by it
-/// ([`repeat_decode_stmt`]). A chain that reads by a walk of its own names its entry's view in
-/// that walk ([`walk_item`]); one that reads by its entry's walk ([`shared_entry_walk`])
-/// names that walk by its path, and its scan is the runtime's `walk_chain` over it
-/// (docs/adr/0136), so it names its entry's view nowhere.
-///
-/// An arm names the view of the codec it holds (`encode_plan::Arm::held`): a known
-/// arm whose body's tag is the arm's own holds the one inner arm's codec
-/// (docs/adr/0100 §1.2).
-pub(super) fn named_views(
-    m: &CodecModel,
-    imports: &[ImportContext],
-) -> std::collections::BTreeSet<String> {
-    let lists_and_bodies = m.fields.iter().filter_map(|f| {
-        let alias = crate::forge::codec_totality::child_alias(f)?;
-        let by_path = f.is_tlv_chain() && shared_entry_walk(f, m, imports).is_some();
-        (!by_path).then(|| alias.to_string())
-    });
-    let arms: Vec<String> = if m.variant.is_some() {
-        let plan = crate::forge::encode_plan::EncodePlan::of(m, imports);
-        plan.arms.iter().map(|arm| arm.held().to_string()).collect()
-    } else {
-        Vec::new()
-    };
-    lists_and_bodies.chain(arms).collect()
+/// A use line a view's unit may print, and the names it brings in.
+pub(super) struct NamedUse {
+    /// The `#[cfg]` that gates the line where one gates its import; empty where none does.
+    pub gate: String,
+    /// The path the names are brought in from.
+    pub path: String,
+    /// The names, each one the unit's code names bare where it needs it.
+    pub names: Vec<String>,
+}
+
+impl NamedUse {
+    /// The line that brings in `names` from [`Self::path`], under [`Self::gate`].
+    fn line(&self, names: &[&str]) -> String {
+        let names = match names {
+            [one] => (*one).to_string(),
+            _ => format!("{{{}}}", names.join(", ")),
+        };
+        let stmt = format!("use {}::{names};", self.path);
+        if self.gate.is_empty() {
+            stmt
+        } else {
+            format!("{}\n{stmt}", self.gate)
+        }
+    }
+
+    /// The line as a unit prints it, bringing in every name.
+    pub(super) fn stmt(&self) -> String {
+        let all: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        self.line(&all)
+    }
+}
+
+/// `text`, a rendered unit, with each line of `uses` ([`NamedUse::stmt`]) bringing
+/// in the names its code names bare, a whole word that is no field or path
+/// segment ([`crate::filters::names_word`]), once, and removed where it names
+/// none of them (an import a unit does not name is an unused import, refused
+/// under `-D warnings`). What a unit imports is read off what it names, so a
+/// form of it that prints less, a view its table reads, which prints no read of
+/// its lists, imports less. A comment names nothing.
+pub(super) fn keep_named_uses(text: String, uses: &[NamedUse]) -> String {
+    if uses.is_empty() {
+        return text;
+    }
+    let code: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut kept = text;
+    let mut printed = std::collections::BTreeSet::new();
+    for named in uses {
+        let stmt = named.stmt();
+        let used: Vec<&str> = named
+            .names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| crate::filters::names_word(&code, name))
+            .collect();
+        let line = if used.is_empty() || printed.contains(&stmt) {
+            String::new()
+        } else if used.len() == named.names.len() {
+            printed.insert(stmt);
+            continue;
+        } else {
+            format!("{}\n", named.line(&used))
+        };
+        kept = kept.replacen(&format!("{stmt}\n"), &line, 1);
+    }
+    kept
 }
 
 /// A list of a view, as [`list_walk`] prints how it reads its entries.

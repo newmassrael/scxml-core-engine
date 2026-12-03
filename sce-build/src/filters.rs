@@ -165,12 +165,20 @@ pub fn register_filters(env: &mut minijinja::Environment, scope: &Arc<DocumentSc
 /// literal that spells the name answers true, which costs the constructor one
 /// local and changes nothing it builds.
 fn reads_name(text: String, name: String) -> bool {
+    names_word(&text, &name)
+}
+
+/// Whether the Rust text `text` names `name` bare: as a whole word, and not a
+/// field, a method or a path segment of something else ([`reads_name`]); a
+/// generated unit imports a name where its code names it so
+/// (`rust_view::keep_named_uses`).
+pub(crate) fn names_word(text: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
     let in_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let bytes = text.as_bytes();
-    text.match_indices(name.as_str()).any(|(at, _)| {
+    text.match_indices(name).any(|(at, _)| {
         let before = at.checked_sub(1).map(|i| bytes[i]);
         let after = bytes.get(at + name.len()).copied();
         !before.is_some_and(|b| in_word(b) || b == b'.' || b == b':') && !after.is_some_and(in_word)

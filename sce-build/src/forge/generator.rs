@@ -18853,6 +18853,9 @@ fn render_codec(
         );
     }
 
+    // The use lines of the view's names, each kept where the unit's text names
+    // what it brings in (`rust_view::keep_named_uses`).
+    let mut view_uses: Vec<rust_view::NamedUse> = Vec::new();
     if matches!(l.lang, crate::generator::Language::Rust) {
         // Codec struct derive line. `Default` is conditional per RFC
         // variant-default-uniformity: codecs whose `<sce:flags>`
@@ -19121,23 +19124,29 @@ fn render_codec(
                 "view_entry_carriers".into(),
                 rust_view::entry_carriers_context(&m.fields),
             );
+            // The names a view's code may name bare: the runtime's list and its
+            // bound where the codec holds a list, and the view of each codec it
+            // imports. Which of them a unit names depends on which forms it
+            // prints (a view its table reads prints no read of its lists), so
+            // each use line is kept where the rendered unit names its name, and
+            // no other (an unused import is refused under `-D warnings`).
+            if m.has_repeat_fields() || m.has_tlv_chain_fields() {
+                view_uses.push(rust_view::NamedUse {
+                    gate: String::new(),
+                    path: "sce_forge_runtime::codec".to_string(),
+                    names: vec!["Bounded".to_string(), "ListView".to_string()],
+                });
+            }
+            view_uses.extend(imports.iter().filter(|i| i.kind == "codec").map(|i| {
+                rust_view::NamedUse {
+                    gate: import_cfgs.get(&i.alias).cloned().unwrap_or_default(),
+                    path: i.module.clone(),
+                    names: vec![format!("{}View", i.type_name)],
+                }
+            }));
             ctx.insert(
-                "has_view_lists".into(),
-                (m.has_repeat_fields() || m.has_tlv_chain_fields()).into(),
-            );
-            // A view imports exactly the views its code names
-            // (`rust_view::named_views`).
-            let named_views = rust_view::named_views(m, imports);
-            let view_imports: Vec<serde_json::Value> = imports
-                .iter()
-                .filter(|i| i.kind == "codec" && named_views.contains(i.alias.as_str()))
-                .map(|i| {
-                    gated_use(&i.alias, format!("use {}::{}View;", i.module, i.type_name)).into()
-                })
-                .collect();
-            ctx.insert(
-                "view_imports".into(),
-                serde_json::Value::Array(view_imports),
+                "view_uses".into(),
+                serde_json::Value::Array(view_uses.iter().map(|u| u.stmt().into()).collect()),
             );
         }
         // Storage-profile parameter for the owned mirror. Every container the
@@ -19549,7 +19558,8 @@ fn render_codec(
         );
     }
 
-    l.render(env, "codec", ctx)
+    let text = l.render(env, "codec", ctx)?;
+    Ok(rust_view::keep_named_uses(text, &view_uses))
 }
 
 /// RFC §synth-5-B variant primitive (item B1): map a variant arm's body alias
