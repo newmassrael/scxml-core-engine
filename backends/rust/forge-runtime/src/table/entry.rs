@@ -29,9 +29,12 @@ use crate::records::{ChainHook, ChainSite, EntryRefused};
 /// its verdict `ChainEntryRefused`.
 pub trait TableHook<'f> {
     /// Whether the scan judges the entries of a chain that states its
-    /// admission before this hook is shown them (docs/adr/0173 decision 5):
-    /// true for a participant of the traffic, false for an observer of it.
-    fn admits(&self) -> bool {
+    /// admission before this hook is shown them (docs/adr/0173 decision 5),
+    /// of the entries of the type whose table's key is `entry`: true for a
+    /// participant of the traffic, false for an observer of it. A hook of
+    /// several chains answers each entry type as its typed hook of that type
+    /// does.
+    fn admits(&self, _entry: &'static TableKey) -> bool {
         true
     }
 
@@ -123,7 +126,8 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
 /// A [`TableHook`] that shows a typed [`ChainHook`] each entry of type `E`:
 /// the hook a read takes from a consumer's typed one, one instance per hook
 /// type and entry type, as a printed read asks one impl of a hook per entry
-/// type it shows. An entry of another type is admitted, as `()` admits it.
+/// type it shows. An entry of another type is admitted, as `()` admits it,
+/// and judged by what its chain admits, as a participant's.
 pub struct ChainHookOf<'h, H, E> {
     hook: &'h mut H,
     entry: PhantomData<fn(&E)>,
@@ -140,8 +144,8 @@ impl<'h, H, E> ChainHookOf<'h, H, E> {
 }
 
 impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<'_, H, E> {
-    fn admits(&self) -> bool {
-        H::ADMITS
+    fn admits(&self, entry: &'static TableKey) -> bool {
+        entry != E::TABLE.key() || H::ADMITS
     }
 
     fn entry(

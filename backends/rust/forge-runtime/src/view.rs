@@ -23,7 +23,10 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use crate::reader::SceReader;
-use crate::table::{FrameBytes, Held, StatedContainer, ROW_INPUTS, SPAN_ARGS_AT, SPAN_COUNT_AT};
+use crate::table::{
+    headed_layout, headed_rest_at, FrameBytes, Held, StatedContainer, ROW_INPUTS, SPAN_ARGS_AT,
+    SPAN_COUNT_AT,
+};
 
 /// How the entries of one list are read: what a walk decodes each entry with, and
 /// how it updates the values it carries from one entry to the next.
@@ -228,9 +231,36 @@ impl<'a, W: ListWalk<K>, const K: usize> IntoIterator for &ListView<'a, W, K> {
 /// as the builder's list of one entry or more defaults to one default entry. A
 /// gated chain needs no default list (its absence is the `Option`'s), so it
 /// stays a [`ListView`] and its view holds no entry.
+///
+/// It is `#[repr(C)]`, the first entry first and the list after it laid out as
+/// a [`ListView`] is, so a codec's table states the place a view holds it in
+/// ([`Held::Headed`], docs/adr/0180, D4).
+#[repr(C)]
 pub struct NonEmptyListView<'a, W: ListWalk<K>, const K: usize> {
     first: W::Entry<'a>,
     rest: ListView<'a, W, K>,
+}
+
+// SAFETY: a list of one entry or more a view reads is laid out as
+// `Held::Headed` of its `K` and its entry's layout says: its first entry,
+// then the list after it, at the offset the walker writes it at, which the
+// build checks here for each list a table states.
+unsafe impl<'a, W: ListWalk<K>, const K: usize> StatedContainer for NonEmptyListView<'a, W, K> {
+    const HELD: Held = {
+        let Held::Span { args } = <ListView<'a, W, K> as StatedContainer>::HELD else {
+            panic!("the list after the first entry is a list a view reads")
+        };
+        let first = core::alloc::Layout::new::<W::Entry<'a>>();
+        let layout = headed_layout(first, args);
+        assert!(
+            core::mem::offset_of!(Self, first) == 0
+                && core::mem::offset_of!(Self, rest) == headed_rest_at(first, args)
+                && layout.size() == core::mem::size_of::<Self>()
+                && layout.align() == core::mem::align_of::<Self>(),
+            "a list of one entry or more a view reads is laid out as its table states"
+        );
+        Held::Headed { args, first }
+    };
 }
 
 impl<'a, W: ListWalk<K>, const K: usize> NonEmptyListView<'a, W, K> {

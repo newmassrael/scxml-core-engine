@@ -198,6 +198,18 @@ pub enum Held {
         /// How many values a walk starts with: the list's `K`.
         args: u8,
     },
+    /// A list of one entry or more a view reads
+    /// ([`crate::view::NonEmptyListView`], `#[repr(C)]`): its first entry,
+    /// a value of the layout `first` read into the place, then the list of the
+    /// entries after it laid out as [`Held::Span`] is, past the first entry at
+    /// the list's alignment. A list a view needs a default of holds its first
+    /// entry, since no list of no bytes is one entry or more.
+    Headed {
+        /// How many values a walk starts with: the list's `K`.
+        args: u8,
+        /// The layout of the first entry, the entry's table's own.
+        first: Layout,
+    },
 }
 
 /// Where a byte string or a text keeps its bytes: a type whose layout this
@@ -253,6 +265,34 @@ pub(crate) const fn span_layout(args: u8) -> Layout {
     }
 }
 
+/// Where the list after the first entry of a list of one entry or more a view
+/// reads ([`Held::Headed`]) is: past its first entry, of the layout `first`,
+/// at the alignment of a list a view reads whose walk starts with `args`
+/// values, as `#[repr(C)]` lays them out.
+pub(crate) const fn headed_rest_at(first: Layout, args: u8) -> usize {
+    let align = span_layout(args).align();
+    (first.size() + align - 1) & !(align - 1)
+}
+
+/// The layout of a list of one entry or more a view reads ([`Held::Headed`])
+/// whose first entry is of the layout `first` and whose walk starts with
+/// `args` values: the first entry, then the list after it, padded to the
+/// greater alignment of the two, as `#[repr(C)]` lays them out.
+pub(crate) const fn headed_layout(first: Layout, args: u8) -> Layout {
+    let rest = span_layout(args);
+    let align = if first.align() > rest.align() {
+        first.align()
+    } else {
+        rest.align()
+    };
+    let end = headed_rest_at(first, args) + rest.size();
+    let size = (end + align - 1) & !(align - 1);
+    match Layout::from_size_align(size, align) {
+        Ok(layout) => layout,
+        Err(_) => panic!("a list a view reads is no larger than a type can be"),
+    }
+}
+
 impl Held {
     /// The layout of the place that holds elements of `element`'s layout this
     /// way; `None` where none can.
@@ -263,6 +303,7 @@ impl Held {
             #[cfg(feature = "alloc")]
             Held::Heap { .. } => Some(raw::HEAP_LAYOUT),
             Held::Span { args } => Some(span_layout(args)),
+            Held::Headed { args, first } => Some(headed_layout(first, args)),
         }
     }
 
@@ -270,7 +311,7 @@ impl Held {
     /// list a view reads, which holds none and reads every one.
     const fn capacity(self) -> u64 {
         match self {
-            Held::Frame | Held::Span { .. } => u64::MAX,
+            Held::Frame | Held::Span { .. } | Held::Headed { .. } => u64::MAX,
             Held::Inline { capacity } => capacity as u64,
             #[cfg(feature = "alloc")]
             Held::Heap { capacity } => capacity as u64,
@@ -280,7 +321,7 @@ impl Held {
     /// Whether the place owns an allocation its drop releases.
     const fn allocates(self) -> bool {
         match self {
-            Held::Frame | Held::Inline { .. } | Held::Span { .. } => false,
+            Held::Frame | Held::Inline { .. } | Held::Span { .. } | Held::Headed { .. } => false,
             #[cfg(feature = "alloc")]
             Held::Heap { .. } => true,
         }
@@ -941,9 +982,9 @@ impl CodecTable {
         while at < rows.len() {
             let row = &rows[at];
             check_row(rows, at, layout);
-            // A list a view reads holds none of its entries, so it owns
-            // nothing an entry would; its entries are still read through their
-            // table, as deep.
+            // A list a view reads holds none of its entries but the first of
+            // one that holds it apart, so it owns nothing another entry would;
+            // its entries are still read through their table, as deep.
             let nested = match row.form {
                 Form::Nested { table, .. } => Some((table, true)),
                 Form::List {
@@ -1353,9 +1394,7 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 held.capacity() >= bound.most || shown,
                 "a list held below its bound has entries the walker's frame holds"
             );
-            if let Held::Span { args } = held {
-                check_span(entry, inputs, args, shown);
-            }
+            check_view_list(entry, inputs, held, shown, bound.least);
         }
         Form::Chain {
             scan, entry, held, ..
@@ -1399,6 +1438,31 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
     while d < row.derive.len() {
         check_derivation(rows, at, row.derive[d]);
         d += 1;
+    }
+}
+
+/// Check a list a view reads of `entry`'s type held as `held` says, each entry
+/// handed `inputs`, `shown` where an entry fits the walker's frame, a list of
+/// `least` entries or more; nothing for a list of another storage. A list that
+/// holds its first entry apart ([`Held::Headed`]) holds it as the entry's
+/// table states it, and is one entry or more.
+const fn check_view_list(entry: &CodecTable, inputs: &[Bits], held: Held, shown: bool, least: u64) {
+    match held {
+        Held::Span { args } => check_span(entry, inputs, args, shown),
+        Held::Headed { args, first } => {
+            check_span(entry, inputs, args, shown);
+            assert!(
+                first.size() == entry.layout.size() && first.align() == entry.layout.align(),
+                "a list a view reads holds its first entry as the entry's table states it"
+            );
+            assert!(
+                least >= 1,
+                "a list a view reads holds its first entry apart where it is one entry or more"
+            );
+        }
+        Held::Frame | Held::Inline { .. } => {}
+        #[cfg(feature = "alloc")]
+        Held::Heap { .. } => {}
     }
 }
 
@@ -1459,9 +1523,11 @@ const fn check_chain(scan: &ChainScanTable, entry: &CodecTable, held: Held) {
         matches!(scan.chain().end, ChainEnd::Flag) || entry.least >= 1,
         "a chain read to the frame's end has entries of a byte or more"
     );
-    if let Held::Span { args } = held {
-        check_span(entry, &[], args, shown);
-    }
+    let least = match scan.chain().end {
+        ChainEnd::Flag => 1,
+        ChainEnd::Frame => 0,
+    };
+    check_view_list(entry, &[], held, shown, least);
 }
 
 /// Check a derivation of the row at `at`.

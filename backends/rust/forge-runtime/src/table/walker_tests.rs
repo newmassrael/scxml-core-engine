@@ -1402,7 +1402,7 @@ fn a_typed_hook_is_shown_the_entries_of_its_type() {
     };
     let mut typed = RefuseNine { shown: 0 };
     let mut hook = ChainHookOf::<_, Pair>::new(&mut typed);
-    assert!(hook.admits());
+    assert!(hook.admits(<Pair as TableType>::TABLE.key()));
     let admitted = Pair { k: 1, v: 0 };
     let refused_pair = Pair { k: 9, v: 0 };
     let other = Octet { b: 9 };
@@ -2157,13 +2157,15 @@ impl<'f, const OBSERVES: bool> ChainHook<'f, Hop> for CountHops<OBSERVES> {
     }
 }
 
-/// The view of `frame` read with a hook that counts what it is shown, its
-/// verdict and the count.
-fn hops_read<const OBSERVES: bool>(frame: &[u8]) -> (Hops<'_>, Result<(), CodecError>, u8) {
+/// The view `V` of `frame` read with a hook that counts what it is shown,
+/// its verdict and the count.
+fn hops_read<'f, V: TableLayout<'f>, const OBSERVES: bool>(
+    frame: &'f [u8],
+) -> (V, Result<(), CodecError>, u8) {
     let mut typed = CountHops::<OBSERVES> { shown: 0 };
     let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
     let mut reader = SceReader::new(frame);
-    let view: Hops<'_> = read_hooked(&mut reader, &mut hook);
+    let view: V = read_hooked(&mut reader, &mut hook);
     (view, reader.verdict(), typed.shown)
 }
 
@@ -2177,7 +2179,7 @@ fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
     assert!(!HOPS.owns(), "a view's chain owns nothing");
 
     let frame = [0x81, 0x10, 0x85, 0x20, 0x02, 0x30, 0xAA];
-    let (view, verdict, shown) = hops_read::<false>(&frame);
+    let (view, verdict, shown) = hops_read::<Hops<'_>, false>(&frame);
     assert_eq!(verdict, Ok(()));
     assert_eq!(shown, 2, "the identity 5 is read past, unshown");
     assert_eq!(view.hops.len(), 3);
@@ -2192,17 +2194,243 @@ fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
     round_trips(&view, &frame);
 
     let mandatory = [0x81, 0x10, 0x45, 0x20, 0xAA];
-    let (view, verdict, shown) = hops_read::<false>(&mandatory);
+    let (view, verdict, shown) = hops_read::<Hops<'_>, false>(&mandatory);
     assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
     assert_eq!((view.hops.len(), shown), (1, 1));
 
     let twice = [0x81, 0x10, 0x01, 0x20, 0xAA];
-    let (_, verdict, _) = hops_read::<false>(&twice);
+    let (_, verdict, _) = hops_read::<Hops<'_>, false>(&twice);
     assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
 
-    let (view, verdict, shown) = hops_read::<true>(&mandatory);
+    let (view, verdict, shown) = hops_read::<Hops<'_>, true>(&mandatory);
     assert_eq!(verdict, Ok(()));
     assert_eq!((view.hops.len(), shown), (2, 2));
+}
+
+// The table hook of a typed hook answers what it admits for the entries of
+// its type alone: an entry of another type is judged as a participant's.
+#[test]
+fn a_typed_hook_answers_what_it_admits_for_its_own_entries() {
+    let mut observer = CountHops::<true> { shown: 0 };
+    let observing = ChainHookOf::<_, Hop>::new(&mut observer);
+    assert!(!observing.admits(<Hop as TableType>::TABLE.key()));
+    assert!(observing.admits(<Pair as TableType>::TABLE.key()));
+    let mut participant = CountHops::<false> { shown: 0 };
+    let participating = ChainHookOf::<_, Hop>::new(&mut participant);
+    assert!(participating.admits(<Hop as TableType>::TABLE.key()));
+}
+
+/// A list of one tick or more a view reads, its first held apart.
+type TickRun<'f> = crate::view::NonEmptyListView<'f, TickWalk, 0>;
+
+/// A view of a count, one tick to three, and a tail.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Ticked<'f> {
+    count: u8,
+    ticks: TickRun<'f>,
+    tail: u8,
+}
+
+const TICKED_COUNT: [Derivation; 1] = [Derivation {
+    shift: 0,
+    width: 8,
+    from: DerivedFrom::Count(1),
+}];
+const TICKED_ROWS: [CodecRow; 3] = [
+    CodecRow::new(
+        offset_of!(Ticked<'static>, count),
+        fixed(1, Order::Big, u8::SCALAR),
+    )
+    .keeping(0)
+    .deriving(&TICKED_COUNT),
+    CodecRow::new(
+        offset_of!(Ticked<'static>, ticks),
+        Form::List {
+            entry: &TICK,
+            count: kept(0),
+            bound: Bound::new(1, 3),
+            held: <TickRun<'static> as StatedContainer>::HELD,
+            inputs: &[],
+        },
+    ),
+    CodecRow::new(
+        offset_of!(Ticked<'static>, tail),
+        fixed(1, Order::Big, u8::SCALAR),
+    ),
+];
+const TICKED: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Ticked",
+        form: TableForm::View,
+    },
+    size_of::<Ticked<'static>>(),
+    align_of::<Ticked<'static>>(),
+    &TICKED_ROWS,
+);
+impl Sealed for Ticked<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for Ticked<'_> {
+    const TABLE: &'static CodecTable = &TICKED;
+}
+// SAFETY: the list's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for Ticked<'f> {}
+
+// A list of one entry or more a view reads holds its first entry in place and
+// the list after it as the frame's bytes past it, and is written back as the
+// bytes it was read from; a count of none, or past its bound, is refused.
+#[test]
+fn a_list_of_one_entry_or_more_a_view_reads_holds_its_first_apart() {
+    assert_eq!(
+        <TickRun<'static> as StatedContainer>::HELD,
+        Held::Headed {
+            args: 0,
+            first: core::alloc::Layout::new::<Tick>(),
+        }
+    );
+    assert!(TICKED.decodable(), "a view's list is read from a frame");
+    let frame = [2, 5, 6, 9];
+    let mut reader = SceReader::new(&frame);
+    let view: Ticked<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(view.ticks.len(), 2);
+    assert_eq!(view.ticks.first(), &Tick { v: 5 });
+    assert_eq!(view.ticks.get(1), Some(Tick { v: 6 }));
+    assert_eq!(view.tail, 9);
+    round_trips(&view, &frame);
+
+    let mut reader = SceReader::new(&[1, 5, 9]);
+    let view: Ticked<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(view.ticks.len(), 1);
+    round_trips(&view, &[1, 5, 9]);
+
+    let mut reader = SceReader::new(&[0, 9]);
+    let view: Ticked<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::NeedMoreBytes));
+    assert_eq!(view.ticks.first(), &Tick { v: 0 });
+
+    let mut reader = SceReader::new(&[2, 5]);
+    let view: Ticked<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::NeedMoreBytes));
+    assert_eq!(view.ticks.len(), 1);
+
+    let mut reader = SceReader::new(&[4, 1, 2, 3, 4, 9]);
+    let _: Ticked<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::TooManyElements));
+
+    // A list after the first entry whose run lacks its count, which no scan
+    // made, is refused by the write.
+    let value = Ticked {
+        count: 2,
+        ticks: TickRun::from_scan(Ticks::new(&[5], 2, [])).expect("the first entry reads"),
+        tail: 9,
+    };
+    assert_eq!(refused(&value), CodecError::InconsistentSource);
+}
+
+/// A chain of one entry or more a view reads, its first held apart.
+type HopRun<'f> = crate::view::NonEmptyListView<'f, HopWalk, 0>;
+
+/// A view of a number, a chain of one entry or more that states what it
+/// admits, and a byte after it.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Hopped<'f> {
+    lead: u16,
+    hops: HopRun<'f>,
+    tail: u8,
+}
+
+const HOPPED_ROWS: [CodecRow; 3] = [
+    CodecRow::new(
+        offset_of!(Hopped<'static>, lead),
+        fixed(2, Order::Big, u16::SCALAR),
+    ),
+    CodecRow::new(
+        offset_of!(Hopped<'static>, hops),
+        Form::Chain {
+            scan: &EXTS_SCAN,
+            admit: Some(&EXTS_ADMIT),
+            entry: &HOP,
+            held: <HopRun<'static> as StatedContainer>::HELD,
+        },
+    ),
+    CodecRow::new(
+        offset_of!(Hopped<'static>, tail),
+        fixed(1, Order::Big, u8::SCALAR),
+    ),
+];
+const HOPPED: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Hopped",
+        form: TableForm::View,
+    },
+    size_of::<Hopped<'static>>(),
+    align_of::<Hopped<'static>>(),
+    &HOPPED_ROWS,
+);
+impl Sealed for Hopped<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for Hopped<'_> {
+    const TABLE: &'static CodecTable = &HOPPED;
+}
+// SAFETY: the chain's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for Hopped<'f> {}
+
+// A chain closed by a flag a view reads holds its first entry in place, judged
+// by what the chain admits as each entry after it is, and is written back as
+// the bytes it was read from, the flag set on each entry but the last. A frame
+// refused before the chain reads no entry, its first the values a total read
+// answers.
+#[test]
+fn a_chain_of_one_entry_or_more_a_view_reads_holds_its_first_apart() {
+    let frame = [0, 7, 0x81, 0x10, 0x85, 0x20, 0x02, 0x30, 0xAA];
+    let (view, verdict, shown) = hops_read::<Hopped<'_>, false>(&frame);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(shown, 2, "the identity 5 is read past, unshown");
+    assert_eq!(view.hops.len(), 3);
+    assert_eq!(
+        view.hops.first(),
+        &Hop {
+            header: 0x81,
+            value: 0x10
+        }
+    );
+    assert_eq!(
+        view.hops.get(2),
+        Some(Hop {
+            header: 0x02,
+            value: 0x30
+        })
+    );
+    assert_eq!(view.tail, 0xAA);
+    round_trips(&view, &frame);
+
+    let single = [0, 7, 0x01, 0x10, 0xAA];
+    let (view, verdict, _) = hops_read::<Hopped<'_>, false>(&single);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(view.hops.len(), 1);
+    round_trips(&view, &single);
+
+    // The first entry, of an identity the chain does not know and marked
+    // mandatory, is refused as any entry is.
+    let (_, verdict, shown) = hops_read::<Hopped<'_>, false>(&[0, 7, 0x45, 0x20, 0xAA]);
+    assert_eq!((verdict, shown), (Err(CodecError::ChainEntryRefused), 0));
+
+    let (view, verdict, shown) = hops_read::<Hopped<'_>, false>(&[0]);
+    assert_eq!(verdict, Err(CodecError::NeedMoreBytes));
+    assert_eq!(shown, 0);
+    assert_eq!(view.hops.len(), 1);
+    assert_eq!(
+        view.hops.first(),
+        &Hop {
+            header: 0,
+            value: 0
+        }
+    );
 }
 
 // ── variants ────────────────────────────────────────────────────────────────

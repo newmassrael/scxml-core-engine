@@ -57,7 +57,7 @@ pub use self::layout::{
     place_is, FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
     StatedScalar, StatedString, StatesBytes, StatesList, StatesStr, TableLayout, TableType,
 };
-pub(crate) use self::rows::span_layout;
+pub(crate) use self::rows::{headed_layout, headed_rest_at, span_layout};
 pub use self::rows::{
     ArmBody, ArmRow, Bound, BuiltArm, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form,
     Held, Order, Otherwise, Presence, Scalar, StringHeld, TableForm, TableKey, VariantRows,
