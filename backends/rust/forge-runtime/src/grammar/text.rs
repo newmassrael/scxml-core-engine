@@ -30,7 +30,9 @@ pub use super::Step;
 pub use sce_rust_regexp::{StateId, Table};
 
 /// The number of a terminal of a plan: a token or a literal of the grammar.
-pub type Terminal = u16;
+/// The numbers of a plan's terminals, nodes, points and sites are `u32`, which
+/// no grammar a build can expand passes, so no plan is refused for its size.
+pub type Terminal = u32;
 
 /// The terminal a scanner reads where the text ends, at a point the end is
 /// expected at.
@@ -45,7 +47,7 @@ pub struct Plan<S: 'static> {
     /// Every point; a node names the point it reads at by its index here.
     pub points: &'static [Point<S>],
     /// The node the text is read by, which ends where the text does.
-    pub root: u16,
+    pub root: u32,
     /// The most steps a place a refusal names holds: the length `steps` is
     /// held to.
     pub depth: usize,
@@ -88,35 +90,35 @@ pub struct Tabulated {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Node {
     /// Each part in its order.
-    Seq(&'static [u16]),
+    Seq(&'static [u32]),
     /// A terminal read and bound to nothing.
-    Literal { point: u16, terminal: Terminal },
+    Literal { point: u32, terminal: Terminal },
     /// A terminal read and its text handed to the binder at `site`.
     Token {
-        point: u16,
+        point: u32,
         terminal: Terminal,
-        site: u16,
+        site: u32,
     },
     /// A member of a record, read by `body`: its name is the step a refusal
     /// inside it names it by.
-    Field { member: &'static str, body: u16 },
+    Field { member: &'static str, body: u32 },
     /// A value that is there when the next terminal is among `starts`, begun
     /// at `site`.
     Optional {
-        point: u16,
+        point: u32,
         starts: &'static [Terminal],
-        site: u16,
-        body: u16,
+        site: u32,
+        body: u32,
     },
     /// A list of elements each read by its body.
     List(List),
     /// One alternative of several, chosen by the next terminal.
     Choice {
-        point: u16,
+        point: u32,
         alternatives: &'static [Alternative],
     },
     /// The end of the text.
-    End { point: u16 },
+    End { point: u32 },
 }
 
 /// A list: an element is begun at `site` and read by `body`, each step to it
@@ -127,13 +129,13 @@ pub enum Node {
 /// elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct List {
-    pub first: u16,
-    pub next: u16,
+    pub first: u32,
+    pub next: u32,
     pub starts: &'static [Terminal],
     pub prefix: Option<Terminal>,
     pub separator: Option<Terminal>,
-    pub site: u16,
-    pub body: u16,
+    pub site: u32,
+    pub body: u32,
     pub min: usize,
     pub max: usize,
 }
@@ -144,8 +146,8 @@ pub struct List {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Alternative {
     pub starts: &'static [Terminal],
-    pub site: Option<u16>,
-    pub body: u16,
+    pub site: Option<u32>,
+    pub body: u32,
 }
 
 /// Why a read was refused, as the codes of `sce:std/lift/refusal_code.scxml`
@@ -196,11 +198,11 @@ impl Fault {
 /// codec's type, one arm for each site of the plan.
 pub trait Bind {
     /// The text of a token read at `site`, converted into the place it binds.
-    fn token(&mut self, site: u16, lexeme: &str) -> Result<(), Fault>;
+    fn token(&mut self, site: u32, lexeme: &str) -> Result<(), Fault>;
 
     /// The value at `site` begun: an option made present, a list's element
     /// added, or a union's case or an enum's variant chosen.
-    fn begin(&mut self, site: u16) -> Result<(), Fault>;
+    fn begin(&mut self, site: u32) -> Result<(), Fault>;
 }
 
 /// A read refused: its code, the offset of the byte it is at, the place in the
@@ -449,9 +451,9 @@ impl<S: StateId + 'static, B: Bind + ?Sized> Walk<'_, '_, S, B> {
         self.depth += 1;
     }
 
-    fn node(&mut self, id: u16) -> Result<(), Stop> {
+    fn node(&mut self, id: u32) -> Result<(), Stop> {
         let nodes = self.nodes;
-        let Some(node) = nodes.get(usize::from(id)) else {
+        let Some(node) = nodes.get(id as usize) else {
             disagrees();
         };
         match node {
@@ -552,14 +554,14 @@ impl<S: StateId + 'static, B: Bind + ?Sized> Walk<'_, '_, S, B> {
         Ok(())
     }
 
-    fn begin(&mut self, site: u16, offset: usize) -> Result<(), Stop> {
+    fn begin(&mut self, site: u32, offset: usize) -> Result<(), Stop> {
         let begun = self.bind.begin(site);
         begun.map_err(|fault| self.stop(fault.code, offset, fault.bound))
     }
 
     /// The next token, `terminal`, taken: refused as [`Code::Unexpected`] where
     /// the next is another.
-    fn take(&mut self, point: u16, terminal: Terminal) -> Result<Lexeme, Stop> {
+    fn take(&mut self, point: u32, terminal: Terminal) -> Result<Lexeme, Stop> {
         let lexeme = self.peek(point)?;
         if lexeme.terminal != terminal {
             return Err(self.stop(Code::Unexpected, lexeme.start, None));
@@ -573,12 +575,12 @@ impl<S: StateId + 'static, B: Bind + ?Sized> Walk<'_, '_, S, B> {
     /// longest stretch from `at` one of its terminals reads, else the end where
     /// the text ends and may end here, else a refusal at `at`. Every terminal
     /// reads at least one byte (D2, item 1).
-    fn peek(&mut self, point: u16) -> Result<Lexeme, Stop> {
+    fn peek(&mut self, point: u32) -> Result<Lexeme, Stop> {
         if let Some(lexeme) = self.ahead {
             return Ok(lexeme);
         }
         let points = self.points;
-        let Some(point) = points.get(usize::from(point)) else {
+        let Some(point) = points.get(point as usize) else {
             disagrees();
         };
         let text = self.text.as_bytes();

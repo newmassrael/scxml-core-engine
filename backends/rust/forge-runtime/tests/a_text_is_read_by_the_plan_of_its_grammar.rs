@@ -69,16 +69,16 @@ const EXPRESSIONS: [(Terminal, &str); 6] = [
 ];
 
 // The sites the binder writes at.
-const MAJOR: u16 = 0;
-const MINOR: u16 = 1;
-const PATCH: u16 = 2;
-const PRE: u16 = 3;
-const NUMERIC: u16 = 4;
-const NUMERIC_NUMBER: u16 = 5;
-const TEXTUAL: u16 = 6;
-const TEXTUAL_TEXT: u16 = 7;
-const BUILD: u16 = 8;
-const BUILD_TEXT: u16 = 9;
+const MAJOR: u32 = 0;
+const MINOR: u32 = 1;
+const PATCH: u32 = 2;
+const PRE: u32 = 3;
+const NUMERIC: u32 = 4;
+const NUMERIC_NUMBER: u32 = 5;
+const TEXTUAL: u32 = 6;
+const TEXTUAL_TEXT: u32 = 7;
+const BUILD: u32 = 8;
+const BUILD_TEXT: u32 = 9;
 
 type Text = SceString<8, Inline>;
 
@@ -107,7 +107,7 @@ impl Version {
 }
 
 impl Bind for Version {
-    fn token(&mut self, site: u16, lexeme: &str) -> Result<(), Fault> {
+    fn token(&mut self, site: u32, lexeme: &str) -> Result<(), Fault> {
         match site {
             MAJOR => self.major = decimal(lexeme)?,
             MINOR => self.minor = decimal(lexeme)?,
@@ -129,7 +129,7 @@ impl Bind for Version {
         Ok(())
     }
 
-    fn begin(&mut self, site: u16) -> Result<(), Fault> {
+    fn begin(&mut self, site: u32) -> Result<(), Fault> {
         match site {
             PRE => {
                 if self.pre.push(Identifier::Numeric(0)).is_err() {
@@ -156,7 +156,7 @@ fn scanner(expected: &[Terminal]) -> (Table<'static, u32>, &'static [Terminal]) 
     let automata: Vec<(Terminal, Dfa)> = expected
         .iter()
         .map(|&terminal| {
-            let (_, expression) = EXPRESSIONS[usize::from(terminal)];
+            let (_, expression) = EXPRESSIONS[terminal as usize];
             let dfa = Compiled::new(expression, 256)
                 .expect("an I-Regexp")
                 .deterministic(Test::Matches, 4096)
@@ -224,7 +224,7 @@ fn plan(tabulate: impl Fn(usize, &[Terminal]) -> bool) -> Plan<u32> {
         (&[], true),
     ];
     let [number, dot, pre_first, identifier, pre_next, build_first, build_identifier, build_next, end] =
-        [0u16, 1, 2, 3, 4, 5, 6, 7, 8];
+        [0u32, 1, 2, 3, 4, 5, 6, 7, 8];
     let mut points = Vec::new();
     let (mut states_before, mut index) = (0, 0);
     for (at, (terminals, ends_here)) in expected.iter().enumerate() {
@@ -257,9 +257,9 @@ fn plan(tabulate: impl Fn(usize, &[Terminal]) -> bool) -> Plan<u32> {
     let mut nodes = Vec::new();
     let mut add = |node: Node| {
         nodes.push(node);
-        (nodes.len() - 1) as u16
+        (nodes.len() - 1) as u32
     };
-    let field = |add: &mut dyn FnMut(Node) -> u16, member: &'static str, site: u16| {
+    let field = |add: &mut dyn FnMut(Node) -> u32, member: &'static str, site: u32| {
         let token = add(Node::Token {
             point: number,
             terminal: NUMBER,
