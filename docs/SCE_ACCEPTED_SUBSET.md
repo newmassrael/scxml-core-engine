@@ -3895,7 +3895,12 @@ C, C++, Kotlin, Rust, Go and Python, and forge expressions read them by
 name. Each is held to one grammar, the **code identifier**: an ASCII
 letter or `_`, then ASCII letters, digits or `_`. A reference through a
 record (`header.S`, `telemetry.reset`) is code identifiers joined by
-`.`. The `target` of a statechart's `<sce:append>`, `<sce:put>`, `<sce:remove>`
+`.`. So is the name of a `<sce:action>` of a statechart that imports a seam
+(§2.11, docs/adr/0170, the amendment of order step 6, item 8),
+`<alias>.<operation>`: a reference through the import to an operation the
+seam declares, each part a code identifier; that it names one imported seam
+and one operation of it is `validation/seam-call`'s. In a statechart that
+imports no seam an action's name is one code identifier. The `target` of a statechart's `<sce:append>`, `<sce:put>`, `<sce:remove>`
 and `<sce:clear>` is a place (docs/adr/0108, D12): a code identifier followed by
 `.field` steps, each a code identifier, and `[key]` steps, each an expression
 judged as one where the statement is judged (`slots[k]`, `rows[peer].tags`). A

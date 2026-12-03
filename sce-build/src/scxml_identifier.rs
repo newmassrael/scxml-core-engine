@@ -262,6 +262,8 @@ pub const SCE_IDENTIFIER_ATTRIBUTES: &[(&str, &str, Grammar)] = &[
     ("fold", "as", Grammar::CodeIdentifier),
     ("helper", "name", Grammar::CodeIdentifier),
     ("extern", "name", Grammar::CodeIdentifier),
+    // A host action. In a statechart that imports a seam an action names an
+    // operation through the import, a path (`grammar_of`).
     ("action", "name", Grammar::CodeIdentifier),
     ("arg", "name", Grammar::CodeIdentifier),
     // An algorithm's parameter: a name in the same function as its variables,
@@ -507,6 +509,22 @@ fn grammar_of(dialect: Dialect, node: &roxmltree::Node, attr: &str) -> Option<Gr
                 && matches!(element, "append" | "put" | "remove" | "clear")
             {
                 return Some(Grammar::CodePlace);
+            }
+            // A statechart that imports a seam calls every `<sce:action>`
+            // through one, by `<alias>.<operation>` (docs/adr/0170, the
+            // amendment of order step 6, item 8): a reference through the
+            // import to an operation the seam declares, so each part is a code
+            // identifier, and each is refused a reserved word where it is
+            // declared, the alias by its import and the operation by its seam.
+            // That the name is one alias and one operation of it is the judge
+            // of seam calls' (`validation/seam-call`), which names what the
+            // call cannot be.
+            if dialect == Dialect::Statechart
+                && element == "action"
+                && attr == "name"
+                && imports_a_seam(node)
+            {
+                return Some(Grammar::CodePath);
             }
             SCE_IDENTIFIER_ATTRIBUTES
         }
@@ -1060,6 +1078,25 @@ fn in_a_seam(node: &roxmltree::Node) -> bool {
         .root_element()
         .attribute((crate::forge::model::SCE_NAMESPACE, "kind"))
         == Some(crate::forge::model::ForgeKind::Seam.as_attr())
+}
+
+/// Whether the `<scxml>` that owns `node` imports a seam: a child
+/// `<sce:import kind="seam">` of it (docs/adr/0170, the amendment of order
+/// step 6, item 1), judged by the nearest `<scxml>` as its data model is.
+fn imports_a_seam(node: &roxmltree::Node) -> bool {
+    node.ancestors()
+        .find(|a| {
+            a.tag_name().name() == "scxml"
+                && a.tag_name().namespace() == Some(crate::model::SCXML_NAMESPACE)
+        })
+        .is_some_and(|scxml| {
+            scxml.children().any(|child| {
+                child.tag_name().name() == "import"
+                    && child.tag_name().namespace() == Some(crate::forge::model::SCE_NAMESPACE)
+                    && child.attribute("kind")
+                        == Some(crate::forge::model::ForgeKind::Seam.as_attr())
+            })
+        })
 }
 
 /// Whether the `<scxml>` that owns `node` declares `datamodel="sce-static"`.

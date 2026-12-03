@@ -28,8 +28,9 @@
 //!   calls it through the host's checked caller, raises the breach on its
 //!   internal queue and ends the block, and its internal queue is sized for
 //!   that breach. Each name and shape such an action cannot have is refused as
-//!   `validation/seam-call`, and a no_std Rust machine refuses the import
-//!   (items 5 and 8).
+//!   `validation/seam-call`, each part of its name is held to the code
+//!   identifier grammar, and a no_std Rust machine refuses the import (items 5
+//!   and 8).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -358,6 +359,41 @@ fn what_an_action_cannot_call_is_refused_on_the_action() {
             "{action}: refused as validation/seam-call with `{said}`:\n{out}"
         );
     }
+}
+
+/// Item 8: the name of an action of a statechart that imports a seam is a
+/// qualified name, `<alias>.<operation>`, and each part is held to the code
+/// identifier grammar (docs/SCE_ACCEPTED_SUBSET.md §2.14) at parse, on the
+/// action's own row; in a statechart that imports no seam the name is one
+/// code identifier, as every host action's is. Red if the sweep holds a seam
+/// action's name as one identifier, so that every call of a seam is refused,
+/// or if it stops holding its parts, so that a name no target can spell
+/// reaches the generated call.
+#[test]
+fn each_part_of_an_actions_qualified_name_is_a_code_identifier() {
+    for (name, token) in [
+        ("stock.re-lease", "re-lease"),
+        ("stock.", ""),
+        ("st0ck!.release", "st0ck!"),
+    ] {
+        let action = format!(r#"<sce:action name="{name}" effect="notice"/>"#);
+        let (ok, out) = run(&["check"], &actor(&action));
+        assert!(
+            !ok && out.contains("\"code\":\"validation/malformed-code-identifier\"")
+                && out.contains(&format!("'{token}' is not a valid code identifier")),
+            "{name}: refused for its part `{token}`:\n{out}"
+        );
+    }
+    let import = r#"  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+"#;
+    let unimported = actor(RELEASE).replace(import, "");
+    assert_ne!(unimported, actor(RELEASE), "the import was taken out");
+    let (ok, out) = run(&["check"], &unimported);
+    assert!(
+        !ok && out.contains("\"code\":\"validation/malformed-code-identifier\"")
+            && out.contains("'stock.release' is not a valid code identifier"),
+        "a dotted action of a statechart that imports no seam is one identifier:\n{out}"
+    );
 }
 
 /// Item 8: an argument of an action is held to its parameter's type where it
