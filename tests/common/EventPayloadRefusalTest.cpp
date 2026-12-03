@@ -220,14 +220,23 @@ TEST(EventPayloadRefusal, EveryCodeIsTheVariantTheStandardEnumDeclares) {
          at = document.find("<sce:variant ", at + 1)) {
         ++declared;
     }
-    // The fourteen codes, tooFew the last (docs/adr/0086, section 15.11).
-    EXPECT_EQ(declared, 14u);
-    for (unsigned number = 1; number <= 14u; ++number) {
-        const auto code = static_cast<RefusalCode>(number);
-        const std::string variant = "<sce:variant name=\"" + std::string(Refusal::codeName(code)) + "\" value=\"" +
-                                    std::to_string(number) + "\"/>";
+    // The numbers are not dense (15 to 18 are no code's), so the codes are the numbers up
+    // to notInLanguage, the last, that this runtime names.
+    const auto last = static_cast<unsigned>(RefusalCode::NotInLanguage);
+    size_t named = 0;
+    for (unsigned number = 1; number <= last; ++number) {
+        const std::string name = Refusal::codeName(static_cast<RefusalCode>(number));
+        if (name.empty()) {
+            continue;
+        }
+        ++named;
+        // A variant a later revision declares carries its sce:since after the number, so
+        // the number is matched up to its quote.
+        const std::string variant = "<sce:variant name=\"" + name + "\" value=\"" + std::to_string(number) + "\"";
         EXPECT_NE(document.find(variant), std::string::npos) << variant;
     }
+    EXPECT_EQ(declared, named);
+    EXPECT_EQ(declared, 15u);
 }
 
 // RFC 6901: `/` before each token, `~` written `~0` and `/` written `~1`, `~` escaped

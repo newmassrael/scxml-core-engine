@@ -42,6 +42,12 @@ enum class RefusalCode : uint8_t {
     NulInText = 13,
     /** A list short of the lower count its type states (docs/adr/0086, section 15) */
     TooFew = 14,
+    /**
+     * A value with no text in the language a print writes, as a float that is not finite
+     * has no JSON number (docs/adr/0185, section D4). No lift answers it; the numbers 15
+     * to 18 are no code's.
+     */
+    NotInLanguage = 19,
 };
 
 /**
@@ -113,12 +119,39 @@ public:
 
     /** @brief The name the enum declares `code` by (`notJson`); empty for a number it does not declare */
     static const char *codeName(RefusalCode code) {
-        static const char *const names[] = {
-            "",          "notJson",    "notObject", "tooDeep", "missing",        "nullNotOptional", "wrongKind",
-            "badNumber", "outOfRange", "tooLong",   "tooMany", "unknownVariant", "notByteText",     "nulInText",
-            "tooFew"};
-        const auto number = static_cast<size_t>(code);
-        return number < sizeof(names) / sizeof(names[0]) ? names[number] : "";
+        switch (code) {
+        case RefusalCode::NotJson:
+            return "notJson";
+        case RefusalCode::NotObject:
+            return "notObject";
+        case RefusalCode::TooDeep:
+            return "tooDeep";
+        case RefusalCode::Missing:
+            return "missing";
+        case RefusalCode::NullNotOptional:
+            return "nullNotOptional";
+        case RefusalCode::WrongKind:
+            return "wrongKind";
+        case RefusalCode::BadNumber:
+            return "badNumber";
+        case RefusalCode::OutOfRange:
+            return "outOfRange";
+        case RefusalCode::TooLong:
+            return "tooLong";
+        case RefusalCode::TooMany:
+            return "tooMany";
+        case RefusalCode::UnknownVariant:
+            return "unknownVariant";
+        case RefusalCode::NotByteText:
+            return "notByteText";
+        case RefusalCode::NulInText:
+            return "nulInText";
+        case RefusalCode::TooFew:
+            return "tooFew";
+        case RefusalCode::NotInLanguage:
+            return "notInLanguage";
+        }
+        return "";
     }
 
     /**

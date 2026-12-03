@@ -1,6 +1,6 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "4b658fc",
+  "embed_version": "98eae44",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
   "symbol_count": 831,
@@ -241,7 +241,8 @@
         "UnknownVariant",
         "NotByteText",
         "NulInText",
-        "TooFew"
+        "TooFew",
+        "NotInLanguage"
       ]
     },
     {
