@@ -479,7 +479,7 @@ impl<S: StateId + 'static, B: Bind + ?Sized> Walk<'_, '_, S, B> {
                 taken.map_err(|fault| self.stop(fault.code, lexeme.start, fault.bound))
             }
             Node::Field { member, body } => {
-                self.enter(Step::Member(*member));
+                self.enter(Step::Member(member));
                 self.node(*body)?;
                 self.depth -= 1;
                 Ok(())

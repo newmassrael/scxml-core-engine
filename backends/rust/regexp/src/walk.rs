@@ -329,7 +329,7 @@ impl<'a, 'w, S: StateId> Tabulation<'a, 'w, S> {
         text: &'a [u8],
         storage: &'w mut [u8],
     ) -> Result<Self, Shortage> {
-        let mut walk = Self::resume(table, text, storage)?;
+        let walk = Self::resume(table, text, storage)?;
         walk.failed.fill(0);
         Ok(walk)
     }
