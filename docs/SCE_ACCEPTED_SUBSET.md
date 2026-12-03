@@ -7445,6 +7445,28 @@ the algorithm's own. `scenarios/static_list_assign.json` holds all of this on ev
 engine that runs the model, the Interpreter included, which holds the same bound
 through the library its lowered document installs.
 
+**A text or a byte string an algorithm returns.** `<assign location="key"
+expr="KeyOf(raw)"/>` replaces the `string[N]` variable `key` with the text the
+imported algorithm returns (`<sce:return type="string[M]"/>`), and a `bytes[N]`
+variable takes a `bytes[M]` return the same way (docs/adr/0184, D1). The call is
+the whole of the expression, as a returned list's is: not an operand, not a guard,
+not an argument, not a `<log>`'s value, and a variable of the other kind or a
+record's field does not take it; each of those is `expression/unsupported-construct`.
+The variable holds every byte the call may return: `M` above `N` is refused where
+the document is built, naming both. The algorithm need not declare `may-fail`: the
+bound `M` is the return's type, and a call that fails, by that bound or by a failure
+the algorithm declares, is a failed statement, the variable left as it was and
+`error.execution` raised. A byte string parameter is handed the byte string a
+variable holds, as the view the parameter takes, as a text parameter is (D2). Rust
+lowers such a call: it hands the algorithm an empty `SceString<M, SceStorage>` or
+`SceBytes<M, SceStorage>` in the machine's storage, which the algorithm writes, and
+lends a byte string by `&` as `&[u8]`. Every other backend and the Interpreter
+refuse the document by name (`generate/unsupported-feature`, "`KeyOf(…)`: an
+imported algorithm that returns a text has no kotlin lowering of the call yet")
+until they lower it (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`).
+`sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs` holds the rule,
+each refusal and what Rust lowers the call to.
+
 **A bound a deployment chooses: `sce:limit`.** The number a document writes is the
 bound it is built with, and a build that has to hold more (a team's calendar on a
 server, where a room on a microcontroller holds a few) cannot edit one file and
@@ -7768,10 +7790,12 @@ the transition is on — and not by an expression that computes one
 other slots are scalar expressions as in any call, a text among them handed on as the
 view the algorithm's own parameter takes (`&str` in Rust, `const std::string&` in
 C++). A call of such an algorithm is refused for a backend, naming the slot, where the
-slot is a byte string parameter, a list of texts or byte strings, or a text or a byte
-string the algorithm returns; until 2026-11-23 a text parameter was refused too, under
-a message that named the list. What the algorithm returns is a
-number, or a record or a list that the call hands over whole: an `<assign>` to a
+slot is a list of texts or byte strings; until 2026-11-23 a text parameter was refused
+too, under a message that named the list. A byte string parameter and a text or a byte
+string the algorithm returns are taken as they are beside scalars alone (A text or a
+byte string an algorithm returns, above), on the backends that lower them, and refused
+by name on every other. What the algorithm returns is a
+number, a text or a byte string, or a record or a list that the call hands over whole: an `<assign>` to a
 variable of that record or list is the only place one is taken; it is no operand,
 no field read (`Bump(total, 1).count`), no host action's argument.
 

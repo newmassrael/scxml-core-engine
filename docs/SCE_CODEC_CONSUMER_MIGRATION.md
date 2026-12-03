@@ -5083,3 +5083,24 @@ text.
   destination its caller holds and no algorithm's body hands it on Rust yet"), and so is its call of an algorithm
   that returns a byte string, which did not compile before. Move the call to the host, which holds the destination.
 - `sce_portable_bytes::SceString` gains `assign_str` and `clear`, and `ListStorage` gains `empty_text`.
+
+## A Rust statechart takes the text or the byte string an algorithm returns (ADR 0184, D1 and D2)
+
+Landing: the commits that add this section. No committed generated tree changes: no committed statechart makes such a
+call.
+
+- **Rust lowers the call the previous section refused.** `<assign location="key" expr="KeyOf(raw)"/>`, with `key` a
+  `string[N]` and `KeyOf` returning `string[M]` (or both byte strings), hands the algorithm an empty
+  `SceString<M, SceStorage>` (`SceBytes<M, SceStorage>`) in the machine's storage and stores the text into `key`
+  once the call has written it. A call that fails leaves `key` as it was and raises `error.execution`. A `bytes`
+  parameter is lent the byte string the variable holds, as `&[u8]`. Every other lane and the Interpreter refuse the
+  document by the same words as before, naming the lane.
+- **The checker holds where the call stands, on every lane.** `M` above `N` is refused where the document is built
+  (`expression/unsupported-construct`, "`KeyOf` may return a text of M bytes, and `key` holds at most N"), and so
+  is the call anywhere but the whole of an `<assign>` to a variable of its kind: an operand, a guard, an argument, a
+  `<log>`'s value ("the text `KeyOf` returns, used as a value"), a variable of the other kind or a record's field.
+  A document that wrote one of these was refused on every lane already by the previous section's refusal; it is
+  refused by the checker now, at the expression.
+- A call through an adapter (the algorithm also takes a record, a list or a value of an enum) is lowered the same
+  way: the adapter holds the destination and answers the text. A list of texts or byte strings is still refused,
+  "`F(…)`: its parameter N (a list of texts) crosses no Rust adapter yet".

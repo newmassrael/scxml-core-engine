@@ -2400,9 +2400,10 @@ pub(crate) fn host_param_type(lang: crate::generator::Language, ty: &EntryType) 
 /// `ty` with: the one spelling [`algorithm_param_type`] gives every algorithm's
 /// signature, for a statechart's adapter that hands such a parameter on as it is
 /// (`forge::static_lowering`, an `AdapterParam::Scalar`). A text is the view
-/// the algorithm takes (`&str` in Rust, `const std::string&` in C++), so the
-/// argument the call site spells for the algorithm's own signature is the one
-/// the adapter takes. Not for a value of an enum, which an adapter crosses into
+/// the algorithm takes (`&str` in Rust, `const std::string&` in C++), and so
+/// is a byte string (`&[u8]` in Rust, docs/adr/0184, D2), so the argument the
+/// call site spells for the algorithm's own signature is the one the adapter
+/// takes. Not for a value of an enum, which an adapter crosses into
 /// the enum document's type.
 pub(crate) fn algorithm_scalar_param_type(
     lang: crate::generator::Language,

@@ -3,18 +3,21 @@
 
 //! A `sce-static` statechart that calls an imported algorithm returning a
 //! text (`string[N]`) or a byte string (`bytes[N]`), or taking a byte string,
-//! on every lane.
+//! on every lane (docs/adr/0184).
 //!
 //! The checker judges such a call alike on every lane: the text returned is
-//! assigned to a variable of its type, the byte string handed over is a
-//! variable of the statechart's. No lane lowers the call yet
-//! (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`), and each refuses the
-//! document by one refusal naming the callee and the slot
-//! (`static_lowering::text_call_unlowered`, `generate/unsupported-feature`),
-//! asked where its lowering of the document begins. Before it, Rust generated a
-//! machine whose call of a `bytes[N]` return handed the algorithm no
-//! destination and whose byte string argument was no view, and the lanes that
-//! hold a text on the heap generated a call no test had run.
+//! taken whole by an `<assign>` to a variable of its kind that holds its bound,
+//! and is no value anywhere else; the byte string handed over is a variable of
+//! the statechart's. Rust lowers the call
+//! (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`): it hands the algorithm an
+//! empty destination of the return's bound and lends a byte string as `&[u8]`.
+//! Every other lane refuses the document by one refusal naming the callee and
+//! the slot (`static_lowering::text_call_unlowered`,
+//! `generate/unsupported-feature`), asked where its lowering of the document
+//! begins. Before it, Rust generated a machine whose call of a `bytes[N]`
+//! return handed the algorithm no destination and whose byte string argument was
+//! no view, and the lanes that hold a text on the heap generated a call no test
+//! had run.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -162,26 +165,85 @@ impl Case {
     /// holding the statechart and the algorithm, with `-o` a directory of its
     /// own after `args`. Returns `(exit_ok, stderr + stdout)`.
     fn run(&self, args: &[&str]) -> (bool, String) {
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        self.run_document(&self.statechart(), args, Some(out_dir.path()))
+    }
+
+    /// [`Self::run`] of `statechart` in place of the case's own, writing into
+    /// `out_dir` when one is given (`check` writes nothing and takes none).
+    fn run_document(
+        &self,
+        statechart: &str,
+        args: &[&str],
+        out_dir: Option<&Path>,
+    ) -> (bool, String) {
         let dir = tempfile::tempdir().expect("a scratch directory");
         std::fs::write(dir.path().join(self.file), self.algorithm).expect("write the algorithm");
         let path = dir.path().join("probe.scxml");
-        std::fs::write(&path, self.statechart()).expect("write the statechart");
-        let out_dir = tempfile::tempdir().expect("an output directory");
-        let out = Command::new(sce_codegen_bin())
+        std::fs::write(&path, statechart).expect("write the statechart");
+        let mut command = Command::new(sce_codegen_bin());
+        command
             .arg("--workspace-root")
             .arg(repo_root())
             .arg("--error-format=json")
             .args(args)
-            .arg(&path)
-            .arg("-o")
-            .arg(out_dir.path())
-            .output()
-            .expect("invoke sce-codegen");
+            .arg(&path);
+        if let Some(out_dir) = out_dir {
+            command.arg("-o").arg(out_dir);
+        }
+        let out = command.output().expect("invoke sce-codegen");
         (
             out.status.success(),
             String::from_utf8_lossy(&out.stderr).into_owned()
                 + &String::from_utf8_lossy(&out.stdout),
         )
+    }
+
+    /// The Rust of the case's statechart, which Rust must generate: every
+    /// `.rs` file written, joined, with every space removed so a spelling is
+    /// asked about and not the formatter's choice of spaces.
+    fn generated_rust(&self) -> String {
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        let (ok, out) = self.run_document(
+            &self.statechart(),
+            &["generate", "-l", "rust"],
+            Some(out_dir.path()),
+        );
+        assert!(ok, "Rust lowers the call of {}:\n{out}", self.alias);
+        let mut code = String::new();
+        rust_files(out_dir.path(), &mut code);
+        code.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    /// `check -l rust` of the case's statechart with `from` replaced by
+    /// `to`, which the checker must refuse as an unsupported construct: what
+    /// it said.
+    fn refused(&self, from: &str, to: &str) -> String {
+        let statechart = self.statechart();
+        assert!(statechart.contains(from), "the probe holds {from}");
+        let (ok, out) = self.run_document(
+            &statechart.replace(from, to),
+            &["check", "-l", "rust"],
+            None,
+        );
+        assert!(!ok, "the checker refuses {to}:\n{out}");
+        assert!(
+            out.contains("\"code\":\"expression/unsupported-construct\""),
+            "{to} is an unsupported construct:\n{out}"
+        );
+        out
+    }
+}
+
+/// Every `.rs` file under `dir`, appended to `into`.
+fn rust_files(dir: &Path, into: &mut String) {
+    for entry in std::fs::read_dir(dir).expect("read the output directory") {
+        let path = entry.expect("an entry of the output directory").path();
+        if path.is_dir() {
+            rust_files(&path, into);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            into.push_str(&std::fs::read_to_string(&path).expect("read a generated file"));
+        }
     }
 }
 
@@ -233,4 +295,105 @@ fn the_interpreter_refuses_a_text_call_by_name() {
             case.alias
         );
     }
+}
+
+/// What Rust spells for each call of [`CASES`], in order, every space removed:
+/// a text is written into an empty `SceString` of the return's bound in the
+/// machine's storage, which the call hands the algorithm last, and the
+/// variable takes it by the store a text proved to fit takes (the bound is 16
+/// on both sides); a byte string is written into an empty `SceBytes` and held
+/// to the variable's bound; a byte string handed over is lent by `&`, which
+/// Rust reads as the `&[u8]` the parameter takes.
+const RUST_SPELLINGS: [&[&str]; 3] = [
+    &[
+        "letmutsce_out=<SceStorageas::sce_portable_bytes::ListStorage>::empty_text();",
+        ",&mutsce_out)?;sce_out}",
+        "SceString::<16,SceStorage>::within::<16>(",
+    ],
+    &[
+        "letmutsce_out=<SceStorageas::sce_portable_bytes::ListStorage>::empty_list();",
+        ",&mutsce_out)?;sce_out}",
+        "SceBytes::<16,SceStorage>::from_slice(",
+    ],
+    &["&(self.frame)"],
+];
+
+/// Rust lowers each call: the destination of a text or a byte string returned,
+/// and the view of a byte string handed over.
+#[test]
+fn rust_hands_each_call_a_destination_and_lends_each_byte_string() {
+    assert!(
+        ALGORITHM_TEXT_CALL_BACKENDS.contains(&Language::Rust),
+        "Rust lowers the call"
+    );
+    for (case, spellings) in CASES.iter().zip(RUST_SPELLINGS) {
+        let code = case.generated_rust();
+        for held in spellings {
+            assert!(
+                code.contains(held),
+                "no `{held}` in the Rust of {}:\n{code}",
+                case.alias
+            );
+        }
+    }
+}
+
+/// A text the call may return is held whole by the variable it is assigned
+/// to, or the document is refused where it is built: a machine holds the same
+/// text wherever it runs.
+#[test]
+fn a_variable_that_holds_less_than_the_return_is_refused_by_name() {
+    let out = CASES[0].refused(
+        r#"<data id="out" sce:type="string[16]" expr="''"/>"#,
+        r#"<data id="out" sce:type="string[8]" expr="''"/>"#,
+    );
+    assert!(
+        out.contains(
+            "`LabelOf` may return a text of 16 bytes, and `out` holds at most 8: declare it \
+             at least 16"
+        ),
+        "the refusal names both bounds:\n{out}"
+    );
+}
+
+/// What the call returns is taken into a variable of its own kind: a byte
+/// string is no text.
+#[test]
+fn a_byte_string_returned_is_no_text() {
+    let out = CASES[1].refused(
+        r#"<data id="out" sce:type="bytes[16]" expr="''"/>"#,
+        r#"<data id="out" sce:type="string[16]" expr="''"/>"#,
+    );
+    assert!(
+        out.contains(
+            "the byte string `BytesOf` returns, assigned to `out`, which is no byte string \
+             variable"
+        ),
+        "the refusal names the kind:\n{out}"
+    );
+}
+
+/// A text a call returns is the right side of the `<assign>` that holds it and
+/// no value anywhere else: not an operand of a guard, and not the whole of a
+/// `<log>`'s value either.
+#[test]
+fn a_text_returned_is_no_value_anywhere_else() {
+    let used = "the text `LabelOf` returns, used as a value (it is taken whole by an <assign> \
+                to a variable of its type)";
+    let in_a_guard = CASES[0].refused(
+        r#"<transition event="go">"#,
+        r#"<transition event="go" cond="LabelOf(n) === 'some'">"#,
+    );
+    assert!(
+        in_a_guard.contains(used),
+        "an operand is refused:\n{in_a_guard}"
+    );
+    let logged = CASES[0].refused(
+        r#"<assign location="out" expr="LabelOf(n)"/>"#,
+        r#"<log label="label" expr="LabelOf(n)"/>"#,
+    );
+    assert!(
+        logged.contains(used),
+        "a whole call elsewhere is refused:\n{logged}"
+    );
 }

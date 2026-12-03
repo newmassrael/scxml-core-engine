@@ -350,12 +350,15 @@ fn a_text_beside_a_list_is_handed_to_an_algorithm_by_every_backend() {
     }
 }
 
-/// What no lane lowers is refused by the slot it is, not as the list or the record
-/// beside it: a text an algorithm returns beside a list it takes, which no lane
-/// takes back yet (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`), refused where
-/// the lane's lowering begins (`static_lowering::text_call_unlowered`).
+/// A text an algorithm returns beside a list it takes is taken back on Rust
+/// through the call's adapter, which hands the algorithm an empty destination of
+/// the return's bound in the machine's storage and answers it whole
+/// (docs/adr/0184, D1). A lane that takes no such text back
+/// (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`) refuses it by the slot it
+/// is, not as the list beside it, where the lane's lowering begins
+/// (`static_lowering::text_call_unlowered`).
 #[test]
-fn a_text_an_algorithm_returns_beside_a_list_is_refused_by_name() {
+fn a_text_an_algorithm_returns_beside_a_list_is_taken_back_on_rust_alone() {
     let returns_text = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="named_by" version="1.0">
@@ -382,20 +385,53 @@ fn a_text_an_algorithm_returns_beside_a_list_is_refused_by_name() {
   </state>
 </scxml>
 "#;
+    let out_dir = tempdir().expect("tempdir");
+    let written = out_dir.path().to_str().expect("a UTF-8 path");
     let (ok, out) = run_beside(
         &[],
-        &["check", "-l", "rust"],
+        &["generate", "-l", "rust", "-o", written],
         machine,
         &[("algorithm_named_by.scxml", returns_text)],
     );
-    assert!(!ok, "a text returned beside a list is refused:\n{out}");
+    assert!(ok, "Rust takes a text returned beside a list:\n{out}");
+    let mut code = String::new();
+    rust_files(out_dir.path(), &mut code);
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    for held in [
+        "->Result<::sce_rust_runtime::portable::SceString<16,SceStorage>,\
+         sce_forge_runtime::algorithm::AlgorithmError>{",
+        "letmutr=<SceStorageas::sce_portable_bytes::ListStorage>::empty_text();",
+        ",&mutr)?;",
+        "Ok(r)",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the adapter:\n{code}");
+    }
+    let (ok, out) = run_beside(
+        &[],
+        &["check", "-l", "kotlin"],
+        machine,
+        &[("algorithm_named_by.scxml", returns_text)],
+    );
+    assert!(!ok, "Kotlin takes no text returned:\n{out}");
     assert!(
         out.contains(
-            "`NamedBy(…)`: an imported algorithm that returns a text has no rust lowering of \
+            "`NamedBy(…)`: an imported algorithm that returns a text has no kotlin lowering of \
              the call yet"
         ),
         "the refusal names the slot:\n{out}"
     );
+}
+
+/// Every `.rs` file under `dir`, appended to `into`.
+fn rust_files(dir: &Path, into: &mut String) {
+    for entry in std::fs::read_dir(dir).expect("read the output directory") {
+        let path = entry.expect("an entry of the output directory").path();
+        if path.is_dir() {
+            rust_files(&path, into);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            into.push_str(&std::fs::read_to_string(&path).expect("read a generated file"));
+        }
+    }
 }
 
 #[test]

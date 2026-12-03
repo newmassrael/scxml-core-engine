@@ -1409,6 +1409,23 @@ fn value_func_sig(callee: &StaticCallee) -> Option<FuncSig> {
     value_sig(callee, None)
 }
 
+/// `sig`, the signature a statechart calls `callee` by its own alias, as a
+/// call of an algorithm that returns a text or a byte string reads it
+/// (docs/adr/0184, D1): the algorithm writes what it returns into a destination
+/// the call hands it, of the return's bound, and the call answers whether it
+/// was written, a failure past that bound whether or not the algorithm declares
+/// `may-fail`. `sig` as it is for every other callee.
+fn into_destination(callee: &StaticCallee, sig: FuncSig) -> FuncSig {
+    if callee.returned_text().is_none() {
+        return sig;
+    }
+    FuncSig {
+        may_fail: true,
+        reading: crate::forge::types::CallReading::IntoDestination,
+        ..sig
+    }
+}
+
 /// The signature a `<sce:call>` statement of `callee` is judged by
 /// (docs/adr/0108, D6 item 2): its slots as [`value_func_sig`] types them, and,
 /// for an algorithm that returns nothing, an answer the statement drops and no
@@ -1460,7 +1477,10 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
         ),
     };
     Some(FuncSig {
-        may_fail: callee.may_fail,
+        // A text or a byte string returned is written into a destination of
+        // the return's bound, which fails past it (docs/adr/0184, D1): the call,
+        // through an adapter or not, answers that failure.
+        may_fail: callee.may_fail || callee.returned_text().is_some(),
         ret_bound: callee.ret_bound.map(u64::from),
         ..FuncSig::new(params, ret)
     })
@@ -2217,6 +2237,32 @@ impl StaticScope {
             .find(|c| c.alias == whole && c.list_return.is_some())
     }
 
+    /// The imported algorithm `expr` is, taken whole, a call of, when it returns a
+    /// text or a byte string ([`StaticCallee::returned_text`]): what an `<assign>`
+    /// to a variable of its type takes whole (docs/adr/0184, D1), and no value
+    /// anywhere else ([`Self::text_returning_call_used_as_value`]).
+    pub fn whole_text_call(&self, expr: &str) -> Option<&StaticCallee> {
+        let (whole, _) = crate::forge::expr::called_names(expr).ok()?;
+        let whole = whole?;
+        self.callees
+            .iter()
+            .find(|c| c.alias == whole && c.returned_text().is_some())
+    }
+
+    /// An imported algorithm that returns a text or a byte string when `expr`
+    /// calls one anywhere but as its whole: an operand, an argument, a guard or an
+    /// object read through, none of which takes the call whole into a variable
+    /// that holds it (docs/adr/0184, D1), the rule a list returned is held to
+    /// ([`Self::list_returning_call_used_as_value`]).
+    pub fn text_returning_call_used_as_value(&self, expr: &str) -> Option<&StaticCallee> {
+        let (_, others) = crate::forge::expr::called_names(expr).ok()?;
+        others.into_iter().find_map(|name| {
+            self.callees
+                .iter()
+                .find(|c| c.alias == name && c.returned_text().is_some())
+        })
+    }
+
     /// The imported callee `expr` is, taken whole, a call of that returns a list a
     /// statechart does not take — and why not, as [`StaticCallee::list_refusal`] words it.
     pub fn refused_list_call(&self, expr: &str) -> Option<(&StaticCallee, &str)> {
@@ -2335,7 +2381,7 @@ impl StaticScope {
             // rewrite gives it ([`StaticValueSignature::adapted`]).
             if callee.value.as_ref().is_some_and(|v| !v.adapted()) {
                 if let Some(sig) = value_func_sig(callee) {
-                    ctx.insert_func(callee.alias.as_str(), sig);
+                    ctx.insert_func(callee.alias.as_str(), into_destination(callee, sig));
                 }
             }
             // A validator's check and a lookup whose miss is an error answer
@@ -2349,11 +2395,14 @@ impl StaticScope {
             ) {
                 ctx.insert_func(
                     callee.alias.as_str(),
-                    FuncSig {
-                        reading: callee.reading,
-                        ret_bound: callee.ret_bound.map(u64::from),
-                        ..sig
-                    },
+                    into_destination(
+                        callee,
+                        FuncSig {
+                            reading: callee.reading,
+                            ret_bound: callee.ret_bound.map(u64::from),
+                            ..sig
+                        },
+                    ),
                 );
             }
             // A callee returning a list a statechart takes whole is typed by what
@@ -2400,7 +2449,7 @@ impl StaticScope {
                         enum_crossing_function(enums, &reference.alias, Crossing::ToDocument)
                             .map_or(SlotCrossing::AsIs, SlotCrossing::Enum)
                     }
-                    SceType::String => SlotCrossing::Text,
+                    SceType::String => SlotCrossing::Lent,
                     _ => SlotCrossing::AsIs,
                 })
                 .collect();
@@ -2420,6 +2469,8 @@ impl StaticScope {
         // a function of another kind is lent one: called by its alias, or through
         // its adapter by the name each rewrite of a call gives it, whose parameter
         // is the same view ([`crate::forge::generator::algorithm_scalar_param_type`]).
+        // A byte string parameter is lent the same way, as the `&[u8]` view of
+        // the machine's byte string (docs/adr/0184, D2).
         //
         // ⚠ Until 2026-11-23 no algorithm's text was lent, and a Rust machine
         // handed its `SceString` where the algorithm takes `&str`: every call of an
@@ -2430,7 +2481,7 @@ impl StaticScope {
                 .into_iter()
                 .map(|text| {
                     if text {
-                        SlotCrossing::Text
+                        SlotCrossing::Lent
                     } else {
                         SlotCrossing::AsIs
                     }
@@ -2444,7 +2495,7 @@ impl StaticScope {
                     let texts: Vec<bool> = callee
                         .params
                         .iter()
-                        .map(|ty| matches!(ty, SceType::String))
+                        .map(|ty| matches!(ty, SceType::String | SceType::Bytes))
                         .collect();
                     if texts.contains(&true) {
                         ctx.crossings.insert(callee.alias.as_str(), lent(texts));
@@ -2454,7 +2505,9 @@ impl StaticScope {
                     let texts: Vec<bool> = value
                         .params
                         .iter()
-                        .map(|slot| matches!(slot, StaticSlot::Scalar(SceType::String)))
+                        .map(|slot| {
+                            matches!(slot, StaticSlot::Scalar(SceType::String | SceType::Bytes))
+                        })
                         .collect();
                     if !texts.contains(&true) {
                         continue;

@@ -224,6 +224,7 @@ pub fn check(
         diag_label,
         read: Default::default(),
         whole_state_call_ok: Default::default(),
+        whole_text_call_ok: Default::default(),
         in_place_call_ok: Default::default(),
         walked_maps: Default::default(),
         walk_state: Default::default(),
@@ -492,6 +493,15 @@ pub fn check(
         ));
     }
     Ok(())
+}
+
+/// What `callee` returns as a refusal names it: "byte string" for a `bytes[N]`
+/// return, "text" for a `string[N]` one (docs/adr/0184, D1).
+fn returned_text_kind(callee: &crate::forge::type_ctx::StaticCallee) -> &'static str {
+    match callee.returned_text() {
+        Some(crate::forge::model::SceType::Bytes) => "byte string",
+        _ => "text",
+    }
 }
 
 /// The refusal of a list variable read as a value
@@ -1468,6 +1478,10 @@ struct Judge<'a> {
     /// list, around the judging of its right side: a call that returns one is a value
     /// there and nowhere else.
     whole_state_call_ok: std::cell::Cell<bool>,
+    /// Set by the `<assign>` that takes what an algorithm returns as a text or a
+    /// byte string, around the judging of its right side: a call that returns one
+    /// is a value there and nowhere else (docs/adr/0184, D1).
+    whole_text_call_ok: std::cell::Cell<bool>,
     /// Set by a `<sce:call>` around the judging of its `expr`: a call of an
     /// algorithm that writes a map in place is that statement's whole call and
     /// no other expression's value (docs/adr/0108, D6 item 2).
@@ -1875,6 +1889,31 @@ impl<'a> Judge<'a> {
                 .filter(|c| StaticScope::returns_state(c))
             {
                 return Err(unfit(&callee.alias));
+            }
+        }
+        // ... and so is a text or a byte string an algorithm returns
+        // (docs/adr/0184, D1), judged by the call the author wrote, which an
+        // adapter's rewrite names apart.
+        let unheld_text = |callee: &crate::forge::type_ctx::StaticCallee| {
+            place(
+                crate::forge::error::ExprError::UnsupportedConstruct {
+                    construct: format!(
+                        "the {} `{}` returns, used as a value (it is taken whole by an \
+                         <assign> to a variable of its type)",
+                        returned_text_kind(callee),
+                        callee.alias
+                    ),
+                    observed: Some(callee.alias.clone()),
+                }
+                .at(None),
+            )
+        };
+        if let Some(callee) = self.scope.text_returning_call_used_as_value(expr) {
+            return Err(unheld_text(callee));
+        }
+        if !self.whole_text_call_ok.get() {
+            if let Some(callee) = self.scope.whole_text_call(expr) {
+                return Err(unheld_text(callee));
             }
         }
         let expr = state.text.as_str();
@@ -2597,6 +2636,73 @@ impl<'a> Judge<'a> {
             Expected::Hint(expected),
         );
         self.whole_state_call_ok.set(false);
+        judged.map(|_| ())
+    }
+
+    /// An `<assign>` of what `callee` returns, a text or a byte string, to the
+    /// variable its location names (docs/adr/0184, D1): the variable holds a value
+    /// of the same kind, and as many bytes as the call may return, since a machine
+    /// holds the same text wherever it runs and a bound that could be passed is
+    /// refused where the document is built, as a list's is
+    /// ([`Self::list_from_call`]). The call's arguments are judged as any call's.
+    fn text_from_call(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        callee: &crate::forge::type_ctx::StaticCallee,
+    ) -> Result<(), Located<ForgeError>> {
+        let location = action.location.trim();
+        let returned = callee
+            .returned_text()
+            .expect("whole_text_call answers a callee that returns a text or a byte string");
+        let kind = returned_text_kind(callee);
+        let place = |construct: String| {
+            Located::in_file(
+                ExpressionSite::new(&action.expr, action.spellings.get("expr")).place(
+                    crate::forge::error::ExprError::UnsupportedConstruct {
+                        construct,
+                        observed: Some(action.expr.trim().to_string()),
+                    }
+                    .at(None),
+                ),
+                self.diag_label,
+            )
+        };
+        let held = self.scope.variables.iter().find(|v| {
+            v.id == location
+                && v.value_type
+                    .as_ref()
+                    .and_then(crate::forge::model::AlgorithmValueType::scalar)
+                    .is_some_and(|ty| ty == returned)
+        });
+        let Some(variable) = held else {
+            return Err(place(format!(
+                "the {kind} `{}` returns, assigned to `{location}`, which is no {kind} \
+                 variable (it is taken whole by an <assign> to a variable of its type)",
+                callee.alias
+            )));
+        };
+        if let (Some(max), Some(holds)) = (callee.ret_bound, variable.capacity()) {
+            if max > holds {
+                return Err(place(format!(
+                    "`{}` may return a {kind} of {max} bytes, and `{location}` holds at most \
+                     {holds}: declare it at least {max}",
+                    callee.alias
+                )));
+            }
+        }
+        let slot = match returned {
+            crate::forge::model::SceType::Bytes => InferredType::Bytes,
+            _ => InferredType::Str,
+        };
+        self.whole_text_call_ok.set(true);
+        let judged = self.expr(
+            ctx,
+            &action.expr,
+            action.spellings.get("expr"),
+            Expected::Slot(slot),
+        );
+        self.whole_text_call_ok.set(false);
         judged.map(|_| ())
     }
 
@@ -6491,6 +6597,11 @@ impl<'a> Judge<'a> {
                 // rule a record variable takes one (docs/adr/0055, step 9).
                 if let Some(alias) = self.optional_record_alias(location) {
                     return self.optional_record_assign(ctx, action, alias, state);
+                }
+                // A text or a byte string an imported algorithm returns, the call
+                // being the whole of the right side (docs/adr/0184, D1).
+                if let Some(callee) = self.scope.whole_text_call(&action.expr) {
+                    return self.text_from_call(ctx, action, callee);
                 }
                 if let Some(list) = self.list_var(location) {
                     // The lists a statechart takes whole: what an imported

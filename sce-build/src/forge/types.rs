@@ -1934,9 +1934,10 @@ pub enum SlotCrossing<'a> {
     /// A value of an enum, through the function that answers the variant of the
     /// same declared name in the type the enum document declares.
     Enum(&'a str),
-    /// A text, which a target whose machine owns its strings lends to a function
-    /// that borrows one (Rust's `&str`).
-    Text,
+    /// A text or a byte string, which a target whose machine owns its strings
+    /// and byte strings lends to a function that borrows one (Rust's `&str`
+    /// and `&[u8]`).
+    Lent,
 }
 
 /// Whether a record's members are known to the expression that reads it.

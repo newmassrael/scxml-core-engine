@@ -26,7 +26,7 @@ use crate::forge::delay_count::DelayUnit;
 use crate::forge::error::GenerateError;
 use crate::forge::expr::{
     transpile_into_lent, transpile_into_owned, transpile_into_receiving, ExprTarget, Receiving,
-    Refusal, C_BUFFER_TEXT, RUST_LIST_DESTINATION,
+    Refusal, C_BUFFER_TEXT, RUST_LIST_DESTINATION, RUST_TEXT_DESTINATION,
 };
 use crate::forge::model::{
     EntryField, EntrySchema, EntryType, EnumModel, EventSchemaModel, SceType,
@@ -1219,11 +1219,12 @@ pub(crate) fn plain_scalar(ty: &SceType) -> bool {
 }
 
 /// The slot of an algorithm's signature that no backend's adapter hands over,
-/// named as the refusal of the call says it: a byte string parameter, a list of
-/// texts or byte strings either way, and a text or a byte string the algorithm
-/// returns. A text parameter is handed on as the view the algorithm takes, and
-/// every other slot an adapter refuses is refused for a reason of its backend,
-/// which the generic refusal covers.
+/// named as the refusal of the call says it: a list of texts or byte strings,
+/// either way. A text and a byte string, handed over or returned, are refused
+/// by name before an adapter is asked on a backend that does not lower them
+/// ([`text_call_unlowered`], docs/adr/0184), and every other slot an adapter
+/// refuses is refused for a reason of its backend, which the generic refusal
+/// covers.
 ///
 /// ⚠ Until 2026-11-23 every refused call read "an imported algorithm that takes
 /// or returns a record or a list has no Rust lowering yet", which a consumer
@@ -1239,9 +1240,6 @@ fn unhanded_slot(value: &crate::forge::type_ctx::StaticValueSignature) -> Option
         .iter()
         .enumerate()
         .find_map(|(index, slot)| match slot {
-            StaticSlot::Scalar(SceType::Bytes) => {
-                Some(format!("its parameter {} (a byte string)", index + 1))
-            }
             StaticSlot::ScalarList(ty) if texts(ty) => Some(format!(
                 "its parameter {} (a list of {}s)",
                 index + 1,
@@ -1250,7 +1248,6 @@ fn unhanded_slot(value: &crate::forge::type_ctx::StaticValueSignature) -> Option
             _ => None,
         })
         .or_else(|| match value.ret.as_ref()? {
-            StaticSlot::Scalar(ty) if texts(ty) => Some(format!("the {} it returns", what(ty))),
             StaticSlot::ScalarList(ty) if texts(ty) => {
                 Some(format!("the list of {}s it returns", what(ty)))
             }
@@ -6257,13 +6254,12 @@ impl StaticTarget for RustTarget {
                 // A text is handed on as the view the algorithm's own parameter takes
                 // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
-                AdapterParam::Scalar(SceType::String) => {
+                // A byte string is handed on the same way, as the `&[u8]` its
+                // parameter takes (docs/adr/0184, D2).
+                AdapterParam::Scalar(ty @ (SceType::String | SceType::Bytes)) => {
                     declarations.push(format!(
                         "{name}: {}",
-                        crate::forge::generator::algorithm_scalar_param_type(
-                            Language::Rust,
-                            &SceType::String,
-                        )
+                        crate::forge::generator::algorithm_scalar_param_type(Language::Rust, ty)
                     ));
                     arguments.push(name);
                 }
@@ -6453,6 +6449,27 @@ impl StaticTarget for RustTarget {
                 spec.enum_crossing(self, &reference.alias, "r", Crossing::FromAlgorithm)?,
             ),
             StaticSlot::Scalar(ty) if scalar_ok(ty) => (self.scalar_type(ty), "r".to_string()),
+            // A text or a byte string, written into a destination of the
+            // return's bound in the machine's storage, which the adapter holds
+            // and answers whole (docs/adr/0184, D1).
+            StaticSlot::Scalar(SceType::String) => (
+                format!(
+                    "{}::SceString<{}, {}>",
+                    crate::forge::composed_lowering::RUST_PORTABLE,
+                    spec.callee.ret_bound?,
+                    crate::forge::composed_lowering::RUST_STORAGE
+                ),
+                "r".to_string(),
+            ),
+            StaticSlot::Scalar(SceType::Bytes) => (
+                format!(
+                    "{}::SceBytes<{}, {}>",
+                    crate::forge::composed_lowering::RUST_PORTABLE,
+                    spec.callee.ret_bound?,
+                    crate::forge::composed_lowering::RUST_STORAGE
+                ),
+                "r".to_string(),
+            ),
             StaticSlot::Scalar(_) => return None,
             // An optional value of an enum the algorithm answers is the machine's
             // `Option` over its own enum, mapped where it is present.
@@ -6498,14 +6515,24 @@ impl StaticTarget for RustTarget {
             StaticSlot::ScalarList(_) | StaticSlot::RecordList(_)
         );
         let returns_map = matches!(returned, StaticSlot::Map(_));
-        if returns_list || returns_map {
+        // ... and so is a text or a byte string, whose call answers the
+        // failure of its bound whether or not the algorithm declares
+        // `may-fail` (docs/adr/0184, D1).
+        let text_destination = match returned {
+            StaticSlot::Scalar(SceType::String) => Some(RUST_TEXT_DESTINATION),
+            StaticSlot::Scalar(SceType::Bytes) => Some(RUST_LIST_DESTINATION),
+            _ => None,
+        };
+        if returns_list || returns_map || text_destination.is_some() {
             arguments.push("&mut r".to_string());
         }
         let call = format!("{}({})", spec.call, arguments.join(", "));
         let prelude: String = prelude.concat();
-        Some(if spec.callee.may_fail {
+        Some(if spec.callee.may_fail || text_destination.is_some() {
             let received = if returns_list {
                 format!("    let mut r = {RUST_LIST_DESTINATION};\n    {call}?;\n")
+            } else if let Some(empty) = text_destination {
+                format!("    let mut r = {empty};\n    {call}?;\n")
             } else if returns_map {
                 format!(
                     "    let mut r: {returned_type} = \

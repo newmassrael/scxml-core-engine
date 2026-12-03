@@ -4558,10 +4558,10 @@ pub(crate) enum ExprKind {
         /// Written by [`infer_types`] with `params`; a call it is `true` for
         /// is refused anywhere but a `may-fail` algorithm's body.
         fails: bool,
-        /// The function the call resolved to writes the list it returns into a
-        /// destination the call hands it ([`CallReading::IntoDestination`],
-        /// docs/adr/0082), which Rust and C11 spell. Written by [`infer_types`]
-        /// with `fails`.
+        /// The function the call resolved to writes the list, the text or the
+        /// byte string it returns into a destination the call hands it
+        /// ([`CallReading::IntoDestination`], docs/adr/0082, docs/adr/0184),
+        /// which Rust and C11 spell. Written by [`infer_types`] with `fails`.
         into_destination: bool,
         /// The storage the caller holds for the call and hands it after the
         /// arguments it is written with ([`FuncSig::storage`], docs/adr/0082), as
@@ -9961,14 +9961,14 @@ fn lower_call_crossings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTar
         for (arg, slot) in args.iter_mut().zip(&crossing.params) {
             // A crossing keeps the type the value had: the enum's conversion
             // answers the same value under the other document's type, and Rust's
-            // `&` lends the text it is given.
+            // `&` lends the text or the byte string it is given.
             let ty = arg.ty;
             match slot {
                 crate::forge::types::SlotCrossing::AsIs => {}
                 crate::forge::types::SlotCrossing::Enum(function) => {
                     wrap_in_call(arg, function, ty)
                 }
-                crate::forge::types::SlotCrossing::Text => {
+                crate::forge::types::SlotCrossing::Lent => {
                     if target == ExprTarget::Rust {
                         wrap_in_call(arg, "&", ty);
                     }
@@ -13089,9 +13089,17 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             // A generated algorithm writes the list it returns into a destination
             // the call holds (docs/adr/0082), and the call's value is that list. A
             // list is taken only from an algorithm that declares `may-fail`, whose
-            // failure `?` hands on.
+            // failure `?` hands on. A text and a byte string are written the same
+            // way, into an empty one of the return's bound, and the call answers
+            // their bound's failure whatever the algorithm declares
+            // (docs/adr/0184, D1).
             if *into_destination && *fails {
-                return Ok(rust_list_into_destination(callee, emitted_args));
+                let empty = if expr.ty == InferredType::Str {
+                    RUST_TEXT_DESTINATION
+                } else {
+                    RUST_LIST_DESTINATION
+                };
+                return Ok(rust_into_destination(callee, emitted_args, empty));
             }
             let call = RustExpr::call(callee, emitted_args);
             // A call of a `may-fail` function hands its failure on by `?`, as
@@ -13332,22 +13340,24 @@ fn rust_contract(discharge: Discharge, helper: &str, args: Vec<RustExpr>) -> Rus
     }
 }
 
-/// The local a call that writes the list it returns into a destination is
-/// handed (docs/adr/0082), whose value the call is.
+/// The local a call that writes the list, the text or the byte string it
+/// returns into a destination is handed (docs/adr/0082, docs/adr/0184), whose
+/// value the call is.
 const RUST_DESTINATION: &str = "sce_out";
 
-/// The call `callee(args)` of a generated algorithm that writes the list it
-/// returns into a destination its caller holds (docs/adr/0082), as the value
-/// the call is: the block that makes the destination empty, hands it to the
-/// call after `args`, passes the call's failure on by `?`, and is the
-/// destination.
-fn rust_list_into_destination(callee: RustExpr, mut args: Vec<RustExpr>) -> RustExpr {
+/// The call `callee(args)` of a generated algorithm that writes the list, the
+/// text or the byte string it returns into a destination its caller holds
+/// (docs/adr/0082, docs/adr/0184, D1), as the value the call is: the block that
+/// makes the destination `empty` ([`RUST_LIST_DESTINATION`] for a list and a
+/// byte string, [`RUST_TEXT_DESTINATION`] for a text), hands it to the call
+/// after `args`, passes the call's failure on by `?`, and is the destination.
+fn rust_into_destination(callee: RustExpr, mut args: Vec<RustExpr>, empty: &str) -> RustExpr {
     args.push(RustExpr::atom(RUST_DESTINATION).prefixed(RustUnOp::RefMut));
     RustExpr::block(
         vec![
             RustStmt::Let {
                 pattern: format!("mut {RUST_DESTINATION}"),
-                init: RustExpr::atom(RUST_LIST_DESTINATION),
+                init: RustExpr::atom(empty),
             },
             RustStmt::Expr(RustExpr::call(callee, args).tried()),
         ],
@@ -13360,9 +13370,10 @@ fn rust_list_into_destination(callee: RustExpr, mut args: Vec<RustExpr>) -> Rust
 /// `sce_out`, hands it to the call and is the destination (docs/adr/0082). What
 /// a caller outside this module hands the statement that takes the list.
 pub fn rust_list_call_into_destination(callee: &str, args: &[&str]) -> String {
-    rust_list_into_destination(
+    rust_into_destination(
         RustExpr::atom(callee),
         args.iter().map(|arg| RustExpr::atom(*arg)).collect(),
+        RUST_LIST_DESTINATION,
     )
     .to_string()
 }
@@ -14231,6 +14242,13 @@ pub(crate) const SWIFT_STATE_ADAPTER_PREFIX: &str = "call_";
 /// algorithm's parameter's, which the call infers.
 pub(crate) const RUST_LIST_DESTINATION: &str =
     "<SceStorage as ::sce_portable_bytes::ListStorage>::empty_list()";
+
+/// The empty destination a Rust caller hands an algorithm that returns a text
+/// (docs/adr/0184, D1), in the storage the caller names its collections in, as
+/// [`RUST_LIST_DESTINATION`] is a list's and a byte string's. Its bound is the
+/// algorithm's return's, which the call infers.
+pub(crate) const RUST_TEXT_DESTINATION: &str =
+    "<SceStorage as ::sce_portable_bytes::ListStorage>::empty_text()";
 
 /// `call` — a call to a `may-fail` algorithm, spelled `symbol(args)` in
 /// `target` — as the calling `may-fail` body passes its failure on and keeps

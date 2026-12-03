@@ -94,8 +94,9 @@ whole texts and encoded scalar values holds UTF-8 with no check of the whole.
   CapacityExceeded>`, or `Result<(), AlgorithmError>` when it declares `may-fail`: the shape a byte string return has
   had since ADR 0082. A `<sce:return expr="..."/>` of a text writes the text into the destination, refused past `M`,
   and returns. A statechart's call hands a destination of the return's bound in the machine's storage, and the
-  variable takes it whole once the call has written it (`SceString::widened`, `M <= N` proved when the machine
-  compiles). The variable is not lent as the destination: a call that fails part way would leave it half written,
+  variable takes it whole once the call has written it: a text by the store a text the build proves fits takes
+  (`SceString::within::<M>`, ADR 0133, `M <= N` judged again when the machine compiles), a byte string by the
+  checked copy every byte string store takes (`SceBytes::from_slice`). A byte string parameter is lent by `&`. The variable is not lent as the destination: a call that fails part way would leave it half written,
   which ADR 0082's lists do not either.
 - **An algorithm's body** that calls an algorithm returning a text or a byte string hands no destination yet on Rust
   (a byte string's call did not compile before, for the same reason), and is refused by name there until a later step

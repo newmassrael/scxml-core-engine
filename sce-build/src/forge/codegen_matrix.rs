@@ -596,7 +596,13 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// (`static_lowering::text_call_unlowered`, `generate/unsupported-feature`).
 /// The Interpreter's ECMAScript lowering is no [`Language`] and is not listed:
 /// it refuses such a call the same way.
-pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[];
+///
+/// Rust hands the algorithm an empty `SceString<M, SceStorage>` or
+/// `SceBytes<M, SceStorage>` of the return's bound, which the algorithm writes,
+/// and the variable takes the text whole from it once the call has answered
+/// that it was written; a byte string is lent by `&` as the `&[u8]` the
+/// parameter takes (docs/adr/0184, D1 and D2).
+pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local
