@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -31,9 +32,10 @@ namespace SCE::parsing {
 // duplication): `SemanticInitialStateUnknown` and
 // `SemanticTransitionTargetUnknown` both map to
 // `validation/invalid-reference` — the same wire code forge
-// `ValidationError::InvalidReference` emits — `SemanticNoStates`
-// maps to `validation/empty-collection`, and
-// `SemanticHistoryDefaultMissing` to `validation/missing-element`.
+// `ValidationError::InvalidReference` emits — and
+// `SemanticHistoryDefaultMissing` maps to `validation/missing-element`.
+// `SemanticOutsideContentModel` reuses three: a child an element does not
+// take, one it requires and lacks, and a root that holds no state.
 // Wire-level consumers dispatching on `code()` receive the SAME
 // branch for forge-document
 // "name does not resolve" failures and SCXML-document
@@ -335,24 +337,116 @@ private:
     std::vector<std::string> available_;
 };
 
-// SCXML document parsed successfully but contains no top-level
-// `<state>`, `<parallel>`, or `<final>` child. §scxml-3.2 requires
-// at least one root state — mirrors Rust `ScxmlSemanticError::NoStates`.
-// Folded onto `validation/empty-collection` per W4 D4 (concept
-// identity with forge "kind requires at least one X" failures).
-class SemanticNoStates : public SemanticError {
+// One breach of an SCXML element's content model: a child the element does
+// not take, or one it requires and lacks. The judge is
+// `ScxmlContentModel.h`'s `outsideContentModel`, which reads the table
+// `sce/src/parsing/scxml_content_model.json` that sce-build's
+// `scxml_content_model` reads too, so the two engines refuse the same
+// documents. Mirrors one Rust `scxml_content_model::OutsideContentModel`
+// record, field for field: the same message, the same key fragments
+// (parent, child or the children it lacks, row) and the same payload.
+//
+// A child written where it is not admitted is
+// `validation/unexpected-child-element`, its tag as written `actual`, with a
+// `replace_one_of` fix only for a name SCXML does not define and a nearest
+// spelling the parent takes. A child the element lacks is
+// `validation/missing-element` when it takes exactly one of that name, and
+// `validation/empty-collection` when the root holds none of its states:
+// nothing is written, so there is no `actual`, and what to write is the
+// author's, so there is no fix. The root's minimum replaces the leaf that
+// refused an empty root after the content model had been read past, so no
+// other leaf of this family reports it.
+class SemanticOutsideContentModel : public SemanticError {
 public:
-    SemanticNoStates() : SemanticError("No state nodes found in SCXML document", {"scxml", "state"}) {}
+    // How the record breaks the model. `named` reads per breach:
+    // `Unknown` — the nearest spellings the parent takes; `NotTaken` — every
+    // element that takes the child; `Repeated` — nothing; `Excludes` and
+    // `After` — the sibling; `Absent` — the child the element lacks;
+    // `NoneOf` — the children of which it holds none. Local names throughout.
+    enum class Breach {
+        Unknown,
+        NotTaken,
+        Repeated,
+        Excludes,
+        After,
+        Absent,
+        NoneOf,
+    };
+
+    // `parent` and `child` are tags as written, prefix included; `child` is
+    // empty for `Absent` and `NoneOf`, whose record stands at the parent.
+    // `takes` is the local name of every child the parent takes. `row` is
+    // the 1-based row of the tag the record stands at, a key fragment, and
+    // empty only for an element built in memory, which has none.
+    SemanticOutsideContentModel(std::string parent, std::optional<std::string> child, Breach breach,
+                                std::vector<std::string> named, std::vector<std::string> takes,
+                                std::optional<std::uint32_t> row)
+        : SemanticError(renderMessage(parent, child, breach, named, takes),
+                        keyFragmentsFor(parent, child, breach, named, row)),
+          parent_(std::move(parent)), child_(std::move(child)), breach_(breach), named_(std::move(named)),
+          takes_(std::move(takes)) {}
 
     std::string_view code() const noexcept override {
-        return "validation/empty-collection";
+        switch (breach_) {
+        case Breach::Absent:
+            return "validation/missing-element";
+        case Breach::NoneOf:
+            return "validation/empty-collection";
+        case Breach::Unknown:
+        case Breach::NotTaken:
+        case Breach::Repeated:
+        case Breach::Excludes:
+        case Breach::After:
+            break;
+        }
+        return "validation/unexpected-child-element";
     }
 
     nlohmann::ordered_json to_json() const override;
 
     std::unique_ptr<Diagnostic> clone() const override {
-        return std::make_unique<SemanticNoStates>(*this);
+        return std::make_unique<SemanticOutsideContentModel>(*this);
     }
+
+    const std::string &parent() const noexcept {
+        return parent_;
+    }
+
+    const std::optional<std::string> &child() const noexcept {
+        return child_;
+    }
+
+    Breach breach() const noexcept {
+        return breach_;
+    }
+
+    const std::vector<std::string> &named() const noexcept {
+        return named_;
+    }
+
+    const std::vector<std::string> &takes() const noexcept {
+        return takes_;
+    }
+
+private:
+    // `local` with the prefix of the tag the record stands at (the child's,
+    // or the parent's when the child is absent), so it can stand where that
+    // tag's child stands. Rust `OutsideContentModel::spelled_as_written`.
+    static std::string spelledAsWritten(const std::string &parent, const std::optional<std::string> &child,
+                                        const std::string &local);
+    // The Rust `OutsideContentModel::message`, word for word.
+    static std::string renderMessage(const std::string &parent, const std::optional<std::string> &child, Breach breach,
+                                     const std::vector<std::string> &named, const std::vector<std::string> &takes);
+    // The Rust `outside_content_model_payload`'s key fragments.
+    static std::vector<std::string> keyFragmentsFor(const std::string &parent, const std::optional<std::string> &child,
+                                                    Breach breach, const std::vector<std::string> &named,
+                                                    const std::optional<std::uint32_t> &row);
+
+    std::string parent_;
+    std::optional<std::string> child_;
+    Breach breach_;
+    std::vector<std::string> named_;
+    std::vector<std::string> takes_;
 };
 
 // Top-level `<script>` element rejected per §scxml-5.8 — either

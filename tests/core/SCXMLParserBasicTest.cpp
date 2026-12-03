@@ -51,11 +51,11 @@ TEST_F(SCXMLParserBasicTest, ParseSimpleStateMachine) {
 // W3C SCXML 3.10.2: a `<history>` carries a single unconditional
 // `<transition>` naming the default configuration. Without it the
 // pseudostate can never be entered — a transition targeting it has no
-// configuration to resolve to — so `validateModel` rejects the
-// document. Mirrors the Rust producer
-// (`ScxmlSemanticError::HistoryDefaultTransitionMissing`); the two
-// engines must agree on which documents are legal, and the cross-side
-// pairing is pinned by
+// configuration to resolve to — so the document is refused. A
+// `<history>` holding no `<transition>` at all breaks its content model
+// and is refused before a model is built (`parsing/ScxmlContentModel.h`);
+// one whose `<transition>` names no target is refused by `validateModel`.
+// Both mirror the Rust producer, and the cross-side pairing is pinned by
 // `cpp_scxml_semantic_subtypes_match_rust_diagnostic_codes`.
 TEST_F(SCXMLParserBasicTest, RejectHistoryWithoutDefaultTransition) {
     std::string scxmlContent = R"(<?xml version="1.0" encoding="UTF-8"?>

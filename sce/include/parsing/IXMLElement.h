@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -123,6 +125,17 @@ public:
      * `content_body` gives the generated machines.
      */
     virtual std::string serializeElementChildren() const = 0;
+
+    /**
+     * @brief Byte offset of the element's tag name in the text the document was read from
+     * @return The offset of the first byte of the name as written, its prefix
+     *         included (just after the `<` that opens the element), in the
+     *         document's text after XInclude and template expansion: the
+     *         coordinate space of `SCXMLParser::documentPositions()`, which
+     *         maps it to the author's file, row and column. Empty for an
+     *         element built in memory rather than read from text.
+     */
+    virtual std::optional<std::size_t> getSourceOffset() const = 0;
 };
 
 }  // namespace SCE

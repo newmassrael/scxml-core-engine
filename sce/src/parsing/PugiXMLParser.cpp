@@ -413,6 +413,20 @@ std::string PugiXMLElement::serializeElementChildren() const {
     return oss.str();
 }
 
+std::optional<std::size_t> PugiXMLElement::getSourceOffset() const {
+    // pugixml keeps, for a node parsed from a buffer, where its name lies in
+    // that buffer: an element's `offset_debug` is the offset of its name, the
+    // byte after `<`. -1 is a node that was not parsed (built through the
+    // pugixml API) or a document that was changed after it was read. Every
+    // document this wrapper reads, and every reparse after an expansion, is
+    // loaded from the expanded text whole, so the offset is in that text.
+    const std::ptrdiff_t offset = node_.offset_debug();
+    if (offset < 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(offset);
+}
+
 // ============================================================================
 // PugiXMLDocument implementation
 // ============================================================================
