@@ -575,6 +575,17 @@ not) on Rust and C++; a scenario that tags in one host and verifies in the other
   asynchronous runtime, whose timers count a duration, and the program gives the pool the moment
   (`Pool::stop(deadline: Instant) -> StopReport`) once the server's stop answered, so the two together stay within
   what the service manager allows (`docs/SCE_SERVER_DEPLOY.md` section 4.1).
+- **Amended 2026-12-03: a keyed pool keeps durable receipt only on an `https` binding it accepts.** A router keeps
+  a durable stream per peer name (`Router::send_durably`, `Router::receive_durably`), and every session of a pool
+  sends under its machine's one name from a router of its own, so two sessions sending durably to one peer number
+  from the same first number, the peer drops the second's envelopes as repeats, and its acknowledgement releases them
+  from their sender (`checkpoint.rs`,
+  `two_senders_under_one_name_share_one_durable_stream_and_one_loses_its_envelope`). The outbox above is not
+  touched by it: the store numbers a client's outbox whatever session appended to it, and the server acknowledges a
+  dialing client by the exchange. Every other durable binding a pool is an end of, its own or another machine's to it,
+  is refused as `mesh/deploy-invalid-sessions`, naming the binding. ADR 0182 joins the pools of one store without
+  it; a durable stream from a pool over a network binding would need the sender's key in the stream's identity, which
+  is a record of its own.
 
 ### D11. A saved session is restored into a new version of its document by a migration the document declares
 
