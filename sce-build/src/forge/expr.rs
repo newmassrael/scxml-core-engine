@@ -6216,7 +6216,12 @@ pub(crate) fn tokenize_spanned(input: &str, mode: LexMode) -> Result<SpannedToke
                 i += 1;
             }
             let word = &input[start..i];
-            if !ecma {
+            // The name after a `.` is an IdentifierName, which a reserved word
+            // is too (ES5 §11.2.1, §7.6): `Operation.delete` names a member and
+            // is no `delete` operator, so the keyword rule judges only a word
+            // that stands where an expression may begin.
+            let names_a_member = tokens.last() == Some(&Token::Dot);
+            if !ecma && !names_a_member {
                 validate_keyword(word).map_err(|refusal| refusal.at(Some(start..i)))?;
             }
             tokens.push(Token::Ident(word.to_string()));
@@ -16791,6 +16796,28 @@ mod tests {
     fn reject_new_keyword() {
         let e = tp_err("new Map()", ExprTarget::Cpp);
         assert!(e.contains("new"));
+    }
+
+    /// A reserved word after `.` is a member's name, an IdentifierName (ES5
+    /// §11.2.1, §7.6), and no operator: `Operation.delete` reads the member
+    /// `delete` of `Operation`. The same word where an expression begins is
+    /// still the construct the subset refuses.
+    #[test]
+    fn a_reserved_word_after_a_dot_names_a_member() {
+        for word in ["delete", "new", "typeof", "instanceof", "this", "class"] {
+            let ast = parse_to_ast(&format!("Operation.{word}"))
+                .unwrap_or_else(|refusal| panic!("`Operation.{word}`: {refusal:?}"));
+            let ExprKind::Member { object, property } = &ast.kind else {
+                panic!("`Operation.{word}` is no member read: {:?}", ast.kind);
+            };
+            assert!(matches!(&object.kind, ExprKind::Ident(name) if name == "Operation"));
+            assert_eq!(property, word);
+        }
+        let nested = parse_to_ast("a.new.delete").expect("a member of a member");
+        assert!(matches!(&nested.kind, ExprKind::Member { property, .. } if property == "delete"));
+        assert!(parse_to_ast("delete x").is_err());
+        assert!(parse_to_ast("new").is_err());
+        assert!(parse_to_ast("a.b + typeof c").is_err());
     }
 
     #[test]
