@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A statechart that sends a record whole as the data of an event (docs/adr/0086,
+  section 5.2, as amended 2026-12-03): a <content expr> that names a place
+  holding a record carries that record as the event's data, each field the pair
+  of its name, a composed field included.
+
+  The first delivery of batch.sent is forwarded to the machine itself by
+  <content expr="_event.data"/>: the payload, which holds a list of records that
+  each hold a list, a list of lists, a list of values of an enum, a list of
+  values that may be absent, a list that may be absent, a text and a list the
+  second revision added, crosses whole, and the delivery that comes back is
+  measured as static_composed_send measures one, so every out variable read
+  from it is what the first held. A row.send sends the record variable row,
+  which holds a list, as row.listed by <content expr="row"/>, and what arrives is
+  read back field by field.
+
+  It reads the schemas beside it: event_batch.scxml (batch.sent),
+  event_batch_item.scxml (the record each element of items is),
+  enum_signal_level.scxml and schema_map_row.scxml (row.listed).
+
+  It names no backend: which backends lower a composed value is listed once, in
+  docs/SCE_ACCEPTED_SUBSET.md section 2.15 ("Which backend lowers a composed
+  value"), and this comment says what the document holds and sends.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       initial="idle"
+       datamodel="sce-static"
+       name="static_composed_content">
+  <sce:import kind="event-schema" src="event_batch.scxml" as="Batch"/>
+  <sce:import kind="event-schema" src="event_batch_item.scxml" as="Item"/>
+  <sce:import kind="enum" src="enum_signal_level.scxml" as="SignalLevel"/>
+  <sce:import kind="event-schema" src="schema_map_row.scxml" as="Row"/>
+  <datamodel>
+    <data id="deliveries" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="item_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="tag_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="id_sum" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="cell_sum" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="level_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="late_sum" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="row" sce:type="record:Row">
+      <sce:set name="id" expr="7"/>
+    </data>
+    <data id="row_id" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="tag_len" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <!-- The first delivery: forwarded whole, as the data it arrived as. -->
+    <transition event="batch.sent" cond="deliveries === 0" type="internal">
+      <assign location="deliveries" expr="1"/>
+      <send event="batch.sent" target="#_internal">
+        <content expr="_event.data"/>
+      </send>
+    </transition>
+    <!-- The delivery that came back, measured. -->
+    <transition event="batch.sent" type="internal">
+      <assign location="deliveries" expr="deliveries + 1"/>
+      <assign location="item_count" expr="len(_event.data.items)"/>
+      <assign location="level_count" expr="len(_event.data.levels)"/>
+      <foreach array="_event.data.items" item="each" index="i">
+        <assign location="tag_count" expr="tag_count + len(each.tags)"/>
+        <assign location="id_sum" expr="id_sum + _event.data.items[i].id"/>
+      </foreach>
+      <foreach array="_event.data.grid" item="cells">
+        <foreach array="cells" item="n">
+          <assign location="cell_sum" expr="cell_sum + n"/>
+        </foreach>
+      </foreach>
+      <foreach array="_event.data.late" item="value">
+        <assign location="late_sum" expr="late_sum + value"/>
+      </foreach>
+    </transition>
+    <!-- The record variable, sent whole as the event its schema declares. -->
+    <transition event="row.send" type="internal">
+      <send event="row.listed" target="#_internal">
+        <content expr="row"/>
+      </send>
+    </transition>
+    <transition event="row.listed" type="internal">
+      <assign location="row_id" expr="_event.data.id"/>
+      <assign location="tag_len" expr="len(_event.data.tags)"/>
+    </transition>
+    <!-- A delivery outside its type is refused whole, and error.execution says
+         so once. -->
+    <transition event="error.execution" type="internal">
+      <assign location="refusals" expr="refusals + 1"/>
+    </transition>
+  </state>
+</scxml>

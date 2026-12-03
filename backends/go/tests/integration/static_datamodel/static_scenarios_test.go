@@ -46,6 +46,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_child_host"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_child_host_hybrid"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_child_mesh"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_composed_content"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_composed_payload"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_counter"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_donedata"
@@ -1508,6 +1509,27 @@ func TestAComposedPayloadIsReadAtAnyDepthAndRefusedWholeOutsideItsType(t *testin
 		"first_maybe": func() any { return optionalJSON(policy.FirstMaybe()) },
 		"late":        func() any { return policy.Late() },
 		"refusals":    func() any { return policy.Refusals() },
+	}))
+}
+
+// A <content expr> that names a record carries it whole as the event's data, a
+// composed field included: a payload relayed by `_event.data` comes back as it was
+// sent, and a record variable that holds a list is read back field by field
+// (docs/adr/0086, section 5.2, as amended 2026-12-03).
+func TestAContentRecordIsCarriedWholeAsTheEventsData(t *testing.T) {
+	policy := static_composed_content.NewStaticComposedContentPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	replay(t, "static_composed_content", drive[static_composed_content.StaticComposedContentState, static_composed_content.StaticComposedContentEvent](&policy, map[string]func() any{
+		"deliveries":  func() any { return policy.Deliveries() },
+		"item_count":  func() any { return policy.ItemCount() },
+		"tag_count":   func() any { return policy.TagCount() },
+		"id_sum":      func() any { return policy.IdSum() },
+		"cell_sum":    func() any { return policy.CellSum() },
+		"level_count": func() any { return policy.LevelCount() },
+		"late_sum":    func() any { return policy.LateSum() },
+		"refusals":    func() any { return policy.Refusals() },
+		"row_id":      func() any { return policy.RowId() },
+		"tag_len":     func() any { return policy.TagLen() },
 	}))
 }
 

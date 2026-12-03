@@ -24,6 +24,7 @@ use tree::static_block_ends_sm::{StaticBlockEndsPersist, StaticBlockEndsPolicy};
 use tree::static_bytes_sm::{StaticBytesPersist, StaticBytesPolicy};
 use tree::static_bytes_wire_sm::{StaticBytesWirePersist, StaticBytesWirePolicy};
 use tree::static_cancel_expr_sm::{StaticCancelExprPersist, StaticCancelExprPolicy};
+use tree::static_composed_content_sm::{StaticComposedContentPersist, StaticComposedContentPolicy};
 use tree::static_composed_payload_sm::{StaticComposedPayloadPersist, StaticComposedPayloadPolicy};
 use tree::static_counter_sm::{StaticCounterPersist, StaticCounterPolicy};
 use tree::static_donedata_content_sm::{StaticDonedataContentPersist, StaticDonedataContentPolicy};
@@ -567,6 +568,23 @@ fn static_composed_payload_reads_a_payload_at_any_depth_and_refuses_one_outside_
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_payload.json"
+            ),
+        );
+    });
+}
+
+// A <content expr> that names a record carries it whole as the event's data, a
+// composed field included: a payload relayed by `_event.data` comes back as it was
+// sent, and a record variable that holds a list is read back field by field
+// (docs/adr/0086, section 5.2, as amended 2026-12-03).
+#[test]
+fn static_composed_content_carries_a_record_whole_as_the_events_data() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticComposedContentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_content.json"
             ),
         );
     });

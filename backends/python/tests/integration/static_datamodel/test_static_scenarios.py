@@ -632,6 +632,14 @@ def test_a_composed_payload_is_read_at_any_depth_and_refused_whole_outside_its_t
     replay("static_composed_payload")
 
 
+# A <content expr> that names a record carries it whole as the event's data, a
+# composed field included: a payload relayed by `_event.data` comes back as it was
+# sent, and a record variable that holds a list is read back field by field
+# (docs/adr/0086, section 5.2, as amended 2026-12-03).
+def test_a_content_record_is_carried_whole_as_the_events_data() -> None:
+    replay("static_composed_content")
+
+
 # An event's payload carries an enum field, the variant's declared name: a guard
 # compares it to a variant and an assignment stores it in a variable of the enum.
 def test_an_events_payload_carries_an_enum_field() -> None:

@@ -152,6 +152,7 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         "static_send_params",
         "static_send_namelist",
         "static_send_content",
+        "static_composed_content",
         "static_send_delay",
         "static_send_event",
         "static_send_target",

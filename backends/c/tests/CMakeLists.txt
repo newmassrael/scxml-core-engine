@@ -3459,13 +3459,17 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # runs (docs/SCE_ACCEPTED_SUBSET.md, "Which backend lowers a composed value"). The
     # first reads a payload of lists, records and optional values at depths 1 to 3,
     # the second forwards one to itself by the names of its parts, the third reads
-    # the texts and the byte strings a payload holds as values; each reads the
-    # schemas beside it.
-    foreach(_STATIC_COMPOSED_MACHINE static_composed_payload static_composed_send static_composed_text)
+    # the texts and the byte strings a payload holds as values, and the fourth
+    # forwards one whole by its <content expr> and sends a record variable that
+    # holds a list the same way (section 5.2, as amended 2026-12-03); each reads
+    # the schemas beside it.
+    foreach(_STATIC_COMPOSED_MACHINE static_composed_payload static_composed_send static_composed_text
+                                     static_composed_content)
         sce_generate_static_integration_c_test(${_STATIC_COMPOSED_MACHINE}
             "${SCE_C_INTEGRATION_GENERATED_DIR}"
             SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/${_STATIC_COMPOSED_MACHINE}.scxml"
             STAGE_ALSO event_batch.scxml event_batch_item.scxml enum_signal_level.scxml event_counted.scxml
+                       schema_map_row.scxml
         )
     endforeach()
     foreach(_STATIC_COMPOSED_CASE a_composed_payload_is_read_at_any_depth:static_composed_payload
@@ -3558,6 +3562,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_record_bytes_SOURCES}
         ${INTEGRATION_C_TEST_static_payload_bytes_SOURCES}
         ${INTEGRATION_C_TEST_static_composed_payload_SOURCES}
+        ${INTEGRATION_C_TEST_static_composed_content_SOURCES}
         ${INTEGRATION_C_TEST_static_bytes_wire_SOURCES}
         ${INTEGRATION_C_TEST_static_record_list_SOURCES}
         ${INTEGRATION_C_TEST_static_record_list_index_SOURCES}

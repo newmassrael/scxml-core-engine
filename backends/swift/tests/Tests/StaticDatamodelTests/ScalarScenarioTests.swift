@@ -1332,6 +1332,25 @@ private func composedPayload() -> Machine {
     )
 }
 
+private func composedContent() -> Machine {
+    let policy = StaticComposedContentPolicy()
+    return drive(
+        policy,
+        variables: [
+            "deliveries": { integer(policy.deliveries) },
+            "item_count": { integer(policy.itemCount) },
+            "tag_count": { integer(policy.tagCount) },
+            "id_sum": { integer(policy.idSum) },
+            "cell_sum": { integer(policy.cellSum) },
+            "level_count": { integer(policy.levelCount) },
+            "late_sum": { integer(policy.lateSum) },
+            "refusals": { integer(policy.refusals) },
+            "row_id": { integer(policy.rowId) },
+            "tag_len": { integer(policy.tagLen) },
+        ]
+    )
+}
+
 private func recordBytes() -> Machine {
     let policy = StaticRecordBytesPolicy()
     return drive(
@@ -1531,6 +1550,14 @@ private func recordBytes() -> Machine {
 // once (docs/adr/0086, sections 4.2, 6 and 14.2).
 @Test func aComposedPayloadIsReadAtAnyDepthAndRefusedWholeOutsideItsType() {
     replay("static_composed_payload", composedPayload())
+}
+
+// A <content expr> that names a record carries it whole as the event's data, a
+// composed field included: a payload relayed by `_event.data` comes back as it was
+// sent, and a record variable that holds a list is read back field by field
+// (docs/adr/0086, section 5.2, as amended 2026-12-03).
+@Test func aContentRecordIsCarriedWholeAsTheEventsData() {
+    replay("static_composed_content", composedContent())
 }
 
 // A record holds a byte string, which a list copies with the record.

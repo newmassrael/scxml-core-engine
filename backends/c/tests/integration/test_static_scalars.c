@@ -171,6 +171,7 @@
 #include "static_child_host_hybrid_sm.h"
 #include "static_child_host_sm.h"
 #include "static_child_mesh_sm.h"
+#include "static_composed_content_sm.h"
 #include "static_composed_payload_sm.h"
 #include "static_counter_sm.h"
 #include "static_donedata_content_sm.h"
@@ -2158,6 +2159,33 @@ STATIC_SCENARIO_CORE(static_composed_payload, composed_payload_states, composed_
                      REQUIRE_STARTED(static_composed_payload_init(&sm), PASTED_START_OK), NULL, NULL, NULL, NULL, NULL,
                      static_composed_payload_presence)
 
+// static_composed_content: a `<content expr>` that names a record carries it whole as
+// the event's data (docs/adr/0086, section 5.2, as amended 2026-12-03): a payload of
+// records and lists relayed by `_event.data` comes back as it was sent, and a record
+// variable that holds a list is read back field by field.
+VARIABLE_READER(static_composed_content, deliveries)
+VARIABLE_READER(static_composed_content, item_count)
+VARIABLE_READER(static_composed_content, tag_count)
+VARIABLE_READER(static_composed_content, id_sum)
+VARIABLE_READER(static_composed_content, cell_sum)
+VARIABLE_READER(static_composed_content, level_count)
+VARIABLE_READER(static_composed_content, late_sum)
+VARIABLE_READER(static_composed_content, refusals)
+VARIABLE_READER(static_composed_content, row_id)
+VARIABLE_READER(static_composed_content, tag_len)
+static const name_value_t composed_content_states[] = {
+    {"idle", STATIC_COMPOSED_CONTENT_STATE_IDLE},
+};
+static const variable_t composed_content_variables[] = {
+    {"deliveries", static_composed_content_read_deliveries}, {"item_count", static_composed_content_read_item_count},
+    {"tag_count", static_composed_content_read_tag_count},   {"id_sum", static_composed_content_read_id_sum},
+    {"cell_sum", static_composed_content_read_cell_sum},     {"level_count", static_composed_content_read_level_count},
+    {"late_sum", static_composed_content_read_late_sum},     {"refusals", static_composed_content_read_refusals},
+    {"row_id", static_composed_content_read_row_id},         {"tag_len", static_composed_content_read_tag_len},
+};
+STATIC_SCENARIO(static_composed_content, composed_content_states, composed_content_variables, NULL, no_lists,
+                no_records)
+
 // static_schema_revision: a delivery written against an earlier revision of a
 // schema that grew lacks the fields a later revision added, and takes their
 // defaults; a delivery that lacks a field of the first revision is refused, and a
@@ -4129,6 +4157,7 @@ int main(void) {
     bad |= static_record_bytes_scenario("static_record_bytes", 36);
     bad |= static_payload_bytes_scenario("static_payload_bytes", 15);
     bad |= static_composed_payload_scenario("static_composed_payload", 16);
+    bad |= static_composed_content_scenario("static_composed_content", 5);
     bad |= static_bytes_wire_scenario("static_bytes_wire", 8);
     bad |= static_donedata_scenario("static_donedata", 6);
     bad |= static_donedata_content_scenario("static_donedata_content", 3);

@@ -36,6 +36,7 @@ import com.sce.integration.static_datamodel.static_child_host_hybrid.RecordingSt
 import com.sce.integration.static_datamodel.static_child_host_hybrid.RecordingStaticHostedSecondActions
 import com.sce.integration.static_datamodel.static_child_host_hybrid.StaticChildHostHybridStateMachine
 import com.sce.integration.static_datamodel.static_child_mesh.StaticChildMeshStateMachine
+import com.sce.integration.static_datamodel.static_composed_content.StaticComposedContentStateMachine
 import com.sce.integration.static_datamodel.static_composed_payload.StaticComposedPayloadStateMachine
 import com.sce.integration.static_datamodel.static_counter.StaticCounterStateMachine
 import com.sce.integration.static_datamodel.static_donedata.StaticDonedataStateMachine
@@ -1793,6 +1794,27 @@ class StaticScenarioTest {
         try {
             replay(
                 scenario("static_composed_payload"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // A <content expr> that names a record carries it whole as the event's data, a
+    // composed field included: a payload relayed by `_event.data` comes back as it
+    // was sent, and a record variable that holds a list is read back field by field
+    // (docs/adr/0086, section 5.2, as amended 2026-12-03).
+    @Test
+    fun staticComposedContentCarriesARecordWholeAsTheEventsData() {
+        val sm = StaticComposedContentStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_composed_content"),
                 send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
                 tick = { sm.tick() },
                 save = { sm.save() },

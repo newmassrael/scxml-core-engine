@@ -1,0 +1,38 @@
+{
+  "machine": "static_composed_content",
+  "about": "A <content expr> that names a place holding a record carries that record whole as the event's data, each field the pair of its name, a composed field included (docs/adr/0086, section 5.2, as amended 2026-12-03). The first delivery of `batch.sent` is forwarded to the machine by <content expr=\"_event.data\"/>, and the delivery that comes back is measured: `item_count` and `level_count` are the lengths of its `items` and `levels`, `tag_count` adds each item's `tags` by its length, `id_sum` adds each item's `id` read through its index, `cell_sum` adds every cell of the list of lists `grid`, and `late_sum` adds the list the schema's second revision added; `deliveries` counts the first delivery and each measured one. Every value read from the forwarded delivery is what the first held, so the record crossed whole and fit its schema. A delivery outside its type is refused whole where it is read, and error.execution raised once is counted by `refusals`. `row.send` sends the record variable `row`, which holds a list, as `row.listed` by <content expr=\"row\"/>, and `row_id` and `tag_len` read back its `id` and the length of its `tags`. A 64-bit field is written as the text of its digits, every value of it here within 2^53 - 1. Expected values are derived from the documents, not observed from a backend.",
+  "steps": [
+    { "note": "starting values",
+      "expect": { "state": "idle", "variables": { "deliveries": 0, "item_count": 0, "tag_count": 0, "id_sum": 0, "cell_sum": 0, "level_count": 0, "late_sum": 0, "refusals": 0, "row_id": 0, "tag_len": 0 } } },
+
+    { "note": "a payload that holds three items of four tags, a full grid, two levels and a full late is forwarded whole, and what comes back is what was sent",
+      "event": "batch.sent",
+      "data": { "items": [
+          { "id": 1, "amount": "9007199254740991", "label": "abcdefgh", "level": "high", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
+          { "id": 2, "amount": "9007199254740991", "label": "abcdefgh", "level": "low", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
+          { "id": 3, "amount": "9007199254740991", "label": "abcdefgh", "level": "critical", "due": "12", "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] } ],
+        "grid": [[1, 2], [3, 4]], "levels": ["low", "critical"], "maybe": [7, null], "spare": [1, 2], "note": "abcd", "late": [5, 6] },
+      "expect": { "state": "idle", "variables": { "deliveries": 2, "item_count": 3, "tag_count": 12, "id_sum": 6, "cell_sum": 10, "level_count": 2, "late_sum": 11, "refusals": 0, "row_id": 0, "tag_len": 0 } } },
+
+    { "note": "`items` holds four, one past its three: refused whole where it is read, and nothing is forwarded or measured",
+      "event": "batch.sent",
+      "data": { "items": [
+          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
+          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
+          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
+          { "id": 4, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] } ],
+        "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
+      "expect": { "variables": { "deliveries": 2, "item_count": 3, "tag_count": 12, "id_sum": 6, "cell_sum": 10, "level_count": 2, "late_sum": 11, "refusals": 1 } } },
+
+    { "note": "a later delivery is measured as it arrives: one item of one tag, a grid of one cell, one level and one late",
+      "event": "batch.sent",
+      "data": { "items": [
+          { "id": 4, "amount": "0", "label": "solo", "level": "low", "due": null, "blob": "", "tags": ["one"] } ],
+        "grid": [[9]], "levels": ["high"], "maybe": [], "spare": null, "note": "", "late": [3] },
+      "expect": { "variables": { "deliveries": 3, "item_count": 1, "tag_count": 13, "id_sum": 10, "cell_sum": 19, "level_count": 1, "late_sum": 14, "refusals": 1 } } },
+
+    { "note": "a record variable that holds a list is sent whole as the event its schema declares, and read back field by field",
+      "event": "row.send",
+      "expect": { "state": "idle", "variables": { "deliveries": 3, "item_count": 1, "tag_count": 13, "id_sum": 10, "cell_sum": 19, "level_count": 1, "late_sum": 14, "refusals": 1, "row_id": 7, "tag_len": 0 } } }
+  ]
+}
