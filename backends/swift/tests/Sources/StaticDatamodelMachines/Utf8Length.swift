@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 98d83726c9ba130c9a9831099e1bba1e9d9d8ff33ebd65711bc0fa729cbece67
+// source-hash: 08411a23b6d531316ac55611a4196f63fc7466598193a06f7b9be3ab11831899
 // source: sce:std/text/utf8_length.scxml
-// SCE-MAP: utf8_length.scxml:56 :: _forge_body
+// SCE-MAP: utf8_length.scxml:58 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_Utf8Length_98d83726c9ba130c {}
+public enum SceDocumentDigest_Utf8Length_08411a23b6d53131 {}
 
 public enum Utf8Length {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x98d83726c9ba130c
+    public static let sceDocumentDigest: UInt64 = 0x08411a23b6d53131
 
     public static func utf8Length(_ data: [UInt8]) throws(AlgorithmError) -> UInt32 {
         let n: UInt32 = UInt32(truncatingIfNeeded: data.count)
