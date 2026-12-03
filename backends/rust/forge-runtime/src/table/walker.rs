@@ -42,15 +42,18 @@ use core::ptr::NonNull;
 
 use sce_portable_bytes::raw;
 
-use super::entry::{NoHook, TableHook};
+use super::entry::{NoHook, ShownEntry, TableHook};
 use super::layout::{FrameBytes, FrameText};
 use super::rows::{
-    Bound, CodecRow, CodecTable, Count, DerivedFrom, Form, Held, Order, Presence, Scalar,
-    StringHeld, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
+    ArmBody, Bound, CodecRow, CodecTable, Count, DerivedFrom, Form, Held, HeldArm, Order,
+    Otherwise, Presence, Scalar, StringHeld, VariantRows, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN,
+    SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
-use super::{Bits, Gate, Source, ROW_INPUTS};
+use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, RuleScan};
 use crate::codec::{vle_len, widen_usize, CodecError, SceSink};
 use crate::reader::SceReader;
+use crate::records::{show_entry, ChainHook, ChainSite, EntryRefused};
 
 /// The numbers a table's rows keep for the rows after them.
 type Kept = [u64; KEPT_NUMBERS];
@@ -420,6 +423,9 @@ pub(crate) unsafe fn decode<'f>(
                 unsafe { offset(field, value_at) }
             }
         };
+        if row.pad != 0 {
+            reader.advance(usize::try_from(row.pad).unwrap_or(usize::MAX));
+        }
         // SAFETY: `place` is the row's place, of the kind its form writes.
         let number = unsafe { decode_row(row.form, place, reader, numbers, hook) };
         keep(&mut kept, row, number);
@@ -551,6 +557,293 @@ unsafe fn decode_row<'f>(
                 _ => unsafe { decode_list(entry, list, said, bound, (reader, &handed, hook)) },
             }
         }
+        Form::Chain {
+            scan,
+            admit,
+            entry,
+            held,
+        } => {
+            let list = ListPlace {
+                place,
+                held,
+                element: entry.layout(),
+            };
+            // SAFETY: the caller's contract: the place is a list of `entry`'s
+            // type in the storage `held` says.
+            unsafe { decode_chain(Link { scan, admit, entry }, list, reader, hook) }
+        }
+        Form::Variant { tag, arms } => {
+            let named = numbers.of(tag);
+            // SAFETY: the caller's contract: the place is the enum `arms`
+            // states.
+            unsafe { decode_variant(arms, named, place, (reader, numbers, hook)) };
+            named
+        }
+    }
+}
+
+/// A chain a table reads: its rule, what it admits where its document states
+/// it, and its entry's table.
+#[derive(Clone, Copy)]
+struct Link {
+    scan: &'static ChainScanTable,
+    admit: Option<&'static ChainAdmit>,
+    entry: &'static CodecTable,
+}
+
+impl Link {
+    /// The chain's rule.
+    fn chain(self) -> &'static ChainTable {
+        self.scan.chain()
+    }
+
+    /// The number the carrier of the entry at `value` holds, the number the
+    /// rule's ranges are bits of: the place of the row the rule names, a scalar
+    /// every entry holds (`CodecTable::new`).
+    ///
+    /// # Safety
+    ///
+    /// `value` is an initialised value of the entry's type.
+    unsafe fn carrier(self, value: NonNull<u8>) -> u64 {
+        match self.entry.rows().get(usize::from(self.scan.carrier())) {
+            // SAFETY: the caller's contract; the row's offset is inside the
+            // entry, its place of the kind its form writes.
+            Some(row) => unsafe { own_number(row.form, offset(value, row.at)) },
+            None => 0,
+        }
+    }
+
+    /// What a write of the entry at `index` of `len` sets on it: the flag that
+    /// says another entry follows, on the carrier's row.
+    fn chained(self, index: usize, len: usize) -> Chained {
+        Chained {
+            carrier: usize::from(self.scan.carrier()),
+            flag: self.chain().continues(),
+            another: index.saturating_add(1) < len,
+        }
+    }
+}
+
+/// A table's hook as the hook of the entries a chain shows it, so the one show
+/// of an entry ([`show_entry`]) is the one every chain makes.
+struct Shown<'h, 'f>(&'h mut dyn TableHook<'f>);
+
+impl<'f> ChainHook<'f, ShownEntry<'_, 'f>> for Shown<'_, 'f> {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        entry: &ShownEntry<'_, 'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.0.entry(site, bytes, *entry)
+    }
+}
+
+/// Read the entries of a chain into `list` while its rule says another
+/// follows (docs/adr/0180, D4), as the chain scan's rule decides
+/// ([`RuleScan`]): each read into the container's spare slot and counted once
+/// its read and its show are whole, one whose read recorded a refusal dropped
+/// in its slot, uncounted, and one past what the container holds read into the
+/// walker's frame and dropped there, the capacity noted (docs/adr/0077 §7).
+/// A list a view reads ([`Held::Span`]) holds none: each entry is read into
+/// the walker's frame, and the list is written as the frame's bytes from its
+/// first entry and the count of the entries read whole. Each entry is shown to
+/// `hook` as [`chain_entry`] shows it, judged by the chain's admission where
+/// a view reads it. Answers the count read.
+///
+/// # Safety
+///
+/// `list.place` is a list of the entry's type in the storage `list.held`
+/// says, valid for writes and holding nothing that needs a drop; the frame
+/// lives for `'f`.
+unsafe fn decode_chain<'f>(
+    link: Link,
+    list: ListPlace,
+    reader: &mut SceReader<'f>,
+    hook: &mut dyn TableHook<'f>,
+) -> u64 {
+    let span = reader.rest();
+    // The chain's admission is a participant's rule, which a view's read
+    // judges; the eager read of an owned value reads what the peer sent, as
+    // an observer does (docs/adr/0173 decision 5).
+    let link = Link {
+        admit: link
+            .admit
+            .filter(|_| matches!(list.held, Held::Span { .. })),
+        ..link
+    };
+    // SAFETY: the caller's contract.
+    unsafe { list.init() };
+    let mut rule = RuleScan::new(link.chain());
+    let mut seen: u64 = 0;
+    let mut read: u64 = 0;
+    let mut another = rule.next(reader);
+    while another {
+        // SAFETY: the container was written empty above and holds only entries
+        // read whole.
+        let carrier = match unsafe { list.spare() } {
+            Some(slot) => {
+                // SAFETY: the slot is uninitialised and of the entry's layout.
+                let carrier = unsafe { chain_entry(link, slot, reader, hook, &mut seen) };
+                if reader.failed() {
+                    // SAFETY: the entry was written whole, if with the values a
+                    // total read answers, and is dropped once, uncounted.
+                    unsafe { drop_value(link.entry, slot) };
+                } else {
+                    // SAFETY: the slot holds the entry just read.
+                    unsafe { list.commit() };
+                }
+                carrier
+            }
+            None => {
+                if !matches!(list.held, Held::Span { .. }) {
+                    reader.note_capacity();
+                }
+                let mut spare = Spare([MaybeUninit::uninit(); SHOWN_ENTRY_BYTES]);
+                // The bytes are the whole of `Spare`, at its alignment.
+                let at = NonNull::from(&mut spare.0).cast::<u8>();
+                // SAFETY: `CodecTable::new` holds the entry of a chain held
+                // below its depth, or of one a view reads, within the spare
+                // place; the entry is written whole, then dropped once, and the
+                // place is not read again.
+                unsafe {
+                    let carrier = chain_entry(link, at, reader, hook, &mut seen);
+                    drop_value(link.entry, at);
+                    carrier
+                }
+            }
+        };
+        if !reader.failed() {
+            read = read.saturating_add(1);
+        }
+        another = rule.after(reader, carrier);
+    }
+    rule.close(reader);
+    if let Held::Span { args } = list.held {
+        // SAFETY: the caller's contract; the run is the frame's, of `'f`.
+        unsafe {
+            write_span(
+                list.place,
+                span,
+                u32::try_from(read).unwrap_or(u32::MAX),
+                &[0; ROW_INPUTS],
+                args,
+            )
+        };
+    }
+    read
+}
+
+/// Read one entry of the chain `link` into `slot` and show it to `hook`,
+/// where the chain's admission, if its document states one, admits it to a
+/// hook that reads as a participant (docs/adr/0173 decision 5): an entry the
+/// admission refuses has its refusal recorded in the reader, and one it reads
+/// past is not shown. Answers the entry's carrier.
+///
+/// # Safety
+///
+/// `slot` is valid for writes of a value of the entry's type and holds
+/// nothing that needs a drop; the entry is written whole when this returns.
+unsafe fn chain_entry<'f>(
+    link: Link,
+    slot: NonNull<u8>,
+    reader: &mut SceReader<'f>,
+    hook: &mut dyn TableHook<'f>,
+    seen: &mut u64,
+) -> u64 {
+    let at = reader.mark();
+    // SAFETY: the caller's contract; the entry is written whole.
+    let carrier = unsafe {
+        decode(link.entry, reader, slot, &[], hook);
+        link.carrier(slot)
+    };
+    let admitted = match link.admit {
+        Some(admit) if hook.admits() => admit.admit(reader, carrier, seen),
+        _ => true,
+    };
+    if admitted {
+        // SAFETY: the slot holds a value of the entry's type, read from the
+        // frame of `'f`, live and not written while the hook is shown it.
+        let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };
+        show_entry(reader, &mut Shown(hook), link.scan.site(), &entry, at);
+    }
+    carrier
+}
+
+/// What a variant's body is read with: the frame, the numbers kept before the
+/// variant and the hook.
+type ArmRead<'r, 'n, 'f> = (
+    &'r mut SceReader<'f>,
+    Numbers<'n>,
+    &'r mut dyn TableHook<'f>,
+);
+
+/// Read a variant into the enum at `place` (docs/adr/0180, D4): the known arm
+/// `tag` names, or the default arm, which keeps the tag, where none does; its
+/// discriminant written, and its body read at its offset by its own table,
+/// handed what the arm hands it. A tag no arm names where there is no default
+/// arm is refused as `UndeclaredEnumValue`, and the tag of an arm the build
+/// leaves out as `VariantArmNotBuilt` (docs/adr/0072); either writes the arm
+/// the value's default holds, its body the values a total read answers.
+///
+/// # Safety
+///
+/// `place` is valid for writes of the enum `rows` states and holds nothing
+/// that needs a drop.
+unsafe fn decode_variant<'f>(
+    rows: &VariantRows,
+    tag: u64,
+    place: NonNull<u8>,
+    (reader, numbers, hook): ArmRead<'_, '_, 'f>,
+) {
+    let chosen = match rows.arm(tag) {
+        Some(ArmBody::Built(body)) => Ok(HeldArm::Known { tag, body }),
+        Some(ArmBody::NotBuilt) => Err(CodecError::VariantArmNotBuilt),
+        None => match rows.otherwise() {
+            Otherwise::Kept {
+                tag_at,
+                tag_bytes,
+                body: ArmBody::Built(body),
+            } => Ok(HeldArm::Other {
+                tag_at,
+                tag_bytes,
+                body,
+            }),
+            Otherwise::Kept {
+                body: ArmBody::NotBuilt,
+                ..
+            } => Err(CodecError::VariantArmNotBuilt),
+            Otherwise::Refused => Err(CodecError::UndeclaredEnumValue),
+        },
+    };
+    // A refused tag writes the arm the value's default holds, the default arm
+    // keeping the tag 0.
+    let (arm, kept) = match chosen {
+        Ok(arm) => (arm, tag),
+        Err(refusal) => {
+            reader.fail(refusal);
+            (rows.made(), 0)
+        }
+    };
+    let body = arm.body();
+    // SAFETY: the caller's contract: the enum is `#[repr(C, u8)]`, its
+    // discriminant its first byte, and each place below lies inside it
+    // (`VariantRows::new`).
+    unsafe {
+        place.as_ptr().write(body.discriminant);
+        if let HeldArm::Other {
+            tag_at, tag_bytes, ..
+        } = arm
+        {
+            write_int(offset(place, tag_at), tag_bytes, kept);
+        }
+        decode(
+            body.table,
+            reader,
+            offset(place, body.at),
+            &numbers.hand(body.inputs),
+            hook,
+        );
     }
 }
 
@@ -961,8 +1254,12 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
             Form::List {
                 held: Held::Span { .. },
                 ..
+            }
+            | Form::Chain {
+                held: Held::Span { .. },
+                ..
             } => {}
-            Form::List { entry, held, .. } => {
+            Form::List { entry, held, .. } | Form::Chain { entry, held, .. } => {
                 let list = ListPlace {
                     place,
                     held,
@@ -982,6 +1279,16 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
                 }
                 // SAFETY: its entries are dropped, or own nothing.
                 unsafe { list.release() };
+            }
+            Form::Variant { arms, .. } => {
+                // SAFETY: an initialised enum, its discriminant its first byte.
+                let discriminant = unsafe { place.as_ptr().read() };
+                if let Some(arm) = arms.held(discriminant) {
+                    let body = arm.body();
+                    // SAFETY: the body of the arm the value holds, at its
+                    // offset, a value of its table's type, dropped once.
+                    unsafe { drop_value(body.table, offset(place, body.at)) };
+                }
             }
             Form::Fixed { .. } | Form::Bits { .. } | Form::ZInt { .. } => {}
         }
@@ -1035,8 +1342,8 @@ pub(crate) unsafe fn encode(
     let mut tally = Tally(0);
     // SAFETY: the caller's contract.
     unsafe {
-        emit(table, value, &[], &mut tally)?;
-        emit(table, value, &[], sink)
+        emit(table, value, &[], None, &mut tally)?;
+        emit(table, value, &[], None, sink)
     }
 }
 
@@ -1052,11 +1359,22 @@ pub(crate) unsafe fn measure(
 ) -> Result<usize, CodecError> {
     let mut tally = Tally(0);
     // SAFETY: the caller's contract.
-    unsafe { emit(table, value, &[], &mut tally)? };
+    unsafe { emit(table, value, &[], None, &mut tally)? };
     Ok(tally.0)
 }
 
-/// One pass of [`encode`] over `table`, handed `inputs`.
+/// What a chain sets on the entry it writes, in place of what the entry holds
+/// (docs/adr/0065 §6 R7): on the row `carrier`, the bits `flag`, set where
+/// `another` entry follows and clear on the last.
+#[derive(Clone, Copy)]
+struct Chained {
+    carrier: usize,
+    flag: u64,
+    another: bool,
+}
+
+/// One pass of [`encode`] over `table`, handed `inputs`, the value an entry of
+/// a chain where `chained` says what the chain sets on it.
 ///
 /// # Safety
 ///
@@ -1065,10 +1383,11 @@ unsafe fn emit(
     table: &'static CodecTable,
     value: NonNull<u8>,
     inputs: &[u64],
+    chained: Option<Chained>,
     sink: &mut dyn SceSink<Error = CodecError>,
 ) -> Result<(), CodecError> {
     let mut kept: Kept = [0; KEPT_NUMBERS];
-    for row in table.rows() {
+    for (index, row) in table.rows().iter().enumerate() {
         let numbers = Numbers {
             kept: &kept,
             inputs,
@@ -1079,12 +1398,22 @@ unsafe fn emit(
             continue;
         };
         // SAFETY: `place` is the row's place, of the kind its form writes.
-        let number = unsafe { row_number(table, row, place, value, numbers)? };
+        let mut number = unsafe { row_number(table, row, place, value, numbers)? };
+        if let Some(chained) = chained.filter(|chained| chained.carrier == index) {
+            number = if chained.another {
+                number | chained.flag
+            } else {
+                number & !chained.flag
+            };
+        }
         keep(&mut kept, row, number);
         let numbers = Numbers {
             kept: &kept,
             inputs,
         };
+        for _ in 0..row.pad {
+            sink.write_u8(0)?;
+        }
         // SAFETY: as above.
         unsafe { emit_row(row.form, place, number, numbers, sink)? };
     }
@@ -1169,7 +1498,8 @@ unsafe fn own_number(form: Form, place: NonNull<u8>) -> u64 {
             | Form::Bits { into: scalar, .. } => load_scalar(place, scalar),
             Form::Fixed { into: None, .. }
             | Form::ZInt { into: None, .. }
-            | Form::Nested { .. } => 0,
+            | Form::Nested { .. }
+            | Form::Variant { .. } => 0,
             Form::Bytes { held, .. } | Form::Text { held, .. } => {
                 let string = ListPlace {
                     place,
@@ -1181,8 +1511,12 @@ unsafe fn own_number(form: Form, place: NonNull<u8>) -> u64 {
             Form::List {
                 held: Held::Span { .. },
                 ..
+            }
+            | Form::Chain {
+                held: Held::Span { .. },
+                ..
             } => u64::from(span_count(place)),
-            Form::List { entry, held, .. } => {
+            Form::List { entry, held, .. } | Form::Chain { entry, held, .. } => {
                 let list = ListPlace {
                     place,
                     held,
@@ -1241,8 +1575,16 @@ unsafe fn row_number(
         let Some(computed) = computed else {
             continue;
         };
-        let room = most_of(u32::from(derivation.width));
-        if computed > room {
+        // A tag is written into the bits its variant's tag reads, the holes
+        // its mask leaves kept as the place holds them.
+        let room = match derivation.from {
+            DerivedFrom::Tag(row) => match table.rows().get(usize::from(row)).map(|row| row.form) {
+                Some(Form::Variant { tag, .. }) => tag.mask,
+                _ => most_of(u32::from(derivation.width)),
+            },
+            _ => most_of(u32::from(derivation.width)),
+        };
+        if computed & !room != 0 {
             return Err(CodecError::LengthOutOfRange);
         }
         let shift = u32::from(derivation.shift);
@@ -1274,7 +1616,8 @@ unsafe fn derived(
         | DerivedFrom::Absent(row)
         | DerivedFrom::Count(row)
         | DerivedFrom::Length(row)
-        | DerivedFrom::Value(row) => usize::from(row),
+        | DerivedFrom::Value(row)
+        | DerivedFrom::Tag(row) => usize::from(row),
     };
     // `CodecTable::new` holds every derivation to a row of its table.
     let Some(source) = table.rows().get(index) else {
@@ -1312,7 +1655,7 @@ unsafe fn derived(
             ) => {
                 let mut tally = Tally(0);
                 // SAFETY: the source's place, a value of the body's type.
-                unsafe { emit(body, place, &numbers.hand(wanted), &mut tally)? };
+                unsafe { emit(body, place, &numbers.hand(wanted), None, &mut tally)? };
                 less_plus(widen_usize(tally.0), plus_of(length))
                     .map(Some)
                     .ok_or(CodecError::LengthOutOfRange)
@@ -1326,6 +1669,25 @@ unsafe fn derived(
             };
             // SAFETY: the source's place, present.
             Ok(Some(unsafe { own_number(source.form, place) }))
+        }
+        DerivedFrom::Tag(_) => {
+            let (Form::Variant { arms, .. }, Some(place)) = (source.form, place) else {
+                return Ok(None);
+            };
+            // SAFETY: the source's place, an initialised enum, its
+            // discriminant its first byte.
+            let discriminant = unsafe { place.as_ptr().read() };
+            match arms.held(discriminant) {
+                Some(HeldArm::Known { tag, .. }) => Ok(Some(tag)),
+                // SAFETY: the tag the default arm keeps, an integer of its
+                // size inside the enum (`VariantRows::new`).
+                Some(HeldArm::Other {
+                    tag_at, tag_bytes, ..
+                }) => Ok(Some(unsafe {
+                    load_scalar(offset(place, tag_at), Scalar::Int { bytes: tag_bytes })
+                })),
+                None => Err(CodecError::InconsistentSource),
+            }
         }
     }
 }
@@ -1411,7 +1773,7 @@ unsafe fn emit_row(
             if let Some(length @ (Count::Prefix { .. } | Count::Fixed(_))) = length {
                 let mut tally = Tally(0);
                 // SAFETY: the caller's contract: a value of the body's type.
-                unsafe { emit(body, place, &handed, &mut tally)? };
+                unsafe { emit(body, place, &handed, None, &mut tally)? };
                 let n = widen_usize(tally.0);
                 admitted(
                     n,
@@ -1424,7 +1786,7 @@ unsafe fn emit_row(
                 }
             }
             // SAFETY: as above.
-            unsafe { emit(body, place, &handed, sink) }
+            unsafe { emit(body, place, &handed, None, sink) }
         }
         Form::List {
             entry,
@@ -1459,17 +1821,131 @@ unsafe fn emit_row(
             if let Count::Prefix { bits } = count {
                 sink.write_vle_inner(n, u32::from(bits))?;
             }
-            let handed = numbers.hand(wanted);
-            for index in 0..len {
-                // SAFETY: each entry below the count is a value of the entry's
-                // type.
-                unsafe {
-                    if let Some(at) = entry_at(first, entry.layout(), index) {
-                        emit(entry, at, &handed, sink)?;
-                    }
-                }
+            // SAFETY: each entry below the count is a value of the entry's
+            // type.
+            unsafe { emit_entries(entry, (first, len), &numbers.hand(wanted), None, sink) }
+        }
+        Form::Chain {
+            scan,
+            admit,
+            entry,
+            held,
+        } => {
+            let list = ListPlace {
+                place,
+                held,
+                element: entry.layout(),
+            };
+            // SAFETY: the caller's contract: an initialised list of the
+            // entry's type in the storage `held` says.
+            unsafe { emit_chain(Link { scan, admit, entry }, list, sink) }
+        }
+        Form::Variant { arms, .. } => {
+            // SAFETY: the caller's contract: an initialised enum, its
+            // discriminant its first byte.
+            let discriminant = unsafe { place.as_ptr().read() };
+            let Some(arm) = arms.held(discriminant) else {
+                return Err(CodecError::InconsistentSource);
+            };
+            let body = arm.body();
+            // SAFETY: the body of the arm the value holds, at its offset, a
+            // value of its table's type.
+            unsafe {
+                emit(
+                    body.table,
+                    offset(place, body.at),
+                    &numbers.hand(body.inputs),
+                    None,
+                    sink,
+                )
             }
-            Ok(())
+        }
+    }
+}
+
+/// Write the `len` entries of `entry`'s type of a run whose first is `first`,
+/// each handed `handed` and, where they are the entries of the chain `link`,
+/// told whether another follows.
+///
+/// # Safety
+///
+/// Each entry below `len` is an initialised value of `entry`'s type.
+unsafe fn emit_entries(
+    entry: &'static CodecTable,
+    (first, len): (NonNull<u8>, usize),
+    handed: &Handed,
+    link: Option<Link>,
+    sink: &mut dyn SceSink<Error = CodecError>,
+) -> Result<(), CodecError> {
+    for index in 0..len {
+        // SAFETY: the caller's contract.
+        unsafe {
+            if let Some(at) = entry_at(first, entry.layout(), index) {
+                emit(
+                    entry,
+                    at,
+                    handed,
+                    link.map(|link| link.chained(index, len)),
+                    sink,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Write a chain's entries (docs/adr/0180, D4): each by its table, the flag a
+/// chain that ends on one is closed by set on each entry but the last and
+/// cleared on the last, in place of what the entry holds; a list a view reads,
+/// each entry read again from the run where it lies, as [`emit_run`] writes it.
+/// A count past the chain's depth is `TooManyElements`, and no entry of a
+/// chain closed by a flag, which is one entry or more (docs/adr/0065 §6 R7),
+/// `LengthOutOfRange`.
+///
+/// # Safety
+///
+/// `list.place` is an initialised list of the entry's type in the storage
+/// `list.held` says.
+unsafe fn emit_chain(
+    link: Link,
+    list: ListPlace,
+    sink: &mut dyn SceSink<Error = CodecError>,
+) -> Result<(), CodecError> {
+    let chain = link.chain();
+    // SAFETY: the caller's contract.
+    let len = unsafe {
+        match list.held {
+            Held::Span { .. } => usize::try_from(span_count(list.place)).unwrap_or(usize::MAX),
+            _ => list.entries().1,
+        }
+    };
+    let n = widen_usize(len);
+    if chain.depth.is_some_and(|depth| n > u64::from(depth)) {
+        return Err(CodecError::TooManyElements);
+    }
+    if n == 0 && matches!(chain.end, ChainEnd::Flag) {
+        return Err(CodecError::LengthOutOfRange);
+    }
+    // SAFETY: the caller's contract.
+    unsafe {
+        match list.held {
+            Held::Span { args } => {
+                let (span, carried) = span_parts(list.place, args);
+                emit_run(
+                    link.entry,
+                    (span, len),
+                    (&carried, &[0; ROW_INPUTS]),
+                    Some(link),
+                    sink,
+                )
+            }
+            _ => emit_entries(
+                link.entry,
+                list.entries(),
+                &[0; ROW_INPUTS],
+                Some(link),
+                sink,
+            ),
         }
     }
 }
@@ -1501,8 +1977,39 @@ unsafe fn emit_span(
     if let Count::Prefix { bits } = count {
         sink.write_vle_inner(n, u32::from(bits))?;
     }
+    // SAFETY: the caller's contract.
+    unsafe {
+        emit_run(
+            entry,
+            (span, usize::try_from(len).unwrap_or(usize::MAX)),
+            (&carried, &handed),
+            None,
+            sink,
+        )
+    }
+}
+
+/// Write the `len` entries of `entry`'s type that lie in `span`, each read
+/// again from where it lies with the values `carried` into the walker's frame,
+/// written there as a value handed `handed` and, where they are the entries of
+/// the chain `link`, told whether another follows, and dropped. An entry that
+/// does not read again is a run that does not hold the count its list states,
+/// which no read made: `InconsistentSource`, as a source whose walk is shorter
+/// than its count.
+///
+/// # Safety
+///
+/// `entry`'s type fits [`SHOWN_ENTRY_BYTES`] at [`SHOWN_ENTRY_ALIGN`]
+/// (`CodecTable::new`).
+unsafe fn emit_run(
+    entry: &'static CodecTable,
+    (span, len): (&[u8], usize),
+    (carried, handed): (&Handed, &Handed),
+    link: Option<Link>,
+    sink: &mut dyn SceSink<Error = CodecError>,
+) -> Result<(), CodecError> {
     let mut reader = SceReader::new(span);
-    for _ in 0..len {
+    for index in 0..len {
         let mut spare = Spare([MaybeUninit::uninit(); SHOWN_ENTRY_BYTES]);
         // The bytes are the whole of `Spare`, at its alignment.
         let at = NonNull::from(&mut spare.0).cast::<u8>();
@@ -1510,11 +2017,17 @@ unsafe fn emit_span(
         // the write and not through it, then dropped once, and the place is not
         // read again.
         let written = unsafe {
-            decode(entry, &mut reader, at, &carried, &mut NoHook);
+            decode(entry, &mut reader, at, carried, &mut NoHook);
             let written = if reader.failed() {
                 Err(CodecError::InconsistentSource)
             } else {
-                emit(entry, at, &handed, sink)
+                emit(
+                    entry,
+                    at,
+                    handed,
+                    link.map(|link| link.chained(index, len)),
+                    sink,
+                )
             };
             drop_value(entry, at);
             written

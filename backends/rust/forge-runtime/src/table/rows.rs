@@ -13,6 +13,12 @@
 //! [`KEPT_NUMBERS`] slots, or of an input the codec is handed
 //! ([`Source::Input`]).
 //!
+//! A chain ([`Form::Chain`]) is a row that names its rule, the chain scan's
+//! own [`ChainScanTable`], what it admits where its document states it, and
+//! its entry's table; a variant ([`Form::Variant`]) is a row over the value's
+//! `#[repr(C, u8)]` enum, each arm the tag it is named by and the table and
+//! offset of its body ([`VariantRows`], docs/adr/0180, D4).
+//!
 //! A table is checked when it is made ([`CodecTable::new`], in the `static`
 //! that holds it), so a table that breaks a rule of the walker does not
 //! compile: every number a row reads is one a row before it kept, every place
@@ -25,6 +31,7 @@ use sce_portable_bytes::raw;
 
 use super::layout::FrameSlice;
 use super::{Bits, Gate, Source, ROW_INPUTS};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable};
 
 /// How many numbers the walker keeps for the rows after the ones that read
 /// them: the slots a row's [`CodecRow::keep`] names. A codec that keeps more is
@@ -372,6 +379,43 @@ pub enum Form {
         /// What each entry is handed, at most [`ROW_INPUTS`].
         inputs: &'static [Bits],
     },
+    /// A chain (`<sce:tlv-chain>`, docs/adr/0136): entries of `entry`'s table
+    /// read while the rule `scan` says another follows, each shown to the
+    /// read's hook and kept as `held` says (docs/adr/0180, D4). Where the
+    /// document states what the chain admits, a view's read judges each entry
+    /// by `admit` before a hook that reads as a participant is shown it; the
+    /// eager read of an owned value reads what the peer sent, as an observer
+    /// does (docs/adr/0173 decision 5). The rule's carrier is the
+    /// row of `entry`'s table whose number its ranges are bits of. A chain a
+    /// table states carries nothing from one entry to the next and hands its
+    /// entries nothing: its rule states no carry ([`ChainScanTable::new`]).
+    /// Its encode sets the flag a chain that ends on one is closed by on each
+    /// entry but the last, in place of what the entry holds (docs/adr/0065 §6
+    /// R7).
+    Chain {
+        /// The chain's rule: its site, how it ends, its depth and its
+        /// carrier.
+        scan: &'static ChainScanTable,
+        /// What the chain admits of the entries it reads, where its document
+        /// states it.
+        admit: Option<&'static ChainAdmit>,
+        /// The entry's table.
+        entry: &'static CodecTable,
+        /// Its place.
+        held: Held,
+    },
+    /// A variant (`<sce:variant>`): the arm of `arms` the tag `tag` names,
+    /// its discriminant written into the value's `#[repr(C, u8)]` enum at the
+    /// place and its body read by its own table at its offset (docs/adr/0180,
+    /// D4). The tag is a range of a number kept before the row, whose mask has
+    /// a hole for each bit the tag leaves out (`tag-except`), or of an input,
+    /// where the caller's tag dispatches the body.
+    Variant {
+        /// The tag.
+        tag: Bits,
+        /// The arms.
+        arms: &'static VariantRows,
+    },
 }
 
 impl Form {
@@ -403,11 +447,277 @@ impl Form {
                 }
             }
             Form::Nested { table, .. } => Some(table.layout),
-            Form::List { entry, held, .. } => match held.layout(entry.layout) {
-                Some(layout) => Some(layout),
-                None => panic!("a list's storage is no larger than a type can be"),
-            },
+            Form::List { entry, held, .. } | Form::Chain { entry, held, .. } => {
+                match held.layout(entry.layout) {
+                    Some(layout) => Some(layout),
+                    None => panic!("a list's storage is no larger than a type can be"),
+                }
+            }
+            Form::Variant { arms, .. } => Some(arms.layout),
         }
+    }
+}
+
+/// The body of an arm a build holds: the enum's discriminant of the arm, the
+/// offset of its body in the enum, read off the enum's private mirror
+/// (`offset_of!`, docs/adr/0180, D4), its table and the numbers it is handed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltArm {
+    /// The arm's discriminant in the `#[repr(C, u8)]` enum.
+    pub discriminant: u8,
+    /// The offset of the arm's body in the enum.
+    pub at: usize,
+    /// The body's table.
+    pub table: &'static CodecTable,
+    /// What the body is handed, at most [`ROW_INPUTS`].
+    pub inputs: &'static [Bits],
+}
+
+/// The body of an arm of a variant: in every build a row, whose table is
+/// chosen by `#[cfg]` on two `const` items (docs/adr/0180, D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmBody {
+    /// The arm's body, which the build holds.
+    Built(BuiltArm),
+    /// An arm under a feature the build leaves out: its tag is refused as
+    /// `VariantArmNotBuilt`.
+    NotBuilt,
+}
+
+/// One known arm of a variant: the tag that names it and its body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArmRow {
+    /// The tag.
+    pub tag: u64,
+    /// Its body.
+    pub body: ArmBody,
+}
+
+/// What a tag no known arm names is read as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Otherwise {
+    /// Nothing: the tag is refused as `UndeclaredEnumValue`.
+    Refused,
+    /// The default arm, which keeps the tag beside its body: an integer of
+    /// `tag_bytes` bytes at `tag_at` in the enum.
+    Kept {
+        /// The offset of the tag the arm keeps.
+        tag_at: usize,
+        /// The size of the tag's integer.
+        tag_bytes: u8,
+        /// Its body.
+        body: ArmBody,
+    },
+}
+
+/// The arm a value holds, read off its enum's discriminant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeldArm {
+    /// A known arm, of the tag `tag`.
+    Known {
+        /// The arm's tag.
+        tag: u64,
+        /// Its body.
+        body: BuiltArm,
+    },
+    /// The default arm, whose tag the value keeps at `tag_at`.
+    Other {
+        /// The offset of the tag the arm keeps.
+        tag_at: usize,
+        /// The size of the tag's integer.
+        tag_bytes: u8,
+        /// Its body.
+        body: BuiltArm,
+    },
+}
+
+/// The arms of a variant as rows (docs/adr/0180, D4): the layout of the
+/// value's `#[repr(C, u8)]` enum, its known arms by ascending tag, what a tag
+/// none of them names is read as, and the arm a refused read writes, the one
+/// the value's default holds. Made by [`VariantRows::new`] only, which checks
+/// it, in the constant that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VariantRows {
+    layout: Layout,
+    arms: &'static [ArmRow],
+    otherwise: Otherwise,
+    made: HeldArm,
+}
+
+impl VariantRows {
+    /// The arms of an enum of `size` bytes at `align`, checked: the known
+    /// arms are ascending and distinct by tag, at most 255; every body a build
+    /// holds lies inside the enum at its table's alignment, past the
+    /// discriminant, and its table is one a frame is read into; a kept tag is
+    /// an integer inside the enum; and `made`, the index among `arms` of the
+    /// arm the value's default holds, or `None` where that is the default arm
+    /// (which keeps the tag 0), names an arm the build holds. A variant that
+    /// breaks one of these does not compile.
+    pub const fn new(
+        size: usize,
+        align: usize,
+        arms: &'static [ArmRow],
+        otherwise: Otherwise,
+        made: Option<u8>,
+    ) -> Self {
+        let layout = match Layout::from_size_align(size, align) {
+            Ok(layout) => layout,
+            Err(_) => panic!("a variant's enum has a size and a power-of-two alignment"),
+        };
+        assert!(
+            arms.len() < 256,
+            "a variant's enum names its arms by a byte"
+        );
+        let mut at = 0;
+        while at < arms.len() {
+            assert!(
+                at == 0 || arms[at - 1].tag < arms[at].tag,
+                "a variant's known arms are ascending and distinct by tag"
+            );
+            check_arm(arms[at].body, layout);
+            at += 1;
+        }
+        if let Otherwise::Kept {
+            tag_at,
+            tag_bytes,
+            body,
+        } = otherwise
+        {
+            let tag = int_layout(tag_bytes);
+            assert!(
+                tag_at % tag.align() == 0 && tag_at >= 1 && tag_at + tag.size() <= size,
+                "a default arm keeps its tag inside the enum, past the discriminant"
+            );
+            check_arm(body, layout);
+        }
+        let made = match made {
+            Some(arm) => {
+                assert!(
+                    (arm as usize) < arms.len(),
+                    "a variant's default holds one of its arms"
+                );
+                match arms[arm as usize].body {
+                    ArmBody::Built(body) => HeldArm::Known {
+                        tag: arms[arm as usize].tag,
+                        body,
+                    },
+                    ArmBody::NotBuilt => panic!("a variant's default holds an arm the build holds"),
+                }
+            }
+            None => match otherwise {
+                Otherwise::Kept {
+                    tag_at,
+                    tag_bytes,
+                    body: ArmBody::Built(body),
+                } => HeldArm::Other {
+                    tag_at,
+                    tag_bytes,
+                    body,
+                },
+                _ => panic!("a variant's default holds an arm the build holds"),
+            },
+        };
+        Self {
+            layout,
+            arms,
+            otherwise,
+            made,
+        }
+    }
+
+    /// The known arm `tag` names, if one does.
+    pub(crate) fn arm(&self, tag: u64) -> Option<ArmBody> {
+        let at = self.arms.binary_search_by_key(&tag, |arm| arm.tag).ok()?;
+        self.arms.get(at).map(|arm| arm.body)
+    }
+
+    /// What a tag no known arm names is read as.
+    pub(crate) const fn otherwise(&self) -> Otherwise {
+        self.otherwise
+    }
+
+    /// The arm the value's default holds, a body the build holds: the arm a
+    /// refused read writes, the default arm keeping the tag 0.
+    pub(crate) const fn made(&self) -> HeldArm {
+        self.made
+    }
+
+    /// The arm the enum's discriminant `discriminant` names; `None` for one no
+    /// arm the build holds has, which no value holds.
+    pub(crate) fn held(&self, discriminant: u8) -> Option<HeldArm> {
+        if let Otherwise::Kept {
+            tag_at,
+            tag_bytes,
+            body: ArmBody::Built(body),
+        } = self.otherwise
+        {
+            if body.discriminant == discriminant {
+                return Some(HeldArm::Other {
+                    tag_at,
+                    tag_bytes,
+                    body,
+                });
+            }
+        }
+        self.arms.iter().find_map(|arm| match arm.body {
+            ArmBody::Built(body) if body.discriminant == discriminant => {
+                Some(HeldArm::Known { tag: arm.tag, body })
+            }
+            _ => None,
+        })
+    }
+
+    /// The bodies the build holds, the default arm's last.
+    const fn body(&self, at: usize) -> Option<BuiltArm> {
+        if at < self.arms.len() {
+            return match self.arms[at].body {
+                ArmBody::Built(body) => Some(body),
+                ArmBody::NotBuilt => None,
+            };
+        }
+        if at == self.arms.len() {
+            if let Otherwise::Kept {
+                body: ArmBody::Built(body),
+                ..
+            } = self.otherwise
+            {
+                return Some(body);
+            }
+        }
+        None
+    }
+
+    /// How many bodies [`Self::body`] counts past.
+    const fn bodies(&self) -> usize {
+        self.arms.len() + 1
+    }
+}
+
+impl HeldArm {
+    /// The arm's body.
+    pub(crate) const fn body(self) -> BuiltArm {
+        match self {
+            HeldArm::Known { body, .. } | HeldArm::Other { body, .. } => body,
+        }
+    }
+}
+
+/// Check the body of an arm of an enum of `value`'s layout.
+const fn check_arm(body: ArmBody, value: Layout) {
+    if let ArmBody::Built(arm) = body {
+        let place = arm.table.layout;
+        assert!(
+            arm.at >= 1 && arm.at % place.align() == 0,
+            "an arm's body lies past the discriminant at its alignment"
+        );
+        assert!(
+            arm.at <= value.size() && place.size() <= value.size() - arm.at,
+            "an arm's body lies inside the enum"
+        );
+        assert!(
+            arm.table.decodable,
+            "an arm's body is a value a frame is read into"
+        );
     }
 }
 
@@ -468,6 +778,10 @@ pub enum DerivedFrom {
     /// The number the place of the row holds: a field of a fixed layout
     /// ([`Form::Bits`]) written into its word.
     Value(u16),
+    /// The tag of the arm the variant of the row holds: a known arm's own, the
+    /// default arm's kept, written into the bits the variant's tag reads, the
+    /// holes its mask leaves kept (docs/adr/0180, D4).
+    Tag(u16),
 }
 
 /// A number the encode writes into the bits `shift` to `shift + width` of a
@@ -503,11 +817,15 @@ pub struct CodecRow {
     pub keep: Option<u8>,
     /// What the encode derives into the row's number.
     pub derive: &'static [Derivation],
+    /// The bytes the field is preceded by on the wire where it is present: the
+    /// padding to an alignment (`sce:dma-burst-align`, docs/adr/0180, D3),
+    /// which the decode reads past and the encode writes as zeros.
+    pub pad: u32,
 }
 
 impl CodecRow {
     /// The row of the field at `at` of the form `form`, always present,
-    /// keeping nothing and deriving nothing.
+    /// keeping nothing, deriving nothing and preceded by no padding.
     pub const fn new(at: usize, form: Form) -> Self {
         Self {
             at,
@@ -515,7 +833,14 @@ impl CodecRow {
             presence: Presence::Always,
             keep: None,
             derive: &[],
+            pad: 0,
         }
+    }
+
+    /// The row preceded on the wire by `pad` bytes of padding.
+    pub const fn padded(mut self, pad: u32) -> Self {
+        self.pad = pad;
+        self
     }
 
     /// The row present where `gate` is open, its place a `Maybe` whose value is
@@ -623,32 +948,41 @@ impl CodecTable {
                 Form::Nested { table, .. } => Some((table, true)),
                 Form::List {
                     entry: table, held, ..
+                }
+                | Form::Chain {
+                    entry: table, held, ..
                 } => Some((table, !matches!(held, Held::Span { .. }))),
                 _ => None,
             };
             if let Some((table, holds)) = nested {
-                assert!(
-                    table.depth < u16::MAX,
-                    "a codec nests fewer tables than a depth counts"
-                );
-                if table.depth + 1 > depth {
-                    depth = table.depth + 1;
-                }
+                depth = deeper(depth, table);
                 owns = owns || (holds && table.owns);
                 decodable = decodable && table.decodable;
+            }
+            if let Form::Variant { arms, .. } = row.form {
+                let mut b = 0;
+                while b < arms.bodies() {
+                    if let Some(body) = arms.body(b) {
+                        depth = deeper(depth, body.table);
+                        owns = owns || body.table.owns;
+                    }
+                    b += 1;
+                }
             }
             match row.form {
                 Form::Bytes { held, .. } | Form::Text { held, .. } => {
                     owns = owns || held.list().allocates();
                 }
-                Form::List { held, .. } => {
+                Form::List { held, .. } | Form::Chain { held, .. } => {
                     owns = owns || held.allocates();
                     decodable = decodable && !matches!(held, Held::Frame);
                 }
                 _ => {}
             }
             if matches!(row.presence, Presence::Always) {
-                least = least.saturating_add(least_bytes(row.form));
+                least = least
+                    .saturating_add(row.pad as u64)
+                    .saturating_add(least_bytes(row.form));
             }
             at += 1;
         }
@@ -706,6 +1040,19 @@ impl CodecTable {
     }
 }
 
+/// The depth of a table that nests `table`, at least `depth`.
+const fn deeper(depth: u16, table: &CodecTable) -> u16 {
+    assert!(
+        table.depth < u16::MAX,
+        "a codec nests fewer tables than a depth counts"
+    );
+    if table.depth + 1 > depth {
+        table.depth + 1
+    } else {
+        depth
+    }
+}
+
 /// The fewest bytes a field of `form` occupies on the wire.
 const fn least_bytes(form: Form) -> u64 {
     match form {
@@ -726,6 +1073,31 @@ const fn least_bytes(form: Form) -> u64 {
             bound,
             ..
         } => prefix_bytes(count).saturating_add(fewest(count, bound).saturating_mul(entry.least)),
+        // A chain closed by an entry flag is one entry or more
+        // (docs/adr/0065 §6 R7); one that ends with its frame may be none.
+        Form::Chain { scan, entry, .. } => match scan.chain().end {
+            ChainEnd::Flag => entry.least,
+            ChainEnd::Frame => 0,
+        },
+        // The fewest of the bodies the build holds: a tag of no such arm is a
+        // refusal, which is no frame.
+        Form::Variant { arms, .. } => {
+            let mut fewest = u64::MAX;
+            let mut b = 0;
+            while b < arms.bodies() {
+                if let Some(body) = arms.body(b) {
+                    if body.table.least < fewest {
+                        fewest = body.table.least;
+                    }
+                }
+                b += 1;
+            }
+            if fewest == u64::MAX {
+                0
+            } else {
+                fewest
+            }
+        }
     }
 }
 
@@ -985,6 +1357,33 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 check_span(entry, inputs, args, shown);
             }
         }
+        Form::Chain {
+            scan, entry, held, ..
+        } => check_chain(scan, entry, held),
+        Form::Variant { tag, arms } => {
+            assert!(
+                reads_before(tag, rows, at),
+                "a variant's tag is read before it"
+            );
+            let mut a = 0;
+            while a < arms.arms.len() {
+                assert!(
+                    arms.arms[a].tag & !tag.mask == 0,
+                    "a variant's known arms are tags its bits hold"
+                );
+                a += 1;
+            }
+            let mut b = 0;
+            while b < arms.bodies() {
+                if let Some(body) = arms.body(b) {
+                    assert!(
+                        inputs_before(body.inputs, rows, at),
+                        "an arm's body is handed at most ROW_INPUTS numbers kept before it"
+                    );
+                }
+                b += 1;
+            }
+        }
     }
     if let Some(place) = row.whole_place() {
         assert!(
@@ -1030,6 +1429,41 @@ const fn check_span(entry: &CodecTable, inputs: &[Bits], args: u8, shown: bool) 
     }
 }
 
+/// Check a chain of `entry`'s table read by the rule `scan`, kept as `held`
+/// says: the rule's carrier is a number every entry holds, a row of the entry's
+/// table always present whose place is a scalar, and its entries are read into
+/// the walker's frame where the list holds fewer than the chain's depth, or
+/// where a view reads the list.
+const fn check_chain(scan: &ChainScanTable, entry: &CodecTable, held: Held) {
+    let carrier = scan.carrier() as usize;
+    assert!(
+        carrier < entry.rows.len()
+            && matches!(entry.rows[carrier].presence, Presence::Always)
+            && matches!(
+                entry.rows[carrier].form,
+                Form::Fixed { into: Some(_), .. } | Form::ZInt { into: Some(_), .. }
+            ),
+        "a chain's carrier is a number every entry holds"
+    );
+    let shown =
+        entry.layout.size() <= SHOWN_ENTRY_BYTES && entry.layout.align() <= SHOWN_ENTRY_ALIGN;
+    let most = match scan.chain().depth {
+        Some(depth) => depth as u64,
+        None => u64::MAX,
+    };
+    assert!(
+        held.capacity() >= most || shown,
+        "a chain held below its depth has entries the walker's frame holds"
+    );
+    assert!(
+        matches!(scan.chain().end, ChainEnd::Flag) || entry.least >= 1,
+        "a chain read to the frame's end has entries of a byte or more"
+    );
+    if let Held::Span { args } = held {
+        check_span(entry, &[], args, shown);
+    }
+}
+
 /// Check a derivation of the row at `at`.
 const fn check_derivation(rows: &[CodecRow], at: usize, derivation: Derivation) {
     assert!(
@@ -1041,7 +1475,8 @@ const fn check_derivation(rows: &[CodecRow], at: usize, derivation: Derivation) 
         | DerivedFrom::Absent(row)
         | DerivedFrom::Count(row)
         | DerivedFrom::Length(row)
-        | DerivedFrom::Value(row) => row as usize,
+        | DerivedFrom::Value(row)
+        | DerivedFrom::Tag(row) => row as usize,
     };
     assert!(
         from < rows.len(),
@@ -1089,6 +1524,14 @@ const fn check_derivation(rows: &[CodecRow], at: usize, derivation: Derivation) 
             ),
             "a value is derived from a field that holds a number"
         ),
+        DerivedFrom::Tag(_) => match source.form {
+            Form::Variant { tag, .. } => assert!(
+                derivation.shift == tag.shift
+                    && (derivation.width >= 64 || tag.mask >> derivation.width == 0),
+                "a tag is derived into the bits its variant's tag reads"
+            ),
+            _ => panic!("a tag is derived from a variant"),
+        },
     }
 }
 

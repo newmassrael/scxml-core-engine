@@ -50,8 +50,8 @@ mod walker;
 mod walker_tests;
 
 pub use self::entry::{
-    measure, read, read_hooked, read_in_place, write, write_total, ChainHookOf, ErasedSink, NoHook,
-    ShownEntry, TableHook,
+    measure, read, read_handed, read_hooked, read_in_place, read_in_place_handed, write,
+    write_total, ChainHookOf, ErasedSink, NoHook, ShownEntry, TableHook,
 };
 pub use self::layout::{
     place_is, FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
@@ -59,9 +59,9 @@ pub use self::layout::{
 };
 pub(crate) use self::rows::span_layout;
 pub use self::rows::{
-    Bound, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form, Held, Order, Presence,
-    Scalar, StringHeld, TableForm, TableKey, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES,
-    SPAN_ARGS_AT, SPAN_COUNT_AT,
+    ArmBody, ArmRow, Bound, BuiltArm, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form,
+    Held, Order, Otherwise, Presence, Scalar, StringHeld, TableForm, TableKey, VariantRows,
+    KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
 
 use crate::chain::{close_chain, take_one, ChainEnd};
@@ -1201,6 +1201,17 @@ impl ChainTable {
     /// of no entry.
     pub(crate) fn follows_after(&self, carrier: u64) -> bool {
         carrier & self.follows != 0
+    }
+
+    /// The bits of an entry's carrier, where they lie in it, that a chain
+    /// ending on a flag sets on each entry it writes but the last, and clears
+    /// on the last; none for a chain that ends with its frame.
+    pub(crate) const fn continues(&self) -> u64 {
+        if self.end.with_frame() {
+            0
+        } else {
+            self.follows
+        }
     }
 
     /// Rewrite in `args` the inputs the next entry is handed from `carrier`,

@@ -10,10 +10,11 @@
 //! `cargo miri test -p sce-forge-runtime --lib table::`, and with
 //! `--features alloc` for the heap storage.
 
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 
 use super::*;
 use crate::__private::Sealed;
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, Repeat};
 use crate::codec::{CodecError, SceSink, SliceSink};
 use crate::reader::SceReader;
 use crate::records::{ChainHook, ChainSite, EntryRefused};
@@ -1790,6 +1791,771 @@ fn a_list_a_view_reads_past_a_u32_of_entries_is_refused() {
     round_trips(&view, &[1, 7]);
 }
 
+// ── chains ──────────────────────────────────────────────────────────────────
+
+/// An entry of a chain: a header whose high bit says another entry follows,
+/// whose bit 6 marks the entry mandatory and whose low six bits are its
+/// identity, and a value.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Ext {
+    header: u8,
+    value: u8,
+}
+
+const EXT_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Ext, header), fixed(1, Order::Big, u8::SCALAR)),
+    CodecRow::new(offset_of!(Ext, value), fixed(1, Order::Big, u8::SCALAR)),
+];
+const EXT: CodecTable =
+    CodecTable::new(owned("Ext"), size_of::<Ext>(), align_of::<Ext>(), &EXT_ROWS);
+laid_out!(Ext, EXT);
+
+const EXTS_SITE: ChainSite = ChainSite {
+    codec: "Exts",
+    field: "exts",
+};
+
+/// A chain closed by its entries' high bit, three entries deep, whose carrier
+/// is the entry's header.
+const EXTS_SCAN: ChainScanTable = ChainScanTable::new(
+    EXTS_SITE,
+    ChainTable::new(ChainEnd::Flag, Some(3), Span::range(7, 1), &[], 0),
+    0,
+);
+
+/// What the chain admits: the identity 1 once, the identity 2 as often as it
+/// comes, and no other identity marked mandatory.
+const EXTS_ADMIT: ChainAdmit = ChainAdmit::new(
+    &[(1, Repeat::Refuse), (2, Repeat::Last)],
+    Span::range(0, 6),
+    Span::range(6, 1),
+);
+
+/// A chain held in fewer entries than its depth, and a byte after it.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Exts {
+    exts: BoundedList<Ext, 2, Inline>,
+    tail: u8,
+}
+
+const EXTS_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(Exts, exts),
+        Form::Chain {
+            scan: &EXTS_SCAN,
+            admit: None,
+            entry: &EXT,
+            held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
+        },
+    ),
+    CodecRow::new(offset_of!(Exts, tail), fixed(1, Order::Big, u8::SCALAR)),
+];
+const EXTS: CodecTable = CodecTable::new(
+    owned("Exts"),
+    size_of::<Exts>(),
+    align_of::<Exts>(),
+    &EXTS_ROWS,
+);
+laid_out!(Exts, EXTS);
+
+/// The chain of `entries` and the byte `tail`.
+fn exts(entries: &[Ext], tail: u8) -> Exts {
+    Exts {
+        exts: BoundedList::from_slice(entries).expect("at most two"),
+        tail,
+    }
+}
+
+/// The entry of `header` and `value`.
+const fn ext(header: u8, value: u8) -> Ext {
+    Ext { header, value }
+}
+
+/// Two entries, the first saying another follows, and the byte after them.
+const EXTS_FRAME: [u8; 5] = [0x81, 0x10, 0x02, 0x20, 0xAA];
+
+// A chain is read while its entries' flag says another follows, the field
+// after it read where the last entry ends, and written back as it was read.
+#[test]
+fn a_chain_is_read_while_its_flag_says_another_follows_and_written_back() {
+    let mut reader = SceReader::new(&EXTS_FRAME);
+    let value: Exts = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(value, exts(&[ext(0x81, 0x10), ext(0x02, 0x20)], 0xAA));
+    round_trips(&value, &EXTS_FRAME);
+    assert_eq!(EXTS.least_bytes(), 2 + 1, "a chain is one entry or more");
+    assert_eq!(EXTS.depth(), 2);
+}
+
+// The encode sets the flag on each entry but the last and clears it on the
+// last, whatever the entries hold.
+#[test]
+fn a_chains_encode_sets_its_flag_on_each_entry_but_the_last() {
+    round_trips(
+        &exts(&[ext(0x01, 0x10), ext(0x82, 0x20)], 0xAA),
+        &EXTS_FRAME,
+    );
+    round_trips(&exts(&[ext(0x82, 0x20)], 0xAA), &[0x02, 0x20, 0xAA]);
+}
+
+// A chain past its depth is refused, one past what its storage holds read in
+// the walker's frame with the capacity noted, and one cut inside an entry
+// refused with the entries before it kept.
+#[test]
+fn a_chain_past_its_depth_its_storage_or_its_frame_is_refused() {
+    let mut reader = SceReader::new(&[0x81, 1, 0x81, 2, 0x81, 3, 0x01, 4, 0xAA]);
+    let value: Exts = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::TooManyElements));
+    assert_eq!(value.exts.len(), 2);
+
+    let mut reader = SceReader::new(&[0x81, 1, 0x81, 2, 0x01, 3, 0xAA]);
+    let value: Exts = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::CapacityExceeded));
+    assert_eq!(reader.remaining(), 0);
+    assert_eq!(value, exts(&[ext(0x81, 1), ext(0x81, 2)], 0xAA));
+
+    let mut reader = SceReader::new(&[0x81, 0x10]);
+    let value: Exts = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::NeedMoreBytes));
+    assert_eq!(value.exts.as_slice(), &[ext(0x81, 0x10)]);
+}
+
+// A chain closed by an entry flag is one entry or more: an empty one is not
+// written.
+#[test]
+fn an_empty_chain_closed_by_a_flag_is_not_written() {
+    assert_eq!(refused(&exts(&[], 0xAA)), CodecError::LengthOutOfRange);
+}
+
+/// A chain one entry deep.
+const ONE_SCAN: ChainScanTable = ChainScanTable::new(
+    EXTS_SITE,
+    ChainTable::new(ChainEnd::Flag, Some(1), Span::range(7, 1), &[], 0),
+    0,
+);
+
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Single {
+    exts: BoundedList<Ext, 2, Inline>,
+}
+
+const SINGLE_ROWS: [CodecRow; 1] = [CodecRow::new(
+    offset_of!(Single, exts),
+    Form::Chain {
+        scan: &ONE_SCAN,
+        admit: None,
+        entry: &EXT,
+        held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
+    },
+)];
+const SINGLE: CodecTable = CodecTable::new(
+    owned("Single"),
+    size_of::<Single>(),
+    align_of::<Single>(),
+    &SINGLE_ROWS,
+);
+laid_out!(Single, SINGLE);
+
+// The encode refuses a chain past its depth, before any byte; the read
+// refuses an entry that says another follows past it.
+#[test]
+fn a_chain_past_its_depth_is_not_written() {
+    let two = Single {
+        exts: BoundedList::from_slice(&[ext(1, 1), ext(2, 2)]).expect("two fit two"),
+    };
+    assert_eq!(refused(&two), CodecError::TooManyElements);
+
+    let mut reader = SceReader::new(&[0x81, 1, 0x01, 2]);
+    let value: Single = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::TooManyElements));
+    assert_eq!(value.exts.as_slice(), &[ext(0x81, 1)]);
+}
+
+/// A typed hook that refuses an entry whose value is nine, and counts what it
+/// is shown.
+struct RefuseValueNine {
+    shown: u8,
+}
+
+impl<'f> ChainHook<'f, Ext> for RefuseValueNine {
+    fn entry(&mut self, site: ChainSite, entry: &Ext, bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        assert_eq!(site, EXTS_SITE);
+        assert_eq!(bytes, &[entry.header, entry.value]);
+        self.shown += 1;
+        if entry.value == 9 {
+            Err(EntryRefused)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// Each entry of a chain is shown to the read's hook with the bytes it was read
+// from; an entry the hook refuses refuses the frame, and is not kept.
+#[test]
+fn a_chains_entries_are_shown_to_the_hook_which_may_refuse_one() {
+    let mut typed = RefuseValueNine { shown: 0 };
+    let mut hook = ChainHookOf::<_, Ext>::new(&mut typed);
+    let mut reader = SceReader::new(&EXTS_FRAME);
+    let value: Exts = read_hooked(&mut reader, &mut hook);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(value.exts.len(), 2);
+    assert_eq!(typed.shown, 2);
+
+    let mut typed = RefuseValueNine { shown: 0 };
+    let mut hook = ChainHookOf::<_, Ext>::new(&mut typed);
+    let mut reader = SceReader::new(&[0x81, 1, 0x02, 9, 0xAA]);
+    let value: Exts = read_hooked(&mut reader, &mut hook);
+    assert_eq!(reader.verdict(), Err(CodecError::ChainEntryRefused));
+    assert_eq!(value.exts.as_slice(), &[ext(0x81, 1)]);
+    assert_eq!(typed.shown, 2);
+}
+
+/// The chain of [`Exts`] stating what it admits.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Judged {
+    exts: BoundedList<Ext, 2, Inline>,
+    tail: u8,
+}
+
+const JUDGED_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(Judged, exts),
+        Form::Chain {
+            scan: &EXTS_SCAN,
+            admit: Some(&EXTS_ADMIT),
+            entry: &EXT,
+            held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
+        },
+    ),
+    CodecRow::new(offset_of!(Judged, tail), fixed(1, Order::Big, u8::SCALAR)),
+];
+const JUDGED: CodecTable = CodecTable::new(
+    owned("Judged"),
+    size_of::<Judged>(),
+    align_of::<Judged>(),
+    &JUDGED_ROWS,
+);
+laid_out!(Judged, JUDGED);
+
+// The eager read of an owned value reads what the peer sent, as an observer
+// does: what its chain admits is judged by a view's read alone.
+#[test]
+fn an_owned_chain_is_read_whatever_it_admits() {
+    // An identity the chain does not know, marked mandatory.
+    let frame = [0x81, 0x10, 0x45, 0x20, 0xAA];
+    let mut reader = SceReader::new(&frame);
+    let value: Judged = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(value.exts.as_slice(), &[ext(0x81, 0x10), ext(0x45, 0x20)]);
+    round_trips(&value, &frame);
+}
+
+/// An entry of a chain a view reads, as [`Ext`].
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Hop {
+    header: u8,
+    value: u8,
+}
+
+const HOP_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Hop, header), fixed(1, Order::Big, u8::SCALAR)),
+    CodecRow::new(offset_of!(Hop, value), fixed(1, Order::Big, u8::SCALAR)),
+];
+const HOP: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Hop",
+        form: TableForm::View,
+    },
+    size_of::<Hop>(),
+    align_of::<Hop>(),
+    &HOP_ROWS,
+);
+laid_out!(Hop, HOP);
+
+/// The walk of a chain of [`Hop`]s, as a generated view's walk reads them.
+struct HopWalk;
+
+impl crate::view::ListWalk<0> for HopWalk {
+    type Entry<'b> = Hop;
+
+    fn read<'b>(reader: &mut SceReader<'b>, _args: &[u8; 0]) -> Hop {
+        let header = reader.take_slice(1).first().copied().unwrap_or(0);
+        let value = reader.take_slice(1).first().copied().unwrap_or(0);
+        Hop { header, value }
+    }
+
+    fn advance(_entry: &Hop, _args: &mut [u8; 0]) {}
+}
+
+type HopChain<'f> = crate::view::ListView<'f, HopWalk, 0>;
+
+/// A view of a chain that states what it admits, and a byte after it.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Hops<'f> {
+    hops: HopChain<'f>,
+    tail: u8,
+}
+
+const HOPS_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(Hops<'static>, hops),
+        Form::Chain {
+            scan: &EXTS_SCAN,
+            admit: Some(&EXTS_ADMIT),
+            entry: &HOP,
+            held: <HopChain<'static> as StatedContainer>::HELD,
+        },
+    ),
+    CodecRow::new(
+        offset_of!(Hops<'static>, tail),
+        fixed(1, Order::Big, u8::SCALAR),
+    ),
+];
+const HOPS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Hops",
+        form: TableForm::View,
+    },
+    size_of::<Hops<'static>>(),
+    align_of::<Hops<'static>>(),
+    &HOPS_ROWS,
+);
+impl Sealed for Hops<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for Hops<'_> {
+    const TABLE: &'static CodecTable = &HOPS;
+}
+// SAFETY: the chain's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for Hops<'f> {}
+
+/// A typed hook of a view's chain that counts what it is shown; an observer
+/// where `OBSERVES`.
+struct CountHops<const OBSERVES: bool> {
+    shown: u8,
+}
+
+impl<'f, const OBSERVES: bool> ChainHook<'f, Hop> for CountHops<OBSERVES> {
+    const ADMITS: bool = !OBSERVES;
+
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &Hop,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown += 1;
+        Ok(())
+    }
+}
+
+/// The view of `frame` read with a hook that counts what it is shown, its
+/// verdict and the count.
+fn hops_read<const OBSERVES: bool>(frame: &[u8]) -> (Hops<'_>, Result<(), CodecError>, u8) {
+    let mut typed = CountHops::<OBSERVES> { shown: 0 };
+    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
+    let mut reader = SceReader::new(frame);
+    let view: Hops<'_> = read_hooked(&mut reader, &mut hook);
+    (view, reader.verdict(), typed.shown)
+}
+
+// A view's read judges each entry of a chain by what the chain admits before a
+// participant's hook is shown it: an identity it does not know is read past and
+// counted, unshown; one marked mandatory, or a second of an identity it refuses
+// twice, refuses the frame. An observer's hook is shown every entry.
+#[test]
+fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
+    assert!(HOPS.decodable(), "a view's chain is read from a frame");
+    assert!(!HOPS.owns(), "a view's chain owns nothing");
+
+    let frame = [0x81, 0x10, 0x85, 0x20, 0x02, 0x30, 0xAA];
+    let (view, verdict, shown) = hops_read::<false>(&frame);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(shown, 2, "the identity 5 is read past, unshown");
+    assert_eq!(view.hops.len(), 3);
+    assert_eq!(
+        view.hops.get(1),
+        Some(Hop {
+            header: 0x85,
+            value: 0x20
+        })
+    );
+    assert_eq!(view.tail, 0xAA);
+    round_trips(&view, &frame);
+
+    let mandatory = [0x81, 0x10, 0x45, 0x20, 0xAA];
+    let (view, verdict, shown) = hops_read::<false>(&mandatory);
+    assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
+    assert_eq!((view.hops.len(), shown), (1, 1));
+
+    let twice = [0x81, 0x10, 0x01, 0x20, 0xAA];
+    let (_, verdict, _) = hops_read::<false>(&twice);
+    assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
+
+    let (view, verdict, shown) = hops_read::<true>(&mandatory);
+    assert_eq!(verdict, Ok(()));
+    assert_eq!((view.hops.len(), shown), (2, 2));
+}
+
+// ── variants ────────────────────────────────────────────────────────────────
+
+/// A body of two bytes.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Num {
+    n: u16,
+}
+
+const NUM_ROWS: [CodecRow; 1] = [CodecRow::new(
+    offset_of!(Num, n),
+    fixed(2, Order::Big, u16::SCALAR),
+)];
+const NUM: CodecTable =
+    CodecTable::new(owned("Num"), size_of::<Num>(), align_of::<Num>(), &NUM_ROWS);
+laid_out!(Num, NUM);
+
+/// A body of a byte, and a second one where the flag it is handed is set.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Pick {
+    a: u8,
+    b: Maybe<u8>,
+}
+
+const PICK_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Pick, a), fixed(1, Order::Big, u8::SCALAR)),
+    CodecRow::new(offset_of!(Pick, b), fixed(1, Order::Big, u8::SCALAR)).gated(
+        Gate::Set(Bits::range(Source::Input(0), 0, 1)),
+        Maybe::<u8>::VALUE_OFFSET,
+    ),
+];
+const PICK: CodecTable = CodecTable::new(
+    owned("Pick"),
+    size_of::<Pick>(),
+    align_of::<Pick>(),
+    &PICK_ROWS,
+);
+laid_out!(Pick, PICK);
+
+/// A variant as generated code states it: an arm of each known tag, the arm
+/// of the tag 3 left out of the build, and a default arm that keeps the tag.
+#[repr(C, u8)]
+#[derive(Debug, Clone, PartialEq)]
+enum Choice {
+    Num(Num) = 0,
+    Pick(Pick) = 1,
+    Other { tag: u8, body: Num } = 2,
+}
+
+/// The layout of [`Choice`] as `#[repr(C, u8)]` states it: its discriminant,
+/// then a `#[repr(C)]` union of a `#[repr(C)]` struct of each arm's fields.
+#[repr(C)]
+#[allow(dead_code)]
+struct ChoiceMirror {
+    discriminant: u8,
+    arms: ChoiceArms,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+union ChoiceArms {
+    num: ManuallyDrop<Num>,
+    pick: ManuallyDrop<Pick>,
+    other: ManuallyDrop<ChoiceOther>,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct ChoiceOther {
+    tag: u8,
+    body: Num,
+}
+
+const ARMS_AT: usize = offset_of!(ChoiceMirror, arms);
+const NUM_ARM: BuiltArm = BuiltArm {
+    discriminant: 0,
+    at: ARMS_AT,
+    table: &NUM,
+    inputs: &[],
+};
+/// The high bit of the number the tag is read from, the flag a [`Pick`] is
+/// handed.
+const PICK_FLAG: [Bits; 1] = [Bits::range(Source::Row(0), 7, 1)];
+const PICK_ARM: BuiltArm = BuiltArm {
+    discriminant: 1,
+    at: ARMS_AT,
+    table: &PICK,
+    inputs: &PICK_FLAG,
+};
+const CHOICE_ARM_ROWS: [ArmRow; 3] = [
+    ArmRow {
+        tag: 1,
+        body: ArmBody::Built(NUM_ARM),
+    },
+    ArmRow {
+        tag: 2,
+        body: ArmBody::Built(PICK_ARM),
+    },
+    ArmRow {
+        tag: 3,
+        body: ArmBody::NotBuilt,
+    },
+];
+const CHOICE_ARMS: VariantRows = VariantRows::new(
+    size_of::<Choice>(),
+    align_of::<Choice>(),
+    &CHOICE_ARM_ROWS,
+    Otherwise::Kept {
+        tag_at: ARMS_AT + offset_of!(ChoiceOther, tag),
+        tag_bytes: 1,
+        body: ArmBody::Built(BuiltArm {
+            discriminant: 2,
+            at: ARMS_AT + offset_of!(ChoiceOther, body),
+            table: &NUM,
+            inputs: &[],
+        }),
+    },
+    Some(0),
+);
+
+/// A head whose bits 0 to 3 and 5 are the variant's tag, its bit 4 a hole the
+/// tag leaves out and its bit 7 the flag the arm of the tag 2 is handed, and
+/// the variant.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Chosen {
+    head: u8,
+    choice: Choice,
+}
+
+const CHOICE_TAG: [Derivation; 1] = [Derivation {
+    shift: 0,
+    width: 8,
+    from: DerivedFrom::Tag(1),
+}];
+const CHOSEN_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Chosen, head), fixed(1, Order::Big, u8::SCALAR))
+        .keeping(0)
+        .deriving(&CHOICE_TAG),
+    CodecRow::new(
+        offset_of!(Chosen, choice),
+        Form::Variant {
+            tag: Bits {
+                from: Source::Row(0),
+                shift: 0,
+                mask: 0x2F,
+            },
+            arms: &CHOICE_ARMS,
+        },
+    ),
+];
+const CHOSEN: CodecTable = CodecTable::new(
+    owned("Chosen"),
+    size_of::<Chosen>(),
+    align_of::<Chosen>(),
+    &CHOSEN_ROWS,
+);
+laid_out!(Chosen, CHOSEN);
+
+/// The value `frame` reads as, held to be read whole.
+fn chosen(frame: &[u8]) -> Chosen {
+    let mut reader = SceReader::new(frame);
+    let value: Chosen = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(reader.remaining(), 0);
+    value
+}
+
+// The mirror the offsets are read off is the enum's layout.
+#[test]
+fn a_variants_mirror_is_its_enums_layout() {
+    assert_eq!(size_of::<ChoiceMirror>(), size_of::<Choice>());
+    assert_eq!(align_of::<ChoiceMirror>(), align_of::<Choice>());
+    assert_eq!(CHOSEN.least_bytes(), 1 + 1, "the fewest bytes of an arm");
+    assert_eq!(CHOSEN.depth(), 2);
+}
+
+// A known arm is read by its own table at its offset and written back, its tag
+// derived into the bits the variant reads and the hole in its mask kept.
+#[test]
+fn a_known_arm_is_read_by_its_table_and_its_tag_derived() {
+    let value = chosen(&[0x01, 0x12, 0x34]);
+    assert_eq!(value.choice, Choice::Num(Num { n: 0x1234 }));
+    round_trips(&value, &[0x01, 0x12, 0x34]);
+
+    let value = chosen(&[0x11, 0x12, 0x34]);
+    assert_eq!(value.choice, Choice::Num(Num { n: 0x1234 }));
+    round_trips(&value, &[0x11, 0x12, 0x34]);
+
+    let mut written = value.clone();
+    written.head = 0x10;
+    round_trips(&written, &[0x11, 0x12, 0x34]);
+}
+
+// An arm's body is handed the numbers its arm says, read before the variant.
+#[test]
+fn an_arm_is_handed_what_its_arm_says() {
+    let value = chosen(&[0x82, 7, 8]);
+    assert_eq!(
+        value.choice,
+        Choice::Pick(Pick {
+            a: 7,
+            b: Maybe::some(8)
+        })
+    );
+    round_trips(&value, &[0x82, 7, 8]);
+
+    let value = chosen(&[0x02, 7]);
+    assert_eq!(
+        value.choice,
+        Choice::Pick(Pick {
+            a: 7,
+            b: Maybe::none()
+        })
+    );
+    round_trips(&value, &[0x02, 7]);
+}
+
+// A tag no known arm names is read as the default arm, which keeps it and
+// writes it back.
+#[test]
+fn a_default_arm_keeps_the_tag_no_arm_names() {
+    let value = chosen(&[0x24, 0x00, 0x05]);
+    assert_eq!(
+        value.choice,
+        Choice::Other {
+            tag: 0x24,
+            body: Num { n: 5 }
+        }
+    );
+    round_trips(&value, &[0x24, 0x00, 0x05]);
+
+    let hole = Chosen {
+        head: 0,
+        choice: Choice::Other {
+            tag: 0x10,
+            body: Num { n: 5 },
+        },
+    };
+    assert_eq!(refused(&hole), CodecError::LengthOutOfRange);
+}
+
+// The tag of an arm the build leaves out is refused, the value holding the arm
+// its default holds.
+#[test]
+fn the_tag_of_an_arm_the_build_leaves_out_is_refused() {
+    let mut reader = SceReader::new(&[0x03, 0x12, 0x34]);
+    let value: Chosen = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::VariantArmNotBuilt));
+    assert_eq!(value.choice, Choice::Num(Num { n: 0 }));
+}
+
+const NUM_ONLY: [ArmRow; 1] = [ArmRow {
+    tag: 1,
+    body: ArmBody::Built(NUM_ARM),
+}];
+/// The arms of [`Choice`] its caller's tag dispatches: the tag 1 alone, and
+/// no default arm.
+const HANDED_ARMS: VariantRows = VariantRows::new(
+    size_of::<Choice>(),
+    align_of::<Choice>(),
+    &NUM_ONLY,
+    Otherwise::Refused,
+    Some(0),
+);
+
+/// A body its caller's tag dispatches: a variant whose tag is its input.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Handed {
+    choice: Choice,
+}
+
+const HANDED_ROWS: [CodecRow; 1] = [CodecRow::new(
+    offset_of!(Handed, choice),
+    Form::Variant {
+        tag: Bits::range(Source::Input(0), 0, 8),
+        arms: &HANDED_ARMS,
+    },
+)];
+const HANDED: CodecTable = CodecTable::new(
+    owned("Handed"),
+    size_of::<Handed>(),
+    align_of::<Handed>(),
+    &HANDED_ROWS,
+);
+laid_out!(Handed, HANDED);
+
+// A body its caller's tag dispatches is read handed the tag; a tag no arm
+// names, where there is no default arm, is refused, the value holding the arm
+// its default holds.
+#[test]
+fn a_body_is_dispatched_by_the_tag_its_caller_hands_it() {
+    let frame = [0x12, 0x34];
+    let mut reader = SceReader::new(&frame);
+    let value: Handed = read_handed(&mut reader, &[1], &mut NoHook);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(value.choice, Choice::Num(Num { n: 0x1234 }));
+    round_trips(&value, &frame);
+
+    let mut reader = SceReader::new(&frame);
+    let value: Handed = read_handed(&mut reader, &[9], &mut NoHook);
+    assert_eq!(reader.verdict(), Err(CodecError::UndeclaredEnumValue));
+    assert_eq!(value.choice, Choice::Num(Num { n: 0 }));
+
+    let mut reader = SceReader::new(&frame);
+    let mut over = value;
+    read_in_place_handed(&mut reader, &mut over, &[1]);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(over.choice, Choice::Num(Num { n: 0x1234 }));
+}
+
+// ── padding ─────────────────────────────────────────────────────────────────
+
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Padded {
+    a: u8,
+    b: u16,
+}
+
+const PADDED_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Padded, a), fixed(1, Order::Big, u8::SCALAR)),
+    CodecRow::new(offset_of!(Padded, b), fixed(2, Order::Big, u16::SCALAR)).padded(1),
+];
+const PADDED: CodecTable = CodecTable::new(
+    owned("Padded"),
+    size_of::<Padded>(),
+    align_of::<Padded>(),
+    &PADDED_ROWS,
+);
+laid_out!(Padded, PADDED);
+
+// The bytes that pad a field to its alignment are read past whatever they
+// hold and written as zeros; a frame that ends inside them is refused.
+#[test]
+fn a_fields_padding_is_read_past_and_written_as_zeros() {
+    assert_eq!(PADDED.least_bytes(), 1 + 1 + 2);
+    let mut reader = SceReader::new(&[1, 0xFF, 0x12, 0x34]);
+    let value: Padded = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(value, Padded { a: 1, b: 0x1234 });
+    round_trips(&value, &[1, 0, 0x12, 0x34]);
+
+    let mut reader = SceReader::new(&[1]);
+    let value: Padded = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::NeedMoreBytes));
+    assert_eq!(value, Padded { a: 1, b: 0 });
+}
+
 // ── the heap storage ────────────────────────────────────────────────────────
 
 #[cfg(feature = "alloc")]
@@ -1950,5 +2716,82 @@ mod heap {
                 words: BoundedList::from_slice(&[word("a", "")]).expect("one fits one"),
             }
         );
+    }
+
+    /// A variant whose one arm owns the heap.
+    #[repr(C, u8)]
+    #[derive(Debug, PartialEq)]
+    enum Said {
+        Word(Word) = 0,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct SaidMirror {
+        discriminant: u8,
+        arms: SaidArms,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    union SaidArms {
+        word: ManuallyDrop<Word>,
+    }
+
+    const SAID_ARMS_ROWS: [ArmRow; 1] = [ArmRow {
+        tag: 1,
+        body: ArmBody::Built(BuiltArm {
+            discriminant: 0,
+            at: offset_of!(SaidMirror, arms),
+            table: &WORD,
+            inputs: &[],
+        }),
+    }];
+    const SAID_ARMS: VariantRows = VariantRows::new(
+        size_of::<Said>(),
+        align_of::<Said>(),
+        &SAID_ARMS_ROWS,
+        Otherwise::Refused,
+        Some(0),
+    );
+
+    #[repr(C)]
+    #[derive(Debug, PartialEq)]
+    struct Saying {
+        tag: u8,
+        said: Said,
+    }
+
+    const SAYING_ROWS: [CodecRow; 2] = [
+        CodecRow::new(offset_of!(Saying, tag), fixed(1, Order::Big, u8::SCALAR)).keeping(0),
+        CodecRow::new(
+            offset_of!(Saying, said),
+            Form::Variant {
+                tag: Bits::whole(Source::Row(0)),
+                arms: &SAID_ARMS,
+            },
+        ),
+    ];
+    const SAYING: CodecTable = CodecTable::new(
+        grown("Saying"),
+        size_of::<Saying>(),
+        align_of::<Saying>(),
+        &SAYING_ROWS,
+    );
+    laid_out!(Saying, SAYING);
+
+    // A variant whose arm owns the heap owns it, and read over in place
+    // releases what the arm it held held.
+    #[test]
+    fn a_variant_whose_arm_owns_the_heap_is_read_over_in_place() {
+        assert!(SAYING.owns());
+        let mut reader = SceReader::new(&[1, 1, b'a', 0]);
+        let mut value: Saying = read(&mut reader);
+        assert_eq!(reader.verdict(), Ok(()));
+        assert_eq!(value.said, Said::Word(word("a", "")));
+        let mut again = SceReader::new(&[1, 1, b'z', 2, b'x', b'y']);
+        read_in_place(&mut again, &mut value);
+        assert_eq!(again.verdict(), Ok(()));
+        assert_eq!(value.said, Said::Word(word("z", "xy")));
     }
 }

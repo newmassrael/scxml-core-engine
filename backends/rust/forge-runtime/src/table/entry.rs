@@ -82,6 +82,22 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
         }
     }
 
+    /// The entry at `value`, of the type whose table's key is `key`: what the
+    /// walker shows a hook of an entry of a chain it has read (docs/adr/0180,
+    /// D4).
+    ///
+    /// # Safety
+    ///
+    /// `value` is an initialised value of the type `key` names, live and not
+    /// written for `'e`, whose borrows of the frame live for `'f`.
+    pub(crate) unsafe fn at(key: &'static TableKey, value: NonNull<u8>) -> Self {
+        Self {
+            key,
+            value,
+            lent: PhantomData,
+        }
+    }
+
     /// The key of the entry's type.
     pub fn key(&self) -> &'static TableKey {
         self.key
@@ -210,6 +226,18 @@ pub fn read_hooked<'f, T: TableLayout<'f>>(
     reader: &mut SceReader<'f>,
     hook: &mut dyn TableHook<'f>,
 ) -> T {
+    read_handed(reader, &[], hook)
+}
+
+/// [`read_hooked`] of a codec its caller hands `inputs`, in the order the
+/// codec declares them: a body whose caller's tag dispatches it, handed the
+/// tag (docs/adr/0180, D3).
+#[inline(always)]
+pub fn read_handed<'f, T: TableLayout<'f>>(
+    reader: &mut SceReader<'f>,
+    inputs: &[u64],
+    hook: &mut dyn TableHook<'f>,
+) -> T {
     let () = T::LAID_OUT;
     const {
         assert!(
@@ -227,7 +255,7 @@ pub fn read_hooked<'f, T: TableLayout<'f>>(
             T::TABLE,
             reader,
             NonNull::from(&mut value).cast(),
-            &[],
+            inputs,
             hook,
         );
         value.assume_init()
@@ -241,6 +269,17 @@ pub fn read_hooked<'f, T: TableLayout<'f>>(
 /// is the drop of a field, which no stated place has.
 #[inline(always)]
 pub fn read_in_place<'f, T: TableLayout<'f>>(reader: &mut SceReader<'f>, value: &mut T) {
+    read_in_place_handed(reader, value, &[]);
+}
+
+/// [`read_in_place`] of a codec its caller hands `inputs`, as
+/// [`read_handed`] reads one.
+#[inline(always)]
+pub fn read_in_place_handed<'f, T: TableLayout<'f>>(
+    reader: &mut SceReader<'f>,
+    value: &mut T,
+    inputs: &[u64],
+) {
     let () = T::LAID_OUT;
     const {
         assert!(
@@ -255,7 +294,7 @@ pub fn read_in_place<'f, T: TableLayout<'f>>(reader: &mut SceReader<'f>, value: 
     // when this returns, and nothing reads it between.
     unsafe {
         core::ptr::drop_in_place(place.as_ptr());
-        walker::decode(T::TABLE, reader, place.cast(), &[], &mut NoHook);
+        walker::decode(T::TABLE, reader, place.cast(), inputs, &mut NoHook);
     }
     core::mem::forget(guard);
 }

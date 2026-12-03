@@ -293,6 +293,23 @@ impl ChainScanTable<AdmitsEvery> {
         }
     }
 
+    /// The chain each entry is shown to a hook as.
+    pub(crate) const fn site(&self) -> ChainSite {
+        self.site
+    }
+
+    /// How the chain ends, its depth and its flag.
+    pub(crate) const fn chain(&self) -> &ChainTable {
+        &self.chain
+    }
+
+    /// The place of the entry's identifier carrier among its codec's fields:
+    /// the row of the entry's table that holds it, where a table reads the
+    /// chain (docs/adr/0180, D4).
+    pub(crate) const fn carrier(&self) -> u8 {
+        self.carrier
+    }
+
     /// This scan, judging each entry by `admit` before a hook that reads as a
     /// participant is shown it ([`ChainHook::ADMITS`]).
     pub const fn admitting(
@@ -417,9 +434,10 @@ impl ChainAdmit {
     /// failed, which a show shows nothing of, and otherwise what [`Self::judge`]
     /// says, its refusal recorded in `reader` as the frame's. One function out
     /// of line, generic over nothing, for every chain that states its
-    /// admission, and linked by no program none of whose chains states one.
+    /// admission, and linked by no program none of whose chains states one;
+    /// the walker of a table's chain calls it too (docs/adr/0180, D4).
     #[inline(never)]
-    fn admit(&self, reader: &mut SceReader<'_>, carrier: u64, seen: &mut u64) -> bool {
+    pub(crate) fn admit(&self, reader: &mut SceReader<'_>, carrier: u64, seen: &mut u64) -> bool {
         if reader.failed() {
             return true;
         }
@@ -561,7 +579,9 @@ where
 /// [`ChainTable`] and nothing else of the scan: what the chain admits is the
 /// type of its table's admission ([`Admits`]), what it carries is its walk's
 /// `advance`, and its count is the instance's, kept where the entry is judged.
-struct RuleScan {
+/// The walker of a table's chain makes the same decisions by the same copy
+/// (docs/adr/0180, D4).
+pub(crate) struct RuleScan {
     /// How the chain ends, its depth and its flag.
     chain: &'static ChainTable,
     /// The entries the chain's depth still allows, `None` where it has none.
@@ -572,7 +592,7 @@ struct RuleScan {
 
 impl RuleScan {
     /// The scan of the chain whose rule is `chain`, before its first entry.
-    fn new(chain: &'static ChainTable) -> Self {
+    pub(crate) fn new(chain: &'static ChainTable) -> Self {
         Self {
             chain,
             left: chain.depth,
@@ -584,7 +604,7 @@ impl RuleScan {
     /// here, the frame has not failed, and a chain that ends with its frame
     /// has a byte left.
     #[inline(never)]
-    fn next(&mut self, reader: &SceReader<'_>) -> bool {
+    pub(crate) fn next(&mut self, reader: &SceReader<'_>) -> bool {
         take_one(&mut self.left)
             && !reader.failed()
             && !(self.chain.end.with_frame() && reader.remaining() == 0)
@@ -595,7 +615,7 @@ impl RuleScan {
     /// is read: on a chain that ends on a flag only where it does, and then as
     /// [`Self::next`] answers.
     #[inline(never)]
-    fn after(&mut self, reader: &SceReader<'_>, carrier: u64) -> bool {
+    pub(crate) fn after(&mut self, reader: &SceReader<'_>, carrier: u64) -> bool {
         if !self.chain.end.with_frame() {
             self.more = self.chain.follows_after(carrier);
             if !self.more {
@@ -607,7 +627,7 @@ impl RuleScan {
 
     /// Judge how the chain ended, as [`read_chain_into`] does.
     #[inline(never)]
-    fn close(&self, reader: &mut SceReader<'_>) {
+    pub(crate) fn close(&self, reader: &mut SceReader<'_>) {
         close_chain(reader, self.chain.end, self.chain.depth, self.more);
     }
 }
