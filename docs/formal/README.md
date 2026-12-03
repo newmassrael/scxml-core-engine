@@ -420,12 +420,15 @@ The recorded runs are `traces.json`'s, judged by `sce-codegen formal traces --ma
 (ADR 0115, D4 and D8). A run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a
 lane's trace port wrote: each step the interpreter took (`start`, `eventless`, `internal`, `external`, `stop`) with
 the event, the rows fired, the states exited and entered in order, and the configuration. The judge writes a module
-that holds the run as a sequence and constrains to it the next-state relation of the module `traces.json` names, a
-document's flat module, which both tools read (trace validation), and TLC accepts the run or names the first step no
-behaviour explains. A run TLC accepts is accepted again by Apalache: the
-same module searched to the length of the behaviour TLC printed, the run accepted only where Apalache finds a behaviour
-that reaches its end (the invariant that the run is not finished is violated), so the trace module is held to the
-fragment both tools read. The environment's steps, an event from outside and a
+that holds the run as a sequence and constrains to it the next-state relation of the module `traces.json` names
+(trace validation), and TLC accepts the run or names the first step no behaviour explains. A run TLC accepts is
+accepted again by Apalache, over the module and the configuration the run's `symbolic` names where it names them, as a
+run of `models.json` does: a document's flat module, which the document's module extends, at the run's constants (ADR
+0156, D17), so that Apalache reads the semantics evaluated over the document's tables and not Appendix D's folds. The
+judge refuses a `symbolic` module with no `.tla` and a configuration that gives other constants than the run's. The
+trace module is written again over the module Apalache reads and searched to the length of the behaviour TLC printed,
+the run accepted only where Apalache finds a behaviour that reaches its end (the invariant that the run is not finished
+is violated), so the trace module is held to the fragment both tools read. The environment's steps, an event from outside and a
 delayed send that comes due, are not in a run and may come between any two steps. Every kind of step a run holds has an
 altered run, one field given another value, which must be refused at that step: a trace that says too little is
 accepted though the run was wrong.

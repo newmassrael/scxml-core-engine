@@ -3,8 +3,9 @@
   "traces": [
     {
       "trace": "traces/W3CTest388.rust.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -15,8 +16,9 @@
     },
     {
       "trace": "traces/W3CTest570.rust.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -27,8 +29,9 @@
     },
     {
       "trace": "traces/W3CTest403c.rust.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},
@@ -39,8 +42,9 @@
     },
     {
       "trace": "traces/W3CTest388.c11.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -51,8 +55,9 @@
     },
     {
       "trace": "traces/W3CTest570.c11.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -63,8 +68,9 @@
     },
     {
       "trace": "traces/W3CTest403c.c11.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},
@@ -75,8 +81,9 @@
     },
     {
       "trace": "traces/W3CTest388.kotlin.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -87,8 +94,9 @@
     },
     {
       "trace": "traces/W3CTest570.kotlin.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -99,8 +107,9 @@
     },
     {
       "trace": "traces/W3CTest403c.kotlin.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},
@@ -111,8 +120,9 @@
     },
     {
       "trace": "traces/W3CTest388.python.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -123,8 +133,9 @@
     },
     {
       "trace": "traces/W3CTest570.python.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -135,8 +146,9 @@
     },
     {
       "trace": "traces/W3CTest403c.python.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},
@@ -147,8 +159,9 @@
     },
     {
       "trace": "traces/W3CTest388.go.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -159,8 +172,9 @@
     },
     {
       "trace": "traces/W3CTest570.go.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -171,8 +185,9 @@
     },
     {
       "trace": "traces/W3CTest403c.go.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},
@@ -183,8 +198,9 @@
     },
     {
       "trace": "traces/W3CTest388.swift.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -195,8 +211,9 @@
     },
     {
       "trace": "traces/W3CTest570.swift.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -207,8 +224,9 @@
     },
     {
       "trace": "traces/W3CTest403c.swift.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},
@@ -219,8 +237,9 @@
     },
     {
       "trace": "traces/W3CTest388.cpp.json",
-      "module": "W3CTest388Flat",
-      "config": "W3CTest388Flat.cfg",
+      "module": "W3CTest388",
+      "config": "W3CTest388.cfg",
+      "symbolic": {"module": "W3CTest388Flat", "config": "W3CTest388Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "s012", "s01"]},
         {"step": 1, "kind": "internal", "field": "event", "value": "entering.s011"},
@@ -231,8 +250,9 @@
     },
     {
       "trace": "traces/W3CTest570.cpp.json",
-      "module": "W3CTest570Flat",
-      "config": "W3CTest570Flat.cfg",
+      "module": "W3CTest570",
+      "config": "W3CTest570.cfg",
+      "symbolic": {"module": "W3CTest570Flat", "config": "W3CTest570Flat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "configuration", "value": ["p0", "p0s1", "p0s11", "p0s2"]},
         {"step": 3, "kind": "internal", "field": "fired", "value": []},
@@ -243,8 +263,9 @@
     },
     {
       "trace": "traces/W3CTest403c.cpp.json",
-      "module": "W3CTest403cFlat",
-      "config": "W3CTest403cFlat.cfg",
+      "module": "W3CTest403c",
+      "config": "W3CTest403c.cfg",
+      "symbolic": {"module": "W3CTest403cFlat", "config": "W3CTest403cFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "entered", "value": ["s0", "p0", "p0s1", "p0s2", "p0s3"]},
         {"step": 1, "kind": "internal", "field": "fired", "value": [{"source": "p0s1", "index": 0}, {"source": "p0s2", "index": 0}, {"source": "p0s3", "index": 0}, {"source": "p0s4", "index": 0}]},

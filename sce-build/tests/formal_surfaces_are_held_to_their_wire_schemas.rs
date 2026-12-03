@@ -334,6 +334,16 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
     refused("an unknown key of a run", &|v| {
         v["traces"][0]["note"] = serde_json::json!("x")
     });
+    refused("a symbolic read that names no configuration", &|v| {
+        v["traces"][0]["symbolic"] = serde_json::json!({"module": "MFlat"})
+    });
+    refused("a symbolic read whose configuration is no .cfg", &|v| {
+        v["traces"][0]["symbolic"] = serde_json::json!({"module": "MFlat", "config": "MFlat.tla"})
+    });
+    refused("an unknown key of a symbolic read", &|v| {
+        v["traces"][0]["symbolic"] =
+            serde_json::json!({"module": "MFlat", "config": "MFlat.cfg", "note": "x"})
+    });
     refused("an alteration of a kind the format has not", &|v| {
         v["traces"][0]["altered"][0]["kind"] = serde_json::json!("pause")
     });
