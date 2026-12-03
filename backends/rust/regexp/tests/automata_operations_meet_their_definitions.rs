@@ -522,6 +522,89 @@ fn the_longest_match_is_its_definition_and_reps_table_keeps_a_text_linear() {
     );
 }
 
+#[test]
+fn a_walk_taken_up_again_over_the_bits_it_recorded_reads_as_one_walk() {
+    let mut seeds = Seeds(0x0163_0002_0000_0010);
+    let all = texts(b";ab", 6);
+    for _ in 0..100 {
+        let (a, b) = (drawn(&mut seeds, b"ab"), drawn(&mut seeds, b"ab"));
+        let (printed_a, printed_b) = (a.print(), b.print());
+        let (table_a, table_b) = (printed_a.table(), printed_b.table());
+        for text in &all {
+            let mut bits_a = vec![0u8; failure_bits(text.len(), table_a.states()).div_ceil(8)];
+            let mut bits_b = vec![0u8; failure_bits(text.len(), table_b.states()).div_ceil(8)];
+            // The two tables read the tokens in turn, each walk taken up again at each token over
+            // the bits it recorded at the tokens before: each reads what a walk alone reads.
+            let (mut from, mut first) = (0, true);
+            loop {
+                let (table, bits) = if first {
+                    (table_a, &mut bits_a)
+                } else {
+                    (table_b, &mut bits_b)
+                };
+                let munch = Tabulation::resume(table, text, bits)
+                    .expect("storage of the bits")
+                    .longest_match(from, &mut ());
+                assert_eq!(munch, table.longest_match(text, from, &mut ()), "{text:?}");
+                match munch {
+                    Some(token) if token.end > from => from = token.end,
+                    _ => break,
+                }
+                first = !first;
+            }
+        }
+    }
+
+    // Taken up again, a walk keeps what it recorded: over a run of `a`s, `a` and `a*b` stay
+    // linear when each token is read by a walk of its own over the one storage, and a storage
+    // too short is refused as it is when the walk starts.
+    let printed = a_or_a_star_b().print();
+    let table = printed.table();
+    let text = vec![b'a'; 1 << 12];
+    let states = table.states();
+    let most = 2 * text.len() * (states + 2) + 2;
+    let mut storage = vec![0u8; failure_bits(text.len(), states).div_ceil(8)];
+    let mut steps = Steps::default();
+    let read = tokens(|from| {
+        Tabulation::resume(table, &text, &mut storage)
+            .expect("storage of the bits")
+            .longest_match(from, &mut steps)
+    });
+    assert_eq!(read.len(), text.len());
+    assert!(steps.0 as usize <= most, "the walks took {} steps", steps.0);
+    let mut short = [0u8; 1];
+    assert_eq!(
+        Tabulation::resume(table, &text, &mut short).err(),
+        Some(Shortage::Failures)
+    );
+}
+
+#[test]
+fn each_state_the_printed_form_keeps_is_walked_to_its_number() {
+    let mut seeds = Seeds(0x0163_0002_0000_0011);
+    let all = texts(b";ab", 6);
+    for _ in 0..150 {
+        let a = drawn(&mut seeds, b"ab");
+        let (printed, numbers) = a.print_numbered();
+        assert_eq!(printed, a.print());
+        assert_eq!(numbers.len(), a.states());
+        let table = printed.table();
+        for text in &all {
+            let (mut state, mut row) = (a.start(), table.start());
+            for at in 0..=text.len() {
+                match numbers[state as usize] {
+                    Some(number) => assert_eq!(row, number, "{a:?} {text:?}"),
+                    None => assert_eq!(Some(row), table.dead(), "{a:?} {text:?}"),
+                }
+                if let Some(&byte) = text.get(at) {
+                    state = a.step(state, byte);
+                    row = table.step(row, byte);
+                }
+            }
+        }
+    }
+}
+
 /// What a test grammar derives, by its definition: for every stretch of `text`, whether each
 /// rule derives it, to a fixed point, the terminals read by their automata.
 fn derives(terminals: &[Dfa], rules: &[Vec<Vec<Symbol>>], text: &[u8]) -> Vec<Vec<Vec<bool>>> {
