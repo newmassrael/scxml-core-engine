@@ -20,6 +20,7 @@
 //! form the build calls where neither refusal can happen.
 
 use core::fmt::{self, Write as _};
+use core::num::FpCategory;
 
 use sce_json_text::{write_escaped, write_f32, write_f64, write_quoted, Measure, Sink};
 use sce_portable_bytes::decimal::{Decimal128, Decimal32, Decimal64};
@@ -32,10 +33,11 @@ pub enum Site {
     Number,
     /// A 64-bit integer, as the quoted text of its digits.
     Digits,
-    /// A `float32`, by its own shortest digits (docs/adr/0163, D9).
+    /// A `float32`, by its own shortest digits (docs/adr/0163, D9), a negative
+    /// zero `-0` (D8).
     Float32,
     /// A `float64`, by ECMAScript's notation (ARCHITECTURE.md, "JSON Number
-    /// Text").
+    /// Text"), a negative zero `-0` (docs/adr/0163, D8).
     Float64,
     /// `true` or `false`.
     Bool,
@@ -532,18 +534,16 @@ fn walk<K: Sink + ?Sized>(
             write_integer(sink, value)?;
             put(sink, "\"")
         }
-        (Site::Float32, Shown::Float32(real)) => {
-            if !real.is_finite() {
-                return Err(Stop::NotFinite { depth });
-            }
-            write_f32(sink, real).map_err(Stop::Sink)
-        }
-        (Site::Float64, Shown::Float64(real)) => {
-            if !real.is_finite() {
-                return Err(Stop::NotFinite { depth });
-            }
-            write_f64(sink, real).map_err(Stop::Sink)
-        }
+        (Site::Float32, Shown::Float32(real)) => match real.classify() {
+            FpCategory::Nan | FpCategory::Infinite => Err(Stop::NotFinite { depth }),
+            FpCategory::Zero if real.is_sign_negative() => put(sink, "-0"),
+            _ => write_f32(sink, real).map_err(Stop::Sink),
+        },
+        (Site::Float64, Shown::Float64(real)) => match real.classify() {
+            FpCategory::Nan | FpCategory::Infinite => Err(Stop::NotFinite { depth }),
+            FpCategory::Zero if real.is_sign_negative() => put(sink, "-0"),
+            _ => write_f64(sink, real).map_err(Stop::Sink),
+        },
         (Site::Bool, Shown::Bool(truth)) => put(sink, if truth { "true" } else { "false" }),
         (Site::Name, Shown::Name(name)) => write_quoted(sink, name).map_err(Stop::Sink),
         (Site::Text, Shown::Text(text)) => write_quoted(sink, text).map_err(Stop::Sink),

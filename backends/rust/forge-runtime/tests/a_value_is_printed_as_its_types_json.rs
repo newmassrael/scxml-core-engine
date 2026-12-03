@@ -4,7 +4,8 @@
 //! A value is printed as the JSON text of its type by one walker over the type's
 //! plan (docs/adr/0185, D3): the members of an object in the order of the bytes of
 //! their names, a text in its one escaped form and a float by its own shortest
-//! digits, as the shared tables of tests/json_text state for every writer; a
+//! digits, as the shared tables of tests/json_text state for every writer (a
+//! negative zero aside, which a text codec writes `-0`); a
 //! float that is not finite refused at its exact place; and the largest value of a
 //! type printed in exactly the plan's `MAX_TEXT` bytes, a place one byte short
 //! refused before a byte is written.
@@ -94,9 +95,15 @@ fn a_float64_is_printed_by_ecmascripts_notation() {
     for case in &cases {
         let bits = u64::from_str_radix(text(case, "bits"), 16).expect("sixteen hex digits");
         let value = f64::from_bits(bits);
+        // The table's negative zero is `_event.data`'s `0`; a text codec's is `-0`.
+        let expected = if bits == (-0.0_f64).to_bits() {
+            "-0"
+        } else {
+            text(case, "text")
+        };
         assert_eq!(
             printed(&plan_of(Site::Float64), value.show()),
-            text(case, "text"),
+            expected,
             "{}",
             text(case, "name")
         );
@@ -110,19 +117,29 @@ fn a_float32_is_printed_by_its_own_shortest_digits() {
     for case in &cases {
         let bits = u32::from_str_radix(text(case, "bits"), 16).expect("eight hex digits");
         let value = f32::from_bits(bits);
+        let expected = if bits == (-0.0_f32).to_bits() {
+            "-0"
+        } else {
+            text(case, "text")
+        };
         assert_eq!(
             printed(&plan_of(Site::Float32), value.show()),
-            text(case, "text"),
+            expected,
             "{}",
             text(case, "name")
         );
     }
 }
 
+/// A text codec keeps a negative zero apart from zero (docs/adr/0163, D8;
+/// docs/adr/0101), where the shared tables, which state `_event.data`'s
+/// spelling, write either zero `0`.
 #[test]
-fn a_negative_zero_is_printed_as_zero() {
-    assert_eq!(printed(&plan_of(Site::Float32), (-0.0_f32).show()), "0");
-    assert_eq!(printed(&plan_of(Site::Float64), (-0.0_f64).show()), "0");
+fn a_negative_zero_is_printed_as_minus_zero() {
+    assert_eq!(printed(&plan_of(Site::Float32), (-0.0_f32).show()), "-0");
+    assert_eq!(printed(&plan_of(Site::Float64), (-0.0_f64).show()), "-0");
+    assert_eq!(printed(&plan_of(Site::Float32), 0.0_f32.show()), "0");
+    assert_eq!(printed(&plan_of(Site::Float64), 0.0_f64.show()), "0");
 }
 
 // ── The key-order table, as typed values ─────────────────────────────────────
@@ -603,7 +620,7 @@ fn a_finite_float_is_printed_at_every_depth() {
     print_into(&PROBE_PLAN, probe().show(), &mut steps, &mut place).expect("finite");
     assert_eq!(
         place.as_str(),
-        r#"{"a":[1,2.5,0],"x~/y":0.5,"z":{"r":1e+21}}"#
+        r#"{"a":[1,2.5,-0],"x~/y":0.5,"z":{"r":1e+21}}"#
     );
 }
 
