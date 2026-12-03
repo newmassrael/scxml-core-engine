@@ -71,6 +71,11 @@
 // generated once, and no Authorization is sent. Both draw a nonce for each
 // exchange, and both take their primitives from the host's crypto
 // (ClientHost::crypto).
+//
+// What the client decides is its core's (mesh/transports/HttpsClientCore.h;
+// docs/adr/0181, D7), a state machine with no thread, lock or clock, in the
+// Rust host core's vocabulary; Client is its shell, which draws, signs,
+// carries and waits as the core asks, on one thread for each lane.
 
 #pragma once
 
@@ -384,7 +389,16 @@ std::optional<std::string> drawEpoch();
 /// lowercase hexadecimal digits.
 bool isEpoch(std::string_view text);
 
-/// The client of one `https` binding.
+// The core the client is the shell of (mesh/transports/HttpsClientCore.h).
+class ClientCore;
+struct Effect;
+struct Input;
+struct LinkEvent;
+struct Task;
+enum class Lane;
+
+/// The client of one `https` binding: the shell of a ClientCore, which
+/// decides, over the port and on two threads, one for each of its lanes.
 class Client {
 public:
     Client(ClientConfig config, ClientHost host, ClientEvents events);
@@ -423,7 +437,7 @@ public:
 
     /// Whether the last exchange was answered `200`.
     bool ready() const noexcept {
-        return readiness_.load(std::memory_order_acquire) == Readiness::Ready;
+        return ready_.load(std::memory_order_acquire);
     }
 
     /// The highest mailbox number delivered so far, which the next request
@@ -434,74 +448,20 @@ public:
 
     /// The mailbox incarnation the acknowledgement counts in: the last one a
     /// `200` named, empty before the first.
-    std::string epoch() const {
-        std::lock_guard<std::mutex> deliver(deliver_mutex_);
-        return epoch_;
-    }
+    std::string epoch() const;
 
 private:
-    enum class Readiness { Unknown, Ready, NotReady };
-
-    /// Where a request's acknowledgement stood when it was made, and the nonce
-    /// it carried (empty when it carried none), which a response's signature
-    /// answers.
-    struct Mark {
-        std::uint64_t ack = 0;
-        std::string epoch;
-        std::string nonce;
-    };
-
-    /// One envelope waiting for a send, with the attempts made for it.
-    struct Pending {
-        MeshEnvelope env;
-        std::uint32_t attempts = 0;
-    };
-
-    /// What one exchange's answer means for the client.
-    struct Verdict {
-        enum class Kind {
-            /// `200`: the body was taken in.
-            Taken,
-            /// `200` that did not verify under `verify:`: nothing of it is
-            /// taken (SCE_MESH.md section 22.9).
-            Unverified,
-            /// `429` or `503`: wait, then make the same exchange again.
-            Shed,
-            /// `413`: the body was too big.
-            TooBig,
-            /// A status the client cannot take back (a `4xx` but `408`).
-            Refused,
-            /// A status worth trying again (`408`, a `5xx` but `503`).
-            Transient,
-            /// No response.
-            Failed,
-        };
-        Kind kind = Kind::Failed;
-        std::chrono::milliseconds wait{0};
-        std::string error;
-    };
-
-    void pollLoop();
-    void sendLoop();
-    /// The request that carries `body` and asks for `hold`, and in `sent` what
-    /// it was made with; empty when a nonce or a signature it needs could not
-    /// be made.
-    std::optional<HttpsRequest> buildRequest(std::vector<std::uint8_t> body, std::chrono::milliseconds hold,
-                                             Mark &sent);
-    /// What `answer` to the request made with `sent` is.
-    Verdict judge(const HttpsExchange &answer, const Mark &sent);
-    void takeIn(const HttpsExchange &answer, const Mark &sent);
-    void becomeReady();
-    void becomeNotReady(const std::string &why);
-    void refusedName(const HttpsExchange &answer);
-    /// Tell the router, once per run of them, that a `200` did not verify
-    /// (SCE_MESH.md section 16.7 row 19).
-    void unauthenticated(const std::string &why);
-    void failEnvelopes(std::vector<Pending> batch, const std::string &error, bool retryable);
-    std::chrono::milliseconds backoffFor(std::uint32_t attempts);
-    std::chrono::milliseconds reconnectBackoff(std::uint32_t failures);
+    /// Carry out what a lane is asked, one task at a time, until it is asked
+    /// to stop or the client stops.
+    void runLane(Lane lane);
+    /// Step the core with `input` and carry out what it answers, in the turn
+    /// every step of a lane takes, so the router is told the effects of one
+    /// step before those of the next.
+    void feed(Input input);
+    /// Carry out `effects`: count, tell the router, or hand a lane its task.
+    void perform(std::vector<Effect> effects);
+    void tell(LinkEvent event);
     bool waitStopping(std::chrono::milliseconds wait);
-    std::optional<std::string> authorization();
     void raise(CommunicationError err);
 
     ClientConfig config_;
@@ -509,30 +469,25 @@ private:
     ClientEvents events_;
     HttpsCancellation cancellation_;
 
+    /// Held while the flags below and the lanes' tasks are read or moved.
     std::mutex mutex_;
     std::condition_variable wake_;
-    std::deque<Pending> outbox_;
     bool running_ = false;
     bool stopping_ = false;
-    std::size_t batch_limit_ = kMaxBatch;
+    /// What each lane was asked and has not begun, in the order asked.
+    std::vector<Task> pollTasks_;
+    std::vector<Task> sendTasks_;
 
-    /// Held while a response is taken in, and while a request reads where the
-    /// acknowledgement stands, so the two read and move it together.
-    mutable std::mutex deliver_mutex_;
+    /// Held while the core steps, and while its state is read.
+    mutable std::mutex core_mutex_;
+    std::unique_ptr<ClientCore> core_;
+    /// Held from a lane's step through the effects it gave.
+    std::mutex turn_mutex_;
+    /// The core's readiness and acknowledgement as its last step left them.
+    std::atomic<bool> ready_{false};
     std::atomic<std::uint64_t> acknowledged_{0};
-    /// The incarnation acknowledged_ counts in; under deliver_mutex_.
-    std::string epoch_;
-    std::atomic<Readiness> readiness_{Readiness::Unknown};
-    std::atomic<bool> refused_{false};
-    /// Whether the last `200` did not verify, so a run of them is told once.
-    std::atomic<bool> unauthenticated_{false};
-    std::optional<InstallSecret> install_secret_;
     /// The key every request is signed with under the `key` authenticator.
     std::optional<Signatures::RequestSigner> signer_;
-    /// The trust set every `200` is verified under, when the binding verifies.
-    std::optional<std::vector<Signatures::TrustedKey>> trusted_;
-    /// The exchange URL as a signature covers it (`@target-uri`).
-    std::string target_uri_;
 
     std::thread poller_;
     std::thread sender_;

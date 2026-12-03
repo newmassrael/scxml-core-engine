@@ -6,6 +6,10 @@
 #   mesh_https_client_verification
 #       The client (mesh/transports/HttpsClient.h) against a mailbox in this
 #       process and against scripted answers: no network, every platform.
+#   mesh_https_client_core_verification
+#       The client's core (mesh/transports/HttpsClientCore.h, docs/adr/0181
+#       D7) over its inputs and the effects each gives: no thread, no clock,
+#       no transport, every platform.
 #   mesh_https_signature_verification
 #       The client's message signatures (mesh/transports/HttpsSignature.h,
 #       docs/adr/0109 D9) against a signing server in this process, on
@@ -49,6 +53,20 @@ target_link_libraries(mesh_https_client_test
 )
 apply_sce_test_policies(mesh_https_client_test)
 add_test(NAME mesh_https_client_verification COMMAND mesh_https_client_test)
+
+# The client's core on its own: each case a trace of inputs and the effects
+# each gave, with nothing for the core to wait on.
+add_executable(mesh_https_client_core_test
+    ${MESH_TEST_DIR}/HttpsClientCoreTest.cpp
+)
+target_link_libraries(mesh_https_client_core_test
+    PRIVATE
+        sce_mesh_common
+        Threads::Threads
+        GTest::gtest_main
+)
+apply_sce_test_policies(mesh_https_client_core_test)
+add_test(NAME mesh_https_client_core_verification COMMAND mesh_https_client_core_test)
 
 # The client's message signatures (docs/adr/0109, D9): RFC 9421's Ed25519
 # example, the request vector the Rust server verifies, and a client under

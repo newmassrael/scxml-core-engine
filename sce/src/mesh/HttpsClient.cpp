@@ -4,7 +4,9 @@
 // The client of the Mesh binding over HTTP request and response
 // (docs/adr/0107, D2). The contract is stated in
 // mesh/transports/HttpsClient.h; this file is its one implementation, shared
-// by every generated router and by the conformance kit.
+// by every generated router and by the conformance kit: the wire's functions,
+// and Client, the shell over the port and two threads of the client's core
+// (mesh/transports/HttpsClientCore.h, docs/adr/0181 D7), which decides.
 //
 // SCE_MESH.md §mesh-22.8: the C++ core's client of the binding, which the
 // router's `https` arm runs over the SCE::Mesh::HttpsTransport the host gives
@@ -13,6 +15,7 @@
 #include "mesh/transports/HttpsClient.h"
 
 #include "mesh/MeshEnvelopeCodec.h"
+#include "mesh/transports/HttpsClientCore.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -269,26 +272,6 @@ std::chrono::milliseconds withJitter(std::chrono::milliseconds base, std::uint32
     return std::chrono::milliseconds(std::max<long long>(1, b + spread(rng)));
 }
 
-/// The `step`-th wait of a schedule that starts at `initial` and grows by
-/// `multiplier` up to `cap` (step 1 is `initial`).
-std::chrono::milliseconds grow(std::chrono::milliseconds initial, double multiplier, std::chrono::milliseconds cap,
-                               std::uint32_t step) {
-    double wait = static_cast<double>(initial.count());
-    const auto ceiling = static_cast<double>(cap.count());
-    for (std::uint32_t i = 1; i < step && wait < ceiling; ++i) {
-        wait *= multiplier;
-    }
-    return std::chrono::milliseconds(static_cast<long long>(std::min(wait, ceiling)));
-}
-
-CommunicationError communicationError(ReasonCode reason, const ClientConfig &config) {
-    CommunicationError err;
-    err.reason = reason;
-    err.transport = kTransportName;
-    err.target = config.target;
-    return err;
-}
-
 }  // namespace
 
 // ── The wire ──
@@ -478,7 +461,40 @@ bool isEpoch(std::string_view text) {
            });
 }
 
-// ── The client ──
+// ── The client: the core's shell ──
+
+namespace {
+
+/// What the shell draws for a request of the core's: the moment, the
+/// Authorization of a `bearer` client and, when `nonce` says so, a nonce.
+/// Empty when a nonce was asked for and the host's random source gave none.
+std::optional<Drawn> drawFor(const ClientHost &host, const ClientConfig &config, bool nonce) {
+    Drawn drawn;
+    if (nonce) {
+        if (host.crypto == nullptr) {
+            return std::nullopt;
+        }
+        auto bytes = host.crypto->random(Signatures::kNonceBytes);
+        auto text = bytes ? host.crypto->base64Url(*bytes) : std::nullopt;
+        if (!text) {
+            return std::nullopt;
+        }
+        drawn.nonce = std::move(*text);
+    }
+    drawn.moment = static_cast<std::int64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    // SCE_MESH.md §mesh-22.5: a `bearer` client's Authorization, read before
+    // each exchange so a token the host renews is used at once; `install`'s
+    // is the core's, and `mtls` and `key` send none.
+    if (config.authenticator == Authenticator::Bearer && host.credentials != nullptr) {
+        if (auto token = host.credentials->bearerToken(config.peer)) {
+            drawn.authorization = "Bearer " + *token;
+        }
+    }
+    return drawn;
+}
+
+}  // namespace
 
 Client::Client(ClientConfig config, ClientHost host, ClientEvents events)
     : config_(std::move(config)), host_(host), events_(std::move(events)) {}
@@ -488,71 +504,89 @@ Client::~Client() {
 }
 
 bool Client::start() {
+    std::vector<CommunicationError> refusals;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (running_ || stopping_ || host_.transport == nullptr) {
             return false;
         }
+        CoreSettings settings;
+        settings.url = exchangeUrl(config_.base_url, config_.client);
+        settings.target = config_.target;
+        settings.hold = config_.hold;
+        settings.retry = config_.retry;
+        settings.crypto = host_.crypto;
+        settings.bearer = config_.authenticator == Authenticator::Bearer;
         // SCE_MESH.md section 22.9: what a signature covers of the exchange
         // URL, and, for a binding that verifies, the trust set it verifies
         // under. A binding that asks for verification is never run without
         // it, so a host that gave no crypto or holds no such set is refused.
-        target_uri_ = Signatures::normalizeTargetUri(exchangeUrl(config_.base_url, config_.client)).value_or("");
+        settings.targetUri = Signatures::normalizeTargetUri(settings.url).value_or("");
         if (config_.verify) {
-            if (host_.crypto == nullptr || host_.credentials == nullptr || target_uri_.empty()) {
+            if (host_.crypto == nullptr || host_.credentials == nullptr || settings.targetUri.empty()) {
                 return false;
             }
-            trusted_ = host_.credentials->trustSet(*config_.verify);
-            if (!trusted_) {
+            settings.verify = host_.credentials->trustSet(*config_.verify);
+            if (!settings.verify) {
                 return false;
             }
+        }
+        if (config_.authenticator == Authenticator::Key) {
+            // SCE_MESH.md sections 22.5 and 22.9: every request is signed by
+            // the key the host generated once and keeps; a client whose host
+            // keeps none sends unsigned requests, which the server refuses,
+            // and says so.
+            std::optional<Signatures::Bytes> seed;
+            if (host_.credentials != nullptr) {
+                seed = host_.credentials->requestKeySeed(config_.peer);
+            }
+            if (seed && host_.crypto != nullptr && !settings.targetUri.empty()) {
+                signer_ = Signatures::RequestSigner::make(*host_.crypto, std::move(*seed));
+            } else if (seed && host_.crypto != nullptr) {
+                host_.crypto->wipe(*seed);
+            }
+            settings.signs = signer_.has_value();
+            if (!signer_) {
+                auto err = linkError(ReasonCode::Unauthorized, config_.target);
+                err.detail = "no request key: the host keeps none, or gave no crypto to sign with";
+                refusals.push_back(std::move(err));
+            }
+        }
+        if (config_.authenticator == Authenticator::Install) {
+            // SCE_MESH.md §mesh-22.5: drawn once and kept where the host says; a
+            // secret the host could not keep is not used, since the server pins
+            // the name to the first secret it sees and a lost one would lock the
+            // name out.
+            std::optional<InstallSecret> kept;
+            if (host_.credentials != nullptr) {
+                kept = host_.credentials->loadInstallSecret(config_.peer);
+                if (!kept) {
+                    InstallSecret drawn{};
+                    if (drawInstallSecret(drawn) && host_.credentials->storeInstallSecret(config_.peer, drawn)) {
+                        kept = drawn;
+                    }
+                }
+            }
+            if (kept) {
+                settings.authorization = "SCE-Install " + base64url(kept->data(), kept->size());
+            } else {
+                auto err = linkError(ReasonCode::Unauthorized, config_.target);
+                err.detail = "no installation secret: the host keeps none and could not keep a new one";
+                refusals.push_back(std::move(err));
+            }
+        }
+        {
+            std::lock_guard<std::mutex> core(core_mutex_);
+            core_ = std::make_unique<ClientCore>(std::move(settings));
         }
         running_ = true;
     }
-    if (config_.authenticator == Authenticator::Key) {
-        // SCE_MESH.md sections 22.5 and 22.9: every request is signed by the
-        // key the host generated once and keeps; a client whose host keeps
-        // none sends unsigned requests, which the server refuses, and says so.
-        std::optional<Signatures::Bytes> seed;
-        if (host_.credentials != nullptr) {
-            seed = host_.credentials->requestKeySeed(config_.peer);
-        }
-        if (seed && host_.crypto != nullptr && !target_uri_.empty()) {
-            signer_ = Signatures::RequestSigner::make(*host_.crypto, std::move(*seed));
-        } else if (seed && host_.crypto != nullptr) {
-            host_.crypto->wipe(*seed);
-        }
-        if (!signer_) {
-            auto err = communicationError(ReasonCode::Unauthorized, config_);
-            err.detail = "no request key: the host keeps none, or gave no crypto to sign with";
-            raise(std::move(err));
-        }
+    for (auto &err : refusals) {
+        raise(std::move(err));
     }
-    if (config_.authenticator == Authenticator::Install) {
-        // SCE_MESH.md §mesh-22.5: drawn once and kept where the host says; a
-        // secret the host could not keep is not used, since the server pins
-        // the name to the first secret it sees and a lost one would lock the
-        // name out.
-        std::optional<InstallSecret> kept;
-        if (host_.credentials != nullptr) {
-            kept = host_.credentials->loadInstallSecret(config_.peer);
-            if (!kept) {
-                InstallSecret drawn{};
-                if (drawInstallSecret(drawn) && host_.credentials->storeInstallSecret(config_.peer, drawn)) {
-                    kept = drawn;
-                }
-            }
-        }
-        if (kept) {
-            install_secret_ = kept;
-        } else {
-            auto err = communicationError(ReasonCode::Unauthorized, config_);
-            err.detail = "no installation secret: the host keeps none and could not keep a new one";
-            raise(std::move(err));
-        }
-    }
-    poller_ = std::thread(&Client::pollLoop, this);
-    sender_ = std::thread(&Client::sendLoop, this);
+    poller_ = std::thread(&Client::runLane, this, Lane::Poll);
+    sender_ = std::thread(&Client::runLane, this, Lane::Send);
+    feed(Input::started());
     return true;
 }
 
@@ -572,21 +606,31 @@ void Client::stop() {
     if (sender_.joinable()) {
         sender_.join();
     }
+    // The core lets go of what the outbox still holds.
+    feed(Input::stop());
     std::lock_guard<std::mutex> lock(mutex_);
-    outbox_.clear();
+    pollTasks_.clear();
+    sendTasks_.clear();
     running_ = false;
 }
 
 Client::Offer Client::offer(const MeshEnvelope &env) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!running_ || stopping_) {
-        return Offer::Stopped;
+    std::vector<Effect> effects;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_ || stopping_) {
+            return Offer::Stopped;
+        }
+        std::lock_guard<std::mutex> core(core_mutex_);
+        if (core_->outboxSize() >= kOutboxCapacity) {
+            return Offer::Full;
+        }
+        effects = core_->step(Input::transmitted(env));
     }
-    if (outbox_.size() >= kOutboxCapacity) {
-        return Offer::Full;
-    }
-    outbox_.push_back(Pending{env, 0});
-    wake_.notify_all();
+    // A step of Transmitted asks the send lane at most, and tells the router
+    // nothing, so it is carried out here, outside the turn of a step whose
+    // effects may be telling the router, the one that called this among them.
+    perform(std::move(effects));
     return Offer::Queued;
 }
 
@@ -599,332 +643,133 @@ bool Client::send(const MeshEnvelope &env) {
     case Offer::Full:
         break;
     }
-    auto err = communicationError(ReasonCode::BackpressureDrop, config_);
+    auto err = linkError(ReasonCode::BackpressureDrop, config_.target);
     err.queue_depth = static_cast<std::int64_t>(kOutboxCapacity);
     err.envelope_id = env.id;
     raise(std::move(err));
     return false;
 }
 
-std::optional<std::string> Client::authorization() {
-    // SCE_MESH.md §mesh-22.5: the `Authorization` value of the binding's
-    // authenticator; `mtls` sends none, its certificate being the adapter's.
-    switch (config_.authenticator) {
-    case Authenticator::Bearer:
-        if (host_.credentials != nullptr) {
-            if (auto token = host_.credentials->bearerToken(config_.peer)) {
-                return "Bearer " + *token;
-            }
-        }
-        return std::nullopt;
-    case Authenticator::Install:
-        if (install_secret_) {
-            return "SCE-Install " + base64url(install_secret_->data(), install_secret_->size());
-        }
-        return std::nullopt;
-    case Authenticator::Mtls:
-    case Authenticator::Key:
-        return std::nullopt;
-    }
-    return std::nullopt;
+std::string Client::epoch() const {
+    std::lock_guard<std::mutex> core(core_mutex_);
+    return core_ ? core_->epoch() : std::string();
 }
 
-std::optional<HttpsRequest> Client::buildRequest(std::vector<std::uint8_t> body, std::chrono::milliseconds hold,
-                                                 Mark &sent) {
+void Client::feed(Input input) {
+    std::lock_guard<std::mutex> turn(turn_mutex_);
+    std::vector<Effect> effects;
     {
-        std::lock_guard<std::mutex> deliver(deliver_mutex_);
-        sent.ack = acknowledged_.load(std::memory_order_acquire);
-        sent.epoch = epoch_;
+        std::lock_guard<std::mutex> core(core_mutex_);
+        effects = core_->step(std::move(input));
+        // SCE_MESH.md §mesh-22.3: where the client stands in its server's
+        // mailbox, for the accessors, before the router is told what the step
+        // took in.
+        ready_.store(core_->ready(), std::memory_order_release);
+        acknowledged_.store(core_->acknowledged(), std::memory_order_release);
     }
-    sent.nonce.clear();
-    // SCE_MESH.md §mesh-22.1: the headers every request carries, the
-    // acknowledgement and the incarnation it counts in (§mesh-22.3; none
-    // before the first `200`), the hold and the credential.
-    HttpsRequest request;
-    request.url = exchangeUrl(config_.base_url, config_.client);
-    request.headers.emplace_back("Content-Type", kContentType);
-    request.headers.emplace_back("Accept", kContentType);
-    request.headers.emplace_back(kAckHeader, std::to_string(sent.ack));
-    if (!sent.epoch.empty()) {
-        request.headers.emplace_back(kEpochHeader, sent.epoch);
-    }
-    request.headers.emplace_back(kHoldHeader, std::to_string(hold.count()));
-    if (auto value = authorization()) {
-        request.headers.emplace_back("Authorization", std::move(*value));
-    }
-    // SCE_MESH.md §mesh-22.9: a client that verifies or signs draws a nonce
-    // for each exchange, which a response's signature covers so that it
-    // answers this request alone; under the `key` authenticator the request
-    // is signed over its body's digest.
-    if ((trusted_ || signer_) && host_.crypto != nullptr) {
-        auto drawn = host_.crypto->random(Signatures::kNonceBytes);
-        auto nonce = drawn ? host_.crypto->base64Url(*drawn) : std::nullopt;
-        if (!nonce) {
-            return std::nullopt;
-        }
-        sent.nonce = std::move(*nonce);
-        request.headers.emplace_back(Signatures::kNonceHeader, sent.nonce);
-    }
-    if (signer_) {
-        auto digest = Signatures::contentDigest(*host_.crypto, body);
-        if (!digest) {
-            return std::nullopt;
-        }
-        request.headers.emplace_back(Signatures::kContentDigestHeader, std::move(*digest));
-        const auto created =
-            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
-                .count();
-        auto signature = signer_->sign(target_uri_, request.headers, static_cast<std::int64_t>(created));
-        if (!signature) {
-            return std::nullopt;
-        }
-        request.headers.insert(request.headers.end(), std::make_move_iterator(signature->begin()),
-                               std::make_move_iterator(signature->end()));
-    }
-    request.body = std::move(body);
-    request.timeout = hold + kExchangeGrace;
-    request.cancellation = &cancellation_;
-    return request;
+    perform(std::move(effects));
 }
 
-void Client::unauthenticated(const std::string &why) {
-    if (unauthenticated_.exchange(true, std::memory_order_acq_rel)) {
-        return;
-    }
-    auto err = communicationError(ReasonCode::ResponseUnauthenticated, config_);
-    err.detail = why;
-    raise(std::move(err));
-}
-
-Client::Verdict Client::judge(const HttpsExchange &answer, const Mark &sent) {
-    // SCE_MESH.md §mesh-22.4: what an answer is, by the section's status
-    // table: no response is a failure at the transport, `200` is taken in,
-    // `429` and `503` are load shed with the `Retry-After` they ask for, and
-    // any other status leaves the request's envelopes not sent.
-    //
-    // docs/adr/0109, D16: every exchange is reported by the status its server
-    // answered, and one that got no response as none.
-    if (host_.metrics != nullptr) {
-        const auto outcome = answer.kind == HttpsExchange::Kind::Failure
-                                 ? SCE::Metrics::ExchangeOutcome::NoResponse
-                                 : SCE::Metrics::exchangeOutcomeOf(answer.status);
-        host_.metrics->count(SCE::Metrics::Counter::clientExchanges(outcome), 1);
-    }
-    Verdict verdict;
-    if (answer.kind == HttpsExchange::Kind::Failure) {
-        verdict.kind = Verdict::Kind::Failed;
-        verdict.error = std::string("no response (") + failureName(answer.failure) + ")";
-        if (!answer.detail.empty()) {
-            verdict.error += ": " + answer.detail;
-        }
-        return verdict;
-    }
-    verdict.error = "HTTP " + std::to_string(answer.status);
-    const std::uint16_t status = answer.status;
-    if (status == 200) {
-        verdict.kind = Verdict::Kind::Taken;
-        // SCE_MESH.md §mesh-22.9: under `verify:` a `200` is the server's
-        // only when a key of the trust set signed it for this request.
-        if (trusted_ && host_.crypto != nullptr) {
-            const Signatures::Answered answered{target_uri_, std::to_string(sent.ack), sent.nonce, std::nullopt};
-            const auto refusal = Signatures::verifyResponse(*host_.crypto, *trusted_, answer.status, answer.headers,
-                                                            answer.body, answered);
-            if (refusal != Signatures::Refusal::None) {
-                verdict.kind = Verdict::Kind::Unverified;
-                verdict.error = Signatures::refusalText(refusal);
+void Client::perform(std::vector<Effect> effects) {
+    for (auto &effect : effects) {
+        switch (effect.kind) {
+        case Effect::Kind::Count:
+            if (host_.metrics != nullptr) {
+                host_.metrics->count(SCE::Metrics::Counter::clientExchanges(effect.outcome), 1);
             }
-        }
-    } else if (status == 429 || status == 503) {
-        verdict.kind = Verdict::Kind::Shed;
-        if (const auto value = headerValue(answer.headers, "Retry-After")) {
-            if (const auto wait = retryAfter(*value, std::chrono::system_clock::now())) {
-                verdict.wait = *wait;
+            break;
+        case Effect::Kind::Tell:
+            tell(std::move(effect.event));
+            break;
+        case Effect::Kind::Ask: {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                (effect.lane == Lane::Poll ? pollTasks_ : sendTasks_).push_back(std::move(effect.task));
             }
+            wake_.notify_all();
+            break;
         }
-    } else if (status == 413) {
-        verdict.kind = Verdict::Kind::TooBig;
-    } else if (status == 408 || (status >= 500 && status <= 599)) {
-        verdict.kind = Verdict::Kind::Transient;
-    } else {
-        verdict.kind = Verdict::Kind::Refused;
+        }
     }
-    return verdict;
 }
 
-void Client::takeIn(const HttpsExchange &answer, const Mark &sent) {
-    // The incarnation the response's numbers count in (SCE_MESH.md
-    // §mesh-22.3); a client takes no body of a `200` without it (§mesh-22.2).
-    const auto epochText = headerValue(answer.headers, kEpochHeader);
-    if (!epochText || !isEpoch(*epochText)) {
-        if (!answer.body.empty()) {
-            // Without an incarnation the numbers say nothing the client can
-            // acknowledge, so the body is reported once here and not taken.
-            auto err = communicationError(ReasonCode::EnvelopeCorrupt, config_);
-            err.codec = "cbor";
-            err.detail = "a response body without a valid Sce-Mesh-Epoch";
-            raise(std::move(err));
+void Client::tell(LinkEvent event) {
+    switch (event.kind) {
+    case LinkEvent::Kind::Receive:
+        if (events_.receive) {
+            events_.receive(std::move(event.envelope));
         }
-        return;
+        break;
+    case LinkEvent::Kind::Ready:
+        if (events_.ready) {
+            events_.ready();
+        }
+        break;
+    case LinkEvent::Kind::NotReady:
+        if (events_.notReady) {
+            events_.notReady(std::move(event.error));
+        }
+        break;
+    case LinkEvent::Kind::Fault:
+        raise(std::move(event.error));
+        break;
+    case LinkEvent::Kind::Restarted:
+        if (events_.restarted) {
+            events_.restarted();
+        }
+        break;
     }
+}
 
-    std::lock_guard<std::mutex> deliver(deliver_mutex_);
-    // The numbering the client knows; one it has left since the request went,
-    // because the other exchange's response named a newer one, whose numbers
-    // above what the request acknowledged are handed on and the section 10.5
-    // window drops what arrived before; or a mailbox that numbers anew (a
-    // server that started again with it empty), in which the acknowledgement
-    // starts over at 0.
-    //
-    // A new incarnation that replaces one the client knew says the mailbox
-    // that held what the server sent this machine, a reply among it, is gone
-    // (SCE_MESH.md section 22.4): the router is told before this response's
-    // envelopes, and sends again each request still waiting on the peer. The
-    // first incarnation the client learns replaces none.
-    bool current = true;
-    if (*epochText != epoch_) {
-        if (!sent.epoch.empty() && *epochText == sent.epoch) {
-            current = false;
-        } else {
-            const bool replaced = !epoch_.empty();
-            epoch_ = *epochText;
-            acknowledged_.store(0, std::memory_order_release);
-            if (replaced && events_.restarted) {
-                events_.restarted();
+void Client::runLane(Lane lane) {
+    for (;;) {
+        Task task;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            std::vector<Task> &tasks = lane == Lane::Poll ? pollTasks_ : sendTasks_;
+            wake_.wait(lock, [&] { return stopping_ || !tasks.empty(); });
+            if (stopping_) {
+                return;
             }
+            task = std::move(tasks.front());
+            tasks.erase(tasks.begin());
         }
-    }
-    if (answer.body.empty()) {
-        return;
-    }
-    const auto firstText = headerValue(answer.headers, kFirstHeader);
-    const auto first = firstText ? parseUnsigned(*firstText) : std::nullopt;
-    if (!first || *first == 0) {
-        // Without a number nothing in the body can be acknowledged, so it is
-        // reported once here and carried again by the server.
-        auto err = communicationError(ReasonCode::EnvelopeCorrupt, config_);
-        err.codec = "cbor";
-        err.detail = "a response body without a valid Sce-Mesh-First";
-        raise(std::move(err));
-        return;
-    }
-    std::vector<std::pair<std::size_t, std::size_t>> items;
-    std::size_t brokenAt = 0;
-    const bool whole = splitCborSequence(answer.body.data(), answer.body.size(), items, brokenAt);
-
-    const std::uint64_t taken = current ? acknowledged_.load(std::memory_order_acquire) : sent.ack;
-    for (std::size_t i = 0; i < items.size(); ++i) {
-        const std::uint64_t number = *first + i;
-        if (number <= taken) {
-            // Carried again because a response was lost; taken in before.
-            continue;
-        }
-        MeshEnvelope env;
-        if (decodeEnvelope(answer.body.data() + items[i].first, items[i].second, env)) {
-            if (events_.receive) {
-                events_.receive(std::move(env));
+        switch (task.kind) {
+        case Task::Kind::Draw:
+            feed(Input::drew(lane, drawFor(host_, config_, task.nonce)));
+            break;
+        case Task::Kind::Sign:
+            // SCE_MESH.md §mesh-22.9: under the `key` authenticator the
+            // request is signed by the key the host generated once.
+            feed(Input::signedWith(lane,
+                                   signer_ ? signer_->sign(task.targetUri, task.headers, task.created) : std::nullopt));
+            break;
+        case Task::Kind::Carry: {
+            task.request.cancellation = &cancellation_;
+            HttpsExchange answer = host_.transport->exchange(task.request);
+            if (cancellation_.requested()) {
+                return;
             }
-        } else {
-            auto err = communicationError(ReasonCode::EnvelopeCorrupt, config_);
-            err.codec = "cbor";
-            err.position = static_cast<std::int64_t>(items[i].first);
-            raise(std::move(err));
+            feed(Input::answered(lane, std::move(answer), std::chrono::system_clock::now()));
+            break;
         }
-        if (current) {
-            acknowledged_.store(number, std::memory_order_release);
+        case Task::Kind::Wake: {
+            // SCE_MESH.md §mesh-22.4: the wait the core named, spread by the
+            // retry policy's jitter when it asks for that.
+            std::chrono::milliseconds wait = task.wait.duration;
+            if (task.wait.kind == Wait::Kind::Spread && config_.retry) {
+                wait = withJitter(wait, config_.retry->jitter_pct);
+            }
+            if (waitStopping(wait)) {
+                return;
+            }
+            feed(Input::woken(lane));
+            break;
         }
-    }
-    if (!whole) {
-        // The item that does not parse is acknowledged with the ones before
-        // it, so the server drops it and the next response carries the rest.
-        auto err = communicationError(ReasonCode::EnvelopeCorrupt, config_);
-        err.codec = "cbor";
-        err.position = static_cast<std::int64_t>(brokenAt);
-        raise(std::move(err));
-        const std::uint64_t broken = *first + items.size();
-        if (current && broken > acknowledged_.load(std::memory_order_acquire)) {
-            acknowledged_.store(broken, std::memory_order_release);
+        case Task::Kind::Stop:
+            return;
         }
     }
-}
-
-void Client::becomeReady() {
-    refused_.store(false, std::memory_order_release);
-    unauthenticated_.store(false, std::memory_order_release);
-    if (readiness_.exchange(Readiness::Ready, std::memory_order_acq_rel) != Readiness::Ready && events_.ready) {
-        events_.ready();
-    }
-}
-
-void Client::becomeNotReady(const std::string &why) {
-    if (readiness_.exchange(Readiness::NotReady, std::memory_order_acq_rel) == Readiness::NotReady) {
-        return;
-    }
-    if (events_.notReady) {
-        auto err = communicationError(ReasonCode::TransportUnavailable, config_);
-        err.detail = why;
-        events_.notReady(std::move(err));
-    }
-}
-
-void Client::refusedName(const HttpsExchange &answer) {
-    if (refused_.exchange(true, std::memory_order_acq_rel)) {
-        return;
-    }
-    auto err = communicationError(ReasonCode::Unauthorized, config_);
-    err.transport_status = std::to_string(answer.status);
-    raise(std::move(err));
-}
-
-void Client::failEnvelopes(std::vector<Pending> batch, const std::string &error, bool retryable) {
-    // SCE_MESH.md §mesh-22.4: envelopes no answered exchange took are row 2
-    // (`sendFailed`) without a retry policy, and under one are sent again
-    // until they are row 3 (`deliveryExhausted`).
-    if (!config_.retry) {
-        for (const auto &pending : batch) {
-            auto err = communicationError(ReasonCode::SendFailed, config_);
-            err.transport_error = error;
-            err.envelope_id = pending.env.id;
-            raise(std::move(err));
-        }
-        return;
-    }
-    std::vector<Pending> again;
-    std::uint32_t fewest = std::numeric_limits<std::uint32_t>::max();
-    for (auto &pending : batch) {
-        pending.attempts += 1;
-        if (!retryable || pending.attempts > config_.retry->max_retries) {
-            auto err = communicationError(ReasonCode::DeliveryExhausted, config_);
-            err.transport_error = error;
-            err.attempts = static_cast<std::int64_t>(pending.attempts);
-            err.envelope_id = pending.env.id;
-            raise(std::move(err));
-        } else {
-            fewest = std::min(fewest, pending.attempts);
-            again.push_back(std::move(pending));
-        }
-    }
-    if (again.empty()) {
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        outbox_.insert(outbox_.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
-    }
-    (void)waitStopping(backoffFor(fewest));
-}
-
-std::chrono::milliseconds Client::backoffFor(std::uint32_t attempts) {
-    const RetryPolicy &policy = *config_.retry;
-    return withJitter(grow(policy.initial_backoff, policy.backoff_multiplier, policy.max_backoff, attempts),
-                      policy.jitter_pct);
-}
-
-std::chrono::milliseconds Client::reconnectBackoff(std::uint32_t failures) {
-    const std::uint32_t step = std::max<std::uint32_t>(1, failures);
-    if (config_.retry) {
-        return backoffFor(step);
-    }
-    return grow(kInitialReconnectBackoff, 2.0, kMaxReconnectBackoff, step);
 }
 
 bool Client::waitStopping(std::chrono::milliseconds wait) {
@@ -935,179 +780,6 @@ bool Client::waitStopping(std::chrono::milliseconds wait) {
 void Client::raise(CommunicationError err) {
     if (events_.fault) {
         events_.fault(std::move(err));
-    }
-}
-
-void Client::pollLoop() {
-    std::uint32_t failures = 0;
-    for (;;) {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (stopping_) {
-                return;
-            }
-        }
-        Mark sent;
-        const auto request = buildRequest({}, config_.hold, sent);
-        if (!request) {
-            // No nonce or signature could be made: nothing left, so nothing
-            // is lost, and the poll is made again on the backoff.
-            ++failures;
-            if (waitStopping(reconnectBackoff(failures))) {
-                return;
-            }
-            continue;
-        }
-        const HttpsExchange answer = host_.transport->exchange(*request);
-        if (cancellation_.requested()) {
-            return;
-        }
-        const Verdict verdict = judge(answer, sent);
-        switch (verdict.kind) {
-        case Verdict::Kind::Taken:
-            failures = 0;
-            becomeReady();
-            takeIn(answer, sent);
-            break;
-        case Verdict::Kind::Unverified:
-            // SCE_MESH.md section 22.9: nothing of it is taken, so nothing is
-            // acknowledged and readiness stands as it was; the router is
-            // told once per run of them, and the poll is made again on the
-            // backoff.
-            ++failures;
-            unauthenticated(verdict.error);
-            if (waitStopping(reconnectBackoff(failures))) {
-                return;
-            }
-            break;
-        case Verdict::Kind::Shed:
-            // A server shedding load is alive: readiness stands, and the
-            // client waits at least as long as it was asked to, or on its own
-            // backoff when the answer named no wait.
-            ++failures;
-            if (waitStopping(verdict.wait.count() > 0 ? verdict.wait : reconnectBackoff(failures))) {
-                return;
-            }
-            break;
-        case Verdict::Kind::TooBig:
-        case Verdict::Kind::Refused:
-        case Verdict::Kind::Transient:
-            // A refusal the server answered does not end readiness, since the
-            // server is there (SCE_MESH.md section 22.4): the client stays as
-            // ready as it was and polls again on its backoff.
-            if (answer.status == 401) {
-                refusedName(answer);
-            }
-            ++failures;
-            if (waitStopping(reconnectBackoff(failures))) {
-                return;
-            }
-            break;
-        case Verdict::Kind::Failed:
-            // Only a failure at the transport ends readiness (section 22.4).
-            ++failures;
-            becomeNotReady(verdict.error);
-            if (waitStopping(reconnectBackoff(failures))) {
-                return;
-            }
-            break;
-        }
-    }
-}
-
-void Client::sendLoop() {
-    // Consecutive sends not taken in, which the wait after a shed send that
-    // named none grows with, as the poll's does.
-    std::uint32_t failures = 0;
-    for (;;) {
-        std::vector<Pending> batch;
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [&] { return stopping_ || !outbox_.empty(); });
-            if (stopping_) {
-                return;
-            }
-            const std::size_t count = std::min(batch_limit_, outbox_.size());
-            for (std::size_t i = 0; i < count; ++i) {
-                batch.push_back(std::move(outbox_.front()));
-                outbox_.pop_front();
-            }
-        }
-        std::vector<MeshEnvelope> envelopes;
-        envelopes.reserve(batch.size());
-        for (const auto &pending : batch) {
-            envelopes.push_back(pending.env);
-        }
-        Mark sent;
-        const auto request = buildRequest(encodeBody(envelopes), std::chrono::milliseconds(0), sent);
-        if (!request) {
-            // Nothing left: the envelopes go again under the binding's retry
-            // policy, or are told not sent.
-            failEnvelopes(std::move(batch), "no nonce or signature could be made for the exchange", true);
-            continue;
-        }
-        const HttpsExchange answer = host_.transport->exchange(*request);
-        if (cancellation_.requested()) {
-            return;
-        }
-        const Verdict verdict = judge(answer, sent);
-        failures = verdict.kind == Verdict::Kind::Taken ? 0u : failures + 1u;
-        switch (verdict.kind) {
-        case Verdict::Kind::Taken: {
-            becomeReady();
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                batch_limit_ = kMaxBatch;
-            }
-            takeIn(answer, sent);
-            break;
-        }
-        case Verdict::Kind::Unverified:
-            // SCE_MESH.md section 22.9: nothing says the server took what the
-            // request carried, so it is handed back as not sent, which a copy
-            // sent again under the retry policy makes good (the server's
-            // duplicate window drops one it took); nothing of the response is
-            // taken, and the router is told once per run of them.
-            unauthenticated(verdict.error);
-            failEnvelopes(std::move(batch), verdict.error, true);
-            break;
-        case Verdict::Kind::Shed: {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                outbox_.insert(outbox_.begin(), std::make_move_iterator(batch.begin()),
-                               std::make_move_iterator(batch.end()));
-            }
-            if (waitStopping(verdict.wait.count() > 0 ? verdict.wait : reconnectBackoff(failures))) {
-                return;
-            }
-            break;
-        }
-        case Verdict::Kind::TooBig:
-            if (batch.size() > 1) {
-                // The body was too big for the server, not each envelope:
-                // carry them again in smaller sends.
-                std::lock_guard<std::mutex> lock(mutex_);
-                batch_limit_ = std::max<std::size_t>(1, batch.size() / 2);
-                outbox_.insert(outbox_.begin(), std::make_move_iterator(batch.begin()),
-                               std::make_move_iterator(batch.end()));
-            } else {
-                failEnvelopes(std::move(batch), verdict.error, false);
-            }
-            break;
-        case Verdict::Kind::Refused:
-            if (answer.status == 401) {
-                refusedName(answer);
-            }
-            failEnvelopes(std::move(batch), verdict.error, false);
-            break;
-        case Verdict::Kind::Transient:
-            failEnvelopes(std::move(batch), verdict.error, true);
-            break;
-        case Verdict::Kind::Failed:
-            becomeNotReady(verdict.error);
-            failEnvelopes(std::move(batch), verdict.error, true);
-            break;
-        }
     }
 }
 

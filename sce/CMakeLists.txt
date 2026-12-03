@@ -154,6 +154,9 @@ if(SCE_ENABLE_MESH)
         # network library: the adapters are targets of their own
         # (cmake/SCEMeshHttps.cmake).
         src/mesh/HttpsClient.cpp
+        # Its core: what the client decides, as a state machine the client is
+        # the shell of (docs/adr/0181, D7).
+        src/mesh/HttpsClientCore.cpp
         # Its message signatures (docs/adr/0109, D9). It links no
         # cryptographic library: the primitives are the host's
         # (host/CoseCrypto.h), handed to the client at construction.
