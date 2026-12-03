@@ -1186,7 +1186,25 @@ impl Analysis<'_, '_> {
                             );
                         }
                         self.record_shift(node, expr, r);
-                        Some(own)
+                        // A right shift of a value at least 0 by a count at
+                        // least 0 is the floor of the value over 2 to the
+                        // count: it lies between the lowest value shifted by
+                        // the most and the highest shifted by the least, and
+                        // never past the value, so no reduction to the width
+                        // moves it. A left shift, or a negative operand, is
+                        // the whole type.
+                        if matches!(op, BinOp::Shr | BinOp::UShr) && l.lo >= 0 && r.lo >= 0 {
+                            let by = |count: i128| u32::try_from(count.min(127)).unwrap_or(127);
+                            Some(
+                                Interval {
+                                    lo: l.lo >> by(r.hi),
+                                    hi: l.hi >> by(r.lo),
+                                }
+                                .clamp(own),
+                            )
+                        } else {
+                            Some(own)
+                        }
                     }
                     // Bitwise operations keep the declared width's meaning and
                     // never fail; their value is the whole type.
@@ -2036,6 +2054,35 @@ mod tests {
             )
             .is_empty(),
             "a guard that bounds the value proves it fits"
+        );
+    }
+
+    /// A right shift of a value at least 0 lies between the lowest value
+    /// shifted by the most and the highest shifted by the least: the high half
+    /// of a uint64 (`x >> 32`, the length word of sce:std/hash/sha256.scxml,
+    /// FIPS 180-4 section 5.1.1) fits a uint32, one bit less does not, and a
+    /// left shift is still the whole type.
+    #[test]
+    fn a_right_shift_is_as_narrow_as_its_count_makes_it() {
+        let high = |expr: &str| {
+            let body = [
+                var("high", AlgorithmValueType::Scalar(SceType::Uint32), expr),
+                ret("high"),
+            ];
+            analyse(
+                &[("x", SceType::Uint64)],
+                &[("high", SceType::Uint32)],
+                &body,
+            )
+        };
+        assert!(high("x >> 32").is_empty());
+        assert_eq!(
+            high("x >> 31"),
+            vec![("x >> 31".to_string(), HazardKind::DoesNotFit)]
+        );
+        assert_eq!(
+            high("x << 32"),
+            vec![("x << 32".to_string(), HazardKind::DoesNotFit)]
         );
     }
 
