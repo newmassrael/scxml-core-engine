@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2afe9010b3df0a886c8cca5987ed1585f47bce9b98e6709c091861ea968feac6
+// source-hash: e815abef8ad0fc3183bd2fcebb7450ad89b3d2f854668ce85dcd122194468b73
 // source: static_host_model.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -143,7 +143,8 @@ enum class StaticHostModelRefusalCodeEnum(val declaredName: String) {
     UNKNOWN_VARIANT("unknownVariant"),
     NOT_BYTE_TEXT("notByteText"),
     NUL_IN_TEXT("nulInText"),
-    TOO_FEW("tooFew");
+    TOO_FEW("tooFew"),
+    NOT_IN_LANGUAGE("notInLanguage");
 
     /** This value as a saved state writes it. */
     fun toSaved(): Any = declaredName
@@ -164,6 +165,7 @@ enum class StaticHostModelRefusalCodeEnum(val declaredName: String) {
         NOT_BYTE_TEXT -> 12u.toUByte()
         NUL_IN_TEXT -> 13u.toUByte()
         TOO_FEW -> 14u.toUByte()
+        NOT_IN_LANGUAGE -> 19u.toUByte()
     }
 
     companion object {
@@ -460,9 +462,10 @@ class StaticHostModelStateMachine(
             ),
             EnumLineage(
                 key = "enum:sce:std/lift/refusal_code.scxml",
-                revision = 1,
-                revisions = listOf(),
+                revision = 2,
+                revisions = listOf("b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"),
                 added = listOf(
+                    AddedVariant("notInLanguage", 2),
                 ),
                 holders = listOf(
                     EnumHolder("why", "code", false),
@@ -1041,7 +1044,7 @@ class StaticHostModelStateMachine(
 
             vAnswerTokens = pendingDoneInvokeGenPayload!!.answer_tokens
 
-            when (val sceLift = com.sce.runtime.EventPayload.liftRecord(pendingDoneInvokeGenPayload!!.text, 1, 256, "{\"priority\":3}") { r -> StaticHostModelAnswerRecord(id = r.field("id").let { v -> v.uint32() }, amount = r.field("amount").let { v -> v.int64() }, title = r.field("title").let { v -> v.string(16) }, kind = r.field("kind").let { v -> v.name().let { name -> when (name) { "meeting" -> StaticHostModelEnumLiftKindEnum.MEETING; "task" -> StaticHostModelEnumLiftKindEnum.TASK; else -> throw v.unknownVariant(name, "enum_lift_kind") } } }, note = r.field("note").let { v -> v.optional { present -> present.string(8) } }, tag = r.field("tag").let { v -> v.bytes(4) }, priority = r.field("priority").let { v -> v.uint8() }) }) { is com.sce.runtime.EventPayload.LiftOutcome.Lifted -> { vAnswer = sceLift.value; vWhy = null }; is com.sce.runtime.EventPayload.LiftOutcome.Refused -> { vWhy = StaticHostModelLiftRefusalRecord(code = when (sceLift.refusal.code) { com.sce.runtime.EventPayload.RefusalCode.NOT_JSON -> StaticHostModelRefusalCodeEnum.NOT_JSON; com.sce.runtime.EventPayload.RefusalCode.NOT_OBJECT -> StaticHostModelRefusalCodeEnum.NOT_OBJECT; com.sce.runtime.EventPayload.RefusalCode.TOO_DEEP -> StaticHostModelRefusalCodeEnum.TOO_DEEP; com.sce.runtime.EventPayload.RefusalCode.MISSING -> StaticHostModelRefusalCodeEnum.MISSING; com.sce.runtime.EventPayload.RefusalCode.NULL_NOT_OPTIONAL -> StaticHostModelRefusalCodeEnum.NULL_NOT_OPTIONAL; com.sce.runtime.EventPayload.RefusalCode.WRONG_KIND -> StaticHostModelRefusalCodeEnum.WRONG_KIND; com.sce.runtime.EventPayload.RefusalCode.BAD_NUMBER -> StaticHostModelRefusalCodeEnum.BAD_NUMBER; com.sce.runtime.EventPayload.RefusalCode.OUT_OF_RANGE -> StaticHostModelRefusalCodeEnum.OUT_OF_RANGE; com.sce.runtime.EventPayload.RefusalCode.TOO_LONG -> StaticHostModelRefusalCodeEnum.TOO_LONG; com.sce.runtime.EventPayload.RefusalCode.TOO_MANY -> StaticHostModelRefusalCodeEnum.TOO_MANY; com.sce.runtime.EventPayload.RefusalCode.UNKNOWN_VARIANT -> StaticHostModelRefusalCodeEnum.UNKNOWN_VARIANT; com.sce.runtime.EventPayload.RefusalCode.NOT_BYTE_TEXT -> StaticHostModelRefusalCodeEnum.NOT_BYTE_TEXT; com.sce.runtime.EventPayload.RefusalCode.NUL_IN_TEXT -> StaticHostModelRefusalCodeEnum.NUL_IN_TEXT; com.sce.runtime.EventPayload.RefusalCode.TOO_FEW -> StaticHostModelRefusalCodeEnum.TOO_FEW; }, path = sceLift.refusal.pointer, bound = sceLift.refusal.bound?.toUInt()) } }
+            when (val sceLift = com.sce.runtime.EventPayload.liftRecord(pendingDoneInvokeGenPayload!!.text, 1, 256, "{\"priority\":3}") { r -> StaticHostModelAnswerRecord(id = r.field("id").let { v -> v.uint32() }, amount = r.field("amount").let { v -> v.int64() }, title = r.field("title").let { v -> v.string(16) }, kind = r.field("kind").let { v -> v.name().let { name -> when (name) { "meeting" -> StaticHostModelEnumLiftKindEnum.MEETING; "task" -> StaticHostModelEnumLiftKindEnum.TASK; else -> throw v.unknownVariant(name, "enum_lift_kind") } } }, note = r.field("note").let { v -> v.optional { present -> present.string(8) } }, tag = r.field("tag").let { v -> v.bytes(4) }, priority = r.field("priority").let { v -> v.uint8() }) }) { is com.sce.runtime.EventPayload.LiftOutcome.Lifted -> { vAnswer = sceLift.value; vWhy = null }; is com.sce.runtime.EventPayload.LiftOutcome.Refused -> { vWhy = StaticHostModelLiftRefusalRecord(code = when (sceLift.refusal.code) { com.sce.runtime.EventPayload.RefusalCode.NOT_JSON -> StaticHostModelRefusalCodeEnum.NOT_JSON; com.sce.runtime.EventPayload.RefusalCode.NOT_OBJECT -> StaticHostModelRefusalCodeEnum.NOT_OBJECT; com.sce.runtime.EventPayload.RefusalCode.TOO_DEEP -> StaticHostModelRefusalCodeEnum.TOO_DEEP; com.sce.runtime.EventPayload.RefusalCode.MISSING -> StaticHostModelRefusalCodeEnum.MISSING; com.sce.runtime.EventPayload.RefusalCode.NULL_NOT_OPTIONAL -> StaticHostModelRefusalCodeEnum.NULL_NOT_OPTIONAL; com.sce.runtime.EventPayload.RefusalCode.WRONG_KIND -> StaticHostModelRefusalCodeEnum.WRONG_KIND; com.sce.runtime.EventPayload.RefusalCode.BAD_NUMBER -> StaticHostModelRefusalCodeEnum.BAD_NUMBER; com.sce.runtime.EventPayload.RefusalCode.OUT_OF_RANGE -> StaticHostModelRefusalCodeEnum.OUT_OF_RANGE; com.sce.runtime.EventPayload.RefusalCode.TOO_LONG -> StaticHostModelRefusalCodeEnum.TOO_LONG; com.sce.runtime.EventPayload.RefusalCode.TOO_MANY -> StaticHostModelRefusalCodeEnum.TOO_MANY; com.sce.runtime.EventPayload.RefusalCode.UNKNOWN_VARIANT -> StaticHostModelRefusalCodeEnum.UNKNOWN_VARIANT; com.sce.runtime.EventPayload.RefusalCode.NOT_BYTE_TEXT -> StaticHostModelRefusalCodeEnum.NOT_BYTE_TEXT; com.sce.runtime.EventPayload.RefusalCode.NUL_IN_TEXT -> StaticHostModelRefusalCodeEnum.NUL_IN_TEXT; com.sce.runtime.EventPayload.RefusalCode.TOO_FEW -> StaticHostModelRefusalCodeEnum.TOO_FEW; com.sce.runtime.EventPayload.RefusalCode.NOT_IN_LANGUAGE -> StaticHostModelRefusalCodeEnum.NOT_IN_LANGUAGE; }, path = sceLift.refusal.pointer, bound = sceLift.refusal.bound?.toUInt()) } }
 
 
             if (vWhy == null) {

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2afe9010b3df0a886c8cca5987ed1585f47bce9b98e6709c091861ea968feac6
+// source-hash: e815abef8ad0fc3183bd2fcebb7450ad89b3d2f854668ce85dcd122194468b73
 // source: static_host_model.scxml
 
 
@@ -214,6 +214,7 @@ public enum StaticHostModelRefusalCodeEnum: UInt8, CaseIterable, Sendable {
     case notByteText = 12
     case nulInText = 13
     case tooFew = 14
+    case notInLanguage = 19
 
     /// The name the enum document declares for the value.
     public var declaredName: String {
@@ -232,6 +233,7 @@ public enum StaticHostModelRefusalCodeEnum: UInt8, CaseIterable, Sendable {
         case .notByteText: return "notByteText"
         case .nulInText: return "nulInText"
         case .tooFew: return "tooFew"
+        case .notInLanguage: return "notInLanguage"
         }
     }
 
@@ -263,6 +265,7 @@ public enum StaticHostModelRefusalCodeEnum: UInt8, CaseIterable, Sendable {
         case "notByteText": self = .notByteText
         case "nulInText": self = .nulInText
         case "tooFew": self = .tooFew
+        case "notInLanguage": self = .notInLanguage
         default: return nil
         }
     }
@@ -1071,7 +1074,7 @@ public final class StaticHostModelPolicy: InvocablePolicy {
 
                 // docs/adr/0087: <sce:lift text="_event.data.text" schema="Answer">
 
-                switch liftRecord(self.pendingDoneInvokeGenPayload.text, schema: "Answer", depth: 1, pathBound: 256, defaults: "{\"priority\":3}", read: { r in StaticHostModelAnswerRecord(id: try (try r.field("id")).unsigned() as UInt32, amount: try (try r.field("amount")).signed64(), title: try (try r.field("title")).text(bound: 16), kind: try { (v: PayloadValue) throws -> StaticHostModelEnumLiftKindEnum in let name = try v.name(); switch name { case "meeting": return StaticHostModelEnumLiftKindEnum.meeting; case "task": return StaticHostModelEnumLiftKindEnum.task; default: throw v.unknownVariant(name, alias: "enum_lift_kind") } }((try r.field("kind"))), note: try r.field("note").optional { present in try present.text(bound: 8) }, tag: try (try r.field("tag")).bytes(bound: 4), priority: try (try r.field("priority")).unsigned() as UInt8) }) { case .success(let sceLifted): self.vAnswer = sceLifted; self.vWhy = nil; case .failure(let sceRefusal): self.vWhy = StaticHostModelLiftRefusalRecord(code: { () -> StaticHostModelRefusalCodeEnum in switch sceRefusal.code { case .notJson: return StaticHostModelRefusalCodeEnum.notJson; case .notObject: return StaticHostModelRefusalCodeEnum.notObject; case .tooDeep: return StaticHostModelRefusalCodeEnum.tooDeep; case .missing: return StaticHostModelRefusalCodeEnum.missing; case .nullNotOptional: return StaticHostModelRefusalCodeEnum.nullNotOptional; case .wrongKind: return StaticHostModelRefusalCodeEnum.wrongKind; case .badNumber: return StaticHostModelRefusalCodeEnum.badNumber; case .outOfRange: return StaticHostModelRefusalCodeEnum.outOfRange; case .tooLong: return StaticHostModelRefusalCodeEnum.tooLong; case .tooMany: return StaticHostModelRefusalCodeEnum.tooMany; case .unknownVariant: return StaticHostModelRefusalCodeEnum.unknownVariant; case .notByteText: return StaticHostModelRefusalCodeEnum.notByteText; case .nulInText: return StaticHostModelRefusalCodeEnum.nulInText; case .tooFew: return StaticHostModelRefusalCodeEnum.tooFew; } }(), path: sceRefusal.pointer, bound: sceRefusal.bound) }
+                switch liftRecord(self.pendingDoneInvokeGenPayload.text, schema: "Answer", depth: 1, pathBound: 256, defaults: "{\"priority\":3}", read: { r in StaticHostModelAnswerRecord(id: try (try r.field("id")).unsigned() as UInt32, amount: try (try r.field("amount")).signed64(), title: try (try r.field("title")).text(bound: 16), kind: try { (v: PayloadValue) throws -> StaticHostModelEnumLiftKindEnum in let name = try v.name(); switch name { case "meeting": return StaticHostModelEnumLiftKindEnum.meeting; case "task": return StaticHostModelEnumLiftKindEnum.task; default: throw v.unknownVariant(name, alias: "enum_lift_kind") } }((try r.field("kind"))), note: try r.field("note").optional { present in try present.text(bound: 8) }, tag: try (try r.field("tag")).bytes(bound: 4), priority: try (try r.field("priority")).unsigned() as UInt8) }) { case .success(let sceLifted): self.vAnswer = sceLifted; self.vWhy = nil; case .failure(let sceRefusal): self.vWhy = StaticHostModelLiftRefusalRecord(code: { () -> StaticHostModelRefusalCodeEnum in switch sceRefusal.code { case .notJson: return StaticHostModelRefusalCodeEnum.notJson; case .notObject: return StaticHostModelRefusalCodeEnum.notObject; case .tooDeep: return StaticHostModelRefusalCodeEnum.tooDeep; case .missing: return StaticHostModelRefusalCodeEnum.missing; case .nullNotOptional: return StaticHostModelRefusalCodeEnum.nullNotOptional; case .wrongKind: return StaticHostModelRefusalCodeEnum.wrongKind; case .badNumber: return StaticHostModelRefusalCodeEnum.badNumber; case .outOfRange: return StaticHostModelRefusalCodeEnum.outOfRange; case .tooLong: return StaticHostModelRefusalCodeEnum.tooLong; case .tooMany: return StaticHostModelRefusalCodeEnum.tooMany; case .unknownVariant: return StaticHostModelRefusalCodeEnum.unknownVariant; case .notByteText: return StaticHostModelRefusalCodeEnum.notByteText; case .nulInText: return StaticHostModelRefusalCodeEnum.nulInText; case .tooFew: return StaticHostModelRefusalCodeEnum.tooFew; case .notInLanguage: return StaticHostModelRefusalCodeEnum.notInLanguage; } }(), path: sceRefusal.pointer, bound: sceRefusal.bound) }
 
 
                 if (self.vWhy == nil) {
@@ -1346,9 +1349,10 @@ extension StaticHostModelPolicy: SavedPolicy {
                         SavedEnumHolder(variable: "answer", field: "kind", list: false),
                     ]),
                 SavedEnumLineage(
-                    key: "enum:sce:std/lift/refusal_code.scxml", revision: 1,
-                    revisions: [],
+                    key: "enum:sce:std/lift/refusal_code.scxml", revision: 2,
+                    revisions: ["b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"],
                     added: [
+                        SavedAddedVariant(name: "notInLanguage", since: 2),
                     ],
                     holders: [
                         SavedEnumHolder(variable: "why", field: "code", list: false),

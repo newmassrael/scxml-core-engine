@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5270af4b326da856a51b8d79b530d2d949292c87dee3c1049996227044c61c48
+// source-hash: 5afa722ad0ad1b0e9fbb012bd321d50f31491a0e177a0768460dc3f795197dd4
 // source: static_lift_list.scxml
 
 
@@ -168,6 +168,7 @@ public enum StaticLiftListRefusalCodeEnum: UInt8, CaseIterable, Sendable {
     case notByteText = 12
     case nulInText = 13
     case tooFew = 14
+    case notInLanguage = 19
 
     /// The name the enum document declares for the value.
     public var declaredName: String {
@@ -186,6 +187,7 @@ public enum StaticLiftListRefusalCodeEnum: UInt8, CaseIterable, Sendable {
         case .notByteText: return "notByteText"
         case .nulInText: return "nulInText"
         case .tooFew: return "tooFew"
+        case .notInLanguage: return "notInLanguage"
         }
     }
 
@@ -217,6 +219,7 @@ public enum StaticLiftListRefusalCodeEnum: UInt8, CaseIterable, Sendable {
         case "notByteText": self = .notByteText
         case "nulInText": self = .nulInText
         case "tooFew": self = .tooFew
+        case "notInLanguage": self = .notInLanguage
         default: return nil
         }
     }
@@ -781,7 +784,7 @@ public final class StaticLiftListPolicy: InvocablePolicy {
 
                 // docs/adr/0087: <sce:lift text="_event.data.text" schema="Plan">
 
-                switch liftValue(self.pendingTextGivenPayload.text, schema: "Plan", depth: 3, pathBound: 256, read: { (sceValue: PayloadValue) throws -> StaticLiftListPlanRecord in try sceValue.record(defaults: "{\"priority\":3}", { (sceFields: PayloadFields) throws -> StaticLiftListPlanRecord in try StaticLiftListPlanRecord(title: ({ (sceValue: PayloadValue) throws -> String in try sceValue.text(bound: 16) })(sceFields.field("title")), items: ({ (sceValue: PayloadValue) throws -> [StaticLiftListItemRecord] in try sceValue.list(least: 1, bound: 3, { (sceValue: PayloadValue) throws -> StaticLiftListItemRecord in try sceValue.record({ (sceFields: PayloadFields) throws -> StaticLiftListItemRecord in try StaticLiftListItemRecord(title: ({ (sceValue: PayloadValue) throws -> String in try sceValue.text(bound: 16) })(sceFields.field("title")), at: ({ (sceValue: PayloadValue) throws -> UInt8 in try sceValue.unsigned() })(sceFields.field("at"))) }) }) })(sceFields.field("items")), priority: ({ (sceValue: PayloadValue) throws -> UInt8 in try sceValue.unsigned() })(sceFields.field("priority"))) }) }) { case .success(let sceLifted): self.vAnswer = sceLifted; self.vWhy = nil; case .failure(let sceRefusal): self.vWhy = StaticLiftListLiftRefusalRecord(code: { () -> StaticLiftListRefusalCodeEnum in switch sceRefusal.code { case .notJson: return StaticLiftListRefusalCodeEnum.notJson; case .notObject: return StaticLiftListRefusalCodeEnum.notObject; case .tooDeep: return StaticLiftListRefusalCodeEnum.tooDeep; case .missing: return StaticLiftListRefusalCodeEnum.missing; case .nullNotOptional: return StaticLiftListRefusalCodeEnum.nullNotOptional; case .wrongKind: return StaticLiftListRefusalCodeEnum.wrongKind; case .badNumber: return StaticLiftListRefusalCodeEnum.badNumber; case .outOfRange: return StaticLiftListRefusalCodeEnum.outOfRange; case .tooLong: return StaticLiftListRefusalCodeEnum.tooLong; case .tooMany: return StaticLiftListRefusalCodeEnum.tooMany; case .unknownVariant: return StaticLiftListRefusalCodeEnum.unknownVariant; case .notByteText: return StaticLiftListRefusalCodeEnum.notByteText; case .nulInText: return StaticLiftListRefusalCodeEnum.nulInText; case .tooFew: return StaticLiftListRefusalCodeEnum.tooFew; } }(), path: sceRefusal.pointer, bound: sceRefusal.bound) }
+                switch liftValue(self.pendingTextGivenPayload.text, schema: "Plan", depth: 3, pathBound: 256, read: { (sceValue: PayloadValue) throws -> StaticLiftListPlanRecord in try sceValue.record(defaults: "{\"priority\":3}", { (sceFields: PayloadFields) throws -> StaticLiftListPlanRecord in try StaticLiftListPlanRecord(title: ({ (sceValue: PayloadValue) throws -> String in try sceValue.text(bound: 16) })(sceFields.field("title")), items: ({ (sceValue: PayloadValue) throws -> [StaticLiftListItemRecord] in try sceValue.list(least: 1, bound: 3, { (sceValue: PayloadValue) throws -> StaticLiftListItemRecord in try sceValue.record({ (sceFields: PayloadFields) throws -> StaticLiftListItemRecord in try StaticLiftListItemRecord(title: ({ (sceValue: PayloadValue) throws -> String in try sceValue.text(bound: 16) })(sceFields.field("title")), at: ({ (sceValue: PayloadValue) throws -> UInt8 in try sceValue.unsigned() })(sceFields.field("at"))) }) }) })(sceFields.field("items")), priority: ({ (sceValue: PayloadValue) throws -> UInt8 in try sceValue.unsigned() })(sceFields.field("priority"))) }) }) { case .success(let sceLifted): self.vAnswer = sceLifted; self.vWhy = nil; case .failure(let sceRefusal): self.vWhy = StaticLiftListLiftRefusalRecord(code: { () -> StaticLiftListRefusalCodeEnum in switch sceRefusal.code { case .notJson: return StaticLiftListRefusalCodeEnum.notJson; case .notObject: return StaticLiftListRefusalCodeEnum.notObject; case .tooDeep: return StaticLiftListRefusalCodeEnum.tooDeep; case .missing: return StaticLiftListRefusalCodeEnum.missing; case .nullNotOptional: return StaticLiftListRefusalCodeEnum.nullNotOptional; case .wrongKind: return StaticLiftListRefusalCodeEnum.wrongKind; case .badNumber: return StaticLiftListRefusalCodeEnum.badNumber; case .outOfRange: return StaticLiftListRefusalCodeEnum.outOfRange; case .tooLong: return StaticLiftListRefusalCodeEnum.tooLong; case .tooMany: return StaticLiftListRefusalCodeEnum.tooMany; case .unknownVariant: return StaticLiftListRefusalCodeEnum.unknownVariant; case .notByteText: return StaticLiftListRefusalCodeEnum.notByteText; case .nulInText: return StaticLiftListRefusalCodeEnum.nulInText; case .tooFew: return StaticLiftListRefusalCodeEnum.tooFew; case .notInLanguage: return StaticLiftListRefusalCodeEnum.notInLanguage; } }(), path: sceRefusal.pointer, bound: sceRefusal.bound) }
 
 
 
@@ -902,9 +905,10 @@ extension StaticLiftListPolicy: SavedPolicy {
             ],
             enums: [
                 SavedEnumLineage(
-                    key: "enum:sce:std/lift/refusal_code.scxml", revision: 1,
-                    revisions: [],
+                    key: "enum:sce:std/lift/refusal_code.scxml", revision: 2,
+                    revisions: ["b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"],
                     added: [
+                        SavedAddedVariant(name: "notInLanguage", since: 2),
                     ],
                     holders: [
                         SavedEnumHolder(variable: "why", field: "code", list: false),

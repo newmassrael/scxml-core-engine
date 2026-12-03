@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 353caeaf3425ab98db520ade2c32491c63bb352122309aaa6c0cb915c3dd583e
+// source-hash: 96e7df0f40ac4b17681b48ef68228764e24dc431484fa653e3b939d719e8bff4
 // source: enum_harness_code.scxml
-// SCE-MAP: enum_harness_code.scxml:19 :: _forge_body
+// SCE-MAP: enum_harness_code.scxml:20 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -30,6 +30,7 @@ public enum EnumHarnessCode: UInt8, CaseIterable, Sendable {
     case nulInText = 13
     case tooFew = 14
     case notOffered = 15
+    case notInLanguage = 19
 
     /// The name the enum document declares for the value.
     public var declaredName: String {
@@ -49,6 +50,7 @@ public enum EnumHarnessCode: UInt8, CaseIterable, Sendable {
         case .nulInText: return "nulInText"
         case .tooFew: return "tooFew"
         case .notOffered: return "notOffered"
+        case .notInLanguage: return "notInLanguage"
         }
     }
 
@@ -81,6 +83,7 @@ public enum EnumHarnessCode: UInt8, CaseIterable, Sendable {
         case "nulInText": self = .nulInText
         case "tooFew": self = .tooFew
         case "notOffered": self = .notOffered
+        case "notInLanguage": self = .notInLanguage
         default: return nil
         }
     }
@@ -89,11 +92,11 @@ public enum EnumHarnessCode: UInt8, CaseIterable, Sendable {
 extension EnumHarnessCode {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x353caeaf3425ab98
+    public static let sceDocumentDigest: UInt64 = 0x96e7df0f40ac4b17
 }
 
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_EnumHarnessCode_353caeaf3425ab98 {}
+public enum SceDocumentDigest_EnumHarnessCode_96e7df0f40ac4b17 {}

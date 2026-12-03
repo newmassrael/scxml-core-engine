@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 353caeaf3425ab98db520ade2c32491c63bb352122309aaa6c0cb915c3dd583e
+// source-hash: 96e7df0f40ac4b17681b48ef68228764e24dc431484fa653e3b939d719e8bff4
 // source: enum_harness_code.scxml
-// SCE-MAP: enum_harness_code.scxml:19 :: _forge_body
+// SCE-MAP: enum_harness_code.scxml:20 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -13,7 +13,7 @@ import "github.com/newmassrael/sce-forge-runtime/optional"
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x353caeaf3425ab98
+const SceDocumentDigest uint64 = 0x96e7df0f40ac4b17
 
 type EnumHarnessCode uint8
 
@@ -33,6 +33,7 @@ const (
 	EnumHarnessCodeNulInText EnumHarnessCode = 13
 	EnumHarnessCodeTooFew EnumHarnessCode = 14
 	EnumHarnessCodeNotOffered EnumHarnessCode = 15
+	EnumHarnessCodeNotInLanguage EnumHarnessCode = 19
 )
 
 // ToUnderlying returns the carrier value this holds.
@@ -77,6 +78,8 @@ func (v EnumHarnessCode) DeclaredName() optional.Of[string] {
 		return optional.Some("tooFew")
 	case EnumHarnessCodeNotOffered:
 		return optional.Some("notOffered")
+	case EnumHarnessCodeNotInLanguage:
+		return optional.Some("notInLanguage")
 	}
 	return optional.None[string]()
 }
@@ -115,6 +118,8 @@ func EnumHarnessCodeFromUnderlying(raw uint8) optional.Of[EnumHarnessCode] {
 		return optional.Some(EnumHarnessCodeTooFew)
 	case 15:
 		return optional.Some(EnumHarnessCodeNotOffered)
+	case 19:
+		return optional.Some(EnumHarnessCodeNotInLanguage)
 	}
 	return optional.None[EnumHarnessCode]()
 }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c35a07cbfbf9d94465fe237a3784126e85a8fd8cc754be15ffc2023f0c77f597
+// source-hash: 5ec95780eedb49d0fb5dbbca022d6c493a75cbacccf6eac35e2ec10e8e0b34c0
 // source: harness_refusal.scxml
 // SCE-MAP: harness_refusal.scxml:19 :: _forge_body
 
@@ -14,14 +14,14 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_HarnessRefusal_c35a07cbfbf9d944 {}
+public enum SceDocumentDigest_HarnessRefusal_5ec95780eedb49d0 {}
 
 /// The event this schema types and its revision, as a host names them. A caseless
 /// enum of the module, as an algorithm's is, so two schemas never share a constant.
 public enum HarnessRefusal {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xc35a07cbfbf9d944
+    public static let sceDocumentDigest: UInt64 = 0x5ec95780eedb49d0
 
     /// The event this schema types (`sce:event-name`).
     public static let eventName: String = "harness.refusal"
@@ -42,7 +42,7 @@ public enum HarnessRefusal {
 
     /// The payload as a JSON Schema (2020-12): one spelling of each value, every bound as this
     /// build resolved it, a text's in UTF-8 bytes in `x-sce-max-bytes`.
-    public static let jsonSchema: String = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:harness_refusal:1\",\"x-sce-source-hash\":\"c35a07cbfbf9d94465fe237a3784126e85a8fd8cc754be15ffc2023f0c77f597\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"code\":{\"enum\":[\"notJson\",\"notObject\",\"tooDeep\",\"missing\",\"nullNotOptional\",\"wrongKind\",\"badNumber\",\"outOfRange\",\"tooLong\",\"tooMany\",\"unknownVariant\",\"notByteText\",\"nulInText\",\"tooFew\",\"notOffered\"]},\"path\":{\"type\":\"string\",\"maxLength\":256,\"x-sce-max-bytes\":256}},\"required\":[\"code\",\"path\"],\"additionalProperties\":false}"
+    public static let jsonSchema: String = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:harness_refusal:1\",\"x-sce-source-hash\":\"5ec95780eedb49d0fb5dbbca022d6c493a75cbacccf6eac35e2ec10e8e0b34c0\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"code\":{\"enum\":[\"notJson\",\"notObject\",\"tooDeep\",\"missing\",\"nullNotOptional\",\"wrongKind\",\"badNumber\",\"outOfRange\",\"tooLong\",\"tooMany\",\"unknownVariant\",\"notByteText\",\"nulInText\",\"tooFew\",\"notOffered\",\"notInLanguage\"]},\"path\":{\"type\":\"string\",\"maxLength\":256,\"x-sce-max-bytes\":256}},\"required\":[\"code\",\"path\"],\"additionalProperties\":false}"
 }
 
 /// The payload of the event: a struct of the schema's fields in the schema's order, built
