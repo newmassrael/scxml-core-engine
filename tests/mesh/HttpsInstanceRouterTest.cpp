@@ -6,7 +6,8 @@
 // scripts. One source, compiled against the router generated for `phone` from
 // tests/mesh/https_instance/deploy_open.yaml and, with
 // SCE_HTTPS_INSTANCE_CLOSED, from deploy_closed.yaml, where the phone runs
-// once.
+// once, and with SCE_HTTPS_INSTANCE_RETRY from deploy_retry.yaml, where it runs
+// once under a retry policy.
 //
 // What it holds the router to, and the change that turns each red:
 //
@@ -19,7 +20,12 @@
 //   3. every envelope an instance sends names it (red if route_send hands
 //      the client the envelope unstamped);
 //   4. a machine that runs once refuses an instance id (red if init() starts
-//      with one).
+//      with one);
+//   5. a send its server keeps refusing goes again under the binding's
+//      retry policy, counted on from the attempts the client hands it back
+//      with, and is row 3 after the last retry (red if the client's
+//      hand-back reaches no retry layer, or the layer counts each hand-back
+//      as a first failure, docs/adr/0181, D12).
 
 #include "phone_transport.h"
 
@@ -189,7 +195,79 @@ std::vector<MeshEnvelope> envelopesOf(const std::vector<std::uint8_t> &body) {
     return envelopes;
 }
 
-#if !defined(SCE_HTTPS_INSTANCE_CLOSED)
+#if defined(SCE_HTTPS_INSTANCE_RETRY)
+
+/// The server of a machine that runs once and whose sends it never takes:
+/// the first is refused `401`, and every later one gets no connection. A
+/// poll ends its hold soon with nothing to say.
+class Refusing : public SCE::Mesh::HttpsTransport {
+public:
+    HttpsExchange exchange(const HttpsRequest &request) override {
+        if (request.body.empty()) {
+            for (int i = 0; i < 4; ++i) {
+                if (request.cancellation != nullptr && request.cancellation->requested()) {
+                    return HttpsExchange::failed(HttpsExchange::Failure::Other, "cancelled");
+                }
+                std::this_thread::sleep_for(5ms);
+            }
+            return HttpsExchange::response(200, {{Https::kEpochHeader, kFirstEpoch}}, {});
+        }
+        std::size_t sent = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            bodies_.push_back(request.body);
+            sent = bodies_.size();
+        }
+        if (sent == 1) {
+            return HttpsExchange::response(401, {}, {});
+        }
+        return HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused");
+    }
+
+    std::vector<std::vector<std::uint8_t>> bodies() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return bodies_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<std::vector<std::uint8_t>> bodies_;
+};
+
+// docs/adr/0181, D12: a send its server refuses and then cannot be reached
+// for is handed back by the client each time with the attempts it was
+// offered with. The router's retry layer counts on from them, sends it again
+// after the policy's waits, and after its last retry (max_retries 2) raises
+// row 3 with three attempts made, the send carried three times and never
+// again, and no row 2. The envelope is the same each time.
+TEST(HttpsRetryRouter, ASendItsServerKeepsRefusingRunsOutOfItsRetries) {
+    Refusing server;
+    Token token;
+    TestSenderEngine sender;
+    Router router({&sender}, Https::ClientHost(&server, &token));
+    ASSERT_TRUE(router.init());
+    ASSERT_TRUE(static_cast<bool>(sender.mesh_send_cb_));
+    ASSERT_TRUE(sender.mesh_send_cb_("#cloud", "note", "", "", ""));
+    ASSERT_TRUE(waitFor([&sender] { return raised(sender, "deliveryExhausted", "") >= 1; }));
+    // Long enough for a retry past the last to be carried, were one made.
+    std::this_thread::sleep_for(200ms);
+    router.shutdown();
+
+    EXPECT_EQ(raised(sender, "deliveryExhausted", "\"attempts\":3"), 1u);
+    EXPECT_EQ(raised(sender, "deliveryExhausted", ""), 1u);
+    EXPECT_EQ(raised(sender, "sendFailed", ""), 0u);
+    const auto bodies = server.bodies();
+    ASSERT_EQ(bodies.size(), 3u) << "the send went again other than under the policy";
+    const auto first = envelopesOf(bodies[0]);
+    ASSERT_EQ(first.size(), 1u);
+    for (const auto &body : bodies) {
+        const auto carried = envelopesOf(body);
+        ASSERT_EQ(carried.size(), 1u);
+        EXPECT_EQ(carried[0].id, first[0].id) << "a retry is the same envelope";
+    }
+}
+
+#elif !defined(SCE_HTTPS_INSTANCE_CLOSED)
 
 // docs/adr/0181, D3: the router of an open machine does not start with no
 // instance id, or with one the server would refuse, before any exchange

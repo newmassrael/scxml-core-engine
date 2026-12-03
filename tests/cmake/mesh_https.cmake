@@ -20,9 +20,11 @@
 #       libsodium for the runs that sign and verify: where the build found it.
 #   mesh_https_instance_open_router_verification
 #   mesh_https_instance_closed_router_verification
+#   mesh_https_instance_retry_router_verification
 #       The generated router of an instance of an open machine (docs/adr/0181
-#       D3, D8 and D9), and of the same machine running once, with its client
-#       over a transport the test scripts: every platform.
+#       D3, D8 and D9), of the same machine running once, and of it running
+#       once under a retry policy (D12), with its client over a transport the
+#       test scripts: every platform.
 #   mesh_https_open_instance_cross_language
 #       A Rust instance of an open machine and the generated C++ one, each
 #       against the Rust server of sce-rust-mesh (docs/adr/0181, step 7),
@@ -110,10 +112,11 @@ apply_sce_test_policies(mesh_https_fresh_step_test)
 add_test(NAME mesh_https_fresh_step_verification COMMAND mesh_https_fresh_step_test)
 
 # The generated router of `phone` (tests/mesh/https_instance), once as an
-# instance of an open machine and once as a machine that runs once: one source
-# against the router each deploy generates, with SCE_HTTPS_INSTANCE_CLOSED for
-# the second (docs/adr/0181, D3, D8 and D9).
-foreach(_SCE_HTTPS_PHONE open closed)
+# instance of an open machine, once as a machine that runs once, and once as
+# that machine under a retry policy: one source against the router each deploy
+# generates, with SCE_HTTPS_INSTANCE_CLOSED for the second and
+# SCE_HTTPS_INSTANCE_RETRY for the third (docs/adr/0181, D3, D8, D9 and D12).
+foreach(_SCE_HTTPS_PHONE open closed retry)
     set(_SCE_HTTPS_PHONE_OUT "${CMAKE_CURRENT_BINARY_DIR}/mesh_https_instance_${_SCE_HTTPS_PHONE}_generated")
     sce_mesh_fixture_generations(_SCE_HTTPS_PHONE_HEADERS
         OUTPUT_DIR "${_SCE_HTTPS_PHONE_OUT}"
@@ -140,6 +143,9 @@ foreach(_SCE_HTTPS_PHONE open closed)
     )
     if(_SCE_HTTPS_PHONE STREQUAL "closed")
         target_compile_definitions(mesh_https_instance_closed_test PRIVATE SCE_HTTPS_INSTANCE_CLOSED)
+    endif()
+    if(_SCE_HTTPS_PHONE STREQUAL "retry")
+        target_compile_definitions(mesh_https_instance_retry_test PRIVATE SCE_HTTPS_INSTANCE_RETRY)
     endif()
     target_compile_features(mesh_https_instance_${_SCE_HTTPS_PHONE}_test PRIVATE cxx_std_17)
     apply_sce_test_policies(mesh_https_instance_${_SCE_HTTPS_PHONE}_test)

@@ -1,0 +1,23 @@
+# The phone of deploy_closed.yaml with a retry policy on its binding: what its
+# client hands back goes again under the router's retry layer, counted on from
+# the attempts it came back with, and is row 3 past the last retry
+# (docs/adr/0181, D12).
+version: "1.0"
+topology:
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        bindings:
+          "#cloud":
+            transport: https
+            url: "https://cloud.example/api"
+            authenticator: bearer
+            hold_ms: 9000
+            retry: { max_retries: 2, initial_backoff_ms: 10, backoff_multiplier: 2.0, max_backoff_ms: 40, backoff_jitter_pct: 0 }
+  datacenter:
+    machines:
+      cloud:
+        source: cloud.scxml
+        bindings:
+          "#phone": { transport: https, listen: "0.0.0.0:8443", authenticator: bearer, mailbox: 64 }
