@@ -5048,3 +5048,20 @@ to its offset, which it kept printed before. What a codec reads, refuses and wri
   feature, a body its caller's tag dispatches that a field or a list holds or that no row hands a tag, an arm whose
   body is handed bits the encode derives from that body's arm, a chain whose rule is read off a field of its entry
   that is no number every entry holds, or an arm whose codec, or the codec that arm holds, states no layout.
+
+## A statechart's call that takes a text or a byte string back from an algorithm is refused by name
+
+Landing: the commits that add this section. No generated tree changes: no committed statechart makes such a call.
+
+- A `sce-static` statechart that calls an imported algorithm returning `string[N]` or `bytes[N]`, or taking a
+  `bytes` parameter, is refused by every lane and by the Interpreter where its lowering of the document begins:
+  `generate/unsupported-feature`, "`F(…)`: an imported algorithm that returns a text has no rust lowering of the
+  call yet" (or `returns a byte string`, or `takes a byte string (its parameter N)`), naming the lane. A call
+  beside a record, a list or a value of an enum read "`F(…)`: the text it returns crosses no Rust adapter yet";
+  it reads the same words as any other now.
+- A call of such an algorithm whose slots are all scalars reached each lane before, and no test ran what it
+  generated: a Rust machine handed a `bytes[N]` return no destination and handed its `SceBytes` where the
+  algorithm takes `&[u8]`, so it did not compile although `check` passed it. A consumer whose machine made such
+  a call on another lane gets the refusal in its place.
+- An algorithm that returns a text or a byte string is generated as before, and a host calls it as before. A text
+  a statechart hands an algorithm is handed on as before.

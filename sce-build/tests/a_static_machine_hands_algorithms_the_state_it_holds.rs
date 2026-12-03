@@ -350,8 +350,10 @@ fn a_text_beside_a_list_is_handed_to_an_algorithm_by_every_backend() {
     }
 }
 
-/// What no adapter hands over is refused by the slot it is, not as the list or the
-/// record beside it: a text an algorithm returns beside a list it takes.
+/// What no lane lowers is refused by the slot it is, not as the list or the record
+/// beside it: a text an algorithm returns beside a list it takes, which no lane
+/// takes back yet (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`), refused where
+/// the lane's lowering begins (`static_lowering::text_call_unlowered`).
 #[test]
 fn a_text_an_algorithm_returns_beside_a_list_is_refused_by_name() {
     let returns_text = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -388,7 +390,10 @@ fn a_text_an_algorithm_returns_beside_a_list_is_refused_by_name() {
     );
     assert!(!ok, "a text returned beside a list is refused:\n{out}");
     assert!(
-        out.contains("`NamedBy(…)`: the text it returns crosses no Rust adapter yet"),
+        out.contains(
+            "`NamedBy(…)`: an imported algorithm that returns a text has no rust lowering of \
+             the call yet"
+        ),
         "the refusal names the slot:\n{out}"
     );
 }

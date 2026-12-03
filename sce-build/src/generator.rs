@@ -1958,9 +1958,21 @@ fn reject_static_datamodel_in_unsupported_lang(
     // a backend that lowers no algorithm's map, the one refusal every such lane
     // asks first (docs/adr/0108, D6 item 2), before anything of the maps the
     // document holds is asked of this backend.
+    // A call that takes a text or a byte string back from an imported
+    // algorithm, or lends it a byte string, is refused for the call the same
+    // way on a backend that lowers no such call.
     let lends_maps = crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS.contains(&language);
-    if let Some(scope) = crate::forge::type_ctx::StaticScope::of(model).filter(|_| !lends_maps) {
-        crate::forge::static_lowering::lent_map_unlowered(&scope, language.canonical_name())?;
+    let lowers_text_calls =
+        crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS.contains(&language);
+    if let Some(scope) =
+        crate::forge::type_ctx::StaticScope::of(model).filter(|_| !lends_maps || !lowers_text_calls)
+    {
+        if !lends_maps {
+            crate::forge::static_lowering::lent_map_unlowered(&scope, language.canonical_name())?;
+        }
+        if !lowers_text_calls {
+            crate::forge::static_lowering::text_call_unlowered(&scope, language.canonical_name())?;
+        }
     }
     reject_static_invoke_idlocation_outside(model, language, STATIC_INVOKE_IDLOCATION_BACKENDS)?;
     // A composed value (docs/adr/0086) this backend does not lower is refused

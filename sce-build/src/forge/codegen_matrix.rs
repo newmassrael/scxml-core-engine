@@ -585,6 +585,19 @@ pub const ALGORITHM_LISTED_RECORD_BACKENDS: &[Language] = &[Language::Rust];
 /// "Storage"), so no frame holds more than one entry.
 pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
+/// The backends on which a `sce-static` statechart calls an imported algorithm
+/// that returns a text or a byte string, `string[N]` or `bytes[N]`, or takes a
+/// byte string. A text or a byte string returned is taken whole by an
+/// `<assign>` into a variable of its type that holds its bound, as a list
+/// returned is (docs/adr/0082); a byte string handed over is lent as the view
+/// the algorithm's parameter takes, as a text is. A backend joins this list in
+/// the change that gives its machine those spellings; on any other the
+/// document that makes such a call is refused by name first
+/// (`static_lowering::text_call_unlowered`, `generate/unsupported-feature`).
+/// The Interpreter's ECMAScript lowering is no [`Language`] and is not listed:
+/// it refuses such a call the same way.
+pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[];
+
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local
 /// and a return, each element in the type the enum's own document declares,

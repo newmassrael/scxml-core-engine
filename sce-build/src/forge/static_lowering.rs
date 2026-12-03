@@ -1748,6 +1748,35 @@ pub(crate) fn lent_map_unlowered(scope: &StaticScope, lane: &str) -> Result<(), 
     }
 }
 
+/// The refusal of a statechart whose scope calls an imported algorithm that
+/// returns a text or a byte string, or takes a byte string, on the lane `lane`
+/// that lowers no such call ([`StaticTarget::lowers_text_calls`],
+/// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]): asked
+/// where the lane's lowering of a `sce-static` document begins, as
+/// [`lent_map_unlowered`] is, so that such a document is refused for the call
+/// on every such lane and by the same words. A return is named before a
+/// parameter. `Ok` for a scope that makes no such call.
+pub(crate) fn text_call_unlowered(scope: &StaticScope, lane: &str) -> Result<(), GenerateError> {
+    let unlowered = scope.callees.iter().find_map(|callee| {
+        let what = match callee.returned_text() {
+            Some(SceType::Bytes) => "returns a byte string".to_string(),
+            Some(_) => "returns a text".to_string(),
+            None => format!(
+                "takes a byte string (its parameter {})",
+                callee.lent_byte_string()? + 1
+            ),
+        };
+        Some((callee, what))
+    });
+    match unlowered {
+        Some((callee, what)) => Err(GenerateError::unsupported(format!(
+            "`{}(…)`: an imported algorithm that {what} has no {lane} lowering of the call yet",
+            callee.alias
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Each declared variant of `model` as the two sides of a crossing spell it in `lang`,
 /// `(from, to)`: the machine's own type `machine_type`, and the type the enum
 /// document's generation declares. A value crosses as the variant of the same declared
@@ -2577,6 +2606,20 @@ pub trait StaticTarget {
         self.expr_target()
             .language()
             .is_some_and(|lang| ALGORITHM_MAP_BACKENDS.contains(&lang))
+    }
+    /// Whether this target lowers a call of an imported algorithm that returns
+    /// a text or a byte string, or takes a byte string
+    /// ([`StaticCallee::returned_text`], [`StaticCallee::lent_byte_string`]).
+    /// A target that does not refuses the document that makes such a call by
+    /// name ([`text_call_unlowered`]), before any adapter is asked for it. A
+    /// generated backend answers by
+    /// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]; the
+    /// Interpreter, which is no [`Language`], lowers none.
+    fn lowers_text_calls(&self) -> bool {
+        use crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS;
+        self.expr_target()
+            .language()
+            .is_some_and(|lang| ALGORITHM_TEXT_CALL_BACKENDS.contains(&lang))
     }
     /// The statement a `<sce:call>` lowers to (docs/adr/0108, D6 item 2,
     /// [`InPlaceCall`]): `call.call` run once, then each map of `call.lent`
@@ -10441,6 +10484,11 @@ pub fn lower(
     // for a map slot; each lane's entry asks it first ([`lent_map_unlowered`]).
     if !target.lends_maps() {
         lent_map_unlowered(&scope, lang)?;
+    }
+    // Asked again, as the map refusal above is, of a target lowered on its own
+    // ([`text_call_unlowered`]).
+    if !target.lowers_text_calls() {
+        text_call_unlowered(&scope, lang)?;
     }
     // docs/adr/0108, D8: an algorithm that takes its caller's seed, or returns
     // a map whose destination the call keys under one, is handed the one the

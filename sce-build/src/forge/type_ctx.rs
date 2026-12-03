@@ -235,6 +235,51 @@ impl StaticCallee {
     pub fn handed_map_seed(&self) -> bool {
         self.takes_map_seed || self.returned_map().is_some()
     }
+
+    /// The text or the byte string it returns, `string[N]` or `bytes[N]`, when
+    /// it is an algorithm a statechart calls and returns one, as the signature
+    /// of a call with scalars only or the one beside a record, a list or an
+    /// enum states it: what a call hands back whole, to be taken into a
+    /// variable of its type
+    /// ([`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]).
+    /// `None` for every other callee and return, an optional text among them,
+    /// which crosses as it is ([`StaticSlot::Optional`]), and for an algorithm
+    /// only a host calls, whose call is refused for that.
+    pub fn returned_text(&self) -> Option<&SceType> {
+        if !self.kind.is_algorithm() || self.host_only.is_some() {
+            return None;
+        }
+        let ret = match self.value.as_ref() {
+            Some(value) => match value.ret.as_ref()? {
+                StaticSlot::Scalar(ty) => ty,
+                _ => return None,
+            },
+            None => self.ret.as_ref()?,
+        };
+        matches!(ret, SceType::String | SceType::Bytes).then_some(ret)
+    }
+
+    /// The index, from 0, of the first byte string parameter of an algorithm a
+    /// statechart calls: the slot a call lends the byte string its argument
+    /// holds, as the view the parameter takes
+    /// ([`crate::forge::codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`]).
+    /// `None` for a callee that takes none, any other kind of callee, and an
+    /// algorithm only a host calls.
+    pub fn lent_byte_string(&self) -> Option<usize> {
+        if !self.kind.is_algorithm() || self.host_only.is_some() {
+            return None;
+        }
+        match self.value.as_ref() {
+            Some(value) => value
+                .params
+                .iter()
+                .position(|slot| matches!(slot, StaticSlot::Scalar(SceType::Bytes))),
+            None => self
+                .params
+                .iter()
+                .position(|ty| matches!(ty, SceType::Bytes)),
+        }
+    }
 }
 
 /// What a `sce-static` statechart's imported callee is, as a target spells a call

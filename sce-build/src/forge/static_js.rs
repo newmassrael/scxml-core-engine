@@ -2497,6 +2497,15 @@ fn lower_parsed(
             variable.id
         ))));
     }
+    // A call that takes a text or a byte string back from an imported
+    // algorithm, or lends it a byte string, has no lowering here yet
+    // ([`JsTarget`] lowers no text call): it is refused by name before the
+    // algorithms the document calls are read, by the words every lane that
+    // lowers none refuses it with.
+    if let Some(scope) = StaticScope::of(model) {
+        crate::forge::static_lowering::text_call_unlowered(&scope, LOWERED_DATAMODEL)
+            .map_err(refuse)?;
+    }
     let LoweredCallees { called, installed } = lowered_algorithms(model, base_dir, label)?;
     let elements = roxmltree::Document::parse(text)
         .map(|document| ScxmlElements::of(&document))
