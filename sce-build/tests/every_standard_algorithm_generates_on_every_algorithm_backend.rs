@@ -26,8 +26,8 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::codegen_matrix::emitting_in_part;
-use sce_build::forge::model::ForgeKind;
+use sce_build::forge::codegen_matrix::{emitting_in_part, ALGORITHM_TEXT_BUFFER_BACKENDS};
+use sce_build::forge::model::{ForgeDocument, ForgeKind};
 use sce_build::forge::static_js::lower_algorithm_document;
 use sce_build::generator::Language;
 use sce_build::{check_forge_files, compile_forge_file, ForgeCompileOptions};
@@ -102,6 +102,35 @@ fn exception_for(document: &str, language: Language) -> Option<&'static Exceptio
         .find(|e| e.document == document && e.language == language)
 }
 
+/// What a backend that builds no text in a buffer refuses a standard algorithm
+/// that builds one with (docs/adr/0184, D3; docs/adr/0186): the words of the
+/// generator's own refusal, asked of the list that says which backends build
+/// one. No exception is written for such a document, so a backend that joins
+/// the list is held to it the day it joins.
+fn text_buffer_refusal(document: &Path, language: Language) -> Option<String> {
+    if ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&language) {
+        return None;
+    }
+    let text = std::fs::read_to_string(document).expect("read a standard document");
+    let name = document
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a standard document has a utf-8 name");
+    let parsed =
+        sce_build::forge::parser::parse_forge(&text, sce_build::DocumentLabel::symmetric(name))
+            .ok()
+            .flatten()?;
+    let ForgeDocument::Algorithm(algorithm) = parsed else {
+        return None;
+    };
+    let buffer = algorithm.text_buffers().first().map(|b| b.to_string())?;
+    Some(format!(
+        "builds its text in the text buffer `{buffer}`, and {} does not build a text in a \
+         buffer yet",
+        language.canonical_name()
+    ))
+}
+
 fn options_for(language: Language) -> ForgeCompileOptions {
     let mut options = ForgeCompileOptions::default();
     // Go names every import by its module path.
@@ -134,6 +163,21 @@ fn every_standard_algorithm_checks_and_generates_on_every_algorithm_backend() {
         let checks = check_forge_files(&documents, language, &[], &options);
         for (document, check) in documents.iter().zip(&checks) {
             let rel = under_stdlib(document);
+            if let Some(words) = text_buffer_refusal(document, language) {
+                let said: Vec<&str> = check
+                    .diagnostics
+                    .iter()
+                    .map(|d| d.message.as_str())
+                    .collect();
+                if check.passed() || !said.iter().any(|message| message.contains(&words)) {
+                    failures.push(format!(
+                        "{name}: {rel} builds a text in a buffer, which {name} does not, and the \
+                         check does not refuse it by name: {}",
+                        said.join("; ")
+                    ));
+                }
+                continue;
+            }
             match (check.passed(), exception_for(&rel, language)) {
                 (true, None) | (false, Some(_)) => {}
                 (false, None) => failures.push(format!(
@@ -154,7 +198,9 @@ fn every_standard_algorithm_checks_and_generates_on_every_algorithm_backend() {
         // The generation, which writes the unit the check said it would.
         for document in &documents {
             let rel = under_stdlib(document);
-            if exception_for(&rel, language).is_some() {
+            if exception_for(&rel, language).is_some()
+                || text_buffer_refusal(document, language).is_some()
+            {
                 continue;
             }
             match compile_forge_file(document, language, &[], &options) {
