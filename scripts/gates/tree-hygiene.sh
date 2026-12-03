@@ -136,6 +136,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # text. The document that carries such an attribute next can be written in any
 # directory, which is this workflow's reason.
 #
+# `an_scxml_child_outside_its_content_model_is_refused` parses every committed
+# `*.scxml` against the Recommendation's content model and refuses a child an
+# element does not take there, and holds that table to the specification text.
+# The document that holds such a child next can be written in any directory,
+# which is this workflow's reason.
+#
 # `non_latin_prose_declares_why_it_is_here` decodes every tracked file and
 # refuses a line of prose written in a script this tree does not write prose
 # in, unless the file argues in one line that the characters are what it
@@ -286,6 +292,7 @@ hygiene_part cargo test -p sce-build --features cli,ffi \
     --test a_forge_document_never_declares_one_name_twice \
     --test an_sce_attribute_nothing_reads_is_refused_not_ignored \
     --test an_scxml_attribute_outside_the_standard_is_refused \
+    --test an_scxml_child_outside_its_content_model_is_refused \
     --test non_latin_prose_declares_why_it_is_here \
     --test the_licence_expression_names_its_exception_as_an_addition \
     --test ffi_header_parity \

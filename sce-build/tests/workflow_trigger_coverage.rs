@@ -93,6 +93,13 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // whichever document an author writes next, in any directory, so a filter
     // over today's fixture trees names the documents already known to pass.
     "an_scxml_attribute_outside_the_standard_is_refused",
+    // Parses every committed `*.scxml` and refuses one holding an SCXML child
+    // its parent's content model does not admit, and holds the table that
+    // says which to the specification text the ledger keeps. The child that
+    // proves a table row wrong arrives in whichever document an author writes
+    // next, in any directory, so a filter over today's fixture trees names the
+    // documents already known to pass.
+    "an_scxml_child_outside_its_content_model_is_refused",
     // Asks `git ls-files` for every tracked file and decodes each one,
     // refusing a line of prose written in a script this tree does not write
     // prose in unless the file argues for it. What it exists for is a

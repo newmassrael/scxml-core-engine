@@ -445,6 +445,15 @@ name = "an_scxml_attribute_outside_the_standard_is_refused"
 path = "tests/an_scxml_attribute_outside_the_standard_is_refused.rs"
 required-features = ["cli"]
 
+# A child the SCXML Recommendation's content model does not admit is refused
+# by both parsers and by the binary's `check` and `generate`, and the table
+# that says which is the specification's own. Drives the real binary, so the
+# same `cli` feature gate as the other binary-driven tests.
+[[test]]
+name = "an_scxml_child_outside_its_content_model_is_refused"
+path = "tests/an_scxml_child_outside_its_content_model_is_refused.rs"
+required-features = ["cli"]
+
 # `needs_parent` / `parent_sends` on the manifest the real binary writes,
 # validated against the wire schema.
 [[test]]
