@@ -12195,7 +12195,7 @@ identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
   and `codec/chain-known-id-outside-identity`; a malformed value is
   `validation/attribute-rule-violated` or `validation/invalid-attribute`.
 
-## Appendix — `DiagnosticCode` index (639 codes)
+## Appendix — `DiagnosticCode` index (651 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12401,6 +12401,18 @@ Codes that the author can avoid by writing a better SCXML /
 | `codec/encode-may-fail-without-refusal` | Validation |
 | `codec/capacity-invalid` | Validation |
 | `codec/list-cannot-move` | Validation |
+| `grammar/empty-token` | Validation |
+| `grammar/unbound-token` | Validation |
+| `grammar/not-ll1` | Validation |
+| `grammar/recursive-rule` | Validation |
+| `grammar/terminals-overlap` | Validation |
+| `grammar/scan-table-too-large` | Validation |
+| `grammar/tokens-merge` | Validation |
+| `grammar/canonical-spelling-not-read` | Validation |
+| `grammar/read-value-not-printable` | Validation |
+| `grammar/scanner-too-large` | Validation |
+| `grammar/conversion-mismatch` | Validation |
+| `grammar/binding-mismatch` | Validation |
 | `algorithm/const-not-foldable` | Generate |
 | `algorithm/const-fold-budget-exceeded` | Generate |
 | `algorithm/const-yield-type-mismatch` | Generate |

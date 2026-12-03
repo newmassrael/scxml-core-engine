@@ -48,6 +48,7 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
         CodecPlan::Cbor(plan) => return cbor::unlowered_forms(plan, imports),
         // Every form of a content-line plan is printed (`content_line`).
         CodecPlan::ContentLine(_) => return Vec::new(),
+        CodecPlan::Grammar(_) => return vec!["a text codec read by a grammar".to_string()],
     };
     let m = plan.model;
     let mut forms = Vec::new();

@@ -5924,6 +5924,7 @@ fn parse_cbor_codec(
         cbor_entries: entries,
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        grammar: None,
     })
 }
 
@@ -6303,6 +6304,7 @@ fn parse_content_line_codec(
         cbor_entries: Vec::new(),
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        grammar: None,
     })
 }
 
@@ -6655,6 +6657,355 @@ fn judge_input_frame_type(data: &roxmltree::Node, doc: &str) -> Result<(), Locat
     }
 }
 
+/// A `sce:encoding="grammar"` codec: a text read into a value of its `sce:type`,
+/// and printed back, by the grammar its `<sce:token>` and `<sce:rule>` children
+/// declare (docs/adr/0163, D1 to D3). It has no frame, so a `<datamodel>` and
+/// every positional attribute are refused, as on a CBOR codec; a positional
+/// element is an SCE child nothing takes, which the read ledger refuses. The
+/// checks of D2 and D3 need the types its imports name, so they are the build's
+/// (`forge::grammar::plan`), not the parse's: this reads the grammar's shape.
+fn parse_grammar_codec(
+    root: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+) -> Result<CodecModel, Located<ForgeError>> {
+    const CODEC: &str = "Codec (sce:encoding=\"grammar\")";
+    let doc = label.diagnostic_label;
+    if let Some(datamodel) = find_child(root, "datamodel") {
+        return Err(located(
+            &datamodel,
+            doc,
+            ValidationError::UnexpectedChildElement {
+                parent: CODEC.into(),
+                child: "datamodel".into(),
+                allowed: vec!["sce:token".into(), "sce:rule".into()],
+            },
+        ));
+    }
+    if let Some(attr) = ["default-endian"]
+        .into_iter()
+        .find(|a| sce_attr(root, a).is_some())
+    {
+        return Err(located(
+            root,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: "Codec".into(),
+                attr: format!("sce:{attr}"),
+                value: sce_attr(root, attr).unwrap_or_default(),
+                rule: "no byte-order attribute on a sce:encoding=\"grammar\" codec: it reads \
+                       and writes text"
+                    .into(),
+            },
+        ));
+    }
+    let type_text = sce_attr(root, "type").ok_or_else(|| {
+        located(
+            root,
+            doc,
+            ValidationError::MissingAttribute {
+                element: CODEC.into(),
+                attr: "sce:type".into(),
+            },
+        )
+    })?;
+    let sce_type = read_grammar_type(root, doc, CODEC, "sce:type", &type_text)?;
+    let tokens = sce_children(root, "token")
+        .map(|node| parse_grammar_token(&node, doc))
+        .collect::<Result<Vec<_>, _>>()?;
+    let rules = sce_children(root, "rule")
+        .map(|node| -> Result<GrammarRule, Located<ForgeError>> {
+            Ok(GrammarRule {
+                name: required_text(&node, "sce:rule", "name", doc)?,
+                line: Some(node_row(&node)),
+                sce_type: {
+                    let text = required_text(&node, "sce:rule", "type", doc)?;
+                    read_grammar_type(&node, doc, "sce:rule", "type", &text)?
+                },
+                body: parse_grammar_parts(&node, doc)?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(CodecModel {
+        name: label.identifier.to_string(),
+        default_endian: Endian::Big,
+        input_length: None,
+        fields: Vec::new(),
+        variant: None,
+        flag_inputs: Vec::new(),
+        test_vectors: Vec::new(),
+        source_location: forge_source_location_of(root, doc),
+        encoding: CodecEncoding::Grammar,
+        cbor_entries: Vec::new(),
+        content_line: None,
+        encode_may_fail: parse_encode_may_fail(root, doc)?,
+        grammar: Some(GrammarModel {
+            sce_type,
+            tokens,
+            rules,
+        }),
+    })
+}
+
+/// The 1-based row `node` starts on, as a grammar's elements carry it.
+fn node_row(node: &roxmltree::Node) -> u32 {
+    node.document().text_pos_at(node.range().start).row
+}
+
+/// The type a grammar codec or one of its rules names: a value of the language,
+/// a record, a union or an enum of its imports among them.
+fn read_grammar_type(
+    node: &roxmltree::Node,
+    doc: &str,
+    element: &str,
+    attr: &str,
+    text: &str,
+) -> Result<ValueType, Located<ForgeError>> {
+    read_written_type(node, doc, element, attr, text, OptionalElems::OrRecord)?
+        .bounded()
+        .map_err(|refusal| type_rule_refusal(node, doc, element, attr, text, &refusal))
+}
+
+/// The names of `over` on a token or a literal: the tokens it wins over.
+fn grammar_over(node: &roxmltree::Node) -> Vec<String> {
+    node.attribute("over")
+        .map(|names| names.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// `<sce:token name regexp value [case] [over]>` (docs/adr/0163, D2 and D3).
+fn parse_grammar_token(
+    node: &roxmltree::Node,
+    doc: &str,
+) -> Result<GrammarToken, Located<ForgeError>> {
+    const ELEMENT: &str = "sce:token";
+    let name = required_text(node, ELEMENT, "name", doc)?;
+    let regexp = node
+        .attribute("regexp")
+        .ok_or_else(|| {
+            located(
+                node,
+                doc,
+                ValidationError::MissingAttribute {
+                    element: ELEMENT.into(),
+                    attr: "regexp".into(),
+                },
+            )
+        })?
+        .to_string();
+    let value = match required_text(node, ELEMENT, "value", doc)?.as_str() {
+        "text" => GrammarTokenValue::Text,
+        "decimal" => GrammarTokenValue::Decimal,
+        "hex" => GrammarTokenValue::Hex,
+        other => {
+            return Err(located(
+                node,
+                doc,
+                ValidationError::InvalidAttribute {
+                    element: ELEMENT.into(),
+                    attr: "value".into(),
+                    value: other.to_string(),
+                    allowed: vec!["text".into(), "decimal".into(), "hex".into()],
+                },
+            ))
+        }
+    };
+    let lower = match node.attribute("case") {
+        None => false,
+        Some("ascii-lower") => true,
+        Some(other) => {
+            return Err(located(
+                node,
+                doc,
+                ValidationError::InvalidAttribute {
+                    element: ELEMENT.into(),
+                    attr: "case".into(),
+                    value: other.to_string(),
+                    allowed: vec!["ascii-lower".into()],
+                },
+            ))
+        }
+    };
+    Ok(GrammarToken {
+        name,
+        line: Some(node_row(node)),
+        regexp,
+        value,
+        lower,
+        over: grammar_over(node),
+    })
+}
+
+/// A fixed text of a grammar: `<sce:literal>`, or an option's or a list's
+/// `<sce:prefix>` or `<sce:separator>`, its text the element's content as
+/// written, `case="ascii-insensitive"` matching it in either case of its ASCII
+/// letters.
+fn parse_grammar_literal(
+    node: &roxmltree::Node,
+    doc: &str,
+    element: &str,
+) -> Result<GrammarLiteral, Located<ForgeError>> {
+    let insensitive = match node.attribute("case") {
+        None => false,
+        Some("ascii-insensitive") => true,
+        Some(other) => {
+            return Err(located(
+                node,
+                doc,
+                ValidationError::InvalidAttribute {
+                    element: element.into(),
+                    attr: "case".into(),
+                    value: other.to_string(),
+                    allowed: vec!["ascii-insensitive".into()],
+                },
+            ))
+        }
+    };
+    // An empty text is the grammar's to refuse (`grammar/empty-token`), with
+    // every other check of its terminals.
+    let text: String = node
+        .children()
+        .filter(|child| child.is_text())
+        .filter_map(|child| child.text())
+        .collect();
+    Ok(GrammarLiteral {
+        text,
+        insensitive,
+        over: grammar_over(node),
+        line: Some(node_row(node)),
+    })
+}
+
+/// `token="t"` or `rule="r"` on `node`, exactly one: what reads the value of a
+/// part.
+fn parse_grammar_read(
+    node: &roxmltree::Node,
+    doc: &str,
+    element: &str,
+) -> Result<GrammarRead, Located<ForgeError>> {
+    match (node.attribute("token"), node.attribute("rule")) {
+        (Some(token), None) => Ok(GrammarRead::Token(token.trim().to_string())),
+        (None, Some(rule)) => Ok(GrammarRead::Rule(rule.trim().to_string())),
+        (None, None) => Err(located(
+            node,
+            doc,
+            ValidationError::MissingAttribute {
+                element: element.into(),
+                attr: "token or rule".into(),
+            },
+        )),
+        (Some(token), Some(_)) => Err(located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.into(),
+                attr: "token".into(),
+                value: token.to_string(),
+                rule: "a part is read by a token or by a rule, not both".into(),
+            },
+        )),
+    }
+}
+
+/// The one child `<sce:{local}>` of `node`, or `None`; a second is refused.
+fn one_grammar_child<'a, 'input>(
+    node: &roxmltree::Node<'a, 'input>,
+    local: &'static str,
+    doc: &str,
+    parent: &str,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, Located<ForgeError>> {
+    let mut found = sce_children(node, local);
+    let first = found.next();
+    if let Some(second) = found.next() {
+        return Err(located(
+            &second,
+            doc,
+            ValidationError::UnexpectedChildElement {
+                parent: parent.into(),
+                child: format!("a second sce:{local}"),
+                allowed: vec![format!("one sce:{local}")],
+            },
+        ));
+    }
+    Ok(first)
+}
+
+/// The parts of a rule or a case, in document order (docs/adr/0163, D3).
+fn parse_grammar_parts(
+    node: &roxmltree::Node,
+    doc: &str,
+) -> Result<Vec<GrammarPart>, Located<ForgeError>> {
+    sce_children_among(node, &["literal", "field", "option", "list", "cases"])
+        .map(|part| -> Result<GrammarPart, Located<ForgeError>> {
+            let local = part.tag_name().name();
+            Ok(match local {
+                "literal" => GrammarPart::Literal {
+                    literal: parse_grammar_literal(&part, doc, "sce:literal")?,
+                },
+                "field" => GrammarPart::Field {
+                    name: required_text(&part, "sce:field", "name", doc)?,
+                    read: parse_grammar_read(&part, doc, "sce:field")?,
+                },
+                "option" => {
+                    let value =
+                        one_grammar_child(&part, "value", doc, "sce:option")?.ok_or_else(|| {
+                            located(
+                                &part,
+                                doc,
+                                ValidationError::MissingElement {
+                                    kind: ForgeKind::Codec,
+                                    element: "sce:value".into(),
+                                },
+                            )
+                        })?;
+                    GrammarPart::Optional {
+                        field: required_text(&part, "sce:option", "field", doc)?,
+                        prefix: one_grammar_child(&part, "prefix", doc, "sce:option")?
+                            .map(|prefix| parse_grammar_literal(&prefix, doc, "sce:prefix"))
+                            .transpose()?,
+                        value: parse_grammar_read(&value, doc, "sce:value")?,
+                    }
+                }
+                "list" => {
+                    let element = one_grammar_child(&part, "element", doc, "sce:list")?
+                        .ok_or_else(|| {
+                            located(
+                                &part,
+                                doc,
+                                ValidationError::MissingElement {
+                                    kind: ForgeKind::Codec,
+                                    element: "sce:element".into(),
+                                },
+                            )
+                        })?;
+                    GrammarPart::List {
+                        field: required_text(&part, "sce:list", "field", doc)?,
+                        prefix: one_grammar_child(&part, "prefix", doc, "sce:list")?
+                            .map(|prefix| parse_grammar_literal(&prefix, doc, "sce:prefix"))
+                            .transpose()?,
+                        separator: one_grammar_child(&part, "separator", doc, "sce:list")?
+                            .map(|separator| {
+                                parse_grammar_literal(&separator, doc, "sce:separator")
+                            })
+                            .transpose()?,
+                        element: parse_grammar_read(&element, doc, "sce:element")?,
+                    }
+                }
+                _ => GrammarPart::Cases {
+                    cases: sce_children(&part, "case")
+                        .map(|case| -> Result<GrammarCase, Located<ForgeError>> {
+                            Ok(GrammarCase {
+                                name: required_text(&case, "sce:case", "name", doc)?,
+                                line: Some(node_row(&case)),
+                                body: parse_grammar_parts(&case, doc)?,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                },
+            })
+        })
+        .collect()
+}
+
 /// `sce:encode-may-fail` on a codec's root (SCE_FORGE.md §4.6, docs/adr/0065
 /// §1): whether the codec states that its encode can refuse a value. The
 /// schema types it `xs:boolean`, whose two spellings of each value are all
@@ -6685,6 +7036,7 @@ fn parse_codec(
         None | Some("positional") => {}
         Some("cbor") => return parse_cbor_codec(root, label),
         Some("content-line") => return parse_content_line_codec(root, label),
+        Some("grammar") => return parse_grammar_codec(root, label),
         Some(other) => {
             return Err(located(
                 root,
@@ -6693,7 +7045,12 @@ fn parse_codec(
                     element: "Codec".into(),
                     attr: "sce:encoding".into(),
                     value: other.to_string(),
-                    allowed: vec!["positional".into(), "cbor".into(), "content-line".into()],
+                    allowed: vec![
+                        "positional".into(),
+                        "cbor".into(),
+                        "content-line".into(),
+                        "grammar".into(),
+                    ],
                 },
             ))
         }
@@ -6907,6 +7264,7 @@ fn parse_codec(
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, label.diagnostic_label)?,
+        grammar: None,
     })
 }
 /// RFC flag inversion — parse the optional codec-level

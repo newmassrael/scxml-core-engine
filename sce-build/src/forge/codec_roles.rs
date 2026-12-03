@@ -1065,6 +1065,9 @@ pub fn classify_with(
             let entries = model.content_line.iter().flat_map(|c| c.entries.iter());
             return flat(model, entries.map(|e| e.id.as_str()));
         }
+        // A text a grammar reads has no field of its own: its value is the
+        // record of its type (docs/adr/0163, D3), which no row of a frame holds.
+        CodecEncoding::Grammar => return flat(model, std::iter::empty()),
     }
 
     // The tag of a variant on a whole field that leaves flags out

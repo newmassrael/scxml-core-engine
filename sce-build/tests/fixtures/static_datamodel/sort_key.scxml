@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A sort key: the field it orders by and, where the text states one, the
+  direction. The record `codec_sort_text.scxml` reads a key's text into; no
+  machine sends `sort.key`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sort_key"
+       sce:event-name="sort.key">
+  <sce:import kind="enum" src="enum_sort_direction.scxml" as="Direction"/>
+  <datamodel>
+    <data id="field" sce:type="string[32]" sce:direction="in"/>
+    <data id="direction" sce:type="optional&lt;enum:Direction&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

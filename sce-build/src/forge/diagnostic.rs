@@ -1390,6 +1390,51 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/list-cannot-move")]
     CodecListCannotMove,
 
+    // ── A text codec's grammar (docs/adr/0163, D2 and D3): a check that
+    //    proves the grammar reads every text one way and prints back what it
+    //    reads, or a binding of a field or a type. ───────────────────────────
+    /// A token or a literal that reads the empty text (docs/adr/0163, D2, check 1).
+    #[serde(rename = "grammar/empty-token")]
+    GrammarEmptyToken,
+    /// A token no binding the first rule reaches reads (docs/adr/0163, D2, check 1).
+    #[serde(rename = "grammar/unbound-token")]
+    GrammarUnboundToken,
+    /// A choice, an option or a list of a grammar the next terminal does not decide (docs/adr/0163,
+    /// D2, check 2).
+    #[serde(rename = "grammar/not-ll1")]
+    GrammarNotLl1,
+    /// A rule of a grammar that reaches itself in no form that bounds its stack (docs/adr/0163, D2
+    /// and D5).
+    #[serde(rename = "grammar/recursive-rule")]
+    GrammarRecursiveRule,
+    /// Two terminals expected at one point that read one text, neither declared to win
+    /// (docs/adr/0163, D2, check 3).
+    #[serde(rename = "grammar/terminals-overlap")]
+    GrammarTerminalsOverlap,
+    /// A grammar codec read with Reps's tables past `grammar_scan_table_bits` (docs/adr/0163, D2,
+    /// check 4).
+    #[serde(rename = "grammar/scan-table-too-large")]
+    GrammarScanTableTooLarge,
+    /// A printed lexeme the text printed after it would extend into another token (docs/adr/0163,
+    /// D2, check 5).
+    #[serde(rename = "grammar/tokens-merge")]
+    GrammarTokensMerge,
+    /// A literal its point reads as another terminal (docs/adr/0163, D2, check 5).
+    #[serde(rename = "grammar/canonical-spelling-not-read")]
+    GrammarCanonicalSpellingNotRead,
+    /// A value a token reads whose printed text it does not read back (docs/adr/0163, D2, check 6).
+    #[serde(rename = "grammar/read-value-not-printable")]
+    GrammarReadValueNotPrintable,
+    /// An automaton of a grammar past `grammar_scanner_states` (docs/adr/0163, D2).
+    #[serde(rename = "grammar/scanner-too-large")]
+    GrammarScannerTooLarge,
+    /// A token that reads a lexeme its conversion does not (docs/adr/0163, D3).
+    #[serde(rename = "grammar/conversion-mismatch")]
+    GrammarConversionMismatch,
+    /// A part of a grammar that binds a field or a type it does not fit (docs/adr/0163, D3).
+    #[serde(rename = "grammar/binding-mismatch")]
+    GrammarBindingMismatch,
+
     // ── SCXML semantic-validation (§wire-W5). Three of the four
     //    SCXML semantic failures fold into existing `validation/*`
     //    codes per the W4 D4 fold precedent — concept identity:
@@ -4663,6 +4708,19 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // What a deployment gives a codec's storing forms (docs/adr/0077 §7)
         CodecCapacityInvalid,
         CodecListCannotMove,
+        // A text codec's grammar (docs/adr/0163, D2 and D3)
+        GrammarEmptyToken,
+        GrammarUnboundToken,
+        GrammarNotLl1,
+        GrammarRecursiveRule,
+        GrammarTerminalsOverlap,
+        GrammarScanTableTooLarge,
+        GrammarTokensMerge,
+        GrammarCanonicalSpellingNotRead,
+        GrammarReadValueNotPrintable,
+        GrammarScannerTooLarge,
+        GrammarConversionMismatch,
+        GrammarBindingMismatch,
         // SCXML semantic (§wire-W5)
         ScxmlTopLevelScriptUnloaded,
         // §scxml-3.2 datamodel attribute + §scxml-B-1 Null data model
@@ -5787,6 +5845,18 @@ impl DiagnosticCode {
             CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecListCannotMove => Some("SCE Forge §4.6"),
+            // ── A text codec's grammar (docs/adr/0163) ──
+            GrammarEmptyToken
+            | GrammarUnboundToken
+            | GrammarNotLl1
+            | GrammarRecursiveRule
+            | GrammarTerminalsOverlap
+            | GrammarScanTableTooLarge
+            | GrammarTokensMerge
+            | GrammarCanonicalSpellingNotRead
+            | GrammarReadValueNotPrintable
+            | GrammarScannerTooLarge => Some("ADR 0163 D2"),
+            GrammarConversionMismatch | GrammarBindingMismatch => Some("ADR 0163 D3"),
 
             // ── Algorithm §synth-5-F build-time const-fold ─────────────
             AlgorithmConstNotFoldable
@@ -6663,6 +6733,18 @@ impl DiagnosticCode {
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
             | CodecListCannotMove
+            | GrammarEmptyToken
+            | GrammarUnboundToken
+            | GrammarNotLl1
+            | GrammarRecursiveRule
+            | GrammarTerminalsOverlap
+            | GrammarScanTableTooLarge
+            | GrammarTokensMerge
+            | GrammarCanonicalSpellingNotRead
+            | GrammarReadValueNotPrintable
+            | GrammarScannerTooLarge
+            | GrammarConversionMismatch
+            | GrammarBindingMismatch
             | ScxmlTopLevelScriptUnloaded
             | ScxmlUnsupportedDatamodel
             | ScxmlNullDatamodelForbidsConstruct
@@ -7305,6 +7387,18 @@ impl DiagnosticCode {
             CodecEncodeMayFailWithoutRefusal => "codec/encode-may-fail-without-refusal",
             CodecCapacityInvalid => "codec/capacity-invalid",
             CodecListCannotMove => "codec/list-cannot-move",
+            GrammarEmptyToken => "grammar/empty-token",
+            GrammarUnboundToken => "grammar/unbound-token",
+            GrammarNotLl1 => "grammar/not-ll1",
+            GrammarRecursiveRule => "grammar/recursive-rule",
+            GrammarTerminalsOverlap => "grammar/terminals-overlap",
+            GrammarScanTableTooLarge => "grammar/scan-table-too-large",
+            GrammarTokensMerge => "grammar/tokens-merge",
+            GrammarCanonicalSpellingNotRead => "grammar/canonical-spelling-not-read",
+            GrammarReadValueNotPrintable => "grammar/read-value-not-printable",
+            GrammarScannerTooLarge => "grammar/scanner-too-large",
+            GrammarConversionMismatch => "grammar/conversion-mismatch",
+            GrammarBindingMismatch => "grammar/binding-mismatch",
             ScxmlTopLevelScriptUnloaded => "scxml/top-level-script-unloaded",
             ScxmlUnsupportedDatamodel => "scxml/unsupported-datamodel",
             ScxmlNullDatamodelForbidsConstruct => "scxml/null-datamodel-forbids-construct",
@@ -8677,6 +8771,25 @@ fn xml_fields(e: &XmlError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![element.clone()],
         },
+    }
+}
+
+/// The code of a grammar's refusal (docs/adr/0163, D18): one for each check.
+fn grammar_code(check: crate::forge::grammar::Check) -> DiagnosticCode {
+    use crate::forge::grammar::Check;
+    match check {
+        Check::EmptyToken => DiagnosticCode::GrammarEmptyToken,
+        Check::UnboundToken => DiagnosticCode::GrammarUnboundToken,
+        Check::NotLl1 => DiagnosticCode::GrammarNotLl1,
+        Check::RecursiveRule => DiagnosticCode::GrammarRecursiveRule,
+        Check::TerminalsOverlap => DiagnosticCode::GrammarTerminalsOverlap,
+        Check::ScanTableTooLarge => DiagnosticCode::GrammarScanTableTooLarge,
+        Check::TokensMerge => DiagnosticCode::GrammarTokensMerge,
+        Check::CanonicalSpellingNotRead => DiagnosticCode::GrammarCanonicalSpellingNotRead,
+        Check::ReadValueNotPrintable => DiagnosticCode::GrammarReadValueNotPrintable,
+        Check::ScannerTooLarge => DiagnosticCode::GrammarScannerTooLarge,
+        Check::ConversionMismatch => DiagnosticCode::GrammarConversionMismatch,
+        Check::BindingMismatch => DiagnosticCode::GrammarBindingMismatch,
     }
 }
 
@@ -10656,6 +10769,24 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             // The repair is in the deploy input, whose rule the message says.
             fix: None,
             key_fragments: vec![codec.clone(), field.clone()],
+        },
+        // docs/adr/0163, D2 and D3: the part refused is `actual`. The repair is
+        // a change to the grammar its author chooses, so no fix; the detail,
+        // which names witness texts and bounds, does not key the record, so a
+        // build that moves a bound keeps its id.
+        ValidationError::Grammar {
+            check,
+            codec,
+            element,
+            name,
+            detail: _,
+        } => DiagnosticPayload {
+            code: grammar_code(*check),
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(name.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), element.clone(), name.clone()],
         },
         ValidationError::CodecListCannotMove { codec, field } => DiagnosticPayload {
             code: DiagnosticCode::CodecListCannotMove,
@@ -20071,6 +20202,150 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:939f1c51d389256d","code":"codec/list-cannot-move","stage":"validation","spec":"SCE Forge §4.6","message":"codec 'codec_repeat_basic': the list `frags` states no max-count and its entry can take no bytes, so no frame ends its walk — state a max-count, or give the entry a byte it always writes","actual":"frags"}"#,
             ),
+            (
+                "forge/grammar-empty-token",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::EmptyToken,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "digits".into(),
+                    detail: "reads the empty text, and every token reads at least one byte, so the reader moves on with each one (D2, check 1): a part that may be absent is an option".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:41cadcc48d747559","code":"grammar/empty-token","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `digits` reads the empty text, and every token reads at least one byte, so the reader moves on with each one (D2, check 1): a part that may be absent is an option","actual":"digits"}"#,
+            ),
+            (
+                "forge/grammar-unbound-token",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::UnboundToken,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "word".into(),
+                    detail: "is read by no binding the first rule reaches, and a token's lexeme is a value's (D2, check 1)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:673394d1d4f574d7","code":"grammar/unbound-token","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `word` is read by no binding the first rule reaches, and a token's lexeme is a value's (D2, check 1)","actual":"word"}"#,
+            ),
+            (
+                "forge/grammar-not-ll1",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::NotLl1,
+                    codec: "version_text".into(),
+                    element: "rule".into(),
+                    name: "identifier".into(),
+                    detail: "has the alternatives `numeric` and `alphanumeric`, which can both begin with the token `digits`, so the next terminal cannot choose between them".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:ed9837209023333d","code":"grammar/not-ll1","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the rule `identifier` has the alternatives `numeric` and `alphanumeric`, which can both begin with the token `digits`, so the next terminal cannot choose between them","actual":"identifier"}"#,
+            ),
+            (
+                "forge/grammar-recursive-rule",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::RecursiveRule,
+                    codec: "version_text".into(),
+                    element: "rule".into(),
+                    name: "item".into(),
+                    detail: "reaches itself through item -> group -> item, and a rule that reaches itself is read with a stack, which none of the forms that bound one is declared to bound (D5)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:13837aacf1988b55","code":"grammar/recursive-rule","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the rule `item` reaches itself through item -> group -> item, and a rule that reaches itself is read with a stack, which none of the forms that bound one is declared to bound (D5)","actual":"item"}"#,
+            ),
+            (
+                "forge/grammar-terminals-overlap",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::TerminalsOverlap,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "address".into(),
+                    detail: "and the token `host` both read `1` where the token `address`, the token `host` may come next, and neither is declared to win over the other: a text read two ways is no one value (D2, check 3)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8d6739464c3c0363","code":"grammar/terminals-overlap","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `address` and the token `host` both read `1` where the token `address`, the token `host` may come next, and neither is declared to win over the other: a text read two ways is no one value (D2, check 3)","actual":"address"}"#,
+            ),
+            (
+                "forge/grammar-scan-table-too-large",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::ScanTableTooLarge,
+                    codec: "version_text".into(),
+                    element: "codec".into(),
+                    name: "version_text".into(),
+                    detail: "holds Reps's tables of 70000 bits for a text of 1000 bytes, past the bound grammar_scan_table_bits=65536: raise it with --limit grammar_scan_table_bits=N, or read a shorter text".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:dc01bd387ba4d406","code":"grammar/scan-table-too-large","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the codec `version_text` holds Reps's tables of 70000 bits for a text of 1000 bytes, past the bound grammar_scan_table_bits=65536: raise it with --limit grammar_scan_table_bits=N, or read a shorter text","actual":"version_text"}"#,
+            ),
+            (
+                "forge/grammar-tokens-merge",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::TokensMerge,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "name".into(),
+                    detail: "is printed as `a` and may be followed by `b`, and where the token `name` may come next the text `ab` is read as the token `name`: the printed text would not read back as what was printed (D2, check 5)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c682768d02170598","code":"grammar/tokens-merge","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `name` is printed as `a` and may be followed by `b`, and where the token `name` may come next the text `ab` is read as the token `name`: the printed text would not read back as what was printed (D2, check 5)","actual":"name"}"#,
+            ),
+            (
+                "forge/grammar-canonical-spelling-not-read",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::CanonicalSpellingNotRead,
+                    codec: "version_text".into(),
+                    element: "literal".into(),
+                    name: "if".into(),
+                    detail: "is printed as written, and where the token `name`, the literal `if` may come next its text is read as the token `name`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:aa2a9a683e2a0071","code":"grammar/canonical-spelling-not-read","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the literal `if` is printed as written, and where the token `name`, the literal `if` may come next its text is read as the token `name`","actual":"if"}"#,
+            ),
+            (
+                "forge/grammar-read-value-not-printable",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::ReadValueNotPrintable,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "digits".into(),
+                    detail: "reads `07` where the token `digits`, the literal `7` may come next, whose value prints as `7`, which is read there as the literal `7`: what is read would not print back (D2, check 6)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0c9ae8864a478e08","code":"grammar/read-value-not-printable","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `digits` reads `07` where the token `digits`, the literal `7` may come next, whose value prints as `7`, which is read there as the literal `7`: what is read would not print back (D2, check 6)","actual":"digits"}"#,
+            ),
+            (
+                "forge/grammar-scanner-too-large",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::ScannerTooLarge,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "word".into(),
+                    detail: "an automaton its checks build reaches 4097 states, past the bound grammar_scanner_states=4096: raise it with --limit grammar_scanner_states=N".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:39909f3aaae5e861","code":"grammar/scanner-too-large","stage":"validation","spec":"ADR 0163 D2","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `word` an automaton its checks build reaches 4097 states, past the bound grammar_scanner_states=4096: raise it with --limit grammar_scanner_states=N","actual":"word"}"#,
+            ),
+            (
+                "forge/grammar-conversion-mismatch",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::ConversionMismatch,
+                    codec: "version_text".into(),
+                    element: "token".into(),
+                    name: "digits".into(),
+                    detail: "reads `a`, which its conversion does not: an integer is read from a `-` at most and then digits of its radix".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e7bad0602b4c4637","code":"grammar/conversion-mismatch","stage":"validation","spec":"ADR 0163 D3","message":"codec 'version_text' (sce:encoding=\"grammar\"): the token `digits` reads `a`, which its conversion does not: an integer is read from a `-` at most and then digits of its radix","actual":"digits"}"#,
+            ),
+            (
+                "forge/grammar-binding-mismatch",
+                ValidationError::Grammar {
+                    check: crate::forge::grammar::Check::BindingMismatch,
+                    codec: "version_text".into(),
+                    element: "rule".into(),
+                    name: "version".into(),
+                    detail: "binds the field `major` twice, and each field is bound exactly once, so a text is read into one value".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:06fb32fa877f0c97","code":"grammar/binding-mismatch","stage":"validation","spec":"ADR 0163 D3","message":"codec 'version_text' (sce:encoding=\"grammar\"): the rule `version` binds the field `major` twice, and each field is bound exactly once, so a text is read into one value","actual":"version"}"#,
+            ),
             // ── §synth-5-F build-time const-fold (SCE Protocol-Synthesis RFC §synth-5-F) ─
             (
                 "forge/algorithm-const-not-foldable",
@@ -24050,6 +24325,18 @@ mod tests {
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
             | CodecListCannotMove
+            | GrammarEmptyToken
+            | GrammarUnboundToken
+            | GrammarNotLl1
+            | GrammarRecursiveRule
+            | GrammarTerminalsOverlap
+            | GrammarScanTableTooLarge
+            | GrammarTokensMerge
+            | GrammarCanonicalSpellingNotRead
+            | GrammarReadValueNotPrintable
+            | GrammarScannerTooLarge
+            | GrammarConversionMismatch
+            | GrammarBindingMismatch
             | XmlSchemaValidation
             | XmlFileNotFound
             | XmlXIncludeMissingHref
@@ -25323,6 +25610,18 @@ mod tests {
                 | CodecEncodeMayFailWithoutRefusal
                 | CodecCapacityInvalid
                 | CodecListCannotMove
+                | GrammarEmptyToken
+                | GrammarUnboundToken
+                | GrammarNotLl1
+                | GrammarRecursiveRule
+                | GrammarTerminalsOverlap
+                | GrammarScanTableTooLarge
+                | GrammarTokensMerge
+                | GrammarCanonicalSpellingNotRead
+                | GrammarReadValueNotPrintable
+                | GrammarScannerTooLarge
+                | GrammarConversionMismatch
+                | GrammarBindingMismatch
                 | ScxmlTopLevelScriptUnloaded
                 | ScxmlUnsupportedDatamodel
                 | ScxmlNullDatamodelForbidsConstruct
@@ -25782,9 +26081,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            639,
+            651,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 639 distinct variants to match the DiagnosticCode \
+             expected 651 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -26518,6 +26817,18 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
             | CodecListCannotMove
+            | GrammarEmptyToken
+            | GrammarUnboundToken
+            | GrammarNotLl1
+            | GrammarRecursiveRule
+            | GrammarTerminalsOverlap
+            | GrammarScanTableTooLarge
+            | GrammarTokensMerge
+            | GrammarCanonicalSpellingNotRead
+            | GrammarReadValueNotPrintable
+            | GrammarScannerTooLarge
+            | GrammarConversionMismatch
+            | GrammarBindingMismatch
             | ScxmlUnsupportedDatamodel
             | ScxmlNullDatamodelForbidsConstruct
             | ScxmlStaticDatamodelRule
