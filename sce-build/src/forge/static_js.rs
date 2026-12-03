@@ -1170,9 +1170,9 @@ impl StaticTarget for JsTarget {
             // the attribute each is written in, and its inline text is finished
             // to the string it spells, at the place it is written. A
             // `<content expr>` the model let through names a record, which the
-            // engine reads as the object it holds, the fields the generated
-            // backends carry as pairs, or one value (a `<send>`'s), which the
-            // engine reads as the data it is; a `<content>` that holds an element has
+            // walk rewrites to the object of the pairs the generated backends
+            // carry, or one value (a `<send>`'s), which the engine reads as the
+            // data it is; a `<content>` that holds an element has
             // no text to finish and is read by the engine as a document, where
             // the generated backends carry it as a string.
             if let Some(done) = &state.donedata {

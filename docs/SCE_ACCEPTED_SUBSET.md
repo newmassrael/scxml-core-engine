@@ -4631,12 +4631,22 @@ the data model sizes, as it does in a `srcexpr`; the saved request already holds
 a restore starts the invocation with the body it was saved with
 (`statechart_static_host_params`, whose invoke reads its body from `label` through
 a condition over `huge`). A
-`<send>`'s `<content expr>` that names a record — a record
-variable, the item of a `<foreach>` over a list of records, or the payload of the
-event the transition is on (`_event.data`) — is the `<param name="f"
-expr="record.f"/>` of each field the record's schema declares, held to the same
-rule; it takes no `<param>` or `namelist` beside it (§scxml-6.2.4: the element
-carries its data one way). Any other expression is the one value the event
+`<send>`'s `<content expr>` that names a place holding a record — a record
+variable, a field of one, the payload of the event the transition is on
+(`_event.data`) or a record within it (`_event.data.terms`) — is the event's data
+whole (docs/adr/0086, section 5, item 2, as amended 2026-12-03), and so is the item
+of a `<foreach>` over a list of records of one entry per field. Where the document imports a schema for
+the event, the record is held to it as one value: a record of that schema fits,
+and a record of another document fits when it holds no field the schema does not
+declare and every field its first revision declares; a misfit is refused once,
+naming the schema, the record and the field. The record crosses as the
+`<param name="f" expr="record.f"/>` of each of its fields, held to the same rule a
+param is, a list, a record or another composed field by its name; it takes no
+`<param>` or `namelist` beside it (§scxml-6.2.4: the element carries its data one
+way). A place that holds a list, a map or a set, named whole, is refused: such a
+value crosses as a field of the event's record, by name. A `namelist` name the
+event's schema does not declare is refused as a `<param>` of that name is
+(`validation/event-payload-field-unknown`). Any other expression is the one value the event
 carries, whole: it is held to the rule a `<param>`'s value is (a bool, a string, an
 integer, a real or an enum value, read from the machine's fields
 when the send runs; anything else is refused at the attribute, naming the
@@ -4647,10 +4657,13 @@ that failed (§scxml-5.6.2): `error.execution` is raised and the empty string is
 content's value, so the message still goes, with `""` as its data and no content,
 and the block ends after it as it does for a `<param>` (`statechart_static_host_params`,
 whose `lost` is `count * 2000000000`). A machine whose only data is such a value
-needs no script engine. The Interpreter reads a record as the object it holds
-(`scenarios/static_send_content.json`, on the six generated backends and the
-Interpreter) and a value as the data it is, its expression lowered in the attribute
-it is written in. A `<final>`'s `<donedata><content expr>` is the same, read as the
+needs no script engine. The Interpreter's `<content expr>` that names a record is
+rewritten to the object of the pairs the generated backends carry, a wide integer as
+the text of its digits (`scenarios/static_send_content.json`, and
+`scenarios/static_composed_content.json`, whose relay forwards a payload that holds
+records and lists by `_event.data` and whose record variable holds a list, on the
+six generated backends and the Interpreter), and a value is the data it is, its
+expression lowered in the attribute it is written in. A `<final>`'s `<donedata><content expr>` is the same, read as the
 state is entered, where no event's payload is in scope (so `_event.data` is refused
 there): a record variable is the pairs of its fields
 (`scenarios/static_donedata_record.json`), and any other expression is the one value

@@ -16,8 +16,12 @@
   unbounded, and the deployment, never the document, chooses where each keeps its elements (section 16, landing step
   10). Section 16 accepted on 2026-11-29 under the owner's standing rule, with every amendment of the independent
   review (section 16.10, "Amended on acceptance"); its withdrawal of the unbounded `segmented` queue and its bound of
-  the engine's inbox accepted under the owner's delegation of 2026-11-29.
-- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08 and 2026-11-28; section 16 accepted 2026-11-29
+  the engine's inbox accepted under the owner's delegation of 2026-11-29. Amended again on 2026-12-03, under the
+  owner's standing rule, at a downstream consumer's request: a `<content expr>` that names a record is the event's
+  data whole, judged as one value against the event's schema, and crosses as the pairs every reader of a send
+  reads (section 5, item 2).
+- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28 and 2026-12-03; section 16 accepted
+  2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
   key is a fixed-width integer, `bool`, an enum, a bounded text or byte string, or a record whose every field is
   a key (`validation/map-key-type`), whose bracket states no lower count, and which no event schema's field holds
@@ -506,6 +510,32 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    field, its reader and the first place, by path, where the type does not fit. Because the build proved the fit, the
    send checks nothing at run time. A composed value written as an expression that is not a name is refused
    (`expression/unsupported-construct`), as a list read as a value is today.
+
+   **Amended 2026-12-03, under the owner's standing rule, at a downstream consumer's request: the payload whole
+   is the root case.** A `<send>`'s `<content expr>` that names a place holding a record (a record variable, a
+   field of one, the payload of the event the transition is on, `_event.data`, to forward it, or a record within
+   it, `_event.data.terms`) is the event's data whole, and is judged as one value against the schema the document
+   imports for the event. It fits where it is a record of that schema (one document, or two revisions of one
+   schema, item 1). A record of another document is the object of its fields, as the same pairs written as params
+   are, and fits where it holds no field the schema does not declare and every field the schema's first revision
+   declares. A misfit is refused once as `scxml/static-datamodel-rule`, naming the schema, the record and the
+   field. The record then crosses as the pairs of its fields, each the `<param name="f" expr="record.f"/>` it
+   abbreviates and held to the rule that param is, a composed field by its name as above; a list field whose lower
+   count the place does not prove is refused there and sent as a `<param>` instead, since a field of a record
+   that crosses whole has no count held when the send runs (section 15.6). Where the build knows no schema for the
+   event, a composed field has nothing to fit and is refused by name, as a composed `<param>` is. A place that
+   holds a list, a map or a set, named whole, is refused: a typed event's data is a record of the fields its
+   schema declares, and such a value crosses as one of them, by name. The item of a `<foreach>` over a list of
+   records of one entry per field is read as before, field by field. The pairs a send carries (its `<param>`s,
+   its `namelist`'s names and a content record's fields) are one list, `Action::payload_pairs`, which the
+   event-schema check, the judge and every backend's lowering read, so a `namelist` name the schema does not
+   declare is refused as a `<param>`'s would be (`validation/event-payload-field-unknown`). A `<donedata>`'s
+   `<content expr>` reads the same pairs; its done event has no schema, so a composed field there stays refused.
+   The Interpreter, which runs the document's own `<send>`, has its `<content expr>` rewritten to the object of
+   those pairs, so it sends the record every generated backend writes, a wide integer as the text of its digits.
+   Nothing changes on the wire or in a receiver. Held by
+   `sce-build/tests/a_send_carries_a_whole_record_as_its_content.rs` and by
+   `scenarios/static_composed_content.json` on every lane.
 3. **The lowering.** `wire_param_slot` (`types.rs:688`) gives a composed value a slot, and `lower_wire_value`
    (`static_lowering.rs:14124`) writes it through the runtime's writer by walking its type. Each writer of the
    ARCHITECTURE.md key-order table gains the array and nested-object cases, held to
