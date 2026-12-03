@@ -397,10 +397,20 @@ step_embed_manifest() {
 # owns no tree, as the forge goldens own none: docs/formal holds the modules
 # written by hand beside these files, so the step writes the files it names
 # and sets nothing aside.
+#
+# The last two fields of an entry are the slots the flat module holds the
+# external queue (and the internal one) and the delayed sends in: the cutoff
+# each document's runs are judged at, below the runtime's capacities, which a
+# run at it that finds no queue passing it and a run one below that finds one
+# show (docs/adr/0156, D17, amended). Each is the most events the document
+# puts on the queue at once: W3CTest388 and W3CTest403c raise one internal
+# event a microstep, W3CTest570 holds three (done.state.p0s1 while e2 enters
+# p0s2final and raises done.state.p0s2 and done.state.p0), and each sends one
+# delayed event.
 FORMAL_MODELS=(
-    "W3CTest388 resources/388/test388.scxml"
-    "W3CTest570 resources/570/test570.scxml"
-    "W3CTest403c resources/403/test403c.scxml"
+    "W3CTest388 resources/388/test388.scxml 1 1"
+    "W3CTest570 resources/570/test570.scxml 3 1"
+    "W3CTest403c resources/403/test403c.scxml 1 1"
 )
 
 # The second encoding of one of them, the JANI model Storm reads, written by
@@ -408,22 +418,25 @@ FORMAL_MODELS=(
 # environment its configuration gives the module (nothing from outside, as
 # W3CTest403c.cfg has it). docs/formal/quantities.json declares it, and
 # `sce-codegen formal quantities` holds it to the module and to what the
-# generator writes (D4).
+# generator writes (D4). The slots are the module's, as FORMAL_MODELS gives
+# them; quantities.json names the same, since a state of the JANI model is
+# read as a state of the module over them.
 FORMAL_JANI=(
-    "W3CTest403c resources/403/test403c.scxml"
+    "W3CTest403c resources/403/test403c.scxml 1 1"
 )
 
 step_formal_models() {
     require_codegen
 
     stage "Models of the W3C documents over Appendix D"
-    local entry module document written
+    local entry module document queue_slots delayed_slots written
     for entry in "${FORMAL_MODELS[@]}"; do
-        read -r module document <<<"$entry"
+        read -r module document queue_slots delayed_slots <<<"$entry"
         # Into a file outside the tree first: a refused document leaves the
         # committed module as it was rather than an empty one.
         written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict >"$written"; then
+        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict \
+            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
             rm -f "$written"
             echo "regen_all_committed_trees.sh: sce-codegen model refused $document" >&2
             return 1
@@ -431,7 +444,8 @@ step_formal_models() {
         cp "$written" "docs/formal/$module.tla"
         rm -f "$written"
         written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --flat >"$written"; then
+        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --flat \
+            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
             rm -f "$written"
             echo "regen_all_committed_trees.sh: sce-codegen model --flat refused $document" >&2
             return 1
@@ -442,9 +456,10 @@ step_formal_models() {
 
     stage "The JANI models of documents over Appendix D"
     for entry in "${FORMAL_JANI[@]}"; do
-        read -r module document <<<"$entry"
+        read -r module document queue_slots delayed_slots <<<"$entry"
         written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --jani >"$written"; then
+        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --jani \
+            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
             rm -f "$written"
             echo "regen_all_committed_trees.sh: sce-codegen model --jani refused $document" >&2
             return 1

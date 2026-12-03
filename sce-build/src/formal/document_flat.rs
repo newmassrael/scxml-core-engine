@@ -19,19 +19,23 @@
 //! exit and enter, the default entries, and the document order. What stays
 //! for the checker is what reads the state: the configuration as the record
 //! `active` of one flag a state, each history's value as one too
-//! (`recorded`), the datamodel, the queues, each a record of as many slots
-//! as its capacity, and the document's conditions and blocks. Every step is
-//! a fixed chain of definitions, one a state or a slot, with no fold, no
-//! sequence a filter derives, no set built under a condition, no row read
-//! through a symbolic index and no field of a record read by a name the
-//! state computes.
+//! (`recorded`), the datamodel, the queues, each a record of slots, and the
+//! document's conditions and blocks. Every step is a fixed chain of
+//! definitions, one a state or a slot, with no fold, no sequence a filter
+//! derives, no set built under a condition, no row read through a symbolic
+//! index and no field of a record read by a name the state computes.
 //!
 //! A field of the configuration is named by its state's id
 //! (`document_model::state_field`). A queue holds its events in slots
 //! `s1`, `s2`, and so on, with the count it holds (`len`) and whether a
 //! step ever put more on it than its capacity (`over`): past its capacity
 //! the queue is no longer Appendix D's, so the module's `NoOverflow` is a
-//! violation there, never an event dropped.
+//! violation there, never an event dropped. A queue has as many slots as the
+//! document's capacity of it, or fewer where the document's runs are judged
+//! at a cutoff below it (`document_model::Slots`); the capacity itself is a
+//! constant each run gives, at most the slots: a run at a capacity that
+//! reaches every state with `NoOverflow` holding has the behaviours of every
+//! larger capacity, since none of its steps passes the smaller.
 //!
 //! The specializer is not trusted: the document's own module extends this
 //! one, instantiates AppendixD.tla over the same tables, and TLC checks at
@@ -49,7 +53,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::document_index::Doc;
 use super::document_model::{
-    done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped,
+    done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped, Capacities,
     ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS,
 };
 
@@ -75,10 +79,22 @@ pub(super) const QUEUES: [(&str, &str); 3] = [
 /// that would pass its capacity is a violation, never an event dropped.
 pub(crate) const NO_OVERFLOW: &str = "NoOverflow";
 
-/// The capacity of no slot, which a configuration gives the queues in place
-/// of theirs (`QueueCapacity <- NoCapacity`) to show that [`NO_OVERFLOW`] can
-/// fail: the first event put on a queue passes it.
-const NO_CAPACITY: &str = "NoCapacity";
+/// The constant of the flat module a run gives the capacity of the external
+/// queue in, which the internal queue takes too: at most the slots the module
+/// holds the queue in.
+pub(crate) const QUEUE_CAPACITY: &str = "QueueCapacity";
+
+/// The constant a run gives the capacity of the delayed sends in.
+pub(crate) const DELAYED_CAPACITY: &str = "DelayedCapacity";
+
+/// The lines of a configuration's CONSTANTS that run a document's flat module
+/// at `capacities`, each queue's capacity its slots.
+pub(crate) fn capacity_constants(capacities: Capacities) -> String {
+    format!(
+        "    {QUEUE_CAPACITY} = {}\n    {DELAYED_CAPACITY} = {}\n",
+        capacities.events.slots, capacities.delayed.slots
+    )
+}
 
 /// What a flat module is written with beside the tables.
 pub(super) struct Head<'a> {
@@ -103,15 +119,37 @@ pub(super) struct Head<'a> {
 }
 
 /// The flat module of the document whose tables are `tables`, or why the
-/// tables are not ones Appendix D takes (`TablesHold`) or name a queue of no
-/// capacity, which no record of slots holds.
+/// tables are not ones Appendix D takes (`TablesHold`), name a queue of no
+/// capacity, which no record of slots holds, or hold a queue in no slot or
+/// in more slots than its capacity, where a run would hold events the
+/// runtime refuses.
 pub(super) fn write(tables: &ModelTables, head: &Head<'_>) -> Result<String, String> {
-    for (queue, bound) in [
-        ("the external queue has", tables.capacities.events),
-        ("the delayed sends have", tables.capacities.delayed),
+    for (queue, (has, is, its), bound) in [
+        (
+            "the external queue",
+            ("has", "is", "its"),
+            tables.capacities.events,
+        ),
+        (
+            "the delayed sends",
+            ("have", "are", "their"),
+            tables.capacities.delayed,
+        ),
     ] {
         if bound.most == 0 {
-            return Err(format!("{queue} a capacity of 0, so no event is held"));
+            return Err(format!(
+                "{queue} {has} a capacity of 0, so no event is held"
+            ));
+        }
+        if bound.slots == 0 {
+            return Err(format!("{queue} {is} held in no slot, so no event is held"));
+        }
+        if bound.slots > bound.most {
+            return Err(format!(
+                "{queue} {is} held in {} slots, past {its} capacity of {}, so a run would \
+                 hold events the runtime refuses",
+                bound.slots, bound.most
+            ));
         }
     }
     let doc = Doc::new(tables)?;
@@ -1424,12 +1462,14 @@ impl<'a> Flat<'a> {
             QueueKind {
                 prefix: "Queue",
                 alias: "fqueue",
-                slots: capacities.events.most,
+                capacity: QUEUE_CAPACITY,
+                slots: capacities.events.slots,
             },
             QueueKind {
                 prefix: "Delayed",
                 alias: "fdelayed",
-                slots: capacities.delayed.most,
+                capacity: DELAYED_CAPACITY,
+                slots: capacities.delayed.slots,
             },
         ]
     }
@@ -1521,32 +1561,44 @@ impl<'a> Flat<'a> {
         )
     }
 
-    /// The capacities of the queues, each queue's operators over its record
-    /// of slots, and the invariant that none was given more than its
-    /// capacity.
+    /// The capacities of the queues, the constants a run chooses them by,
+    /// each queue's operators over its record of slots, and the invariant
+    /// that none was given more than its capacity.
     fn queues(&self) -> String {
         let capacities = self.doc.tables.capacities;
         let source = |bound: QueueBound, declared_by: &str, runtime: &str| {
-            if bound.declared {
-                format!("declared by {declared_by}")
+            let capacity = if bound.declared {
+                format!("{}, declared by {declared_by}", bound.most)
             } else {
-                format!("the document declares no {declared_by}: the runtime's {runtime}")
-            }
+                format!(
+                    "{}, the runtime's {runtime}: the document declares no {declared_by}",
+                    bound.most
+                )
+            };
+            format!("{capacity}; held in the slots s1..s{}", bound.slots)
         };
         let mut text = format!(
             "\\* The capacity of the external queue, which the internal queue takes too\n\
              \\* (docs/adr/0076): {}.\n\
-             \\* @type: Int;\nQueueCapacity == {}\n\n\
              \\* The capacity of the delayed sends waiting: {}.\n\
-             \\* @type: Int;\nDelayedCapacity == {}\n\n",
+             \\* A run chooses each capacity, at most the slots its queue is held in. A\n\
+             \\* run that reaches every state at a capacity with {NO_OVERFLOW} holding\n\
+             \\* has the behaviours of every larger capacity, the document's among them,\n\
+             \\* since no step it takes passes the smaller (docs/adr/0156, D17).\n\
+             CONSTANTS\n    \
+             \\* @type: Int;\n    \
+             {QUEUE_CAPACITY},\n    \
+             \\* @type: Int;\n    \
+             {DELAYED_CAPACITY}\n\n\
+             ASSUME {QUEUE_CAPACITY} \\in 0..{} /\\ {DELAYED_CAPACITY} \\in 0..{}\n\n",
             source(capacities.events, "sce:capacity", "MAX_EVENT_QUEUE_DEPTH"),
-            capacities.events.most,
             source(
                 capacities.delayed,
                 "sce:scheduler-capacity",
                 "MAX_SCHEDULED_EVENTS"
             ),
-            capacities.delayed.most,
+            capacities.events.slots,
+            capacities.delayed.slots,
         );
         let [events, delayed] = self.queue_kinds();
         text.push_str(&events.empty());
@@ -1568,12 +1620,6 @@ impl<'a> Flat<'a> {
              \\* never an event dropped.\n\
              \\* @type: Bool;\n{NO_OVERFLOW} == {}\n\n",
             over.join(" /\\ ")
-        ));
-        text.push_str(&format!(
-            "\\* A capacity of no slot, which a run gives the queues in place of theirs\n\
-             \\* (QueueCapacity <- {NO_CAPACITY}) to show that {NO_OVERFLOW} can fail: the first\n\
-             \\* event put on a queue passes it.\n\
-             \\* @type: Int;\n{NO_CAPACITY} == 0\n\n"
         ));
         text
     }
@@ -1836,19 +1882,21 @@ impl<'a> Flat<'a> {
 }
 
 /// A queue the flat module holds as a record of slots: the prefix of its
-/// operators' names, the alias of its record's type, and its slots, as many
-/// as its capacity. A record of fixed fields is what a symbolic run reads
-/// without a fold, where a sequence of a length the state decides is not.
+/// operators' names, the alias of its record's type, the constant a run
+/// gives its capacity in, and its slots, at least that capacity. A record of
+/// fixed fields is what a symbolic run reads without a fold, where a
+/// sequence of a length the state decides is not.
 struct QueueKind {
     prefix: &'static str,
     alias: &'static str,
+    capacity: &'static str,
     slots: usize,
 }
 
 impl QueueKind {
-    /// The definition of its capacity.
+    /// The constant a run gives its capacity in.
     fn capacity(&self) -> String {
-        format!("{}Capacity", self.prefix)
+        self.capacity.to_string()
     }
 
     /// The event of no name, which a slot past the count holds.
@@ -2322,6 +2370,7 @@ ParentsEnterFirst ==
 #[cfg(test)]
 mod tests {
     use super::super::document_model::{self, Options};
+    use super::super::FormalError;
     use super::*;
     use crate::model::SCXMLModel;
     use crate::parser::SCXMLParser;
@@ -2733,12 +2782,17 @@ mod tests {
             "{flat}"
         );
         assert!(
-            flat.contains("\\* (docs/adr/0076): declared by sce:capacity.\n\\* @type: Int;\nQueueCapacity == 2\n"),
+            flat.contains(
+                "\\* (docs/adr/0076): 2, declared by sce:capacity; held in the slots s1..s2.\n\
+                 \\* The capacity of the delayed sends waiting: 1, declared by \
+                 sce:scheduler-capacity; held in the slots s1..s1.\n"
+            ),
             "{flat}"
         );
         assert!(
             flat.contains(
-                "declared by sce:scheduler-capacity.\n\\* @type: Int;\nDelayedCapacity == 1\n"
+                "CONSTANTS\n    \\* @type: Int;\n    QueueCapacity,\n    \\* @type: Int;\n    \
+                 DelayedCapacity\n\nASSUME QueueCapacity \\in 0..2 /\\ DelayedCapacity \\in 0..1\n"
             ),
             "{flat}"
         );
@@ -2753,7 +2807,6 @@ mod tests {
             definition(&flat, NO_OVERFLOW),
             "NoOverflow == ~internalQueue.over /\\ ~externalQueue.over /\\ ~delayed.over"
         );
-        assert_eq!(definition(&flat, NO_CAPACITY), "NoCapacity == 0");
         let code: String = flat
             .lines()
             .filter(|line| !line.trim_start().starts_with("\\*"))
@@ -2789,12 +2842,82 @@ mod tests {
         let bare = written(BARE).flat;
         assert!(
             bare.contains(
-                "\\* (docs/adr/0076): the document declares no sce:capacity: the runtime's \
-                 MAX_EVENT_QUEUE_DEPTH.\n\\* @type: Int;\nQueueCapacity == 64\n"
+                "\\* (docs/adr/0076): 64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document \
+                 declares no sce:capacity; held in the slots s1..s64.\n"
             ),
             "{bare}"
         );
-        assert!(bare.contains("\nDelayedCapacity == 32\n"), "{bare}");
+        assert!(
+            bare.contains("\nASSUME QueueCapacity \\in 0..64 /\\ DelayedCapacity \\in 0..32\n"),
+            "{bare}"
+        );
+        assert_eq!(
+            capacity_constants(written(BARE).tables.capacities),
+            "    QueueCapacity = 64\n    DelayedCapacity = 32\n"
+        );
+    }
+
+    /// A document whose runs are judged at a cutoff below its capacities is
+    /// written with as many slots as the cutoff asks: each queue's record and
+    /// the capacity a run may choose stop there, while the capacity the
+    /// document has is still named. Turns red if `Slots` stops narrowing the
+    /// records (`Capacities::held_in`), the `ASSUME` lets a run choose a
+    /// capacity past the slots, or a queue held in no slot or in more slots
+    /// than its capacity is written in place of being refused.
+    #[test]
+    fn a_queue_is_held_in_the_slots_its_cutoff_asks() {
+        let asked = |events: Option<usize>, delayed: Option<usize>| {
+            document_model::write(
+                &model_of(BARE),
+                "doc.scxml",
+                Options {
+                    slots: document_model::Slots { events, delayed },
+                    ..Options::default()
+                },
+            )
+        };
+        let cut = asked(Some(3), Some(1)).expect("a model");
+        let flat = &cut.flat;
+        assert!(
+            flat.contains(
+                "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event, s3: $event};\n  \
+                 @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};\n"
+            ),
+            "{flat}"
+        );
+        assert!(
+            flat.contains(
+                "64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no \
+                 sce:capacity; held in the slots s1..s3."
+            ),
+            "{flat}"
+        );
+        assert!(
+            flat.contains("\nASSUME QueueCapacity \\in 0..3 /\\ DelayedCapacity \\in 0..1\n"),
+            "{flat}"
+        );
+        assert!(!flat.contains("s4: $event"), "{flat}");
+        assert_eq!(
+            capacity_constants(cut.tables.capacities),
+            "    QueueCapacity = 3\n    DelayedCapacity = 1\n"
+        );
+        let refused = |events: Option<usize>, delayed: Option<usize>| match asked(events, delayed) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals.join("\n"),
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        let none = refused(Some(0), None);
+        assert!(
+            none.contains("the external queue is held in no slot, so no event is held"),
+            "{none}"
+        );
+        let past = refused(None, Some(33));
+        assert!(
+            past.contains(
+                "the delayed sends are held in 33 slots, past their capacity of 32, so a run \
+                 would hold events the runtime refuses"
+            ),
+            "{past}"
+        );
     }
 
     /// The configuration and each history's value are records of one flag a

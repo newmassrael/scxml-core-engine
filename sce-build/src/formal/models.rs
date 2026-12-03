@@ -938,10 +938,16 @@ pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
     None
 }
 
-/// What is wrong with TLC's answer to the promise of a run that takes a part out.
+/// What is wrong with TLC's answer to the promise of a run that takes a part
+/// out or goes against what the promise assumes. The run checks the promise
+/// alone ([`promise_only`]), so a violation TLC answers is the promise's: of
+/// a temporal property, or of safety where the promise is broken at a
+/// conjunct that asks a state predicate always to hold (`[]Agrees` of a
+/// document's `Refines`, docs/adr/0156, D17), which TLC checks as an
+/// invariant and names as one.
 pub fn promise_judged(run: &RunDecl, status: i32) -> Option<String> {
     match run.promise.as_deref() {
-        Some("broken") if status != tlc::LIVENESS => Some(format!(
+        Some("broken") if status != tlc::LIVENESS && status != tlc::SAFETY => Some(format!(
             "the promise is said to be broken, and TLC answered {status}"
         )),
         Some("kept") if status != tlc::HOLDS => Some(format!(
@@ -2189,12 +2195,17 @@ mod tests {
         assert!(judged(&violating, 0, "7 distinct states found").is_some());
     }
 
+    /// Turns red if a promise said broken is judged otherwise than by a
+    /// violation TLC answers, of a temporal property or of a conjunct it
+    /// checks as an invariant, or one said kept by a run that holds.
     #[test]
     fn a_promise_judged_against_what_it_says() {
         let broken = run(json!({"config": "c", "expect": "violates", "promise": "broken"}));
         let kept = run(json!({"config": "c", "expect": "violates", "promise": "kept"}));
         assert_eq!(promise_judged(&broken, 13), None);
+        assert_eq!(promise_judged(&broken, 12), None);
         assert!(promise_judged(&broken, 0).is_some());
+        assert!(promise_judged(&broken, 255).is_some());
         assert_eq!(promise_judged(&kept, 0), None);
         assert!(promise_judged(&kept, 13).is_some());
     }

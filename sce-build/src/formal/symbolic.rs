@@ -37,6 +37,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::apalache;
+use super::document_flat::NO_OVERFLOW;
 use super::models::{self, Model, RunDecl};
 use super::FormalError;
 
@@ -143,7 +144,8 @@ pub fn length_of(states: u64) -> Option<u32> {
 /// abstract module, which has no step of its own; and of one that names what
 /// Apalache reads, a key it does not know, a configuration that is not
 /// there, one that gives other constants than the run's, and an invariant
-/// the run does not check.
+/// the run does not check; and of a module Apalache reads that defines
+/// `NoOverflow` (a document's flat module), a run that does not check it.
 pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     let name = &model.module;
@@ -190,6 +192,26 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
                  executions Apalache checks"
             ));
         }
+        let run_path = formal.join(&run.config);
+        let module = symbolic.module(model);
+        // docs/adr/0156, D17: a document's flat module holds its queues in
+        // records of slots at a capacity the run chooses, and the run's
+        // behaviours are those of every larger capacity only where it finds
+        // no queue passing its own. Apalache is given the run's constants, so
+        // the run at the same capacity must be the one that finds it.
+        if defines(
+            &models::read(&formal.join(format!("{module}.tla"))),
+            NO_OVERFLOW,
+        ) && run_path.is_file()
+            && !models::invariants_of(&models::read(&run_path)).contains(NO_OVERFLOW)
+        {
+            problems.push(format!(
+                "{name}: {unit}: {module} holds its queues at the capacities its constants \
+                 give, and {} does not check {NO_OVERFLOW} at them, so no run finds that no \
+                 queue passes the capacities Apalache is given",
+                run.config
+            ));
+        }
         let path = formal.join(config);
         if !path.is_file() {
             continue;
@@ -201,7 +223,6 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
                 "{name}: {unit}: the configuration checks no invariant for Apalache to agree on"
             ));
         }
-        let run_path = formal.join(&run.config);
         if config == run.config || !run_path.is_file() {
             continue;
         }
@@ -228,6 +249,15 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
         }
     }
     problems
+}
+
+/// Whether `module`, the text of a module, defines the operator `name` of
+/// no argument at the start of a line.
+fn defines(module: &str, name: &str) -> bool {
+    module.lines().any(|line| {
+        line.strip_prefix(name)
+            .is_some_and(|rest| rest.trim_start().starts_with("=="))
+    })
 }
 
 /// What Apalache is asked of a symbolic run.
@@ -490,6 +520,57 @@ mod tests {
             );
         }
         assert_eq!(problems.len(), 4, "{problems:#?}");
+    }
+
+    /// A symbolic run of a module that holds its queues at the capacities its
+    /// constants give is of a run that checks `NoOverflow` at the same
+    /// constants (docs/adr/0156, D17). Turns red if a run that does not check
+    /// it passes, one that does is refused, or a line that only names the
+    /// operator is read as its definition.
+    #[test]
+    fn a_capacity_apalache_is_given_is_one_a_run_finds_no_queue_passing() {
+        let dir =
+            crate::formal::WorkDir::new("test-symbolic-capacity").expect("a working directory");
+        let put = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(name), text).expect("written");
+        };
+        put(
+            "MFlat.tla",
+            "---- MODULE MFlat ----\nNoOverflow == TRUE\nLegal == TRUE\n====\n",
+        );
+        put(
+            "M.cfg",
+            "SPECIFICATION Spec\nCONSTANTS\n    QueueCapacity = 1\nINVARIANTS\n    Legal\n    NoOverflow\n",
+        );
+        put(
+            "MBare.cfg",
+            "SPECIFICATION Spec\nCONSTANTS\n    QueueCapacity = 1\nINVARIANTS\n    Legal\n",
+        );
+        put(
+            "MFlat.cfg",
+            "CONSTANTS\n    QueueCapacity = 1\nINVARIANTS\n    Legal\n",
+        );
+        let checks = model(json!({"module": "M",
+            "runs": [{"config": "M.cfg", "expect": "holds", "states": 7}],
+            "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
+        assert_eq!(declared(&checks, dir.path()), Vec::<String>::new());
+        let bare = model(json!({"module": "M",
+            "runs": [{"config": "MBare.cfg", "expect": "holds", "states": 7}],
+            "symbolic": [{"run": "MBare.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
+        let problems = declared(&bare, dir.path());
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].starts_with(
+                "M: MFlat.cfg [symbolic]: MFlat holds its queues at the capacities its constants \
+                 give, and MBare.cfg does not check NoOverflow at them"
+            ),
+            "{problems:#?}"
+        );
+        assert!(defines("A == 1\nNoOverflow == TRUE\n", NO_OVERFLOW));
+        assert!(!defines(
+            "NoOverflowed == TRUE\n\\* NoOverflow == TRUE\n",
+            NO_OVERFLOW
+        ));
     }
 
     /// Turns red if Apalache's finding a violation, or not judging, passes as

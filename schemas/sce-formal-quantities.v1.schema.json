@@ -91,6 +91,16 @@
             "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
           },
           "description": "The features the document's machine is built with, where it carries feature conditions (ADR 0057): both models are of the variant they select, as `sce-codegen model --features` writes it, and the selection is held to the document's feature model as `generate --features` holds it; empty for the variant with no feature on. A document with feature conditions and no `features` has no model."
+        },
+        "queue_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The slots the TLA+ module holds the external queue, and the internal one, in, where fewer than the document's capacity, as its generation asks (`sce-codegen model --queue-slots`, docs/adr/0156, D17): a state of the JANI model is read as a state of the module over as many."
+        },
+        "delayed_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The slots the TLA+ module holds the delayed sends in, where fewer than the document's capacity (`sce-codegen model --delayed-slots`)."
         }
       }
     }
