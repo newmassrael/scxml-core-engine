@@ -2880,8 +2880,8 @@ mod tests {
         let flat = &cut.flat;
         assert!(
             flat.contains(
-                "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event, s3: $event};\n  \
-                 @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};\n"
+                "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event,\n                        \
+                 s3: $event};\n  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};\n"
             ),
             "{flat}"
         );
