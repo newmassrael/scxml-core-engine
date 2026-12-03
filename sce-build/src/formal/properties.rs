@@ -53,6 +53,7 @@ use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, Prop
 use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
 
+use super::document_flat::NO_OVERFLOW;
 use super::document_model::{
     self, event_value, push_substitutions, table_substitutions, tla_string, Binding, DocumentModel,
     Facts, Scope, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX, PARTS, SEMANTICS, VALUE_PARTS,
@@ -516,10 +517,18 @@ impl PropertiesModule {
             text.push_str(&format!("    {part} = TRUE\n"));
         }
         text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
+        // Past its capacity a queue of the machine's flat module is no longer
+        // Appendix D's (docs/adr/0156, D17), so every run checks that none is
+        // passed, beside what it checks: `super::verdicts` refuses a run that
+        // passes one, and answers nothing of the property it checked.
         match check {
-            Check::Invariant(name) => text.push_str(&format!("INVARIANT\n    {name}\n")),
-            Check::Property(name) => text.push_str(&format!("PROPERTY\n    {name}\n")),
-            Check::Nothing => {}
+            Check::Invariant(name) => {
+                text.push_str(&format!("INVARIANTS\n    {name}\n    {NO_OVERFLOW}\n"));
+            }
+            Check::Property(name) => text.push_str(&format!(
+                "INVARIANT\n    {NO_OVERFLOW}\nPROPERTY\n    {name}\n"
+            )),
+            Check::Nothing => text.push_str(&format!("INVARIANT\n    {NO_OVERFLOW}\n")),
         }
         text.push_str("CHECK_DEADLOCK FALSE\n");
         text
@@ -2968,9 +2977,10 @@ mod tests {
     }
 
     /// Turns red if a run is configured otherwise than over the exploration's
-    /// bounds and every part of Appendix D in, or if it gives a table or an
+    /// bounds and every part of Appendix D in, if it gives a table or an
     /// operator, which the machine's module substitutes into every instance
-    /// of the semantics itself.
+    /// of the semantics itself, or if a run of any kind does not check that
+    /// no queue passes its capacity.
     #[test]
     fn a_run_is_configured_over_the_tables_and_the_exploration() {
         let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
@@ -2982,13 +2992,23 @@ mod tests {
             "    ExitOneByOne = TRUE\n",
             "    FailureEndsBlock = TRUE\n",
             "    CutToTLC = TRUE\n",
-            "PROPERTY\n    Guarantee3\nCHECK_DEADLOCK FALSE\n",
+            "INVARIANT\n    NoOverflow\nPROPERTY\n    Guarantee3\nCHECK_DEADLOCK FALSE\n",
         ] {
             assert!(
                 config.contains(expected),
                 "missing {expected:?} in\n{config}"
             );
         }
+        let safe = written.config(Spec::Safe, Check::Invariant("Guarantee1"));
+        assert!(
+            safe.ends_with("INVARIANTS\n    Guarantee1\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"),
+            "{safe}"
+        );
+        let graph = written.config(Spec::Possible, Check::Nothing);
+        assert!(
+            graph.ends_with("INVARIANT\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"),
+            "{graph}"
+        );
         for given in [
             "Guard <-",
             "Execute <-",

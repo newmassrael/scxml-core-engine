@@ -75,6 +75,11 @@ pub(super) const QUEUES: [(&str, &str); 3] = [
 /// that would pass its capacity is a violation, never an event dropped.
 pub(crate) const NO_OVERFLOW: &str = "NoOverflow";
 
+/// The capacity of no slot, which a configuration gives the queues in place
+/// of theirs (`QueueCapacity <- NoCapacity`) to show that [`NO_OVERFLOW`] can
+/// fail: the first event put on a queue passes it.
+const NO_CAPACITY: &str = "NoCapacity";
+
 /// What a flat module is written with beside the tables.
 pub(super) struct Head<'a> {
     /// The module's name.
@@ -1564,6 +1569,12 @@ impl<'a> Flat<'a> {
              \\* @type: Bool;\n{NO_OVERFLOW} == {}\n\n",
             over.join(" /\\ ")
         ));
+        text.push_str(&format!(
+            "\\* A capacity of no slot, which a run gives the queues in place of theirs\n\
+             \\* (QueueCapacity <- {NO_CAPACITY}) to show that {NO_OVERFLOW} can fail: the first\n\
+             \\* event put on a queue passes it.\n\
+             \\* @type: Int;\n{NO_CAPACITY} == 0\n\n"
+        ));
         text
     }
 
@@ -2742,6 +2753,7 @@ mod tests {
             definition(&flat, NO_OVERFLOW),
             "NoOverflow == ~internalQueue.over /\\ ~externalQueue.over /\\ ~delayed.over"
         );
+        assert_eq!(definition(&flat, NO_CAPACITY), "NoCapacity == 0");
         let code: String = flat
             .lines()
             .filter(|line| !line.trim_start().starts_with("\\*"))

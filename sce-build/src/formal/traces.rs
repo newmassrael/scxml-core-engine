@@ -61,6 +61,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::apalache;
+use super::document_flat::NO_OVERFLOW;
 use super::document_model::{self, DOCUMENT_PREFIX};
 use super::models::{constants_of, files_with, listed, unknown_keys, Report};
 use super::properties::ARRIVAL_SETTLED;
@@ -196,10 +197,14 @@ pub fn constants_section(config_text: &str) -> String {
 
 /// The configuration a trace module is checked under: the constants of the
 /// model's own configuration, the trace module's initial predicate and
-/// next-state relation, and the invariant whose violation is the run accepted.
+/// next-state relation, the invariant whose violation is the run accepted,
+/// and the one whose violation is a queue of the model given more events
+/// than its capacity (docs/adr/0156, D17), past which no behaviour of the
+/// model is Appendix D's.
 pub fn trace_config(config_text: &str) -> String {
     format!(
-        "{}\nINIT TraceInit\nNEXT TraceNext\nINVARIANT {UNFINISHED}\nCHECK_DEADLOCK FALSE\n",
+        "{}\nINIT TraceInit\nNEXT TraceNext\nINVARIANTS\n    {UNFINISHED}\n    {NO_OVERFLOW}\n\
+         CHECK_DEADLOCK FALSE\n",
         constants_section(config_text)
     )
 }
@@ -448,6 +453,13 @@ pub fn first_unexplained(dot: &str) -> Option<usize> {
 pub fn judged(answer: &tlc::Answer) -> Judged {
     match answer.status {
         tlc::SAFETY if tlc::violated_invariants(&answer.output) == [UNFINISHED] => Judged::Accepted,
+        tlc::SAFETY if tlc::violated_invariants(&answer.output) == [NO_OVERFLOW] => {
+            Judged::NoVerdict(
+                "a behaviour of the run gives a queue more events than the capacity the model \
+                 holds, past which the model is not Appendix D's"
+                    .to_string(),
+            )
+        }
         tlc::HOLDS => match answer.graph.as_deref().and_then(first_unexplained) {
             Some(at) => Judged::RefusedAt(at),
             None => Judged::NoVerdict("TLC wrote no graph of the run's states".to_string()),
@@ -1435,7 +1447,7 @@ mod tests {
     fn a_trace_is_judged_under_the_constants_of_its_model_alone() {
         assert_eq!(
             trace_config(CONFIG),
-            "CONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n"
+            "CONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\nINIT TraceInit\nNEXT TraceNext\nINVARIANTS\n    TraceUnfinished\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"
         );
     }
 
@@ -1586,6 +1598,16 @@ mod tests {
             )),
             Judged::NoVerdict(_)
         ));
+        match judged(&answer(
+            tlc::SAFETY,
+            "Error: Invariant NoOverflow is violated.",
+            None,
+        )) {
+            Judged::NoVerdict(why) => {
+                assert!(why.contains("more events than the capacity"), "{why}")
+            }
+            other => panic!("a queue passed judges nothing of the run, not {other:?}"),
+        }
         let graph = "strict digraph DiskGraph {\n1 [label=\"/\\\\ traceCursor = 1\"]\n2 [label=\"/\\\\ traceCursor = 3\"]\n3 [label=\"/\\\\ traceCursor = 2\"]\n}";
         assert_eq!(first_unexplained(graph), Some(2));
         assert_eq!(
