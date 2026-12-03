@@ -7170,15 +7170,17 @@ fn rust_composed_payload(
 /// The Rust type one field of a typed record is generated as — an event
 /// schema's payload, or a host-run invocation's request or result.
 ///
-/// Owned field types resolve through the runtime's profile-resolving aliases
-/// so one emission compiles on both runtime profiles (the runtime owns the
-/// std-vs-heapless choice — single source of truth, like `StateChain`):
-///   - `bytes`  -> `SceBytes<CAP>` (`Vec<u8>` under std, allocator-free
-///     capacity-bounded `heapless::Vec<u8, CAP>` under no_std). CAP is
-///     the field's `sce:max-size` (default `BYTES_DEFAULT_MAX`).
-///   - `string` -> `SceString` (`String` under std, `heapless::String`
-///     under no_std) — never a bare `String`, which a no-alloc no_std
-///     target cannot resolve.
+/// Owned field types resolve through the runtime's types so one emission
+/// compiles on both runtime profiles:
+///   - `bytes`  -> `SceBytes<CAP, SceStorage>`, the portable byte string
+///     `BoundedList<u8, CAP, SceStorage>` in the storage its holder chooses
+///     (`Inline`, the CAP bytes in the value, or `Heap`, grown and never
+///     past CAP; docs/adr/0086, section 16.3). CAP is the field's
+///     `sce:max-size` (default `BYTES_DEFAULT_MAX`).
+///   - `string` -> `SceString`, the engine's event text (`String` under
+///     std, `heapless::String<MAX_EVENT_STRING_LEN>` under no_std; the
+///     runtime owns that choice, like `StateChain`) — never a bare
+///     `String`, which a no-alloc no_std target cannot resolve.
 ///
 /// Both deref to `[u8]` / `str`, so the payload's parts borrow them as the
 /// `&[u8]` / `&str` an `Actions` trait method takes (docs/adr/0124). Every other

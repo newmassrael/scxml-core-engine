@@ -987,7 +987,7 @@ fn forge_rust_algorithm_cobs_encode_runtime() {
 }
 
 /// The algorithm `long_run`, which returns the numbers below `count`: a list
-/// of 65536 numbers at most, 512 KiB inline (`heapless::Vec`).
+/// of 65536 numbers at most, 512 KiB inline (`BoundedList<u64, 65536, Inline>`).
 ///
 /// The document is written here rather than kept among the shared resources:
 /// the sweeps that generate every resource for every backend would meet C11's
@@ -1017,7 +1017,7 @@ const LONG_RUN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// A Rust algorithm writes the list it returns into a destination its caller
 /// holds, on the tier with no allocator too (docs/adr/0082): its frame does not
 /// grow with the list's bound. The list here is 65536 numbers, 512 KiB inline
-/// (`heapless::Vec`), and the call runs on a thread whose whole stack is
+/// (`BoundedList<u64, 65536, Inline>`), and the call runs on a thread whose whole stack is
 /// 128 KiB. An algorithm that built its list in its own frame and returned it by
 /// value, as Rust's did before, overflows that stack and aborts the test.
 #[test]
