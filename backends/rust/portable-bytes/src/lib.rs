@@ -185,8 +185,13 @@ mod list_storage {
         /// Append `value`, refused where the storage holds no more, or where it
         /// holds `bound`.
         fn push_within(&mut self, value: T, bound: usize) -> Result<(), CapacityExceeded>;
+        /// Hold the first `len` elements and drop the rest, each once, the
+        /// storage kept; nothing where it holds no more than `len`.
+        fn truncate_to(&mut self, len: usize);
         /// Hold no element, the storage kept.
-        fn clear_all(&mut self);
+        fn clear_all(&mut self) {
+            self.truncate_to(0);
+        }
         /// Take out the element at `at`, each element after it moved down one
         /// slot; `None`, the storage as it was, where `at` is not below the
         /// count.
@@ -303,15 +308,18 @@ mod list_storage {
             }
         }
 
-        fn clear_all(&mut self) {
+        fn truncate_to(&mut self, len: usize) {
             let held = self.len;
-            self.len = 0;
-            // SAFETY: the first `held` slots were initialised and are counted no
-            // more, so each is dropped once.
+            if len >= held {
+                return;
+            }
+            self.len = len;
+            // SAFETY: the slots from `len` to `held` were initialised and are
+            // counted no more, so each is dropped once.
             unsafe {
                 core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
-                    self.slots.as_mut_ptr().cast::<T>(),
-                    held,
+                    self.slots.as_mut_ptr().cast::<T>().add(len),
+                    held - len,
                 ));
             }
         }
@@ -586,15 +594,18 @@ mod list_storage {
             }
         }
 
-        fn clear_all(&mut self) {
+        fn truncate_to(&mut self, len: usize) {
             let held = self.len;
-            self.len = 0;
-            // SAFETY: the first `held` slots were initialised and are counted no
-            // more, so each is dropped once.
+            if len >= held {
+                return;
+            }
+            self.len = len;
+            // SAFETY: the slots from `len` to `held` were initialised and are
+            // counted no more, so each is dropped once.
             unsafe {
                 core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
-                    self.ptr.as_ptr(),
-                    held,
+                    self.ptr.as_ptr().add(len),
+                    held - len,
                 ));
             }
         }
@@ -717,6 +728,30 @@ pub type SceBytes<const N: usize, S> = BoundedList<u8, N, S>;
 impl<T: Clone, const N: usize, S: ListStorage> Clone for BoundedList<T, N, S> {
     fn clone(&self) -> Self {
         Self(self.0.duplicate())
+    }
+
+    /// The elements of `source` written into this list where it stands
+    /// (docs/adr/0175, D2): each element the two lists both hold is copied into
+    /// the one it replaces by the element's own `clone_from`, the elements past
+    /// `source`'s count are dropped and the rest appended. The storage is kept,
+    /// and no frame holds a copy of the list or of more than one element: what a
+    /// machine writes a list, a text or a record that holds one with when it
+    /// takes a whole value from a place of the same type.
+    fn clone_from(&mut self, source: &Self) {
+        let items = source.as_slice();
+        self.0.truncate_to(items.len());
+        let kept = self.as_slice().len();
+        for (held, item) in self.as_mut_slice().iter_mut().zip(items) {
+            held.clone_from(item);
+        }
+        let rest = &items[kept..];
+        self.0.grow_for(rest.len(), N);
+        for item in rest {
+            // `source` holds at most `N` elements, so no append is refused.
+            if self.0.push_within(item.clone(), N).is_err() {
+                break;
+            }
+        }
     }
 }
 
@@ -1060,6 +1095,13 @@ impl<const N: usize, S: ListStorage> Clone for SceString<N, S> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
+
+    /// The bytes of `source` written into this text where it stands, its
+    /// storage kept (as `BoundedList`'s `clone_from` writes a list): the text then holds
+    /// `source`'s bytes whole, which are UTF-8.
+    fn clone_from(&mut self, source: &Self) {
+        self.0.clone_from(&source.0);
+    }
 }
 
 /// Formatted as the text is, `"abc"`: a machine logs a text as it logs any
@@ -1371,6 +1413,120 @@ mod tests {
         written::<Inline>();
         #[cfg(feature = "alloc")]
         written::<Heap>();
+    }
+
+    /// docs/adr/0175, D2: a list copied into where it stands (`clone_from`)
+    /// holds what its source holds, in each storage, whether it held more
+    /// elements, fewer or as many. Each element both hold is copied into the one
+    /// it replaces, each source element past the count it held is cloned once,
+    /// each element past the source's count is dropped once, the storage is kept
+    /// where the source holds no more than the list did, and the source is left
+    /// as it was.
+    #[test]
+    fn a_list_copied_into_where_it_stands_holds_its_source() {
+        use core::cell::Cell;
+
+        /// How many times the elements of one list were cloned, copied into
+        /// one they replace, and dropped.
+        #[derive(Default)]
+        struct Counts {
+            cloned: Cell<usize>,
+            written: Cell<usize>,
+            dropped: Cell<usize>,
+        }
+
+        /// An element that counts its copies and its drops.
+        struct Counted<'c> {
+            value: u32,
+            counts: &'c Counts,
+        }
+
+        impl Clone for Counted<'_> {
+            fn clone(&self) -> Self {
+                self.counts.cloned.set(self.counts.cloned.get() + 1);
+                Self {
+                    value: self.value,
+                    counts: self.counts,
+                }
+            }
+
+            fn clone_from(&mut self, source: &Self) {
+                self.counts.written.set(self.counts.written.get() + 1);
+                self.value = source.value;
+            }
+        }
+
+        impl Drop for Counted<'_> {
+            fn drop(&mut self) {
+                self.counts.dropped.set(self.counts.dropped.get() + 1);
+            }
+        }
+
+        /// A list of `n` elements counted in `counts`, from `first` up.
+        fn list_of<S: ListStorage>(
+            n: usize,
+            first: u32,
+            counts: &Counts,
+        ) -> BoundedList<Counted<'_>, 4, S> {
+            let mut list = BoundedList::new();
+            for value in (first..).take(n) {
+                assert!(list.push(Counted { value, counts }).is_ok());
+            }
+            list
+        }
+
+        fn copied<S: ListStorage>(held: usize, from: usize) {
+            let counts = Counts::default();
+            let source_counts = Counts::default();
+            let mut list = list_of::<S>(held, 0, &counts);
+            let source = list_of::<S>(from, 10, &source_counts);
+            let storage = list.as_slice().as_ptr();
+            list.clone_from(&source);
+            assert!(
+                list.iter()
+                    .map(|c| c.value)
+                    .eq(source.iter().map(|c| c.value)),
+                "{held} elements copied into from {from}"
+            );
+            assert!(source.iter().map(|c| c.value).eq((10..).take(from)));
+            assert_eq!(counts.written.get(), held.min(from), "copied into in place");
+            assert_eq!(
+                source_counts.cloned.get(),
+                from.saturating_sub(held),
+                "appended"
+            );
+            assert_eq!(counts.dropped.get(), held.saturating_sub(from), "dropped");
+            assert_eq!(
+                source_counts.dropped.get(),
+                0,
+                "the source keeps its elements"
+            );
+            if from <= held {
+                assert_eq!(list.as_slice().as_ptr(), storage, "the storage is kept");
+            }
+        }
+
+        for (held, from) in [(3, 1), (1, 3), (2, 2), (0, 4), (4, 0)] {
+            copied::<Inline>(held, from);
+            #[cfg(feature = "alloc")]
+            copied::<Heap>(held, from);
+        }
+    }
+
+    /// A text copied into where it stands (`clone_from`) holds its source's
+    /// text whole, a shorter one and a longer one, in each storage.
+    #[test]
+    fn a_text_copied_into_where_it_stands_holds_its_source() {
+        fn copied<S: ListStorage>() {
+            let mut text = SceString::<8, S>::from_text("longer").expect("six of eight");
+            text.clone_from(&SceString::from_text("ab").expect("two of eight"));
+            assert_eq!(text.as_str(), "ab");
+            text.clone_from(&SceString::from_text("abcdefgh").expect("eight of eight"));
+            assert_eq!(text.as_str(), "abcdefgh");
+        }
+        copied::<Inline>();
+        #[cfg(feature = "alloc")]
+        copied::<Heap>();
     }
 
     #[cfg(feature = "alloc")]
