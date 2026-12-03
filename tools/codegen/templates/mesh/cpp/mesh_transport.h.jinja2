@@ -4805,6 +4805,28 @@ struct TransportRouter {
             []() noexcept {}));
 {% endif %}
 {% endif %}
+{% if "https" in transport_types %}
+{% if open %}
+        // docs/adr/0181, D3: this machine runs as an instance of an open
+        // machine, named by the id its host gives it and keeps. With no id,
+        // or one the server would refuse, every exchange would post under a
+        // name no instance has, so the router does not start.
+        if (!https_host_.instance || !SCE::Mesh::Https::isInstanceId(*https_host_.instance)) {
+            SCE_LOG_ERROR("Mesh machine '{{ machine_name }}' runs as an instance of an open machine, and its host "
+                          "gave it no instance id to post under");
+            shutdown();
+            return false;
+        }
+{% else %}
+        // docs/adr/0181, D3: this machine runs once, so an instance id its
+        // host gives it names an instance the deployment never declared.
+        if (https_host_.instance) {
+            SCE_LOG_ERROR("Mesh machine '{{ machine_name }}' runs once, and its host gave it an instance id");
+            shutdown();
+            return false;
+        }
+{% endif %}
+{% endif %}
 {% for target in targets if target.state.kind == "https" %}
         // docs/adr/0107, D2: the client of the https binding to
         // {{ target.target }}. It polls with the binding's hold so a send of the
@@ -4877,6 +4899,16 @@ struct TransportRouter {
                     (void)route_send("{{ target.target }}", request);
                 }
             };
+{% if open %}
+            // docs/adr/0181, D9: a fence ends the incarnation this instance
+            // held. What the server had not acknowledged of it is told and let
+            // go of here, while the client holds the answer of the fence, so
+            // the restart of the next incarnation sends none of it again.
+            https_events.fenced = [this](std::vector<SCE::Mesh::MeshEnvelope> unacknowledged) {
+                onHttpsFenced("{{ target.target | replace("#", "") }}", {{ target.target_snake }}_waiting_,
+                              unacknowledged);
+            };
+{% endif %}
             {{ target.target_snake }}_https_ = std::make_unique<SCE::Mesh::Https::Client>(
                 std::move(https_config), https_host_, std::move(https_events));
             if (!{{ target.target_snake }}_https_->start()) {
@@ -5344,16 +5376,25 @@ struct TransportRouter {
             }
             return send_to_{{ target.target_snake }}(*dds_endpoint, env);
 {% elif target.state.kind == "https" %}
+{% set leaving = "stamped" if open else "env" %}
+{% if open %}
+            // docs/adr/0181, D8: every envelope an instance sends names the
+            // instance it was sent as (envelope key 21), as the Rust router's
+            // does once it speaks as one (`Router::speak_as_instance`); the
+            // server holds that pair to the one its exchanges post under.
+            SCE::Mesh::MeshEnvelope stamped = env;
+            stamped.instance = https_host_.instance;
+{% endif %}
             // SCE_MESH.md section 22.4: a request is kept as it leaves, for
             // the server to be asked again should it start without the reply.
-            if (env.pattern == SCE::Mesh::PatternKind::RpcRequest) {
+            if ({{ leaving }}.pattern == SCE::Mesh::PatternKind::RpcRequest) {
                 {{ target.target_snake }}_waiting_.record(
-                    env, [this](const SCE::Mesh::MeshEnvelope& request) { return httpsRequestWaits(request); });
+                    {{ leaving }}, [this](const SCE::Mesh::MeshEnvelope& request) { return httpsRequestWaits(request); });
             }
 {% if machine_outbound_buffer %}
             // SCE_MESH.md section 10.10: held until the client's first
             // exchange answered `200`, then released to its outbox.
-            return {{ target.target_snake }}_outbound_.admit(env);
+            return {{ target.target_snake }}_outbound_.admit({{ leaving }});
 {% else %}
             // Queued for the client's next send; an answered exchange is
             // what delivers it, and the client raises section 16.7 row 2
@@ -5361,7 +5402,7 @@ struct TransportRouter {
             if (!{{ target.target_snake }}_https_) {
                 return false;  // init() has not built the client
             }
-            return {{ target.target_snake }}_https_->send(env);
+            return {{ target.target_snake }}_https_->send({{ leaving }});
 {% endif %}
 {% endif %}
         }
@@ -5532,6 +5573,52 @@ struct TransportRouter {
         }
         return false;
     }
+{% if open %}
+
+    /// What the server of the https binding to `peer_name` had not
+    /// acknowledged when it fenced this instance (docs/adr/0181, D9;
+    /// SCE_MESH.md section 16.7 row 20), each envelope told once: a request
+    /// that still waits with the id its reply is correlated by, its
+    /// correlation forgotten as row 5 forgets one, and any envelope but a
+    /// request with its `envelope_id`. A request that no longer waits was
+    /// answered or cancelled before, and nothing waits on it. Each is let go
+    /// of among the requests `waiting` keeps, before this returns and so
+    /// before the client takes in a later answer: the restart of the next
+    /// incarnation sends none of them again. A request the router held back
+    /// from the client never left, and goes under the next incarnation.
+    void onHttpsFenced(const char* peer_name, SCE::Mesh::Https::WaitingRequests& waiting,
+                       const std::vector<SCE::Mesh::MeshEnvelope>& unacknowledged) {
+        for (const auto& left : unacknowledged) {
+            SCE::Mesh::CommunicationError err;
+            err.reason = ::SCE::Mesh::ReasonCode::OutcomeUnknown;
+            err.target = peer_name;
+            err.transport = "https";
+            if (left.pattern == SCE::Mesh::PatternKind::RpcRequest) {
+                if (!httpsRequestWaits(left)) {
+                    waiting.letGo(left.id);
+                    continue;
+                }
+{% if has_mesh_rpc.v %}
+                if (left.invoke_id) {
+                    (void)invoke_correlation_.handleCancel(*left.invoke_id);
+                    err.invoke_id = SCE::uuid::to_string(*left.invoke_id);
+                }
+{% endif %}
+                if (left.correlation_id) {
+                    std::lock_guard<std::mutex> lock(correlation_mutex_);
+                    pending_rpcs_.erase(CorrelationKey{*left.correlation_id});
+                    if (!err.invoke_id) {
+                        err.invoke_id = SCE::uuid::to_string(*left.correlation_id);
+                    }
+                }
+            } else {
+                err.envelope_id = left.id;
+            }
+            waiting.letGo(left.id);
+            raiseCommunicationError(std::move(err));
+        }
+    }
+{% endif %}
 
     /// Inbound entry point for every https client on this router: each
     /// envelope of the mailbox the server keeps for this machine, once, in

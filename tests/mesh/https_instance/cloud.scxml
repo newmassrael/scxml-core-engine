@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The server of tests/mesh/https_instance/phone.scxml, which takes what
+     the phone sends. Only the Rust host core serves an open machine, so no
+     C++ router is generated for it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="cloud" initial="serving">
+  <state id="serving">
+    <transition event="note" target="serving"/>
+    <transition event="service.request.look" target="serving"/>
+  </state>
+</scxml>

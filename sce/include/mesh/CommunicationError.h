@@ -146,8 +146,9 @@ inline constexpr std::array<ReasonCode, 20> kReasonCodeTable = {{
     // 20: an instance of an open machine (docs/adr/0113, D4) was fenced:
     // its server answered an exchange made under the incarnation it held
     // `412`, so what it waited on may or may not have taken effect. Raised
-    // on the dialing side by the Rust host core's https client, the one core
-    // that carries an instance; no C++ site raises it.
+    // on the dialing side by the Rust host core's router and by the generated
+    // C++ router of an instance (docs/adr/0181, D9), once for each envelope
+    // its https client tells it the server had not acknowledged.
     ReasonCode::OutcomeUnknown,
 }};
 

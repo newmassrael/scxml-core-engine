@@ -1,0 +1,19 @@
+# The phone runs as an open set of instances (docs/adr/0113, D1) and dials
+# its server over https; the C++ router of one instance is generated from
+# this, and the server's is not (docs/adr/0181, D8).
+version: "1.0"
+topology:
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        instances: open
+        members: { lease_ms: 2592000000, provisional_ms: 60000, max_instances: 200 }
+        bindings:
+          "#cloud": { transport: https, url: "https://cloud.example/api", authenticator: bearer, hold_ms: 9000 }
+  datacenter:
+    machines:
+      cloud:
+        source: cloud.scxml
+        bindings:
+          "#phone": { transport: https, listen: "0.0.0.0:8443", authenticator: bearer, mailbox: 64 }

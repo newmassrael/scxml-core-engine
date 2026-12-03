@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The machine of the generated C++ router of an instance of an open
+     machine (docs/adr/0181, step 6): a request to its server, whose reply it
+     waits for, and a notice that asks for nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="phone" initial="idle">
+  <state id="idle">
+    <transition event="look" target="waiting">
+      <send target="#cloud" event="note"/>
+      <send target="#cloud" event="service.request.look"/>
+    </transition>
+  </state>
+  <state id="waiting">
+    <transition event="service.response.look" target="idle"/>
+  </state>
+</scxml>

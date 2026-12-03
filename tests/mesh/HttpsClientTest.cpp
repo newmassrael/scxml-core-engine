@@ -730,6 +730,23 @@ TEST(HttpsWaitingRequests, KeepsWhatStillWaitsInOrderAndOnce) {
     EXPECT_EQ(left[1].id[0], 4);
 }
 
+// docs/adr/0181, D9: a request a fence ended is let go of whatever its router
+// says of it, so no restart sends it again; one of another id stays, and an
+// id that is kept by none changes nothing. Red if letGo lets go of the wrong
+// request, or of none.
+TEST(HttpsWaitingRequests, AFencedRequestIsLetGoOfThoughItStillWaits) {
+    Https::WaitingRequests kept;
+    const Https::WaitingRequests::Waits waits = [](const MeshEnvelope &) { return true; };
+    kept.record(requestTagged(1), waits);
+    kept.record(requestTagged(2), waits);
+    kept.letGo(requestTagged(1).id);
+    kept.letGo(requestTagged(9).id);
+    const auto waiting = kept.stillWaiting(waits);
+    ASSERT_EQ(waiting.size(), 1u);
+    EXPECT_EQ(waiting[0].id[0], 2);
+    EXPECT_EQ(kept.size(), 1u);
+}
+
 TEST(HttpsClient, ASendIsCarriedInARequestBodyAndTakenIn) {
     Kit::Mailbox mailbox(Kit::MailboxOptions{"phone", "token", 2000ms, 1u << 20});
     Kit::LoopbackTransport transport(mailbox);

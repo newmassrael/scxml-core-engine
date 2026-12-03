@@ -1,0 +1,16 @@
+# The phone of deploy_open.yaml as a machine that runs once: its router
+# refuses an instance id its host gives it (docs/adr/0181, D3).
+version: "1.0"
+topology:
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        bindings:
+          "#cloud": { transport: https, url: "https://cloud.example/api", authenticator: bearer, hold_ms: 9000 }
+  datacenter:
+    machines:
+      cloud:
+        source: cloud.scxml
+        bindings:
+          "#phone": { transport: https, listen: "0.0.0.0:8443", authenticator: bearer, mailbox: 64 }

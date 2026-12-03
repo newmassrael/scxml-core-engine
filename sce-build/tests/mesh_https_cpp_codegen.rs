@@ -12,7 +12,10 @@
 // inbound path with the reply admission the other addressed transports
 // share, and the binding's retry policy is the client's rather than a
 // RetryingDispatcher wrapped around a send that only queues. The side that
-// accepts is refused by name, since the C++ router has no server for it.
+// accepts is refused by name, since the C++ router has no server for it. The
+// router of an open machine runs as an instance (docs/adr/0181, D8 and D9):
+// it starts under its host's instance id, names it in what it sends, and
+// tells its machine of a fence.
 
 use std::fs;
 use std::io::Write;
@@ -279,6 +282,108 @@ fn a_mesh_rpc_invoke_waits_while_its_correlation_entry_is_live() {
         .contains("if (request.invoke_id && invoke_correlation_.contains(*request.invoke_id)) {"));
     assert!(code.contains("motor_waiting_.record("));
     assert!(code.contains("https_events.restarted = [this]() {"));
+}
+
+/// The machine lines that make brake an instance of an open machine (docs/adr/0113, D1 and D4).
+const OPEN: &str =
+    "        instances: open\n        members: { lease_ms: 2592000000, provisional_ms: 60000, max_instances: 200 }\n";
+
+/// docs/adr/0181, D3 and D8: the router of an open machine starts only under an instance id its
+/// host gave it, one the server would take, and the router of a machine that runs once refuses
+/// one; either refuses before any client starts. Red if the check leaves init(), follows the
+/// client's start, or is written for the wrong kind of machine.
+#[test]
+fn an_instance_router_starts_only_under_an_instance_id_its_host_gave() {
+    let open = generate("instance-id", DIALING, OPEN).expect("an open machine generates for C++");
+    let check = open
+        .find("if (!https_host_.instance || !SCE::Mesh::Https::isInstanceId(*https_host_.instance)) {")
+        .expect("an open machine's router asks for an instance id");
+    let start = open
+        .find("motor_https_->start()")
+        .expect("the client starts");
+    assert!(check < start, "the id is judged before the client starts");
+    assert!(!open.contains("if (https_host_.instance) {"));
+
+    let closed =
+        generate("no-instance-id", DIALING, "").expect("a dialing https binding generates");
+    let refusal = closed
+        .find("if (https_host_.instance) {")
+        .expect("a machine that runs once refuses an instance id");
+    let start = closed
+        .find("motor_https_->start()")
+        .expect("the client starts");
+    assert!(
+        refusal < start,
+        "the id is refused before the client starts"
+    );
+    assert!(!closed.contains("isInstanceId"));
+}
+
+/// docs/adr/0181, D8: every envelope an instance sends names it (envelope key 21), as the Rust
+/// router's does once it speaks as one, and what is kept to ask again is what left. A machine that
+/// runs once sends its envelopes as they are. Red if the stamp is dropped, or a send or the
+/// request kept bypasses it.
+#[test]
+fn an_instance_stamps_every_envelope_it_sends_with_its_id() {
+    let open =
+        generate("instance-stamp", DIALING, OPEN).expect("an open machine generates for C++");
+    assert!(open.contains("stamped.instance = https_host_.instance;"));
+    assert!(open.contains("return motor_https_->send(stamped);"));
+    assert!(open.contains("stamped, [this](const SCE::Mesh::MeshEnvelope& request)"));
+    assert!(!open.contains("return motor_https_->send(env);"));
+
+    let buffered = generate(
+        "instance-stamp-buffer",
+        DIALING,
+        &format!("{OPEN}        outbound_buffer:\n          max_pending_per_target: 8\n"),
+    )
+    .expect("an open machine with an outbound buffer generates for C++");
+    assert!(buffered.contains("return motor_outbound_.admit(stamped);"));
+
+    let closed = generate("closed-stamp", DIALING, "").expect("a dialing https binding generates");
+    assert!(!closed.contains("stamped.instance"));
+    assert!(closed.contains("return motor_https_->send(env);"));
+}
+
+/// docs/adr/0181, D9: a fence reaches the router while the client holds its answer, and the router
+/// tells row 20 for each envelope the server had not acknowledged, forgets the correlation of a
+/// request still waiting and lets go of each before it returns, so the next incarnation's restart
+/// sends none again. A machine that runs once is told no fence. Red if the handler is not wired,
+/// raises another row, or lets go of a request after it is told.
+#[test]
+fn a_fence_tells_row_twenty_and_lets_go_of_what_it_ended() {
+    let open =
+        generate("instance-fence", DIALING, OPEN).expect("an open machine generates for C++");
+    assert!(open.contains(
+        "https_events.fenced = [this](std::vector<SCE::Mesh::MeshEnvelope> unacknowledged) {"
+    ));
+    assert!(open.contains("onHttpsFenced(\"motor\", motor_waiting_,"));
+    let entry = open
+        .find(
+            "void onHttpsFenced(const char* peer_name, SCE::Mesh::Https::WaitingRequests& waiting,",
+        )
+        .expect("the router's handler of a fence");
+    let handler = &open[entry..];
+    let end = handler.find("\n    }\n").expect("the handler's end");
+    let handler = &handler[..end];
+    assert!(handler.contains("err.reason = ::SCE::Mesh::ReasonCode::OutcomeUnknown;"));
+    assert!(handler.contains("pending_rpcs_.erase(CorrelationKey{*left.correlation_id});"));
+    assert!(handler.contains("err.envelope_id = left.id;"));
+    let let_go = handler
+        .rfind("waiting.letGo(left.id);")
+        .expect("each envelope told is let go of");
+    let raised = handler
+        .find("raiseCommunicationError(std::move(err));")
+        .expect("each is told");
+    assert!(let_go < raised, "let go of before the machine is told");
+
+    let invoking = generate_brake("instance-fence-invoke", BRAKE_INVOKE_SCXML, DIALING, OPEN)
+        .expect("an open machine with a mesh-rpc invoke generates for C++");
+    assert!(invoking.contains("(void)invoke_correlation_.handleCancel(*left.invoke_id);"));
+
+    let closed = generate("closed-fence", DIALING, "").expect("a dialing https binding generates");
+    assert!(!closed.contains("https_events.fenced"));
+    assert!(!closed.contains("onHttpsFenced"));
 }
 
 #[test]

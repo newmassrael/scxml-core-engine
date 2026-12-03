@@ -18,6 +18,11 @@
 #       The client's core held to the Rust core's trace
 #       (tests/mesh/https_client_core_corpus.json, docs/adr/0181 D7), on
 #       libsodium for the runs that sign and verify: where the build found it.
+#   mesh_https_instance_open_router_verification
+#   mesh_https_instance_closed_router_verification
+#       The generated router of an instance of an open machine (docs/adr/0181
+#       D3, D8 and D9), and of the same machine running once, with its client
+#       over a transport the test scripts: every platform.
 #   mesh_https_signature_verification
 #       The client's message signatures (mesh/transports/HttpsSignature.h,
 #       docs/adr/0109 D9) against a signing server in this process, on
@@ -98,6 +103,45 @@ target_compile_definitions(mesh_https_fresh_step_test
 )
 apply_sce_test_policies(mesh_https_fresh_step_test)
 add_test(NAME mesh_https_fresh_step_verification COMMAND mesh_https_fresh_step_test)
+
+# The generated router of `phone` (tests/mesh/https_instance), once as an
+# instance of an open machine and once as a machine that runs once: one source
+# against the router each deploy generates, with SCE_HTTPS_INSTANCE_CLOSED for
+# the second (docs/adr/0181, D3, D8 and D9).
+foreach(_SCE_HTTPS_PHONE open closed)
+    set(_SCE_HTTPS_PHONE_OUT "${CMAKE_CURRENT_BINARY_DIR}/mesh_https_instance_${_SCE_HTTPS_PHONE}_generated")
+    sce_mesh_fixture_generations(_SCE_HTTPS_PHONE_HEADERS
+        OUTPUT_DIR "${_SCE_HTTPS_PHONE_OUT}"
+        MACHINES phone
+        SOURCE_DIR "${MESH_TEST_DIR}/https_instance"
+        DEPLOY "${MESH_TEST_DIR}/https_instance/deploy_${_SCE_HTTPS_PHONE}.yaml"
+        LABEL "Mesh https instance (${_SCE_HTTPS_PHONE})")
+    add_executable(mesh_https_instance_${_SCE_HTTPS_PHONE}_test
+        ${MESH_TEST_DIR}/HttpsInstanceRouterTest.cpp
+        ${_SCE_HTTPS_PHONE_HEADERS}
+    )
+    target_include_directories(mesh_https_instance_${_SCE_HTTPS_PHONE}_test
+        PRIVATE
+            ${CMAKE_SOURCE_DIR}/sce/include
+            "${_SCE_HTTPS_PHONE_OUT}"
+            ${MESH_TEST_DIR}
+    )
+    target_link_libraries(mesh_https_instance_${_SCE_HTTPS_PHONE}_test
+        PRIVATE
+            sce_base
+            sce_mesh_common
+            Threads::Threads
+            GTest::gtest_main
+    )
+    if(_SCE_HTTPS_PHONE STREQUAL "closed")
+        target_compile_definitions(mesh_https_instance_closed_test PRIVATE SCE_HTTPS_INSTANCE_CLOSED)
+    endif()
+    target_compile_features(mesh_https_instance_${_SCE_HTTPS_PHONE}_test PRIVATE cxx_std_17)
+    apply_sce_test_policies(mesh_https_instance_${_SCE_HTTPS_PHONE}_test)
+    add_test(NAME mesh_https_instance_${_SCE_HTTPS_PHONE}_router_verification
+             COMMAND mesh_https_instance_${_SCE_HTTPS_PHONE}_test)
+    set_tests_properties(mesh_https_instance_${_SCE_HTTPS_PHONE}_router_verification PROPERTIES TIMEOUT 60)
+endforeach()
 
 # The client's message signatures (docs/adr/0109, D9): RFC 9421's Ed25519
 # example, the request vector the Rust server verifies, and a client under

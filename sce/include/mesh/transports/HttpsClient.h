@@ -349,6 +349,18 @@ public:
         return waiting;
     }
 
+    /// Let go of the request whose envelope id is `id`, whatever its router
+    /// says of it: a fence ended it with an outcome that cannot be known
+    /// (docs/adr/0181, D9), and it is never sent again. Nothing when no
+    /// request of that id is kept.
+    void letGo(const std::array<std::uint8_t, 16> &id) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        requests_.erase(
+            std::remove_if(requests_.begin(), requests_.end(),
+                           [&id](const std::shared_ptr<const MeshEnvelope> &kept) { return kept->id == id; }),
+            requests_.end());
+    }
+
     /// How many requests are kept, waiting or not yet let go.
     std::size_t size() const {
         std::lock_guard<std::mutex> lock(mutex_);
