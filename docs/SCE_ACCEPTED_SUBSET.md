@@ -2361,10 +2361,10 @@ no typed interpretation or are explicitly excluded:
   which judges attribute values — measured 2026-09-24, an expression
   compared with `99999999999999999999999` checked clean.
 
-### §3.4.1 The forge expression vocabulary — sixteen names
+### §3.4.1 The forge expression vocabulary — twenty-one names
 
 A forge expression (`expr=` on an `sce:kind` document's `<data>`, and every
-expression of a `datamodel="sce-static"` statechart) may call exactly sixteen
+expression of a `datamodel="sce-static"` statechart) may call exactly twenty-one
 names without the document registering them:
 
 | Name | What it does |
@@ -2375,6 +2375,11 @@ names without the document registering them:
 | `floor(x)` | largest whole number not greater than `x`, **toward −∞** |
 | `matches(t, r)` | whether the whole of the `string` `t` is in the language of the I-Regexp `r` (RFC 9485; RFC 9535 section 2.4.6), a `bool` (docs/adr/0149, D1) |
 | `search(t, r)` | whether some part of `t` is, the text around it any well-formed text (RFC 9535 section 2.4.7), a `bool` |
+| `nfc(t)` | the NFC of the `string[B]` `t` by the pinned Unicode data, a `string[3B]` (docs/adr/0149, D5) |
+| `is_nfc(t)` | whether `t` is in NFC, a `bool` |
+| `nfkc(t)` | the NFKC of `t`, a `string[11B]`: eleven is the largest growth of a text under NFKC at the pin, read from its data (docs/adr/0188, D1 and D6) |
+| `is_nfkc(t)` | whether `t` is in NFKC, a `bool` |
+| `is_stabilized(t)` | whether no code point of `t` is unassigned at the pin, a noncharacter excepted, so that no later version normalises it otherwise, a `bool` (docs/adr/0188, D2) |
 | `wrappingAdd(a, b)`, `wrappingSub(a, b)`, `wrappingMul(a, b)`, `wrappingNeg(a)` | the exact result modulo 2^W of the operands' one integer type (docs/adr/0063) |
 | `saturatingAdd(a, b)`, `saturatingSub(a, b)`, `saturatingMul(a, b)`, `saturatingNeg(a)` | the exact result held to that type's bounds; `saturatingNeg` of a signed type only |
 | `max(a, b)`, `min(a, b)` | the greater and the lesser of two values of the operands' one integer type, which is one of them (added 2026-11-29) |
@@ -2397,7 +2402,18 @@ takes time linear in the text. `sce-codegen --limit` moves either bound. Every
 other lane and the Interpreter refuse a call of either by name
 (docs/adr/0149, D6).
 
-The sixteen are declared before any document. A call of one of them is the
+`nfc`, `is_nfc`, `nfkc`, `is_nfkc` and `is_stabilized` read the Unicode data
+`unicode/pin.toml` names, and a unit that calls one asserts when it is
+compiled that its runtime holds that version. A normal form of a text is
+written into storage of the text's bound times the form's growth, so a store
+into a place that large is proven and one into a smaller place is a checked
+store; a normal form of a text with no bound is refused as
+`expression/unsupported-construct`, naming the subexpression that has none
+(docs/adr/0188, D6). The Rust lane serves the five; every other lane and the
+Interpreter refuse a call of one by name, as `expression/unsupported-construct`
+(docs/adr/0188, D5). Amended by: ADR 0188 (D1, D2, D5 and D6).
+
+The twenty-one are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
 `<sce:helper>` the document declares under one of these names could never be
 called, and is refused where it is declared as `validation/duplicate-id`

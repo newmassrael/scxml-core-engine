@@ -10,6 +10,10 @@
   heap and which only `sce-build` turns on, it gains union, intersection, difference, concatenation, the closure of
   prefixes, a witness text, the test of a read past a token's end, CFL-reachability and the image of a language under
   a finite transducer, with the subset construction over bytes that concatenation and the image need.
+- Amended by: ADR 0188 (2026-12-04, accepted): `nfc` and `is_nfc` are built under D5, D6 and D6a, and `nfkc`,
+  `is_nfkc` and `is_stabilized` join them under the same decisions. `nfkc` of a `string[B]` is a `string[11B]`:
+  eleven is the largest growth of a text under NFKC at the pin, read from its data and held by the pin's conformance
+  data, not a bound the Stability Policy keeps. "Not in scope" loses NFKC.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0149" line in the landing that moves it):
   `SCE_FORGE.md` §3.4 (the row of regular expression literals keeps its refusal and changes its reason; the vocabulary
   gains `matches`, `search`, `regexp`, `nfc` and `is_nfc`); `docs/SCE_ACCEPTED_SUBSET.md` (the type `regexp[N]`, the
@@ -275,8 +279,8 @@ value at one input is not one the model claims. D7's tests hold the code to the 
 - A schema field that declares a regular expression its decode holds a text to (XSD's `pattern` facet): it changes
   every codec of every lane and the grammar a model is held to (ADR 0087), and is a record of its own when one needs
   it.
-- Captures, replacement and the position of a match; flags; NFD, NFKC and NFKD; grapheme clusters (UAX #29); case
-  folding.
+- Captures, replacement and the position of a match; flags; NFD and NFKD (NFKC: ADR 0188); grapheme clusters
+  (UAX #29); case folding.
 - `matches`, `search`, `nfc` and `is_nfc` on any other lane.
 
 ## Consequences
