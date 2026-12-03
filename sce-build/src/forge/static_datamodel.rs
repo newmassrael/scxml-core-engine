@@ -386,6 +386,7 @@ pub fn check(
         lift_schemas: &model.imported_records,
         type_scope: crate::forge::value_path::statechart_scope(model),
         text_templates: &model.imported_text_templates,
+        text_codecs: &model.imported_text_codecs,
         enum_documents: &model.enum_documents.by_alias,
     };
     // Every record variable's fields, readable everywhere; a transition adds
@@ -1695,6 +1696,9 @@ struct Judge<'a> {
     /// `<sce:render>` renders (docs/adr/0087, section 3.1, item 6).
     text_templates:
         &'a std::collections::BTreeMap<String, crate::forge::text_template::ImportedTextTemplate>,
+    /// The text codecs the document imports, by alias: what a
+    /// `<sce:lift codec>` reads a text by (docs/adr/0163, D12).
+    text_codecs: &'a std::collections::BTreeMap<String, crate::forge::text_lift::ImportedTextCodec>,
     /// The enum documents the document imports, by alias: what tells a value of
     /// an enum hole's enum from a value of another document's.
     enum_documents:
@@ -3656,6 +3660,7 @@ impl<'a> Judge<'a> {
     /// `path` holds. Each refusal is placed on the attribute that breaks it.
     fn lift(&self, ctx: &TypeCtx<'_>, action: &Action) -> Result<(), Located<ForgeError>> {
         use crate::forge::error::ValidationError;
+        use crate::forge::value_type::ValueType;
         let located = |error: ForgeError, attr: &str| {
             let spelling = action.spellings.get(attr);
             Located::new(
@@ -3673,95 +3678,175 @@ impl<'a> Judge<'a> {
                 .unwrap_or_default()
         };
 
-        // The schema: an event schema the document imports, or a union it
-        // imports, whose value a lift puts into a union variable whole
-        // (docs/adr/0092, section 6.1 item 5). A backend that holds no union
-        // variable refuses the location's variable by its own name.
-        let schema = action.lift_schema.trim();
-        let union = self.type_scope.unions.contains_key(schema);
-        if !union && !self.lift_schemas.contains_key(schema) {
-            return Err(located(
-                ValidationError::InvalidAttribute {
-                    element: "<sce:lift>".to_string(),
-                    attr: "schema".to_string(),
-                    value: schema.to_string(),
-                    allowed: self
-                        .lift_schemas
-                        .keys()
-                        .chain(self.type_scope.unions.keys())
-                        .cloned()
-                        .collect(),
+        // What reads the text: the grammar of an imported text codec
+        // (docs/adr/0163, D12), or an event schema or a union the document
+        // imports (docs/adr/0087, section 2.1); the parser refused a lift that
+        // names both.
+        let codec_alias = action.lift_codec.trim();
+        let text_codec = if codec_alias.is_empty() {
+            None
+        } else {
+            match self.text_codecs.get(codec_alias) {
+                Some(imported) => Some(imported),
+                None => {
+                    return Err(located(
+                        ValidationError::InvalidAttribute {
+                            element: "<sce:lift>".to_string(),
+                            attr: "codec".to_string(),
+                            value: codec_alias.to_string(),
+                            allowed: self.text_codecs.keys().cloned().collect(),
+                        }
+                        .into(),
+                        "codec",
+                    ))
                 }
-                .into(),
-                "schema",
-            ));
-        }
-        // A schema one of whose fields holds a list or a record is read as any
-        // other is (docs/adr/0087, "Landing order" item 8): its depth and its
-        // longest pointer are the type's, below. Whether a backend holds the
-        // variable it is lifted into is the one table of what each lowers
-        // ([`crate::forge::event_schema_check::ComposedLowering::records`]),
-        // which refuses it by name where it does not.
-
-        // The location: a variable of the record or the union, or of an
-        // optional one.
-        let location = action.location.trim();
-        let kind = if union { "union" } else { "record" };
-        let wanted = format!("{kind}:{schema} or optional<{kind}:{schema}>");
-        let union_alias = |t: &crate::forge::model::AlgorithmValueType| -> Option<String> {
-            match t {
-                crate::forge::model::AlgorithmValueType::Union { alias } => Some(alias.clone()),
-                crate::forge::model::AlgorithmValueType::Scalar(_)
-                | crate::forge::model::AlgorithmValueType::Text { .. }
-                | crate::forge::model::AlgorithmValueType::Bytes { .. }
-                | crate::forge::model::AlgorithmValueType::Optional { .. }
-                | crate::forge::model::AlgorithmValueType::Record { .. }
-                | crate::forge::model::AlgorithmValueType::List { .. }
-                | crate::forge::model::AlgorithmValueType::Map { .. }
-                | crate::forge::model::AlgorithmValueType::Set { .. }
-                | crate::forge::model::AlgorithmValueType::Decimal(_)
-                | crate::forge::model::AlgorithmValueType::Param { .. }
-                | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
             }
         };
-        let location_fits = variable(location).is_some_and(|var| {
-            let Some(t) = var.value_type.as_ref() else {
-                return false;
+        let location = action.location.trim();
+        let schema = action.lift_schema.trim();
+        if let Some(imported) = text_codec {
+            // The location: a variable of the type the codec reads, or of an
+            // optional one, that type named in the codec's own document and
+            // the variable's in this one.
+            let read_type = |t: &crate::forge::model::AlgorithmValueType| -> bool {
+                use crate::forge::model::AlgorithmValueType as Written;
+                let named = match t {
+                    Written::Record { alias } => ValueType::Record {
+                        alias: alias.clone(),
+                    },
+                    Written::Union { alias } => ValueType::Union {
+                        alias: alias.clone(),
+                    },
+                    Written::Scalar(scalar @ crate::forge::model::SceType::Enum(_)) => {
+                        ValueType::Scalar(scalar.clone())
+                    }
+                    _ => return false,
+                };
+                crate::forge::grammar::same_type(
+                    &named,
+                    &self.type_scope,
+                    &imported.value_type,
+                    &imported.scope,
+                )
             };
-            if union {
-                union_alias(t)
-                    .or_else(|| t.optional_elem().and_then(union_alias))
-                    .is_some_and(|alias| {
-                        crate::forge::lift::same_union(&alias, schema, &self.type_scope)
-                    })
-            } else {
-                t.record_alias()
-                    .or_else(|| t.optional_elem().and_then(|elem| elem.record_alias()))
-                    .is_some_and(|alias| {
-                        crate::forge::lift::same_record(alias, schema, &self.type_scope)
-                    })
+            let location_fits = variable(location)
+                .and_then(|var| var.value_type.as_ref())
+                .is_some_and(|t| read_type(t.optional_elem().unwrap_or(t)));
+            if !location_fits {
+                let wanted = format!(
+                    "the type codec '{}' reads ({}, as its document names it) or an optional \
+                     of it",
+                    imported.model.name, imported.value_type
+                );
+                let detail = match variable(location) {
+                    Some(var) => format!(
+                        "names a variable of {}, and a lift replaces a variable of {wanted} whole",
+                        type_of(var)
+                    ),
+                    None => format!(
+                        "names no variable of the document, and a lift replaces a variable of \
+                         {wanted} whole"
+                    ),
+                };
+                return Err(located(
+                    ValidationError::LiftLocation {
+                        attr: "location".to_string(),
+                        value: location.to_string(),
+                        detail,
+                    }
+                    .into(),
+                    "location",
+                ));
             }
-        });
-        if !location_fits {
-            let detail = match variable(location) {
-                Some(var) => format!(
-                    "names a variable of {}, and a lift replaces a variable of {wanted} whole",
-                    type_of(var)
-                ),
-                None => format!(
-                    "names no variable of the document, and a lift replaces a variable of \
-                     {wanted} whole"
-                ),
-            };
-            return Err(located(
-                ValidationError::LiftLocation {
-                    attr: "location".to_string(),
-                    value: location.to_string(),
-                    detail,
+        } else {
+            // The schema: an event schema the document imports, or a union it
+            // imports, whose value a lift puts into a union variable whole
+            // (docs/adr/0092, section 6.1 item 5). A backend that holds no union
+            // variable refuses the location's variable by its own name.
+            let union = self.type_scope.unions.contains_key(schema);
+            if !union && !self.lift_schemas.contains_key(schema) {
+                return Err(located(
+                    ValidationError::InvalidAttribute {
+                        element: "<sce:lift>".to_string(),
+                        attr: "schema".to_string(),
+                        value: schema.to_string(),
+                        allowed: self
+                            .lift_schemas
+                            .keys()
+                            .chain(self.type_scope.unions.keys())
+                            .cloned()
+                            .collect(),
+                    }
+                    .into(),
+                    "schema",
+                ));
+            }
+            // A schema one of whose fields holds a list or a record is read as any
+            // other is (docs/adr/0087, "Landing order" item 8): its depth and its
+            // longest pointer are the type's, below. Whether a backend holds the
+            // variable it is lifted into is the one table of what each lowers
+            // ([`crate::forge::event_schema_check::ComposedLowering::records`]),
+            // which refuses it by name where it does not.
+
+            // The location: a variable of the record or the union, or of an
+            // optional one.
+            let kind = if union { "union" } else { "record" };
+            let wanted = format!("{kind}:{schema} or optional<{kind}:{schema}>");
+            let union_alias = |t: &crate::forge::model::AlgorithmValueType| -> Option<String> {
+                match t {
+                    crate::forge::model::AlgorithmValueType::Union { alias } => Some(alias.clone()),
+                    crate::forge::model::AlgorithmValueType::Scalar(_)
+                    | crate::forge::model::AlgorithmValueType::Text { .. }
+                    | crate::forge::model::AlgorithmValueType::Bytes { .. }
+                    | crate::forge::model::AlgorithmValueType::Optional { .. }
+                    | crate::forge::model::AlgorithmValueType::Record { .. }
+                    | crate::forge::model::AlgorithmValueType::List { .. }
+                    | crate::forge::model::AlgorithmValueType::Map { .. }
+                    | crate::forge::model::AlgorithmValueType::Set { .. }
+                    | crate::forge::model::AlgorithmValueType::Decimal(_)
+                    | crate::forge::model::AlgorithmValueType::Param { .. }
+                    | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
                 }
-                .into(),
-                "location",
-            ));
+            };
+            let location_fits = variable(location).is_some_and(|var| {
+                let Some(t) = var.value_type.as_ref() else {
+                    return false;
+                };
+                if union {
+                    union_alias(t)
+                        .or_else(|| t.optional_elem().and_then(union_alias))
+                        .is_some_and(|alias| {
+                            crate::forge::lift::same_union(&alias, schema, &self.type_scope)
+                        })
+                } else {
+                    t.record_alias()
+                        .or_else(|| t.optional_elem().and_then(|elem| elem.record_alias()))
+                        .is_some_and(|alias| {
+                            crate::forge::lift::same_record(alias, schema, &self.type_scope)
+                        })
+                }
+            });
+            if !location_fits {
+                let detail = match variable(location) {
+                    Some(var) => format!(
+                        "names a variable of {}, and a lift replaces a variable of {wanted} whole",
+                        type_of(var)
+                    ),
+                    None => format!(
+                        "names no variable of the document, and a lift replaces a variable of \
+                         {wanted} whole"
+                    ),
+                };
+                return Err(located(
+                    ValidationError::LiftLocation {
+                        attr: "location".to_string(),
+                        value: location.to_string(),
+                        detail,
+                    }
+                    .into(),
+                    "location",
+                ));
+            }
         }
 
         // The refusal: another variable, of the optional refusal record.
@@ -3859,22 +3944,61 @@ impl<'a> Judge<'a> {
             ));
         }
 
-        // Every refusal names a place the schema declares, so the refusal's path
-        // holds each one whole when it holds the longest.
-        let longest = crate::forge::lift::longest_pointer(schema, &self.type_scope);
+        // A text codec's scanners hold Reps's tables of a size that grows with
+        // the text, so the bound of the text read is what check 4 of
+        // docs/adr/0163, D2 is judged at.
+        if let (Some(imported), Some(text_bound)) = (text_codec, self.text_bound(text)) {
+            let bits = imported.plan.scan_table_bits(u64::from(text_bound));
+            let most = crate::forge::grammar::scan_table_bound();
+            if bits > most {
+                return Err(located(
+                    ValidationError::Grammar {
+                        check: crate::forge::grammar::Check::ScanTableTooLarge,
+                        codec: imported.model.name.clone(),
+                        element: "codec".to_string(),
+                        name: imported.model.name.clone(),
+                        detail: format!(
+                            "reads `{text}`, a text of up to {text_bound} bytes, with Reps's \
+                             tables of {bits} bits, past the {most} bits of {}: raise the \
+                             bound with --limit {}=N, or read a text of a smaller bound",
+                            crate::forge::grammar::SCAN_TABLE_BITS.0,
+                            crate::forge::grammar::SCAN_TABLE_BITS.0,
+                        ),
+                    }
+                    .into(),
+                    "text",
+                ));
+            }
+        }
+
+        // Every refusal names a place the type read declares, so the refusal's
+        // path holds each one whole when it holds the longest.
+        let (longest, read_attr, read_name) = match text_codec {
+            Some(imported) => (
+                crate::forge::value_type::longest_pointer(&imported.value_type, &imported.scope),
+                "codec",
+                codec_alias,
+            ),
+            None => (
+                crate::forge::lift::longest_pointer(schema, &self.type_scope),
+                "schema",
+                schema,
+            ),
+        };
         let bound = crate::forge::lift::path_bound(refusal_alias, &self.type_scope);
         if let (Ok((pointer, length)), Some(bound)) = (longest, bound) {
             if length > u64::from(bound) {
                 return Err(located(
                     ValidationError::LiftPathBound {
                         element: "sce:lift",
-                        schema: schema.to_string(),
+                        attr: read_attr,
+                        schema: read_name.to_string(),
                         pointer,
                         length,
                         bound,
                     }
                     .into(),
-                    "schema",
+                    read_attr,
                 ));
             }
         }
@@ -4131,6 +4255,7 @@ impl<'a> Judge<'a> {
                         Err(located(
                             ValidationError::LiftPathBound {
                                 element: "sce:print",
+                                attr: "schema",
                                 schema: schema.to_string(),
                                 length: pointer.len() as u64,
                                 pointer,

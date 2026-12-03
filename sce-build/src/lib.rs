@@ -2450,9 +2450,11 @@ pub fn emit_model_artifacts(
     // engine, which no host core takes, on every lane.
     forge::journal::refuse_facts_of_children(model)
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0185, D8: a text codec is written on the lanes whose runtime
-    // holds the printer of a type's JSON binding, and refused by name on every
-    // other, on the statement, here for the reason the refusals above are.
+    // docs/adr/0185, D8 and docs/adr/0163, D12: a text codec, a print or a lift
+    // by a codec's grammar, is written on the lanes whose runtime holds the
+    // printer of a type's JSON binding and the reader of a text by a plan, and
+    // refused by name on every other, on the statement, here for the reason
+    // the refusals above are.
     forge::print::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/SCE_TEST_PROFILE.md §11.9: a `test-component` is read and checked

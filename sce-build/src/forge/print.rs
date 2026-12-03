@@ -29,10 +29,13 @@ use crate::model::{Action, SCXMLModel};
 pub const ACTION_TYPE: &str = "sce_print";
 
 /// The lanes whose runtime holds the printer of a type's JSON binding
-/// (docs/adr/0185, D8): Rust's, `sce_forge_runtime::grammar::json`. Every
-/// other lane, and the Interpreter, refuses a machine that prints by name
-/// ([`refuse_unserved`]); a lane joins this list in the change that lands
-/// the printer on it.
+/// (docs/adr/0185, D8) and the reader of a text by the plan of its grammar
+/// (docs/adr/0163, D12): Rust's, `sce_forge_runtime::grammar::json` and
+/// `sce_forge_runtime::grammar::text`. Every other lane, and the Interpreter,
+/// refuses by name a machine that prints or reads a text by a grammar
+/// ([`refuse_unserved`]) and a text codec
+/// ([`crate::forge::grammar::refuse_unserved`]); a lane joins this list in the
+/// change that lands both on it.
 pub const TEXT_CODEC_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
 /// Whether `action` is a `<sce:print>`.
@@ -271,9 +274,10 @@ fn reach_fields(
     Ok(())
 }
 
-/// Refuse `model` for `lane` when it holds a `<sce:print>` and the lane is not
-/// one of [`TEXT_CODEC_LANES`] (docs/adr/0185, D8): the first such statement,
-/// in document order, as `codegen/text-codec-not-served`, naming it, the lane
+/// Refuse `model` for `lane` when it holds a `<sce:print>` or a
+/// `<sce:lift codec>` and the lane is not one of [`TEXT_CODEC_LANES`]
+/// (docs/adr/0185, D8; docs/adr/0163, D12): the first such statement, in
+/// document order, as `codegen/text-codec-not-served`, naming it, the lane
 /// and the lanes that serve it. Asked where a machine is written for a lane:
 /// for a backend where its artifacts are emitted
 /// ([`crate::emit_model_artifacts`]), for the Interpreter where each document
@@ -284,9 +288,19 @@ pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), Generat
     }
     let mut refused: Option<GenerateError> = None;
     walk_model_actions(model, &mut |_state, action| {
-        if refused.is_none() && is_print(action) {
+        if refused.is_some() {
+            return;
+        }
+        let named = if is_print(action) {
+            Some(construct(action))
+        } else if crate::forge::text_lift::is_text_lift(action) {
+            Some(crate::forge::text_lift::construct(action))
+        } else {
+            None
+        };
+        if let Some(named) = named {
             refused = Some(GenerateError::CodegenTextCodecNotServed {
-                construct: construct(action),
+                construct: named,
                 lane,
                 served_by: TEXT_CODEC_LANES,
                 at: action.source_location.clone(),
