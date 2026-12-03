@@ -159,6 +159,9 @@ private:
     std::vector<std::string> polled_;
 };
 
+// What the routers that carry a send read of it: the router of a closed
+// machine starts once and carries nothing, so its one test reads none of these.
+#if !defined(SCE_HTTPS_INSTANCE_CLOSED)
 /// Whether `done` holds within five seconds.
 bool waitFor(const std::function<bool()> &done) {
     const auto until = std::chrono::steady_clock::now() + 5s;
@@ -198,6 +201,7 @@ std::vector<MeshEnvelope> envelopesOf(const std::vector<std::uint8_t> &body) {
     }
     return envelopes;
 }
+#endif
 
 #if defined(SCE_HTTPS_INSTANCE_RETRY)
 
