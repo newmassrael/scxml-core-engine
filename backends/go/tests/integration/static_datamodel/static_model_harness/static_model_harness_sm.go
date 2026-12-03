@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2d5e4b19c6447ed6ba97aab8fdf2a6fa745dcb7e7c8eb4b1937b4dc578ce1deb
+// source-hash: 23935b7fe7d8ddfe8e9c96dbb1a02abc43fb8d204d6d094ef570fce5ea83f791
 // source: static_model_harness.scxml
 
 
@@ -284,7 +284,7 @@ func (e StaticModelHarnessEvent) String() string {
 
 // StaticModelHarnessSourceHash is the digest of the source set this machine
 // was generated from: the `source-hash` of the file's own header, as a value.
-const StaticModelHarnessSourceHash = "2d5e4b19c6447ed6ba97aab8fdf2a6fa745dcb7e7c8eb4b1937b4dc578ce1deb"
+const StaticModelHarnessSourceHash = "23935b7fe7d8ddfe8e9c96dbb1a02abc43fb8d204d6d094ef570fce5ea83f791"
 
 // StaticModelHarnessTransition is one transition of this machine, as constant
 // data. Nothing in the machine reads it: a host that draws the machine, or
@@ -434,6 +434,7 @@ const (
 	StaticModelHarnessHarnessCodeEnumNulInText StaticModelHarnessHarnessCodeEnum = 13
 	StaticModelHarnessHarnessCodeEnumTooFew StaticModelHarnessHarnessCodeEnum = 14
 	StaticModelHarnessHarnessCodeEnumNotOffered StaticModelHarnessHarnessCodeEnum = 15
+	StaticModelHarnessHarnessCodeEnumUnexpected StaticModelHarnessHarnessCodeEnum = 17
 	StaticModelHarnessHarnessCodeEnumNotInLanguage StaticModelHarnessHarnessCodeEnum = 19
 )
 
@@ -470,6 +471,8 @@ func (v StaticModelHarnessHarnessCodeEnum) String() string {
 		return "tooFew"
 	case StaticModelHarnessHarnessCodeEnumNotOffered:
 		return "notOffered"
+	case StaticModelHarnessHarnessCodeEnumUnexpected:
+		return "unexpected"
 	case StaticModelHarnessHarnessCodeEnumNotInLanguage:
 		return "notInLanguage"
 	}
@@ -485,7 +488,7 @@ func (v StaticModelHarnessHarnessCodeEnum) ToUnderlying() uint8 {
 // value for a number no variant declares.
 func StaticModelHarnessHarnessCodeEnumFromUnderlying(raw uint8) optional.Of[StaticModelHarnessHarnessCodeEnum] {
 	switch raw {
-	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19:
+	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 19:
 		return optional.Some(StaticModelHarnessHarnessCodeEnum(raw))
 	}
 	return optional.None[StaticModelHarnessHarnessCodeEnum]()
@@ -533,6 +536,8 @@ func StaticModelHarnessHarnessCodeEnumFromSaved(value any, what string) (StaticM
 		return StaticModelHarnessHarnessCodeEnumTooFew, nil
 	case "notOffered":
 		return StaticModelHarnessHarnessCodeEnumNotOffered, nil
+	case "unexpected":
+		return StaticModelHarnessHarnessCodeEnumUnexpected, nil
 	case "notInLanguage":
 		return StaticModelHarnessHarnessCodeEnumNotInLanguage, nil
 	}
@@ -787,6 +792,7 @@ const (
 	StaticModelHarnessLiftRefusalCodeEnumNotByteText StaticModelHarnessLiftRefusalCodeEnum = 12
 	StaticModelHarnessLiftRefusalCodeEnumNulInText StaticModelHarnessLiftRefusalCodeEnum = 13
 	StaticModelHarnessLiftRefusalCodeEnumTooFew StaticModelHarnessLiftRefusalCodeEnum = 14
+	StaticModelHarnessLiftRefusalCodeEnumUnexpected StaticModelHarnessLiftRefusalCodeEnum = 17
 	StaticModelHarnessLiftRefusalCodeEnumNotInLanguage StaticModelHarnessLiftRefusalCodeEnum = 19
 )
 
@@ -821,6 +827,8 @@ func (v StaticModelHarnessLiftRefusalCodeEnum) String() string {
 		return "nulInText"
 	case StaticModelHarnessLiftRefusalCodeEnumTooFew:
 		return "tooFew"
+	case StaticModelHarnessLiftRefusalCodeEnumUnexpected:
+		return "unexpected"
 	case StaticModelHarnessLiftRefusalCodeEnumNotInLanguage:
 		return "notInLanguage"
 	}
@@ -836,7 +844,7 @@ func (v StaticModelHarnessLiftRefusalCodeEnum) ToUnderlying() uint8 {
 // value for a number no variant declares.
 func StaticModelHarnessLiftRefusalCodeEnumFromUnderlying(raw uint8) optional.Of[StaticModelHarnessLiftRefusalCodeEnum] {
 	switch raw {
-	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19:
+	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 19:
 		return optional.Some(StaticModelHarnessLiftRefusalCodeEnum(raw))
 	}
 	return optional.None[StaticModelHarnessLiftRefusalCodeEnum]()
@@ -882,6 +890,8 @@ func StaticModelHarnessLiftRefusalCodeEnumFromSaved(value any, what string) (Sta
 		return StaticModelHarnessLiftRefusalCodeEnumNulInText, nil
 	case "tooFew":
 		return StaticModelHarnessLiftRefusalCodeEnumTooFew, nil
+	case "unexpected":
+		return StaticModelHarnessLiftRefusalCodeEnumUnexpected, nil
 	case "notInLanguage":
 		return StaticModelHarnessLiftRefusalCodeEnumNotInLanguage, nil
 	}
@@ -893,6 +903,7 @@ type StaticModelHarnessLiftRefusalRecord struct {
 	code StaticModelHarnessLiftRefusalCodeEnum
 	path string
 	bound optional.Of[uint32]
+	offset optional.Of[uint32]
 }
 
 // Code reports the `code` field.
@@ -910,12 +921,18 @@ func (r StaticModelHarnessLiftRefusalRecord) Bound() optional.Of[uint32] {
 	return r.bound
 }
 
+// Offset reports the `offset` field.
+func (r StaticModelHarnessLiftRefusalRecord) Offset() optional.Of[uint32] {
+	return r.offset
+}
+
 // ToSaved is this value as a saved state writes it.
 func (r StaticModelHarnessLiftRefusalRecord) ToSaved() any {
 	saved := sce.NewJSONObject()
 	saved.Set("code", (func(v StaticModelHarnessLiftRefusalCodeEnum) any { return v.ToSaved() })(r.code))
 	saved.Set("path", (sce.SavedWriteString)(r.path))
 	saved.Set("bound", optional.Wire(r.bound, sce.SavedWriteUint32))
+	saved.Set("offset", optional.Wire(r.offset, sce.SavedWriteUint32))
 	return saved
 }
 
@@ -949,6 +966,15 @@ func StaticModelHarnessLiftRefusalRecordFromSaved(value any, what string) (Stati
 			return record, err
 		}
 	}
+	{
+		saved, err := sce.SavedField(value, what, "offset")
+		if err != nil {
+			return record, err
+		}
+		if record.offset, err = sce.SavedReadOptional(saved, what + ".offset", sce.SavedReadUint32, optional.None[uint32], optional.Some[uint32]); err != nil {
+			return record, err
+		}
+	}
 	return record, nil
 }
 
@@ -972,12 +998,12 @@ const StaticModelHarnessLimitModelPrompt uint32 = 8192
 // this machine names when every record schema it holds is in its first
 // revision (docs/adr/0045, section 2). The generator computes it once, so it is
 // the text every backend's constant is.
-const StaticModelHarnessSavedShapeFormat2 = "e91446bad76d22100f64ce8605bb6e00d0e207b589bdb37bd422431eae6ebe67"
+const StaticModelHarnessSavedShapeFormat2 = "cb80d4f3cebe1a9253df9ab978375ee5d6d34faeb4b4dff7fe126db1d4f0405b"
 
 // StaticModelHarnessSavedShapeFormat2Revised is the shape a format-2 saved state
 // of this machine names when it names a later revision of a record schema or
 // an enum.
-const StaticModelHarnessSavedShapeFormat2Revised = "921db95ab149e079fec99ad30dc5982a7d9629b2932f340001fa1e8449d4ab27"
+const StaticModelHarnessSavedShapeFormat2Revised = "776133db22a8fbb6f82b4390ee50cbe78bf1fad9cdb37596170842fa54d7ec92"
 
 // StaticModelHarnessSavedEnumKeys names each enum a value of a saved state of
 // this machine is of, by its document (docs/adr/0044): the key `revisions`
@@ -996,10 +1022,10 @@ var StaticModelHarnessSavedEnumKeys = [...]string{
 // one saved at an earlier revision of a record schema is read with each field a
 // later revision added at its default.
 var StaticModelHarnessSavedShape = sce.SavedShape{
-	First:          "211bdfde6505898207dad7db4c7284b3e6501d99b484c73a7f73b0a5dca699e5",
-	Revised:        "3d84dc64361f7cace05ed14e02523feaaf0a75af20137b54f249f636fc184837",
-	Format2First:   "e91446bad76d22100f64ce8605bb6e00d0e207b589bdb37bd422431eae6ebe67",
-	Format2Revised: "921db95ab149e079fec99ad30dc5982a7d9629b2932f340001fa1e8449d4ab27",
+	First:          "1fcba430dd801e3ee04d4cc4c77b74c8877f20664b5d44bf6dcc75df1351b321",
+	Revised:        "d01a38a7585db24c81d5631e9bc4089f03cdbf421520d3aeddd7d919bacef207",
+	Format2First:   "cb80d4f3cebe1a9253df9ab978375ee5d6d34faeb4b4dff7fe126db1d4f0405b",
+	Format2Revised: "776133db22a8fbb6f82b4390ee50cbe78bf1fad9cdb37596170842fa54d7ec92",
 	Records: []sce.RecordLineage{
 		{
 			Event:     "harness.refusal",
@@ -1029,9 +1055,10 @@ var StaticModelHarnessSavedShape = sce.SavedShape{
 		},
 		{
 			Event:     "lift.refusal",
-			Revision:  1,
-			Revisions: []string{},
+			Revision:  2,
+			Revisions: []string{"8cc96edd1709cbacc74ea9668ef41c3402e820ee8c724d2c5ff4f9ae1ec04a6d"},
 			Added: []sce.AddedField{
+				{ID: "offset", Since: 2, Default: "null"},
 			},
 			Widened: []sce.WidenedField{
 			},
@@ -1064,9 +1091,10 @@ var StaticModelHarnessSavedShape = sce.SavedShape{
 		},
 		{
 			Key:       "enum:sce:std/lift/refusal_code.scxml",
-			Revision:  2,
-			Revisions: []string{"b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"},
+			Revision:  3,
+			Revisions: []string{"b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d", "c966ef7ae04d0cc14540eae465666a26367e5444427d81cd771df7fbf9563dac"},
 			Added: []sce.AddedVariant{
+				{Name: "unexpected", Since: 3},
 				{Name: "notInLanguage", Since: 2},
 			},
 			Holders: []sce.EnumHolder{
@@ -2638,7 +2666,7 @@ func (p *StaticModelHarnessPolicy) ExecuteTransitionContent(source StaticModelHa
 
 	// docs/adr/0087: <sce:lift text="said" schema="Answer">
 
-	if sceLifted, sceRefusal := sce.LiftRecord(p.vSaid, "Answer", 1, 256, "{\"priority\":3}", func(r sce.PayloadRecord) (StaticModelHarnessAnswerRecord, error) { sceField0, err := sce.LiftField(r, "id", sce.ValueUnsigned[uint32]); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField1, err := sce.LiftField(r, "amount", sce.ValueSigned64); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField2, err := sce.LiftField(r, "title", func(v sce.PayloadValue) (string, error) { return v.Text(16) }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField3, err := sce.LiftField(r, "kind", func(v sce.PayloadValue) (StaticModelHarnessEnumLiftKindEnum, error) { name, err := v.Name(); if err != nil { return 0, err }; switch name { case "meeting": return StaticModelHarnessEnumLiftKindEnumMeeting, nil; case "task": return StaticModelHarnessEnumLiftKindEnumTask, nil; }; return 0, v.UnknownVariant(name, "enum_lift_kind") }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField4, err := sce.LiftField(r, "note", func(v sce.PayloadValue) (optional.Of[string], error) { return optional.Read(v, func(v sce.PayloadValue) (string, error) { return v.Text(8) }) }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField5, err := sce.LiftField(r, "tag", func(v sce.PayloadValue) ([]byte, error) { return v.Bytes(4) }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField6, err := sce.LiftField(r, "priority", sce.ValueUnsigned[uint8]); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; return StaticModelHarnessAnswerRecord{id: sceField0, amount: sceField1, title: sceField2, kind: sceField3, note: sceField4, tag: sceField5, priority: sceField6}, nil }); sceRefusal == nil { p.vAnswer = optional.Some[StaticModelHarnessAnswerRecord](sceLifted); p.vWhy = optional.None[StaticModelHarnessLiftRefusalRecord]() } else { p.vWhy = optional.Some[StaticModelHarnessLiftRefusalRecord](StaticModelHarnessLiftRefusalRecord{code: func() StaticModelHarnessLiftRefusalCodeEnum { switch sceRefusal.Code() { case 1: return StaticModelHarnessLiftRefusalCodeEnumNotJson; case 2: return StaticModelHarnessLiftRefusalCodeEnumNotObject; case 3: return StaticModelHarnessLiftRefusalCodeEnumTooDeep; case 4: return StaticModelHarnessLiftRefusalCodeEnumMissing; case 5: return StaticModelHarnessLiftRefusalCodeEnumNullNotOptional; case 6: return StaticModelHarnessLiftRefusalCodeEnumWrongKind; case 7: return StaticModelHarnessLiftRefusalCodeEnumBadNumber; case 8: return StaticModelHarnessLiftRefusalCodeEnumOutOfRange; case 9: return StaticModelHarnessLiftRefusalCodeEnumTooLong; case 10: return StaticModelHarnessLiftRefusalCodeEnumTooMany; case 11: return StaticModelHarnessLiftRefusalCodeEnumUnknownVariant; case 12: return StaticModelHarnessLiftRefusalCodeEnumNotByteText; case 13: return StaticModelHarnessLiftRefusalCodeEnumNulInText; case 14: return StaticModelHarnessLiftRefusalCodeEnumTooFew; case 19: return StaticModelHarnessLiftRefusalCodeEnumNotInLanguage; }; return StaticModelHarnessLiftRefusalCodeEnumNotJson }(), path: sceRefusal.Pointer(), bound: func() optional.Of[uint32] { if sceBound, ok := sceRefusal.Bound(); ok { return optional.Some[uint32](sceBound) }; return optional.None[uint32]() }()}) }
+	if sceLifted, sceRefusal := sce.LiftRecord(p.vSaid, "Answer", 1, 256, "{\"priority\":3}", func(r sce.PayloadRecord) (StaticModelHarnessAnswerRecord, error) { sceField0, err := sce.LiftField(r, "id", sce.ValueUnsigned[uint32]); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField1, err := sce.LiftField(r, "amount", sce.ValueSigned64); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField2, err := sce.LiftField(r, "title", func(v sce.PayloadValue) (string, error) { return v.Text(16) }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField3, err := sce.LiftField(r, "kind", func(v sce.PayloadValue) (StaticModelHarnessEnumLiftKindEnum, error) { name, err := v.Name(); if err != nil { return 0, err }; switch name { case "meeting": return StaticModelHarnessEnumLiftKindEnumMeeting, nil; case "task": return StaticModelHarnessEnumLiftKindEnumTask, nil; }; return 0, v.UnknownVariant(name, "enum_lift_kind") }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField4, err := sce.LiftField(r, "note", func(v sce.PayloadValue) (optional.Of[string], error) { return optional.Read(v, func(v sce.PayloadValue) (string, error) { return v.Text(8) }) }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField5, err := sce.LiftField(r, "tag", func(v sce.PayloadValue) ([]byte, error) { return v.Bytes(4) }); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; sceField6, err := sce.LiftField(r, "priority", sce.ValueUnsigned[uint8]); if err != nil { return StaticModelHarnessAnswerRecord{}, err }; return StaticModelHarnessAnswerRecord{id: sceField0, amount: sceField1, title: sceField2, kind: sceField3, note: sceField4, tag: sceField5, priority: sceField6}, nil }); sceRefusal == nil { p.vAnswer = optional.Some[StaticModelHarnessAnswerRecord](sceLifted); p.vWhy = optional.None[StaticModelHarnessLiftRefusalRecord]() } else { p.vWhy = optional.Some[StaticModelHarnessLiftRefusalRecord](StaticModelHarnessLiftRefusalRecord{code: func() StaticModelHarnessLiftRefusalCodeEnum { switch sceRefusal.Code() { case 1: return StaticModelHarnessLiftRefusalCodeEnumNotJson; case 2: return StaticModelHarnessLiftRefusalCodeEnumNotObject; case 3: return StaticModelHarnessLiftRefusalCodeEnumTooDeep; case 4: return StaticModelHarnessLiftRefusalCodeEnumMissing; case 5: return StaticModelHarnessLiftRefusalCodeEnumNullNotOptional; case 6: return StaticModelHarnessLiftRefusalCodeEnumWrongKind; case 7: return StaticModelHarnessLiftRefusalCodeEnumBadNumber; case 8: return StaticModelHarnessLiftRefusalCodeEnumOutOfRange; case 9: return StaticModelHarnessLiftRefusalCodeEnumTooLong; case 10: return StaticModelHarnessLiftRefusalCodeEnumTooMany; case 11: return StaticModelHarnessLiftRefusalCodeEnumUnknownVariant; case 12: return StaticModelHarnessLiftRefusalCodeEnumNotByteText; case 13: return StaticModelHarnessLiftRefusalCodeEnumNulInText; case 14: return StaticModelHarnessLiftRefusalCodeEnumTooFew; case 17: return StaticModelHarnessLiftRefusalCodeEnumUnexpected; case 19: return StaticModelHarnessLiftRefusalCodeEnumNotInLanguage; }; return StaticModelHarnessLiftRefusalCodeEnumNotJson }(), path: sceRefusal.Pointer(), bound: func() optional.Of[uint32] { if sceBound, ok := sceRefusal.Bound(); ok { return optional.Some[uint32](sceBound) }; return optional.None[uint32]() }(), offset: optional.None[uint32]()}) }
 
 			}()
 		case 1:

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5afa722ad0ad1b0e9fbb012bd321d50f31491a0e177a0768460dc3f795197dd4
+// source-hash: 3706b669a6db808fdb062cc7614171063db1eea88fb009b68558b0007e151e4d
 // source: static_lift_list.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -86,6 +86,7 @@ enum class StaticLiftListRefusalCodeEnum(val declaredName: String) {
     NOT_BYTE_TEXT("notByteText"),
     NUL_IN_TEXT("nulInText"),
     TOO_FEW("tooFew"),
+    UNEXPECTED("unexpected"),
     NOT_IN_LANGUAGE("notInLanguage");
 
     /** This value as a saved state writes it. */
@@ -107,6 +108,7 @@ enum class StaticLiftListRefusalCodeEnum(val declaredName: String) {
         NOT_BYTE_TEXT -> 12u.toUByte()
         NUL_IN_TEXT -> 13u.toUByte()
         TOO_FEW -> 14u.toUByte()
+        UNEXPECTED -> 17u.toUByte()
         NOT_IN_LANGUAGE -> 19u.toUByte()
     }
 
@@ -123,13 +125,13 @@ enum class StaticLiftListRefusalCodeEnum(val declaredName: String) {
     }
 }
 /** SCE Accepted Subset §2.15: a `record:LiftRefusal` datamodel value. */
-data class StaticLiftListLiftRefusalRecord(val code: StaticLiftListRefusalCodeEnum, val path: String, val bound: UInt?) {
+data class StaticLiftListLiftRefusalRecord(val code: StaticLiftListRefusalCodeEnum, val path: String, val bound: UInt?, val offset: UInt?) {
     /** This value as a saved state writes it. */
-    fun toSaved(): Any = linkedMapOf("code" to code.toSaved(), "path" to SavedValues.of(path), "bound" to SavedValues.optional(bound) { SavedValues.of(it) })
+    fun toSaved(): Any = linkedMapOf("code" to code.toSaved(), "path" to SavedValues.of(path), "bound" to SavedValues.optional(bound) { SavedValues.of(it) }, "offset" to SavedValues.optional(offset) { SavedValues.of(it) })
 
     companion object {
         /** The value a saved state holds, refused unless it is one. */
-        fun fromSaved(value: Any?, what: String): StaticLiftListLiftRefusalRecord = StaticLiftListLiftRefusalRecord(code = StaticLiftListRefusalCodeEnum.fromSaved(SavedValues.field(value, what, "code"), "$what.code"), path = SavedValues.string(SavedValues.field(value, what, "path"), "$what.path", 256), bound = SavedValues.optional(SavedValues.field(value, what, "bound"), "$what.bound") { e, w -> SavedValues.uint32(e, w) })
+        fun fromSaved(value: Any?, what: String): StaticLiftListLiftRefusalRecord = StaticLiftListLiftRefusalRecord(code = StaticLiftListRefusalCodeEnum.fromSaved(SavedValues.field(value, what, "code"), "$what.code"), path = SavedValues.string(SavedValues.field(value, what, "path"), "$what.path", 256), bound = SavedValues.optional(SavedValues.field(value, what, "bound"), "$what.bound") { e, w -> SavedValues.uint32(e, w) }, offset = SavedValues.optional(SavedValues.field(value, what, "offset"), "$what.offset") { e, w -> SavedValues.uint32(e, w) })
     }
 }
 /** The bounds this machine is built with, each by the name `sce:limit` gives it (docs/adr/0050). */
@@ -315,9 +317,10 @@ class StaticLiftListStateMachine(
             ),
             RecordLineage(
                 event = "lift.refusal",
-                revision = 1,
-                revisions = listOf(),
+                revision = 2,
+                revisions = listOf("8cc96edd1709cbacc74ea9668ef41c3402e820ee8c724d2c5ff4f9ae1ec04a6d"),
                 added = listOf(
+                    AddedField("offset", 2, "null"),
                 ),
                 widened = listOf(
                 ),
@@ -329,9 +332,10 @@ class StaticLiftListStateMachine(
         enums = listOf(
             EnumLineage(
                 key = "enum:sce:std/lift/refusal_code.scxml",
-                revision = 2,
-                revisions = listOf("b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"),
+                revision = 3,
+                revisions = listOf("b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d", "c966ef7ae04d0cc14540eae465666a26367e5444427d81cd771df7fbf9563dac"),
                 added = listOf(
+                    AddedVariant("unexpected", 3),
                     AddedVariant("notInLanguage", 2),
                 ),
                 holders = listOf(
@@ -680,7 +684,7 @@ class StaticLiftListStateMachine(
                     return
                 }
 
-            when (val sceLift = com.sce.runtime.EventPayload.liftValue(pendingTextGivenPayload!!.text, 3, 256) { it.record("{\"priority\":3}") { StaticLiftListPlanRecord(title = it.field("title").let { it.string(16) }, items = it.field("items").let { it.listWithin(1, 3) { it.record(null) { StaticLiftListItemRecord(title = it.field("title").let { it.string(16) }, at = it.field("at").let { it.uint8() }) } } }, priority = it.field("priority").let { it.uint8() }) } }) { is com.sce.runtime.EventPayload.LiftOutcome.Lifted -> { vAnswer = sceLift.value; vWhy = null }; is com.sce.runtime.EventPayload.LiftOutcome.Refused -> { vWhy = StaticLiftListLiftRefusalRecord(code = when (sceLift.refusal.code) { com.sce.runtime.EventPayload.RefusalCode.NOT_JSON -> StaticLiftListRefusalCodeEnum.NOT_JSON; com.sce.runtime.EventPayload.RefusalCode.NOT_OBJECT -> StaticLiftListRefusalCodeEnum.NOT_OBJECT; com.sce.runtime.EventPayload.RefusalCode.TOO_DEEP -> StaticLiftListRefusalCodeEnum.TOO_DEEP; com.sce.runtime.EventPayload.RefusalCode.MISSING -> StaticLiftListRefusalCodeEnum.MISSING; com.sce.runtime.EventPayload.RefusalCode.NULL_NOT_OPTIONAL -> StaticLiftListRefusalCodeEnum.NULL_NOT_OPTIONAL; com.sce.runtime.EventPayload.RefusalCode.WRONG_KIND -> StaticLiftListRefusalCodeEnum.WRONG_KIND; com.sce.runtime.EventPayload.RefusalCode.BAD_NUMBER -> StaticLiftListRefusalCodeEnum.BAD_NUMBER; com.sce.runtime.EventPayload.RefusalCode.OUT_OF_RANGE -> StaticLiftListRefusalCodeEnum.OUT_OF_RANGE; com.sce.runtime.EventPayload.RefusalCode.TOO_LONG -> StaticLiftListRefusalCodeEnum.TOO_LONG; com.sce.runtime.EventPayload.RefusalCode.TOO_MANY -> StaticLiftListRefusalCodeEnum.TOO_MANY; com.sce.runtime.EventPayload.RefusalCode.UNKNOWN_VARIANT -> StaticLiftListRefusalCodeEnum.UNKNOWN_VARIANT; com.sce.runtime.EventPayload.RefusalCode.NOT_BYTE_TEXT -> StaticLiftListRefusalCodeEnum.NOT_BYTE_TEXT; com.sce.runtime.EventPayload.RefusalCode.NUL_IN_TEXT -> StaticLiftListRefusalCodeEnum.NUL_IN_TEXT; com.sce.runtime.EventPayload.RefusalCode.TOO_FEW -> StaticLiftListRefusalCodeEnum.TOO_FEW; com.sce.runtime.EventPayload.RefusalCode.NOT_IN_LANGUAGE -> StaticLiftListRefusalCodeEnum.NOT_IN_LANGUAGE; }, path = sceLift.refusal.pointer, bound = sceLift.refusal.bound?.toUInt()) } }
+            when (val sceLift = com.sce.runtime.EventPayload.liftValue(pendingTextGivenPayload!!.text, 3, 256) { it.record("{\"priority\":3}") { StaticLiftListPlanRecord(title = it.field("title").let { it.string(16) }, items = it.field("items").let { it.listWithin(1, 3) { it.record(null) { StaticLiftListItemRecord(title = it.field("title").let { it.string(16) }, at = it.field("at").let { it.uint8() }) } } }, priority = it.field("priority").let { it.uint8() }) } }) { is com.sce.runtime.EventPayload.LiftOutcome.Lifted -> { vAnswer = sceLift.value; vWhy = null }; is com.sce.runtime.EventPayload.LiftOutcome.Refused -> { vWhy = StaticLiftListLiftRefusalRecord(code = when (sceLift.refusal.code) { com.sce.runtime.EventPayload.RefusalCode.NOT_JSON -> StaticLiftListRefusalCodeEnum.NOT_JSON; com.sce.runtime.EventPayload.RefusalCode.NOT_OBJECT -> StaticLiftListRefusalCodeEnum.NOT_OBJECT; com.sce.runtime.EventPayload.RefusalCode.TOO_DEEP -> StaticLiftListRefusalCodeEnum.TOO_DEEP; com.sce.runtime.EventPayload.RefusalCode.MISSING -> StaticLiftListRefusalCodeEnum.MISSING; com.sce.runtime.EventPayload.RefusalCode.NULL_NOT_OPTIONAL -> StaticLiftListRefusalCodeEnum.NULL_NOT_OPTIONAL; com.sce.runtime.EventPayload.RefusalCode.WRONG_KIND -> StaticLiftListRefusalCodeEnum.WRONG_KIND; com.sce.runtime.EventPayload.RefusalCode.BAD_NUMBER -> StaticLiftListRefusalCodeEnum.BAD_NUMBER; com.sce.runtime.EventPayload.RefusalCode.OUT_OF_RANGE -> StaticLiftListRefusalCodeEnum.OUT_OF_RANGE; com.sce.runtime.EventPayload.RefusalCode.TOO_LONG -> StaticLiftListRefusalCodeEnum.TOO_LONG; com.sce.runtime.EventPayload.RefusalCode.TOO_MANY -> StaticLiftListRefusalCodeEnum.TOO_MANY; com.sce.runtime.EventPayload.RefusalCode.UNKNOWN_VARIANT -> StaticLiftListRefusalCodeEnum.UNKNOWN_VARIANT; com.sce.runtime.EventPayload.RefusalCode.NOT_BYTE_TEXT -> StaticLiftListRefusalCodeEnum.NOT_BYTE_TEXT; com.sce.runtime.EventPayload.RefusalCode.NUL_IN_TEXT -> StaticLiftListRefusalCodeEnum.NUL_IN_TEXT; com.sce.runtime.EventPayload.RefusalCode.TOO_FEW -> StaticLiftListRefusalCodeEnum.TOO_FEW; com.sce.runtime.EventPayload.RefusalCode.UNEXPECTED -> StaticLiftListRefusalCodeEnum.UNEXPECTED; com.sce.runtime.EventPayload.RefusalCode.NOT_IN_LANGUAGE -> StaticLiftListRefusalCodeEnum.NOT_IN_LANGUAGE; }, path = sceLift.refusal.pointer, bound = sceLift.refusal.bound?.toUInt(), offset = null) } }
 
             if (try { vLifts = com.sce.forge.runtime.SceChecked.add(vLifts, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticLiftListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='lifts'>: an integer operation overflowed or failed"); true }) {
                 return

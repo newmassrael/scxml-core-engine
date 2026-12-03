@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2d5e4b19c6447ed6ba97aab8fdf2a6fa745dcb7e7c8eb4b1937b4dc578ce1deb
+// source-hash: 23935b7fe7d8ddfe8e9c96dbb1a02abc43fb8d204d6d094ef570fce5ea83f791
 // source: static_model_harness.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -103,7 +103,7 @@ data class StaticModelHarnessTransition(
 
 object StaticModelHarnessTransitions {
     /** The digest of the source set this machine was generated from: the `source-hash` of the file's own header, as a value. */
-    const val SOURCE_HASH: String = "2d5e4b19c6447ed6ba97aab8fdf2a6fa745dcb7e7c8eb4b1937b4dc578ce1deb"
+    const val SOURCE_HASH: String = "23935b7fe7d8ddfe8e9c96dbb1a02abc43fb8d204d6d094ef570fce5ea83f791"
 
     /** Every transition of the machine. */
     val all: List<StaticModelHarnessTransition> = listOf(
@@ -166,6 +166,7 @@ enum class StaticModelHarnessHarnessCodeEnum(val declaredName: String) {
     NUL_IN_TEXT("nulInText"),
     TOO_FEW("tooFew"),
     NOT_OFFERED("notOffered"),
+    UNEXPECTED("unexpected"),
     NOT_IN_LANGUAGE("notInLanguage");
 
     /** This value as a saved state writes it. */
@@ -188,6 +189,7 @@ enum class StaticModelHarnessHarnessCodeEnum(val declaredName: String) {
         NUL_IN_TEXT -> 13u.toUByte()
         TOO_FEW -> 14u.toUByte()
         NOT_OFFERED -> 15u.toUByte()
+        UNEXPECTED -> 17u.toUByte()
         NOT_IN_LANGUAGE -> 19u.toUByte()
     }
 
@@ -273,6 +275,7 @@ enum class StaticModelHarnessLiftRefusalCodeEnum(val declaredName: String) {
     NOT_BYTE_TEXT("notByteText"),
     NUL_IN_TEXT("nulInText"),
     TOO_FEW("tooFew"),
+    UNEXPECTED("unexpected"),
     NOT_IN_LANGUAGE("notInLanguage");
 
     /** This value as a saved state writes it. */
@@ -294,6 +297,7 @@ enum class StaticModelHarnessLiftRefusalCodeEnum(val declaredName: String) {
         NOT_BYTE_TEXT -> 12u.toUByte()
         NUL_IN_TEXT -> 13u.toUByte()
         TOO_FEW -> 14u.toUByte()
+        UNEXPECTED -> 17u.toUByte()
         NOT_IN_LANGUAGE -> 19u.toUByte()
     }
 
@@ -310,13 +314,13 @@ enum class StaticModelHarnessLiftRefusalCodeEnum(val declaredName: String) {
     }
 }
 /** SCE Accepted Subset §2.15: a `record:LiftRefusal` datamodel value. */
-data class StaticModelHarnessLiftRefusalRecord(val code: StaticModelHarnessLiftRefusalCodeEnum, val path: String, val bound: UInt?) {
+data class StaticModelHarnessLiftRefusalRecord(val code: StaticModelHarnessLiftRefusalCodeEnum, val path: String, val bound: UInt?, val offset: UInt?) {
     /** This value as a saved state writes it. */
-    fun toSaved(): Any = linkedMapOf("code" to code.toSaved(), "path" to SavedValues.of(path), "bound" to SavedValues.optional(bound) { SavedValues.of(it) })
+    fun toSaved(): Any = linkedMapOf("code" to code.toSaved(), "path" to SavedValues.of(path), "bound" to SavedValues.optional(bound) { SavedValues.of(it) }, "offset" to SavedValues.optional(offset) { SavedValues.of(it) })
 
     companion object {
         /** The value a saved state holds, refused unless it is one. */
-        fun fromSaved(value: Any?, what: String): StaticModelHarnessLiftRefusalRecord = StaticModelHarnessLiftRefusalRecord(code = StaticModelHarnessLiftRefusalCodeEnum.fromSaved(SavedValues.field(value, what, "code"), "$what.code"), path = SavedValues.string(SavedValues.field(value, what, "path"), "$what.path", 256), bound = SavedValues.optional(SavedValues.field(value, what, "bound"), "$what.bound") { e, w -> SavedValues.uint32(e, w) })
+        fun fromSaved(value: Any?, what: String): StaticModelHarnessLiftRefusalRecord = StaticModelHarnessLiftRefusalRecord(code = StaticModelHarnessLiftRefusalCodeEnum.fromSaved(SavedValues.field(value, what, "code"), "$what.code"), path = SavedValues.string(SavedValues.field(value, what, "path"), "$what.path", 256), bound = SavedValues.optional(SavedValues.field(value, what, "bound"), "$what.bound") { e, w -> SavedValues.uint32(e, w) }, offset = SavedValues.optional(SavedValues.field(value, what, "offset"), "$what.offset") { e, w -> SavedValues.uint32(e, w) })
     }
 }
 /** The bounds this machine is built with, each by the name `sce:limit` gives it (docs/adr/0050). */
@@ -527,10 +531,10 @@ class StaticModelHarnessStateMachine(
      * later revision added at its default.
      */
     val savedShape: SavedShape = SavedShape(
-        first = "211bdfde6505898207dad7db4c7284b3e6501d99b484c73a7f73b0a5dca699e5",
-        revised = "3d84dc64361f7cace05ed14e02523feaaf0a75af20137b54f249f636fc184837",
-        format2First = "e91446bad76d22100f64ce8605bb6e00d0e207b589bdb37bd422431eae6ebe67",
-        format2Revised = "921db95ab149e079fec99ad30dc5982a7d9629b2932f340001fa1e8449d4ab27",
+        first = "1fcba430dd801e3ee04d4cc4c77b74c8877f20664b5d44bf6dcc75df1351b321",
+        revised = "d01a38a7585db24c81d5631e9bc4089f03cdbf421520d3aeddd7d919bacef207",
+        format2First = "cb80d4f3cebe1a9253df9ab978375ee5d6d34faeb4b4dff7fe126db1d4f0405b",
+        format2Revised = "776133db22a8fbb6f82b4390ee50cbe78bf1fad9cdb37596170842fa54d7ec92",
         records = listOf(
             RecordLineage(
                 event = "harness.refusal",
@@ -560,9 +564,10 @@ class StaticModelHarnessStateMachine(
             ),
             RecordLineage(
                 event = "lift.refusal",
-                revision = 1,
-                revisions = listOf(),
+                revision = 2,
+                revisions = listOf("8cc96edd1709cbacc74ea9668ef41c3402e820ee8c724d2c5ff4f9ae1ec04a6d"),
                 added = listOf(
+                    AddedField("offset", 2, "null"),
                 ),
                 widened = listOf(
                 ),
@@ -595,9 +600,10 @@ class StaticModelHarnessStateMachine(
             ),
             EnumLineage(
                 key = "enum:sce:std/lift/refusal_code.scxml",
-                revision = 2,
-                revisions = listOf("b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"),
+                revision = 3,
+                revisions = listOf("b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d", "c966ef7ae04d0cc14540eae465666a26367e5444427d81cd771df7fbf9563dac"),
                 added = listOf(
+                    AddedVariant("unexpected", 3),
                     AddedVariant("notInLanguage", 2),
                 ),
                 holders = listOf(
@@ -1602,7 +1608,7 @@ class StaticModelHarnessStateMachine(
 
             vSaid = pendingDoneInvokeGenPayload!!.text
 
-            when (val sceLift = com.sce.runtime.EventPayload.liftRecord(vSaid, 1, 256, "{\"priority\":3}") { r -> StaticModelHarnessAnswerRecord(id = r.field("id").let { v -> v.uint32() }, amount = r.field("amount").let { v -> v.int64() }, title = r.field("title").let { v -> v.string(16) }, kind = r.field("kind").let { v -> v.name().let { name -> when (name) { "meeting" -> StaticModelHarnessEnumLiftKindEnum.MEETING; "task" -> StaticModelHarnessEnumLiftKindEnum.TASK; else -> throw v.unknownVariant(name, "enum_lift_kind") } } }, note = r.field("note").let { v -> v.optional { present -> present.string(8) } }, tag = r.field("tag").let { v -> v.bytes(4) }, priority = r.field("priority").let { v -> v.uint8() }) }) { is com.sce.runtime.EventPayload.LiftOutcome.Lifted -> { vAnswer = sceLift.value; vWhy = null }; is com.sce.runtime.EventPayload.LiftOutcome.Refused -> { vWhy = StaticModelHarnessLiftRefusalRecord(code = when (sceLift.refusal.code) { com.sce.runtime.EventPayload.RefusalCode.NOT_JSON -> StaticModelHarnessLiftRefusalCodeEnum.NOT_JSON; com.sce.runtime.EventPayload.RefusalCode.NOT_OBJECT -> StaticModelHarnessLiftRefusalCodeEnum.NOT_OBJECT; com.sce.runtime.EventPayload.RefusalCode.TOO_DEEP -> StaticModelHarnessLiftRefusalCodeEnum.TOO_DEEP; com.sce.runtime.EventPayload.RefusalCode.MISSING -> StaticModelHarnessLiftRefusalCodeEnum.MISSING; com.sce.runtime.EventPayload.RefusalCode.NULL_NOT_OPTIONAL -> StaticModelHarnessLiftRefusalCodeEnum.NULL_NOT_OPTIONAL; com.sce.runtime.EventPayload.RefusalCode.WRONG_KIND -> StaticModelHarnessLiftRefusalCodeEnum.WRONG_KIND; com.sce.runtime.EventPayload.RefusalCode.BAD_NUMBER -> StaticModelHarnessLiftRefusalCodeEnum.BAD_NUMBER; com.sce.runtime.EventPayload.RefusalCode.OUT_OF_RANGE -> StaticModelHarnessLiftRefusalCodeEnum.OUT_OF_RANGE; com.sce.runtime.EventPayload.RefusalCode.TOO_LONG -> StaticModelHarnessLiftRefusalCodeEnum.TOO_LONG; com.sce.runtime.EventPayload.RefusalCode.TOO_MANY -> StaticModelHarnessLiftRefusalCodeEnum.TOO_MANY; com.sce.runtime.EventPayload.RefusalCode.UNKNOWN_VARIANT -> StaticModelHarnessLiftRefusalCodeEnum.UNKNOWN_VARIANT; com.sce.runtime.EventPayload.RefusalCode.NOT_BYTE_TEXT -> StaticModelHarnessLiftRefusalCodeEnum.NOT_BYTE_TEXT; com.sce.runtime.EventPayload.RefusalCode.NUL_IN_TEXT -> StaticModelHarnessLiftRefusalCodeEnum.NUL_IN_TEXT; com.sce.runtime.EventPayload.RefusalCode.TOO_FEW -> StaticModelHarnessLiftRefusalCodeEnum.TOO_FEW; com.sce.runtime.EventPayload.RefusalCode.NOT_IN_LANGUAGE -> StaticModelHarnessLiftRefusalCodeEnum.NOT_IN_LANGUAGE; }, path = sceLift.refusal.pointer, bound = sceLift.refusal.bound?.toUInt()) } }
+            when (val sceLift = com.sce.runtime.EventPayload.liftRecord(vSaid, 1, 256, "{\"priority\":3}") { r -> StaticModelHarnessAnswerRecord(id = r.field("id").let { v -> v.uint32() }, amount = r.field("amount").let { v -> v.int64() }, title = r.field("title").let { v -> v.string(16) }, kind = r.field("kind").let { v -> v.name().let { name -> when (name) { "meeting" -> StaticModelHarnessEnumLiftKindEnum.MEETING; "task" -> StaticModelHarnessEnumLiftKindEnum.TASK; else -> throw v.unknownVariant(name, "enum_lift_kind") } } }, note = r.field("note").let { v -> v.optional { present -> present.string(8) } }, tag = r.field("tag").let { v -> v.bytes(4) }, priority = r.field("priority").let { v -> v.uint8() }) }) { is com.sce.runtime.EventPayload.LiftOutcome.Lifted -> { vAnswer = sceLift.value; vWhy = null }; is com.sce.runtime.EventPayload.LiftOutcome.Refused -> { vWhy = StaticModelHarnessLiftRefusalRecord(code = when (sceLift.refusal.code) { com.sce.runtime.EventPayload.RefusalCode.NOT_JSON -> StaticModelHarnessLiftRefusalCodeEnum.NOT_JSON; com.sce.runtime.EventPayload.RefusalCode.NOT_OBJECT -> StaticModelHarnessLiftRefusalCodeEnum.NOT_OBJECT; com.sce.runtime.EventPayload.RefusalCode.TOO_DEEP -> StaticModelHarnessLiftRefusalCodeEnum.TOO_DEEP; com.sce.runtime.EventPayload.RefusalCode.MISSING -> StaticModelHarnessLiftRefusalCodeEnum.MISSING; com.sce.runtime.EventPayload.RefusalCode.NULL_NOT_OPTIONAL -> StaticModelHarnessLiftRefusalCodeEnum.NULL_NOT_OPTIONAL; com.sce.runtime.EventPayload.RefusalCode.WRONG_KIND -> StaticModelHarnessLiftRefusalCodeEnum.WRONG_KIND; com.sce.runtime.EventPayload.RefusalCode.BAD_NUMBER -> StaticModelHarnessLiftRefusalCodeEnum.BAD_NUMBER; com.sce.runtime.EventPayload.RefusalCode.OUT_OF_RANGE -> StaticModelHarnessLiftRefusalCodeEnum.OUT_OF_RANGE; com.sce.runtime.EventPayload.RefusalCode.TOO_LONG -> StaticModelHarnessLiftRefusalCodeEnum.TOO_LONG; com.sce.runtime.EventPayload.RefusalCode.TOO_MANY -> StaticModelHarnessLiftRefusalCodeEnum.TOO_MANY; com.sce.runtime.EventPayload.RefusalCode.UNKNOWN_VARIANT -> StaticModelHarnessLiftRefusalCodeEnum.UNKNOWN_VARIANT; com.sce.runtime.EventPayload.RefusalCode.NOT_BYTE_TEXT -> StaticModelHarnessLiftRefusalCodeEnum.NOT_BYTE_TEXT; com.sce.runtime.EventPayload.RefusalCode.NUL_IN_TEXT -> StaticModelHarnessLiftRefusalCodeEnum.NUL_IN_TEXT; com.sce.runtime.EventPayload.RefusalCode.TOO_FEW -> StaticModelHarnessLiftRefusalCodeEnum.TOO_FEW; com.sce.runtime.EventPayload.RefusalCode.UNEXPECTED -> StaticModelHarnessLiftRefusalCodeEnum.UNEXPECTED; com.sce.runtime.EventPayload.RefusalCode.NOT_IN_LANGUAGE -> StaticModelHarnessLiftRefusalCodeEnum.NOT_IN_LANGUAGE; }, path = sceLift.refusal.pointer, bound = sceLift.refusal.bound?.toUInt(), offset = null) } }
     }
 
     private fun transitionContentOfGenerateAt1() {
