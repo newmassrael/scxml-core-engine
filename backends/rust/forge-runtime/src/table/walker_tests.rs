@@ -1150,6 +1150,117 @@ fn a_list_lent_by_its_sender_is_written_as_the_owned_one() {
     assert!(BATCH.decodable());
 }
 
+/// A sender's parts of a list of `Named`, each entry the parts of its own
+/// table, as a parts table holds a list (docs/adr/0180, D5).
+#[repr(C)]
+struct ShelfParts<'a> {
+    items: FrameSlice<'a, NamedParts<'a>>,
+}
+
+const SHELF_PARTS_ROWS: [CodecRow; 2] = [
+    CodecRow::new(0, carried(1))
+        .keeping(0)
+        .deriving(&ITEM_COUNT),
+    CodecRow::new(
+        offset_of!(ShelfParts<'static>, items),
+        Form::List {
+            entry: &NAMED_PARTS,
+            count: kept(0),
+            bound: Bound::most(4),
+            held: <FrameSlice<'static, NamedParts<'static>> as StatedContainer>::HELD,
+            inputs: &[],
+        },
+    ),
+];
+const SHELF_PARTS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Shelf",
+        form: TableForm::Parts,
+    },
+    size_of::<ShelfParts<'static>>(),
+    align_of::<ShelfParts<'static>>(),
+    &SHELF_PARTS_ROWS,
+);
+impl Sealed for ShelfParts<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for ShelfParts<'_> {
+    const TABLE: &'static CodecTable = &SHELF_PARTS;
+}
+
+/// The parts of a `Named` whose byte string is `data` and whose text is
+/// `name`.
+fn shelf_entry<'a>(data: &'a [FrameBytes<'a>], name: &'a str) -> NamedParts<'a> {
+    NamedParts {
+        data: crate::bounded::Bounded::new(FrameRun::new(data)).expect("at most eight bytes"),
+        name: FrameText::new(name),
+    }
+}
+
+// An entry deep in a list whose encode refuses it (its text below the fewest
+// its bound admits) is refused before the list's count or any entry before it
+// reaches the sink: the sink holds what it held before the call, the bytes a
+// caller wrote into it first included, and the count refuses as the write
+// does (docs/adr/0065). The same list with that entry's text admitted is
+// written whole.
+#[test]
+fn an_entry_refused_deep_in_a_list_leaves_the_sink_as_it_was() {
+    let data = [FrameBytes::new(&[0xAA])];
+    let refusing = [
+        shelf_entry(&data, "hi"),
+        shelf_entry(&data, "hi"),
+        shelf_entry(&data, ""),
+    ];
+    let refused_parts = ShelfParts {
+        items: FrameSlice::new(&refusing),
+    };
+    let mut room = [0xEE_u8; 32];
+    let mut sink = SliceSink::new(&mut room);
+    sink.write_u8(0x5A).expect("room for the caller's byte");
+    sink.write_u8(0xA5).expect("room for the caller's byte");
+    assert_eq!(
+        write(&refused_parts, &mut sink),
+        Err(CodecError::LengthOutOfRange)
+    );
+    assert_eq!(
+        sink.position(),
+        2,
+        "a refused value moves the sink past the caller's bytes"
+    );
+    assert_eq!(room[..2], [0x5A, 0xA5], "the caller's bytes are kept");
+    assert!(
+        room[2..].iter().all(|byte| *byte == 0xEE),
+        "a refused value writes into the sink: {room:02x?}"
+    );
+    assert_eq!(
+        measure(&refused_parts),
+        Err(CodecError::LengthOutOfRange),
+        "the count refuses as the write does"
+    );
+    #[cfg(feature = "alloc")]
+    {
+        let mut held = alloc::vec![0x5A_u8, 0xA5];
+        let refusal = write(&refused_parts, &mut crate::codec::VecSink::new(&mut held));
+        assert_eq!(refusal, Err(CodecError::LengthOutOfRange));
+        assert_eq!(held, [0x5A, 0xA5], "a refused value grows the vector");
+    }
+
+    let admitted = [
+        shelf_entry(&data, "hi"),
+        shelf_entry(&data, "hi"),
+        shelf_entry(&data, "h"),
+    ];
+    let parts = ShelfParts {
+        items: FrameSlice::new(&admitted),
+    };
+    round_trips(
+        &parts,
+        &[
+            3, 1, 0xAA, 2, b'h', b'i', 1, 0xAA, 2, b'h', b'i', 1, 0xAA, 1, b'h',
+        ],
+    );
+}
+
 // ── presence by a flag bit ──────────────────────────────────────────────────
 
 #[repr(C)]

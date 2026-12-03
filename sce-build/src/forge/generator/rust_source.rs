@@ -5770,10 +5770,13 @@ impl<'a> Plan<'a> {
         };
         // Where the build reads the codec by its table, every form of its
         // value is written by the table (`{Codec}Form::write_form`), and no
-        // printed writer is printed (docs/adr/0180, D5). Where it prints the
-        // codec, the one printed body writes every form, after a count that
-        // finds a refusal from inside a codec it holds before the first byte
-        // is written into the caller's sink.
+        // printed writer is printed (docs/adr/0180, D5): the table's one write
+        // counts the value before it writes, and makes every refusal in that
+        // count, so a refused value leaves the caller's sink as it was. Where
+        // it prints the codec, the one printed body writes every form, after a
+        // count that finds a refusal from inside a codec it holds before the
+        // first byte is written into the caller's sink: both forms keep the one
+        // contract by the same order, a count, then the write.
         let (encode, writes, head) = if self.input.table_route {
             (
                 format!("\x20       src.write_form(w{args})\n"),
