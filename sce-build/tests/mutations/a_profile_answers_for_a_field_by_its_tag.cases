@@ -39,10 +39,12 @@ mutation_case "a gated arm's storage trait is a plain supertrait" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''                origin_bound.push(child_origin);
                 stated_bound.push(child_stated);
+                write_bound.push(child_write);
             }
             Some(cfg) => {''',
      r'''                origin_bound.push(child_origin);
                 stated_bound.push(child_stated);
+                write_bound.push(child_write);
             }
             Some(_) if i < usize::MAX => {
                 bound.push(child_bound);

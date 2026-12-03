@@ -3692,8 +3692,9 @@ fn render_golden_rust(name: &str) -> String {
 }
 
 /// A chain's entry whose variant holds codecs of numbers, text and bytes reads
-/// whatever source it is handed into its parts once, each body into the body's
-/// own parts, and writes its wire from that one form: one writer for each sink
+/// whatever form it is handed into its parts once (`lowered` of its form
+/// trait), each body into the body's own parts by the body's `lowered`, and
+/// writes its wire from that one form: one writer for each sink
 /// however many forms the chains of its parents write it from (docs/adr/0058,
 /// amendment of 2026-11-25).
 #[test]
@@ -3706,11 +3707,11 @@ fn forge_a_chain_entry_writes_its_wire_from_its_parts_rust() {
         "codec_zenoh_ext_entry has no writer of its parts:\n{entry}"
     );
     assert!(
-        entry.contains("body: CodecZenohExtEntryPartsBody::CodecZenohExtZint(&super::codec_zenoh_ext_zint::CodecZenohExtZintParts::of(_b))"),
+        entry.contains("super::codec_zenoh_ext_zint::CodecZenohExtZintForm::lowered(_b, |_p| then(&CodecZenohExtEntryParts { header: self.header, body: CodecZenohExtEntryPartsBody::CodecZenohExtZint(_p.clone()) }))"),
         "codec_zenoh_ext_entry does not lower the body of an arm to its parts:\n{entry}"
     );
     assert!(
-        entry.contains("CodecZenohExtEntryPartsBody::Default { tag, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts::of(_b) }"),
+        entry.contains("CodecZenohExtEntryPartsBody::Default { tag: *tag, body: _p.clone() }"),
         "codec_zenoh_ext_entry does not lower its default arm:\n{entry}"
     );
     let zint = render_golden_rust("codec_zenoh_ext_zint");
@@ -3731,13 +3732,13 @@ fn forge_a_chain_entry_writes_its_wire_from_its_parts_rust() {
 }
 
 /// An entry that takes a flag input is handed it by each caller, so it keeps
-/// the one generic writer and lowers nothing.
+/// the one printed writer over its forms and lowers nothing.
 #[test]
 fn forge_an_entry_with_an_input_keeps_its_generic_writer_rust() {
     let entry = render_golden_rust("codec_chain_flag_entry");
     assert!(
-        entry.contains("pub fn write_source_in<S: CodecChainFlagEntrySource + ?Sized, K: SceSink>"),
-        "codec_chain_flag_entry has no write_source_in:\n{entry}"
+        entry.contains("pub fn write_printed_in<S: CodecChainFlagEntryForm + ?Sized, K: SceSink>"),
+        "codec_chain_flag_entry has no write_printed_in:\n{entry}"
     );
     assert!(
         !entry.contains("write_parts_in") && !entry.contains("pub fn of<"),
@@ -18379,11 +18380,11 @@ fn forge_parent_tag_round_trip_local_nonlocal_rust() {
         "parent encode must declare `_derived_header: u8`\n{parent_rust}"
     );
     assert!(
-        parent_rust.contains("CodecB5nuKeyexprVariantSource::CodecB5nuLocal(_) => 1"),
+        parent_rust.contains("CodecB5nuKeyexprVariantForm::CodecB5nuLocal(_) => 1"),
         "match must shift Local arm value 0x01 into bit 6 (0x40)\n{parent_rust}"
     );
     assert!(
-        parent_rust.contains("CodecB5nuKeyexprVariantSource::CodecB5nuNonlocal(_) => 0"),
+        parent_rust.contains("CodecB5nuKeyexprVariantForm::CodecB5nuNonlocal(_) => 0"),
         "match must shift Nonlocal arm value 0x00 into bit 6 (0x00)\n{parent_rust}"
     );
     assert!(
@@ -18686,7 +18687,7 @@ fn forge_parent_tag_inversion_round_trip_emits_derive_block() {
         "parent encode must declare `_derived_header: u8` from inversion source\n{parent_rust}"
     );
     assert!(
-        parent_rust.contains("CodecB5nuKeyexprVariantSource::CodecB5nuLocal(_) => 1"),
+        parent_rust.contains("CodecB5nuKeyexprVariantForm::CodecB5nuLocal(_) => 1"),
         "match must shift Local arm value 0x01 into bit 6 (0x40)\n{parent_rust}"
     );
     assert!(
@@ -19246,12 +19247,12 @@ fn forge_parent_tag_consumer_parity_alias_neq_stem_rust() {
     // enum (`B5nuConsumerDispVariant`), NOT the consumer's alias
     // PascalCased (`RenamedAliasVariant`).
     assert!(
-        parent_rust.contains("B5nuConsumerDispVariantSource::B5nuConsumerLocal(_) => 1"),
+        parent_rust.contains("B5nuConsumerDispVariantForm::B5nuConsumerLocal(_) => 1"),
         "match must use dispatcher's stem-derived variant enum name; \
          got:\n{parent_rust}"
     );
     assert!(
-        parent_rust.contains("B5nuConsumerDispVariantSource::B5nuConsumerNonlocal(_) => 0"),
+        parent_rust.contains("B5nuConsumerDispVariantForm::B5nuConsumerNonlocal(_) => 0"),
         "match must reference Nonlocal arm via stem-derived enum; \
          got:\n{parent_rust}"
     );
@@ -19598,7 +19599,7 @@ fn forge_parent_tag_consumer_parity_chain_forwarding_resolves() {
     // handed nothing, and neither is the dispatcher: it says `N` by that arm,
     // and arm_b does not read it (docs/adr/0065 §6 R4e).
     assert!(
-        disp_rust.contains("B5nuChainArmAWire::write_source(_b, w)?"),
+        disp_rust.contains("B5nuChainArmAForm::write_form(_b, w)?"),
         "dispatcher encode must thread the sink alone to arm_a; got:\n{disp_rust}"
     );
     assert!(
@@ -28026,9 +28027,8 @@ fn flag_inversion_emits_typed_param_and_predicate_consumption() {
         "leaf encode must take no input, and be total\n{leaf_rust}"
     );
     assert!(
-        leaf_rust.contains(
-            "pub fn input_has_suffix<S: CodecAxis1BLeafSource + ?Sized>(src: &S) -> bool"
-        ),
+        leaf_rust
+            .contains("pub fn input_has_suffix<S: CodecAxis1BLeafForm + ?Sized>(src: &S) -> bool"),
         "leaf must say the input it is no longer handed\n{leaf_rust}"
     );
     assert!(
@@ -28051,7 +28051,7 @@ fn flag_inversion_emits_typed_param_and_predicate_consumption() {
         "parent encode must derive `header.N` from the body\n{parent_rust}"
     );
     assert!(
-        parent_rust.contains("CodecAxis1BLeafWire::write_source(src.body(), w)?"),
+        parent_rust.contains("CodecAxis1BLeafForm::write_form(src.body(), w)?"),
         "parent encode must hand the body no input\n{parent_rust}"
     );
 
@@ -28186,7 +28186,7 @@ fn flag_inversion_variant_arm_flag_bind_threading() {
     // Encode site: the arm says `S` itself, so it is handed the sink alone,
     // and `header.S` is derived from the arm (docs/adr/0065 §6 R4a).
     assert!(
-        parent_rust.contains("CodecAxis1D1WithInputWire::write_source(_b, w)?"),
+        parent_rust.contains("CodecAxis1D1WithInputForm::write_form(_b, w)?"),
         "variant arm encode must hand the arm the sink alone:\n{parent_rust}"
     );
     assert!(

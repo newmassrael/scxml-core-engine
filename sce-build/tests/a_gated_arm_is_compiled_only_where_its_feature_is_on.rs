@@ -233,7 +233,7 @@ fn every_rust_item_of_a_gated_arm_carries_its_cfg_and_no_other_does() {
             // The `tag()` of the source enum, written once per build because a
             // type's arguments take no cfg; the build with the feature on is
             // spelled with the feature's own cfg.
-            || (next.starts_with("impl<'s, ") && next.contains("VariantSource<'s, "));
+            || (next.starts_with("impl<'s, ") && next.contains("VariantForm<'s, "));
         assert!(
             follows_a_gated_item,
             "the feature's cfg stands in front of something every build holds:\n{next}"
@@ -510,7 +510,7 @@ fn the_source_interface_names_the_arms_each_build_holds() {
     let code = generate(Language::Rust, &ForgeCompileOptions::default());
     assert!(
         code.contains(&format!(
-            "pub enum CodecZenohRequestVariantSource<'s, {CFG} A0: ?Sized, {CFG} A1: ?Sized, A2: ?Sized, D: ?Sized> {{"
+            "pub enum CodecZenohRequestVariantForm<'s, {CFG} A0: ?Sized, {CFG} A1: ?Sized, A2: ?Sized, D: ?Sized> {{"
         )),
         "the gated arms' type parameters are not under the feature:\n{code}"
     );
@@ -518,7 +518,7 @@ fn the_source_interface_names_the_arms_each_build_holds() {
     let mut on = 0usize;
     let mut off = 0usize;
     for (at, line) in lines.iter().enumerate() {
-        if !line.contains("fn body(&self) -> CodecZenohRequestVariantSource<'_, ") {
+        if !line.contains("fn body(&self) -> CodecZenohRequestVariantForm<'_, ") {
             continue;
         }
         // The `#[cfg]` is the line before, or the one before the trait's doc.

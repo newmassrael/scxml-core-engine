@@ -60,17 +60,17 @@ fn an_input_a_list_a_group_holds_says_is_read_off_the_arm() {
     assert_contains(
         name,
         &code,
-        "pub fn input_wide<S: CodecRepeatFlagForwardGroupSource + ?Sized>(src: &S) -> Option<bool>",
+        "pub fn input_wide<S: CodecRepeatFlagForwardGroupForm + ?Sized>(src: &S) -> Option<bool>",
     );
     assert_contains(
         name,
         &code,
-        "match CodecRepeatFlagForwardGroupSource::head_l(src) { \
+        "match CodecRepeatFlagForwardGroupForm::head_l(src) { \
          CodecRepeatFlagForwardGroupHeadL::L { entries: _l, .. } => Some(_l.start()), \
          _ => None, }",
     );
     assert!(
-        !code.contains("CodecRepeatFlagForwardGroupSource::entries("),
+        !code.contains("CodecRepeatFlagForwardGroupForm::entries("),
         "{name} reads a list a group holds through an accessor of its own:\n{code}"
     );
 }

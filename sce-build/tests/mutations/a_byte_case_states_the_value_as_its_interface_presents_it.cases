@@ -56,10 +56,10 @@ PY
 
 mutation_case "a gated element that is there is spelled absent" <<'PY'
 edit("sce-build/src/forge/generator/rust_source.rs",
-     r'''                format!("Some({one})")''',
+     r'''                format!("{RUNTIME_CODEC}::Maybe::some({one})")''',
      r'''                {
                     let _ = one;
-                    "None".to_string()
+                    format!("{RUNTIME_CODEC}::Maybe::none()")
                 }''')
 PY
 

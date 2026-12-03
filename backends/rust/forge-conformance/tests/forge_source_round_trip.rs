@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-// The source interface of a codec (docs/adr/0058): `{Codec}Source`, and
-// `{Codec}::encode_source`, the one encode that reads it. A codec's `encode` is
-// that function, applied to itself.
+// The forms of a codec (docs/adr/0058, docs/adr/0180 D5): `{Codec}Wire::encode_form`
+// writes the codec's own value, its view, its owned form and its parts by the one
+// body the build gives the codec, and a consumer's `{Codec}Source` reaches it by
+// filling the parts (`{Codec}Parts::of`). A codec's `encode` is that function,
+// applied to itself.
 //
 // What is asserted is what the encode owes, for every value a decode produces:
 //
@@ -122,13 +124,13 @@ macro_rules! agree {
             Ok(value) => {
                 let mut by_source = Vec::new();
                 let verdict =
-                    <$wire>::encode_source(&value, &mut VecSink::new(&mut by_source)).answer();
+                    <$wire>::encode_form(&value, &mut VecSink::new(&mut by_source)).answer();
                 // The method is the function, applied to the value.
                 let mut by_method = Vec::new();
                 assert_eq!(
                     value.encode(&mut VecSink::new(&mut by_method)).answer(),
                     verdict,
-                    "encode answers another verdict than encode_source, frame {frame:02x?}"
+                    "encode answers another verdict than encode_form, frame {frame:02x?}"
                 );
                 assert_eq!(by_method, by_source, "encode writes other bytes, frame {frame:02x?}");
                 // The length found with nothing written is the length the encode
@@ -182,7 +184,7 @@ macro_rules! agree {
                         panic!("the encode writes undecodable bytes for frame {frame:02x?}: {e:?}")
                     });
                     let mut by_again = Vec::new();
-                    <$wire>::encode_source(&again, &mut VecSink::new(&mut by_again))
+                    <$wire>::encode_form(&again, &mut VecSink::new(&mut by_again))
                         .answer()
                         .unwrap_or_else(|e| {
                             panic!("the encode refuses its own frame, from frame {frame:02x?}: {e:?}")
@@ -210,7 +212,7 @@ macro_rules! agree {
                     });
                     let mut by_view = Vec::new();
                     let from_view =
-                        <$wire>::encode_source(&viewed, &mut VecSink::new(&mut by_view)).answer();
+                        <$wire>::encode_form(&viewed, &mut VecSink::new(&mut by_view)).answer();
                     assert_eq!(
                         from_view, verdict,
                         "a view answers another verdict for frame {frame:02x?}"
@@ -231,7 +233,7 @@ macro_rules! agree {
                     });
                     let mut by_owned = Vec::new();
                     let from_owned =
-                        <$wire>::encode_source(&owned, &mut VecSink::new(&mut by_owned)).answer();
+                        <$wire>::encode_form(&owned, &mut VecSink::new(&mut by_owned)).answer();
                     assert_eq!(
                         from_owned, verdict,
                         "an owned form answers another verdict for frame {frame:02x?}"
@@ -331,39 +333,32 @@ macro_rules! sweep_codec {
 
 include!(concat!(env!("OUT_DIR"), "/source_sweeps.rs"));
 
-// A value that is not the codec's builder says what it holds through the same
-// interface, and is encoded by the same function. This is the point of the
-// interface: the sender keeps its entries in its own type and no builder is
-// filled to send them.
+// A value that is not the codec's builder says what it holds through the
+// codec's source trait, and reaches the encode through the parts it fills
+// (docs/adr/0180, D5): the one way in. This is the point of the interface: the
+// sender keeps its entries in its own type and no builder is filled to send
+// them.
 mod foreign {
-    use super::codecs::codec_repeat_basic::{CodecRepeatBasicSource, CodecRepeatBasicWire};
-    use super::codecs::codec_repeat_elem::CodecRepeatElemSource;
-    use sce_forge_runtime::codec::{Bounded, BoundedIter, VecSink};
+    use super::codecs::codec_repeat_basic::{CodecRepeatBasicParts, CodecRepeatBasicSource};
+    use super::codecs::codec_repeat_elem::CodecRepeatElemParts;
+    use sce_forge_runtime::codec::{Bounded, FrameSlice, VecSink};
 
-    struct Seq(u16);
-
-    impl CodecRepeatElemSource for Seq {
-        fn seq(&self) -> u16 {
-            self.0
-        }
-    }
-
-    /// The sender's own list, held within the codec's bound of 32 entries.
-    struct Fragments(Bounded<Vec<u16>, 32>);
+    /// The sender's own list, its entries held as the parts of the codec they
+    /// are, at most the codec's bound of 32 of them.
+    struct Fragments(Vec<CodecRepeatElemParts>);
 
     impl CodecRepeatBasicSource for Fragments {
-        fn frags(
-            &self,
-        ) -> BoundedIter<impl Iterator<Item = impl CodecRepeatElemSource> + Clone, 32> {
-            self.0.iter().map(|&s| Seq(s))
+        fn frags(&self) -> Bounded<FrameSlice<'_, CodecRepeatElemParts>, 32> {
+            Bounded::new(FrameSlice::new(&self.0[..])).expect("the sender holds at most 32")
         }
     }
 
     #[test]
     fn a_foreign_source_is_encoded_with_its_count_derived() {
-        let frags = Bounded::new(vec![1, 2, 3]).expect("within 32");
+        let frags = Fragments([1, 2, 3].map(|seq| CodecRepeatElemParts { seq }).to_vec());
         let mut bytes = Vec::new();
-        CodecRepeatBasicWire::encode_source(&Fragments(frags), &mut VecSink::new(&mut bytes))
+        CodecRepeatBasicParts::of(&frags)
+            .encode(&mut VecSink::new(&mut bytes))
             .unwrap();
         assert_eq!(bytes, [3, 0, 1, 0, 2, 0, 3]);
     }
@@ -377,13 +372,12 @@ mod foreign {
     }
 }
 
-// The ready-made source (ADR 0058 §4): `{Codec}Parts` holds what a value says in
-// the types a caller already has, lists as slices and bodies as references, and
-// is encoded by the same function as every other source.
+// The parts (ADR 0058 §4, docs/adr/0180 D5): `{Codec}Parts` holds what a value
+// says in the types a caller already has, lists as slices of their entries'
+// parts and bodies in place, and is encoded by the codec's one write of its
+// forms.
 mod parts {
-    use super::codecs::codec_embed_basic::{
-        CodecEmbedBasic, CodecEmbedBasicParts, CodecEmbedBasicWire,
-    };
+    use super::codecs::codec_embed_basic::{CodecEmbedBasic, CodecEmbedBasicParts};
     use super::codecs::codec_repeat_basic::{CodecRepeatBasicParts, CodecRepeatBasicWire};
     use super::codecs::codec_repeat_elem::CodecRepeatElemParts;
     use super::codecs::codec_variant_dispatch::{
@@ -393,7 +387,7 @@ mod parts {
     use super::codecs::codec_variant_session_close::CodecVariantSessionCloseParts;
     use super::codecs::codec_variant_session_open::CodecVariantSessionOpenParts;
     use super::codecs::codec_zenoh_locator::CodecZenohLocatorParts;
-    use sce_forge_runtime::codec::{Bounded, SceCursor, VecSink};
+    use sce_forge_runtime::codec::{Bounded, FrameSlice, SceCursor, VecSink};
 
     #[test]
     fn a_list_held_as_a_slice_is_written_with_its_count_derived() {
@@ -403,12 +397,10 @@ mod parts {
             CodecRepeatElemParts { seq: 3 },
         ];
         let mut bytes = Vec::new();
-        CodecRepeatBasicWire::encode_source(
-            &CodecRepeatBasicParts {
-                frags: (&entries).into(),
-            },
-            &mut VecSink::new(&mut bytes),
-        )
+        CodecRepeatBasicParts {
+            frags: (&entries).into(),
+        }
+        .encode(&mut VecSink::new(&mut bytes))
         .unwrap();
         assert_eq!(bytes, [3, 0, 1, 0, 2, 0, 3]);
     }
@@ -417,9 +409,18 @@ mod parts {
     // converts with no check, and a slice is checked once (docs/adr/0065 §6 R2).
     #[test]
     fn a_slice_past_the_bound_is_no_list_of_the_parts() {
-        let entries = [CodecRepeatElemParts { seq: 0 }; 33];
-        assert!(Bounded::<&[CodecRepeatElemParts], 32>::new(&entries[..32]).is_some());
-        assert!(Bounded::<&[CodecRepeatElemParts], 32>::new(&entries[..]).is_none());
+        let entries: [CodecRepeatElemParts; 33] =
+            core::array::from_fn(|_| CodecRepeatElemParts { seq: 0 });
+        assert!(
+            Bounded::<FrameSlice<'_, CodecRepeatElemParts>, 32>::new(FrameSlice::new(
+                &entries[..32]
+            ))
+            .is_some()
+        );
+        assert!(
+            Bounded::<FrameSlice<'_, CodecRepeatElemParts>, 32>::new(FrameSlice::new(&entries[..]))
+                .is_none()
+        );
     }
 
     // The window encoder (docs/adr/0061) on the types a caller already has and no
@@ -441,28 +442,32 @@ mod parts {
         assert_eq!(slot, [0xEE, 3, 0, 1, 0, 2, 0, 3, 0xEE]);
     }
 
+    fn open() -> CodecVariantSessionOpenParts {
+        CodecVariantSessionOpenParts { version: 7 }
+    }
+
+    fn close() -> CodecVariantSessionCloseParts {
+        CodecVariantSessionCloseParts { reason: 4 }
+    }
+
     #[test]
     fn a_variant_arm_is_written_with_its_tag_derived() {
-        let open = CodecVariantSessionOpenParts { version: 7 };
-        let close = CodecVariantSessionCloseParts { reason: 4 };
         let write = |body| {
             let mut bytes = Vec::new();
-            CodecVariantDispatchWire::encode_source(
-                &CodecVariantDispatchParts { body },
-                &mut VecSink::new(&mut bytes),
-            )
-            .unwrap();
+            CodecVariantDispatchParts { body }
+                .encode(&mut VecSink::new(&mut bytes))
+                .unwrap();
             bytes
         };
         assert_eq!(
             write(CodecVariantDispatchPartsBody::CodecVariantSessionOpen(
-                &open
+                open()
             )),
             [1, 0, 7]
         );
         assert_eq!(
             write(CodecVariantDispatchPartsBody::CodecVariantSessionClose(
-                &close
+                close()
             )),
             [2, 4]
         );
@@ -470,7 +475,7 @@ mod parts {
         assert_eq!(
             write(CodecVariantDispatchPartsBody::Default {
                 tag: CodecVariantDispatchUnknownTag::new(9).expect("no arm names 9"),
-                body: &close
+                body: close()
             }),
             [9, 4]
         );
@@ -485,25 +490,23 @@ mod parts {
     // gives back the tag it was read with.
     #[test]
     fn a_value_says_the_tag_of_the_arm_it_holds() {
-        let open = CodecVariantSessionOpenParts { version: 7 };
-        let close = CodecVariantSessionCloseParts { reason: 4 };
         let tag_of = |body| CodecVariantDispatchWire::tag_of(&CodecVariantDispatchParts { body });
         assert_eq!(
             tag_of(CodecVariantDispatchPartsBody::CodecVariantSessionOpen(
-                &open
+                open()
             )),
             1
         );
         assert_eq!(
             tag_of(CodecVariantDispatchPartsBody::CodecVariantSessionClose(
-                &close
+                close()
             )),
             2
         );
         assert_eq!(
             tag_of(CodecVariantDispatchPartsBody::Default {
                 tag: CodecVariantDispatchUnknownTag::new(9).expect("no arm names 9"),
-                body: &close
+                body: close()
             }),
             9
         );
@@ -520,12 +523,9 @@ mod parts {
             locator: sce_forge_runtime::codec::Bounded::try_from("tcp/a:1")
                 .expect("within the locator's bound"),
         };
-        let source = CodecEmbedBasicParts {
-            tag: 5,
-            locator: &locator,
-        };
+        let source = CodecEmbedBasicParts { tag: 5, locator };
         let mut bytes = Vec::new();
-        CodecEmbedBasicWire::encode_source(&source, &mut VecSink::new(&mut bytes)).unwrap();
+        source.encode(&mut VecSink::new(&mut bytes)).unwrap();
         let decoded = CodecEmbedBasic::decode(&mut SceCursor::new(&bytes)).unwrap();
         assert_eq!(decoded.tag, 5);
         let mut again = Vec::new();
@@ -542,7 +542,7 @@ mod parts {
 // refusal stays only where a value handed from elsewhere can disagree.
 mod said_inputs {
     use super::codecs::codec_chain_prev_carrier::{
-        CodecChainPrevCarrierEntriesLaw, CodecChainPrevCarrierParts, CodecChainPrevCarrierWire,
+        CodecChainPrevCarrierEntriesLaw, CodecChainPrevCarrierParts,
     };
     use super::codecs::codec_chain_prev_entry::{
         CodecChainPrevEntryAfterMarker, CodecChainPrevEntryParts,
@@ -550,17 +550,19 @@ mod said_inputs {
     use super::codecs::codec_zenoh_decl_token::{
         CodecZenohDeclTokenParts, CodecZenohDeclTokenWire,
     };
-    use super::codecs::codec_zenoh_interest_body::{
-        CodecZenohInterestBodyParts, CodecZenohInterestBodyWire,
-    };
+    use super::codecs::codec_zenoh_interest_body::CodecZenohInterestBodyParts;
     use super::codecs::codec_zenoh_open_body::{CodecZenohOpenBodyParts, CodecZenohOpenBodyWire};
     use super::codecs::codec_zenoh_wireexpr::{CodecZenohWireexprParts, CodecZenohWireexprWire};
-    use sce_forge_runtime::codec::{Bounded, Lawful, VecSink};
+    use sce_forge_runtime::codec::{
+        Bounded, FrameBytes, FrameRun, FrameSlice, Lawful, Maybe, VecSink,
+    };
 
     fn wireexpr(suffix: Option<&str>) -> CodecZenohWireexprParts<'_> {
         CodecZenohWireexprParts {
             id: 7,
-            suffix: suffix.map(|s| Bounded::try_from(s).expect("within the suffix's bound")),
+            suffix: suffix
+                .map(|s| Bounded::try_from(s).expect("within the suffix's bound"))
+                .into(),
         }
     }
 
@@ -569,25 +571,25 @@ mod said_inputs {
         assert!(CodecZenohWireexprWire::input_n(&wireexpr(Some("a"))));
         assert!(!CodecZenohWireexprWire::input_n(&wireexpr(None)));
         // `open_body` gates its cookie on `!A`: the input is set where it is absent.
-        let open = |cookie| CodecZenohOpenBodyParts {
+        let open = |cookie: Option<_>| CodecZenohOpenBodyParts {
             lease: 1,
             initial_sn: 2,
-            cookie,
+            cookie: cookie.into(),
         };
         assert!(CodecZenohOpenBodyWire::input_a(&open(None)));
+        let piece = FrameBytes::new(&[1u8]);
         assert!(!CodecZenohOpenBodyWire::input_a(&open(Some(
-            (&[1u8]).into()
+            Bounded::new(FrameRun::one(&piece)).expect("within the cookie's bound")
         ))));
     }
 
     #[test]
     fn an_input_handed_on_to_a_body_is_the_input_the_body_says() {
         for suffix in [Some("a"), None] {
-            let body = wireexpr(suffix);
             assert_eq!(
                 CodecZenohDeclTokenWire::input_n(&CodecZenohDeclTokenParts {
                     id: 1,
-                    wireexpr: &body,
+                    wireexpr: wireexpr(suffix),
                 }),
                 suffix.is_some()
             );
@@ -598,25 +600,22 @@ mod said_inputs {
     fn a_flag_bound_to_a_body_is_written_as_the_body_says_it() {
         let encode = |parts: &CodecZenohInterestBodyParts<'_>| {
             let mut bytes = Vec::new();
-            let Ok(()) =
-                CodecZenohInterestBodyWire::encode_source(parts, &mut VecSink::new(&mut bytes));
+            let Ok(()) = parts.encode(&mut VecSink::new(&mut bytes));
             bytes
         };
         // The value presents `N` clear; the body has a suffix, so the frame sets it.
-        let with = wireexpr(Some("a"));
         assert_eq!(
             encode(&CodecZenohInterestBodyParts {
                 header: 0x00,
-                keyexpr: Some(&with),
+                keyexpr: Maybe::some(wireexpr(Some("a"))),
             }),
             [0x30, 0x07, 0x01, b'a']
         );
         // The value presents `N` set; the body has none, so the frame clears it.
-        let without = wireexpr(None);
         assert_eq!(
             encode(&CodecZenohInterestBodyParts {
                 header: 0x20,
-                keyexpr: Some(&without),
+                keyexpr: Maybe::some(wireexpr(None)),
             }),
             [0x10, 0x07]
         );
@@ -624,7 +623,7 @@ mod said_inputs {
         assert_eq!(
             encode(&CodecZenohInterestBodyParts {
                 header: 0x20,
-                keyexpr: None,
+                keyexpr: Maybe::none(),
             }),
             [0x20]
         );
@@ -640,7 +639,7 @@ mod said_inputs {
         let entry = |after_marker| CodecChainPrevEntryParts {
             header: 0x01,
             after_marker,
-            tag: Some(9),
+            tag: Maybe::some(9),
         };
         let first = [entry(CodecChainPrevEntryAfterMarker::NotAfterMarker {
             short_value: 5,
@@ -654,7 +653,8 @@ mod said_inputs {
         let after_nothing = [entry(CodecChainPrevEntryAfterMarker::AfterMarker {
             long_value: 0x1234,
         })];
-        let after_nothing: Bounded<&[CodecChainPrevEntryParts], 4, 1> = (&after_nothing).into();
+        let after_nothing: Bounded<FrameSlice<'_, CodecChainPrevEntryParts>, 4, 1> =
+            (&after_nothing).into();
         assert!(
             Lawful::<_, CodecChainPrevCarrierEntriesLaw>::new((true, ()), after_nothing).is_none(),
             "a first entry that says it follows a marker has no chain"
@@ -664,8 +664,7 @@ mod said_inputs {
             entries: list(true).expect("the entry says the start"),
         };
         let mut bytes = Vec::new();
-        let Ok(()) =
-            CodecChainPrevCarrierWire::encode_source(&carrier, &mut VecSink::new(&mut bytes));
+        let Ok(()) = carrier.encode(&mut VecSink::new(&mut bytes));
         assert_eq!(bytes, [0x01, 0x01, 5, 9]);
     }
 }
@@ -680,30 +679,31 @@ mod every_arm_says {
     use super::codecs::codec_every_arm_says::{CodecEveryArmSaysParts, CodecEveryArmSaysPartsBody};
     use super::codecs::codec_every_arm_says_far::CodecEveryArmSaysFarParts;
     use super::codecs::codec_every_arm_says_near::CodecEveryArmSaysNearParts;
-    use super::codecs::codec_every_arm_says_parent::{
-        CodecEveryArmSaysParentParts, CodecEveryArmSaysParentWire,
-    };
-    use sce_forge_runtime::codec::{Bounded, VecSink};
+    use super::codecs::codec_every_arm_says_parent::CodecEveryArmSaysParentParts;
+    use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, VecSink};
 
-    fn near(suffix: Option<&[u8]>) -> CodecEveryArmSaysNearParts<'_> {
+    fn near<'a>(suffix: Option<&'a FrameBytes<'a>>) -> CodecEveryArmSaysNearParts<'a> {
         CodecEveryArmSaysNearParts {
             id: 7,
-            suffix: suffix.map(|s| Bounded::try_from(s).expect("within the suffix's bound")),
+            suffix: suffix
+                .map(|s| Bounded::new(FrameRun::one(s)).expect("within the suffix's bound"))
+                .into(),
         }
     }
 
     fn far(route: Option<u16>) -> CodecEveryArmSaysFarParts {
-        CodecEveryArmSaysFarParts { route }
+        CodecEveryArmSaysFarParts {
+            route: route.into(),
+        }
     }
 
-    fn written(value: &CodecEveryArmSaysParts<'_>) -> Vec<u8> {
+    fn written(value: CodecEveryArmSaysParts<'_>) -> Vec<u8> {
         let parent = CodecEveryArmSaysParentParts {
             header: 0,
             body: value,
         };
         let mut bytes = Vec::new();
-        let Ok(()) =
-            CodecEveryArmSaysParentWire::encode_source(&parent, &mut VecSink::new(&mut bytes));
+        let Ok(()) = parent.encode(&mut VecSink::new(&mut bytes));
         bytes
     }
 
@@ -711,29 +711,26 @@ mod every_arm_says {
     fn a_parent_writes_the_flag_it_binds_as_the_arm_says_it() {
         // `N` is bit 5, as the arm says it, and `M` bit 6, the arm's tag; the
         // value states both clear.
-        let with = near(Some(b"a"));
+        let suffix = FrameBytes::new(b"a");
         let value = CodecEveryArmSaysParts {
-            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysNear(&with),
+            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysNear(near(Some(&suffix))),
         };
-        assert_eq!(written(&value), [0x60, 7, 1, b'a']);
+        assert_eq!(written(value), [0x60, 7, 1, b'a']);
 
-        let without = near(None);
         let value = CodecEveryArmSaysParts {
-            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysNear(&without),
+            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysNear(near(None)),
         };
-        assert_eq!(written(&value), [0x40, 7]);
+        assert_eq!(written(value), [0x40, 7]);
 
-        let routed = far(Some(0x0102));
         let value = CodecEveryArmSaysParts {
-            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysFar(&routed),
+            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysFar(far(Some(0x0102))),
         };
-        assert_eq!(written(&value), [0x00, 1, 2]);
+        assert_eq!(written(value), [0x00, 1, 2]);
 
-        let bare = far(None);
         let value = CodecEveryArmSaysParts {
-            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysFar(&bare),
+            body: CodecEveryArmSaysPartsBody::CodecEveryArmSaysFar(far(None)),
         };
-        assert_eq!(written(&value), [0x20]);
+        assert_eq!(written(value), [0x20]);
     }
 }
 
@@ -749,13 +746,20 @@ mod groups {
     };
     use super::codecs::codec_present_if_length_ref::{
         CodecPresentIfLengthRefFlagsHasPayload as HasPayload, CodecPresentIfLengthRefParts,
-        CodecPresentIfLengthRefWire,
     };
     use super::codecs::codec_zenoh_value_slice::CodecZenohValueSliceParts;
     use super::codecs::codec_zenoh_value_zbuf::{
         CodecZenohValueZbufAfterShm as AfterShm, CodecZenohValueZbufParts, CodecZenohValueZbufWire,
     };
-    use sce_forge_runtime::codec::{Bounded, SceCursor, VecSink};
+    use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, FrameSlice, SceCursor, VecSink};
+
+    /// The bytes of `piece` as a run of the one slice, as the parts hold a
+    /// byte string, within the bound of the field it is handed to.
+    fn run<'a, const MAX: usize, const MIN: usize>(
+        piece: &'a FrameBytes<'a>,
+    ) -> Bounded<FrameRun<'a>, MAX, MIN> {
+        Bounded::new(FrameRun::one(piece)).expect("within the field's bound")
+    }
 
     #[test]
     fn a_group_of_one_side_is_held_whole_or_not_at_all() {
@@ -767,7 +771,7 @@ mod groups {
         assert!(CodecInitSynBodyWire::input_s(&with));
         assert!(!CodecInitSynBodyWire::input_s(&syn(None)));
         let mut bytes = Vec::new();
-        let Ok(()) = CodecInitSynBodyWire::encode_source(&with, &mut VecSink::new(&mut bytes));
+        let Ok(()) = with.encode(&mut VecSink::new(&mut bytes));
         assert_eq!(bytes, [1, 0x33, 0xCA, 0xFE]);
         let decoded = CodecInitSynBody::decode(&mut SceCursor::new(&bytes), 1).expect("a frame");
         assert_eq!(decoded.s, with.s);
@@ -790,15 +794,13 @@ mod groups {
     fn a_stated_length_is_held_on_the_side_without_its_content() {
         let encode = |after_shm| {
             let mut bytes = Vec::new();
-            let Ok(()) = CodecZenohValueZbufWire::encode_source(
-                &CodecZenohValueZbufParts { after_shm },
-                &mut VecSink::new(&mut bytes),
-            );
+            let Ok(()) =
+                CodecZenohValueZbufParts { after_shm }.encode(&mut VecSink::new(&mut bytes));
             bytes
         };
         // The protocol bounds the slices by nothing (docs/adr/0077 §7).
-        let none: Bounded<&[CodecZenohValueSliceParts<'_>], { usize::MAX }> =
-            Bounded::new(&[][..]).expect("no entries");
+        let none: Bounded<FrameSlice<'_, CodecZenohValueSliceParts<'_>>, { usize::MAX }> =
+            Bounded::new(FrameSlice::new(&[][..])).expect("no entries");
         // The sliced side states a length its bytes do not measure.
         let sliced = AfterShm::AfterShm {
             encoding: 0,
@@ -810,9 +812,8 @@ mod groups {
         ));
         assert_eq!(encode(sliced), [0x82, 0x08, 0x00, 0x00]);
         // The plain side's length is its value's.
-        let plain = AfterShm::NotAfterShm {
-            value: (&[1u8, 2, 3]).into(),
-        };
+        let piece = FrameBytes::new(&[1u8, 2, 3]);
+        let plain = AfterShm::NotAfterShm { value: run(&piece) };
         assert!(!CodecZenohValueZbufWire::input_after_shm(
             &CodecZenohValueZbufParts { after_shm: plain }
         ));
@@ -831,24 +832,26 @@ mod groups {
         };
         let entry = |body| CodecZenohValueEntryParts { header: 0x00, body };
 
-        let unit = CodecZenohExtUnitParts {};
         assert_eq!(
-            CodecZenohValueEntryWire::input_after_shm(&entry(Body::CodecZenohExtUnit(&unit))),
+            CodecZenohValueEntryWire::input_after_shm(&entry(Body::CodecZenohExtUnit(
+                CodecZenohExtUnitParts {}
+            ))),
             None
         );
 
+        let piece = FrameBytes::new(&[1u8]);
         let plain = CodecZenohValueZbufParts {
-            after_shm: AfterShm::NotAfterShm {
-                value: (&[1u8]).into(),
-            },
+            after_shm: AfterShm::NotAfterShm { value: run(&piece) },
         };
         assert_eq!(
-            CodecZenohValueEntryWire::input_after_shm(&entry(Body::CodecZenohValueZbuf(&plain))),
+            CodecZenohValueEntryWire::input_after_shm(&entry(Body::CodecZenohValueZbuf(
+                plain.clone()
+            ))),
             Some(false)
         );
 
-        let none: Bounded<&[CodecZenohValueSliceParts<'_>], { usize::MAX }> =
-            Bounded::new(&[][..]).expect("no entries");
+        let none: Bounded<FrameSlice<'_, CodecZenohValueSliceParts<'_>>, { usize::MAX }> =
+            Bounded::new(FrameSlice::new(&[][..])).expect("no entries");
         let sliced = CodecZenohValueZbufParts {
             after_shm: AfterShm::AfterShm {
                 encoding: 0,
@@ -857,16 +860,13 @@ mod groups {
             },
         };
         assert_eq!(
-            CodecZenohValueEntryWire::input_after_shm(&entry(Body::CodecZenohValueZbuf(&sliced))),
+            CodecZenohValueEntryWire::input_after_shm(&entry(Body::CodecZenohValueZbuf(sliced))),
             Some(true)
         );
 
         // The encode takes no input: the arm's own layout decides the bytes.
         let mut bytes = Vec::new();
-        let Ok(()) = CodecZenohValueEntryWire::encode_source(
-            &entry(Body::CodecZenohValueZbuf(&plain)),
-            &mut VecSink::new(&mut bytes),
-        );
+        let Ok(()) = entry(Body::CodecZenohValueZbuf(plain)).encode(&mut VecSink::new(&mut bytes));
         assert_eq!(bytes, [0x40, 0x01, 1]);
     }
 
@@ -877,17 +877,15 @@ mod groups {
     fn a_disjunction_is_held_as_the_assignment_of_its_flags() {
         use super::codecs::codec_present_if_disjunction::{
             CodecPresentIfDisjunction, CodecPresentIfDisjunctionFlagsWantsAOrWantsB as Wants,
-            CodecPresentIfDisjunctionParts, CodecPresentIfDisjunctionWire,
+            CodecPresentIfDisjunctionParts,
         };
         let encode = |held| {
             let mut bytes = Vec::new();
-            let Ok(()) = CodecPresentIfDisjunctionWire::encode_source(
-                &CodecPresentIfDisjunctionParts {
-                    flags: 0x00,
-                    flags_wants_a_or_wants_b: held,
-                },
-                &mut VecSink::new(&mut bytes),
-            );
+            let Ok(()) = CodecPresentIfDisjunctionParts {
+                flags: 0x00,
+                flags_wants_a_or_wants_b: held,
+            }
+            .encode(&mut VecSink::new(&mut bytes));
             bytes
         };
         let cases = [
@@ -911,19 +909,18 @@ mod groups {
     fn a_flag_of_the_codec_is_derived_from_the_side_the_value_holds() {
         let encode = |flags_has_payload| {
             let mut bytes = Vec::new();
-            CodecPresentIfLengthRefWire::encode_source(
-                &CodecPresentIfLengthRefParts {
-                    flags: 0x00,
-                    flags_has_payload,
-                },
-                &mut VecSink::new(&mut bytes),
-            )
+            CodecPresentIfLengthRefParts {
+                flags: 0x00,
+                flags_has_payload,
+            }
+            .encode(&mut VecSink::new(&mut bytes))
             .expect("a payload within its length's bits");
             bytes
         };
+        let piece = FrameBytes::new(&[9u8, 8]);
         assert_eq!(
             encode(HasPayload::HasPayload {
-                payload: (&[9u8, 8]).into()
+                payload: run(&piece)
             }),
             [0x01, 0x02, 9, 8]
         );
@@ -941,11 +938,11 @@ mod groups {
 mod encoded_lengths {
     use super::codecs::codec_present_if_length_from::{
         CodecPresentIfLengthFrom, CodecPresentIfLengthFromFlagsHasTs as HasTs,
-        CodecPresentIfLengthFromParts, CodecPresentIfLengthFromWire,
+        CodecPresentIfLengthFromParts,
     };
     use super::codecs::codec_zenoh_timestamp::CodecZenohTimestampParts;
     use super::codecs::codec_zenoh_timestamp_ext::CodecZenohTimestampExt;
-    use sce_forge_runtime::codec::{SceCursor, VecSink};
+    use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, SceCursor, VecSink};
 
     // A builder keeps the number a decode read beside the body; its encode
     // writes the length of the body's frame whatever the builder holds there.
@@ -964,21 +961,23 @@ mod encoded_lengths {
 
     fn encode(value: &CodecPresentIfLengthFromParts<'_>) -> Vec<u8> {
         let mut bytes = Vec::new();
-        CodecPresentIfLengthFromWire::encode_source(value, &mut VecSink::new(&mut bytes))
+        value
+            .encode(&mut VecSink::new(&mut bytes))
             .expect("a body whose length a 64-bit field holds");
         bytes
     }
 
     #[test]
     fn the_length_of_a_gated_body_is_its_frames_and_the_values_where_it_is_absent() {
+        let zid = FrameBytes::new(&[1u8, 2, 3, 4]);
         let ts = CodecZenohTimestampParts {
             time: 42,
-            zid: (&[1u8, 2, 3, 4]).into(),
+            zid: Bounded::new(FrameRun::one(&zid)).expect("four bytes lie inside the zid's bound"),
         };
         // The body is there: `has_ts` and the length are the body's.
         let with = CodecPresentIfLengthFromParts {
             flags: 0x00,
-            flags_has_ts: HasTs::HasTs { ts: &ts },
+            flags_has_ts: HasTs::HasTs { ts },
         };
         assert_eq!(encode(&with), [0x01, 0x06, 0x2A, 0x04, 1, 2, 3, 4]);
         // The body is not: the length is the one the value states.
@@ -1074,7 +1073,7 @@ mod memberships {
 
     fn encode(value: &CodecChainHasMarker<'_>) -> Vec<u8> {
         let mut bytes = Vec::new();
-        let Ok(()) = CodecChainHasMarkerWire::encode_source(value, &mut VecSink::new(&mut bytes));
+        let Ok(()) = CodecChainHasMarkerWire::encode_form(value, &mut VecSink::new(&mut bytes));
         bytes
     }
 
@@ -1119,7 +1118,7 @@ mod memberships {
 
     fn encode_tagged(value: &CodecChainHasTagged) -> Vec<u8> {
         let mut bytes = Vec::new();
-        let Ok(()) = CodecChainHasTaggedWire::encode_source(value, &mut VecSink::new(&mut bytes));
+        let Ok(()) = CodecChainHasTaggedWire::encode_form(value, &mut VecSink::new(&mut bytes));
         bytes
     }
 
@@ -1179,12 +1178,12 @@ mod shared_counts {
         CodecRepeatUnconditionalCount, CodecRepeatUnconditionalCountOptionsH as Lists,
         CodecRepeatUnconditionalCountParts, CodecRepeatUnconditionalCountWire,
     };
-    use sce_forge_runtime::codec::{Aligned, Bounded, SceCursor, VecSink};
+    use sce_forge_runtime::codec::{Aligned, Bounded, FrameSlice, SceCursor, VecSink};
 
     fn encode(value: &CodecRepeatUnconditionalCount) -> Vec<u8> {
         let mut bytes = Vec::new();
         let Ok(()) =
-            CodecRepeatUnconditionalCountWire::encode_source(value, &mut VecSink::new(&mut bytes));
+            CodecRepeatUnconditionalCountWire::encode_form(value, &mut VecSink::new(&mut bytes));
         bytes
     }
 
@@ -1221,7 +1220,10 @@ mod shared_counts {
             CodecRepeatElemParts { seq: 2 },
         ];
         let weights = [CodecRepeatElemParts { seq: 3 }];
-        let of = |list| Bounded::<&[CodecRepeatElemParts], 64>::new(list).expect("within it");
+        let of = |list| {
+            Bounded::<FrameSlice<'_, CodecRepeatElemParts>, 64>::new(FrameSlice::new(list))
+                .expect("within it")
+        };
         // Two lists of different counts are no value a source can present.
         assert!(Aligned::new(of(&links), of(&weights)).is_none());
         let aligned = Aligned::new(of(&links), of(&links)).expect("one count");
@@ -1232,8 +1234,7 @@ mod shared_counts {
             },
         };
         let mut bytes = Vec::new();
-        let Ok(()) =
-            CodecRepeatUnconditionalCountWire::encode_source(&parts, &mut VecSink::new(&mut bytes));
+        let Ok(()) = parts.encode(&mut VecSink::new(&mut bytes));
         assert_eq!(bytes, [0x01, 0x02, 0, 1, 0, 2, 0, 1, 0, 2]);
     }
 }
@@ -1245,7 +1246,7 @@ mod chain_ends {
     use super::codecs::codec_chain_depth_entry::CodecChainDepthEntryParts;
     use super::codecs::codec_chain_depth_plain::{CodecChainDepthPlain, CodecChainDepthPlainWire};
     use super::codecs::codec_chain_has_marker::{CodecChainHasMarker, CodecChainHasMarkerView};
-    use sce_forge_runtime::codec::{Bounded, CodecError, SceCursor, VecSink};
+    use sce_forge_runtime::codec::{Bounded, CodecError, FrameSlice, SceCursor, VecSink};
 
     // The list of the chain is one entry or more where the value is made, so no
     // source presents it empty, and the default value holds one default entry:
@@ -1253,11 +1254,11 @@ mod chain_ends {
     #[test]
     fn a_chain_closed_by_an_entry_flag_is_presented_with_an_entry() {
         let none: &[CodecChainDepthEntryParts] = &[];
-        assert!(Bounded::<_, 8, 1>::new(none).is_none());
+        assert!(Bounded::<_, 8, 1>::new(FrameSlice::new(none)).is_none());
         let value = CodecChainDepthPlain::default();
         assert_eq!(value.extensions.len(), 1);
         let mut bytes = Vec::new();
-        let Ok(()) = CodecChainDepthPlainWire::encode_source(&value, &mut VecSink::new(&mut bytes));
+        let Ok(()) = CodecChainDepthPlainWire::encode_form(&value, &mut VecSink::new(&mut bytes));
         // The header, and one entry: id 0, the last.
         assert_eq!(bytes, [0x00, 0x00]);
         let decoded = CodecChainDepthPlain::decode(&mut SceCursor::new(&bytes)).expect("a frame");

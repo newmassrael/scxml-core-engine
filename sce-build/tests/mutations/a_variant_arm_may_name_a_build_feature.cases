@@ -104,9 +104,9 @@ edit("sce-build/src/forge/generator/rust_source.rs",
                 lines.push(format!("    {}", rust_feature_cfg(feature)));
             }
             lines.push(format!(
-                "    {pattern} => {}::write_source(_b, w{}){},",''',
+                "    {pattern} => {}::write_form(_b, w{}){},",''',
      r'''            lines.push(format!(
-                "    {pattern} => {}::write_source(_b, w{}){},",''')
+                "    {pattern} => {}::write_form(_b, w{}){},",''')
 PY
 
 mutation_case "the source enum declares the gated arm's type parameter in every build" <<'PY'

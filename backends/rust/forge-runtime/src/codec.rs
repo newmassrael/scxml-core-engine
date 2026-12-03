@@ -1260,10 +1260,11 @@ pub const fn vle_len_u64(v: u64) -> usize {
     vle_len(v, 64)
 }
 
-/// A codec that writes a source of type `S`: the link between a generated
-/// `{Codec}::write_source` and the witness [`Measured`]. Generated, one impl for
-/// each codec that has a source and takes no flag from a parent; it forwards to
-/// the codec's own skeleton and states no wire rule.
+/// A codec that writes a value of type `S`: the link between a generated
+/// codec's write of one of its forms (`{Codec}Form::write_form`, or a CBOR or
+/// content-line codec's `write_source`) and the witness [`Measured`]. Generated,
+/// one impl for each codec that takes no flag from a parent; it forwards to the
+/// codec's own write and states no wire rule.
 pub trait SourceWrite<S: ?Sized> {
     /// What the codec's write reports over a sink whose own error is `E`
     /// (docs/adr/0065 §4): `E` alone for a codec whose encode is total, and

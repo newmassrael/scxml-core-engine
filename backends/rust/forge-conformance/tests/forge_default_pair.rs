@@ -40,7 +40,7 @@ use codecs::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts;
 fn a_default_arm_is_built_only_with_the_body_its_tag_names() {
     let qos = CodecVariantTagExceptQosParts { value: 9 };
     let body = CodecVariantTagExceptByEncParts {
-        body: CodecVariantTagExceptByEncPartsBody::CodecVariantTagExceptQos(&qos),
+        body: CodecVariantTagExceptByEncPartsBody::CodecVariantTagExceptQos(qos),
     };
     // 0x25: encoding 1, which names the z64 arm the body holds.
     let z64 = CodecVariantTagExceptUnknownTag::new(0x25).expect("no arm names 0x25");

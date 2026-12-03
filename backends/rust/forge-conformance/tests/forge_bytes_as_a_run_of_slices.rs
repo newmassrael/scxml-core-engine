@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-// A bytes field presented as a run of slices (docs/adr/0171, decision 7): a
-// source whose field lies in several slices, an empty one among them, is written
-// to the bytes, and counted to the length, of a source whose field is their
-// concatenation, and the frame decodes back to it; and the field's bound holds a
-// run by its bytes, so a run past it cannot be presented.
+// A bytes field held as a run of slices (docs/adr/0171, decision 7), as the parts
+// hold it (docs/adr/0180, D5): parts whose field lies in several slices, an empty
+// one among them, are written to the bytes, and counted to the length, of parts
+// whose field is one slice of their concatenation, and the frame decodes back to
+// it; and the field's bound holds a run by its bytes, so a run past it cannot be
+// held.
 //
 // What is written: the query's parameters, a gated byte string after its length
 // (a vle the encode derives from the run), and the gated payload of
 // `codec_present_if_length_ref`, at most 32 bytes after its length, which a gate
-// group holds.
+// group holds, presented by a consumer's type through the codec's source and
+// read into the parts.
 //
 // Gated on `alloc` like the other round-trip tests.
 #![cfg(feature = "alloc")]
 
-use sce_forge_runtime::codec::{
-    Bounded, BoundedIter, ByteRun, Bytes, Gathered, SceCursor, VecSink,
-};
+use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, Maybe, SceCursor, VecSink};
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
 // sweep: this file reads two of them.
@@ -31,57 +31,40 @@ use codecs::codec_present_if_length_ref::{
     CodecPresentIfLengthRefFlagsHasPayload, CodecPresentIfLengthRefParts,
     CodecPresentIfLengthRefSource, CodecPresentIfLengthRefWire,
 };
-use codecs::codec_zenoh_ext_entry::CodecZenohExtEntrySource;
-use codecs::codec_zenoh_query::{
-    CodecZenohQueryParts, CodecZenohQuerySource, CodecZenohQueryView, CodecZenohQueryWire,
-};
+use codecs::codec_zenoh_query::{CodecZenohQueryParts, CodecZenohQueryView, CodecZenohQueryWire};
 
-/// The query `rest` holds, but for its parameters, which lie in `pieces`.
-struct GatheredParameters<'a> {
-    rest: CodecZenohQueryParts<'a>,
-    pieces: &'a [&'a [u8]],
+/// The query whose parameters are `parameters`, its consolidation 1 and no
+/// extension.
+fn query(parameters: Bounded<FrameRun<'_>, { usize::MAX }>) -> CodecZenohQueryParts<'_> {
+    CodecZenohQueryParts {
+        header: 0x03,
+        consolidation: Maybe::some(1),
+        parameters: Maybe::some(parameters),
+        extensions: Maybe::none(),
+    }
 }
 
-impl CodecZenohQuerySource for GatheredParameters<'_> {
-    fn header(&self) -> u8 {
-        self.rest.header()
-    }
-
-    fn consolidation(&self) -> Option<u8> {
-        self.rest.consolidation()
-    }
-
-    fn parameters(&self) -> Option<Bounded<impl ByteRun, { usize::MAX }>> {
-        Some(Bounded::new(Gathered::new(self.pieces)).expect("a field of no bound holds any run"))
-    }
-
-    fn extensions(
-        &self,
-    ) -> Option<
-        BoundedIter<impl Iterator<Item = impl CodecZenohExtEntrySource> + Clone, { usize::MAX }>,
-    > {
-        self.rest.extensions()
-    }
+/// The bytes the parts `parts` encode to.
+fn encoded(parts: &CodecZenohQueryParts<'_>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let Ok(()) = parts.encode(&mut VecSink::new(&mut bytes));
+    bytes
 }
 
 #[test]
 fn parameters_in_slices_are_written_and_counted_as_their_concatenation() {
-    let pieces: [&[u8]; 3] = [b"a=1", b"", b";b=2"];
+    let pieces = [
+        FrameBytes::new(b"a=1"),
+        FrameBytes::new(b""),
+        FrameBytes::new(b";b=2"),
+    ];
     let whole: &[u8] = b"a=1;b=2";
-    let rest = CodecZenohQueryParts {
-        header: 0x03,
-        consolidation: Some(1),
-        parameters: Some(Bytes::try_from(whole).expect("a field of no bound holds any bytes")),
-        extensions: None,
-    };
-    let gathered = GatheredParameters {
-        rest,
-        pieces: &pieces,
-    };
-    let mut by_slices = Vec::new();
-    let Ok(()) = CodecZenohQueryWire::encode_source(&gathered, &mut VecSink::new(&mut by_slices));
-    let mut by_whole = Vec::new();
-    let Ok(()) = CodecZenohQueryWire::encode_source(&rest, &mut VecSink::new(&mut by_whole));
+    let one = FrameBytes::new(whole);
+    let gathered =
+        query(Bounded::new(FrameRun::new(&pieces)).expect("a field of no bound holds any run"));
+    let rest = query(Bounded::new(FrameRun::one(&one)).expect("a field of no bound holds any run"));
+    let by_slices = encoded(&gathered);
+    let by_whole = encoded(&rest);
     // The header with its C and P flags set, the consolidation, the length the
     // encode derived from the run's bytes, then the bytes.
     assert_eq!(
@@ -93,10 +76,10 @@ fn parameters_in_slices_are_written_and_counted_as_their_concatenation() {
         "the run is written otherwise than its concatenation"
     );
     assert_eq!(
-        CodecZenohQueryWire::count_source(&gathered),
+        CodecZenohQueryWire::measure(&gathered).len(),
         by_slices.len()
     );
-    assert_eq!(CodecZenohQueryWire::count_source(&rest), by_whole.len());
+    assert_eq!(CodecZenohQueryWire::measure(&rest).len(), by_whole.len());
     let view = CodecZenohQueryView::decode(&mut SceCursor::new(&by_slices))
         .unwrap_or_else(|e| panic!("the query refuses its own frame {by_slices:02x?}: {e:?}"));
     assert_eq!(
@@ -105,11 +88,40 @@ fn parameters_in_slices_are_written_and_counted_as_their_concatenation() {
     );
 }
 
+/// Several slices and the one slice of their bytes write the same frame,
+/// however the bytes are cut, an empty slice anywhere among them included.
+#[test]
+fn every_cut_of_the_parameters_writes_the_frame_of_their_one_slice() {
+    let whole: &[u8] = b"a=1;b=2";
+    let one = FrameBytes::new(whole);
+    let expected = encoded(&query(
+        Bounded::new(FrameRun::one(&one)).expect("a field of no bound holds any run"),
+    ));
+    for first in 0..=whole.len() {
+        for second in first..=whole.len() {
+            let pieces = [
+                FrameBytes::new(&whole[..first]),
+                FrameBytes::new(&whole[first..second]),
+                FrameBytes::new(&whole[second..]),
+            ];
+            let cut = query(
+                Bounded::new(FrameRun::new(&pieces)).expect("a field of no bound holds any run"),
+            );
+            assert_eq!(
+                encoded(&cut),
+                expected,
+                "the parameters cut at {first} and {second} are written otherwise"
+            );
+        }
+    }
+}
+
 /// The payload of `codec_present_if_length_ref` as a run: the field holds at most
 /// 32 bytes, and the source's accessor takes no run of another bound.
-type Payload<'a> = Bounded<Gathered<'a>, 32>;
+type Payload<'a> = Bounded<FrameRun<'a>, 32>;
 
-/// A value of `codec_present_if_length_ref` whose payload lies in slices.
+/// A value of `codec_present_if_length_ref` whose payload lies in slices,
+/// presented through the codec's source.
 struct GatheredPayload<'a> {
     payload: Payload<'a>,
 }
@@ -119,9 +131,7 @@ impl CodecPresentIfLengthRefSource for GatheredPayload<'_> {
         0
     }
 
-    fn flags_has_payload(
-        &self,
-    ) -> CodecPresentIfLengthRefFlagsHasPayload<Bounded<impl ByteRun, 32>> {
+    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<Payload<'_>> {
         CodecPresentIfLengthRefFlagsHasPayload::HasPayload {
             payload: self.payload,
         }
@@ -130,23 +140,28 @@ impl CodecPresentIfLengthRefSource for GatheredPayload<'_> {
 
 #[test]
 fn a_payload_in_slices_is_written_as_one_and_held_to_its_bound_by_its_bytes() {
-    let pieces: [&[u8]; 3] = [&[1, 2, 3], &[], &[4, 5]];
+    let pieces = [
+        FrameBytes::new(&[1, 2, 3]),
+        FrameBytes::new(&[]),
+        FrameBytes::new(&[4, 5]),
+    ];
     let whole: &[u8] = &[1, 2, 3, 4, 5];
+    let one = FrameBytes::new(whole);
     let gathered = GatheredPayload {
-        payload: Payload::new(Gathered::new(&pieces)).expect("five bytes lie inside 32"),
+        payload: Payload::new(FrameRun::new(&pieces)).expect("five bytes lie inside 32"),
     };
+    // A consumer's value reaches the encode through the parts it fills.
+    let by_source = CodecPresentIfLengthRefParts::of(&gathered);
     let parts = CodecPresentIfLengthRefParts {
         flags: 0,
         flags_has_payload: CodecPresentIfLengthRefFlagsHasPayload::HasPayload {
-            payload: Bytes::try_from(whole).expect("five bytes lie inside 32"),
+            payload: Payload::new(FrameRun::one(&one)).expect("five bytes lie inside 32"),
         },
     };
     let mut by_slices = Vec::new();
-    let Ok(()) =
-        CodecPresentIfLengthRefWire::encode_source(&gathered, &mut VecSink::new(&mut by_slices));
+    let Ok(()) = by_source.encode(&mut VecSink::new(&mut by_slices));
     let mut by_whole = Vec::new();
-    let Ok(()) =
-        CodecPresentIfLengthRefWire::encode_source(&parts, &mut VecSink::new(&mut by_whole));
+    let Ok(()) = parts.encode(&mut VecSink::new(&mut by_whole));
     // The flag the payload's presence derives, the length derived from the
     // run's bytes, then the bytes.
     assert_eq!(by_whole, [0x01, 5, 1, 2, 3, 4, 5]);
@@ -155,18 +170,21 @@ fn a_payload_in_slices_is_written_as_one_and_held_to_its_bound_by_its_bytes() {
         "the run is written otherwise than its concatenation"
     );
     assert_eq!(
-        CodecPresentIfLengthRefWire::count_source(&gathered),
+        CodecPresentIfLengthRefWire::measure(&by_source).len(),
         by_slices.len()
     );
     // The bound counts bytes, not slices: 32 bytes in two slices are held, and
     // 33 in two are not, so no source of the codec presents them.
     let bytes = [7u8; 33];
-    let at_most: [&[u8]; 2] = [&bytes[..20], &bytes[20..32]];
-    let at_most = Payload::new(Gathered::new(&at_most)).expect("32 bytes lie inside 32");
+    let at_most = [
+        FrameBytes::new(&bytes[..20]),
+        FrameBytes::new(&bytes[20..32]),
+    ];
+    let at_most = Payload::new(FrameRun::new(&at_most)).expect("32 bytes lie inside 32");
     assert_eq!(at_most.len(), 32);
-    let past: [&[u8]; 2] = [&bytes[..20], &bytes[20..]];
+    let past = [FrameBytes::new(&bytes[..20]), FrameBytes::new(&bytes[20..])];
     assert!(
-        Payload::new(Gathered::new(&past)).is_none(),
+        Payload::new(FrameRun::new(&past)).is_none(),
         "a run of 33 bytes is held to a bound of 32"
     );
 }

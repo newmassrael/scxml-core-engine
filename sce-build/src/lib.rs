@@ -9148,7 +9148,22 @@ fn validate_and_enrich_imports(
                 );
                 ctx.codec_says_inputs = always.iter().chain(&partly).cloned().collect();
                 ctx.codec_partly_says_inputs = partly;
-                ctx.codec_parts_lifetime = forge::generator::source_parts_have_lifetime(cm);
+                // docs/adr/0180, D5: whether the import's parts carry a
+                // lifetime, which its parent's parts hold them by. An arm's
+                // parts are held in place, so the answer reads each arm's, as
+                // the import is generated, its own imports resolved.
+                if matches!(language, generator::Language::Rust) {
+                    ctx.codec_parts_lifetime = read_codec_file_as(
+                        &source.path,
+                        &[],
+                        options,
+                        generator::Language::Rust,
+                        |model, imports, _| {
+                            forge::generator::source_parts_have_lifetime(&model, imports)
+                        },
+                    )?
+                    .unwrap_or(false);
+                }
                 ctx.codec_parts_of = forge::generator::source_parts_of(cm);
                 // Owned→borrowed projection round: capture this import's
                 // *contribution* to a parent's `as_borrowed` fallibility —

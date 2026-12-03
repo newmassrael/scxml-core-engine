@@ -237,9 +237,10 @@ const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// A cold codec is read and written by one form, the table of its value's
 /// layout or its printed body, never a table's read beside a printed write
-/// (docs/adr/0180, D1); its write over any source, which a codec that holds it
-/// calls, writes each byte, ZInt and text through the cold forms, with views
-/// and without.
+/// (docs/adr/0180, D1). Read by its table, every form of its value, its parts
+/// among them, is written by the table and no printed writer is printed
+/// (docs/adr/0180, D5); printed, its one write of its forms writes each byte,
+/// ZInt and text through the cold forms, with views and without.
 #[test]
 fn a_cold_codec_is_read_and_written_by_one_form() {
     for views in [false, true] {
@@ -294,15 +295,22 @@ fn a_cold_codec_is_read_and_written_by_one_form() {
             "codec_cold_out_of_line is read by one form and written by the other \
              (views: {views}):\n{code}"
         );
+        assert_eq!(
+            code.contains("pub fn write_printed<"),
+            printed,
+            "codec_cold_out_of_line has a printed writer otherwise than it is printed \
+             (views: {views}):\n{code}"
+        );
         for cold in [
             "::sce_forge_runtime::cold::put_u8(w, ",
             "::sce_forge_runtime::cold::put_vle(w, ",
             "::sce_forge_runtime::cold::put_slice(w, ",
         ] {
-            assert!(
+            assert_eq!(
                 code.contains(cold),
-                "the printed write of codec_cold_out_of_line has no `{cold}` \
-                 (views: {views}):\n{code}"
+                printed,
+                "the write of codec_cold_out_of_line calls `{cold}` otherwise than it is \
+                 printed (views: {views}):\n{code}"
             );
         }
         for held in ["w.write_u8(", "w.write_vle_u64("] {

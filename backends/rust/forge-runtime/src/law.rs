@@ -204,6 +204,18 @@ impl<T, A: LawOver<T>> Follows<A> for &[T] {
     }
 }
 
+// A list a codec's parts hold is a run of its entries' parts (docs/adr/0180,
+// D5), held to its law as the slice it was made from.
+impl<T, A: LawOver<T>> Follows<A> for crate::table::FrameSlice<'_, T> {
+    fn follows(&self, start: A::Start) -> bool {
+        run::<A, T>(start, self.as_slice().iter())
+    }
+
+    fn start_of_first(&self) -> A::Start {
+        A::start_of(self.as_slice().first())
+    }
+}
+
 impl<L: HeldList, A: LawOver<L::Entry>> Follows<A> for L {
     fn follows(&self, start: A::Start) -> bool {
         run::<A, L::Entry>(start, self.as_slice().iter())
@@ -668,6 +680,33 @@ mod tests {
 
     type Every = Uniform<Wide>;
     type After = AfterKey<Wide, Marker>;
+
+    /// A run of entries a codec's parts hold is held to its law as the slice
+    /// it was made from (docs/adr/0180, D5).
+    #[test]
+    fn a_run_of_entries_follows_its_law_as_its_slice_does() {
+        use crate::table::FrameSlice;
+        let all = [e(true, 1), e(true, 2)];
+        let mixed = [e(true, 1), e(false, 2)];
+        let none: [Entry; 0] = [];
+        for entries in [&all[..], &mixed[..], &none[..]] {
+            for start in [false, true] {
+                assert_eq!(
+                    Lawful::<FrameSlice<'_, Entry>, Every>::new(start, FrameSlice::new(entries))
+                        .map(|l| l.start()),
+                    Lawful::<&[Entry], Every>::new(start, entries).map(|l| l.start()),
+                    "{start} {entries:?}"
+                );
+            }
+        }
+        assert!(
+            Lawful::<FrameSlice<'_, Entry>, Every>::new(true, FrameSlice::new(&all[..])).is_some()
+        );
+        assert!(
+            Lawful::<FrameSlice<'_, Entry>, Every>::new(true, FrameSlice::new(&mixed[..]))
+                .is_none()
+        );
+    }
 
     #[test]
     fn a_bound_flag_holds_every_entry_to_the_start() {

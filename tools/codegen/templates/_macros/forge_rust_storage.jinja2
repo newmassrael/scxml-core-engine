@@ -143,6 +143,20 @@ pub trait {{ child.helper }}Stated {}
 {{ child.cfg_off }}
 impl<S> {{ child.helper }}Stated for S {}
 
+{{ child.cfg }}
+#[allow(dead_code)]
+pub trait {{ child.helper }}Write: {{ child.write_bound }} {}
+
+{{ child.cfg }}
+impl<S: {{ child.write_bound }}> {{ child.helper }}Write for S {}
+
+{{ child.cfg_off }}
+#[allow(dead_code)]
+pub trait {{ child.helper }}Write {}
+
+{{ child.cfg_off }}
+impl<S> {{ child.helper }}Write for S {}
+
 {% endfor %}
 /// What `{{ struct_name }}In` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]

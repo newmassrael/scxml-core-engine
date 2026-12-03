@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! A source presents a `bytes` field as a run of slices (docs/adr/0171,
-//! decision 7): the accessor returns `Bounded<impl ByteRun, MAX, MIN>`, every
-//! form presents it so and keeps `Bytes` as what it holds, and the encode reads
-//! the field's length from the run and writes it one slice at a time. A codec
-//! whose source is read into its parts presents the one slice its parts hold. A
-//! text is written as before.
+//! A `bytes` field is presented as a run of slices (docs/adr/0171, decision
+//! 7): a consumer's source and the parts hold it as a `Bounded<FrameRun>`
+//! (docs/adr/0180, D5), every form of the codec's own presents it as
+//! `Bounded<impl ByteRun, MAX, MIN>` and the value keeps `Bytes` as what it
+//! holds, and the encode reads the field's length from the run and writes it
+//! one slice at a time. A codec whose forms are read into its parts lends the
+//! one slice a value holds as a run of one. A text is written as before.
 
 use std::path::PathBuf;
 
@@ -45,14 +46,32 @@ fn rust_with(name: &str, options: &ForgeCompileOptions) -> String {
 const PARAMETERS_RUN: &str = "Option<::sce_forge_runtime::codec::Bounded<impl \
                               ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>>";
 
+/// The query's parameters as a consumer's source and the parts hold them: a
+/// run of slices, borrowed for `'_` or `'a`.
+fn parameters_frame_run(lifetime: &str) -> String {
+    format!(
+        "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<{lifetime}>, \
+         {{ usize::MAX }}>"
+    )
+}
+
 #[test]
 fn a_bytes_field_is_presented_as_a_run_and_written_one_slice_at_a_time() {
     let query = rust_with("codec_zenoh_query", &ForgeCompileOptions::default());
-    // The trait presents a run; every form presents it as the trait does.
+    // The form trait presents a run; every form presents it as the trait does.
     let declared = format!("    fn parameters(&self) -> {PARAMETERS_RUN};");
     assert!(
         query.contains(&declared),
-        "the query's source does not present its parameters as a run:\n{query}"
+        "the query's form trait does not present its parameters as a run:\n{query}"
+    );
+    // A consumer's source presents the run the parts hold.
+    let source = format!(
+        "    fn parameters(&self) -> Option<{}>;",
+        parameters_frame_run("'_")
+    );
+    assert!(
+        query.contains(&source),
+        "the query's source does not present its parameters as a run of slices:\n{query}"
     );
     let presented = format!("    fn parameters(&self) -> {PARAMETERS_RUN} {{");
     assert!(
@@ -64,12 +83,14 @@ fn a_bytes_field_is_presented_as_a_run_and_written_one_slice_at_a_time() {
         !query.contains("fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_"),
         "an accessor of the query still returns one slice:\n{query}"
     );
-    // The parts hold one slice, which is a run of one.
+    // The parts hold a run of slices, in the runtime's `Maybe`.
+    let held = format!(
+        "pub parameters: ::sce_forge_runtime::codec::Maybe<{}>,",
+        parameters_frame_run("'a")
+    );
     assert!(
-        query.contains(
-            "pub parameters: Option<::sce_forge_runtime::codec::Bytes<'a, { usize::MAX }>>,"
-        ),
-        "the query's parts no longer hold their parameters as one slice:\n{query}"
+        query.contains(&held),
+        "the query's parts do not hold their parameters as a run of slices:\n{query}"
     );
     // The length is the run's length, and the bytes are written slice by slice.
     assert!(
@@ -89,19 +110,22 @@ fn a_bytes_field_is_presented_as_a_run_and_written_one_slice_at_a_time() {
 }
 
 #[test]
-fn a_codec_whose_source_is_read_into_its_parts_presents_the_one_slice_they_hold() {
+fn a_codec_whose_forms_are_read_into_its_parts_lends_the_one_slice_a_value_holds() {
     let zbuf = rust_with("codec_zenoh_ext_zbuf", &ForgeCompileOptions::default());
     assert!(
         zbuf.contains("pub fn of<S: CodecZenohExtZbufSource + ?Sized>"),
         "the ZBuf extension's parts are no longer made from any source:\n{zbuf}"
     );
+    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun";
     assert!(
-        zbuf.contains("    fn value(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 4294967295>;"),
-        "a codec read into its parts presents its bytes otherwise than its parts hold them:\n{zbuf}"
+        zbuf.contains(&format!("    fn value(&self) -> {run}<'_>, 4294967295>;"))
+            && zbuf.contains(&format!("    pub value: {run}<'a>, 4294967295>,")),
+        "the ZBuf extension's source and parts do not hold its bytes as a run:\n{zbuf}"
     );
+    // A value that holds one slice lends it to the parts as a run of one.
     assert!(
-        !zbuf.contains("ByteRun"),
-        "a codec read into its parts presents a run its parts cannot hold:\n{zbuf}"
+        zbuf.contains("value: ::sce_forge_runtime::codec::Bounded::lent(&"),
+        "the ZBuf extension's value is not lent to its parts as a run:\n{zbuf}"
     );
     // One slice is written as a run of one.
     assert!(

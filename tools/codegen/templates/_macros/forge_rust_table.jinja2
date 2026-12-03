@@ -120,6 +120,9 @@ unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ val
     };
 }
 
+{# docs/adr/0180, D5: the parts are read from no frame; their table is the
+   encode's alone, so they say no frame they borrow from. #}
+{% if not table.parts %}
 {% if table.view and table.args %}
 // SAFETY: every place the table writes as lent is a byte string, a text or a
 // list of the view, here and in each view it holds, which borrows the frame of
@@ -136,4 +139,5 @@ unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ val
 // holds, so its table writes no place as lent.
 {% endif %}
 unsafe impl{{ table.lends }} ::sce_forge_runtime::table::TableLayout<{{ table.frame }}> for {{ value_type }}{{ table.args }} {}
+{% endif %}
 {%- endmacro %}

@@ -170,10 +170,10 @@ pub(crate) fn supported_source_with(
     rust_source::supported_with(m, import_has_source)
 }
 
-/// Whether the borrowed source of a codec (`{Codec}Parts`, ADR 0058) carries a
-/// lifetime. See [`rust_source::parts_has_lifetime`].
-pub(crate) fn source_parts_have_lifetime(m: &CodecModel) -> bool {
-    rust_source::parts_has_lifetime(m)
+/// Whether the parts of a codec (`{Codec}Parts`, ADR 0058), whose imports are
+/// `imports`, carry a lifetime. See [`rust_source::parts_has_lifetime`].
+pub(crate) fn source_parts_have_lifetime(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    rust_source::parts_has_lifetime(m, imports)
 }
 
 /// Whether the borrowed source of a codec (`{Codec}Parts`, ADR 0058) is made
@@ -12613,6 +12613,18 @@ fn rust_bounded_rebind(l: &LangCtx, f: &CodecField, fields: &[CodecField]) -> Op
     })
 }
 
+/// The Rust type a codec's parts hold a `bytes` field `f` as, borrowed for
+/// `lifetime`: a run of slices held to the field's bounds (docs/adr/0180, D5),
+/// which a table's write writes slice after slice, so a value gathered from
+/// several buffers is written without being copied into one (docs/adr/0171,
+/// decision 7).
+pub(crate) fn rust_run_type(f: &CodecField, fields: &[CodecField], lifetime: &str) -> String {
+    format!(
+        "{RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::FrameRun<{lifetime}>, {}>",
+        rust_byte_bound_args(f, fields)
+    )
+}
+
 /// The constructor that lends a slice of a frame as what a Rust `Text` (where
 /// `text`) or `Bytes` holds (docs/adr/0180, D2): the path every emitter that
 /// makes one from a slice or a `str` names, so the held type is written once.
@@ -12891,6 +12903,10 @@ pub(crate) fn insert_rust_storage(
         format!("{name}Storage"),
         format!("{}::StatedProfile", rust_table::RUNTIME_TABLE),
     ];
+    // What a write of the value asks of a profile: that each codec it holds
+    // is written at the profile too, which the form trait of the owned form
+    // asks of each body and entry it lends (docs/adr/0180, D5).
+    let mut write_bound = vec![format!("{name}Storage")];
     // The origin is named by `OriginStorage` itself, so a codec with no byte
     // string or text of its own still has the origin's type to take.
     let mut origin_bound = vec![
@@ -12919,6 +12935,7 @@ pub(crate) fn insert_rust_storage(
         let child_from = format!("{child}From<'f>");
         let child_origin = format!("{child}Origin");
         let child_stated = format!("{child}Stated");
+        let child_write = format!("{child}Write");
         match cfg {
             None => {
                 bound.push(child_bound);
@@ -12926,6 +12943,7 @@ pub(crate) fn insert_rust_storage(
                 from_bound.push(child_from);
                 origin_bound.push(child_origin);
                 stated_bound.push(child_stated);
+                write_bound.push(child_write);
             }
             Some(cfg) => {
                 let helper = format!("{name}GatedChild{i}");
@@ -12934,6 +12952,7 @@ pub(crate) fn insert_rust_storage(
                 from_bound.push(format!("{helper}From<'f>"));
                 origin_bound.push(format!("{helper}Origin"));
                 stated_bound.push(format!("{helper}Stated"));
+                write_bound.push(format!("{helper}Write"));
                 gated.push(serde_json::json!({
                     "helper": helper,
                     "bound": child_bound,
@@ -12941,6 +12960,7 @@ pub(crate) fn insert_rust_storage(
                     "from_bound": child_from,
                     "origin_bound": child_origin,
                     "stated_bound": child_stated,
+                    "write_bound": child_write,
                     "cfg": cfg,
                     "cfg_off": cfg
                         .strip_prefix("#[cfg(")
@@ -12956,6 +12976,7 @@ pub(crate) fn insert_rust_storage(
         "storage_stated_bound".into(),
         stated_bound.join(" + ").into(),
     );
+    ctx.insert("storage_write_bound".into(), write_bound.join(" + ").into());
     ctx.insert("storage_fields".into(), fields.into());
     ctx.insert("storage_gated".into(), gated.into());
     ctx.insert("storage_bound".into(), bound.join(" + ").into());
@@ -18996,36 +19017,6 @@ fn render_codec(
             "struct_lifetime".into(),
             if self_borrowed { "<'a>" } else { "" }.into(),
         );
-        // ADR 0058: the source interface of this codec, and the one `encode`
-        // every form of it delegates to. A codec of a shape the interface does
-        // not cover is refused by name, as any document a backend cannot
-        // generate is: its `encode` would have nothing to write it with.
-        {
-            let rust_struct_name = filters::to_pascal_case(m.name.clone());
-            let rendered = rust_source::render(&rust_source::Input {
-                m,
-                imports,
-                l: &l,
-                struct_name: &rust_struct_name,
-                struct_lifetime: if self_borrowed { "<'a>" } else { "" },
-                // A codec whose view is the codec itself has the one form.
-                view_lifetime: (emit_views && m.has_own_view())
-                    .then(|| rust_view::view_lifetime(codec_self_view_borrowed(m, imports))),
-                owned: self_borrowed,
-                inline_encode,
-                site: entry_site,
-            })
-            .map_err(|rust_source::Unsupported(why)| {
-                ForgeError::from(GenerateError::unsupported_at(
-                    format!(
-                        "codec '{}' has no source interface (ADR 0058), which its encode is: {why}",
-                        m.name
-                    ),
-                    m.source_location.clone(),
-                ))
-            })?;
-            ctx.insert("source_block".into(), rendered.into());
-        }
         // docs/adr/0065: whether the encode can refuse a value, which decides
         // what every form's `encode` and `encode_to_vec` return. Read from the
         // one analysis the source block was written by.
@@ -19125,7 +19116,74 @@ fn render_codec(
             None
         };
         let laid_out = matches!(layout, Some(Ok(_)));
-        ctx.insert("table_route".into(), (laid_out && body_read.table).into());
+        let table_route = laid_out && body_read.table;
+        ctx.insert("table_route".into(), table_route.into());
+        // ADR 0058: the source interface of this codec, and the one `encode`
+        // every form of it delegates to. A codec of a shape the interface does
+        // not cover is refused by name, as any document a backend cannot
+        // generate is: its `encode` would have nothing to write it with. Where
+        // the build reads the codec by its table, every form of it is written
+        // by the table, its parts among them (docs/adr/0180, D5).
+        {
+            let rust_struct_name = filters::to_pascal_case(m.name.clone());
+            let rendered = rust_source::render(&rust_source::Input {
+                m,
+                imports,
+                l: &l,
+                struct_name: &rust_struct_name,
+                struct_lifetime: if self_borrowed { "<'a>" } else { "" },
+                // A codec whose view is the codec itself has the one form.
+                view_lifetime: (emit_views && m.has_own_view())
+                    .then(|| rust_view::view_lifetime(codec_self_view_borrowed(m, imports))),
+                owned: self_borrowed,
+                inline_encode,
+                site: entry_site,
+                table_route,
+            })
+            .map_err(|rust_source::Unsupported(why)| {
+                ForgeError::from(GenerateError::unsupported_at(
+                    format!(
+                        "codec '{}' has no source interface (ADR 0058), which its encode is: {why}",
+                        m.name
+                    ),
+                    m.source_location.clone(),
+                ))
+            })?;
+            ctx.insert("source_block".into(), rendered.text.into());
+            ctx.insert("write_over_param".into(), rendered.write_over_param.into());
+            ctx.insert("write_over_arg".into(), rendered.write_over_arg.into());
+            ctx.insert("table_write".into(), rendered.table_write.into());
+            // docs/adr/0180, D5: the table of the parts, by the rows that state
+            // the value, each field at the place and of the type the parts
+            // hold it, a byte string a run of slices. The parts are read from
+            // no frame, so they lend none.
+            if laid_out {
+                let places = rendered.parts_places;
+                let parts = rust_table::lower_parts(m, imports, &|id| places.get(id).cloned())
+                    .expect("the rows that state a codec's owned type state its parts");
+                let generics = if rust_source::parts_has_lifetime(m, imports) {
+                    "<'a>"
+                } else {
+                    ""
+                };
+                ctx.insert(
+                    "parts_table_layout".into(),
+                    serde_json::json!({
+                        "codec": m.name,
+                        "view": false,
+                        "owned": false,
+                        "parts": true,
+                        "generics": generics,
+                        "args": generics,
+                        "form": format!("{}::TableForm::Parts", rust_table::RUNTIME_TABLE),
+                        "rows": parts.rows,
+                        "places": table_places(&parts),
+                        "chains": parts.chains,
+                        "consts": parts.consts,
+                    }),
+                );
+            }
+        }
         if emit_views {
             let view_borrowed = codec_self_view_borrowed(m, imports);
             ctx.insert("view_is_alias".into(), (!m.has_own_view()).into());

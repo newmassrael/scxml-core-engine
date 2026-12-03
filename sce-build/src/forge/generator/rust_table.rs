@@ -77,6 +77,11 @@ pub(crate) enum TypeStated<'t> {
     /// declaration names it, by the field's name, an `Option` where it is
     /// gated.
     View(&'t dyn Fn(&str) -> Option<String>),
+    /// The parts a sender fills (docs/adr/0180, D5), which an encode alone
+    /// reads: the type of each field the parts hold, by the field's name, as
+    /// it is where it is there; `None` for a field the encode derives, which
+    /// the parts do not hold and whose row writes the number it derives.
+    Parts(&'t dyn Fn(&str) -> Option<String>),
 }
 
 /// What a row of a field reads, before the field's gate, keep and derivations.
@@ -96,6 +101,9 @@ enum RowRead {
         bound: String,
         held: String,
     },
+    /// A byte string a sender lends as a run of slices, which the parts
+    /// hold it as (docs/adr/0180, D5).
+    Run { bound: String },
     /// The body of a codec, of the table `table`, read within the length its
     /// count says where it has one.
     Nested { table: String },
@@ -141,6 +149,25 @@ pub(crate) fn lower_view(
         imports,
         &laid_out_in(imports),
         &TypeStated::View(declared),
+    )
+}
+
+/// The table of the parts of the positional codec `m` (docs/adr/0180, D5),
+/// whose imports are `imports`, each field the parts hold of the type
+/// `declared` names it by (`None` for a field the encode derives), or why no
+/// table states it: where [`lower`] states the owned type, the same rows
+/// state the parts, each byte string a run of slices, each body and list
+/// entry the parts of its codec. The parts are read from no frame.
+pub(crate) fn lower_parts(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    declared: &dyn Fn(&str) -> Option<String>,
+) -> Result<Layout, NotATable> {
+    lower_with(
+        m,
+        imports,
+        &laid_out_in(imports),
+        &TypeStated::Parts(declared),
     )
 }
 
@@ -190,7 +217,7 @@ fn lower_with(
     let mut reads: Vec<RowRead> = Vec::new();
     let mut gates: Vec<Option<Vec<GateClause>>> = Vec::new();
     let mut counts: Vec<Option<Counted>> = Vec::new();
-    let mut places: Vec<Place> = Vec::new();
+    let mut places: Vec<Option<Place>> = Vec::new();
     let mut static_offset = Some(0u32);
     let mut pads: Vec<u32> = Vec::new();
     for (at, f) in m.fields.iter().enumerate() {
@@ -216,24 +243,36 @@ fn lower_with(
             Some(predicate) => Some(clauses(m, at, predicate)?),
             None => None,
         };
+        // The type of the field's place, or `None` where the parts do not
+        // hold the field: its row writes the number the encode derives.
         let declared = match stated {
-            TypeStated::Owned => {
+            TypeStated::Owned => Some(
                 rust_owned_field_keys(f, m, &plan.roles, imports, &l, false, None)
                     .map_err(|e| NotATable(format!("the field `{}` has no owned type: {e}", f.id)))?
-                    .0
-            }
-            TypeStated::View(declared) => declared(&l.codec_field_id(&f.id))
-                .ok_or_else(|| NotATable(format!("the view holds no field `{}`", f.id)))?,
+                    .0,
+            ),
+            TypeStated::View(declared) => Some(
+                declared(&l.codec_field_id(&f.id))
+                    .ok_or_else(|| NotATable(format!("the view holds no field `{}`", f.id)))?,
+            ),
+            TypeStated::Parts(declared) => declared(&l.codec_field_id(&f.id)),
         };
-        let inner = if gate.is_some() {
-            declared
+        let inner = match &declared {
+            Some(declared) if gate.is_some() => declared
                 .strip_prefix("Option<")
                 .and_then(|held| held.strip_suffix('>'))
-                .unwrap_or(&declared)
-                .to_string()
-        } else {
-            declared.clone()
+                .unwrap_or(declared)
+                .to_string(),
+            Some(declared) => declared.clone(),
+            None => String::new(),
         };
+        if declared.is_none() && !matches!(f.bit_size, BitSize::Fixed { .. } | BitSize::Vle { .. })
+        {
+            return no(format!(
+                "the parts hold no field `{}`, which is no number the encode derives",
+                f.id
+            ));
+        }
         let (read, counted) = read_of(
             FieldOf {
                 m,
@@ -266,14 +305,14 @@ fn lower_with(
             (Some(offset), RowRead::Fixed { bytes, .. }, None) => Some(offset + pad + bytes),
             _ => None,
         };
-        places.push(Place {
+        places.push(declared.is_some().then(|| Place {
             id: l.codec_field_id(&f.id),
             ty: if gate.is_some() {
                 format!("{RUNTIME_CODEC}::Maybe<{inner}>")
             } else {
                 inner.clone()
             },
-        });
+        }));
         reads.push(read);
         gates.push(gate);
         counts.push(counted);
@@ -342,7 +381,7 @@ fn lower_with(
     let mut chains = Vec::new();
     for (at, read) in reads.iter().enumerate() {
         let f = &m.fields[at];
-        let place = &places[at];
+        let place = places[at].as_ref();
         let count = |counted: &Option<Counted>, plus: i64| match counted {
             Some(c) => format!(
                 "{RUNTIME_TABLE}::Count::Kept {{ of: {}, plus: {plus} }}",
@@ -361,16 +400,25 @@ fn lower_with(
                 signed,
                 scalar,
             } => format!(
-                "{RUNTIME_TABLE}::Form::Fixed {{ bytes: {bytes}, order: {RUNTIME_TABLE}::Order::{order}, signed: {signed}, into: Some(<{scalar} as {RUNTIME_TABLE}::StatedScalar>::SCALAR) }}"
+                "{RUNTIME_TABLE}::Form::Fixed {{ bytes: {bytes}, order: {RUNTIME_TABLE}::Order::{order}, signed: {signed}, into: {} }}",
+                stated_scalar(scalar)
             ),
             RowRead::ZInt { bits, scalar } => format!(
-                "{RUNTIME_TABLE}::Form::ZInt {{ bits: {bits}, into: Some(<{scalar} as {RUNTIME_TABLE}::StatedScalar>::SCALAR) }}"
+                "{RUNTIME_TABLE}::Form::ZInt {{ bits: {bits}, into: {} }}",
+                stated_scalar(scalar)
             ),
             RowRead::String { text, bound, held } => {
                 let plus = f.length_arith.map_or(0, i64::from);
                 format!(
                     "{RUNTIME_TABLE}::Form::{} {{ count: {}, bound: {bound}, held: {held} }}",
                     if *text { "Text" } else { "Bytes" },
+                    count(&counts[at], plus)
+                )
+            }
+            RowRead::Run { bound } => {
+                let plus = f.length_arith.map_or(0, i64::from);
+                format!(
+                    "{RUNTIME_TABLE}::Form::Run {{ count: {}, bound: {bound} }}",
                     count(&counts[at], plus)
                 )
             }
@@ -401,20 +449,28 @@ fn lower_with(
                 )
             }
         };
-        let mut row = format!(
-            "{RUNTIME_TABLE}::CodecRow::new(::core::mem::offset_of!(Self, {}), {form})",
-            place.id
-        );
+        // A field the parts do not hold is a row of no place: the number the
+        // encode derives into it, which no place is read for.
+        let mut row = match place {
+            Some(place) => format!(
+                "{RUNTIME_TABLE}::CodecRow::new(::core::mem::offset_of!(Self, {}), {form})",
+                place.id
+            ),
+            None => format!("{RUNTIME_TABLE}::CodecRow::new(0, {form})"),
+        };
         if let Some(gate) = &gates[at] {
-            let inner = place
-                .ty
-                .strip_prefix(&format!("{RUNTIME_CODEC}::Maybe<"))
-                .and_then(|held| held.strip_suffix('>'))
-                .unwrap_or(&place.ty);
-            row.push_str(&format!(
-                ".gated({}, {RUNTIME_CODEC}::Maybe::<{inner}>::VALUE_OFFSET)",
-                gate_of(gate, &slot)
-            ));
+            let value_at = match place {
+                Some(place) => {
+                    let inner = place
+                        .ty
+                        .strip_prefix(&format!("{RUNTIME_CODEC}::Maybe<"))
+                        .and_then(|held| held.strip_suffix('>'))
+                        .unwrap_or(&place.ty);
+                    format!("{RUNTIME_CODEC}::Maybe::<{inner}>::VALUE_OFFSET")
+                }
+                None => "0".to_string(),
+            };
+            row.push_str(&format!(".gated({}, {value_at})", gate_of(gate, &slot)));
         }
         if pads[at] > 0 {
             row.push_str(&format!(".padded({})", pads[at]));
@@ -437,6 +493,7 @@ fn lower_with(
         }
         rows.push(row);
     }
+    let mut places: Vec<Place> = places.into_iter().flatten().collect();
     let consts = match &variant {
         Some(variant) => {
             rows.push(variant.row(&slot));
@@ -467,6 +524,17 @@ fn lower_with(
         chains,
         consts,
     })
+}
+
+/// The scalar a number's place holds, as a row's `into` names it: `None` for
+/// a number of no place (`scalar` empty), whose row writes what the encode
+/// derives.
+fn stated_scalar(scalar: &str) -> String {
+    if scalar.is_empty() {
+        "None".to_string()
+    } else {
+        format!("Some(<{scalar} as {RUNTIME_TABLE}::StatedScalar>::SCALAR)")
+    }
 }
 
 /// The number a count is read off: a field whole, or a range of its bits.
@@ -734,8 +802,15 @@ fn read_of(
             {
                 return no(format!("the length of `{}` is offset past a byte", f.id));
             }
+            let bound = bound(crate::forge::encode_plan::byte_bound(f, &m.fields));
+            // The parts hold a byte string as the run of slices a sender
+            // lends (docs/adr/0180, D5).
+            if !text && matches!(stated, TypeStated::Parts(_)) {
+                return Ok((RowRead::Run { bound }, counted));
+            }
             // The owned type holds it as its profile states it; a view holds
-            // the frame's, which states itself.
+            // the frame's and the parts a sender's text, which state
+            // themselves.
             let held = match stated {
                 TypeStated::Owned => {
                     let tag = rust_storage_tag(&m.name, &f.id);
@@ -746,18 +821,11 @@ fn read_of(
                     };
                     format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}")
                 }
-                TypeStated::View(_) => {
+                TypeStated::View(_) | TypeStated::Parts(_) => {
                     format!("<{inner} as {RUNTIME_TABLE}::StatedString>::HELD")
                 }
             };
-            Ok((
-                RowRead::String {
-                    text,
-                    bound: bound(crate::forge::encode_plan::byte_bound(f, &m.fields)),
-                    held,
-                },
-                counted,
-            ))
+            Ok((RowRead::String { text, bound, held }, counted))
         }
         BitSize::Embed => {
             let alias = f.embed_body_alias.as_deref().unwrap_or_default();
@@ -846,8 +914,9 @@ fn read_of(
             // A view judges each entry by what the chain admits before its hook
             // is shown it; the eager read of an owned value reads what the peer
             // sent, as an observer does (docs/adr/0173 decision 5).
+            // The parts are written alone, and a write judges no entry.
             let scan = match stated {
-                TypeStated::Owned => scan.observed(),
+                TypeStated::Owned | TypeStated::Parts(_) => scan.observed(),
                 TypeStated::View(_) => scan,
             };
             let name = format!("LAYOUT_{}_SCAN", filters::to_upper_snake_case(f.id.clone()));
@@ -863,7 +932,7 @@ fn read_of(
             // field, which its admission names; the owned type keeps none.
             let kept = match stated {
                 TypeStated::View(_) => rust_view::kept_fields(f, imports),
-                TypeStated::Owned => Vec::new(),
+                TypeStated::Owned | TypeStated::Parts(_) => Vec::new(),
             };
             if let (true, false, Some(admitted)) =
                 (scan.admits(), kept.is_empty(), rule.get_mut("admit"))
@@ -946,7 +1015,9 @@ fn list_entry(
             let tag = rust_storage_tag(&m.name, &f.id);
             format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST")
         }
-        TypeStated::View(_) => format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD"),
+        TypeStated::View(_) | TypeStated::Parts(_) => {
+            format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD")
+        }
     };
     Ok((
         format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
@@ -967,6 +1038,7 @@ fn held_type(imports: &[ImportContext], alias: &str, stated: &TypeStated<'_>) ->
     let ty = match stated {
         TypeStated::Owned => rust_held_entry(imports, alias, &import.type_name),
         TypeStated::View(_) => rust_view::view_type(imports, alias, &import.type_name),
+        TypeStated::Parts(_) => rust_source::parts_type_of(import),
     };
     Some(format!("{}::{ty}", import.module))
 }
@@ -1198,6 +1270,7 @@ fn variant_of(
             "{p}ViewVariant{}",
             rust_view::view_lifetime(codec_variant_view_borrowed(m, imports))
         ),
+        TypeStated::Parts(_) => rust_source::parts_body_type(m, imports),
     };
     let pair = rust_source::held_default(plan)
         .filter(|d| imports.iter().any(|i| i.alias == d.codec))

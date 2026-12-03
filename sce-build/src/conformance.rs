@@ -6037,23 +6037,27 @@ mod tests {
             .expect("the Rust harness renders")
             .source;
         for literal in [
-            "CodecPresentIfBasicParts { flags: 1, seq: Some(4660) }",
-            "CodecPresentIfBasicParts { flags: 254, seq: None }",
+            // A member the value may hold none of is the runtime's `Maybe`.
+            "CodecPresentIfBasicParts { flags: 1, seq: ::sce_forge_runtime::codec::Maybe::some(4660) }",
+            "CodecPresentIfBasicParts { flags: 254, seq: ::sce_forge_runtime::codec::Maybe::none() }",
             "CodecFlagsBasicParts { header: 165 }",
             // Text held to its bound; a length gated with it is no member.
-            "CodecPresentIfStringParts { carrier: 1, text: Some(::sce_forge_runtime::codec::Bounded::new(\
-             ::sce_forge_runtime::codec::FrameText::new(\"abc\"))",
+            "CodecPresentIfStringParts { carrier: 1, text: ::sce_forge_runtime::codec::Maybe::some(\
+             ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(\
+             \"abc\"))",
             // A VLE at its largest, and a codec of no element.
             "CodecVleZintU64Parts { value: 18446744073709551615 }",
             "CodecZenohDelParts {  }",
             // The entries of a list, bound first, as the parts of the codec
-            // they are, with the path the harness reaches it by; and a body.
+            // they are, with the path the harness reaches it by, held as a
+            // slice of them; and a body, in place.
             "let held_0: [fixtures::codec_repeat_elem::CodecRepeatElemParts; 2] = \
              [fixtures::codec_repeat_elem::CodecRepeatElemParts { seq: 1 }, \
              fixtures::codec_repeat_elem::CodecRepeatElemParts { seq: 43981 }];",
             "fixtures::codec_repeat_basic::CodecRepeatBasicParts { frags: \
-             ::sce_forge_runtime::codec::Bounded::new(&held_0[..])",
-            "fixtures::codec_embed_basic::CodecEmbedBasicParts { tag: 2, locator: &held_0 }",
+             ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameSlice::new(\
+             &held_0[..]))",
+            "fixtures::codec_embed_basic::CodecEmbedBasicParts { tag: 2, locator: held_0 }",
             // A gate group: the arm the value holds, and an `Option` of it for
             // a group the value may hold no arm of.
             "flags_has_payload: fixtures::codec_present_if_length_ref::\
@@ -6070,7 +6074,16 @@ mod tests {
         ] {
             assert!(rust.contains(literal), "the Rust harness lacks `{literal}`");
         }
-        assert!(rust.contains("CodecPresentIfBasicWire::encode_source("));
+        // The parts are the one way a value reaches the encode (docs/adr/0180,
+        // D5): each case encodes its parts, and no case names a writer generic
+        // over a source.
+        assert!(rust
+            .contains("let parts = fixtures::codec_present_if_basic::CodecPresentIfBasicParts {"));
+        assert!(rust.contains(
+            "        parts\n            .encode(\n                \
+             &mut ::sce_forge_runtime::codec::VecSink::new(&mut encoded),\n"
+        ));
+        assert!(!rust.contains("Wire::encode_source("));
     }
 
     /// The same byte cases reach the C++ harness as the printed value its
@@ -7310,10 +7323,11 @@ mod tests {
         for line in [
             // A trailer given where neither flag is set, and one left out where
             // seq sets has_seq.
-            "CodecPresentIfCheckedParts { flags: 0, seq: None, trailer: Some(5) }",
-            "CodecPresentIfCheckedParts { flags: 0, seq: Some(258), trailer: None }",
-            "let refused = fixtures::codec_present_if_checked::CodecPresentIfCheckedWire::\
-             encode_source(",
+            "CodecPresentIfCheckedParts { flags: 0, seq: ::sce_forge_runtime::codec::Maybe::none(), \
+             trailer: ::sce_forge_runtime::codec::Maybe::some(5) }",
+            "CodecPresentIfCheckedParts { flags: 0, seq: ::sce_forge_runtime::codec::Maybe::some(258), \
+             trailer: ::sce_forge_runtime::codec::Maybe::none() }",
+            "let refused = parts.encode(",
             "Err(::sce_forge_runtime::codec::CodecError::PresentIfMismatch),",
             "codec_present_if_checked refused 3: the encode wrote bytes before it refused",
         ] {
@@ -7352,8 +7366,11 @@ mod tests {
             .source;
         for line in [
             "state: fixtures::enum_session_state::EnumSessionState::Programming, attempts: 5",
-            "CodecLengthStatedParts { flags: 0, span_len: Some(5), alpha: None, beta: None }",
-            "CodecChainHandedEntryWire::encode_source(\n            &parts,\n            \
+            "CodecLengthStatedParts { flags: 0, span_len: ::sce_forge_runtime::codec::Maybe::some(5), \
+             alpha: ::sce_forge_runtime::codec::Maybe::none(), \
+             beta: ::sce_forge_runtime::codec::Maybe::none() }",
+            "let parts = fixtures::codec_chain_handed_entry::CodecChainHandedEntryParts {",
+            "\n            .encode(\n                \
              &mut ::sce_forge_runtime::codec::VecSink::new(&mut encoded), 1,\n",
             "CodecChainHandedEntry::decode(&mut cursor, 1)",
             "Err(::sce_forge_runtime::codec::CodecError::InconsistentSource),",

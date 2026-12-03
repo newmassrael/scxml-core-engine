@@ -186,7 +186,7 @@
 
 {# Byte cases stated as the codec's interface presents the value
    (docs/adr/0081 §5): each `source` is a literal of the codec's ready-made
-   source, written by the generator from the codec's plan, and its bytes were
+   parts, written by the generator from the codec's plan, and its bytes were
    computed by an independent model. The literal is encoded and compared with
    the bytes (law 4 of docs/adr/0058 §5), and the bytes are decoded and what the
    decode presents compared with the literal, element by element and, for a
@@ -203,11 +203,13 @@
         let mut encoded: Vec<u8> = Vec::new();
         {# The flag inputs the value does not say, which the encode is handed as
            its decode is (docs/adr/0065 §6 R4a), in declaration order. #}
-        fixtures::{{ f.name }}::{{ f.name | to_pascal_case }}Wire::encode_source(
-            &parts,
-            &mut ::sce_forge_runtime::codec::VecSink::new(&mut encoded){% for v in s.encode_inputs %}, {{ v }}{% endfor %},
-        )
-        .unwrap_or_else(|e| panic!("{{ f.name }} source {{ loop.index0 }}: encode refused with {e:?}"));
+        {# The parts are the one way a value reaches the encode
+           (docs/adr/0180, D5). #}
+        parts
+            .encode(
+                &mut ::sce_forge_runtime::codec::VecSink::new(&mut encoded){% for v in s.encode_inputs %}, {{ v }}{% endfor %},
+            )
+            .unwrap_or_else(|e| panic!("{{ f.name }} source {{ loop.index0 }}: encode refused with {e:?}"));
         {# Typed: an empty frame names no element to infer `u8` from. #}
         let expected: &[u8] = &[{{ s.encoded | join(", ") }}];
         assert_eq!(
@@ -246,8 +248,7 @@
 {% endfor %}
         let parts = {{ r.literal }};
         let mut encoded: Vec<u8> = Vec::new();
-        let refused = fixtures::{{ f.name }}::{{ f.name | to_pascal_case }}Wire::encode_source(
-            &parts,
+        let refused = parts.encode(
             &mut ::sce_forge_runtime::codec::VecSink::new(&mut encoded){% for v in r.encode_inputs %}, {{ v }}{% endfor %},
         );
         assert_eq!(
