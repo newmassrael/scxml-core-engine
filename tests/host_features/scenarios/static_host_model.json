@@ -21,7 +21,7 @@
         "state": "idle",
         "variables": {"calls": 2, "outcome": "refused", "finish": "length", "constrained": true, "answer_tokens": 17,
                       "answer": {"id": 7, "amount": "-42", "title": "Plan", "kind": "task", "note": null, "tag": "ab", "priority": 1},
-                      "why": {"code": "notJson", "path": "", "bound": null}}} },
+                      "why": {"code": "notJson", "path": "", "bound": null, "offset": null}}} },
 
     { "note": "an unconstrained provider answers a title past its bound in bytes, within it in characters",
       "host": {"model": {"answers": [{"text": "{\"id\":7,\"amount\":-42,\"title\":\"abcdefghijklmnoé\",\"kind\":\"task\",\"note\":null,\"tag\":\"ab\",\"priority\":1}"}], "constrained": false, "name": "scripted-2"}},
@@ -29,7 +29,7 @@
       "expect": {
         "host_invokes": [{"type": "sce-host-model-generate", "id": "gen", "request": {"prompt": "Plan my day", "answer_schema": "urn:sce:schema:lift_answer:2", "max_tokens": 64, "temperature_milli": 700}}],
         "variables": {"calls": 3, "outcome": "refused", "finish": "stop", "constrained": false, "answered_by": "scripted-2", "answer_tokens": 99,
-                      "why": {"code": "tooLong", "path": "/title", "bound": 16}}} },
+                      "why": {"code": "tooLong", "path": "/title", "bound": 16, "offset": null}}} },
 
     { "note": "a provider with no answer left is a host with no model loaded",
       "event": "host.model.generate.request", "data": {"prompt": "Plan my day", "answer_schema": "", "max_tokens": 64, "temperature_milli": 0},
