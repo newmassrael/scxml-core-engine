@@ -1200,9 +1200,9 @@ pub struct RecordImport {
     /// Which schema this is, by its document's identity — what a call
     /// compares when it passes this record to another algorithm.
     pub id: crate::forge::types::RecordId,
-    /// Each field that holds a list of numbers or `bool`s, in declaration
-    /// order, beside [`Self::fields`], which holds every field of one entry
-    /// (docs/adr/0086, section 7.3). Empty for a schema of entries. A schema
+    /// Each field that holds a list of numbers, `bool`s or records, in
+    /// declaration order, beside [`Self::fields`], which holds every field of
+    /// one entry (docs/adr/0086, section 7.3). Empty for a schema of entries. A schema
     /// with one is a record a backend holds in an algorithm only where it lowers
     /// one ([`crate::forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS`]),
     /// and then only as a parameter, which the algorithm reads and does not
@@ -1210,17 +1210,31 @@ pub struct RecordImport {
     pub lists: Vec<RecordListField>,
 }
 
-/// A field of an imported event-schema that holds a list of numbers or
-/// `bool`s, as an algorithm's record parameter holds it ([`RecordImport::lists`]):
-/// read by `len(r.f)`, `r.f[i]` and a `<sce:foreach in="r.f">`, and lent whole
-/// to another algorithm's list parameter.
+/// A field of an imported event-schema that holds a list of numbers, `bool`s or
+/// records, as an algorithm's record parameter holds it
+/// ([`RecordImport::lists`]): read as a list parameter of its element is, by
+/// `len(r.f)`, a `<sce:foreach in="r.f">` and, for a number or a `bool`,
+/// `r.f[i]`, and lent whole to another algorithm's list parameter.
 #[derive(Debug, Clone)]
 pub struct RecordListField {
     pub id: String,
-    /// The element, a fixed-width number or a `bool`.
-    pub elem: SceType,
+    /// The element the list holds.
+    pub elem: RecordListElem,
     /// The field's type, its bound stated: what a refusal of the record names.
     pub ty: crate::forge::value_type::ValueType,
+}
+
+/// The element of a list field of an imported event-schema
+/// ([`RecordListField`]).
+#[derive(Debug, Clone)]
+pub enum RecordListElem {
+    /// A fixed-width number or a `bool`.
+    Scalar(SceType),
+    /// A record of the schema `RecordId` names by its document's identity: the
+    /// schema's own alias for it names nothing in an algorithm, which reads the
+    /// element as a record of its own import of that schema
+    /// ([`record_import_alias`]).
+    Record(crate::forge::types::RecordId),
 }
 
 /// One field of an imported event-schema, as an algorithm's record holds it.
@@ -52219,7 +52233,7 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// Every list field of a record parameter (docs/adr/0086, section 7.3): its
     /// place (`order.lines`), the place of its element (`order.lines[]`) and
     /// the element, read as a list parameter's is.
-    record_lists: Vec<(String, String, SceType)>,
+    record_lists: Vec<(String, String, AlgorithmValueType)>,
     /// Every `list<T>` local of a scalar element — a buffer the body builds
     /// by `<sce:append>` and may read back by `len(xs)` and `xs[i]`, e.g. a
     /// breadth-first walk's queue (SCE_FORGE.md §4.12) — with its element.
@@ -52291,9 +52305,9 @@ pub(crate) struct AlgorithmTypes<'a> {
     pub(crate) scope: crate::forge::value_type::TypeScope,
 }
 
-/// The field of a record parameter of `m` that holds a list of numbers or
-/// `bool`s, read at `path` (`order.lines`), when `path` names one
-/// ([`RecordImport::lists`]); `None` for any other path.
+/// The field of a record parameter of `m` that holds a list, read at `path`
+/// (`order.lines`), when `path` names one ([`RecordImport::lists`]); `None`
+/// for any other path.
 fn record_param_list_field<'i>(
     m: &AlgorithmModel,
     imports: &'i [ImportContext],
@@ -52313,6 +52327,21 @@ fn record_param_list_field<'i>(
         .record
         .as_ref()?
         .list_field(field.trim())
+}
+
+/// The alias the algorithm imports the schema `id` names under: what it reads
+/// a record element of a record's list field by ([`RecordListElem::Record`]),
+/// found by the schema's identity, whatever alias the schema that holds the
+/// list gives it. `None` where the algorithm imports that schema under no
+/// alias, and has no name to read the element by.
+fn record_import_alias(
+    imports: &[ImportContext],
+    id: crate::forge::types::RecordId,
+) -> Option<&str> {
+    imports
+        .iter()
+        .find(|imp| imp.record.as_ref().is_some_and(|record| record.id == id))
+        .map(|imp| imp.alias.as_str())
 }
 
 /// The place an algorithm's map or set slot of `ty` is read as
@@ -52639,10 +52668,26 @@ impl<'a> AlgorithmTypes<'a> {
                         continue;
                     }
                     // An item over the list field of a record parameter is an
-                    // element of it, a number or a `bool` (docs/adr/0086,
-                    // section 7.3).
+                    // element of it (docs/adr/0086, section 7.3): a number or a
+                    // `bool`, or a record of the algorithm's own import of the
+                    // element's schema, typed below as a list parameter's record
+                    // item is. An element of a schema the algorithm does not
+                    // import is refused at the parameter, with the record.
                     if let Some(field) = record_param_list_field(m, imports, source) {
-                        env.push((name.to_string(), field.elem.clone()));
+                        match &field.elem {
+                            RecordListElem::Scalar(elem) => {
+                                env.push((name.to_string(), elem.clone()));
+                            }
+                            RecordListElem::Record(id) => {
+                                if let Some(alias) = record_import_alias(imports, *id) {
+                                    record_list_items.push((
+                                        name,
+                                        alias,
+                                        format!("<sce:foreach item=\"{name}\" in=\"{source}\">"),
+                                    ));
+                                }
+                            }
+                        }
                         continue;
                     }
                     // An item over a `list<T>` parameter or list buffer is an
@@ -52757,19 +52802,45 @@ impl<'a> AlgorithmTypes<'a> {
             } else {
                 resolve_record(imports, alias, *spelling, element)?
             };
-            // Each list field is a list the body reads by `len`, an index and a
-            // `<sce:foreach>`, and lends whole to another algorithm's list
-            // parameter (docs/adr/0086, section 7.3).
+            // Each list field is a list the body reads by `len` and a
+            // `<sce:foreach>`, a list of numbers or `bool`s by an index too, and
+            // lends whole to another algorithm's list parameter, as a list
+            // parameter of its element (docs/adr/0086, section 7.3). A record
+            // element is read as a record of the algorithm's own import of its
+            // schema, so a schema it does not import is refused here, at the
+            // parameter.
             for field in &record.lists {
                 let path = format!("{name}.{}", field.id);
-                list_elems.push((
-                    path.clone(),
-                    crate::forge::value_type::ValueType::Scalar(field.elem.clone()),
-                ));
+                let elem = match &field.elem {
+                    RecordListElem::Scalar(elem) => AlgorithmValueType::Scalar(elem.clone()),
+                    RecordListElem::Record(id) => AlgorithmValueType::Record {
+                        alias: record_import_alias(imports, *id)
+                            .ok_or_else(|| {
+                                crate::forge::expression_site::WrittenAt::value(*spelling)
+                                    .place_reporting(
+                                        GenerateError::unsupported(format!(
+                                            "{element}: the field `{}` of `record:{alias}` \
+                                             holds {}, a list of records of the event-schema \
+                                             `{}`, which the algorithm does not import (an \
+                                             algorithm reads a record of a schema it imports \
+                                             with <sce:import kind=\"event-schema\">)",
+                                            field.id,
+                                            field.ty,
+                                            id.schema_name()
+                                        ))
+                                        .into(),
+                                    )
+                            })?
+                            .to_string(),
+                    },
+                };
+                if let Ok(held) = elem.clone().bounded() {
+                    list_elems.push((path.clone(), held));
+                }
                 record_lists.push((
                     path.clone(),
                     format!("{path}{}", crate::forge::value_path::ELEMENT),
-                    field.elem.clone(),
+                    elem,
                 ));
             }
             for field in &record.fields {
@@ -53124,12 +53195,16 @@ impl<'a> AlgorithmTypes<'a> {
         }
         // The list field of a record parameter reads as a list parameter does
         // (docs/adr/0086, section 7.3): a list as a value (`len(r.f)`, a
-        // foreach source) and its element under an index (`r.f[i]`).
+        // foreach source) and, for a number or a `bool`, its element under an
+        // index (`r.f[i]`). A list of records has no operand element, as a list
+        // parameter of records has none.
         for (path, element, elem) in &self.record_lists {
-            if let Some(list_elem) = crate::forge::types::ListElem::of(elem) {
+            if let Some(list_elem) = crate::forge::types::ListElem::of_list(elem) {
                 type_ctx.insert_var(path.as_str(), InferredType::List(list_elem));
             }
-            type_ctx.insert_var(element.as_str(), InferredType::from_sce_type(elem));
+            if let Some(elem) = elem.scalar() {
+                type_ctx.insert_var(element.as_str(), InferredType::from_sce_type(elem));
+            }
         }
         // Each list the body holds, in the scope its imports name types in:
         // what a list lent to another algorithm's list parameter is held to.

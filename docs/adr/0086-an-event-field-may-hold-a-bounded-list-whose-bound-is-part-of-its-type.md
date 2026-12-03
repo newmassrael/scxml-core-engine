@@ -655,6 +655,14 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    needs and no copy of the caller's list is made. A record that holds a list is no local, return, element, optional
    value or part of a map of an algorithm yet, and each is refused by name; every other lane refuses such a record by
    name, naming the backends that hold one (SCE_FORGE.md section 4.12, "A record that holds a list").
+
+   *A record parameter's list may hold records* (amended 2026-12-03). The list field of such a record may hold
+   records too (`list<record:Grant>[64]`), on the same lanes and in the same one position. It is read as a list
+   parameter of records is: by `len` and the item of a `<sce:foreach>`, never by an index, and lent whole to another
+   algorithm's list parameter of records. The element is named by its schema document, not by the alias the schema
+   that holds the list gives it, so the item is a record of the algorithm's own import of that document; an algorithm
+   that imports none has no name to read an element by, and is refused at the parameter, naming the field and the
+   schema.
 4. **A Rust machine holds every bound in its type** (amended 2026-11-04, answer G). The machine row of the table is
    every place a Rust machine has, not only a composed one: a variable, a record the machine declares, the payload
    struct of an event it reads, at the top level and at any depth. A `list<T>[N]` is
