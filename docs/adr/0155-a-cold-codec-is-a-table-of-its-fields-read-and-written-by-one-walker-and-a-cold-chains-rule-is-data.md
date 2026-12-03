@@ -1,8 +1,10 @@
 # ADR 0155 — A cold codec is a table of its fields, read and written by one walker, and a cold chain's rule is data
 
-- Status: Proposed (2026-11-28), under the owner's standing rule: the most long-term correct, textbook structure, cost
-  ignored, decided by measurement. The figures in "Context" are the consumer's reading of its size ledger of
-  2026-11-28; the effect is measured by the consumer at each landing (section "Measured").
+- Status: Superseded by ADR 0180 (2026-12-04), whose step 7 removed the walker, its traits and its chain reader
+  this record decided (`docs/adr/0180`, section "Status", step 7, and section D7). Proposed 2026-11-28, under the
+  owner's standing rule: the most long-term correct, textbook structure, cost ignored, decided by measurement. The
+  figures in "Context" are the consumer's reading of its size ledger of 2026-11-28; the effect is measured by the
+  consumer at each landing (section "Measured").
 - Amends: ADR 0137 (section 1, a body is read by one function placed by its sites): in a set whose build names its hot
   roots, a body outside the hot closure is read by the runtime's one table walker over the codec's table, and the
   function its sites call is one call of the walker. ADR 0136 (a chain's rule is a type): a chain of a cold codec whose
@@ -13,9 +15,11 @@
   value is written through its source), ADR 0077 section 7 (storage profiles), ADR 0128 (every read total, one
   verdict).
 - Requested by: a downstream bare-metal consumer, 2026-11-28.
-- Superseded by: ADR 0180 (proposed 2026-12-02), whole, on the landing of its step 7: its decisions 2 and 3 (a value
-  reached by the index of each row through `TableOut` and `TableSource`) are replaced by a table that addresses the
-  value's `#[repr(C)]` layout, read and written by one interpreter; its decisions 1, 4, 5 and 6 are restated there.
+- Superseded by: ADR 0180 (proposed 2026-12-02), whole, at its step 7 (built 2026-12-04): its decisions 2 and 3 (a
+  value reached by the index of each row through `TableOut` and `TableSource`) are replaced by a table that addresses
+  the value's `#[repr(C)]` layout, read and written by one interpreter; its decisions 1, 4, 5 and 6 are restated
+  there. Its text below is the record of what was decided and built; the walker, the traits and the chain reader
+  it names are no longer in the runtime.
 
 ## Context
 

@@ -8414,7 +8414,7 @@ fn cmd_generate(
     set: &SetBodyReads,
 ) -> GenerateReport {
     // The run's arguments whole, which its drift context and the options of a
-    // forge document are built from as the census of its set builds them.
+    // forge document are built from.
     let run = args.clone();
     // Unpack the CLI args struct into the internal borrowed names the
     // body uses. `args` owns the data for the whole function, so the
@@ -8560,8 +8560,7 @@ fn cmd_generate(
             let base_dir = Path::new(scxml_path)
                 .parent()
                 .unwrap_or_else(|| Path::new("."));
-            // The options the census of the set's tables compiled this
-            // document with (docs/adr/0155 section 4): one builder for both.
+            // The options this document is compiled with in its set.
             let mut forge_opts =
                 forge_compile_options(&run, set, drift_ctx.header.source_hex(), error_format);
 

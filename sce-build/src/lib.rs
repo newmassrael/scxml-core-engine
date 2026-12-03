@@ -5173,7 +5173,7 @@ pub struct ForgeCompileOptions {
     /// kept printed, are [`forge::body_reads::HotCodecs`], handed in
     /// [`Self::inline_decode`]. Like
     /// [`Self::body_reads`] it is a property of a SET, and every document of
-    /// the set, and the census of its tables, is generated with the same value.
+    /// the set is generated with the same value.
     pub cold_codecs: forge::body_reads::ColdCodecs,
     /// RFC §synth-5-F build-time const-fold iteration budget. When set, caps
     /// the total iteration count across every `<sce:fold>` body in the

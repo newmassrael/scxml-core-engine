@@ -108,6 +108,24 @@
   a codec read by its table reads no form into its parts, so a parent lowers only a body the build prints. D5 is
   stated for positional codecs: a CBOR or a content-line codec, which no table states, keeps the writer over its
   source it had, its encode named `encode_form` as every codec's is.
+- Step 7 built (2026-12-04): the runtime's `table` module is the interpreter over `CodecTable` and the vocabulary its
+  rows and a chain's rule are written in; ADR 0155's walker is removed with its traits and its chain reader
+  (`FieldTable`, `TableOut`, `TableSource`, `ArmSource`, `DynSink`, `read_table`, `write_table`,
+  `write_table_arm`, `ChainEntries`, `HeldEntries`, `read_chain_table`), and ADR 0155 is superseded. The generator
+  prints none of them and no option chooses ADR 0155's form; a codec read by its table is written by it, its
+  refusals recorded as the printed body records its own. Every function of a table codec that reads or writes it, the
+  read, the read in place, the view's read, each form's write, a profile's read and write, an arm's entry and the
+  encode, is `#[inline(always)]` and one call, so no read or write of a table codec is a symbol of its own, whatever
+  its sites; `no_hot_body_calls_a_table_and_a_table_codec_is_one_call_held_in_place` holds it with D8's last bullet.
+  The walker's refusals of a table that breaks a rule, which ADR 0155's tests held of its own tables, are held of
+  `CodecTable::new` and `VariantRows::new`. Where the text left a shape open the code reads it this way: the
+  vocabulary that stays is `Bits`, `Gate`, `Source`, `Span`, `Carry`, `ChainTable` and `ROW_INPUTS`, each as
+  data the interpreter reads, so `Bits` keeps its `whole` and `range` alone and `Gate` no evaluation of its own;
+  ADR 0155's `VariantTable`, whose arms were its field tables, goes with them, a variant's rows being
+  `VariantRows`, `ArmRow` and `Otherwise`, as do its `Row`, `Read`, `Derive`, `Derived`, `VariantArm`,
+  `VariantDefault`, `ArmAt`, `TABLE_ROWS` and `VARIANT_ARMS`; `ChainTable::carry_from` goes, since a chain a
+  table or a view's scan table states carries nothing (`ChainScanTable::new`), and a chain that carries a value from
+  one entry to the next is read by its rule as a type.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
