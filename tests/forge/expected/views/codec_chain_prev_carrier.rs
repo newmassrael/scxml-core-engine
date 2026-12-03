@@ -570,6 +570,7 @@ impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_prev_entry::Co
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecChainPrevCarrierView<'a> {
     pub head: u8,

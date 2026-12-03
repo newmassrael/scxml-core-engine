@@ -224,7 +224,7 @@ impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefIn<S> {
         } else {
             None
         };
-        let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let payload = cursor.hold(payload.map(|_v| _v.store::<S, CodecPresentIfLengthRefPayloadField>()).transpose());
         _out.flags = flags;
         if cursor.clean() {
@@ -554,7 +554,7 @@ impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefOwned<S> {
         match &self.flags_has_payload {
             CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload } => {
                 let mut _o_payload: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecPresentIfLengthRefPayloadField>>::Bytes, 32> = Default::default();
-                _o_payload = payload.lent_bytes();
+                _o_payload = payload.as_bytes();
                 _out.flags_has_payload = CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload: _o_payload };
             }
             CodecPresentIfLengthRefFlagsHasPayload::NotHasPayload { payload_size } => {

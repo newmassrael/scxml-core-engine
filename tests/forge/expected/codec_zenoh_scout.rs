@@ -215,7 +215,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutIn<S> {
         } else {
             None
         };
-        let zid = cursor.settle(zid.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let zid = cursor.settle(zid.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let zid = cursor.hold(zid.map(|_v| _v.store::<S, CodecZenohScoutZidField>()).transpose());
         _out.version = version;
         _out.cbyte = cbyte;
@@ -533,7 +533,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohScoutIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        _out.zid = self.zid.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes).into();
         
     }
 

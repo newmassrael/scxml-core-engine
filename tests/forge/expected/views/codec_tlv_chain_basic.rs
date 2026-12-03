@@ -478,6 +478,7 @@ static CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainS
     0,
 );
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecTlvChainBasicView<'a> {
     pub header_flags: u8,

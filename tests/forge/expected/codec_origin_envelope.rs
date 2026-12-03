@@ -236,7 +236,7 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeIn<S> {
             let raw = cursor.take_slice(_n);
             cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))
         };
-        let note = cursor.settle(::sce_forge_runtime::codec::Bounded::new(note).ok_or(CodecError::LengthOutOfRange));
+        let note = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(note)).ok_or(CodecError::LengthOutOfRange));
         let note = cursor.hold(note.store::<S, CodecOriginEnvelopeNoteField>());
         let m = {
             let raw = cursor.take_array::<1>();
@@ -600,7 +600,7 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecOriginEnvelopeIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.hdr = self.hdr;
         _out.note_len = self.note_len;
-        _out.note = self.note.lent_text();
+        _out.note = self.note.as_text();
         _out.m = self.m;
         self.required.as_borrowed_into(&mut _out.required);
         match self.optional.as_option() {

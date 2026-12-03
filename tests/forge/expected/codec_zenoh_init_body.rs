@@ -238,7 +238,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
             let _n = cursor.settle((_len as usize).checked_add(1).ok_or(CodecError::LengthOutOfRange));
             cursor.take_slice(_n)
         };
-        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(zid).ok_or(CodecError::LengthOutOfRange));
+        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(zid)).ok_or(CodecError::LengthOutOfRange));
         let zid = cursor.hold(zid.store::<S, CodecZenohInitBodyZidField>());
         let sn_res = if (s & 0x01u8) != 0 {
             let raw = cursor.take_array::<1>();
@@ -267,7 +267,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
         } else {
             None
         };
-        let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let cookie = cursor.hold(cookie.map(|_v| _v.store::<S, CodecZenohInitBodyCookieField>()).transpose());
         _out.version = version;
         _out.cbyte = cbyte;
@@ -648,10 +648,10 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohInitBodyIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.lent_bytes();
+        _out.zid = self.zid.as_bytes();
         _out.s = self.s;
         _out.cookie_len = self.cookie_len.clone();
-        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes).into();
         
     }
 

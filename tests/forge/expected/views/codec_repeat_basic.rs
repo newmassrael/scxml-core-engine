@@ -439,6 +439,7 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecRepeatBasicView<'a> 
 pub type CodecRepeatBasicFragsWalk = super::codec_repeat_elem::CodecRepeatElemWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecRepeatBasicView<'a> {
     pub num_frags: u8,

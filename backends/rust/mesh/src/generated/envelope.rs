@@ -201,9 +201,11 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(
-                            &mut c, 16,
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes_exact(
+                                &mut c, 16,
+                            )?),
+                        )
                         .ok_or(CodecError::CborWrongLength)?,
                     );
                 }
@@ -213,10 +215,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     source = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -226,10 +230,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     event_type = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -267,10 +273,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     data = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes(
-                            &mut c,
-                            Some(16777216),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes(
+                                &mut c,
+                                Some(16777216),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -280,10 +288,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     subject = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -293,9 +303,11 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     correlation_id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(
-                            &mut c, 16,
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes_exact(
+                                &mut c, 16,
+                            )?),
+                        )
                         .ok_or(CodecError::CborWrongLength)?,
                     );
                 }
@@ -305,10 +317,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     reply_to = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -318,9 +332,11 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     invoke_id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(
-                            &mut c, 16,
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes_exact(
+                                &mut c, 16,
+                            )?),
+                        )
                         .ok_or(CodecError::CborWrongLength)?,
                     );
                 }
@@ -344,10 +360,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     rpc_error_message = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -371,9 +389,11 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     routing_id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(
-                            &mut c, 16,
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes_exact(
+                                &mut c, 16,
+                            )?),
+                        )
                         .ok_or(CodecError::CborWrongLength)?,
                     );
                 }
@@ -383,10 +403,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     parallel_id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -396,10 +418,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     region_id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -409,10 +433,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     child_session_id = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -451,10 +477,12 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     instance = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(64),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(64),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -464,9 +492,11 @@ impl<'a> Envelope<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     causal_partner = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(
-                            &mut c, 16,
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes_exact(
+                                &mut c, 16,
+                            )?),
+                        )
                         .ok_or(CodecError::CborWrongLength)?,
                     );
                 }
@@ -1527,13 +1557,13 @@ impl<'a> Envelope<'a> {
         cbor::write_map_head(w, count)?;
         let v = src.id();
         cbor::write_uint(w, 0)?;
-        cbor::write_bytes(w, v.into_inner())?;
+        cbor::write_bytes(w, v.into_inner().as_slice())?;
         let v = src.source();
         cbor::write_uint(w, 1)?;
-        cbor::write_text(w, v.into_inner())?;
+        cbor::write_text(w, v.into_inner().as_str())?;
         let v = src.event_type();
         cbor::write_uint(w, 2)?;
-        cbor::write_text(w, v.into_inner())?;
+        cbor::write_text(w, v.into_inner().as_str())?;
         let v = src.pattern();
         cbor::write_uint(w, 3)?;
         cbor::write_uint(w, u64::from(v.to_underlying()))?;
@@ -1542,22 +1572,22 @@ impl<'a> Envelope<'a> {
         cbor::write_uint(w, u64::from(v.to_underlying()))?;
         let v = src.data();
         cbor::write_uint(w, 5)?;
-        cbor::write_bytes(w, v.into_inner())?;
+        cbor::write_bytes(w, v.into_inner().as_slice())?;
         if let Some(v) = src.subject() {
             cbor::write_uint(w, 6)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.correlation_id() {
             cbor::write_uint(w, 7)?;
-            cbor::write_bytes(w, v.into_inner())?;
+            cbor::write_bytes(w, v.into_inner().as_slice())?;
         }
         if let Some(v) = src.reply_to() {
             cbor::write_uint(w, 8)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.invoke_id() {
             cbor::write_uint(w, 9)?;
-            cbor::write_bytes(w, v.into_inner())?;
+            cbor::write_bytes(w, v.into_inner().as_slice())?;
         }
         if let Some(v) = src.rpc_status() {
             cbor::write_uint(w, 10)?;
@@ -1565,7 +1595,7 @@ impl<'a> Envelope<'a> {
         }
         if let Some(v) = src.rpc_error_message() {
             cbor::write_uint(w, 11)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.deadline_unix_ms() {
             cbor::write_uint(w, 12)?;
@@ -1577,19 +1607,19 @@ impl<'a> Envelope<'a> {
         }
         if let Some(v) = src.routing_id() {
             cbor::write_uint(w, 15)?;
-            cbor::write_bytes(w, v.into_inner())?;
+            cbor::write_bytes(w, v.into_inner().as_slice())?;
         }
         if let Some(v) = src.parallel_id() {
             cbor::write_uint(w, 16)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.region_id() {
             cbor::write_uint(w, 17)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.child_session_id() {
             cbor::write_uint(w, 18)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.causal_epoch() {
             cbor::write_uint(w, 19)?;
@@ -1607,11 +1637,11 @@ impl<'a> Envelope<'a> {
         }
         if let Some(v) = src.instance() {
             cbor::write_uint(w, 21)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         if let Some(v) = src.causal_partner() {
             cbor::write_uint(w, 22)?;
-            cbor::write_bytes(w, v.into_inner())?;
+            cbor::write_bytes(w, v.into_inner().as_slice())?;
         }
         Ok(())
     }

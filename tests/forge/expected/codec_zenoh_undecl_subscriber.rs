@@ -307,7 +307,7 @@ impl<'a> CodecZenohUndeclSubscriberSource for CodecZenohUndeclSubscriberView<'a>
         self.id
     }
     fn ext_keyexpr(&self) -> Option<&impl super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprSource> {
-        self.ext_keyexpr.as_ref()
+        self.ext_keyexpr.as_option()
     }
 }
 
@@ -438,10 +438,11 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohUndeclSubscribe
 // frames `CodecZenohUndeclSubscriber::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohUndeclSubscriberView<'a> {
     pub id: u32,
-    pub ext_keyexpr: Option<CodecZenohDeclExtKeyexprView<'a>>,
+    pub ext_keyexpr: ::sce_forge_runtime::codec::Maybe<CodecZenohDeclExtKeyexprView<'a>>,
 }
 
 #[allow(dead_code)]
@@ -512,7 +513,7 @@ impl<'a> CodecZenohUndeclSubscriberView<'a> {
         }
         Self {
             id,
-            ext_keyexpr,
+            ext_keyexpr: ext_keyexpr.into(),
         }
 
     }
@@ -541,7 +542,7 @@ impl<'a> CodecZenohUndeclSubscriberView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecZenohUndeclSubscriberIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohUndeclSubscriberLentStorage {
         _out.id = self.id;
-        match &self.ext_keyexpr {
+        match self.ext_keyexpr.as_option() {
             Some(_b) => _b.into_builder(_out.ext_keyexpr.insert(Default::default()))?,
             None => _out.ext_keyexpr = Default::default(),
         }

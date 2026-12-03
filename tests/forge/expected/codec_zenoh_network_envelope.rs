@@ -925,6 +925,7 @@ impl<'a> Default for CodecZenohNetworkEnvelopeViewVariant<'a> {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohNetworkEnvelopeView<'a> {
     pub body: CodecZenohNetworkEnvelopeViewVariant<'a>,

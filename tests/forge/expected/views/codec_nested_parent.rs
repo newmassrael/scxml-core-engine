@@ -387,7 +387,7 @@ impl<'a> CodecNestedParentSource for CodecNestedParentView<'a> {
         &self.required_body
     }
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodySource> {
-        self.optional_body.as_ref()
+        self.optional_body.as_option()
     }
     fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodySource> + Clone, 4> {
         self.body_list.iter()
@@ -531,12 +531,13 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecNestedParentView<'a>
 pub type CodecNestedParentBodyListWalk = super::codec_nested_body::CodecNestedBodyWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecNestedParentView<'a> {
     pub hdr: u8,
     pub m: u8,
     pub required_body: CodecNestedBodyView<'a>,
-    pub optional_body: Option<CodecNestedBodyView<'a>>,
+    pub optional_body: ::sce_forge_runtime::codec::Maybe<CodecNestedBodyView<'a>>,
     pub body_list: Bounded<ListView<'a, super::codec_nested_body::CodecNestedBodyWalk, 0>, 4>,
 }
 
@@ -635,7 +636,7 @@ impl<'a> CodecNestedParentView<'a> {
             hdr,
             m,
             required_body,
-            optional_body,
+            optional_body: optional_body.into(),
             body_list,
         }
 
@@ -667,7 +668,7 @@ impl<'a> CodecNestedParentView<'a> {
         _out.hdr = self.hdr;
         _out.m = self.m;
         self.required_body.into_builder(&mut _out.required_body)?;
-        match &self.optional_body {
+        match self.optional_body.as_option() {
             Some(_b) => _b.into_builder(_out.optional_body.insert(Default::default()))?,
             None => _out.optional_body = Default::default(),
         }

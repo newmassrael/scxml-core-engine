@@ -227,7 +227,7 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodyIn<S> {
         } else {
             None
         };
-        let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let cookie = cursor.hold(cookie.map(|_v| _v.store::<S, CodecInitCookieBodyCookieField>()).transpose());
         _out.version = version;
         _out.cookie_size = cookie_size.into();
@@ -504,7 +504,7 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodyOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecInitCookieBodyIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cookie_size = self.cookie_size.clone();
-        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes).into();
         
     }
 

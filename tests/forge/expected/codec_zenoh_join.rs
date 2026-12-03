@@ -229,7 +229,7 @@ impl<S: CodecZenohJoinStorage> CodecZenohJoinIn<S> {
             let _n = cursor.settle((_len as usize).checked_add(1).ok_or(CodecError::LengthOutOfRange));
             cursor.take_slice(_n)
         };
-        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(zid).ok_or(CodecError::LengthOutOfRange));
+        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(zid)).ok_or(CodecError::LengthOutOfRange));
         let zid = cursor.hold(zid.store::<S, CodecZenohJoinZidField>());
         let sn_res = if (s & 0x01u8) != 0 {
             let raw = cursor.take_array::<1>();
@@ -636,7 +636,7 @@ impl<S: CodecZenohJoinStorage> CodecZenohJoinOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohJoinIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.lent_bytes();
+        _out.zid = self.zid.as_bytes();
         _out.s = self.s;
         _out.lease = self.lease;
         _out.next_sn_reliable = self.next_sn_reliable;

@@ -250,7 +250,7 @@ impl<S: CodecZenohReplyStorage> CodecZenohReplyIn<S> {
             None
         };
         if (header & 0x80u8) != 0 {
-            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohReplyExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -450,10 +450,10 @@ impl<'a> CodecZenohReplySource for CodecZenohReplyView<'a> {
         self.header
     }
     fn consolidation(&self) -> Option<u8> {
-        self.consolidation
+        self.consolidation.as_option().copied()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.iter())
+        self.extensions.as_option().map(|_l| _l.iter())
     }
     fn body(&self) -> &impl super::codec_zenoh_push_body::CodecZenohPushBodySource {
         &self.body
@@ -622,11 +622,12 @@ static CODEC_ZENOH_REPLY_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanT
     0,
 );
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohReplyView<'a> {
     pub header: u8,
-    pub consolidation: Option<u8>,
-    pub extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
+    pub consolidation: ::sce_forge_runtime::codec::Maybe<u8>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
     pub body: CodecZenohPushBodyView,
 }
 
@@ -719,8 +720,8 @@ impl<'a> CodecZenohReplyView<'a> {
         body = CodecZenohPushBodyView::read_with(cursor, _hook);
         Self {
             header,
-            consolidation,
-            extensions,
+            consolidation: consolidation.into(),
+            extensions: extensions.into(),
             body,
         }
 
@@ -750,9 +751,9 @@ impl<'a> CodecZenohReplyView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecZenohReplyIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohReplyLentStorage {
         _out.header = self.header;
-        _out.consolidation = self.consolidation.into();
-        match &self.extensions {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+        _out.consolidation = self.consolidation.clone();
+        match self.extensions.as_option() {
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -900,7 +901,7 @@ impl<S: CodecZenohReplyStorage> CodecZenohReplyOwned<S> {
         _out.header = self.header;
         _out.consolidation = self.consolidation.clone();
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.extensions = Default::default(),
         }
         _out.body = self.body.clone();

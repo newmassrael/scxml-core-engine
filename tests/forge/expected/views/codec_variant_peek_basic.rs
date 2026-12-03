@@ -505,6 +505,7 @@ impl Default for CodecVariantPeekBasicViewVariant {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecVariantPeekBasicView {
     pub body: CodecVariantPeekBasicViewVariant,

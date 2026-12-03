@@ -225,7 +225,7 @@ impl<S: CodecZenohOpenBodyStorage> CodecZenohOpenBodyIn<S> {
         } else {
             None
         };
-        let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let cookie = cursor.hold(cookie.map(|_v| _v.store::<S, CodecZenohOpenBodyCookieField>()).transpose());
         _out.lease = lease;
         _out.initial_sn = initial_sn;
@@ -512,7 +512,7 @@ impl<S: CodecZenohOpenBodyStorage> CodecZenohOpenBodyOwned<S> {
         _out.lease = self.lease;
         _out.initial_sn = self.initial_sn;
         _out.cookie_len = self.cookie_len.clone();
-        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes).into();
         
     }
 

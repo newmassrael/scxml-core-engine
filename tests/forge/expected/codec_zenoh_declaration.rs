@@ -1281,6 +1281,7 @@ impl<'a> Default for CodecZenohDeclarationViewVariant<'a> {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohDeclarationView<'a> {
     pub header: u8,

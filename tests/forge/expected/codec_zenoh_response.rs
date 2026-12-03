@@ -349,10 +349,10 @@ impl<S: CodecZenohResponseStorage> CodecZenohResponseIn<S> {
         } else {
             None
         };
-        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let suffix = cursor.hold(suffix.map(|_v| _v.store::<S, CodecZenohResponseSuffixField>()).transpose());
         if (header & 0x80u8) != 0 {
-            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohResponseExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -728,10 +728,10 @@ impl<'a> CodecZenohResponseEnvelopeSource for CodecZenohResponseView<'a> {
         self.key_id
     }
     fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
-        self.suffix
+        self.suffix.as_option().copied()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.iter())
+        self.extensions.as_option().map(|_l| _l.iter())
     }
 }
 
@@ -1054,14 +1054,15 @@ static CODEC_ZENOH_RESPONSE_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainSc
     0,
 );
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohResponseView<'a> {
     pub header: u8,
     pub request_id: u64,
     pub key_id: u32,
-    pub suffix_len: Option<u64>,
-    pub suffix: Option<::sce_forge_runtime::codec::Text<'a, 65535>>,
-    pub extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
+    pub suffix_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Text<'a, 65535>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
     pub body: CodecZenohResponseViewVariant<'a>,
 }
 
@@ -1149,7 +1150,7 @@ impl<'a> CodecZenohResponseView<'a> {
         } else {
             None
         };
-        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         #[allow(clippy::needless_late_init)]
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
         if (header & 0x80u8) != 0 {
@@ -1177,9 +1178,9 @@ impl<'a> CodecZenohResponseView<'a> {
             header,
             request_id,
             key_id,
-            suffix_len,
-            suffix,
-            extensions,
+            suffix_len: suffix_len.into(),
+            suffix: suffix.into(),
+            extensions: extensions.into(),
             body,
         }
 
@@ -1211,10 +1212,10 @@ impl<'a> CodecZenohResponseView<'a> {
         _out.header = self.header;
         _out.request_id = self.request_id;
         _out.key_id = self.key_id;
-        _out.suffix_len = self.suffix_len.into();
-        _out.suffix = self.suffix.map(|_v| _v.into_lent()).into();
-        match &self.extensions {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+        _out.suffix_len = self.suffix_len.clone();
+        _out.suffix = self.suffix.clone();
+        match self.extensions.as_option() {
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -1449,9 +1450,9 @@ impl<S: CodecZenohResponseStorage> CodecZenohResponseOwned<S> {
         _out.request_id = self.request_id;
         _out.key_id = self.key_id;
         _out.suffix_len = self.suffix_len.clone();
-        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
+        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::as_text).into();
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.extensions = Default::default(),
         }
         self.body.try_as_borrowed_into(&mut _out.body)?;

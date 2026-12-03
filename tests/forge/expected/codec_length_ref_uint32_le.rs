@@ -201,7 +201,7 @@ impl<S: CodecLengthRefUint32LeStorage> CodecLengthRefUint32LeIn<S> {
             cursor.fail(CodecError::LengthOutOfRange);
         }
         let payload = cursor.settle(raw.get(4..).and_then(|_r| _r.get(..payload_len as usize)).ok_or(CodecError::NeedMoreBytes));
-        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(payload).ok_or(CodecError::LengthOutOfRange));
+        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(payload)).ok_or(CodecError::LengthOutOfRange));
         let _payload_read = payload.len();
         let payload = cursor.hold(payload.store::<S, CodecLengthRefUint32LePayloadField>());
         let value = Self {
@@ -476,7 +476,7 @@ impl<S: CodecLengthRefUint32LeStorage> CodecLengthRefUint32LeOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecLengthRefUint32LeIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.payload_len = self.payload_len;
-        _out.payload = self.payload.lent_bytes();
+        _out.payload = self.payload.as_bytes();
         
     }
 

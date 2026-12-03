@@ -259,7 +259,7 @@ impl<S: CodecZenohErrStorage> CodecZenohErrIn<S> {
             _out.encoding = Default::default();
         }
         if (header & 0x80u8) != 0 {
-            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohErrExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -274,7 +274,7 @@ impl<S: CodecZenohErrStorage> CodecZenohErrIn<S> {
             let _n = cursor.settle(usize::try_from(_len).map_err(|_| CodecError::NeedMoreBytes));
             cursor.take_slice(_n)
         };
-        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(payload).ok_or(CodecError::LengthOutOfRange));
+        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(payload)).ok_or(CodecError::LengthOutOfRange));
         let payload = cursor.hold(payload.store::<S, CodecZenohErrPayloadField>());
         _out.header = header;
         _out.payload_len = payload_len;
@@ -470,10 +470,10 @@ impl<'a> CodecZenohErrSource for CodecZenohErrView<'a> {
         self.header
     }
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingSource> {
-        self.encoding.as_ref()
+        self.encoding.as_option()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.iter())
+        self.extensions.as_option().map(|_l| _l.iter())
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
@@ -645,11 +645,12 @@ static CODEC_ZENOH_ERR_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanTab
     0,
 );
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohErrView<'a> {
     pub header: u8,
-    pub encoding: Option<CodecZenohEncodingView<'a>>,
-    pub extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
+    pub encoding: ::sce_forge_runtime::codec::Maybe<CodecZenohEncodingView<'a>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
     pub payload_len: u64,
     pub payload: ::sce_forge_runtime::codec::Bytes<'a, 4294967295>,
 }
@@ -748,11 +749,11 @@ impl<'a> CodecZenohErrView<'a> {
             let _n = cursor.settle(usize::try_from(_len).map_err(|_| CodecError::NeedMoreBytes));
             cursor.take_slice(_n)
         };
-        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(payload).ok_or(CodecError::LengthOutOfRange));
+        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(payload)).ok_or(CodecError::LengthOutOfRange));
         Self {
             header,
-            encoding,
-            extensions,
+            encoding: encoding.into(),
+            extensions: extensions.into(),
             payload_len,
             payload,
         }
@@ -783,12 +784,12 @@ impl<'a> CodecZenohErrView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecZenohErrIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohErrLentStorage {
         _out.header = self.header;
-        match &self.encoding {
+        match self.encoding.as_option() {
             Some(_b) => _b.into_builder(_out.encoding.insert(Default::default()))?,
             None => _out.encoding = Default::default(),
         }
-        match &self.extensions {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+        match self.extensions.as_option() {
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -800,7 +801,7 @@ impl<'a> CodecZenohErrView<'a> {
             None => _out.extensions = Default::default(),
         }
         _out.payload_len = self.payload_len;
-        _out.payload = self.payload.into_lent();
+        _out.payload = self.payload;
         Ok(())
     }
 
@@ -941,11 +942,11 @@ impl<S: CodecZenohErrStorage> CodecZenohErrOwned<S> {
             None => _out.encoding = Default::default(),
         }
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.extensions = Default::default(),
         }
         _out.payload_len = self.payload_len;
-        _out.payload = self.payload.lent_bytes();
+        _out.payload = self.payload.as_bytes();
         Ok(())
     }
 

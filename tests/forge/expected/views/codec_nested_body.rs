@@ -439,6 +439,7 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecNestedBodyView<'a> {
 pub type CodecNestedBodyLocsWalk = super::codec_zenoh_locator::CodecZenohLocatorWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecNestedBodyView<'a> {
     pub n: u8,

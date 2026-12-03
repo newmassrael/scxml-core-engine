@@ -238,7 +238,7 @@ impl<S: CodecZenohValueZbufStorage> CodecZenohValueZbufIn<S> {
         } else {
             None
         };
-        let value = cursor.settle(value.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let value = cursor.settle(value.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let value = cursor.hold(value.map(|_v| _v.store::<S, CodecZenohValueZbufValueField>()).transpose());
         let encoding = if (after_shm & 0x01u8) != 0 {
             let _v = cursor.read_vle_u64();
@@ -569,10 +569,11 @@ pub type CodecZenohValueZbufSlicesWalk = super::codec_zenoh_value_slice::CodecZe
 pub type CodecZenohValueZbufAfterShmView<'a> = CodecZenohValueZbufAfterShm<Bounded<ListView<'a, super::codec_zenoh_value_slice::CodecZenohValueSliceWalk, 0>, { usize::MAX }>, ::sce_forge_runtime::codec::Bytes<'a, 4294967295>>;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohValueZbufView<'a> {
     pub after_shm: CodecZenohValueZbufAfterShmView<'a>,
-    pub slice_count: Option<u64>,
+    pub slice_count: ::sce_forge_runtime::codec::Maybe<u64>,
 }
 
 #[allow(dead_code)]
@@ -644,7 +645,7 @@ impl<'a> CodecZenohValueZbufView<'a> {
         } else {
             None
         };
-        let value = cursor.settle(value.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let value = cursor.settle(value.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let encoding = if (after_shm & 0x01u8) != 0 {
             let _v = cursor.read_vle_u64();
             Some(_v)
@@ -660,11 +661,17 @@ impl<'a> CodecZenohValueZbufView<'a> {
         #[allow(clippy::needless_late_init)]
         let slices: Option<Bounded<ListView<'a, super::codec_zenoh_value_slice::CodecZenohValueSliceWalk, 0>, { usize::MAX }>>;
         if let Some(_n) = slice_count {
+            if _n > 4294967295 {
+                cursor.fail(CodecError::TooManyElements);
+            }
             let _rest = cursor.rest();
             let mut _count: u32 = 0;
             for _ in 0.._n {
                 if cursor.failed() {
                     break;
+                }
+                if _count == 4294967295 {
+                    cursor.fail(CodecError::TooManyElements);
                 }
                 CodecZenohValueSliceView::read_with(cursor, _hook);
                 _count += u32::from(!cursor.failed());
@@ -678,7 +685,7 @@ impl<'a> CodecZenohValueZbufView<'a> {
         }
         Self {
             after_shm: if (after_shm & 0x01u8) != 0 { CodecZenohValueZbufAfterShm::AfterShm { encoding: encoding.unwrap_or_default(), slices: slices.unwrap_or_default(), value_len } } else { CodecZenohValueZbufAfterShm::NotAfterShm { value: value.unwrap_or_default() } },
-            slice_count,
+            slice_count: slice_count.into(),
         }
 
     }
@@ -726,11 +733,11 @@ impl<'a> CodecZenohValueZbufView<'a> {
             }
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => {
                 let mut _o_value: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'a, D> as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohValueZbufValueField>>::Bytes, 4294967295> = Default::default();
-                _o_value = value.into_lent();
+                _o_value = *value;
                 _out.after_shm = CodecZenohValueZbufAfterShm::NotAfterShm { value: _o_value };
             }
         }
-        _out.slice_count = self.slice_count.into();
+        _out.slice_count = self.slice_count.clone();
         Ok(())
     }
 
@@ -857,7 +864,7 @@ impl<S: CodecZenohValueZbufStorage> CodecZenohValueZbufOwned<S> {
             }
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => {
                 let mut _o_value: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohValueZbufValueField>>::Bytes, 4294967295> = Default::default();
-                _o_value = value.lent_bytes();
+                _o_value = value.as_bytes();
                 _out.after_shm = CodecZenohValueZbufAfterShm::NotAfterShm { value: _o_value };
             }
         }

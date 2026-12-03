@@ -240,7 +240,7 @@ impl<S: CodecChainPrevGatedStorage> CodecChainPrevGatedIn<S> {
             raw[0]
         };
         if (head & 0x02u8) != 0 {
-            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(((head & 0x1) != 0, (),), |_vec| {
+            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(Default::default).refill_from(((head & 0x1) != 0, (),), |_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecChainPrevGatedEntriesChain, _, 2>(cursor, _vec, [0, head & 0x1], &mut [])
             }));
         } else {
@@ -424,7 +424,7 @@ impl<'a> CodecChainPrevGatedSource for CodecChainPrevGatedView<'a> {
         self.head
     }
     fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntrySource> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
-        self.entries.as_ref().map(|_l| _l.walk())
+        self.entries.as_option().map(|_l| _l.walk())
     }
 }
 
@@ -592,10 +592,11 @@ impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_prev_entry::Co
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecChainPrevGatedView<'a> {
     pub head: u8,
-    pub entries: Option<::sce_forge_runtime::codec::Lawful<Bounded<ListView<'a, CodecChainPrevGatedEntriesWalk, 2>, 4, 1>, CodecChainPrevGatedEntriesLaw>>,
+    pub entries: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Lawful<Bounded<ListView<'a, CodecChainPrevGatedEntriesWalk, 2>, 4, 1>, CodecChainPrevGatedEntriesLaw>>,
 }
 
 #[allow(dead_code)]
@@ -667,7 +668,7 @@ impl<'a> CodecChainPrevGatedView<'a> {
         }
         Self {
             head,
-            entries,
+            entries: entries.into(),
         }
 
     }
@@ -696,8 +697,8 @@ impl<'a> CodecChainPrevGatedView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecChainPrevGatedIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecChainPrevGatedLentStorage {
         _out.head = self.head;
-        match &self.entries {
-            Some(_l) => _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(_l.start(), |_vec| {
+        match self.entries.as_option() {
+            Some(_l) => _out.entries.insert(Default::default()).refill_from(_l.start(), |_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -838,7 +839,7 @@ impl<S: CodecChainPrevGatedStorage> CodecChainPrevGatedOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecChainPrevGatedIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.head = self.head;
         match self.entries.as_option() {
-            Some(_l) => _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
+            Some(_l) => _out.entries.insert(Default::default()).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
             None => _out.entries = Default::default(),
         }
         Ok(())

@@ -599,6 +599,7 @@ impl Default for CodecVariantDispatchViewVariant {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecVariantDispatchView {
     pub msg_id: u8,

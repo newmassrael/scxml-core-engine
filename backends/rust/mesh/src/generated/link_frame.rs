@@ -81,10 +81,12 @@ impl<'a> LinkFrame<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     envelope = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes(
-                            &mut c,
-                            Some(33554432),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes(
+                                &mut c,
+                                Some(33554432),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -94,10 +96,12 @@ impl<'a> LinkFrame<'a> {
                         return Err(CodecError::CborDuplicateKey);
                     }
                     member = Some(
-                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_text(
-                            &mut c,
-                            Some(262144),
-                        )?)
+                        ::sce_forge_runtime::codec::Bounded::new(
+                            ::sce_forge_runtime::codec::FrameText::new(cbor::read_text(
+                                &mut c,
+                                Some(262144),
+                            )?),
+                        )
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
@@ -437,10 +441,10 @@ impl<'a> LinkFrame<'a> {
         cbor::write_uint(w, u64::from(v.to_underlying()))?;
         let v = src.envelope();
         cbor::write_uint(w, 1)?;
-        cbor::write_bytes(w, v.into_inner())?;
+        cbor::write_bytes(w, v.into_inner().as_slice())?;
         if let Some(v) = src.member() {
             cbor::write_uint(w, 2)?;
-            cbor::write_text(w, v.into_inner())?;
+            cbor::write_text(w, v.into_inner().as_str())?;
         }
         Ok(())
     }

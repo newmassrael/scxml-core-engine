@@ -223,7 +223,7 @@ impl<S: CodecDmaAlignedBasicStorage> CodecDmaAlignedBasicIn<S> {
             cursor.fail(CodecError::LengthOutOfRange);
         }
         let aligned_payload = &raw[32..];
-        let aligned_payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(aligned_payload).ok_or(CodecError::LengthOutOfRange));
+        let aligned_payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(aligned_payload)).ok_or(CodecError::LengthOutOfRange));
         let aligned_payload = cursor.hold(aligned_payload.store::<S, CodecDmaAlignedBasicAlignedPayloadField>());
         let value = Self {
             msg_id,
@@ -514,7 +514,7 @@ impl<S: CodecDmaAlignedBasicStorage> CodecDmaAlignedBasicOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecDmaAlignedBasicIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.msg_id = self.msg_id;
         _out.reserved = self.reserved;
-        _out.aligned_payload = self.aligned_payload.lent_bytes();
+        _out.aligned_payload = self.aligned_payload.as_bytes();
         
     }
 

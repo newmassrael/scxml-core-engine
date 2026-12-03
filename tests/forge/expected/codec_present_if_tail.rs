@@ -211,7 +211,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailIn<S> {
         } else {
             None
         };
-        let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let payload = cursor.hold(payload.map(|_v| _v.store::<S, CodecPresentIfTailPayloadField>()).transpose());
         _out.flags = flags;
         _out.payload = payload.into();
@@ -488,7 +488,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecPresentIfTailIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.flags = self.flags;
-        _out.payload = self.payload.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        _out.payload = self.payload.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes).into();
         
     }
 

@@ -891,6 +891,7 @@ impl<'a> Default for CodecZenohExtEntryViewVariant<'a> {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohExtEntryView<'a> {
     pub header: u8,

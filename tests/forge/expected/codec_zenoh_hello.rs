@@ -241,7 +241,7 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloIn<S> {
             let _n = cursor.settle((_len as usize).checked_add(1).ok_or(CodecError::LengthOutOfRange));
             cursor.take_slice(_n)
         };
-        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(zid).ok_or(CodecError::LengthOutOfRange));
+        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(zid)).ok_or(CodecError::LengthOutOfRange));
         let zid = cursor.hold(zid.store::<S, CodecZenohHelloZidField>());
         let num_locators = if (l & 0x01u8) != 0 {
             let _v = cursor.read_vle_u64();
@@ -250,7 +250,7 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloIn<S> {
             None
         };
         if let Some(_n) = num_locators {
-            cursor.hold_with(|cursor| _out.locators.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.locators.get_or_insert_with(Default::default).refill(|_vec| {
                 let mut _full = false;
                 for _ in 0.._n {
                     if cursor.failed() { break; }
@@ -419,7 +419,7 @@ impl<'a> CodecZenohHelloSource for CodecZenohHelloView<'a> {
         self.zid
     }
     fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorSource> + Clone, { usize::MAX }>> {
-        self.locators.as_ref().map(|_l| _l.iter())
+        self.locators.as_option().map(|_l| _l.iter())
     }
 }
 
@@ -572,13 +572,14 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohHelloView<'a> {
 pub type CodecZenohHelloLocatorsWalk = super::codec_zenoh_locator::CodecZenohLocatorWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohHelloView<'a> {
     pub version: u8,
     pub cbyte: u8,
     pub zid: ::sce_forge_runtime::codec::Bytes<'a, 16, 1>,
-    pub num_locators: Option<u64>,
-    pub locators: Option<Bounded<ListView<'a, super::codec_zenoh_locator::CodecZenohLocatorWalk, 0>, { usize::MAX }>>,
+    pub num_locators: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub locators: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, super::codec_zenoh_locator::CodecZenohLocatorWalk, 0>, { usize::MAX }>>,
 }
 
 #[allow(dead_code)]
@@ -652,7 +653,7 @@ impl<'a> CodecZenohHelloView<'a> {
             let _n = cursor.settle((_len as usize).checked_add(1).ok_or(CodecError::LengthOutOfRange));
             cursor.take_slice(_n)
         };
-        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(zid).ok_or(CodecError::LengthOutOfRange));
+        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(zid)).ok_or(CodecError::LengthOutOfRange));
         let num_locators = if (l & 0x01u8) != 0 {
             let _v = cursor.read_vle_u64();
             Some(_v)
@@ -662,11 +663,17 @@ impl<'a> CodecZenohHelloView<'a> {
         #[allow(clippy::needless_late_init)]
         let locators: Option<Bounded<ListView<'a, super::codec_zenoh_locator::CodecZenohLocatorWalk, 0>, { usize::MAX }>>;
         if let Some(_n) = num_locators {
+            if _n > 4294967295 {
+                cursor.fail(CodecError::TooManyElements);
+            }
             let _rest = cursor.rest();
             let mut _count: u32 = 0;
             for _ in 0.._n {
                 if cursor.failed() {
                     break;
+                }
+                if _count == 4294967295 {
+                    cursor.fail(CodecError::TooManyElements);
                 }
                 CodecZenohLocatorView::read_with(cursor, _hook);
                 _count += u32::from(!cursor.failed());
@@ -679,8 +686,8 @@ impl<'a> CodecZenohHelloView<'a> {
             version,
             cbyte,
             zid,
-            num_locators,
-            locators,
+            num_locators: num_locators.into(),
+            locators: locators.into(),
         }
 
     }
@@ -710,10 +717,10 @@ impl<'a> CodecZenohHelloView<'a> {
     pub fn into_builder<D>(&self, _out: &mut CodecZenohHelloIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohHelloLentStorage {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.into_lent();
-        _out.num_locators = self.num_locators.into();
-        match &self.locators {
-            Some(_l) => _out.locators.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+        _out.zid = self.zid;
+        _out.num_locators = self.num_locators.clone();
+        match self.locators.as_option() {
+            Some(_l) => _out.locators.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -852,10 +859,10 @@ impl<S: CodecZenohHelloStorage> CodecZenohHelloOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohHelloIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.version = self.version;
         _out.cbyte = self.cbyte;
-        _out.zid = self.zid.lent_bytes();
+        _out.zid = self.zid.as_bytes();
         _out.num_locators = self.num_locators.clone();
         match self.locators.as_option() {
-            Some(_l) => _out.locators.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.locators.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.locators = Default::default(),
         }
         Ok(())

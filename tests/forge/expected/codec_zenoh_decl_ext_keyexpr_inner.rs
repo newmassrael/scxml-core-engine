@@ -216,7 +216,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerIn<S>
         } else {
             None
         };
-        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let suffix = cursor.hold(suffix.map(|_v| _v.store::<S, CodecZenohDeclExtKeyexprInnerSuffixField>()).transpose());
         _out.inner_header = inner_header;
         _out.id = id;
@@ -631,7 +631,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerOwned
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohDeclExtKeyexprInnerIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.inner_header = self.inner_header;
         _out.id = self.id;
-        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
+        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes).into();
         
     }
 

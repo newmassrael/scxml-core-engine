@@ -327,7 +327,7 @@ impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeIn<S> {
         } else {
             None
         };
-        let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let payload = cursor.hold(payload.map(|_v| _v.store::<S, CodecChainHasEnvelopePayloadField>()).transpose());
         let slice_count = if _has_extensions_2 {
             let _v = cursor.read_vle_u32();
@@ -734,7 +734,7 @@ impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeOwned<S> {
             CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions, payload } => {
                 let _o_extensions = match extensions { Some(_l) => Some(::sce_forge_runtime::codec::Chain::new({ let mut _v = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, _l.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier")), None => None };
                 let mut _o_payload: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasEnvelopePayloadField>>::Bytes, 256> = Default::default();
-                _o_payload = payload.lent_bytes();
+                _o_payload = payload.as_bytes();
                 _out.extensions_has_0x2 = CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions: _o_extensions, payload: _o_payload };
             }
         }

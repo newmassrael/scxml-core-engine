@@ -648,6 +648,7 @@ impl Default for CodecZenohPushBodyViewVariant {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohPushBodyView {
     pub header: u8,

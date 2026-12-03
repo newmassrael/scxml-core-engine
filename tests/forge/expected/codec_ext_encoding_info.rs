@@ -221,7 +221,7 @@ impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoIn<S> {
         } else {
             None
         };
-        let schema = cursor.settle(schema.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let schema = cursor.settle(schema.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let schema = cursor.hold(schema.map(|_v| _v.store::<S, CodecExtEncodingInfoSchemaField>()).transpose());
         _out.combined_id = combined_id;
         if cursor.clean() {
@@ -551,7 +551,7 @@ impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoOwned<S> {
         match &self.combined_id_has_schema {
             CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema } => {
                 let mut _o_schema: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecExtEncodingInfoSchemaField>>::Bytes, 64> = Default::default();
-                _o_schema = schema.lent_bytes();
+                _o_schema = schema.as_bytes();
                 _out.combined_id_has_schema = CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema: _o_schema };
             }
             CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size } => {

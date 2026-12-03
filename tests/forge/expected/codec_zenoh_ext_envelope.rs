@@ -479,6 +479,7 @@ static CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::Cha
     0,
 );
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohExtEnvelopeView<'a> {
     pub header_flags: u8,

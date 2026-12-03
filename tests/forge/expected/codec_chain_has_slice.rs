@@ -210,7 +210,7 @@ impl<S: CodecChainHasSliceStorage> CodecChainHasSliceIn<S> {
             let _n = _len as usize;
             cursor.take_slice(_n)
         };
-        let bytes = cursor.settle(::sce_forge_runtime::codec::Bounded::new(bytes).ok_or(CodecError::LengthOutOfRange));
+        let bytes = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(bytes)).ok_or(CodecError::LengthOutOfRange));
         let bytes = cursor.hold(bytes.store::<S, CodecChainHasSliceBytesField>());
         _out.kind = kind;
         _out.len = len;
@@ -485,7 +485,7 @@ impl<S: CodecChainHasSliceStorage> CodecChainHasSliceOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecChainHasSliceIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.kind = self.kind;
         _out.len = self.len;
-        _out.bytes = self.bytes.lent_bytes();
+        _out.bytes = self.bytes.as_bytes();
         
     }
 

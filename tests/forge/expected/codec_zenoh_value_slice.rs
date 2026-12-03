@@ -215,7 +215,7 @@ impl<S: CodecZenohValueSliceStorage> CodecZenohValueSliceIn<S> {
             let _n = cursor.settle(usize::try_from(_len).map_err(|_| CodecError::NeedMoreBytes));
             cursor.take_slice(_n)
         };
-        let data = cursor.settle(::sce_forge_runtime::codec::Bounded::new(data).ok_or(CodecError::LengthOutOfRange));
+        let data = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(data)).ok_or(CodecError::LengthOutOfRange));
         let data = cursor.hold(data.store::<S, CodecZenohValueSliceDataField>());
         _out.kind = kind;
         _out.len = len;
@@ -562,7 +562,7 @@ impl<S: CodecZenohValueSliceStorage> CodecZenohValueSliceOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohValueSliceIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.kind = self.kind;
         _out.len = self.len;
-        _out.data = self.data.lent_bytes();
+        _out.data = self.data.as_bytes();
         
     }
 

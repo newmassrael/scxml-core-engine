@@ -432,6 +432,7 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecUntilEofBasicView<'a
 pub type CodecUntilEofBasicMsgsWalk = super::codec_repeat_elem::CodecRepeatElemWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecUntilEofBasicView<'a> {
     pub msgs: Bounded<ListView<'a, super::codec_repeat_elem::CodecRepeatElemWalk, 0>, 64>,

@@ -512,6 +512,7 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecRepeatFlagCarrierVie
 pub type CodecRepeatFlagCarrierEntriesWalk = super::codec_chain_flag_entry::CodecChainFlagEntryWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecRepeatFlagCarrierView<'a> {
     pub head: u8,

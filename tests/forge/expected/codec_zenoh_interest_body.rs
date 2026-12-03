@@ -466,7 +466,7 @@ impl<'a> CodecZenohInterestBodySource for CodecZenohInterestBodyView<'a> {
         self.header
     }
     fn keyexpr(&self) -> Option<&impl super::codec_zenoh_wireexpr::CodecZenohWireexprSource> {
-        self.keyexpr.as_ref()
+        self.keyexpr.as_option()
     }
 }
 
@@ -625,10 +625,11 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohInterestBodyVie
 // frames `CodecZenohInterestBody::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohInterestBodyView<'a> {
     pub header: u8,
-    pub keyexpr: Option<CodecZenohWireexprView<'a>>,
+    pub keyexpr: ::sce_forge_runtime::codec::Maybe<CodecZenohWireexprView<'a>>,
 }
 
 #[allow(dead_code)]
@@ -697,7 +698,7 @@ impl<'a> CodecZenohInterestBodyView<'a> {
         }
         Self {
             header,
-            keyexpr,
+            keyexpr: keyexpr.into(),
         }
 
     }
@@ -726,7 +727,7 @@ impl<'a> CodecZenohInterestBodyView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecZenohInterestBodyIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohInterestBodyLentStorage {
         _out.header = self.header;
-        match &self.keyexpr {
+        match self.keyexpr.as_option() {
             Some(_b) => _b.into_builder(_out.keyexpr.insert(Default::default()))?,
             None => _out.keyexpr = Default::default(),
         }

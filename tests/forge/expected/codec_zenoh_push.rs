@@ -616,6 +616,7 @@ impl Default for CodecZenohPushViewVariant {
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohPushView {
     pub header: u8,

@@ -506,6 +506,7 @@ impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_value_entr
 }
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohQueryValueView<'a> {
     pub exts: ::sce_forge_runtime::codec::Lawful<Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, CodecZenohQueryValueExtsWalk, 1>, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>,

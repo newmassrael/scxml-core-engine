@@ -222,7 +222,7 @@ impl<S: CodecZenohEncodingStorage> CodecZenohEncodingIn<S> {
         } else {
             None
         };
-        let schema = cursor.settle(schema.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let schema = cursor.settle(schema.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let schema = cursor.hold(schema.map(|_v| _v.store::<S, CodecZenohEncodingSchemaField>()).transpose());
         _out.packed_id = packed_id;
         _out.schema_len = schema_len.into();
@@ -591,7 +591,7 @@ impl<S: CodecZenohEncodingStorage> CodecZenohEncodingOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohEncodingIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.packed_id = self.packed_id;
         _out.schema_len = self.schema_len.clone();
-        _out.schema = self.schema.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
+        _out.schema = self.schema.as_option().map(::sce_forge_runtime::codec::Bounded::as_text).into();
         
     }
 

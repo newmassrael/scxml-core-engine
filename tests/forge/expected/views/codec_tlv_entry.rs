@@ -206,7 +206,7 @@ impl<S: CodecTlvEntryStorage> CodecTlvEntryIn<S> {
             cursor.fail(CodecError::LengthOutOfRange);
         }
         let entry_body = cursor.settle(raw.get(2..).and_then(|_r| _r.get(..entry_len as usize)).ok_or(CodecError::NeedMoreBytes));
-        let entry_body = cursor.settle(::sce_forge_runtime::codec::Bounded::new(entry_body).ok_or(CodecError::LengthOutOfRange));
+        let entry_body = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(entry_body)).ok_or(CodecError::LengthOutOfRange));
         let _entry_body_read = entry_body.len();
         let entry_body = cursor.hold(entry_body.store::<S, CodecTlvEntryEntryBodyField>());
         let value = Self {
@@ -573,7 +573,7 @@ impl<S: CodecTlvEntryStorage> CodecTlvEntryOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecTlvEntryIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.entry_type = self.entry_type;
         _out.entry_len = self.entry_len;
-        _out.entry_body = self.entry_body.lent_bytes();
+        _out.entry_body = self.entry_body.as_bytes();
         
     }
 

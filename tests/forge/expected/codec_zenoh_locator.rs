@@ -210,7 +210,7 @@ impl<S: CodecZenohLocatorStorage> CodecZenohLocatorIn<S> {
             let raw = cursor.take_slice(_n);
             cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))
         };
-        let locator = cursor.settle(::sce_forge_runtime::codec::Bounded::new(locator).ok_or(CodecError::LengthOutOfRange));
+        let locator = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(locator)).ok_or(CodecError::LengthOutOfRange));
         let locator = cursor.hold(locator.store::<S, CodecZenohLocatorLocatorField>());
         _out.locator_len = locator_len;
         _out.locator = locator;
@@ -543,7 +543,7 @@ impl<S: CodecZenohLocatorStorage> CodecZenohLocatorOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohLocatorIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.locator_len = self.locator_len;
-        _out.locator = self.locator.lent_text();
+        _out.locator = self.locator.as_text();
         
     }
 

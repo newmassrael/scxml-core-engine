@@ -212,7 +212,7 @@ impl<S: CodecZenohTimestampStorage> CodecZenohTimestampIn<S> {
             let _n = _len as usize;
             cursor.take_slice(_n)
         };
-        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(zid).ok_or(CodecError::LengthOutOfRange));
+        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(zid)).ok_or(CodecError::LengthOutOfRange));
         let zid = cursor.hold(zid.store::<S, CodecZenohTimestampZidField>());
         _out.time = time;
         _out.zid_len = zid_len;
@@ -564,7 +564,7 @@ impl<S: CodecZenohTimestampStorage> CodecZenohTimestampOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohTimestampIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.time = self.time;
         _out.zid_len = self.zid_len;
-        _out.zid = self.zid.lent_bytes();
+        _out.zid = self.zid.as_bytes();
         
     }
 

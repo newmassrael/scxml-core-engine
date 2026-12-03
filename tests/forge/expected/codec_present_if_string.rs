@@ -223,7 +223,7 @@ impl<S: CodecPresentIfStringStorage> CodecPresentIfStringIn<S> {
         } else {
             None
         };
-        let text = cursor.settle(text.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let text = cursor.settle(text.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let text = cursor.hold(text.map(|_v| _v.store::<S, CodecPresentIfStringTextField>()).transpose());
         _out.carrier = carrier;
         _out.text_len = text_len.into();
@@ -512,7 +512,7 @@ impl<S: CodecPresentIfStringStorage> CodecPresentIfStringOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecPresentIfStringIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.carrier = self.carrier;
         _out.text_len = self.text_len.clone();
-        _out.text = self.text.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
+        _out.text = self.text.as_option().map(::sce_forge_runtime::codec::Bounded::as_text).into();
         
     }
 

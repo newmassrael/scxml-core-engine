@@ -218,7 +218,7 @@ impl<S: CodecFixedAfterLengthrefStorage> CodecFixedAfterLengthrefIn<S> {
             let _n = _len as usize;
             cursor.take_slice(_n)
         };
-        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(payload).ok_or(CodecError::LengthOutOfRange));
+        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(payload)).ok_or(CodecError::LengthOutOfRange));
         let payload = cursor.hold(payload.store::<S, CodecFixedAfterLengthrefPayloadField>());
         let crc32 = {
             let raw = cursor.take_array::<4>();
@@ -518,7 +518,7 @@ impl<S: CodecFixedAfterLengthrefStorage> CodecFixedAfterLengthrefOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecFixedAfterLengthrefIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.header = self.header;
         _out.payload_len = self.payload_len;
-        _out.payload = self.payload.lent_bytes();
+        _out.payload = self.payload.as_bytes();
         _out.crc32 = self.crc32;
         
     }

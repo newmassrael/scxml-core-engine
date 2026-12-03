@@ -222,7 +222,7 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicIn<S> {
             if _n > 32 {
                 cursor.fail(CodecError::TooManyElements);
             }
-            cursor.hold_with(|cursor| _out.elems.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.elems.get_or_insert_with(Default::default).refill(|_vec| {
                 let mut _full = false;
                 for _ in 0.._n {
                     if cursor.failed() { break; }
@@ -358,7 +358,7 @@ impl<'a> CodecRepeatPresentIfBasicSource for CodecRepeatPresentIfBasicView<'a> {
         self.carrier
     }
     fn elems(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 32>> {
-        self.elems.as_ref().map(|_l| _l.iter())
+        self.elems.as_option().map(|_l| _l.iter())
     }
 }
 
@@ -500,11 +500,12 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecRepeatPresentIfBasic
 pub type CodecRepeatPresentIfBasicElemsWalk = super::codec_repeat_elem::CodecRepeatElemWalk;
 
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecRepeatPresentIfBasicView<'a> {
     pub carrier: u8,
-    pub num_elems: Option<u8>,
-    pub elems: Option<Bounded<ListView<'a, super::codec_repeat_elem::CodecRepeatElemWalk, 0>, 32>>,
+    pub num_elems: ::sce_forge_runtime::codec::Maybe<u8>,
+    pub elems: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, super::codec_repeat_elem::CodecRepeatElemWalk, 0>, 32>>,
 }
 
 #[allow(dead_code)]
@@ -594,8 +595,8 @@ impl<'a> CodecRepeatPresentIfBasicView<'a> {
         }
         Self {
             carrier,
-            num_elems,
-            elems,
+            num_elems: num_elems.into(),
+            elems: elems.into(),
         }
 
     }
@@ -624,9 +625,9 @@ impl<'a> CodecRepeatPresentIfBasicView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecRepeatPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecRepeatPresentIfBasicLentStorage {
         _out.carrier = self.carrier;
-        _out.num_elems = self.num_elems.into();
-        match &self.elems {
-            Some(_l) => _out.elems.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+        _out.num_elems = self.num_elems.clone();
+        match self.elems.as_option() {
+            Some(_l) => _out.elems.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -765,7 +766,7 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicOwned<S> {
         _out.carrier = self.carrier;
         _out.num_elems = self.num_elems.clone();
         match self.elems.as_option() {
-            Some(_l) => _out.elems.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
+            Some(_l) => _out.elems.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
             None => _out.elems = Default::default(),
         }
         Ok(())

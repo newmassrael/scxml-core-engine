@@ -495,6 +495,7 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohDeclQueryableVi
 // frames `CodecZenohDeclQueryable::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohDeclQueryableView<'a> {
     pub id: u32,

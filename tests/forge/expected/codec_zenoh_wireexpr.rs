@@ -227,7 +227,7 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprIn<S> {
         } else {
             None
         };
-        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
         let suffix = cursor.hold(suffix.map(|_v| _v.store::<S, CodecZenohWireexprSuffixField>()).transpose());
         _out.id = id;
         _out.suffix_len = suffix_len.into();
@@ -581,7 +581,7 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohWireexprIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.id = self.id;
         _out.suffix_len = self.suffix_len.clone();
-        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
+        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::as_text).into();
         
     }
 

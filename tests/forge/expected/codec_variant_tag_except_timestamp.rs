@@ -208,7 +208,7 @@ impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampIn<
             let _n = _len as usize;
             cursor.take_slice(_n)
         };
-        let value = cursor.settle(::sce_forge_runtime::codec::Bounded::new(value).ok_or(CodecError::LengthOutOfRange));
+        let value = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(value)).ok_or(CodecError::LengthOutOfRange));
         let value = cursor.hold(value.store::<S, CodecVariantTagExceptTimestampValueField>());
         _out.value_len = value_len;
         _out.value = value;
@@ -465,7 +465,7 @@ impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampOwn
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecVariantTagExceptTimestampIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.value_len = self.value_len;
-        _out.value = self.value.lent_bytes();
+        _out.value = self.value.as_bytes();
         
     }
 

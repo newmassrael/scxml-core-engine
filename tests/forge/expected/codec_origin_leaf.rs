@@ -202,7 +202,7 @@ impl<S: CodecOriginLeafStorage> CodecOriginLeafIn<S> {
             cursor.fail(CodecError::LengthOutOfRange);
         }
         let data = cursor.settle(raw.get(1..).and_then(|_r| _r.get(..len as usize)).ok_or(CodecError::NeedMoreBytes));
-        let data = cursor.settle(::sce_forge_runtime::codec::Bounded::new(data).ok_or(CodecError::LengthOutOfRange));
+        let data = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(data)).ok_or(CodecError::LengthOutOfRange));
         let _data_read = data.len();
         let data = cursor.hold(data.store::<S, CodecOriginLeafDataField>());
         let value = Self {
@@ -474,7 +474,7 @@ impl<S: CodecOriginLeafStorage> CodecOriginLeafOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecOriginLeafIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.len = self.len;
-        _out.data = self.data.lent_bytes();
+        _out.data = self.data.as_bytes();
         
     }
 

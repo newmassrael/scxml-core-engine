@@ -201,7 +201,7 @@ impl<S: CodecScoutZidBodyStorage> CodecScoutZidBodyIn<S> {
             cursor.fail(CodecError::LengthOutOfRange);
         }
         let zid = cursor.settle(raw.get(1..).zip((zid_len_m1 as usize).checked_add(1)).and_then(|(_r, _n)| _r.get(.._n)).ok_or(CodecError::NeedMoreBytes));
-        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(zid).ok_or(CodecError::LengthOutOfRange));
+        let zid = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(zid)).ok_or(CodecError::LengthOutOfRange));
         let _zid_read = zid.len();
         let zid = cursor.hold(zid.store::<S, CodecScoutZidBodyZidField>());
         let value = Self {
@@ -473,7 +473,7 @@ impl<S: CodecScoutZidBodyStorage> CodecScoutZidBodyOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecScoutZidBodyIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.zid_len_m1 = self.zid_len_m1;
-        _out.zid = self.zid.lent_bytes();
+        _out.zid = self.zid.as_bytes();
         
     }
 

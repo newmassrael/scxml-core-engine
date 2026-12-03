@@ -204,7 +204,7 @@ impl<S: CodecTailStorage> CodecTailIn<S> {
             cursor.fail(CodecError::LengthOutOfRange);
         }
         let payload = &raw[2..];
-        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(payload).ok_or(CodecError::LengthOutOfRange));
+        let payload = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(payload)).ok_or(CodecError::LengthOutOfRange));
         let payload = cursor.hold(payload.store::<S, CodecTailPayloadField>());
         let value = Self {
             msg_id,
@@ -492,7 +492,7 @@ impl<S: CodecTailStorage> CodecTailOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecTailIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.msg_id = self.msg_id;
         _out.status = self.status;
-        _out.payload = self.payload.lent_bytes();
+        _out.payload = self.payload.as_bytes();
         
     }
 

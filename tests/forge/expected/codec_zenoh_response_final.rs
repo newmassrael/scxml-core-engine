@@ -239,7 +239,7 @@ impl<S: CodecZenohResponseFinalStorage> CodecZenohResponseFinalIn<S> {
         };
         let request_id = cursor.read_vle_u64();
         if (header & 0x80u8) != 0 {
-            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohResponseFinalExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -385,7 +385,7 @@ impl<'a> CodecZenohResponseFinalSource for CodecZenohResponseFinalView<'a> {
         self.request_id
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.iter())
+        self.extensions.as_option().map(|_l| _l.iter())
     }
 }
 
@@ -537,11 +537,12 @@ static CODEC_ZENOH_RESPONSE_FINAL_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::C
     0,
 );
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohResponseFinalView<'a> {
     pub header: u8,
     pub request_id: u64,
-    pub extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>,
 }
 
 impl<'a> Default for CodecZenohResponseFinalView<'a> {
@@ -624,7 +625,7 @@ impl<'a> CodecZenohResponseFinalView<'a> {
         Self {
             header,
             request_id,
-            extensions,
+            extensions: extensions.into(),
         }
 
     }
@@ -654,8 +655,8 @@ impl<'a> CodecZenohResponseFinalView<'a> {
     pub fn into_builder<D>(&self, _out: &mut CodecZenohResponseFinalIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohResponseFinalLentStorage {
         _out.header = self.header;
         _out.request_id = self.request_id;
-        match &self.extensions {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
+        match self.extensions.as_option() {
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -793,7 +794,7 @@ impl<S: CodecZenohResponseFinalStorage> CodecZenohResponseFinalOwned<S> {
         _out.header = self.header;
         _out.request_id = self.request_id;
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.extensions = Default::default(),
         }
         Ok(())
