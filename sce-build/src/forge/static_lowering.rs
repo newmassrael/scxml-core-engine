@@ -30219,11 +30219,18 @@ fn walked_place(
              (docs/adr/0086, section 7.3)"
         )));
     }
+    // The list and its element are typed in the document the place is reached
+    // through, each enum under the name the machine holds it by.
     let typed = |ty: &crate::forge::value_type::ValueType| {
         crate::forge::composed_lowering::within_of(&place.scope, &names.records).and_then(
             |within| {
-                crate::forge::composed_lowering::machine_type(
+                let held = crate::forge::composed_lowering::held_type(
                     ty,
+                    within.as_deref(),
+                    &names.records,
+                )?;
+                crate::forge::composed_lowering::machine_type(
+                    &held,
                     within.as_deref(),
                     &names.records,
                     &names.enums,
@@ -30381,17 +30388,17 @@ fn place_copy(
              (docs/adr/0086, section 7.3)"
         )));
     }
-    let within =
-        |place: &crate::forge::value_path::Place| composed::within_of(&place.scope, &names.records);
-    within(from)
-        .and_then(|from_within| {
-            let to_within = within(to)?;
+    let held_place =
+        |place: &crate::forge::value_path::Place| composed::held_place(place, &names.records);
+    held_place(from)
+        .and_then(|from| {
+            let to = held_place(to)?;
             let held = place_text(path, ctx, renames, target, &*spelling)?;
             composed::copy_of(
                 &from.ty,
-                from_within.as_deref(),
+                from.within.as_deref(),
                 &to.ty,
-                to_within.as_deref(),
+                to.within.as_deref(),
                 &names.records,
                 &names.enums,
                 &*spelling,
@@ -30439,11 +30446,11 @@ fn record_field_copy(
         )));
     };
     let held = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
-    composed::within_of(&from.scope, &names.records)
-        .and_then(|from_within| {
+    composed::held_place(from, &names.records)
+        .and_then(|from| {
             composed::copier(
                 &from.ty,
-                from_within.as_deref(),
+                from.within.as_deref(),
                 to,
                 None,
                 &names.records,
@@ -30626,9 +30633,9 @@ fn whole_composed_copy(
     ) else {
         return Err(refused(format!("{} spells no {noun}", target.name())));
     };
-    let within =
-        |place: &crate::forge::value_path::Place| composed::within_of(&place.scope, &names.records);
-    let to_within = within(&to).map_err(refused)?;
+    let held_place =
+        |place: &crate::forge::value_path::Place| composed::held_place(place, &names.records);
+    let to_held = held_place(&to).map_err(refused)?;
     // docs/adr/0099, section 5.3: an element at an index is read by the target's
     // checked read, which fails for an index outside the list (SCE_FORGE.md
     // §3.4.1, `out-of-range`); the copy is held in a value of the variable's type
@@ -30678,8 +30685,8 @@ fn whole_composed_copy(
         }
         let element = element.ok_or_else(|| refused("it reads no element".into()))?;
         let ty = composed::machine_type(
-            &to.ty,
-            to_within.as_deref(),
+            &to_held.ty,
+            to_held.within.as_deref(),
             &names.records,
             &names.enums,
             &*spelling,
@@ -30690,13 +30697,13 @@ fn whole_composed_copy(
         let held = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
         (composed::Held::place(held), None)
     };
-    within(&from)
-        .and_then(|from_within| {
+    held_place(&from)
+        .and_then(|from| {
             composed::copy_of(
                 &from.ty,
-                from_within.as_deref(),
-                &to.ty,
-                to_within.as_deref(),
+                from.within.as_deref(),
+                &to_held.ty,
+                to_held.within.as_deref(),
                 &names.records,
                 &names.enums,
                 &*spelling,
@@ -31705,13 +31712,16 @@ fn composed_wire_value(
         )));
     }
     let held = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
-    let within = composed::within_of(&place.scope, &names.records).map_err(refused)?;
+    // The place's type as its document declares it, each enum under the name the
+    // machine holds it by, so a field of a record the statechart holds through a
+    // schema is written as the record's own reader reads it.
+    let sent = composed::held_place(&place, &names.records).map_err(refused)?;
     // The value the target's send holds the param in, made of what the walk
     // wrote ([`composed::ComposedSpelling::send_param`]).
     let wired = spelling.send_param(
         composed::writer(
-            &place.ty,
-            within.as_deref(),
+            &sent.ty,
+            sent.within.as_deref(),
             &names.records,
             &*spelling,
             &composed::Held::place(held.clone()),

@@ -297,7 +297,10 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    0054), never the spelling of one of the statechart's aliases and never one its text can write
    (`SCXMLModel::schema_records`, named once where the document is parsed, `name_schema_records`). An enum field of
    such a record is named the same way, from the record's own import. Every lane and the Interpreter read the records
-   a statechart holds through one table (`composed_lowering::StatechartRecords`), so the rule is kept once. A
+   a statechart holds through one table (`composed_lowering::StatechartRecords`), so the rule is kept once. A place
+   reached through a record or a schema is typed as that document declares it, and an enum it names is held under
+   the name the machine holds that enum by (`composed_lowering::held_place`), so a list of an enum a schema's field
+   holds is written by a send as the field's own reader reads it, whatever alias the statechart imports it under. A
    statechart imports a document only for a name its own text writes: a `record:<alias>` or an `enum:<alias>` its
    variables, expressions or params name is refused without its import as before (section 7.3), whatever schema it
    imports holds that type. Held by `sce-build/tests/a_record_a_schema_imports_is_held_through_that_schema.rs` and by

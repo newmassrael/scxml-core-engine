@@ -76,6 +76,10 @@ impl RecordEnv for TwoRecords {
     fn union_of_key(&self, key: &str) -> Result<HeldUnion<'_>, String> {
         Err(format!("no union `{key}`"))
     }
+    // The statechart imports each enum a record names under the record's alias.
+    fn enum_name(&self, _within: &str, alias: &str) -> Result<String, String> {
+        Ok(alias.to_string())
+    }
 }
 
 const RADIUS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -120,6 +124,10 @@ impl RecordEnv for Shapes {
                 tag_enum: Some("Kind".to_string()),
             })
             .ok_or_else(|| format!("no union `{key}`"))
+    }
+    // The statechart imports each enum a case names under the union's alias.
+    fn enum_name(&self, _within: &str, alias: &str) -> Result<String, String> {
+        Ok(alias.to_string())
     }
 }
 

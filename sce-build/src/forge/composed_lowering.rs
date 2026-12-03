@@ -171,6 +171,13 @@ pub trait RecordEnv {
     fn union(&self, within: Option<&str>, alias: &str) -> Result<HeldUnion<'_>, String>;
     /// The union the walks name by `key` ([`union_key`]).
     fn union_of_key(&self, key: &str) -> Result<HeldUnion<'_>, String>;
+    /// The name the machine holds the enum `alias` names by, `alias` written in
+    /// the document of the record or union the statechart holds as `within`
+    /// (docs/adr/0086, section 1, item 8): the statechart's own alias of that
+    /// enum where it imports it, and otherwise the name made for it
+    /// (docs/adr/0054). `Err` is the sentence of an enum the machine holds no
+    /// type for.
+    fn enum_name(&self, within: &str, alias: &str) -> Result<String, String>;
 }
 
 /// The records of a statechart: the schemas it holds, by the name it holds
@@ -183,14 +190,17 @@ pub trait RecordEnv {
 /// ([`crate::model::SCXMLModel::schema_records`]): a type is resolved in the
 /// scope of the document that declares it (docs/adr/0086, section 1.8, amended
 /// 2026-12-03). Only the first is a name the statechart's own text writes, so a
-/// record it names itself is held only when it imports it.
+/// record it names itself is held only when it imports it, which the parser
+/// holds its text to; every walk here names a record by the name the machine
+/// holds it under, made or imported.
 #[derive(Debug, Clone)]
 pub struct StatechartRecords {
     scope: TypeScope,
     records: BTreeMap<String, EventSchemaModel>,
-    /// The names of [`Self::records`] the statechart's text cannot write: the
-    /// records held only through a schema that names them.
-    reached: std::collections::BTreeSet<String>,
+    /// Every enum the machine holds, by the name it holds it under
+    /// ([`crate::model::SCXMLModel::held_enums`]): what an enum a record's or
+    /// a union's own document names is held as ([`RecordEnv::enum_name`]).
+    enums: BTreeMap<String, crate::forge::value_type::ScopedEnum>,
     unions: BTreeMap<String, ScopedUnion>,
 }
 
@@ -199,7 +209,6 @@ impl StatechartRecords {
     pub fn of(model: &crate::model::SCXMLModel) -> Self {
         let mut scope = crate::forge::value_path::statechart_scope(model);
         let mut records = model.imported_records.clone();
-        let mut reached = std::collections::BTreeSet::new();
         for (name, record) in &model.schema_records {
             scope
                 .records
@@ -208,15 +217,19 @@ impl StatechartRecords {
             records
                 .entry(name.clone())
                 .or_insert_with(|| record.schema.clone());
-            reached.insert(name.clone());
         }
+        let enums = model
+            .held_enums()
+            .iter()
+            .map(|(name, held)| (name.clone(), crate::forge::import_source::scoped_enum(held)))
+            .collect();
         let mut unions = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
         gather_unions(&scope, &mut unions, &mut seen);
         Self {
             scope,
             records,
-            reached,
+            enums,
             unions,
         }
     }
@@ -262,8 +275,6 @@ impl RecordEnv for StatechartRecords {
         // document, and held by the statechart under the alias it imports the
         // same document by.
         let held: &str = match within {
-            // A name the statechart writes itself is one of its own imports.
-            None if self.reached.contains(alias) => return Err(unheld()),
             None => alias,
             Some(within) => {
                 let identity = &self
@@ -305,6 +316,70 @@ impl RecordEnv for StatechartRecords {
             tag_enum: crate::forge::value_path::tag_enum_alias(&self.scope, union),
         })
     }
+
+    fn enum_name(&self, within: &str, alias: &str) -> Result<String, String> {
+        let unheld = || format!("`enum:{alias}` names an enum the machine holds no type for");
+        let written = self
+            .scope_within(within)
+            .and_then(|scope| scope.enums.get(alias))
+            .ok_or_else(unheld)?;
+        // The enum of the same document first, and then one that holds the same
+        // values, which is one type whatever document declares it
+        // (docs/adr/0086, section 5.1).
+        self.enums
+            .iter()
+            .find(|(_, held)| held.name == written.name && held.holds_the_values_of(written))
+            .or_else(|| {
+                self.enums
+                    .iter()
+                    .find(|(_, held)| held.holds_the_values_of(written))
+            })
+            .map(|(name, _)| name.clone())
+            .ok_or_else(unheld)
+    }
+}
+
+/// A place's type as the walks read it, and the record or union whose
+/// document the records and unions it names are named in
+/// ([`held_place`]).
+#[derive(Debug, Clone)]
+pub struct HeldPlace {
+    /// The place's type, each enum it names under the name the machine holds
+    /// it by ([`held_type`]).
+    pub ty: ValueType,
+    /// The record or union the place is reached through ([`within_of`]).
+    pub within: Option<String>,
+}
+
+/// `place` as the walks read it: a place reached through a record or a union
+/// has the type that document declares, its aliases written there
+/// (docs/adr/0086, section 1, item 8), and every walk names a record by the
+/// scope it is reached through and an enum by the name the machine holds it
+/// by, as a held record's fields name it.
+pub fn held_place(
+    place: &crate::forge::value_path::Place,
+    records: &dyn RecordEnv,
+) -> Result<HeldPlace, String> {
+    let within = within_of(&place.scope, records)?;
+    let ty = held_type(&place.ty, within.as_deref(), records)?;
+    Ok(HeldPlace { ty, within })
+}
+
+/// `ty`, written in the scope `within` names, with the enum it names (a type
+/// has one leaf) under the name the machine holds it by
+/// ([`RecordEnv::enum_name`]); unchanged in the statechart's own scope, whose
+/// aliases are the machine's names. A record or union it names stays the alias
+/// of `within`'s document, which the walks resolve in that scope.
+pub fn held_type(
+    ty: &ValueType,
+    within: Option<&str>,
+    records: &dyn RecordEnv,
+) -> Result<ValueType, String> {
+    let mut held = ty.clone();
+    if let (Some(within), Some(reference)) = (within, held.enum_leaf_mut()) {
+        reference.alias = records.enum_name(within, &reference.alias)?;
+    }
+    Ok(held)
 }
 
 /// The record or union whose document the aliases of a place's type are

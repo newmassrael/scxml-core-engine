@@ -91,14 +91,29 @@ const GRADE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A request that holds a list of an enum and a record that holds the same
+/// enum, each named by the request's own imports.
+const RANK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="probe_rank" sce:event-name="policy.rank">
+  <sce:import src="probe_level.scxml" kind="enum" as="Level"/>
+  <sce:import src="probe_graded.scxml" kind="event-schema" as="Graded"/>
+  <datamodel>
+    <data id="policy_id" sce:type="uint32" sce:direction="in"/>
+    <data id="levels" sce:type="list&lt;enum:Level&gt;[2]" sce:direction="in"/>
+    <data id="graded" sce:type="record:Graded" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
 /// Every document a probe may import, by the file it is written to.
-const DOCUMENTS: [(&str, &str); 6] = [
+const DOCUMENTS: [(&str, &str); 7] = [
     ("probe_level.scxml", LEVEL),
     ("probe_terms.scxml", TERMS),
     ("probe_key.scxml", KEY),
     ("probe_create.scxml", CREATE),
     ("probe_graded.scxml", GRADED),
     ("probe_grade.scxml", GRADE),
+    ("probe_rank.scxml", RANK),
 ];
 
 /// A `sce-static` statechart that imports `imports` (each a file of
@@ -196,19 +211,29 @@ fn lowered_for_the_interpreter(document: &str) -> String {
         .unwrap_or_else(|e| panic!("the Interpreter lowers the probe: {e:?}"))
 }
 
-/// The administration client's relay: a request that holds two records,
-/// forwarded under its own name by `<content expr="_event.data"/>`, by a
-/// statechart that imports the request's schema and neither record's.
+/// The administration client's relay: a request that holds two records, and
+/// one that holds a list of an enum and a record that holds it, each forwarded
+/// under its own name by `<content expr="_event.data"/>`, by a statechart that
+/// imports the requests' schemas and no record's or enum's. The list of the enum
+/// is sent as a field of the request, so its type is read as the request's
+/// document declares it, the enum named there.
 fn relay_of_records_it_does_not_import() -> String {
     statechart(
-        &[("probe_create.scxml", "event-schema", "Create")],
+        &[
+            ("probe_create.scxml", "event-schema", "Create"),
+            ("probe_rank.scxml", "event-schema", "Rank"),
+        ],
         "",
-        &relay("policy.create", "policy.create", "_event.data"),
+        &format!(
+            "{}\n    {}",
+            relay("policy.create", "policy.create", "_event.data"),
+            relay("policy.rank", "policy.rank", "_event.data")
+        ),
     )
 }
 
-/// Each field the two records hold and the request does not: a machine that
-/// holds the records declares them.
+/// Each field the records hold and the requests do not: a machine that holds
+/// the records declares them.
 const RECORD_FIELDS: [&str; 4] = ["seats", "features", "pool", "owner"];
 
 fn holds(language: &str, code: &str, reads: &[&str]) {
