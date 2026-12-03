@@ -19021,6 +19021,17 @@ fn render_codec(
         // them.
         ctx.insert("hot_body".into(), body_read.hot.into());
         ctx.insert("held_suffix".into(), ReadSite::Hot.suffix().into());
+        // docs/adr/0180, D3: the table of the value's layout, where the build has
+        // the codec state it and a table states every form of it
+        // (`rust_table::lower`). The value's own reads and writes go through
+        // the table where the codec is a table of its build (`table_route`).
+        let layout = if body_read.layouts {
+            Some(rust_table::lower(m, imports))
+        } else {
+            None
+        };
+        let laid_out = matches!(layout, Some(Ok(_)));
+        ctx.insert("table_route".into(), (laid_out && body_read.table).into());
         if emit_views {
             let view_borrowed = codec_self_view_borrowed(m, imports);
             ctx.insert("view_is_alias".into(), (!m.has_own_view()).into());
@@ -19037,9 +19048,16 @@ fn render_codec(
             // lifetime where the view has one, and at a lifetime of the read's
             // own where it has none, since a bound names its lifetime.
             let hook = rust_view::hook_name(&filters::to_pascal_case(m.name.clone()));
+            // docs/adr/0180, D4: where the view is a table of its build, its
+            // table shows each chain entry it reads to the hook by the entry's
+            // type, which the hook trait answers.
             ctx.insert(
                 "view_hook_item".into(),
-                rust_view::hook_item(m, imports, &import_cfgs).into(),
+                rust_view::hook_item(m, imports, &import_cfgs, laid_out).into(),
+            );
+            ctx.insert(
+                "view_table_hook".into(),
+                rust_view::table_hook_name(&filters::to_pascal_case(m.name.clone())).into(),
             );
             let (hook_generics, hook_cursor) = if view_borrowed {
                 (format!("<H: {hook}<'a>>"), "'a")
@@ -19125,17 +19143,6 @@ fn render_codec(
                 )
             })
             .collect();
-        // docs/adr/0180, D3: the table of the value's layout, where the build has
-        // the codec state it and a table states every form of it
-        // (`rust_table::lower`). The value's own reads and writes go through
-        // the table where the codec is a table of its build (`table_route`).
-        let layout = if body_read.layouts {
-            Some(rust_table::lower(m, imports))
-        } else {
-            None
-        };
-        let laid_out = matches!(layout, Some(Ok(_)));
-        ctx.insert("table_route".into(), (laid_out && body_read.table).into());
         // docs/adr/0180, D2: a view of its own (one that holds a list, an
         // embedded body or a variant) is stated by the same rows at its own
         // places, each field of the type the view's declaration names, and is
@@ -19184,6 +19191,7 @@ fn render_codec(
                     "form": format!("{}::TableForm::View", rust_table::RUNTIME_TABLE),
                     "rows": view.rows,
                     "places": table_places(&view),
+                    "chains": view.chains,
                 }),
             );
         }
@@ -19249,6 +19257,7 @@ fn render_codec(
                     ),
                     "rows": layout.rows,
                     "places": table_places(&layout),
+                    "chains": layout.chains,
                 }),
             );
         }

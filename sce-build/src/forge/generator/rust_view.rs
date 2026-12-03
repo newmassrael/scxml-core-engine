@@ -18,6 +18,7 @@
 //! the same statements the eager decode uses, with the view type of the body
 //! in place of its eager type. Only the lists differ, and they are here.
 
+use super::rust_table::RUNTIME_TABLE;
 use super::*;
 
 /// The Rust spelling of the view of the codec imported as `alias`, where it
@@ -144,10 +145,18 @@ fn push_once(bounds: &mut Vec<String>, bound: String) {
 /// `import_cfgs`) cannot be asked for by a supertrait, since an attribute does not go on
 /// one: it is asked for through a trait of its own, `{Codec}GatedHook{i}<'f>`, which asks for
 /// nothing in a build without the feature, as the storage trait asks for such an arm's.
+///
+/// Where the view is a table of its build (`tabled`, docs/adr/0180, D4), its table shows each
+/// chain entry it reads as an entry of a type its key names, and the trait answers for it
+/// ([`table_answers`]): the `ChainHook` of each entry type of the codec's own chains, then the
+/// hook trait of each codec it hands its hook to, the trait of a feature's codec answering
+/// nothing in a build without the feature. `{Codec}TableHook` ([`table_hook_name`]) is the
+/// runtime's `TableHook` of a hook of the trait, which the table's read is handed.
 pub(super) fn hook_item(
     m: &CodecModel,
     imports: &[ImportContext],
     import_cfgs: &std::collections::BTreeMap<String, String>,
+    tabled: bool,
 ) -> String {
     use crate::forge::codec_totality::child_alias;
     let type_name = filters::to_pascal_case(m.name.clone());
@@ -158,7 +167,11 @@ pub(super) fn hook_item(
             .find(|i| i.alias == alias && i.kind == "codec")
     };
     let mut bounds: Vec<String> = Vec::new();
-    // The entries of the codec's own chains, each as its walk decodes it.
+    // The entries of the codec's own chains, each as its walk decodes it, and
+    // the hook trait of each codec the read hands its hook to, which the
+    // table's answers ask in turn.
+    let mut entries: Vec<String> = Vec::new();
+    let mut children: Vec<String> = Vec::new();
     for imp in m
         .fields
         .iter()
@@ -171,13 +184,12 @@ pub(super) fn hook_item(
         } else {
             ""
         };
+        let entry = format!("super::{}::{}View{lifetime}", imp.namespace, imp.type_name);
         push_once(
             &mut bounds,
-            format!(
-                "{RUNTIME_CODEC}::ChainHook<'f, super::{}::{}View{lifetime}>",
-                imp.namespace, imp.type_name
-            ),
+            format!("{RUNTIME_CODEC}::ChainHook<'f, {entry}>"),
         );
+        push_once(&mut entries, entry);
     }
     // Every codec the read hands its hook to.
     let arms = m
@@ -196,7 +208,8 @@ pub(super) fn hook_item(
     {
         let child = format!("{}<'f>", hook_path(imp));
         let Some(cfg) = import_cfgs.get(&imp.alias) else {
-            push_once(&mut bounds, child);
+            push_once(&mut bounds, child.clone());
+            push_once(&mut children, child);
             continue;
         };
         if gated_aliases.contains(&imp.alias.as_str()) {
@@ -209,23 +222,41 @@ pub(super) fn hook_item(
             .and_then(|c| c.strip_suffix(")]"))
             .map(|c| format!("#[cfg(not({c}))]"))
             .expect("a build feature's cfg is an attribute #[cfg(..)]");
+        let (on, off) = if tabled {
+            (
+                format!(
+                    " {{
+{}}}",
+                    table_answers(&[], &[child.clone()])
+                ),
+                format!(
+                    " {{
+{}}}",
+                    table_answers(&[], &[])
+                ),
+            )
+        } else {
+            (" {}".to_string(), " {}".to_string())
+        };
         gated.push_str(&format!(
             "{cfg}\n\
              #[allow(dead_code)]\n\
-             pub trait {helper}<'f>: {child} {{}}\n\
+             pub trait {helper}<'f>: {child}{on}\n\
              \n\
              {cfg}\n\
              impl<'f, H: ?Sized + {child}> {helper}<'f> for H {{}}\n\
              \n\
              {cfg_off}\n\
              #[allow(dead_code)]\n\
-             pub trait {helper}<'f> {{}}\n\
+             pub trait {helper}<'f>{off}\n\
              \n\
              {cfg_off}\n\
              impl<'f, H: ?Sized> {helper}<'f> for H {{}}\n\
              \n"
         ));
-        push_once(&mut bounds, format!("{helper}<'f>"));
+        let helper = format!("{helper}<'f>");
+        push_once(&mut bounds, helper.clone());
+        push_once(&mut children, helper);
     }
     let (supertraits, where_clause) = if bounds.is_empty() {
         (String::new(), String::new())
@@ -233,16 +264,126 @@ pub(super) fn hook_item(
         let all = bounds.join(" + ");
         (format!(": {all}"), format!(" where H: {all}"))
     };
+    if !tabled {
+        return format!(
+            "{gated}\
+             /// What a read of `{type_name}View` asks of the hook it shows each chain entry to\n\
+             /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this\n\
+             /// codec's and those of every codec it reads. Every type that is all of them is one,\n\
+             /// `()` among them.\n\
+             #[allow(dead_code)]\n\
+             pub trait {name}<'f>{supertraits} {{}}\n\
+             \n\
+             impl<'f, H: ?Sized> {name}<'f> for H{where_clause} {{}}\n"
+        );
+    }
+    let adapter = table_hook_name(&type_name);
     format!(
         "{gated}\
          /// What a read of `{type_name}View` asks of the hook it shows each chain entry to\n\
          /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this\n\
          /// codec's and those of every codec it reads. Every type that is all of them is one,\n\
-         /// `()` among them.\n\
+         /// `()` among them. The view's table shows each entry it reads to the `ChainHook` of\n\
+         /// the entry's type, which the trait answers (docs/adr/0180, D4).\n\
          #[allow(dead_code)]\n\
-         pub trait {name}<'f>{supertraits} {{}}\n\
+         pub trait {name}<'f>{supertraits} {{\n\
+         {answers}\
+         }}\n\
          \n\
-         impl<'f, H: ?Sized> {name}<'f> for H{where_clause} {{}}\n"
+         impl<'f, H: ?Sized> {name}<'f> for H{where_clause} {{}}\n\
+         \n\
+         /// A `{name}` as the hook the table of `{type_name}View` shows each chain entry to\n\
+         /// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the\n\
+         /// printed read shows it, and judged by what its chain admits where that hook reads\n\
+         /// as a participant.\n\
+         #[allow(dead_code)]\n\
+         pub struct {adapter}<'h, H: ?Sized>(pub &'h mut H);\n\
+         \n\
+         impl<'f, H: ?Sized + {name}<'f>> {RUNTIME_TABLE}::TableHook<'f> for {adapter}<'_, H> {{\n    \
+             fn admits(&self, entry: &'static {RUNTIME_TABLE}::TableKey) -> bool {{\n        \
+                 <H as {name}<'f>>::table_admits(self.0, entry).unwrap_or(true)\n    \
+             }}\n\
+         \n    \
+             fn entry(\n        \
+                 &mut self,\n        \
+                 site: {RUNTIME_CODEC}::ChainSite,\n        \
+                 bytes: &'f [u8],\n        \
+                 entry: {RUNTIME_TABLE}::ShownEntry<'_, 'f>,\n    \
+             ) -> Result<(), {RUNTIME_CODEC}::EntryRefused> {{\n        \
+                 <H as {name}<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))\n    \
+             }}\n\
+         }}\n",
+        answers = table_answers(&entries, &children),
+    )
+}
+
+/// The name of the hook a view's table read is handed ([`hook_item`]):
+/// `{Codec}TableHook`, `type_name` being the codec's type name.
+pub(super) fn table_hook_name(type_name: &str) -> String {
+    format!("{type_name}TableHook")
+}
+
+/// The methods by which a hook trait answers a view's table for the entries it
+/// shows (docs/adr/0180, D4): the `ChainHook` of each of `entries`, the entry
+/// types of the codec's own chains, first, then each hook trait of
+/// `children`, the codecs the read hands its hook to; `None` for an entry of
+/// a type none of them holds.
+fn table_answers(entries: &[String], children: &[String]) -> String {
+    let used = !(entries.is_empty() && children.is_empty());
+    let (entry, site, bytes) = if used {
+        ("entry", "site", "bytes")
+    } else {
+        ("_entry", "_site", "_bytes")
+    };
+    let mut admits = String::new();
+    let mut shows = String::new();
+    for e in entries {
+        admits.push_str(&format!(
+            "        if {entry} == <{e} as {RUNTIME_TABLE}::TableType>::TABLE.key() {{\n            \
+                 return Some(<Self as {RUNTIME_CODEC}::ChainHook<'f, {e}>>::ADMITS);\n        \
+             }}\n"
+        ));
+        shows.push_str(&format!(
+            "        if let Some(shown) = {entry}.as_view::<{e}>() {{\n            \
+                 return Some(<Self as {RUNTIME_CODEC}::ChainHook<'f, {e}>>::entry(\n                \
+                     self, {site}, shown, {bytes},\n            \
+                 ));\n        \
+             }}\n"
+        ));
+    }
+    for c in children {
+        admits.push_str(&format!(
+            "        if let Some(admits) = <Self as {c}>::table_admits(self, {entry}) {{\n            \
+                 return Some(admits);\n        \
+             }}\n"
+        ));
+        shows.push_str(&format!(
+            "        if let Some(shown) = <Self as {c}>::show_table_entry(self, {site}, {bytes}, {entry}) {{\n            \
+                 return Some(shown);\n        \
+             }}\n"
+        ));
+    }
+    format!(
+        "    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table\n    \
+             /// reads, judges the entries of a chain by what it admits; `None` for an entry\n    \
+             /// of a type no chain the read reaches holds.\n    \
+             #[doc(hidden)]\n    \
+             fn table_admits(&self, {entry}: &'static {RUNTIME_TABLE}::TableKey) -> Option<bool> {{\n\
+         {admits}        None\n    \
+             }}\n\
+         \n    \
+             /// Show `entry`, an entry of the chain `site` the view's table read, to the\n    \
+             /// `ChainHook` of its type; `None` for an entry of a type no chain the read\n    \
+             /// reaches holds.\n    \
+             #[doc(hidden)]\n    \
+             fn show_table_entry(\n        \
+                 &mut self,\n        \
+                 {site}: {RUNTIME_CODEC}::ChainSite,\n        \
+                 {bytes}: &'f [u8],\n        \
+                 {entry}: {RUNTIME_TABLE}::ShownEntry<'_, 'f>,\n    \
+             ) -> Option<Result<(), {RUNTIME_CODEC}::EntryRefused>> {{\n\
+         {shows}        None\n    \
+             }}\n"
     )
 }
 
@@ -1157,6 +1298,28 @@ pub(super) fn chain_scan_plan(
 }
 
 impl ChainScanPlan {
+    /// The place of the carrier the scan reads among the entry codec's fields:
+    /// the row of the entry's table that holds it, where a table reads the
+    /// chain (docs/adr/0180, D4).
+    pub(super) fn carrier(&self) -> u8 {
+        self.carrier
+    }
+
+    /// Whether the scan judges each entry by what the chain admits.
+    pub(super) fn admits(&self) -> bool {
+        self.admit.is_some()
+    }
+
+    /// This scan as the eager read of an owned value makes it: one that judges
+    /// no entry by what the chain admits, since it reads what the peer sent,
+    /// as an observer does (docs/adr/0173 decision 5).
+    pub(super) fn observed(self) -> Self {
+        Self {
+            admit: None,
+            ..self
+        }
+    }
+
     /// What the template prints the chain's `static` named `name` from, its
     /// entries shown at the chain field `site.1` of the codec whose document
     /// name is `site.0` (docs/adr/0130).
@@ -1675,5 +1838,53 @@ mod tests {
             .expect("codec_repeat_unconditional_count declares links");
         let scan = scan_of(&counted, links);
         assert!(!scan.contains("4294967295"), "{scan}");
+    }
+    /// The hook trait of a view that is a table of its build answers its table
+    /// for each entry the table shows: by the `ChainHook` of the entry's type
+    /// for the codec's own chains, then by the hook trait of each codec the read
+    /// hands its hook to; the hook the table is handed is the adapter over it.
+    /// The hook trait of a view that is no table answers nothing.
+    #[test]
+    fn a_hook_answers_the_table_of_its_view_by_the_type_of_the_entry_shown() {
+        let m = codec("codec_chain_admit");
+        let import = crate::forge::model::ForgeImport {
+            src: "codec_chain_admit_entry.scxml".to_string(),
+            kind: crate::forge::model::ForgeKind::Codec,
+            alias: "codec_chain_admit_entry".to_string(),
+            member: None,
+            line: None,
+            embed_dispatch: None,
+            flag_binds: Vec::new(),
+            presence: None,
+            requires: None,
+            arguments: Default::default(),
+        };
+        let imports = [resolve_single_import(
+            &import,
+            &crate::generator::Language::Rust,
+            &crate::ForgeCompileOptions::default(),
+        )];
+        let cfgs = std::collections::BTreeMap::new();
+        let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
+        let child = "super::codec_chain_admit_entry::CodecChainAdmitEntryHook<'f>";
+        let tabled = hook_item(&m, &imports, &cfgs, true);
+        for answer in [
+            format!("if entry == <{entry} as {RUNTIME_TABLE}::TableType>::TABLE.key() {{"),
+            format!("return Some(<Self as {RUNTIME_CODEC}::ChainHook<'f, {entry}>>::ADMITS);"),
+            format!("if let Some(shown) = entry.as_view::<{entry}>() {{"),
+            format!("if let Some(admits) = <Self as {child}>::table_admits(self, entry) {{"),
+            format!(
+                "impl<'f, H: ?Sized + CodecChainAdmitHook<'f>> {RUNTIME_TABLE}::TableHook<'f> for CodecChainAdmitTableHook<'_, H> {{"
+            ),
+        ] {
+            assert!(tabled.contains(&answer), "{answer}\n---\n{tabled}");
+        }
+        let printed = hook_item(&m, &imports, &cfgs, false);
+        assert!(!printed.contains("table_admits"), "{printed}");
+        assert!(!printed.contains("CodecChainAdmitTableHook"), "{printed}");
+        assert!(
+            printed.contains("pub trait CodecChainAdmitHook<'f>: "),
+            "{printed}"
+        );
     }
 }

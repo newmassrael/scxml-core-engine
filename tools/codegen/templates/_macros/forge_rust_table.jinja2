@@ -14,9 +14,54 @@
     (`table.owned`), or the view a frame is read as (`table.view`), which
     borrows the frame of its own lifetime (`table.frame`); `table.form` is
     the form its key names. #}
+{#- What a chain admits of the entries it reads (docs/adr/0173 decision 5), from
+    the context `rust_view::ChainScanPlan::context` gives it: its known
+    identities ascending, each with what a second entry of it does, the bits of
+    the entry's carrier an identity is, and the flag that marks an entry
+    mandatory. The `static` a printed view scans by and the constant a table
+    names are this one expression. #}
+{%- macro chain_admit_new(admit) -%}
+::sce_forge_runtime::codec::ChainAdmit::new(
+    &[{% for k in admit.known %}({{ k.id }}, ::sce_forge_runtime::codec::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
+    ::sce_forge_runtime::codec::Span { shift: {{ admit.id_shift }}, mask: {{ admit.id_mask }} },
+    ::sce_forge_runtime::codec::Span::range({{ admit.mandatory }}, 1),
+)
+{%- endmacro %}
+
+{#- How a chain is scanned (docs/adr/0173), from the same context: where it
+    ends, its depth, the bits of its entry's carrier that end it, the inputs
+    each entry is handed, the carrier's place among the entry's fields and the
+    site its entries are shown to a hook at. #}
+{%- macro chain_scan_new(s) -%}
+::sce_forge_runtime::codec::ChainScanTable::new(
+    ::sce_forge_runtime::codec::ChainSite { codec: "{{ s.codec }}", field: "{{ s.field }}" },
+    ::sce_forge_runtime::codec::ChainTable::new(
+        ::sce_forge_runtime::codec::ChainEnd::{{ s.end }},
+        {{ s.depth }},
+        ::sce_forge_runtime::codec::Span::range({{ s.follows_shift }}, {{ s.follows_width }}),
+        &[],
+        {{ s.inputs }},
+    ),
+    {{ s.carrier }},
+)
+{%- endmacro %}
+
 {%- macro layout(value_type, table, document) %}
 #[allow(dead_code)]
 impl{{ table.generics }} {{ value_type }}{{ table.args }} {
+{% for chain in table.chains %}
+{% if chain.admit %}
+    /// What the chain `{{ chain.field }}` admits of the entries it reads
+    /// (docs/adr/0173 decision 5), which the table's read judges each entry by.
+    const {{ chain.admit.name }}: &'static ::sce_forge_runtime::codec::ChainAdmit = &{{ chain_admit_new(chain.admit) | indent(4) }};
+
+{% endif %}
+    /// How the table scans the chain `{{ chain.field }}` (docs/adr/0180, D4):
+    /// where it ends, its depth, the bits of its entry's carrier that end it and
+    /// the site its entries are shown to a hook at.
+    const {{ chain.name }}: &'static ::sce_forge_runtime::codec::ChainScanTable = &{{ chain_scan_new(chain) | indent(4) }};
+
+{% endfor %}
     /// The rows of the value's table, one per field in wire order
     /// (docs/adr/0180, D3).
     const LAYOUT_ROWS: &'static [::sce_forge_runtime::table::CodecRow] = &[

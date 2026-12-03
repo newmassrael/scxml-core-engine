@@ -10,11 +10,11 @@
 //!
 //! A codec whose forms no table states keeps its printed form, and the lowering
 //! answers why ([`NotATable`]): a codec of another encoding, a variant, the
-//! inputs a caller hands it, a gate group, a chain, a list held to a law, a
-//! field of bits within a byte, or a field that holds a codec whose value
-//! states no layout. Each row's place is named twice, by its offset and by the
-//! type its form writes ([`Place`]), so a value whose field is not of that
-//! type is a build error where the table is made.
+//! inputs a caller hands it, a gate group, a chain whose scan is no table, a
+//! list held to a law, a field of bits within a byte, or a field that holds a
+//! codec whose value states no layout. Each row's place is named twice, by its
+//! offset and by the type its form writes ([`Place`]), so a value whose field
+//! is not of that type is a build error where the table is made.
 //!
 //! The owned type and the view are two types of one wire, so their tables are
 //! one lowering whose rows differ only in the places' types ([`TypeStated`]):
@@ -46,13 +46,18 @@ pub(crate) struct Place {
 }
 
 /// The table of a codec's value: its rows, as the expressions of the
-/// runtime's `CodecRow` a generated unit writes, and the place of each field.
+/// runtime's `CodecRow` a generated unit writes, the place of each field, and
+/// the rule of each chain its rows scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Layout {
     /// One row per field, in wire order.
     pub(crate) rows: Vec<String>,
     /// The field of each row and the type of its place, in the same order.
     pub(crate) places: Vec<Place>,
+    /// What the template prints the constants of each chain's rule from, in
+    /// wire order: the scan its row names and, where a view's read judges
+    /// its entries, what the chain admits ([`rust_view::ChainScanPlan`]).
+    pub(crate) chains: Vec<serde_json::Value>,
 }
 
 /// Which type of a codec a table states (docs/adr/0180, D2).
@@ -91,6 +96,17 @@ enum RowRead {
         entry: String,
         bound: String,
         held: String,
+    },
+    /// A chain of the entries of the table `entry`, `held` as the profile
+    /// states it, scanned by the constant `scan` the template prints from
+    /// `rule` and judged by the constant `admit` where the read judges what
+    /// it admits.
+    Chain {
+        entry: String,
+        held: String,
+        scan: String,
+        admit: Option<String>,
+        rule: serde_json::Value,
     },
 }
 
@@ -173,27 +189,26 @@ fn lower_with(
     let mut counts: Vec<Option<Counted>> = Vec::new();
     let mut places: Vec<Place> = Vec::new();
     let mut static_offset = Some(0u32);
+    let mut pads: Vec<u32> = Vec::new();
     for (at, f) in m.fields.iter().enumerate() {
-        if f.dma_burst_align.is_some() {
-            return no(format!(
-                "the field `{}` is aligned for DMA, which no table states",
-                f.id
-            ));
-        }
-        if f.is_tlv_chain() {
-            return no(format!(
-                "the field `{}` is a chain, which no table states",
-                f.id
-            ));
-        }
-        if let Some(offset) = static_offset {
-            if f.byte_offset != offset {
+        // A frame that lays its fields out by byte pads a fixed field to its
+        // offset past a byte no field holds, and its payload, the last field,
+        // to its offset where a field is aligned for DMA: the decode reads the
+        // padding past and the encode writes it as zeros (docs/adr/0095 §2).
+        let padded = m.positional_layout_is_valid()
+            && (matches!(f.bit_size, BitSize::Fixed { .. })
+                || (f.is_variable_length() && m.has_dma_aligned_fields()));
+        let pad = match static_offset {
+            Some(offset) if f.byte_offset == offset => 0,
+            Some(offset) if padded && f.byte_offset > offset => f.byte_offset - offset,
+            Some(_) => {
                 return no(format!(
                     "the field `{}` is not at the byte after the field before it",
                     f.id
-                ));
+                ))
             }
-        }
+            None => 0,
+        };
         let gate = match &f.present_if {
             Some(predicate) => Some(clauses(m, at, predicate)?),
             None => None,
@@ -245,7 +260,7 @@ fn lower_with(
             keep(&mut kept, clause.carrier);
         }
         static_offset = match (static_offset, &read, &gate) {
-            (Some(offset), RowRead::Fixed { bytes, .. }, None) => Some(offset + bytes),
+            (Some(offset), RowRead::Fixed { bytes, .. }, None) => Some(offset + pad + bytes),
             _ => None,
         };
         places.push(Place {
@@ -259,6 +274,7 @@ fn lower_with(
         reads.push(read);
         gates.push(gate);
         counts.push(counted);
+        pads.push(pad);
     }
     if kept.len() > KEPT_NUMBERS {
         return no(format!(
@@ -290,6 +306,7 @@ fn lower_with(
         }
     }
     let mut rows = Vec::with_capacity(m.fields.len());
+    let mut chains = Vec::new();
     for (at, read) in reads.iter().enumerate() {
         let f = &m.fields[at];
         let place = &places[at];
@@ -335,6 +352,21 @@ fn lower_with(
                 "{RUNTIME_TABLE}::Form::List {{ entry: {entry}, count: {}, bound: {bound}, held: {held}, inputs: &[] }}",
                 count(&counts[at], 0)
             ),
+            RowRead::Chain {
+                entry,
+                held,
+                scan,
+                admit,
+                rule,
+            } => {
+                chains.push(rule.clone());
+                format!(
+                    "{RUNTIME_TABLE}::Form::Chain {{ scan: {scan}, admit: {}, entry: {entry}, held: {held} }}",
+                    admit
+                        .as_ref()
+                        .map_or_else(|| "None".to_string(), |admit| format!("Some({admit})"))
+                )
+            }
         };
         let mut row = format!(
             "{RUNTIME_TABLE}::CodecRow::new(::core::mem::offset_of!(Self, {}), {form})",
@@ -350,6 +382,9 @@ fn lower_with(
                 ".gated({}, {RUNTIME_CODEC}::Maybe::<{inner}>::VALUE_OFFSET)",
                 gate_of(gate, &slot)
             ));
+        }
+        if pads[at] > 0 {
+            row.push_str(&format!(".padded({})", pads[at]));
         }
         if kept.contains(&at) {
             row.push_str(&format!(".keeping({})", slot(at)));
@@ -369,7 +404,11 @@ fn lower_with(
         }
         rows.push(row);
     }
-    Ok(Layout { rows, places })
+    Ok(Layout {
+        rows,
+        places,
+        chains,
+    })
 }
 
 /// The number a count is read off: a field whole, or a range of its bits.
@@ -511,6 +550,7 @@ fn gate_of(clauses: &[GateClause], slot: &dyn Fn(usize) -> usize) -> String {
 
 /// A field of a codec, with what its row is lowered from: the codec, its
 /// imports, its plan and the language's names.
+#[derive(Clone, Copy)]
 struct FieldOf<'r, 'm> {
     m: &'r CodecModel,
     imports: &'r [ImportContext],
@@ -532,7 +572,7 @@ fn read_of(
     let FieldOf {
         m,
         imports,
-        plan,
+        plan: _,
         l,
         f,
     } = at;
@@ -669,43 +709,7 @@ fn read_of(
             ))
         }
         BitSize::Repeat { count_ref } => {
-            let alias = f.repeat_body_alias.as_deref().unwrap_or_default();
-            if !rust_source::list_laws(&plan.roles, &f.id).is_empty() {
-                return no(format!(
-                    "the list `{}` holds its entries to a law, which no table states",
-                    f.id
-                ));
-            }
-            if !laid_out(alias) {
-                return no(format!(
-                    "the list `{}` holds `{alias}`, whose value states no layout",
-                    f.id
-                ));
-            }
-            let no_entry =
-                |e: ForgeError| NotATable(format!("the list `{}` has no entry type: {e}", f.id));
-            // The owned type holds its entries owned, in the list its profile
-            // states; a view holds them as the span of the frame they were
-            // read from, each read again as its entry's view.
-            let (entry, held) = match stated {
-                TypeStated::Owned => {
-                    let (entry, _) =
-                        rust_owned_list_entry(f, &m.name, imports, l, false).map_err(no_entry)?;
-                    let tag = rust_storage_tag(&m.name, &f.id);
-                    (
-                        entry,
-                        format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST"),
-                    )
-                }
-                TypeStated::View(_) => {
-                    let body = resolve_repeat_body_type(&m.name, alias, imports, l.lang)
-                        .map_err(no_entry)?;
-                    (
-                        rust_view::view_type(imports, alias, &body),
-                        format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD"),
-                    )
-                }
-            };
+            let (entry, held) = list_entry(at, inner, laid_out, stated)?;
             let counted = match count_ref {
                 CountRef::LengthField(reference) => Some(Counted::of(m, reference)?),
                 CountRef::UntilEof => {
@@ -720,18 +724,128 @@ fn read_of(
             };
             Ok((
                 RowRead::List {
-                    entry: format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
+                    entry,
                     bound: bound(crate::forge::encode_plan::list_bound(f, &m.fields)),
                     held,
                 },
                 counted,
             ))
         }
-        BitSize::TlvChain { .. } => no(format!(
-            "the field `{}` is a chain, which no table states",
-            f.id
-        )),
+        BitSize::TlvChain { .. } => {
+            let (entry, held) = list_entry(at, inner, laid_out, stated)?;
+            let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
+            let entry_fields = imports
+                .iter()
+                .find(|i| i.alias == alias && i.kind == "codec")
+                .map(|i| i.codec_fields.as_slice())
+                .unwrap_or_default();
+            // The scan reads the chain's rule as data, a range of a carrier its
+            // entry answers; a rule its entry answers by no carrier is read as
+            // a type, which no row names.
+            let scan = rust_view::chain_scan_plan(f, entry_fields, 0).map_err(|why| {
+                NotATable(format!(
+                    "the chain `{}` is scanned by no table: {why}",
+                    f.id
+                ))
+            })?;
+            // The rule's ranges are bits of a number every entry holds, which
+            // the walker reads off the entry's row of that place.
+            let carrier = entry_fields.get(usize::from(scan.carrier()));
+            let numbered = carrier.is_some_and(|c| {
+                c.present_if.is_none()
+                    && matches!(c.bit_size, BitSize::Fixed { .. } | BitSize::Vle { .. })
+            });
+            if !numbered {
+                return no(format!(
+                    "the chain `{}` reads its rule off a field of its entry that is no number every entry holds",
+                    f.id
+                ));
+            }
+            // A view judges each entry by what the chain admits before its hook
+            // is shown it; the eager read of an owned value reads what the peer
+            // sent, as an observer does (docs/adr/0173 decision 5).
+            let scan = match stated {
+                TypeStated::Owned => scan.observed(),
+                TypeStated::View(_) => scan,
+            };
+            let name = format!("LAYOUT_{}_SCAN", filters::to_upper_snake_case(f.id.clone()));
+            let admit = scan.admits().then(|| {
+                format!(
+                    "Self::LAYOUT_{}_ADMIT",
+                    filters::to_upper_snake_case(f.id.clone())
+                )
+            });
+            Ok((
+                RowRead::Chain {
+                    entry,
+                    held,
+                    scan: format!("Self::{name}"),
+                    admit,
+                    rule: scan.context(&name, (m.name.as_str(), f.id.as_str())),
+                },
+                None,
+            ))
+        }
     }
+}
+
+/// The table of the entries of the list or the chain `at.f`, whose place in
+/// the type `stated` holds `inner`, and how that place holds them; a codec
+/// the entries are, by its alias, is read by its table where `laid_out` says
+/// its value states its layout.
+fn list_entry(
+    at: FieldOf<'_, '_>,
+    inner: &str,
+    laid_out: &dyn Fn(&str) -> bool,
+    stated: &TypeStated<'_>,
+) -> Result<(String, String), NotATable> {
+    let FieldOf {
+        m,
+        imports,
+        plan,
+        l,
+        f,
+    } = at;
+    let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
+    if !rust_source::list_laws(&plan.roles, &f.id).is_empty() {
+        return Err(NotATable(format!(
+            "the list `{}` holds its entries to a law, which no table states",
+            f.id
+        )));
+    }
+    if !laid_out(alias) {
+        return Err(NotATable(format!(
+            "the list `{}` holds `{alias}`, whose value states no layout",
+            f.id
+        )));
+    }
+    let no_entry = |e: ForgeError| NotATable(format!("the list `{}` has no entry type: {e}", f.id));
+    // The owned type holds its entries owned, in the list its profile states;
+    // a view holds them as the span of the frame they were read from, each
+    // read again as its entry's view.
+    let (entry, held) = match stated {
+        TypeStated::Owned => {
+            let (entry, _) =
+                rust_owned_list_entry(f, &m.name, imports, l, false).map_err(no_entry)?;
+            let tag = rust_storage_tag(&m.name, &f.id);
+            (
+                entry,
+                format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST"),
+            )
+        }
+        TypeStated::View(_) => {
+            let body =
+                resolve_repeat_body_type(&m.name, alias, imports, l.lang).map_err(no_entry)?;
+            (
+                rust_view::view_type(imports, alias, &body),
+                format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD"),
+            )
+        }
+    };
+    Ok((
+        format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
+        held,
+    ))
 }
 
 /// The width of a number of the type `ty` and whether it is signed, or
@@ -800,14 +914,17 @@ fn derivations(
     };
     let mut out = Vec::new();
     for derived in &plan.derivations {
-        let Some((at, shift, width)) = range(&derived.element) else {
-            return Err(NotATable(format!(
-                "the encode derives `{}`, which no row of a table holds",
-                derived.element
-            )));
+        let located = || {
+            range(&derived.element).ok_or_else(|| {
+                NotATable(format!(
+                    "the encode derives `{}`, which no row of a table holds",
+                    derived.element
+                ))
+            })
         };
         match &derived.by {
             Derive::Number(number) => {
+                let (at, shift, width) = located()?;
                 let [measure] = number.measures.as_slice() else {
                     return Err(NotATable(format!(
                         "the number `{}` measures {} fields, which no table derives",
@@ -846,6 +963,7 @@ fn derivations(
                 ));
             }
             Derive::Presence(presence) => {
+                let (at, shift, width) = located()?;
                 if presence.together {
                     return Err(NotATable(format!(
                         "the flag `{}` decides a group, which no table states",
@@ -864,12 +982,13 @@ fn derivations(
                     ));
                 }
             }
-            Derive::VariantTag
-            | Derive::ParentTag(_)
-            | Derive::ArmFlag { .. }
-            | Derive::ChainContinuation => {
+            // The flag that says another entry of a chain follows is set on
+            // each entry but the last by the chain's row, in place of what the
+            // entry holds (docs/adr/0065 §6 R7).
+            Derive::ChainContinuation => {}
+            Derive::VariantTag | Derive::ParentTag(_) | Derive::ArmFlag { .. } => {
                 return Err(NotATable(format!(
-                    "the encode derives `{}` from a variant or a chain, which no table states",
+                    "the encode derives `{}` from a variant, which no table states",
                     derived.element
                 )))
             }
@@ -898,10 +1017,15 @@ mod tests {
     /// The positional codec whose data model holds `body`, big endian, with
     /// `inputs` before its data model.
     fn model_of(inputs: &str, body: &str) -> CodecModel {
+        codec_named("codec_laid", inputs, body)
+    }
+
+    /// [`model_of`] of the codec named `name`.
+    fn codec_named(name: &str, inputs: &str, body: &str) -> CodecModel {
         let xml = format!(
             r##"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_laid" version="1.0">
+       sce:kind="codec" sce:default-endian="big" name="{name}" version="1.0">
 {inputs}
   <datamodel>
 {body}
@@ -1059,6 +1183,138 @@ mod tests {
     #[test]
     fn a_codec_a_table_states_has_no_reason_to_be_printed() {
         assert_eq!(why_not_a_table(&model_of("", FORMS), &[]), None);
+    }
+
+    /// The import `alias` of the codec whose fields are `fields`, whose value
+    /// states its layout in the build.
+    fn entry_import(alias: &str, fields: Vec<CodecField>) -> ImportContext {
+        let import = crate::forge::model::ForgeImport {
+            src: format!("{alias}.scxml"),
+            kind: crate::forge::model::ForgeKind::Codec,
+            alias: alias.to_string(),
+            member: None,
+            line: None,
+            embed_dispatch: None,
+            flag_binds: Vec::new(),
+            presence: None,
+            requires: None,
+            arguments: Default::default(),
+        };
+        let mut context = resolve_single_import(
+            &import,
+            &crate::generator::Language::Rust,
+            &crate::ForgeCompileOptions::default(),
+        );
+        context.codec_fields = fields;
+        context.rust_laid_out = true;
+        context
+    }
+
+    /// The import of the entry codec the chains below read.
+    const IMPORT: &str = r#"<sce:import src="entry.scxml" kind="codec" as="entry"/>"#;
+
+    /// The entry of a chain: a header whose low bits are its identity, whose
+    /// bit 4 marks it mandatory and whose bit 7 says another entry follows.
+    const ENTRY: &str = r#"
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:field id="value" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#;
+
+    /// A chain the entry's flag ends, which states what it admits.
+    const CHAIN: &str = r#"
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="entry" sce:byte="1"
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      <sce:known id="0x1"/>
+      <sce:known id="0x2" repeat="refuse"/>
+    </sce:tlv-chain>"#;
+
+    /// A chain is a row of its entry's table, scanned by the rule its layout
+    /// prints from the chain's context: the owned type's eager read judges no
+    /// entry by what the chain admits, and the view's does. The flag that
+    /// says another entry follows is the chain's row's to write, so no row
+    /// derives it.
+    #[test]
+    fn a_chain_is_a_row_whose_view_judges_what_it_admits() {
+        let entry = codec_named("entry", "", ENTRY);
+        let imports = [entry_import("entry", entry.fields)];
+        let model = model_of(IMPORT, CHAIN);
+        let t = RUNTIME_TABLE;
+        let owned = lower(&model, &imports).expect("a table states the chain's codec");
+        assert!(!owned.rows[0].contains(".deriving("), "{}", owned.rows[0]);
+        assert!(
+            owned.rows[1].contains(&format!(
+                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, admit: None, entry: <Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
+            )),
+            "{}",
+            owned.rows[1]
+        );
+        assert_eq!(owned.chains.len(), 1);
+        assert_eq!(owned.chains[0]["name"], "LAYOUT_EXTENSIONS_SCAN");
+        assert_eq!(owned.chains[0]["end"], "Flag");
+        assert_eq!(owned.chains[0]["carrier"], 0);
+        assert_eq!(owned.chains[0]["inputs"], 0);
+        assert!(owned.chains[0]["admit"].is_null());
+        let list = format!("Bounded<{RUNTIME_CODEC}::NonEmptyListView<'a, EntryWalk, 0>, 1, 4>");
+        let declared = |id: &str| -> Option<String> {
+            Some(match id {
+                "kind" => "u8".to_string(),
+                "extensions" => list.clone(),
+                _ => return None,
+            })
+        };
+        let view = lower_view(&model, &imports, &declared).expect("a table states the view");
+        assert_eq!(view.rows[0], owned.rows[0]);
+        assert!(
+            view.rows[1].contains(&format!(
+                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), entry: <EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
+            )),
+            "{}",
+            view.rows[1]
+        );
+        assert_eq!(view.chains[0]["admit"]["name"], "LAYOUT_EXTENSIONS_ADMIT");
+    }
+
+    /// A chain whose rule reads a field of its entry that is no number every
+    /// entry holds stays printed: the walker reads the rule's ranges off the
+    /// number of the entry's row of the rule's carrier.
+    #[test]
+    fn a_chain_read_off_no_number_of_its_entry_keeps_the_codec_printed() {
+        let entry = codec_named(
+            "entry",
+            "",
+            r#"<sce:field id="rest" sce:type="bytes" sce:byte="0" sce:bit-size="tail"
+               sce:max-size="8"/>"#,
+        );
+        let imports = [entry_import("entry", entry.fields)];
+        let chain = r#"<sce:tlv-chain id="extensions" type="entry" sce:byte="0" max-depth="4"/>"#;
+        assert_eq!(
+            lower(&model_of(IMPORT, chain), &imports),
+            Err(NotATable(
+                "the chain `extensions` reads its rule off a field of its entry that is no number every entry holds".into()
+            ))
+        );
+    }
+
+    /// A frame laid out by byte pads a field past a byte no field holds, and
+    /// its payload to its offset where a field is aligned for DMA: each row
+    /// reads its padding past and writes it as zeros.
+    #[test]
+    fn a_field_past_a_byte_no_field_holds_is_padded_to_its_offset() {
+        let body = r#"
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="len" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="32" sce:dma-burst-align="8"/>"#;
+        let layout = lower(&model_of("", body), &[]).expect("a table states the codec");
+        assert!(!layout.rows[0].contains(".padded("), "{}", layout.rows[0]);
+        assert!(layout.rows[1].contains(".padded(1)"), "{}", layout.rows[1]);
+        assert!(layout.rows[2].contains(".padded(4)"), "{}", layout.rows[2]);
     }
 
     /// A codec whose caller hands it flag inputs stays printed: a table reads
