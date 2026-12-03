@@ -1978,6 +1978,135 @@
           "states": 7
         }
       ]
+    },
+    {
+      "module": "StoreQueueService",
+      "decision": "docs/adr/0182",
+      "abstract": true,
+      "runs": []
+    },
+    {
+      "module": "StoreQueue",
+      "decision": "docs/adr/0182",
+      "parts": {
+        "SameTransaction": "TRUE",
+        "Fence": "TRUE",
+        "PositionWithEffect": "TRUE",
+        "DropRepeat": "TRUE",
+        "Horizon": "TRUE",
+        "DurableMark": "TRUE",
+        "DeleteBelowMark": "TRUE",
+        "InOrder": "TRUE",
+        "StorePosition": "TRUE",
+        "WindowBound": "TRUE",
+        "PlacesToMark": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "StoreQueueService",
+      "progress": [
+        "Delivered"
+      ],
+      "runs": [
+        {
+          "config": "StoreQueue.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "StoreQueue_two_sends.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "StoreQueue_live.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "StoreQueue_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Delivered",
+          "against": "the fairness of LiveSpec",
+          "promise": "kept",
+          "why": "fairness is what makes a row be taken in; the promise of the binding is safety and needs none"
+        },
+        {
+          "config": "StoreQueue_without_same_transaction.cfg",
+          "expect": "violates",
+          "invariant": "NothingLost",
+          "without": "SameTransaction",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_fence.cfg",
+          "expect": "violates",
+          "invariant": "AppendOnce",
+          "without": "Fence",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_position_with_effect.cfg",
+          "expect": "violates",
+          "invariant": "TakenOnce",
+          "without": "PositionWithEffect",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_drop_repeat.cfg",
+          "expect": "violates",
+          "invariant": "TakenOnce",
+          "without": "DropRepeat",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_horizon.cfg",
+          "expect": "violates",
+          "invariant": "NothingLost",
+          "without": "Horizon",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_durable_mark.cfg",
+          "expect": "violates",
+          "invariant": "NothingLost",
+          "without": "DurableMark",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_delete_below_mark.cfg",
+          "expect": "violates",
+          "invariant": "NothingLost",
+          "without": "DeleteBelowMark",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_in_order.cfg",
+          "expect": "violates",
+          "invariant": "FifoPerPair",
+          "without": "InOrder",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_store_position.cfg",
+          "expect": "violates",
+          "invariant": "NothingLost",
+          "without": "StorePosition",
+          "promise": "broken"
+        },
+        {
+          "config": "StoreQueue_without_window.cfg",
+          "expect": "violates",
+          "invariant": "Bounded",
+          "without": "WindowBound",
+          "promise": "kept",
+          "why": "the window is what the store is promised to hold: past it every row is still taken in once, and deleted only once taken in"
+        },
+        {
+          "config": "StoreQueue_without_places_to_mark.cfg",
+          "expect": "violates",
+          "invariant": "Bounded",
+          "without": "PlacesToMark",
+          "promise": "kept",
+          "why": "a place given back early lets a process send past its window and tells no session anything false; what the queue holds is the window's, not the promise's"
+        }
+      ]
     }
   ]
 }
