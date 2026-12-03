@@ -7,7 +7,9 @@
       "module": "W3CTest403c",
       "config": "W3CTest403c.cfg",
       "w3c_verdict": true,
-      "traces": "traces.json"
+      "traces": "traces.json",
+      "queue_slots": 1,
+      "delayed_slots": 1
     }
   ]
 }
