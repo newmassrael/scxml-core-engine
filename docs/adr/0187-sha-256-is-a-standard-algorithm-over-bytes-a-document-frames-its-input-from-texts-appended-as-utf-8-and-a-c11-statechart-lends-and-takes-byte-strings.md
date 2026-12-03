@@ -1,0 +1,156 @@
+# ADR 0187 — SHA-256 is a standard algorithm over bytes; a document frames its input from texts appended as UTF-8; a C11 statechart lends and takes byte strings
+
+- Status: Accepted (2026-12-03), under the owner's standing order to decide: the most long-term correct, textbook
+  structure, decided rather than asked.
+- Date: 2026-12-03
+- Extends:
+  - ADR 0184 (an algorithm writes the text or byte string it returns into storage its caller holds): D1 here is the
+    mirror its D3 names, and D3 here is its step 6 for a byte string on C11;
+  - ADR 0109 D6, which keeps an unkeyed, pure function of bytes in the standard library and not in a host feature.
+- Amends:
+  - SCE_FORGE.md §4.12, byte-buffer-build: a byte buffer takes a `string` beside `uint8` and `bytes`;
+  - docs/SCE_ACCEPTED_SUBSET.md §2.15, "A text or a byte string an algorithm returns": C11 lowers a byte string's
+    call on the plain path.
+- Scope:
+  - `sce-build/src/forge/generator.rs` and `static_js_algorithm.rs`, the per-lane append lowering, and the
+    Interpreter's library (`static_js/sce_static.js`, `utf8Bytes`): D1;
+  - `tests/forge/resources/algorithm_fingerprint_input.scxml` and `event_schema_device_facts.scxml` with their
+    cases: D2;
+  - `sce-build/src/forge/static_lowering.rs`, `expr.rs` and `codegen_matrix.rs`
+    (`ALGORITHM_BYTES_CALL_BACKENDS`): D3;
+  - `stdlib/hash/sha256.scxml` and its cases (`fixtures.json`, `gen_cases.py`, `numerical_reference.json`): D4;
+  - `sce-build/src/forge/int_ranges.rs`: D5.
+- Related: ADR 0082 (a list returned is written into storage its caller holds), ADR 0133 (a check the build proves
+  is not generated), ADR 0186 (base64url and hex text of a byte string, the text a digest is printed as).
+
+## Context
+
+A server and a client both compute a device fingerprint (the SHA-256 of the facts a device reports) and an
+artifact checksum (the SHA-256 of the bytes of a file), and must agree on every byte of both. The server is a
+Rust machine; the client's core is C11. Read from the tree on 2026-12-03:
+
+- **No digest of bytes in the standard library.** `sce:std/hash/murmur3_32` is the one hash, and it is no
+  cryptographic hash. A host feature would put a fixed function of bytes outside the documents both sides
+  generate from, which ADR 0109 D6 keeps inside.
+- **An algorithm can write SHA-256.** `<sce:while>`, shifts, masks, an index into a `bytes` parameter, a list
+  buffer and a build-time array (`<sce:const ... sce:compute-at="build">`, filled by `<sce:fold>`) are all
+  there; murmur3_32 shows 32-bit arithmetic written in masked `uint64`, where the integer contract (SCE_FORGE.md
+  §3.4.1) is met by proof.
+- **A text could not be appended to a byte buffer.** A fingerprint's input holds texts (a host name, an OS
+  name), and `<sce:append>` to a `bytes[N]` buffer took a byte or a byte string only.
+- **The range analysis could not prove the schedule.** FIPS 180-4 section 6.2.2 reads the schedule back
+  (`W[t-2]`, `W[t-7]`, `W[t-15]`, `W[t-16]`) while it appends `W[t]`; the analysis related an index to a
+  list's length through a guard, `len(c)`, `0` and `y + 1`, and through no difference, and kept no relation
+  across an append.
+- **A C11 statechart refused a byte string call.** Since ADR 0184 step 4 only Rust lowers a call that returns a
+  byte string or lends one; the C11 client could not call the digest.
+
+## What the textbooks say
+
+- FIPS 180-4 defines SHA-256: the padding of section 5.1.1 (a 1 bit, zeros, the length in bits as a 64-bit
+  big-endian number, to a multiple of 512 bits), the parsing of 5.2.1, the initial value of 5.3.3, the constants of
+  4.2.2 (the first 32 bits of the fractional parts of the cube roots of the first 64 primes; the initial value is the
+  same of the square roots of the first 8), and the computation of 6.2.2 over 32-bit words, all additions modulo
+  2^32.
+- An encoding of several fields into one string that a hash is taken of is injective only when it is
+  self-delimiting: each variable-length field carries its length (as TLV, ASN.1 DER, and the length-prefixed
+  fields of TLS 1.3 section 3.4 do), so no two tuples meet in one string. Which fields, in which order, under which
+  tag, is the protocol's choice; the hash takes bytes.
+- The Unicode Standard, chapter 3, D92: a text's UTF-8 is its bytes; a byte count is its length.
+
+## Decision
+
+### D1. A text appended to a byte buffer appends its UTF-8 bytes
+
+`<sce:append target="out" expr="label"/>` with `out` a `bytes[N]` buffer and `label` a `string` appends the
+text's UTF-8 bytes, the bytes `len(label)` counts on every lane, so a body frames a text by its length and its
+bytes as it frames a byte string. The append takes a value by its static type: `uint8` (or a narrower integer)
+one byte, `bytes` and `string` their bytes; anything else is `algorithm/append-type-mismatch`, "expr must be
+uint8 or bytes or string". Past `N` it is the buffer's capacity failure, as every append is. Each lane appends
+from the encoding its text is held in or encodes it to: Rust and C++ the bytes of their UTF-8 strings, C11 the
+bytes before the zero that ends its text, Go its string's bytes, Python, Kotlin and Swift their encoders, and the
+Interpreter's library one encoder (`SceStatic.utf8Bytes`) beside the one that counts.
+
+### D2. The framing is the consumer's; the fixture is its worked example
+
+The digest takes bytes. Which facts, in which order, under which tag, is the protocol of the document that
+builds the input, and changes with it; so SHA-256 states no framing. `algorithm_fingerprint_input` is the worked
+example every lane replays: the tag `device/1`, then the machine id (at most 64 bytes, a `require`), the host
+name (`string[255]`), the OS name and version (`string[64]` each), each as a 16-bit big-endian length and its
+bytes, then the core count as a big-endian `uint16` and the memory as a big-endian `uint64`: 473 bytes at most.
+Each variable-length field carries its length, so two different sets of facts never give one input.
+
+### D3. A C11 statechart lends and takes a byte string on the plain call path
+
+- **The call.** A call of an algorithm the statechart calls by its own name (no record, list or enum slot) that
+  returns `bytes[M]` is handed the `<symbol>_bytes_t` its machine holds for the call, a member of the calls'
+  union in its one scratch, as a list's `<symbol>_list_t` is (ADR 0082). The algorithm answers `bool`; the
+  call's value is `((void)(call || (fail(capacity), false)), view)`, the view of the bytes and the length the
+  algorithm wrote, read once the call has answered. An algorithm that declares `may-fail` is handed the
+  statement's failure record after its destination, and records its own failure there first (the first failure
+  is the one kept). The variable is copied from the view by the store every byte string takes, held to its bound,
+  and only when nothing failed, so a failed call leaves it as it was (ADR 0184, D1).
+- **The parameter.** A byte string the statechart holds is lent as the `sce_forge_bytes_view_t` of its buffer
+  and its length, a constant as the view of its literal, the arms of a conditional one by one.
+- **Where it lowers.** `ALGORITHM_BYTES_CALL_BACKENDS` names Rust and C11. C11 refuses by name a text returned
+  and a byte string call made through an adapter ("... and takes a record, a list or a value of an enum has no
+  c11 lowering of the call yet"), until a later change gives it those spellings; every other lane refuses all of
+  them as before.
+
+### D4. `sce:std/hash/sha256`: FIPS 180-4, written as a document
+
+`sha256(data: bytes) -> bytes[32]`, declaring no `may-fail`: every operation is proved by the build.
+
+- **The constants are derived, not copied.** `ROUND_CONSTANTS` (`array<u32, 64>`) and `INITIAL_HASH`
+  (`array<u32, 8>`) are build-time folds that compute FIPS 180-4's definitions (section 4.2.2, section 5.3.3):
+  the n-th prime by trial division, its integer root, and the first 32 fractional bits found bit by bit by the
+  exact comparison `(root * 2^32 + y)^k <= p * 2^(32k)` in 32-bit limbs of `uint64`. The generated code holds
+  the table as every lane holds a folded array; no table of 72 numbers is typed by hand, and a wrong number cannot
+  stand: the build is the derivation.
+- **32-bit words in masked `uint64`.** Every sum is of operands masked to 32 bits and masked back, every
+  rotation `((x >> n) | (x << (32 - n))) & 0xFFFFFFFF`, so no operation overflows and the analysis proves it,
+  as in murmur3_32.
+- **The schedule is a `list<uint32>[64]`**, declared in the block loop and appended one word a round, read back
+  at `t - 2`, `t - 7`, `t - 15` and `t - 16` (D5). The padding is read word by word as the block is parsed:
+  byte `p < n` is the input's, `p == n` is `0x80`, the rest zero, and the last block's words 14 and 15 are
+  the length in bits; the padded length is `((n + 72) / 64) * 64`.
+- **Cases.** The cases are written by an independent model, Python's `hashlib`, in `gen_cases.py`: the FIPS
+  180-2 example vectors and the NIST CAVP short-message vectors, the padding edges (55, 56, 63, 64, 119 and 120
+  bytes, where the length moves to the next block), and a seeded spread. Every lane replays them through
+  `fixtures.json`; a lane that cannot run the document refuses it by name, as it refuses any construct it lacks.
+
+### D5. The range analysis relates a difference and an append
+
+- `y - k`, with `k` an integer literal of at least 1 and `y` known not above a collection's length, is
+  strictly below that length.
+- An append of one element to a list or a byte buffer makes every name that was not above the collection's length
+  strictly below the new one; a buffer declared again forgets what was related to it.
+
+## Considered and rejected
+
+- **A host feature `sce-host-sha256`.** Each host links its own library, the documents of the two sides state
+  nothing about the bytes they hash, and a pure function of bytes leaves the library ADR 0109 D6 keeps it in.
+- **The constants as a hand-written table.** A table is what FIPS prints, and what a reader compares; an array
+  constant takes no literal list in this grammar (a fold fills it), and a fold that computes the definition
+  checks itself where a typed table is checked by reading.
+- **A framing inside the digest** (a length-prefixed list of fields as the parameter). It ties one protocol into
+  the hash and changes the hash when the protocol changes.
+- **`sce:std/text/utf8_bytes`, an algorithm that returns a text's bytes.** A call that returns a byte string
+  cannot stand in an algorithm's body yet (ADR 0184, D1), and the append is the one place the conversion is needed.
+
+## Consequences
+
+- A byte buffer's refusal names three types where it named two; the diagnostic's code is unchanged.
+- A C11 machine that calls a byte-string algorithm holds a `<symbol>_bytes_t` in its scratch, as large as the
+  algorithm's bound.
+- The generated trees that hold an algorithm whose append lowering or whose source moved are generated again.
+
+## Order of work
+
+Each a commit with its test.
+
+1. This record.
+2. D1 and D2: the append of a text on every lane and the Interpreter, the fingerprint example and its cases.
+3. D5.
+4. D3, with `sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs`.
+5. D4: the document, its fixture and its cases.
