@@ -2574,6 +2574,19 @@ pub fn lang_supports_fixture(
             return Ok(false);
         }
     }
+    // Per-fixture text-buffer gate (docs/adr/0184, D3): a backend builds the text
+    // an algorithm returns in a text buffer in the landing that teaches it the
+    // lowering, and refuses such an algorithm by name until then
+    // (`generate/unsupported-feature`) — so the harness schedules the fixture
+    // exactly where the generator's own list admits it (docs/adr/0186).
+    if matches!(fixture.spec, FixtureSpec::Algorithm { .. })
+        && !crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&language)
+    {
+        let scxml_path = fixture.document_path(resource_dir);
+        if document_exists(&scxml_path) && read_algorithm_builds_text(&scxml_path, &fixture.name)? {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 
@@ -3005,6 +3018,17 @@ fn read_algorithm_holds_map(scxml_path: &Path, fixture_name: &str) -> Result<boo
     Ok(read_algorithm_model(scxml_path, fixture_name)?
         .first_map()
         .is_some())
+}
+
+/// Whether an algorithm fixture builds the text it returns in a text buffer
+/// (docs/adr/0184, D3), which a backend lowers only where
+/// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS`] lists it and
+/// refuses by name everywhere else: the question the generator asks
+/// (`AlgorithmModel::text_buffers`), of the parse it reads.
+fn read_algorithm_builds_text(scxml_path: &Path, fixture_name: &str) -> Result<bool, String> {
+    Ok(!read_algorithm_model(scxml_path, fixture_name)?
+        .text_buffers()
+        .is_empty())
 }
 
 /// The algorithm fixture's document, as the generator parses it.
@@ -8078,6 +8102,47 @@ mod tests {
                         "C11: the harness does not hold `{held}`"
                     );
                 }
+            }
+        }
+    }
+
+    /// The standard byte-to-text encodings (docs/adr/0186), which build the text
+    /// they return in a text buffer (docs/adr/0184, D3).
+    const TEXT_ENCODING_FIXTURES: [&str; 2] = ["base64url_32", "hex_32"];
+
+    /// An algorithm that builds its text in a text buffer is scheduled on each
+    /// backend that builds one and on no other, by the gate the generator's own
+    /// list answers, and the harness of each that schedules it calls it: the
+    /// fixtures every other lane leaves out are left out by that list, named
+    /// here, and not dropped by a refusal met while rendering.
+    #[test]
+    fn an_algorithm_that_builds_a_text_reaches_only_the_harnesses_that_build_one() {
+        let manifest = catalog_of(&TEXT_ENCODING_FIXTURES);
+        let template_base =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
+        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        for &lang in Language::ALL
+            .iter()
+            .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
+        {
+            let builds =
+                crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&lang);
+            let rendered = render_harness(&manifest, lang, &template_base, &resource_dir)
+                .unwrap_or_else(|e| panic!("{lang:?}: render failed: {e}"));
+            for fixture in &manifest.fixtures {
+                let scheduled = lang_supports_fixture(fixture, lang, &resource_dir)
+                    .unwrap_or_else(|e| panic!("{lang:?}: schedule {}: {e}", fixture.name));
+                assert_eq!(
+                    scheduled, builds,
+                    "{lang:?}: {} is scheduled where the backend builds a text in a buffer",
+                    fixture.name
+                );
+                let symbol = crate::forge::generator::forge_algorithm_symbol(&fixture.name, lang);
+                assert_eq!(
+                    rendered.source.contains(&format!("{symbol}(")),
+                    builds,
+                    "{lang:?}: the harness calls `{symbol}` exactly where it is scheduled"
+                );
             }
         }
     }
