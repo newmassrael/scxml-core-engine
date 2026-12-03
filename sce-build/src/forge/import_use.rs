@@ -126,7 +126,7 @@ pub(crate) type UnionTag<'t> = &'t dyn Fn(&str) -> Option<String>;
 /// local as a case of the union's own unit, which names its tag's enum
 /// itself (`generator::algorithm_union_case`, docs/adr/0092, section 6.1
 /// item 5). The renderer holds such an import, and no include, `use` or
-/// import line names it (`ImportContext::tag_only`), which Go refuses and
+/// import line names it (`ImportContext::unspelled`), which Go refuses and
 /// Rust warns of as an unused import. `union_tag` names each union's tag.
 pub(crate) fn tag_only_aliases(
     document: &ForgeDocument,

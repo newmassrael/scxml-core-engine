@@ -463,15 +463,22 @@ pub struct ImportContext {
     #[serde(skip)]
     pub takes_map_seed: bool,
 
-    /// For an imported enum the document names only as the tag of a union
-    /// local it builds ([`crate::forge::import_use::tag_only_aliases`]): the
-    /// tag's literal is judged against it, so the renderer holds it, but no
-    /// backend's code spells it, since the local is built as a case of the
-    /// union's own unit, which names its tag's enum itself
-    /// ([`algorithm_union_case`]). No include, `use` or import line names it
-    /// ([`build_template_imports`]). `false` for every other import.
+    /// For an import the renderer holds to judge the body against but no
+    /// backend's code spells, so that no include, `use` or import line names
+    /// it ([`build_template_imports`]); `false` for every other import. Two
+    /// imports are held so:
+    ///
+    /// * an enum the document names only as the tag of a union local it builds
+    ///   ([`crate::forge::import_use::tag_only_aliases`]): the tag's literal is
+    ///   judged against it, and the local is built as a case of the union's
+    ///   own unit, which names its tag's enum itself ([`algorithm_union_case`]);
+    /// * a record that a list field of a record the algorithm holds holds the
+    ///   elements of, and that no expression names
+    ///   ([`listed_element_records`]): an item over the list is typed as a
+    ///   record of it, and the code walks, measures and lends the list without
+    ///   writing the element's type.
     #[serde(skip)]
-    pub tag_only: bool,
+    pub unspelled: bool,
 
     /// For an imported algorithm or enum, when the generation is for Swift: what of it
     /// the Swift backend does not write (`None` when it writes all of it), read where
@@ -1952,10 +1959,9 @@ pub(crate) fn go_import_root(prefix: Option<&str>) -> Result<&str, GenerateError
 ///   statements in templates)
 /// - `stateful_imports`: only struct-based kinds (for member variable declarations)
 fn build_template_imports(imports: &[ImportContext]) -> (bool, minijinja::Value, minijinja::Value) {
-    // An enum named only as a union local's tag is spelled by no generated
-    // code ([`ImportContext::tag_only`]), and an import of it would be an
-    // unused one, which Go refuses and Rust warns of.
-    let imports: Vec<&ImportContext> = imports.iter().filter(|i| !i.tag_only).collect();
+    // An import no generated code spells ([`ImportContext::unspelled`]) would
+    // be an unused one, which Go refuses and Rust warns of.
+    let imports: Vec<&ImportContext> = imports.iter().filter(|i| !i.unspelled).collect();
     let has_imports = !imports.is_empty();
     let all = minijinja::Value::from_serialize(&imports);
     let stateful: Vec<&ImportContext> = imports.iter().copied().filter(|i| i.is_stateful).collect();
@@ -2037,7 +2043,7 @@ fn resolve_single_import(
         record_slots: None,
         may_fail: false,
         takes_map_seed: false,
-        tag_only: false,
+        unspelled: false,
         swift_unlowered: None,
         member_field_types: Vec::new(),
         member_method_sigs: Vec::new(),
@@ -18812,7 +18818,7 @@ fn render_codec(
         let mut lines: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
         let named: Vec<ImportContext> = imports
             .iter()
-            .filter(|i| !i.tag_only && !unheld.contains(&i.alias))
+            .filter(|i| !i.unspelled && !unheld.contains(&i.alias))
             .filter(|i| lines.insert(i.include_stmt.as_str()))
             .cloned()
             .collect();
@@ -52329,6 +52335,52 @@ fn record_param_list_field<'i>(
         .list_field(field.trim())
 }
 
+/// The alias `m` imports each record by that a list field of a record it holds
+/// holds the elements of, at any depth: no expression names that record (an
+/// item over `a.grants` is typed by the list, not by a spelling), and the body
+/// reads each element as a record of that import ([`record_import_alias`]),
+/// so the import is kept for the renderer ([`crate::forge::import_use`]),
+/// and is spelled by no generated line unless an expression names it too
+/// ([`ImportContext::unspelled`]).
+/// Read from the records' list fields in `imports`, the algorithm's own,
+/// enriched; an element whose schema it does not import names none, and is
+/// refused at the parameter that holds the list.
+pub(crate) fn listed_element_records(m: &AlgorithmModel, imports: &[ImportContext]) -> Vec<String> {
+    let mut held: Vec<&str> = m
+        .signature
+        .params
+        .iter()
+        .filter_map(|p| p.sce_type.record_alias())
+        .chain(
+            record_locals(&m.body)
+                .into_iter()
+                .map(|(_, alias, _)| alias),
+        )
+        .collect();
+    let mut reached: Vec<String> = Vec::new();
+    while let Some(alias) = held.pop() {
+        let Some(record) = imports
+            .iter()
+            .find(|imp| imp.alias == alias)
+            .and_then(|imp| imp.record.as_ref())
+        else {
+            continue;
+        };
+        for field in &record.lists {
+            let RecordListElem::Record(id) = &field.elem else {
+                continue;
+            };
+            if let Some(element) = record_import_alias(imports, *id) {
+                if !reached.iter().any(|seen| seen == element) {
+                    reached.push(element.to_string());
+                    held.push(element);
+                }
+            }
+        }
+    }
+    reached
+}
+
 /// The alias the algorithm imports the schema `id` names under: what it reads
 /// a record element of a record's list field by ([`RecordListElem::Record`]),
 /// found by the schema's identity, whatever alias the schema that holds the
@@ -56728,7 +56780,7 @@ mod tests {
             record_slots: None,
             may_fail: false,
             takes_map_seed: false,
-            tag_only: false,
+            unspelled: false,
             swift_unlowered: None,
             member_field_types: Vec::new(),
             member_method_sigs: Vec::new(),
@@ -57686,7 +57738,7 @@ mod tests {
                 record_slots: None,
                 may_fail: false,
                 takes_map_seed: false,
-                tag_only: false,
+                unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),
                 member_method_sigs: Vec::new(),
@@ -57773,7 +57825,7 @@ mod tests {
                 record_slots: None,
                 may_fail: false,
                 takes_map_seed: false,
-                tag_only: false,
+                unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),
                 member_method_sigs: Vec::new(),
