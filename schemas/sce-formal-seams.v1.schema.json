@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-seams.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal seams manifest (wire schema v1)",
-  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane, the crate, the implementing type, the file of its body, the module the seam's Rust unit is, and the changes of the body the judge must refuse. Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, the lane `c11` until order step 4 of docs/adr/0170, and a mutant whose text is not in the body once, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane, the crate, the implementing type, the file of its body, the module the seam's Rust unit is, and the changes of the body the judge must refuse; and the statecharts the repository runs, whose premises no seam covers the judge lists (the amendment of order step 6, item 10). Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, the lane `c11` until order step 4 of docs/adr/0170, and a mutant whose text is not in the body once, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -19,6 +19,15 @@
       "items": {
         "$ref": "#/definitions/implementation"
       }
+    },
+    "statecharts": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^\\S+$"
+      },
+      "description": "The statecharts the repository runs, each a path from the work tree's root (docs/adr/0170, the amendment of order step 6, item 10). The judge reads each as a build reads it and lists every premise no seam covers: each <sce:action> of a statechart that imports no seam, each host-run <invoke> of another type than sce:seam, and each seam a statechart imports of which no implementation is declared. A premise is reported, not refused."
     }
   },
   "definitions": {

@@ -31,6 +31,13 @@
 //!
 //! `--list` writes every seam document the work tree holds and each
 //! implementation the manifest names of it (item 11).
+//!
+//! Beside the bodies D5 refuses, the judge lists every premise no seam covers
+//! in the statecharts the manifest names (the amendment of order step 6, item
+//! 10): each `<sce:action>` of a statechart that imports no seam, each
+//! host-run `<invoke>` of another type than `sce:seam`, and each seam a
+//! statechart imports of which the manifest declares no implementation. A
+//! premise is reported, not refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -87,6 +94,11 @@ pub struct Manifest {
     pub v: Option<Value>,
     #[serde(default)]
     pub implementations: Vec<BTreeMap<String, Value>>,
+    /// The statecharts the repository runs, each a path from the work tree's
+    /// root, whose premises no seam covers the judge lists (docs/adr/0170, the
+    /// amendment of order step 6, item 10).
+    #[serde(default)]
+    pub statecharts: Option<Value>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -188,6 +200,36 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
         problems.push(format!(
             "the manifest names {key:?}, which it does not declare: a tool is pinned by the judge (docs/adr/0146, D3)"
         ));
+    }
+    match &manifest.statecharts {
+        None => {}
+        Some(Value::Array(paths)) => {
+            let mut charts: BTreeSet<&str> = BTreeSet::new();
+            for path in paths {
+                let Some(chart) = path
+                    .as_str()
+                    .filter(|chart| !chart.is_empty() && !chart.contains(char::is_whitespace))
+                else {
+                    problems.push(format!(
+                        "the statechart {path} is no path: a text of at least one character, with no space"
+                    ));
+                    continue;
+                };
+                if !charts.insert(chart) {
+                    problems.push(format!("the statechart {chart} is named twice"));
+                }
+                match std::fs::read_to_string(root.join(chart)) {
+                    Err(_) => problems.push(format!("the statechart {chart}: no such file")),
+                    Ok(text) if SEAM_KIND.is_match(&text) => problems.push(format!(
+                        "the statechart {chart} is a seam document, which an implementation names"
+                    )),
+                    Ok(_) => {}
+                }
+            }
+        }
+        Some(other) => problems.push(format!(
+            "the manifest's statecharts is {other}, and what it names is a list of paths from the work tree's root"
+        )),
     }
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     for entry in &manifest.implementations {
@@ -345,6 +387,116 @@ fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
                 .collect(),
         })
         .collect()
+}
+
+/// The statecharts `manifest` names, once its declaration holds.
+fn statecharts_of(manifest: &Manifest) -> Vec<String> {
+    manifest
+        .statecharts
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// `path`, a path from the work tree's root, with each `.` dropped and each
+/// `..` taking the name before it, its names joined by `/`: two spellings of
+/// one file of the tree are one.
+fn lexical(path: &Path) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => names.push(name.to_string_lossy().into_owned()),
+            Component::ParentDir => {
+                names.pop();
+            }
+            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+        }
+    }
+    names.join("/")
+}
+
+/// The premises no seam covers in the statecharts `statecharts` name, each
+/// read from the work tree at `root` as a build reads it (docs/adr/0170, the
+/// amendment of order step 6, item 10), in the order the statecharts are
+/// named. A statechart that cannot be read is a problem of the declaration,
+/// and every one is answered at once.
+pub fn unjudged_premises(
+    root: &Path,
+    statecharts: &[String],
+    implementations: &[Implementation],
+) -> Result<Vec<String>, Vec<String>> {
+    let implemented: BTreeSet<String> = implementations
+        .iter()
+        .map(|implementation| lexical(Path::new(&implementation.seam)))
+        .collect();
+    let mut premises = Vec::new();
+    let mut problems = Vec::new();
+    for chart in statecharts {
+        let path = root.join(chart);
+        match crate::parser::SCXMLParser::new().parse_file(&path.to_string_lossy()) {
+            Ok(model) => premises.extend(premises_of(chart, &model, &implemented)),
+            Err(err) => problems.push(format!("the statechart {chart} cannot be read: {err}")),
+        }
+    }
+    if problems.is_empty() {
+        Ok(premises)
+    } else {
+        Err(problems)
+    }
+}
+
+/// The premises no seam covers in `model`, the statechart at `chart`, sorted:
+/// each `<sce:action>` of a statechart that imports no seam, an operation of
+/// its host's own (one that imports a seam calls every action through one);
+/// each host-run `<invoke>` of another type than `sce:seam`; and each seam it
+/// imports whose document `implemented` does not hold.
+fn premises_of(
+    chart: &str,
+    model: &crate::model::SCXMLModel,
+    implemented: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    if model.imported_seams.is_empty() {
+        crate::host_processor_analyzer::walk_model_actions(model, &mut |state, action| {
+            if action.action_type == "native_action" {
+                found.insert(format!(
+                    "{chart}: <sce:action name=\"{}\"> in the state {state}: a host operation no seam covers",
+                    action.native_action_name
+                ));
+            }
+        });
+    }
+    for (state, held) in &model.states {
+        for invoke in &held.invokes {
+            if let crate::model::Invoke::Unsupported(info) = invoke {
+                if info.invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE {
+                    found.insert(format!(
+                        "{chart}: <invoke type=\"{}\" id=\"{}\"> in the state {state}: a host-run invocation no seam covers",
+                        info.invoke_type, info.base.invoke_id
+                    ));
+                }
+            }
+        }
+    }
+    let beside = Path::new(chart).parent().unwrap_or_else(|| Path::new(""));
+    for import in model
+        .forge_imports
+        .iter()
+        .filter(|import| import.kind == crate::forge::model::ForgeKind::Seam)
+    {
+        let seam = lexical(&beside.join(&import.src));
+        if !implemented.contains(&seam) {
+            found.insert(format!(
+                "{chart}: the seam {seam}, imported as {}: no implementation of it is declared",
+                import.alias
+            ));
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// The manifest at `manifest_path`, read and held to its declaration, and
@@ -1183,6 +1335,18 @@ pub fn check(
             problems,
         });
     }
+    let premises = unjudged_premises(
+        &root,
+        &statecharts_of(&manifest),
+        &implementations_of(&manifest),
+    )
+    .map_err(|problems| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems,
+    })?;
+    for premise in &premises {
+        (report.out)(&format!("--   an unjudged premise: {premise}"));
+    }
     let pin = toolchain::pinned().kani;
     let kani = Kani::admitted(&pin, options.megabytes)?;
     let store = match Store::local() {
@@ -1248,6 +1412,51 @@ mod tests {
                         sce:kind=\"seam\" name=\"link_tx\">\n</scxml>\n";
     const BODY: &str = "pub struct CopyingLinkTx;\n\nfn tx() {\n    send(staged.as_slice());\n}\n";
     const NAME: &str = "CopyingLinkTx of seams/link_tx.scxml";
+
+    /// A statechart that imports no seam: an act of its host's own, and a
+    /// host-run invocation of a type of its own.
+    const ACTING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" name="acting">
+  <state id="waiting">
+    <onentry>
+      <sce:action name="notify" effect="notice"/>
+    </onentry>
+    <invoke type="x-app-host" id="ask"/>
+  </state>
+</scxml>
+"#;
+
+    /// A seam of one operation of no result, which [`CALLER`] imports.
+    const STOCK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stock">
+  <sce:world>
+    <sce:call name="take" result="uint16">
+      <sce:param name="wanted" type="uint16"/>
+      <sce:ensure cond="result &lt;= wanted"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="release">
+    <sce:param name="count" type="uint16"/>
+  </sce:operation>
+</scxml>
+"#;
+
+    /// A statechart that imports [`STOCK`] and calls its operation by an act.
+    const CALLER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="acting" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="3"/>
+  </datamodel>
+  <state id="acting">
+    <onentry>
+      <sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want"/></sce:action>
+    </onentry>
+  </state>
+</scxml>
+"#;
 
     fn schema() -> Value {
         serde_json::from_str(include_str!(
@@ -1344,6 +1553,18 @@ mod tests {
         };
         assert!(found.is_empty(), "{found:?}");
         assert_eq!(schema["properties"]["v"]["const"], json!(1));
+        let mut naming = example();
+        naming["statecharts"] = json!(["charts/acting.scxml"]);
+        fixture.put("charts/acting.scxml", ACTING);
+        assert_eq!(
+            fixture.declared(&naming),
+            Vec::<String>::new(),
+            "the declaration admits a manifest that names a statechart"
+        );
+        assert!(
+            validator.validate(&naming).is_ok(),
+            "the schema admits a manifest that names a statechart"
+        );
     }
 
     /// Turns red if the schema accepts a manifest the judge refuses: each
@@ -1357,7 +1578,13 @@ mod tests {
             validator.validate(&whole).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 11] = [
+        let cases: [Mutation; 13] = [
+            ("statecharts that are no list", |v| {
+                v["statecharts"] = json!("charts/acting.scxml")
+            }),
+            ("a statechart named twice", |v| {
+                v["statecharts"] = json!(["charts/acting.scxml", "charts/acting.scxml"])
+            }),
             ("a tool pinned in it", |v| {
                 v["kani"] = json!({"version": "0.68.0"})
             }),
@@ -1458,6 +1685,14 @@ mod tests {
             ]
         );
         assert_eq!(
+            refused(|v| v["statecharts"] = json!(["charts/missing.scxml"])),
+            ["the statechart charts/missing.scxml: no such file"]
+        );
+        assert_eq!(
+            refused(|v| v["statecharts"] = json!(["seams/link_tx.scxml"])),
+            ["the statechart seams/link_tx.scxml is a seam document, which an implementation names"]
+        );
+        assert_eq!(
             refused(|v| v["implementations"][0]["mutants"] = json!([])),
             [format!(
                 "{NAME}: no mutant, so nothing shows that its proof can fail"
@@ -1474,6 +1709,59 @@ mod tests {
             [format!(
                 "{NAME}: bodies/src/link_tx_bodies.rs is declared twice of it"
             )]
+        );
+    }
+
+    /// Turns red if a premise no seam covers goes unlisted, or one a seam
+    /// covers is listed: an act of a statechart that imports no seam, a
+    /// host-run invocation of another type than `sce:seam`, and a seam
+    /// imported with no implementation are listed; an act through a seam, and
+    /// a seam an implementation is declared of, are not.
+    #[test]
+    fn the_premises_no_seam_covers_are_listed() {
+        let fixture = Fixture::new();
+        fixture.put("charts/acting.scxml", ACTING);
+        fixture.put("charts/stock.scxml", STOCK);
+        fixture.put("charts/caller.scxml", CALLER);
+        let charts = [
+            "charts/acting.scxml".to_string(),
+            "charts/caller.scxml".to_string(),
+        ];
+        assert_eq!(
+            unjudged_premises(fixture.root(), &charts, &[]).expect("both statecharts are read"),
+            [
+                "charts/acting.scxml: <invoke type=\"x-app-host\" id=\"ask\"> in the state \
+                 waiting: a host-run invocation no seam covers",
+                "charts/acting.scxml: <sce:action name=\"notify\"> in the state waiting: a host \
+                 operation no seam covers",
+                "charts/caller.scxml: the seam charts/stock.scxml, imported as stock: no \
+                 implementation of it is declared",
+            ]
+        );
+        let implemented = Implementation {
+            seam: "charts/./stock.scxml".to_string(),
+            lane: RUST.to_string(),
+            krate: "bodies".to_string(),
+            ty: "Stock".to_string(),
+            file: "bodies/src/stock.rs".to_string(),
+            interface: "crate::generated::stock".to_string(),
+            mutants: Vec::new(),
+        };
+        assert_eq!(
+            unjudged_premises(
+                fixture.root(),
+                &["charts/caller.scxml".to_string()],
+                &[implemented]
+            )
+            .expect("the statechart is read"),
+            Vec::<String>::new(),
+            "a seam an implementation is declared of, and an act through it, are no premise"
+        );
+        assert_eq!(
+            unjudged_premises(fixture.root(), &["charts/missing.scxml".to_string()], &[])
+                .map_err(|problems| problems.len()),
+            Err(1),
+            "a statechart that cannot be read is a problem of the declaration"
         );
     }
 
