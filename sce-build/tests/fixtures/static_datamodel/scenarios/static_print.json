@@ -1,0 +1,15 @@
+{
+  "machine": "static_print",
+  "about": "A value printed as the JSON text of its schema (docs/adr/0185): an order's payload taken whole into a text field of a record variable, total; into a 48-byte text, which names a refusal; and a record variable into a text, total. A text that fits replaces its place whole and leaves `why` absent; one past its place leaves the place as it was and keeps tooLong with the empty pointer and the bound. A reading, which holds a float, is printed by ECMAScript's notation. A float that is not finite reaches no scenario, since no JSON delivery carries one: backends/rust/scenarios/tests/text_codec.rs injects it. Expected values are derived from the document and ADR 0185, D2 and D4, not observed from a backend.",
+  "steps": [
+    {"note":"nothing is printed yet: every place holds what it started with, and no refusal","expect":{"state":"printing","variables":{"request":{"body":"unsent","tries":0},"short":"unsent","echo":"unsent","reading":"unread","why":null,"prints":0,"errors":0}}},
+
+    {"note":"an order whose text fits every place: each place holds the text alone, members in the order of their names' bytes, an absent note null, and no refusal","event":"print.order","data":{"id":7,"kind":"task","note":null,"title":"Pl"},"expect":{"variables":{"request":{"body":"{\"id\":7,\"kind\":\"task\",\"note\":null,\"title\":\"Pl\"}","tries":0},"short":"{\"id\":7,\"kind\":\"task\",\"note\":null,\"title\":\"Pl\"}","echo":"{\"id\":7,\"kind\":\"task\",\"note\":null,\"title\":\"Pl\"}","why":null,"prints":1,"errors":0}}},
+
+    {"note":"an order whose text is 71 bytes, past the 48 of `short`: the total prints write it, `short` keeps the text before, and `why` keeps tooLong, the whole value's empty pointer and the bound 48","event":"print.order","data":{"id":4000000000,"kind":"meeting","note":"hi","title":"A longer title"},"expect":{"variables":{"request":{"body":"{\"id\":4000000000,\"kind\":\"meeting\",\"note\":\"hi\",\"title\":\"A longer title\"}","tries":0},"short":"{\"id\":7,\"kind\":\"task\",\"note\":null,\"title\":\"Pl\"}","echo":"{\"id\":4000000000,\"kind\":\"meeting\",\"note\":\"hi\",\"title\":\"A longer title\"}","why":{"code":"tooLong","path":"","bound":48},"prints":2,"errors":0}}},
+
+    {"note":"a title of a quote and a backslash, each escaped, makes a text of exactly 48 bytes, which fits `short`: the place is replaced whole and `why` is absent again","event":"print.order","data":{"id":1,"kind":"task","note":"","title":"q\"\\"},"expect":{"variables":{"request":{"body":"{\"id\":1,\"kind\":\"task\",\"note\":\"\",\"title\":\"q\\\"\\\\\"}","tries":0},"short":"{\"id\":1,\"kind\":\"task\",\"note\":\"\",\"title\":\"q\\\"\\\\\"}","echo":"{\"id\":1,\"kind\":\"task\",\"note\":\"\",\"title\":\"q\\\"\\\\\"}","why":null,"prints":3,"errors":0}}},
+
+    {"note":"a reading: its float by ECMAScript's notation, the print that names a refusal writes it and leaves `why` absent","event":"print.reading","data":{"celsius":21.5,"place":"lab"},"expect":{"variables":{"reading":"{\"celsius\":21.5,\"place\":\"lab\"}","why":null,"prints":4,"errors":0}}}
+  ]
+}

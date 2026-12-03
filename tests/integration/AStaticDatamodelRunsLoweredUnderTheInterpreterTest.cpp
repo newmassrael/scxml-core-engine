@@ -864,9 +864,15 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
         const LoweredSet set = lowerSet(document, dir);
         if (!set.ok) {
             // A refusal is an answer, and it must be the typed one: a crash
-            // or a bare failure would read the same as "not yet lowered".
+            // or a bare failure would read the same as "not yet lowered". A
+            // machine that prints a value as the JSON text of its schema is
+            // refused by name as a text codec the Interpreter's runtime holds no
+            // printer for (docs/adr/0185, D8), and its scenario is replayed on Rust:
+            // which machine that is, sce-build's test of the lowering holds.
             ASSERT_TRUE(set.refusal.is_object()) << "`sce-codegen lower` failed with no diagnostic";
-            EXPECT_EQ("generate/unsupported-feature", set.refusal.value("code", std::string{})) << set.refusal.dump();
+            const std::string code = set.refusal.value("code", std::string{});
+            EXPECT_TRUE(code == "generate/unsupported-feature" || code == "codegen/text-codec-not-served")
+                << set.refusal.dump();
             notYetLowered.push_back(name);
             std::filesystem::remove_all(dir, ec);
             continue;

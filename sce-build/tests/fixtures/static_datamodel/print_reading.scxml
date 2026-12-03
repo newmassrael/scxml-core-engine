@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `print.reading` (docs/adr/0185): a reading `static_print.scxml` prints. It
+  holds a float, which may be no JSON number, so every print of it may be
+  refused `notInLanguage` at `/celsius`, and names a refusal.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="print_reading"
+       sce:event-name="print.reading">
+  <datamodel>
+    <data id="celsius" sce:type="float64" sce:direction="in"/>
+    <data id="place" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -166,8 +166,9 @@ Each a reading where the plan left the form open.
    `Digits`, `Float32`, `Float64`, `Bool`, `Name`, `Text`, `Bytes`, `Decimal`, `Optional`, `List`, `Record`,
    `Union`); a `RecordPlan` is its members in print order, each its name and its slot, a field's declared position
    with its site or, in a union's case, the tag; a `UnionPlan` is its cases in declared order, each its variant's name
-   and its members. A `Plan` is a root site, its `MAX_TEXT` and its deepest pointer. The generated statics name the
-   plans of the records and unions they reach, so a record reached twice is one table.
+   and its members. A `Plan` is a root site, its `MAX_TEXT` and its deepest pointer. A machine holds one plan per
+   schema it prints, `static SCE_JSON_PLAN_<ALIAS>`, its record, union and list tables written inline in the
+   initializer, which the compiler lays out as `'static` data; a schema printed by several statements is one static.
 2. **A value shows itself.** `Show::show(&self) -> Shown<'_>` is implemented by the runtime for every integer, both
    floats, `bool`, `str`, `[u8]`, `SceString`, `SceBytes`, `Option<T>`, `BoundedList<T, N, S>` and a reference,
    and generated for each record, union and enum a print reaches; a record shows its members by position
@@ -190,6 +191,22 @@ Each a reading where the plan left the form open.
 6. **`_event.data` is shown in place.** A print of the transition's payload shows the payload's own view (the parts
    a schema of entries is read through, or the record of a composed schema), with the same plan as the record of its
    schema, so the payload is not copied before it is printed.
+7. **The build names what a print presents; the target spells it.** `print::presented` walks the binding from the
+   printed value and names the records, the unions with each case's record, and the enums the print reaches, as the
+   machine's own types. The Rust target writes one presenter per type per machine, deduplicated by name across the
+   machine's prints and placed with its composed definitions. `_event.data` taken whole presents its members by
+   their positions in the binding's root, through the payload's view; the record type of the payload's schema is not
+   presented, since a machine need not declare it.
+8. **The fixture prints into a request of its own.** The plan named `http_fetch_request`'s body as the place; a record
+   variable of that schema needs the start rules of the standard host's request, which are no part of a print, so
+   `static_print.scxml` prints into `print_request.scxml`, a 256-byte text field beside a field the print leaves as
+   it is.
+9. **A float that is not finite is lent, not delivered.** No JSON delivery carries NaN or an infinity, so no scenario
+   reaches D4's refusal of one; `backends/rust/scenarios/tests/text_codec.rs` lends a reading through the machine's
+   typed entry (ADR 0124) and holds the refusal, its pointer and the place kept.
+10. **Not served is told apart from not yet lowered.** The C++ scenario suite lists `static_print` among the machines
+    it does not generate, and the Interpreter's drivers (sce-build's lowering test, the C++ replay, the visualizer's
+    replay) take `codegen/text-codec-not-served` as a refusal by name beside `generate/unsupported-feature`.
 
 ## Rejected alternatives
 

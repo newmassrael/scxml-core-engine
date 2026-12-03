@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The request `static_print.scxml` prints an order into the body of
+  (docs/adr/0185): a record of a text field a print writes, beside a field it
+  leaves as it is. An event schema used as a record type: no machine sends
+  `print.request`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="print_request"
+       sce:event-name="print.request">
+  <datamodel>
+    <data id="body" sce:type="string[256]" sce:direction="in"/>
+    <data id="tries" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

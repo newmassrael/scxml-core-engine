@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `print.order` (docs/adr/0185): the order `static_print.scxml` prints as the
+  JSON text of this schema. No value of it holds a float, and its longest text
+  is within the 256 bytes of the body of `print_request.scxml` and past the 48
+  of the machine's `short`, so the print into the first is total and the print
+  into the second may be refused.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="print_order"
+       sce:event-name="print.order">
+  <sce:import kind="enum" src="enum_lift_kind.scxml" as="LiftKind"/>
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="kind" sce:type="enum:LiftKind" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;string[8]&gt;" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

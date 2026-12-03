@@ -27,7 +27,8 @@
 // diagnostic, is skipped as not yet lowered by the Interpreter, which is the rule
 // tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp holds
 // the native Interpreter to (the scenarios of such machines are listed in
-// `NOT_YET_LOWERED`, a_static_datamodel_holds_every_variable_to_a_type.rs). Any
+// `NOT_YET_LOWERED`, a_static_datamodel_holds_every_variable_to_a_type.rs), and so
+// is a machine that prints, refused with `codegen/text-codec-not-served`. Any
 // other refusal is a failure.
 //
 // Usage: node web/visualizer/measure/scenario-replay.js [scenario.json ...]
@@ -65,6 +66,13 @@ const JUDGED = new Set(['state', 'configuration', 'variables', 'ended']);
  * of yet (SCE_ERROR_CONTRACT.md): the one refusal that is not a failure here.
  */
 const NOT_YET_LOWERED = 'generate/unsupported-feature';
+
+/**
+ * The code of the product's diagnostic for a print, the text codec whose printer
+ * Rust's runtime alone holds (docs/adr/0185, D8): a refusal by name of what the
+ * Interpreter does not serve, and not a failure here either.
+ */
+const TEXT_CODEC_NOT_SERVED = 'codegen/text-codec-not-served';
 
 /**
  * Elements that make a machine need more than this runner is given. What the
@@ -258,6 +266,10 @@ async function main(files) {
             // when the product refused the document.
             if (e.code === NOT_YET_LOWERED) {
                 skipped.push(`${scenario.machine}: not yet lowered by the Interpreter: ${e.message}`);
+                continue;
+            }
+            if (e.code === TEXT_CODEC_NOT_SERVED) {
+                skipped.push(`${scenario.machine}: a print the Interpreter does not serve: ${e.message}`);
                 continue;
             }
             failures = [`could not be lowered${e.code ? ` (${e.code})` : ''}: ${firstLine(e)}`];

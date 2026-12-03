@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0185): a value written as the JSON text of its
+  schema, the text the lift of that schema reads back, or why not kept as a record
+  of the standard refusal document.
+
+  `print.order` prints its payload taken whole three ways: into `request.body`, a
+  text field of a record variable, where every text of an order fits and no order
+  holds a float, so the print is total and names no refusal; into `short`, 48
+  bytes, which an order's text may be past, so the print names `why`; and, once
+  the payload is kept whole in `kept`, the record variable into `echo`, total
+  again. `print.reading` prints a reading, which holds a float, into `reading`,
+  naming `why`.
+
+  A text that fits replaces its place whole and leaves `why` absent; one past its
+  place leaves the place as it was and keeps `tooLong`, the whole value's empty
+  pointer and the place's bound. The statement raises nothing, so `prints` counts
+  every transition that prints and `errors` stays 0.
+
+  Expected values are derived from the document and docs/adr/0185, D2 and D4, not
+  observed from a backend. scenarios/static_print.json replays it on Rust, the one
+  lane whose runtime holds the printer (D8); every other lane refuses it by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="printing" datamodel="sce-static" name="static_print">
+  <sce:import kind="event-schema" src="print_order.scxml" as="Order"/>
+  <sce:import kind="event-schema" src="print_reading.scxml" as="Reading"/>
+  <sce:import kind="event-schema" src="print_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <sce:import kind="enum" src="enum_lift_kind.scxml" as="LiftKind"/>
+  <datamodel>
+    <data id="request" sce:type="record:Request" sce:direction="out">
+      <sce:set name="body" expr="'unsent'"/>
+      <sce:set name="tries" expr="0"/>
+    </data>
+    <data id="kept" sce:type="record:Order" sce:direction="out">
+      <sce:set name="id" expr="0"/>
+      <sce:set name="kind" expr="LiftKind.meeting"/>
+      <sce:set name="note" expr="null"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="short" sce:type="string[48]" expr="'unsent'" sce:direction="out"/>
+    <data id="echo" sce:type="string[256]" expr="'unsent'" sce:direction="out"/>
+    <data id="reading" sce:type="string[64]" expr="'unread'" sce:direction="out"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null" sce:direction="out"/>
+    <data id="prints" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="printing">
+    <transition event="print.order" type="internal">
+      <sce:print schema="Order" expr="_event.data" location="request.body"/>
+      <sce:print schema="Order" expr="_event.data" location="short" refusal="why"/>
+      <assign location="kept" expr="_event.data"/>
+      <sce:print schema="Order" expr="kept" location="echo"/>
+      <assign location="prints" expr="prints + 1"/>
+    </transition>
+    <transition event="print.reading" type="internal">
+      <sce:print schema="Reading" expr="_event.data" location="reading" refusal="why"/>
+      <assign location="prints" expr="prints + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

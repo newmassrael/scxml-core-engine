@@ -515,8 +515,8 @@ endif() # SCE_TEST_FAMILY_STATIC_DATAMODEL
 # FIXTURES/<machine>.scxml, or from the library for a `sce:std/<path>`.
 #
 # NOT_YET_LOWERED names the machines the generator refuses for C++ by name
-# (`generate/unsupported-feature`) until the step of docs/adr/0055 that lowers their
-# construct on C++: their scenarios are replayed by the engines that lower them, and
+# (`generate/unsupported-feature`, or a code that names what the C++ lane does not
+# serve) until the step that lowers their construct on C++: their scenarios are replayed by the engines that lower them, and
 # each is a machine this suite neither generates nor compiles. A name no scenario
 # drives is refused, so the list cannot outlive the scenario; the step that lowers the
 # construct takes its machine off it, which the sce-build test of the scenarios holds
@@ -669,7 +669,10 @@ apply_sce_test_policies(static_datamodel_generated_cpp_test)
 # among them (D12); the table a router keeps by key expression and peer
 # (linkstate_interest) is one. A list of texts in a statechart's variable
 # (docs/adr/0086, section 7.3) is held by the Interpreter, Rust and C11, and the
-# generator refuses it for C++ by name until its own step (static_list_text).
+# generator refuses it for C++ by name until its own step (static_list_text). A
+# print of a value as the JSON text of its schema (docs/adr/0185, D8) is served on
+# Rust alone, and C++ refuses it by name as a text codec it does not serve
+# (`codegen/text-codec-not-served`, static_print).
 sce_add_static_scenario_suite(
     TARGET static_datamodel_generated_cpp_test
     SCENARIOS ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/scenarios
@@ -677,6 +680,7 @@ sce_add_static_scenario_suite(
     NOT_YET_LOWERED static_map static_map_full static_map_record static_map_composite_key static_set
                     static_map_order static_map_take static_map_returned static_map_nested
                     static_map_list static_map_record_list linkstate_interest static_list_text
+                    static_print
 )
 # The machines of the target's other tests that no scenario replays: a BasicHTTP
 # send, whose request a scenario has no word for; the hybrid invokes held to which

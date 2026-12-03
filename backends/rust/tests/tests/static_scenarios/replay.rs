@@ -72,6 +72,7 @@ use tree::static_payload_enum_grown_sm::{
 use tree::static_payload_enum_sm::{StaticPayloadEnumPersist, StaticPayloadEnumPolicy};
 use tree::static_payload_relay_sm::{StaticPayloadRelayPersist, StaticPayloadRelayPolicy};
 use tree::static_payload_sm::{StaticPayloadPersist, StaticPayloadPolicy};
+use tree::static_print_sm::{StaticPrintPersist, StaticPrintPolicy};
 use tree::static_real32_sm::{StaticReal32Persist, StaticReal32Policy};
 use tree::static_real_sm::{StaticRealPersist, StaticRealPolicy};
 use tree::static_record_bytes_sm::{StaticRecordBytesPersist, StaticRecordBytesPolicy};
@@ -651,6 +652,24 @@ fn static_wire_wide_carries_a_64_bit_integer_as_its_digits() {
 // A text read into a record of a schema, or its refusal kept as a record of the
 // standard refusal document, the same code, pointer and bound on every lane
 // (docs/adr/0087, section 9.1).
+// A value written as the JSON text of its schema, or why not kept as a record of
+// the standard refusal document: a total print with no refusal, one past its
+// place that leaves the place as it was, and one that fits its place exactly
+// (docs/adr/0185, D2 and D4). Rust is the one lane whose runtime holds the
+// printer (D8).
+#[test]
+fn static_print_writes_a_value_as_its_json_text_or_keeps_its_refusal() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticPrintPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_print.json"
+            ),
+        );
+    });
+}
+
 #[test]
 fn static_lift_reads_a_text_into_a_record_or_keeps_its_refusal() {
     on_a_stack_the_machine_fits(|| {
