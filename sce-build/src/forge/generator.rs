@@ -13077,9 +13077,9 @@ fn rust_owned_field_keys(
         // under `alloc` (the container does not enforce N; the bound is the
         // wire's, and every decode refuses a length past it before a value
         // is made, docs/adr/0077 §2) and the heap-free
-        // `heapless::Vec<u8, N>` / `heapless::String<N>` (the C11 `char[N]`
-        // analog) without `alloc`. Construction goes through the newtype's
-        // uniform-fallible `from_slice` / `from_view`, so `try_into_owned`
+        // `BoundedList<u8, N, Inline>` (the C11 `char[N]` analog), which
+        // `SceString<N, Inline>` wraps, without `alloc`. Construction goes
+        // through the newtype's uniform-fallible `from_slice` / `from_view`, so `try_into_owned`
         // threads one `?` on every profile (the alloc copy never fails; the
         // no-alloc copy enforces the `N` bound) and `N` is inferred from the
         // destination field's type — no turbofish, so a hand-assembled

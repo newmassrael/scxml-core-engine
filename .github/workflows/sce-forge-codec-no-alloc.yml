@@ -3,7 +3,7 @@ name: sce-forge codec no_std no-alloc build
 # Borrowed zero-copy codec round verify-before-ship gate. Proves that
 # SCE-generated codecs compile under `no_std` WITHOUT the `alloc` feature
 # — the heap-free MCU tier the codec generator reaches by emitting
-# borrowed `&'a [u8]` / `&'a str` scalar views and `heapless::Vec<T, N>`
+# borrowed `&'a [u8]` / `&'a str` scalar views and `BoundedList<T, N, Inline>`
 # bounded inline list storage, gating every alloc `Vec` / `String` /
 # `VecSink` / `encode_to_vec` site behind `#[cfg(feature = "alloc")]`.
 # This is the SCE-side mirror of a downstream codec
@@ -11,7 +11,8 @@ name: sce-forge codec no_std no-alloc build
 #
 # Covers both tiers: scalar codecs (Tail / LengthRef byte views) AND
 # list-bearing codecs (repeat / tlv-chain), the latter now heap-free via
-# `heapless::Vec` (the Rust mirror of the C11 `T elems[MAX]; len` shape).
+# `BoundedList<T, N, Inline>` (the Rust mirror of the C11 `T elems[MAX]; len`
+# shape).
 # Single-codec embed needs no list storage and is already no-alloc.
 #
 # The same build compiles the generated algorithms over a record that holds

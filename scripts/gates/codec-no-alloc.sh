@@ -7,7 +7,7 @@
 # The complement of `codec-clippy`: the same generated codecs compiled
 # `--no-default-features`, proving the borrowed zero-copy path is reachable on
 # a heap-free MCU target. Scalar codecs carry `&'a [u8]` / `&'a str` views and
-# list-bearing ones use bounded `heapless::Vec`, so every `Vec` / `String` /
+# list-bearing ones use `BoundedList<T, N, Inline>`, so every `Vec` / `String` /
 # `encode_to_vec` site has to stay behind `#[cfg(feature = "alloc")]` for this
 # to hold.
 #

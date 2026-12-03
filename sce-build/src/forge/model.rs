@@ -4675,7 +4675,7 @@ impl CodecModel {
     /// (`try_as_borrowed -> Result`) rather than infallible (`as_borrowed
     /// -> {Codec}<'_>`)?". True iff it holds a bounded list field
     /// (`<sce:repeat>` / `<sce:tlv-chain>`): the borrowed view spells the
-    /// list `heapless::Vec<_, N>` while the owned mirror is an unbounded
+    /// list `BoundedList<_, N, Inline>` while the owned mirror is an unbounded
     /// `Vec`, so projecting owned back to borrowed can exceed `N` and
     /// raises `CodecError::TooManyElements` (same bound, same error decode
     /// enforces — the system invariant is `<= N` end-to-end). It is also
@@ -4702,7 +4702,7 @@ impl CodecModel {
         mut body_fallible: impl FnMut(&str) -> bool,
     ) -> bool {
         // Direct bounded list field: owned `Vec` -> borrowed
-        // `heapless::Vec<_, N>` can overflow `N` at projection time.
+        // `BoundedList<_, N, Inline>` can overflow `N` at projection time.
         if self.has_repeat_fields() || self.has_tlv_chain_fields() {
             return true;
         }

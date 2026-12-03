@@ -7806,11 +7806,11 @@ mod tests {
             header,
             body: CodecZenohExtEntryVariant::CodecZenohExtUnit(Default::default()),
         };
-        let kind_two = ::sce_forge_runtime::heapless::Vec::<_, 4>::from_slice(&[entry(0x02)])
+        let kind_two = ::sce_forge_runtime::codec::BoundedList::<_, 4, ::sce_forge_runtime::portable::Inline>::from_slice(&[entry(0x02)])
             .expect("one entry");
         assert!(Chain::<_, (), (KindTwo,), 4, 1>::new(kind_two.clone()).is_none());
         assert!(Chain::<_, (KindTwo,), (), 4, 1>::new(kind_two).is_some());
-        let kind_three = ::sce_forge_runtime::heapless::Vec::<_, 4>::from_slice(&[entry(0x03)])
+        let kind_three = ::sce_forge_runtime::codec::BoundedList::<_, 4, ::sce_forge_runtime::portable::Inline>::from_slice(&[entry(0x03)])
             .expect("one entry");
         assert!(Chain::<_, (KindTwo,), (), 4, 1>::new(kind_three).is_none());
     }
@@ -7855,7 +7855,7 @@ mod tests {
         // kind 7 is no chain of an arm where it holds, so `priority` cannot be
         // supplied beside it while `wide` is clear.
         let entry = |entry_type: u8| CodecChainHasTaggedEntry { entry_type, ..Default::default() };
-        let one = ::sce_forge_runtime::heapless::Vec::<_, 3>::from_slice(&[entry(1)])
+        let one = ::sce_forge_runtime::codec::BoundedList::<_, 3, ::sce_forge_runtime::portable::Inline>::from_slice(&[entry(1)])
             .expect("one entry");
         assert!(Chain::<_, (KindSeven,), (KindNine,), 3, 1>::new(one.clone()).is_none());
         assert!(Chain::<_, (), (KindSeven, KindNine), 3, 1>::new(one).is_some());
@@ -7982,7 +7982,7 @@ mod tests {
             header: 0x92,
             body: CodecZenohExtEntryVariant::CodecZenohExtUnit(Default::default()),
         };
-        let held = ::sce_forge_runtime::heapless::Vec::<_, 4>::from_slice(&[marker])
+        let held = ::sce_forge_runtime::codec::BoundedList::<_, 4, ::sce_forge_runtime::portable::Inline>::from_slice(&[marker])
             .expect("one entry");
         assert!(Chain::<_, (), (MarkerKey,), 4, 1>::new(held.clone()).is_none());
         assert!(Placed::<_, MarkerKey, 4>::new(held, 1).is_none());
@@ -14076,7 +14076,7 @@ fn forge_rust_codec_nested_parent() {
 /// `codec_nested_parent` holds a required embed, an optional embed and a
 /// `<sce:repeat>` of a borrowed body; every one of those containers is chosen
 /// by the storage profile, so naming `Inline` must resolve them to
-/// `heapless`-backed storage with no allocator in reach. The probe compiles
+/// inline `BoundedList` storage with no allocator in reach. The probe compiles
 /// `#![no_std]` with no `alloc` feature and no `#[global_allocator]`, so a
 /// single reachable `Vec` / `String` / `Box` in the emitted mirror is a hard
 /// error rather than a silent heap dependency.
