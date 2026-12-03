@@ -12,6 +12,10 @@
 - Amended 2026-12-02 by the main session under the owner's standing rule (the most long-term correct structure,
   textbook in its foundations, cost ignored), in building D16 for one machine (order step 3a): what D16 leaves unsaid
   is decided in "Amended in building D16".
+- Amended 2026-12-03 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), in building order step 2a: a document's queues are held in the slots
+  its cutoff asks for, each run gives the capacity it judges, and a run one below the cutoff shows it is the least
+  ("Decided in order step 2a (D17)", item 13).
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -1074,6 +1078,50 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     run's constants and checks no invariant the run does not (item 7), and a recorded run's `symbolic`
     (`docs/formal/traces.json`) names the same of it, TLC replaying the run over the document's module. `ExitMoment` has its flat module written by hand in the generator's form,
     `ExitMomentFlat.tla`, and states `MomentRead` there, so Apalache checks it.
+13. **A queue is held in the slots its cutoff asks for, and each run gives the capacity it judges.** Amends item 12.
+    The flat module holds the configuration and each history's value as a record of one boolean field per state
+    (`s_<id>`), and each queue as a record of its length, a flag `over` and the slots `s1` to `sN`, a slot past the
+    length holding `NoEvent`: Apalache types a record of fields where it unrolls a function or a sequence to its
+    capacity. A push that would take a queue past its capacity sets `over`, the queue then lifts to its first events up
+    to the capacity, which is no longer the reference's, and `NoOverflow` states that no queue's flag is set. Every run
+    of a document's module checks `NoOverflow`, so no run counts a step the runtime refuses (`capacity-exceeded`). The
+    capacities are constants of the flat module, `QueueCapacity` and `DelayedCapacity`, which each run's configuration
+    gives, and an `ASSUME` holds each at most its slots. The slots are fixed when the module is written
+    (`sce-codegen model --queue-slots N --delayed-slots M`; a model's `queue_slots` and `delayed_slots` in
+    `docs/formal/quantities.json`), at most the document's capacity (its `sce:capacity`, else the runtime's 64 events
+    and 32 delayed sends; ADR 0076), and the generator refuses more, or none. The width of a record is the module's,
+    and a symbolic run's cost grows with it: at 64 and 32 slots Apalache ran out of heap on the W3C flat modules, and a
+    capacity a run's constant gives cannot narrow a record the module declares. So the slots are an input of the
+    generator, and the capacity an input of the run.
+
+    A small capacity judges the runtime's by a cutoff. Let every state a run reaches at capacity B hold
+    `NoOverflow`. No step of that space then takes a push past B, so none takes a push past any C at least B, and
+    from the same initial state the steps at C are the steps at B; by induction on the length of a behaviour, the
+    states reachable at C are those reachable at B, each slot past B holding `NoEvent`. Every property a run checks
+    at B therefore holds at the document's own capacity, the only one the runtime runs, and every W3C run, TLC's
+    among them, runs at B: a run at the runtime's capacity adds no state, and would read a module of 64 slots that
+    Apalache, reading the same module, cannot. The argument is direct, an induction over the steps of the space the
+    run explored; it is neither Wolper's data independence (1986), which is of a domain of values a program only
+    copies, nor Emerson and Kahlon's cutoffs (2000), which are of the number of copies of a process, and neither is
+    cited for it. The cutoff of a document is the least B at which its run holds `NoOverflow`. A run at a capacity
+    one below shows the cutoff is the least: each W3C model has, beside its runs at B, one run at one event fewer and
+    one at one delayed send fewer, each expected to violate `NoOverflow`, and their promise runs are expected broken,
+    since there the flat module's queue is the reference's cut short and `Agrees` fails, which TLC reports as an
+    invariant violated (status 12), not a property. A capacity of 0 is no cutoff: `Agrees` fails in the first state
+    of each W3C document, whose start queues an event.
+
+    The cutoffs, read from the documents. `W3CTest388` (`test388.scxml`) raises one event at each entry and takes it
+    before the next, and sends one delayed event, the timeout: B is 1 event and 1 delayed send. `W3CTest570`
+    (`test570.scxml`) raises `e1` and `e2` entering `p0`; taking `e1` enters `p0s1`'s final state and queues
+    `done.state.p0s1` behind `e2`, and taking `e2` enters `p0s2`'s final state and queues `done.state.p0s2` and
+    `done.state.p0` behind it, three events; it sends one delayed timeout: B is 3 events and 1 delayed send.
+    `W3CTest403c` (`test403c.scxml`) raises `event1` entering `s0` and `event2` only in taking it, one held at a
+    time, and sends one delayed timeout: B is 1 and 1. A static bound of the internal queue
+    (`sce-build/src/internal_queue_bound.rs`) could give B where a document is too large to read; until a step uses
+    it, B is a number a model states and its runs below it check. Apalache's run reads the capacities of its partner
+    TLC run, since their constants are equal (item 12); where the module Apalache reads defines `NoOverflow`, the
+    judge refuses a symbolic run whose partner does not check it, so Apalache is never given a capacity at which no
+    TLC run found every queue within it.
 
 ## Sources
 
