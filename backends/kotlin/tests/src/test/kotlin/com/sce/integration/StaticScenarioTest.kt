@@ -38,6 +38,7 @@ import com.sce.integration.static_datamodel.static_child_host_hybrid.StaticChild
 import com.sce.integration.static_datamodel.static_child_mesh.StaticChildMeshStateMachine
 import com.sce.integration.static_datamodel.static_composed_content.StaticComposedContentStateMachine
 import com.sce.integration.static_datamodel.static_composed_payload.StaticComposedPayloadStateMachine
+import com.sce.integration.static_datamodel.static_composed_relay.StaticComposedRelayStateMachine
 import com.sce.integration.static_datamodel.static_counter.StaticCounterStateMachine
 import com.sce.integration.static_datamodel.static_donedata.StaticDonedataStateMachine
 import com.sce.integration.static_datamodel.static_donedata_content.StaticDonedataContentStateMachine
@@ -1815,6 +1816,27 @@ class StaticScenarioTest {
         try {
             replay(
                 scenario("static_composed_content"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // A payload whose records and enum the statechart does not import is relayed
+    // whole by `_event.data`: they are known through the imports of the schema that
+    // holds them, and what comes back is what was sent (docs/adr/0086, section 1.8,
+    // as amended 2026-12-03).
+    @Test
+    fun staticComposedRelayRelaysARecordASchemaImportsWithoutAnImportOfItsOwn() {
+        val sm = StaticComposedRelayStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_composed_relay"),
                 send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
                 tick = { sm.tick() },
                 save = { sm.save() },

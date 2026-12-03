@@ -173,6 +173,7 @@
 #include "static_child_mesh_sm.h"
 #include "static_composed_content_sm.h"
 #include "static_composed_payload_sm.h"
+#include "static_composed_relay_sm.h"
 #include "static_counter_sm.h"
 #include "static_donedata_content_sm.h"
 #include "static_donedata_record_sm.h"
@@ -2186,6 +2187,26 @@ static const variable_t composed_content_variables[] = {
 STATIC_SCENARIO(static_composed_content, composed_content_states, composed_content_variables, NULL, no_lists,
                 no_records)
 
+// static_composed_relay: a payload whose records and enum the statechart does not
+// import is relayed whole by `_event.data` (docs/adr/0086, section 1.8, as amended
+// 2026-12-03): they are known through the imports of the schema that holds them,
+// and what comes back is what was sent.
+VARIABLE_READER(static_composed_relay, deliveries)
+VARIABLE_READER(static_composed_relay, item_count)
+VARIABLE_READER(static_composed_relay, tag_count)
+VARIABLE_READER(static_composed_relay, id_sum)
+VARIABLE_READER(static_composed_relay, level_count)
+VARIABLE_READER(static_composed_relay, refusals)
+static const name_value_t composed_relay_states[] = {
+    {"idle", STATIC_COMPOSED_RELAY_STATE_IDLE},
+};
+static const variable_t composed_relay_variables[] = {
+    {"deliveries", static_composed_relay_read_deliveries},   {"item_count", static_composed_relay_read_item_count},
+    {"tag_count", static_composed_relay_read_tag_count},     {"id_sum", static_composed_relay_read_id_sum},
+    {"level_count", static_composed_relay_read_level_count}, {"refusals", static_composed_relay_read_refusals},
+};
+STATIC_SCENARIO(static_composed_relay, composed_relay_states, composed_relay_variables, NULL, no_lists, no_records)
+
 // static_schema_revision: a delivery written against an earlier revision of a
 // schema that grew lacks the fields a later revision added, and takes their
 // defaults; a delivery that lacks a field of the first revision is refused, and a
@@ -4158,6 +4179,7 @@ int main(void) {
     bad |= static_payload_bytes_scenario("static_payload_bytes", 15);
     bad |= static_composed_payload_scenario("static_composed_payload", 16);
     bad |= static_composed_content_scenario("static_composed_content", 5);
+    bad |= static_composed_relay_scenario("static_composed_relay", 4);
     bad |= static_bytes_wire_scenario("static_bytes_wire", 8);
     bad |= static_donedata_scenario("static_donedata", 6);
     bad |= static_donedata_content_scenario("static_donedata_content", 3);

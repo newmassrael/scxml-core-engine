@@ -26,6 +26,7 @@ use tree::static_bytes_wire_sm::{StaticBytesWirePersist, StaticBytesWirePolicy};
 use tree::static_cancel_expr_sm::{StaticCancelExprPersist, StaticCancelExprPolicy};
 use tree::static_composed_content_sm::{StaticComposedContentPersist, StaticComposedContentPolicy};
 use tree::static_composed_payload_sm::{StaticComposedPayloadPersist, StaticComposedPayloadPolicy};
+use tree::static_composed_relay_sm::{StaticComposedRelayPersist, StaticComposedRelayPolicy};
 use tree::static_counter_sm::{StaticCounterPersist, StaticCounterPolicy};
 use tree::static_donedata_content_sm::{StaticDonedataContentPersist, StaticDonedataContentPolicy};
 use tree::static_donedata_record_sm::{StaticDonedataRecordPersist, StaticDonedataRecordPolicy};
@@ -586,6 +587,23 @@ fn static_composed_content_carries_a_record_whole_as_the_events_data() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_content.json"
+            ),
+        );
+    });
+}
+
+// A payload whose records and enum the statechart does not import is relayed whole
+// by `_event.data`: they are known through the imports of the schema that holds
+// them, and what comes back is what was sent (docs/adr/0086, section 1.8, as
+// amended 2026-12-03).
+#[test]
+fn static_composed_relay_relays_a_record_a_schema_imports_without_an_import_of_its_own() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticComposedRelayPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_relay.json"
             ),
         );
     });

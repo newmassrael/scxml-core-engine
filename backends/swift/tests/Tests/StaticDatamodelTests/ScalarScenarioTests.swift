@@ -1351,6 +1351,21 @@ private func composedContent() -> Machine {
     )
 }
 
+private func composedRelay() -> Machine {
+    let policy = StaticComposedRelayPolicy()
+    return drive(
+        policy,
+        variables: [
+            "deliveries": { integer(policy.deliveries) },
+            "item_count": { integer(policy.itemCount) },
+            "tag_count": { integer(policy.tagCount) },
+            "id_sum": { integer(policy.idSum) },
+            "level_count": { integer(policy.levelCount) },
+            "refusals": { integer(policy.refusals) },
+        ]
+    )
+}
+
 private func recordBytes() -> Machine {
     let policy = StaticRecordBytesPolicy()
     return drive(
@@ -1558,6 +1573,14 @@ private func recordBytes() -> Machine {
 // (docs/adr/0086, section 5.2, as amended 2026-12-03).
 @Test func aContentRecordIsCarriedWholeAsTheEventsData() {
     replay("static_composed_content", composedContent())
+}
+
+// A payload whose records and enum the statechart does not import is relayed whole
+// by `_event.data`: they are known through the imports of the schema that holds
+// them, and what comes back is what was sent (docs/adr/0086, section 1.8, as
+// amended 2026-12-03).
+@Test func aRecordASchemaImportsIsRelayedWithoutAnImportOfItsOwn() {
+    replay("static_composed_relay", composedRelay())
 }
 
 // A record holds a byte string, which a list copies with the record.

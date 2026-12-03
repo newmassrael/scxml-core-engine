@@ -640,6 +640,14 @@ def test_a_content_record_is_carried_whole_as_the_events_data() -> None:
     replay("static_composed_content")
 
 
+# A payload whose records and enum the statechart does not import is relayed whole
+# by `_event.data`: they are known through the imports of the schema that holds
+# them, and what comes back is what was sent (docs/adr/0086, section 1.8, as
+# amended 2026-12-03).
+def test_a_record_a_schema_imports_is_relayed_without_an_import_of_its_own() -> None:
+    replay("static_composed_relay")
+
+
 # An event's payload carries an enum field, the variant's declared name: a guard
 # compares it to a variant and an assignment stores it in a variable of the enum.
 def test_an_events_payload_carries_an_enum_field() -> None:

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A statechart that relays a payload whose records it does not import
+  (docs/adr/0086, section 1.8, as amended 2026-12-03): a type is resolved in the
+  scope of the document that declares it, so the records and the enum
+  event_batch.scxml holds are known through that schema's own imports, and a
+  statechart imports a document only for a name its own text writes.
+
+  It imports event_batch.scxml (batch.sent) and nothing else: neither
+  event_batch_item.scxml, the record each element of items is, nor
+  enum_signal_level.scxml, the enum of levels and of each item's level. The
+  first delivery of batch.sent is forwarded to the machine itself by
+  <content expr="_event.data"/>, and the delivery that comes back is measured as
+  static_composed_content measures one, each item read through the loop that
+  walks the list and through its index, so every out variable read from it is
+  what the first held.
+
+  It names no backend: which backends lower a composed value is listed once, in
+  docs/SCE_ACCEPTED_SUBSET.md section 2.15 ("Which backend lowers a composed
+  value"), and this comment says what the document holds and sends.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       initial="idle"
+       datamodel="sce-static"
+       name="static_composed_relay">
+  <sce:import kind="event-schema" src="event_batch.scxml" as="Batch"/>
+  <datamodel>
+    <data id="deliveries" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="item_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="tag_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="id_sum" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="level_count" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <!-- The first delivery: forwarded whole, as the data it arrived as. -->
+    <transition event="batch.sent" cond="deliveries === 0" type="internal">
+      <assign location="deliveries" expr="1"/>
+      <send event="batch.sent" target="#_internal">
+        <content expr="_event.data"/>
+      </send>
+    </transition>
+    <!-- The delivery that came back, measured. -->
+    <transition event="batch.sent" type="internal">
+      <assign location="deliveries" expr="deliveries + 1"/>
+      <assign location="item_count" expr="len(_event.data.items)"/>
+      <assign location="level_count" expr="len(_event.data.levels)"/>
+      <foreach array="_event.data.items" item="each" index="i">
+        <assign location="tag_count" expr="tag_count + len(each.tags)"/>
+        <assign location="id_sum" expr="id_sum + _event.data.items[i].id"/>
+      </foreach>
+    </transition>
+    <!-- A delivery outside its type is refused whole, and error.execution says
+         so once. -->
+    <transition event="error.execution" type="internal">
+      <assign location="refusals" expr="refusals + 1"/>
+    </transition>
+  </state>
+</scxml>

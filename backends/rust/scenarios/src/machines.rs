@@ -268,6 +268,7 @@ scenarios! {
     "static_child_mesh" => static_child_mesh_sm::{StaticChildMeshPolicy, StaticChildMeshPersist};
     "static_composed_content" => static_composed_content_sm::{StaticComposedContentPolicy, StaticComposedContentPersist};
     "static_composed_payload" => static_composed_payload_sm::{StaticComposedPayloadPolicy, StaticComposedPayloadPersist};
+    "static_composed_relay" => static_composed_relay_sm::{StaticComposedRelayPolicy, StaticComposedRelayPersist};
     "static_counter" => static_counter_sm::{StaticCounterPolicy, StaticCounterPersist};
     "static_counter_bound" => static_counter_sm::{StaticCounterPolicy, StaticCounterPersist};
     "static_donedata" => static_donedata_sm::{StaticDonedataPolicy, StaticDonedataPersist};

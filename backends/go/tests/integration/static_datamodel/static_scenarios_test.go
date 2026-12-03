@@ -48,6 +48,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_child_mesh"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_composed_content"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_composed_payload"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_composed_relay"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_counter"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_donedata"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_donedata_content"
@@ -1530,6 +1531,23 @@ func TestAContentRecordIsCarriedWholeAsTheEventsData(t *testing.T) {
 		"refusals":    func() any { return policy.Refusals() },
 		"row_id":      func() any { return policy.RowId() },
 		"tag_len":     func() any { return policy.TagLen() },
+	}))
+}
+
+// A payload whose records and enum the statechart does not import is relayed
+// whole by _event.data: they are known through the imports of the schema that
+// holds them, and what comes back is what was sent (docs/adr/0086, section 1.8,
+// as amended 2026-12-03).
+func TestARecordASchemaImportsIsRelayedWithoutAnImportOfItsOwn(t *testing.T) {
+	policy := static_composed_relay.NewStaticComposedRelayPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	replay(t, "static_composed_relay", drive[static_composed_relay.StaticComposedRelayState, static_composed_relay.StaticComposedRelayEvent](&policy, map[string]func() any{
+		"deliveries":  func() any { return policy.Deliveries() },
+		"item_count":  func() any { return policy.ItemCount() },
+		"tag_count":   func() any { return policy.TagCount() },
+		"id_sum":      func() any { return policy.IdSum() },
+		"level_count": func() any { return policy.LevelCount() },
+		"refusals":    func() any { return policy.Refusals() },
 	}))
 }
 
