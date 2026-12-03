@@ -5294,8 +5294,15 @@ impl<'a> Plan<'a> {
                 if over_arg.is_empty() { "" } else { "_in" }
             )
         };
+        // docs/adr/0180, D8: a write by the codec's table is one call of the
+        // runtime's entry point, inlined wherever it is called.
+        let inline = if self.input.table_route {
+            "#[inline(always)]"
+        } else {
+            "#[inline]"
+        };
         let mut out = format!(
-            "\x20   #[inline]\n\
+            "\x20   {inline}\n\
              \x20   fn {name}<K: SceSink>(&self, w: &mut K{params}{over_param}) -> {result} {{\n\
              \x20       {body}\n\
              \x20   }}\n"
@@ -5844,6 +5851,13 @@ impl<'a> Plan<'a> {
         let inputs = self.input_functions();
         let tag_of = self.tag_of_function();
         let result = self.write_result("K");
+        // docs/adr/0180, D8: the encode of a codec its table writes is one
+        // call of its form's write, inlined wherever it is called.
+        let encode_attr = if self.input.table_route {
+            "\x20   #[inline(always)]\n"
+        } else {
+            ""
+        };
         let assemble = |entries: &str| {
             format!(
             "/// The codec `{name}` itself: what writes a form of its value (its value,\n\
@@ -5859,6 +5873,7 @@ impl<'a> Plan<'a> {
              \x20   /// `{name}::encode` writes for it. A length, a count or a gate flag is\n\
              \x20   /// computed from what\n\
              {refused}\
+             {encode_attr}\
              \x20   pub fn encode_form<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K{params}) -> {result} {{\n\
              {encode}\
              \x20   }}\n\n\
@@ -6417,9 +6432,12 @@ impl<'a> Plan<'a> {
              \x20   /// (docs/adr/0171).\n"
         );
         if table {
+            // docs/adr/0180, D8: the arm's write by the codec's table is one
+            // call of the runtime's entry point, inlined wherever it is called.
             return format!(
                 "\n\
                  {doc}\
+                 \x20   #[inline(always)]\n\
                  {allow_encode}\
                  {cfg}\
                  \x20   pub fn encode_{name}<K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\

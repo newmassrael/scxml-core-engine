@@ -15273,16 +15273,19 @@ pub(crate) fn reject_mcu_only_codec(
 }
 
 /// The attribute of an entry point of a codec's body read, called from `sites`
-/// sites of the generated set (docs/adr/0137): always inlined where the build
-/// asks every body read inlined (`BodyReadForms::every`, docs/adr/0136), out
-/// of line where two sites or more call it, so the body is one function every
+/// sites of the generated set (docs/adr/0137): always inlined where the codec
+/// is read by its table (`table`), whose read is one call of an entry point of
+/// the runtime's, so no read of a table codec is a function of its own
+/// (docs/adr/0180, D8), and where the build asks every body read inlined
+/// (`BodyReadForms::every`, docs/adr/0136); out of line where two sites or
+/// more call it, so the body is one function every
 /// site calls, and none where one site or none does, which leaves the choice to
 /// the compiler: kept out of line, a body with one caller is a call frame and a
 /// function its caller cannot inline, and the copy it would spare does not
 /// exist. The sites of a body read on the build's hot path call its forms held
 /// in place and are not counted here (docs/adr/0140).
-fn body_read_attribute(every: bool, sites: u32) -> &'static str {
-    if every {
+fn body_read_attribute(table: bool, every: bool, sites: u32) -> &'static str {
+    if table || every {
         "#[inline(always)]"
     } else if sites >= 2 {
         "#[inline(never)]"
@@ -19083,21 +19086,6 @@ fn render_codec(
         // generated with views has a `{Codec}View`, which is what lets a
         // parent name the view of a body without knowing which kind it is.
         ctx.insert("emit_views".into(), emit_views.into());
-        // docs/adr/0137: the function a parent reads this codec's body through
-        // (an arm, an embedded body, a list's entry) is one function, out of
-        // line, where the set reads it from two sites or more, so it is not
-        // copied into each, and is the compiler's to place where it is read
-        // from one; `--inline-decode` asks it inlined (docs/adr/0136). The
-        // eager read and the view's are two functions, each read from its own
-        // sites.
-        ctx.insert(
-            "body_read_attr".into(),
-            body_read_attribute(body_read.every, body_read.entry.eager).into(),
-        );
-        ctx.insert(
-            "view_read_attr".into(),
-            body_read_attribute(body_read.every, body_read.entry.view).into(),
-        );
         // docs/adr/0140: every body is printed in its entry points above, which
         // read what it holds by their entry points; a body read on the build's
         // hot path is printed again, from the same text, in the forms held in
@@ -19119,6 +19107,18 @@ fn render_codec(
         let laid_out = matches!(layout, Some(Ok(_)));
         let table_route = laid_out && body_read.table;
         ctx.insert("table_route".into(), table_route.into());
+        // docs/adr/0137: the function a parent reads this codec's body through
+        // (an arm, an embedded body, a list's entry) is one function, out of
+        // line, where the set reads it from two sites or more, so it is not
+        // copied into each, and is the compiler's to place where it is read
+        // from one; `--inline-decode` asks it inlined (docs/adr/0136). The
+        // eager read and the view's are two functions, each read from its own
+        // sites. A read by the codec's table is one call of the runtime's
+        // entry point, inlined wherever it is called (docs/adr/0180, D8).
+        ctx.insert(
+            "body_read_attr".into(),
+            body_read_attribute(table_route, body_read.every, body_read.entry.eager).into(),
+        );
         // The refusals the table's write makes, which the interface records
         // as written where the table is the codec's encode (docs/adr/0065 §2).
         let table_refusals: &[(crate::forge::codec_totality::RefusalKind, String)] = match &layout {
@@ -19334,9 +19334,11 @@ fn render_codec(
         } else {
             None
         };
+        let view_table_route = view_layout.is_some() && body_read.table;
+        ctx.insert("view_table_route".into(), view_table_route.into());
         ctx.insert(
-            "view_table_route".into(),
-            (view_layout.is_some() && body_read.table).into(),
+            "view_read_attr".into(),
+            body_read_attribute(view_table_route, body_read.every, body_read.entry.view).into(),
         );
         if let Some(view) = view_layout {
             let (generics, frame, lends) = if codec_self_view_borrowed(m, imports) {

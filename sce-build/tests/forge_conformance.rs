@@ -4740,6 +4740,267 @@ fn a_set_with_hot_codecs_compiles_with_and_without_views() {
     }
 }
 
+/// The entry points of the runtime's interpreter over a codec's table
+/// (docs/adr/0180, D3): its reads and its writes, which hold the scan of every
+/// chain a table states.
+const TABLE_ENTRY_POINTS: [&str; 11] = [
+    "read",
+    "read_hooked",
+    "read_handed",
+    "read_in_place",
+    "read_in_place_handed",
+    "write",
+    "write_setting",
+    "write_total",
+    "write_total_setting",
+    "measure",
+    "measure_setting",
+];
+
+/// Where each call of an entry point of the interpreter over a codec's table
+/// ([`TABLE_ENTRY_POINTS`]) begins in `code`.
+fn table_entry_calls(code: &str) -> Vec<usize> {
+    let path = "::sce_forge_runtime::table::";
+    code.match_indices(path)
+        .filter(|(at, _)| {
+            let rest = &code[at + path.len()..];
+            TABLE_ENTRY_POINTS.iter().any(|name| {
+                rest.strip_prefix(name)
+                    .is_some_and(|after| after.starts_with('(') || after.starts_with("::<"))
+            })
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Which bytes of `code` are code: false for each byte of a comment, a string
+/// or a character literal, whose braces and words are none of the program's.
+fn code_bytes(code: &str) -> Vec<bool> {
+    let b = code.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut plain = vec![true; b.len()];
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
+                    i += 1;
+                }
+                i = (i + 2).min(b.len());
+            }
+            b'r' if (i == 0 || !ident(b[i - 1])) && matches!(b.get(i + 1), Some(b'"' | b'#')) => {
+                let mut j = i + 1;
+                while b.get(j) == Some(&b'#') {
+                    j += 1;
+                }
+                if b.get(j) != Some(&b'"') {
+                    // A raw identifier, `r#name`.
+                    i += 1;
+                    continue;
+                }
+                let close = format!("\"{}", "#".repeat(j - i - 1));
+                i = code[j + 1..]
+                    .find(&close)
+                    .map_or(b.len(), |at| j + 1 + at + close.len());
+            }
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i = (i + 1).min(b.len());
+            }
+            b'\'' if b.get(i + 1) == Some(&b'\\') => {
+                i += 2;
+                while i < b.len() && b[i] != b'\'' {
+                    i += 1;
+                }
+                i = (i + 1).min(b.len());
+            }
+            b'\'' if b.get(i + 2) == Some(&b'\'') => i += 3,
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        plain[start..i].fill(false);
+    }
+    plain
+}
+
+/// A function generated code defines, as [`functions_of`] finds it.
+struct GeneratedFn<'c> {
+    /// Its name.
+    name: &'c str,
+    /// The attributes on the lines right above its signature, each trimmed.
+    attributes: Vec<&'c str>,
+    /// Its body, from its opening brace to its closing one.
+    body: core::ops::Range<usize>,
+}
+
+/// Every function `code` defines with a body, a method of an impl among them;
+/// a declaration of a trait's, which has none, is not one.
+fn functions_of(code: &str) -> Vec<GeneratedFn<'_>> {
+    let b = code.as_bytes();
+    let plain = code_bytes(code);
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    for (at, _) in code.match_indices("fn ") {
+        if !plain[at] || (at > 0 && ident(b[at - 1])) {
+            continue;
+        }
+        let name_at = at + 3;
+        let name_len = code[name_at..].bytes().take_while(|&c| ident(c)).count();
+        if name_len == 0 {
+            continue;
+        }
+        // The signature ends at its body's brace or, for a declaration, at
+        // its semicolon, outside every parenthesis, bracket and angle bracket.
+        let mut depth = 0usize;
+        let mut open = None;
+        for (j, (&c, &is_code)) in b.iter().zip(&plain).enumerate().skip(name_at + name_len) {
+            if !is_code {
+                continue;
+            }
+            match c {
+                b'(' | b'[' | b'<' => depth += 1,
+                b'>' if b[j - 1] == b'-' => {}
+                b')' | b']' | b'>' => depth = depth.saturating_sub(1),
+                b';' if depth == 0 => break,
+                b'{' if depth == 0 => {
+                    open = Some(j);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open else {
+            continue;
+        };
+        let mut braces = 0usize;
+        let mut close = b.len();
+        for (j, (&c, &is_code)) in b.iter().zip(&plain).enumerate().skip(open) {
+            if !is_code {
+                continue;
+            }
+            match c {
+                b'{' => braces += 1,
+                b'}' => {
+                    braces -= 1;
+                    if braces == 0 {
+                        close = j + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let line_start = code[..at].rfind('\n').map_or(0, |n| n + 1);
+        let attributes = code[..line_start]
+            .lines()
+            .rev()
+            .map(str::trim)
+            .take_while(|line| line.starts_with("#[") || line.starts_with("//"))
+            .filter(|line| line.starts_with("#["))
+            .collect();
+        out.push(GeneratedFn {
+            name: &code[name_at..name_at + name_len],
+            attributes,
+            body: open..close,
+        });
+    }
+    out
+}
+
+/// What no hot body holds (docs/adr/0180, D8, which keeps docs/adr/0155 section
+/// 6): in each set generated with a codec named hot and its cold codecs as
+/// tables ([`HOT_SETS`]), no hot codec and no form held in place calls the
+/// runtime's interpreter over a table, whose reads and writes hold the scan of
+/// every chain a table states; and every function that does call it, the read,
+/// the read in place, the view's read, each form's write, a profile's read and
+/// write, an arm's entry, holds one call of one entry point and is
+/// `#[inline(always)]`, so no read or write of a table codec is a symbol of its
+/// own. A view's scan of a chain by its rule as data (`walk_chain_with`,
+/// docs/adr/0173 decision 4) is no call of the interpreter: a hot view scans
+/// its chains by it, held in place.
+#[test]
+fn no_hot_body_calls_a_table_and_a_table_codec_is_one_call_held_in_place() {
+    let mut table_calls = 0usize;
+    for case in &HOT_SETS {
+        let named = case.named;
+        let files = generate_hot_set_with(
+            case,
+            &[named],
+            sce_build::forge::body_reads::ColdCodecs::Tables,
+        );
+        for (file, code) in &files {
+            let calls = table_entry_calls(code);
+            let hot = [named, case.child]
+                .into_iter()
+                .any(|codec| file.starts_with(codec));
+            assert!(
+                !hot || calls.is_empty(),
+                "{file}, a hot codec of the set of {named}, calls the interpreter over a \
+                 table:\n{code}"
+            );
+            let functions = functions_of(code);
+            let mut held: Vec<usize> = vec![0; functions.len()];
+            for call in calls {
+                // The innermost function whose body holds the call.
+                let within = functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.body.contains(&call))
+                    .max_by_key(|(_, f)| f.body.start)
+                    .map(|(at, _)| at)
+                    .unwrap_or_else(|| {
+                        panic!("{file}: a call of the interpreter is in no function:\n{code}")
+                    });
+                held[within] += 1;
+            }
+            for (function, calls) in functions.iter().zip(held) {
+                if calls == 0 {
+                    continue;
+                }
+                let body = &code[function.body.clone()];
+                assert!(
+                    !function.name.ends_with("_inline"),
+                    "{file}: `{}`, a form held in place, calls the interpreter over a \
+                     table:\n{body}",
+                    function.name
+                );
+                assert_eq!(
+                    calls, 1,
+                    "{file}: `{}` calls the interpreter over a table more than once:\n{body}",
+                    function.name
+                );
+                assert!(
+                    function.attributes.contains(&"#[inline(always)]"),
+                    "{file}: `{}`, one call of the interpreter over a table, is not \
+                     `#[inline(always)]` ({:?}):\n{body}",
+                    function.name,
+                    function.attributes
+                );
+                table_calls += 1;
+            }
+        }
+    }
+    assert!(
+        table_calls > 0,
+        "no function of a hot set calls the interpreter over a table, so none was held to D8"
+    );
+}
+
 /// A cold codec decodes what a hot read decodes and refuses what it refuses: the
 /// request family generated with the put named hot reads the delete, the query
 /// and the key expression off the hot path, each frame decodes to the value

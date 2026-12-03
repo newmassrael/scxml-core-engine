@@ -585,8 +585,9 @@ fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
     );
 
     // The ZInt extension is cold and read by the runtime's one interpreter over
-    // the table of its value's layout (docs/adr/0180, D3); its one call is
-    // placed by its sites as any body read.
+    // the table of its value's layout (docs/adr/0180, D3); its read is one call
+    // of the interpreter's entry point, held in place wherever it is called,
+    // whatever its sites (docs/adr/0180, D8).
     let code = rust_with("codec_zenoh_ext_zint", &options);
     let (before, body) = eager_body_read("codec_zenoh_ext_zint", &code);
     assert!(
@@ -594,8 +595,9 @@ fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
         "codec_zenoh_ext_zint is cold and not read by its table:\n{body}"
     );
     assert_eq!(
-        before, "#[inline(never)]",
-        "codec_zenoh_ext_zint is not hot and its read of two sites is not out of line:\n{body}"
+        before, "#[inline(always)]",
+        "codec_zenoh_ext_zint is read by its table and its read, one call of the \
+         interpreter, is not held in place:\n{body}"
     );
 }
 
