@@ -472,16 +472,13 @@ impl NamedUse {
 /// none of them (an import a unit does not name is an unused import, refused
 /// under `-D warnings`). What a unit imports is read off what it names, so a
 /// form of it that prints less, a view its table reads, which prints no read of
-/// its lists, imports less. A comment names nothing.
+/// its lists, imports less. A comment names nothing, and an import names
+/// nothing either: the line that brings a name in is no use of it.
 pub(super) fn keep_named_uses(text: String, uses: &[NamedUse]) -> String {
     if uses.is_empty() {
         return text;
     }
-    let code: String = text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let code = naming_code(&text);
     let mut kept = text;
     let mut printed = std::collections::BTreeSet::new();
     for named in uses {
@@ -503,6 +500,33 @@ pub(super) fn keep_named_uses(text: String, uses: &[NamedUse]) -> String {
         kept = kept.replacen(&format!("{stmt}\n"), &line, 1);
     }
     kept
+}
+
+/// The lines of the rendered unit `text` that may name a name: neither a
+/// comment nor an import, whatever its visibility and however many lines it
+/// takes up to its `;`.
+fn naming_code(text: &str) -> String {
+    let mut code = Vec::new();
+    let mut in_import = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if !in_import {
+            let item = match trimmed.strip_prefix("pub") {
+                Some(rest) if rest.starts_with('(') => rest
+                    .split_once(')')
+                    .map_or("", |(_, item)| item.trim_start()),
+                Some(rest) if rest.starts_with(' ') => rest.trim_start(),
+                _ => trimmed,
+            };
+            in_import = item.starts_with("use ");
+        }
+        if in_import {
+            in_import = !trimmed.trim_end().ends_with(';');
+        } else if !trimmed.starts_with("//") {
+            code.push(line);
+        }
+    }
+    code.join("\n")
 }
 
 /// A list of a view, as [`list_walk`] prints how it reads its entries.
@@ -1929,5 +1953,46 @@ mod tests {
         );
         assert!(!printed.contains("TableType"), "{printed}");
         assert!(!printed.contains("as_view::<"), "{printed}");
+    }
+
+    /// A use line is kept where the unit's code names what it brings in, and
+    /// a use line is no code: a name the unit's import alone spells, as a
+    /// unit whose lists its table reads spells the runtime's list, is
+    /// removed from the line, and a line that brings in nothing named goes.
+    #[test]
+    fn an_import_is_no_use_of_the_name_it_brings_in() {
+        let uses = [
+            NamedUse {
+                gate: String::new(),
+                path: "sce_forge_runtime::codec".to_string(),
+                names: vec!["Bounded".to_string(), "ListView".to_string()],
+            },
+            NamedUse {
+                gate: "#[cfg(feature = \"entry\")]".to_string(),
+                path: "super::entry".to_string(),
+                names: vec!["EntryView".to_string()],
+            },
+        ];
+        let unit = |body: &str| -> String {
+            format!(
+                "{}\n{}\npub use super::other::{{\n    ListView as Other,\n}};\n// ListView, EntryView\n{body}\n",
+                uses[0].stmt(),
+                uses[1].stmt()
+            )
+        };
+        let tabled = keep_named_uses(unit("pub type Data = Bounded<u8, 4>;"), &uses);
+        assert!(
+            tabled.contains("use sce_forge_runtime::codec::Bounded;\n"),
+            "{tabled}"
+        );
+        assert!(!tabled.contains("{Bounded, ListView}"), "{tabled}");
+        assert!(!tabled.contains("use super::entry::EntryView;"), "{tabled}");
+        assert!(!tabled.contains("feature = \"entry\""), "{tabled}");
+        let printed = keep_named_uses(
+            unit("pub type Data<'a> = Bounded<ListView<'a, EntryView, 0>, 4>;"),
+            &uses,
+        );
+        assert!(printed.contains(&uses[0].stmt()), "{printed}");
+        assert!(printed.contains(&uses[1].stmt()), "{printed}");
     }
 }
