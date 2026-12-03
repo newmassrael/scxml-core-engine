@@ -1042,6 +1042,20 @@
           "invariant": "NeverFails",
           "without": "RunToCompletion",
           "promise": "broken"
+        },
+        {
+          "config": "W3CTest388_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "W3CTest388_below_delayed_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of delayed sends of 0, one below the cutoff of 1 they are held at",
+          "promise": "broken"
         }
       ]
     },
@@ -1128,6 +1142,20 @@
           "invariant": "NeverFails",
           "without": "RunToCompletion",
           "promise": "broken"
+        },
+        {
+          "config": "W3CTest570_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 2, one below the cutoff of 3 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "W3CTest570_below_delayed_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of delayed sends of 0, one below the cutoff of 1 they are held at",
+          "promise": "broken"
         }
       ]
     },
@@ -1197,6 +1225,20 @@
           "expect": "violates",
           "invariant": "NeverFails",
           "without": "RunToCompletion",
+          "promise": "broken"
+        },
+        {
+          "config": "W3CTest403c_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "W3CTest403c_below_delayed_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of delayed sends of 0, one below the cutoff of 1 they are held at",
           "promise": "broken"
         }
       ]
