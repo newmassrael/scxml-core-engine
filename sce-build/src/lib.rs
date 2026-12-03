@@ -6220,13 +6220,23 @@ pub fn compile_forge_from_parsed(
     // `forge::import_use`.
     let mut named = forge::import_use::named_aliases(document, &parsed.cycles, &parsed.imports)
         .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-    // A union local of an algorithm names, beside its union, the record of the
-    // case it builds (docs/adr/0092, section 6.1 item 5): no expression spells
-    // that record, and a backend names its type where it builds the case, so
-    // the record is read from the union's cases, which only the enriched
-    // imports hold.
+    // A record parameter or local whose list field holds records reads each
+    // element as a record of the algorithm's own import of its schema
+    // (docs/adr/0086, section 7.3): the import is held, and, where no
+    // expression names it too, no generated line spells it either.
+    let mut listed_only = BTreeSet::new();
     if let forge::model::ForgeDocument::Algorithm(m) = document {
+        // A union local of an algorithm names, beside its union, the record of
+        // the case it builds (docs/adr/0092, section 6.1 item 5): no expression
+        // spells that record, and a backend names its type where it builds the
+        // case, so the record is read from the union's cases, which only the
+        // enriched imports hold.
         named.extend(forge::algorithm_union::built_case_records(m, &import_ctx));
+        listed_only = forge::generator::listed_element_records(m, &import_ctx)
+            .into_iter()
+            .filter(|alias| !named.contains(alias))
+            .collect();
+        named.extend(listed_only.iter().cloned());
     }
     // A codec a known arm holds in place of its body (docs/adr/0100 §1.2) is
     // named by the arm, through the plan, and rendered as an import of its own.
@@ -6235,7 +6245,8 @@ pub fn compile_forge_from_parsed(
     // ... and names an enum it may name only as the tag of such a local, which
     // the renderer judges the tag's literal against and no generated line
     // spells: the local is built as a case of the union's own unit, which
-    // names its tag's enum itself (`ImportContext::tag_only`).
+    // names its tag's enum itself. Neither it nor a record held only as a
+    // list's element is spelled (`ImportContext::unspelled`).
     if let forge::model::ForgeDocument::Algorithm(_) = document {
         let scope = forge::generator::import_type_scope(&import_ctx);
         let union_tag = |alias: &str| scope.unions.get(alias).map(|union| union.tag.clone());
@@ -6247,7 +6258,7 @@ pub fn compile_forge_from_parsed(
         )
         .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         for imp in import_ctx.iter_mut() {
-            imp.tag_only = tag_only.contains(&imp.alias);
+            imp.unspelled = tag_only.contains(&imp.alias) || listed_only.contains(&imp.alias);
         }
     }
 
