@@ -4,8 +4,8 @@
 //! The one runner of TLC (docs/adr/0146, D4): a module, a configuration, the
 //! workers and memory the judge was given and, when asked, the state graph TLC
 //! writes. Every level that runs TLC runs it here, and its answer is read
-//! here: the exit status, the count of distinct states, the invariant it names
-//! violated, and the graph.
+//! here: the exit status, the count of distinct states, the depth of its
+//! search, the invariant it names violated, and the graph.
 //!
 //! The workers are a count, never TLC's `auto`: a judge is given a share of a
 //! machine (a build machine's grant, a hosted runner's processors), and TLC's
@@ -96,6 +96,11 @@ impl Answer {
     pub fn distinct_states(&self) -> Option<u64> {
         distinct_states(&self.output)
     }
+
+    /// The depth of the complete search TLC reported.
+    pub fn search_depth(&self) -> Option<u64> {
+        search_depth(&self.output)
+    }
 }
 
 /// The last count of distinct states in a TLC report: the digits before each
@@ -108,6 +113,24 @@ pub fn distinct_states(output: &str) -> Option<u64> {
             let before = &output[..at];
             let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
             before[at - digits..].parse().ok()
+        })
+        .last()
+}
+
+/// The last depth of a complete search in a TLC report: the digits of each
+/// "The depth of the complete state graph search is N.", which TLC prints
+/// after a search that explored every reachable state. TLC numbers an
+/// initial state 1 and a state first reached by a step from a state of depth
+/// n with n + 1, so every reachable state is the last of a behaviour from an
+/// initial state of at most N - 1 steps.
+pub fn search_depth(output: &str) -> Option<u64> {
+    const SAID: &str = "The depth of the complete state graph search is ";
+    output
+        .match_indices(SAID)
+        .filter_map(|(at, _)| {
+            let after = &output[at + SAID.len()..];
+            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            after[..digits].parse().ok()
         })
         .last()
 }
@@ -889,6 +912,48 @@ Finished in 01s at (2026-12-02 18:27:22)";
             Some(9)
         );
         assert_eq!(distinct_states("nothing"), None);
+    }
+
+    /// Turns red if the depth is read from anything but the line TLC prints
+    /// after a complete search, if a report without it is given a depth, or
+    /// if the digits of another count are taken for it.
+    #[test]
+    fn the_depth_of_the_complete_search_is_read() {
+        let held = "Model checking completed. No error has been found.\n\
+                    40 states generated, 17 distinct states found, 0 states left on queue.\n\
+                    The depth of the complete state graph search is 9.\n\
+                    The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).\n\
+                    Finished in 01s";
+        assert_eq!(search_depth(held), Some(9));
+        assert_eq!(
+            search_depth("The depth of the complete state graph search is 1."),
+            Some(1)
+        );
+        assert_eq!(
+            search_depth(
+                "The depth of the complete state graph search is 3.\n\
+                 The depth of the complete state graph search is 12."
+            ),
+            Some(12)
+        );
+        assert_eq!(
+            search_depth("40 states generated, 17 distinct states found, 0 states left on queue."),
+            None
+        );
+        assert_eq!(
+            search_depth("The depth of the complete state graph search is ."),
+            None
+        );
+        assert_eq!(search_depth("nothing"), None);
+        let answer = Answer {
+            status: HOLDS,
+            output: held.to_string(),
+            graph: None,
+        };
+        assert_eq!(
+            (answer.distinct_states(), answer.search_depth()),
+            (Some(17), Some(9))
+        );
     }
 
     #[test]
