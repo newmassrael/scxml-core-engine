@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 732d060b7135df006adbef19d49be8c2482bd976ccc5601cd9fe50e5413f443b
+// source-hash: 926e95b45416823c70a7329d32930ddb1f1a67e5352f024e0289b6a435c93b38
 // source: sce:std/lift/refusal_code.scxml
-// SCE-MAP: refusal_code.scxml:45 :: _forge_body
+// SCE-MAP: refusal_code.scxml:51 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -29,6 +29,7 @@ public enum RefusalCode: UInt8, CaseIterable, Sendable {
     case notByteText = 12
     case nulInText = 13
     case tooFew = 14
+    case unexpected = 17
     case notInLanguage = 19
 
     /// The name the enum document declares for the value.
@@ -48,6 +49,7 @@ public enum RefusalCode: UInt8, CaseIterable, Sendable {
         case .notByteText: return "notByteText"
         case .nulInText: return "nulInText"
         case .tooFew: return "tooFew"
+        case .unexpected: return "unexpected"
         case .notInLanguage: return "notInLanguage"
         }
     }
@@ -80,6 +82,7 @@ public enum RefusalCode: UInt8, CaseIterable, Sendable {
         case "notByteText": self = .notByteText
         case "nulInText": self = .nulInText
         case "tooFew": self = .tooFew
+        case "unexpected": self = .unexpected
         case "notInLanguage": self = .notInLanguage
         default: return nil
         }
@@ -89,11 +92,11 @@ public enum RefusalCode: UInt8, CaseIterable, Sendable {
 extension RefusalCode {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x732d060b7135df00
+    public static let sceDocumentDigest: UInt64 = 0x926e95b45416823c
 }
 
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_RefusalCode_732d060b7135df00 {}
+public enum SceDocumentDigest_RefusalCode_926e95b45416823c {}

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b9cf8ab4aedddf4c85b257f922f98270afc307e943dfaa8b8203f41011f5b21b
+// source-hash: f886bdeaf7d5b8231db83bbde000ac581bdb2c4845f71763c544d277d9f96aa8
 // source: static_lift.scxml
 
 
@@ -433,6 +433,7 @@ const (
 	StaticLiftRefusalCodeEnumNotByteText StaticLiftRefusalCodeEnum = 12
 	StaticLiftRefusalCodeEnumNulInText StaticLiftRefusalCodeEnum = 13
 	StaticLiftRefusalCodeEnumTooFew StaticLiftRefusalCodeEnum = 14
+	StaticLiftRefusalCodeEnumUnexpected StaticLiftRefusalCodeEnum = 17
 	StaticLiftRefusalCodeEnumNotInLanguage StaticLiftRefusalCodeEnum = 19
 )
 
@@ -467,6 +468,8 @@ func (v StaticLiftRefusalCodeEnum) String() string {
 		return "nulInText"
 	case StaticLiftRefusalCodeEnumTooFew:
 		return "tooFew"
+	case StaticLiftRefusalCodeEnumUnexpected:
+		return "unexpected"
 	case StaticLiftRefusalCodeEnumNotInLanguage:
 		return "notInLanguage"
 	}
@@ -482,7 +485,7 @@ func (v StaticLiftRefusalCodeEnum) ToUnderlying() uint8 {
 // value for a number no variant declares.
 func StaticLiftRefusalCodeEnumFromUnderlying(raw uint8) optional.Of[StaticLiftRefusalCodeEnum] {
 	switch raw {
-	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19:
+	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 19:
 		return optional.Some(StaticLiftRefusalCodeEnum(raw))
 	}
 	return optional.None[StaticLiftRefusalCodeEnum]()
@@ -528,6 +531,8 @@ func StaticLiftRefusalCodeEnumFromSaved(value any, what string) (StaticLiftRefus
 		return StaticLiftRefusalCodeEnumNulInText, nil
 	case "tooFew":
 		return StaticLiftRefusalCodeEnumTooFew, nil
+	case "unexpected":
+		return StaticLiftRefusalCodeEnumUnexpected, nil
 	case "notInLanguage":
 		return StaticLiftRefusalCodeEnumNotInLanguage, nil
 	}
@@ -539,6 +544,7 @@ type StaticLiftLiftRefusalRecord struct {
 	code StaticLiftRefusalCodeEnum
 	path string
 	bound optional.Of[uint32]
+	offset optional.Of[uint32]
 }
 
 // Code reports the `code` field.
@@ -556,12 +562,18 @@ func (r StaticLiftLiftRefusalRecord) Bound() optional.Of[uint32] {
 	return r.bound
 }
 
+// Offset reports the `offset` field.
+func (r StaticLiftLiftRefusalRecord) Offset() optional.Of[uint32] {
+	return r.offset
+}
+
 // ToSaved is this value as a saved state writes it.
 func (r StaticLiftLiftRefusalRecord) ToSaved() any {
 	saved := sce.NewJSONObject()
 	saved.Set("code", (func(v StaticLiftRefusalCodeEnum) any { return v.ToSaved() })(r.code))
 	saved.Set("path", (sce.SavedWriteString)(r.path))
 	saved.Set("bound", optional.Wire(r.bound, sce.SavedWriteUint32))
+	saved.Set("offset", optional.Wire(r.offset, sce.SavedWriteUint32))
 	return saved
 }
 
@@ -592,6 +604,15 @@ func StaticLiftLiftRefusalRecordFromSaved(value any, what string) (StaticLiftLif
 			return record, err
 		}
 		if record.bound, err = sce.SavedReadOptional(saved, what + ".bound", sce.SavedReadUint32, optional.None[uint32], optional.Some[uint32]); err != nil {
+			return record, err
+		}
+	}
+	{
+		saved, err := sce.SavedField(value, what, "offset")
+		if err != nil {
+			return record, err
+		}
+		if record.offset, err = sce.SavedReadOptional(saved, what + ".offset", sce.SavedReadUint32, optional.None[uint32], optional.Some[uint32]); err != nil {
 			return record, err
 		}
 	}
@@ -652,9 +673,10 @@ var StaticLiftSavedShape = sce.SavedShape{
 		},
 		{
 			Event:     "lift.refusal",
-			Revision:  1,
-			Revisions: []string{},
+			Revision:  2,
+			Revisions: []string{"8cc96edd1709cbacc74ea9668ef41c3402e820ee8c724d2c5ff4f9ae1ec04a6d"},
 			Added: []sce.AddedField{
+				{ID: "offset", Since: 2, Default: "null"},
 			},
 			Widened: []sce.WidenedField{
 			},
@@ -676,9 +698,10 @@ var StaticLiftSavedShape = sce.SavedShape{
 		},
 		{
 			Key:       "enum:sce:std/lift/refusal_code.scxml",
-			Revision:  2,
-			Revisions: []string{"b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d"},
+			Revision:  3,
+			Revisions: []string{"b4935f9612f4dfaf14e9fc10ed6a5cc06f3223fdb98661f1d0f14401e234dd8d", "c966ef7ae04d0cc14540eae465666a26367e5444427d81cd771df7fbf9563dac"},
 			Added: []sce.AddedVariant{
+				{Name: "unexpected", Since: 3},
 				{Name: "notInLanguage", Since: 2},
 			},
 			Holders: []sce.EnumHolder{
@@ -1436,7 +1459,7 @@ func (p *StaticLiftPolicy) ExecuteTransitionContent(source StaticLiftState, tran
 
 	// docs/adr/0087: <sce:lift text="_event.data.text" schema="Answer">
 
-	if sceLifted, sceRefusal := sce.LiftRecord(p.pendingTextGivenPayload.text, "Answer", 1, 256, "{\"priority\":3}", func(r sce.PayloadRecord) (StaticLiftAnswerRecord, error) { sceField0, err := sce.LiftField(r, "id", sce.ValueUnsigned[uint32]); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField1, err := sce.LiftField(r, "amount", sce.ValueSigned64); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField2, err := sce.LiftField(r, "title", func(v sce.PayloadValue) (string, error) { return v.Text(16) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField3, err := sce.LiftField(r, "kind", func(v sce.PayloadValue) (StaticLiftEnumLiftKindEnum, error) { name, err := v.Name(); if err != nil { return 0, err }; switch name { case "meeting": return StaticLiftEnumLiftKindEnumMeeting, nil; case "task": return StaticLiftEnumLiftKindEnumTask, nil; }; return 0, v.UnknownVariant(name, "enum_lift_kind") }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField4, err := sce.LiftField(r, "note", func(v sce.PayloadValue) (optional.Of[string], error) { return optional.Read(v, func(v sce.PayloadValue) (string, error) { return v.Text(8) }) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField5, err := sce.LiftField(r, "tag", func(v sce.PayloadValue) ([]byte, error) { return v.Bytes(4) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField6, err := sce.LiftField(r, "priority", sce.ValueUnsigned[uint8]); if err != nil { return StaticLiftAnswerRecord{}, err }; return StaticLiftAnswerRecord{id: sceField0, amount: sceField1, title: sceField2, kind: sceField3, note: sceField4, tag: sceField5, priority: sceField6}, nil }); sceRefusal == nil { p.vAnswer = optional.Some[StaticLiftAnswerRecord](sceLifted); p.vWhy = optional.None[StaticLiftLiftRefusalRecord]() } else { p.vWhy = optional.Some[StaticLiftLiftRefusalRecord](StaticLiftLiftRefusalRecord{code: func() StaticLiftRefusalCodeEnum { switch sceRefusal.Code() { case 1: return StaticLiftRefusalCodeEnumNotJson; case 2: return StaticLiftRefusalCodeEnumNotObject; case 3: return StaticLiftRefusalCodeEnumTooDeep; case 4: return StaticLiftRefusalCodeEnumMissing; case 5: return StaticLiftRefusalCodeEnumNullNotOptional; case 6: return StaticLiftRefusalCodeEnumWrongKind; case 7: return StaticLiftRefusalCodeEnumBadNumber; case 8: return StaticLiftRefusalCodeEnumOutOfRange; case 9: return StaticLiftRefusalCodeEnumTooLong; case 10: return StaticLiftRefusalCodeEnumTooMany; case 11: return StaticLiftRefusalCodeEnumUnknownVariant; case 12: return StaticLiftRefusalCodeEnumNotByteText; case 13: return StaticLiftRefusalCodeEnumNulInText; case 14: return StaticLiftRefusalCodeEnumTooFew; case 19: return StaticLiftRefusalCodeEnumNotInLanguage; }; return StaticLiftRefusalCodeEnumNotJson }(), path: sceRefusal.Pointer(), bound: func() optional.Of[uint32] { if sceBound, ok := sceRefusal.Bound(); ok { return optional.Some[uint32](sceBound) }; return optional.None[uint32]() }()}) }
+	if sceLifted, sceRefusal := sce.LiftRecord(p.pendingTextGivenPayload.text, "Answer", 1, 256, "{\"priority\":3}", func(r sce.PayloadRecord) (StaticLiftAnswerRecord, error) { sceField0, err := sce.LiftField(r, "id", sce.ValueUnsigned[uint32]); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField1, err := sce.LiftField(r, "amount", sce.ValueSigned64); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField2, err := sce.LiftField(r, "title", func(v sce.PayloadValue) (string, error) { return v.Text(16) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField3, err := sce.LiftField(r, "kind", func(v sce.PayloadValue) (StaticLiftEnumLiftKindEnum, error) { name, err := v.Name(); if err != nil { return 0, err }; switch name { case "meeting": return StaticLiftEnumLiftKindEnumMeeting, nil; case "task": return StaticLiftEnumLiftKindEnumTask, nil; }; return 0, v.UnknownVariant(name, "enum_lift_kind") }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField4, err := sce.LiftField(r, "note", func(v sce.PayloadValue) (optional.Of[string], error) { return optional.Read(v, func(v sce.PayloadValue) (string, error) { return v.Text(8) }) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField5, err := sce.LiftField(r, "tag", func(v sce.PayloadValue) ([]byte, error) { return v.Bytes(4) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField6, err := sce.LiftField(r, "priority", sce.ValueUnsigned[uint8]); if err != nil { return StaticLiftAnswerRecord{}, err }; return StaticLiftAnswerRecord{id: sceField0, amount: sceField1, title: sceField2, kind: sceField3, note: sceField4, tag: sceField5, priority: sceField6}, nil }); sceRefusal == nil { p.vAnswer = optional.Some[StaticLiftAnswerRecord](sceLifted); p.vWhy = optional.None[StaticLiftLiftRefusalRecord]() } else { p.vWhy = optional.Some[StaticLiftLiftRefusalRecord](StaticLiftLiftRefusalRecord{code: func() StaticLiftRefusalCodeEnum { switch sceRefusal.Code() { case 1: return StaticLiftRefusalCodeEnumNotJson; case 2: return StaticLiftRefusalCodeEnumNotObject; case 3: return StaticLiftRefusalCodeEnumTooDeep; case 4: return StaticLiftRefusalCodeEnumMissing; case 5: return StaticLiftRefusalCodeEnumNullNotOptional; case 6: return StaticLiftRefusalCodeEnumWrongKind; case 7: return StaticLiftRefusalCodeEnumBadNumber; case 8: return StaticLiftRefusalCodeEnumOutOfRange; case 9: return StaticLiftRefusalCodeEnumTooLong; case 10: return StaticLiftRefusalCodeEnumTooMany; case 11: return StaticLiftRefusalCodeEnumUnknownVariant; case 12: return StaticLiftRefusalCodeEnumNotByteText; case 13: return StaticLiftRefusalCodeEnumNulInText; case 14: return StaticLiftRefusalCodeEnumTooFew; case 17: return StaticLiftRefusalCodeEnumUnexpected; case 19: return StaticLiftRefusalCodeEnumNotInLanguage; }; return StaticLiftRefusalCodeEnumNotJson }(), path: sceRefusal.Pointer(), bound: func() optional.Of[uint32] { if sceBound, ok := sceRefusal.Bound(); ok { return optional.Some[uint32](sceBound) }; return optional.None[uint32]() }(), offset: optional.None[uint32]()}) }
 
 
 
@@ -1459,7 +1482,7 @@ func (p *StaticLiftPolicy) ExecuteTransitionContent(source StaticLiftState, tran
 
 	// docs/adr/0087: <sce:lift text="said" schema="Answer">
 
-	if sceLifted, sceRefusal := sce.LiftRecord(p.vSaid, "Answer", 1, 256, "{\"priority\":3}", func(r sce.PayloadRecord) (StaticLiftAnswerRecord, error) { sceField0, err := sce.LiftField(r, "id", sce.ValueUnsigned[uint32]); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField1, err := sce.LiftField(r, "amount", sce.ValueSigned64); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField2, err := sce.LiftField(r, "title", func(v sce.PayloadValue) (string, error) { return v.Text(16) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField3, err := sce.LiftField(r, "kind", func(v sce.PayloadValue) (StaticLiftEnumLiftKindEnum, error) { name, err := v.Name(); if err != nil { return 0, err }; switch name { case "meeting": return StaticLiftEnumLiftKindEnumMeeting, nil; case "task": return StaticLiftEnumLiftKindEnumTask, nil; }; return 0, v.UnknownVariant(name, "enum_lift_kind") }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField4, err := sce.LiftField(r, "note", func(v sce.PayloadValue) (optional.Of[string], error) { return optional.Read(v, func(v sce.PayloadValue) (string, error) { return v.Text(8) }) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField5, err := sce.LiftField(r, "tag", func(v sce.PayloadValue) ([]byte, error) { return v.Bytes(4) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField6, err := sce.LiftField(r, "priority", sce.ValueUnsigned[uint8]); if err != nil { return StaticLiftAnswerRecord{}, err }; return StaticLiftAnswerRecord{id: sceField0, amount: sceField1, title: sceField2, kind: sceField3, note: sceField4, tag: sceField5, priority: sceField6}, nil }); sceRefusal == nil { p.vAnswer = optional.Some[StaticLiftAnswerRecord](sceLifted); p.vWhy = optional.None[StaticLiftLiftRefusalRecord]() } else { p.vWhy = optional.Some[StaticLiftLiftRefusalRecord](StaticLiftLiftRefusalRecord{code: func() StaticLiftRefusalCodeEnum { switch sceRefusal.Code() { case 1: return StaticLiftRefusalCodeEnumNotJson; case 2: return StaticLiftRefusalCodeEnumNotObject; case 3: return StaticLiftRefusalCodeEnumTooDeep; case 4: return StaticLiftRefusalCodeEnumMissing; case 5: return StaticLiftRefusalCodeEnumNullNotOptional; case 6: return StaticLiftRefusalCodeEnumWrongKind; case 7: return StaticLiftRefusalCodeEnumBadNumber; case 8: return StaticLiftRefusalCodeEnumOutOfRange; case 9: return StaticLiftRefusalCodeEnumTooLong; case 10: return StaticLiftRefusalCodeEnumTooMany; case 11: return StaticLiftRefusalCodeEnumUnknownVariant; case 12: return StaticLiftRefusalCodeEnumNotByteText; case 13: return StaticLiftRefusalCodeEnumNulInText; case 14: return StaticLiftRefusalCodeEnumTooFew; case 19: return StaticLiftRefusalCodeEnumNotInLanguage; }; return StaticLiftRefusalCodeEnumNotJson }(), path: sceRefusal.Pointer(), bound: func() optional.Of[uint32] { if sceBound, ok := sceRefusal.Bound(); ok { return optional.Some[uint32](sceBound) }; return optional.None[uint32]() }()}) }
+	if sceLifted, sceRefusal := sce.LiftRecord(p.vSaid, "Answer", 1, 256, "{\"priority\":3}", func(r sce.PayloadRecord) (StaticLiftAnswerRecord, error) { sceField0, err := sce.LiftField(r, "id", sce.ValueUnsigned[uint32]); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField1, err := sce.LiftField(r, "amount", sce.ValueSigned64); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField2, err := sce.LiftField(r, "title", func(v sce.PayloadValue) (string, error) { return v.Text(16) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField3, err := sce.LiftField(r, "kind", func(v sce.PayloadValue) (StaticLiftEnumLiftKindEnum, error) { name, err := v.Name(); if err != nil { return 0, err }; switch name { case "meeting": return StaticLiftEnumLiftKindEnumMeeting, nil; case "task": return StaticLiftEnumLiftKindEnumTask, nil; }; return 0, v.UnknownVariant(name, "enum_lift_kind") }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField4, err := sce.LiftField(r, "note", func(v sce.PayloadValue) (optional.Of[string], error) { return optional.Read(v, func(v sce.PayloadValue) (string, error) { return v.Text(8) }) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField5, err := sce.LiftField(r, "tag", func(v sce.PayloadValue) ([]byte, error) { return v.Bytes(4) }); if err != nil { return StaticLiftAnswerRecord{}, err }; sceField6, err := sce.LiftField(r, "priority", sce.ValueUnsigned[uint8]); if err != nil { return StaticLiftAnswerRecord{}, err }; return StaticLiftAnswerRecord{id: sceField0, amount: sceField1, title: sceField2, kind: sceField3, note: sceField4, tag: sceField5, priority: sceField6}, nil }); sceRefusal == nil { p.vAnswer = optional.Some[StaticLiftAnswerRecord](sceLifted); p.vWhy = optional.None[StaticLiftLiftRefusalRecord]() } else { p.vWhy = optional.Some[StaticLiftLiftRefusalRecord](StaticLiftLiftRefusalRecord{code: func() StaticLiftRefusalCodeEnum { switch sceRefusal.Code() { case 1: return StaticLiftRefusalCodeEnumNotJson; case 2: return StaticLiftRefusalCodeEnumNotObject; case 3: return StaticLiftRefusalCodeEnumTooDeep; case 4: return StaticLiftRefusalCodeEnumMissing; case 5: return StaticLiftRefusalCodeEnumNullNotOptional; case 6: return StaticLiftRefusalCodeEnumWrongKind; case 7: return StaticLiftRefusalCodeEnumBadNumber; case 8: return StaticLiftRefusalCodeEnumOutOfRange; case 9: return StaticLiftRefusalCodeEnumTooLong; case 10: return StaticLiftRefusalCodeEnumTooMany; case 11: return StaticLiftRefusalCodeEnumUnknownVariant; case 12: return StaticLiftRefusalCodeEnumNotByteText; case 13: return StaticLiftRefusalCodeEnumNulInText; case 14: return StaticLiftRefusalCodeEnumTooFew; case 17: return StaticLiftRefusalCodeEnumUnexpected; case 19: return StaticLiftRefusalCodeEnumNotInLanguage; }; return StaticLiftRefusalCodeEnumNotJson }(), path: sceRefusal.Pointer(), bound: func() optional.Of[uint32] { if sceBound, ok := sceRefusal.Bound(); ok { return optional.Some[uint32](sceBound) }; return optional.None[uint32]() }(), offset: optional.None[uint32]()}) }
 
 
 
