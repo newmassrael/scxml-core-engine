@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The trace of the client's core ([`super::client_core`]) as its own tests drive it, as
+//! `tests/mesh/https_client_core_corpus.json` holds it for the C++ restatement
+//! (`SCE::Mesh::Https::ClientCore`, `tests/mesh/HttpsClientCoreCorpusTest.cpp`; docs/adr/0181,
+//! D7). A step is a function of the core and its input alone, so the inputs of a run with the
+//! effects each gave are the run; a C++ core given the same inputs gives the same effects, or is
+//! red where it does not.
+//!
+//! The tests named in the core's `SCENARIOS` run once more with a recorder on their thread: every
+//! core one of them makes is a run, and every step of it is recorded. Under `UPDATE_GOLDEN` the
+//! test writes the file; otherwise it fails when the file holds other than what the tests drive
+//! the core through, so a change of the core writes the file again in the same commit and turns
+//! the C++ replay red until C++ follows.
+//!
+//! A message is recorded as the envelope it carries (`frame::envelope_of`), and a body as the
+//! envelopes it carries: the frame of an envelope that names no member is the rule of the link's
+//! version (SCE_MESH.md sections 18.2 and 22.2), not a decision of the core, and the C++ client's
+//! link is of the version before frames (docs/adr/0181, D1). A link event is recorded without its
+//! peer, which is the binding's server in every one.
+
+use core::cell::RefCell;
+use core::time::Duration;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use super::client_core::{CoreSettings, Drawn, Effect, Input, Lane, Task, Wait};
+use super::{split_sequence, HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent};
+use crate::frame::envelope_of;
+
+/// What the file says of itself.
+const ABOUT: [&str; 9] = [
+    "The runs of the Rust client core's own tests (docs/adr/0181, D7): for each",
+    "test, every core it made, as the settings it was made with and each input",
+    "it was given with the effects that input gave. Written by the Rust test",
+    "https::client_core::tests::the_trace_corpus_is_what_these_tests_drive_the_core_through",
+    "under UPDATE_GOLDEN, which otherwise fails when this file differs from what",
+    "the tests drive the core through; replayed by the C++ core's test",
+    "(tests/mesh/HttpsClientCoreCorpusTest.cpp). Bytes are lowercase hexadecimal,",
+    "a body the list of the envelopes it carries, a duration in milliseconds and",
+    "a moment drawn in seconds since the Unix epoch.",
+];
+
+thread_local! {
+    /// The runs recorded on this thread, while a recording is on.
+    static RECORDER: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
+}
+
+/// Begin a run of a core made with `settings`, when a recording is on on this thread: the run's
+/// index, which [`record`] is given back.
+pub(super) fn begin(settings: &CoreSettings) -> Option<usize> {
+    RECORDER.with(|recorder| {
+        let mut recorder = recorder.borrow_mut();
+        let runs = recorder.as_mut()?;
+        runs.push(json!({ "settings": settings_of(settings), "steps": [] }));
+        Some(runs.len() - 1)
+    })
+}
+
+/// Record that the core of run `run` was given `input` and gave `effects`.
+pub(super) fn record(run: usize, input: &Input, effects: &[Effect]) {
+    RECORDER.with(|recorder| {
+        let mut recorder = recorder.borrow_mut();
+        let steps = recorder
+            .as_mut()
+            .and_then(|runs| runs.get_mut(run))
+            .and_then(|recorded| recorded["steps"].as_array_mut());
+        if let Some(steps) = steps {
+            let effects: Vec<Value> = effects.iter().map(effect_of).collect();
+            steps.push(json!({ "input": input_of(input), "effects": effects }));
+        }
+    });
+}
+
+/// The runs of each of `scenarios`, each run on this thread with the recorder on.
+fn corpus(scenarios: &[(&str, fn())]) -> Value {
+    let mut recorded = Vec::new();
+    for (name, scenario) in scenarios {
+        RECORDER.with(|recorder| *recorder.borrow_mut() = Some(Vec::new()));
+        scenario();
+        let runs = RECORDER
+            .with(|recorder| recorder.borrow_mut().take())
+            .unwrap_or_default();
+        recorded.push(json!({ "name": name, "runs": runs }));
+    }
+    json!({ "about": ABOUT, "scenarios": recorded })
+}
+
+/// The file the corpus is kept in.
+fn corpus_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/mesh/https_client_core_corpus.json")
+}
+
+/// Write the corpus of `scenarios` under `UPDATE_GOLDEN`; otherwise fail, naming the first
+/// scenario whose runs differ, when the file holds other than they record.
+pub(super) fn check(scenarios: &[(&str, fn())]) {
+    let path = corpus_path();
+    let expected = corpus(scenarios);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        let text = serde_json::to_string_pretty(&expected).expect("the corpus is JSON") + "\n";
+        std::fs::write(&path, text)
+            .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
+        return;
+    }
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let on_disk: Value = serde_json::from_str(&text).expect("the corpus on disk is JSON");
+    assert_eq!(
+        on_disk["about"],
+        expected["about"],
+        "{} says other than it is",
+        path.display()
+    );
+    let empty = Vec::new();
+    let written = on_disk["scenarios"].as_array().unwrap_or(&empty);
+    let recorded = expected["scenarios"].as_array().unwrap_or(&empty);
+    for (at, scenario) in recorded.iter().enumerate() {
+        assert_eq!(
+            written.get(at),
+            Some(scenario),
+            "{} does not hold the runs of {}: run this test with UPDATE_GOLDEN=1 and read the diff",
+            path.display(),
+            scenario["name"]
+        );
+    }
+    assert_eq!(
+        written.len(),
+        recorded.len(),
+        "{} holds a scenario the tests do not drive",
+        path.display()
+    );
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use core::fmt::Write as _;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// A body, as the list of the envelopes it carries.
+fn body_of(body: &[u8]) -> Value {
+    let items: Vec<String> = split_sequence(body)
+        .iter()
+        .map(|item| hex(&envelope_of(item)))
+        .collect();
+    json!(items)
+}
+
+fn messages_of(messages: &[Vec<u8>]) -> Value {
+    let items: Vec<String> = messages
+        .iter()
+        .map(|message| hex(&envelope_of(message)))
+        .collect();
+    json!(items)
+}
+
+fn fields_of(fields: &[(String, String)]) -> Value {
+    let pairs: Vec<Value> = fields
+        .iter()
+        .map(|(name, value)| json!([name, value]))
+        .collect();
+    json!(pairs)
+}
+
+fn ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn lane_of(lane: Lane) -> &'static str {
+    match lane {
+        Lane::Poll => "poll",
+        Lane::Send => "send",
+    }
+}
+
+fn settings_of(settings: &CoreSettings) -> Value {
+    let verify = settings.verify.as_ref().map(|keys| {
+        keys.iter()
+            .map(|key| json!({ "id": key.id, "public_key": hex(&key.public_key) }))
+            .collect::<Vec<Value>>()
+    });
+    json!({
+        "server": settings.server,
+        "url": settings.url,
+        "target_uri": settings.target_uri,
+        "authorization": settings.authorization,
+        "signs": settings.signs,
+        "verify": verify,
+        "hold_ms": ms(settings.hold),
+        "exchange_timeout_ms": ms(settings.exchange_timeout),
+        "max_body_bytes": settings.max_body_bytes,
+        "backoff": {
+            "initial_ms": ms(settings.backoff.initial),
+            "max_ms": ms(settings.backoff.max),
+            "factor": settings.backoff.factor,
+            "jitter": settings.backoff.jitter,
+        },
+        "durable": settings.durable,
+        "instance": settings.instance,
+    })
+}
+
+fn drawn_of(drawn: &Drawn) -> Value {
+    json!({ "nonce": drawn.nonce, "moment_s": drawn.moment.as_secs() })
+}
+
+fn response_of(response: &HttpsResponse) -> Value {
+    json!({
+        "status": response.status,
+        "headers": fields_of(&response.headers),
+        "body": body_of(&response.body),
+    })
+}
+
+fn failure_of(failure: &HttpsFailure) -> Value {
+    match failure {
+        HttpsFailure::Connect => json!({ "failure": "connect" }),
+        HttpsFailure::Tls => json!({ "failure": "tls" }),
+        HttpsFailure::Proxy => json!({ "failure": "proxy" }),
+        HttpsFailure::Timeout => json!({ "failure": "timeout" }),
+        HttpsFailure::Other(words) => json!({ "failure": "other", "words": words }),
+    }
+}
+
+fn input_of(input: &Input) -> Value {
+    match input {
+        Input::Started => json!({ "kind": "started" }),
+        Input::Transmitted(message) => {
+            json!({ "kind": "transmitted", "message": hex(&envelope_of(message)) })
+        }
+        Input::Drawn(lane, drawn) => json!({
+            "kind": "drawn",
+            "lane": lane_of(*lane),
+            "drawn": drawn.as_ref().map(drawn_of),
+        }),
+        Input::Signed(lane, fields) => json!({
+            "kind": "signed",
+            "lane": lane_of(*lane),
+            "fields": fields.as_deref().map(fields_of),
+        }),
+        Input::Answered(lane, outcome) => json!({
+            "kind": "answered",
+            "lane": lane_of(*lane),
+            "outcome": match outcome {
+                Ok(response) => json!({ "response": response_of(response) }),
+                Err(failure) => failure_of(failure),
+            },
+        }),
+        Input::Woken(lane) => json!({ "kind": "woken", "lane": lane_of(*lane) }),
+        Input::Held(received) => json!({
+            "kind": "held",
+            "epoch": received.epoch,
+            "number": received.number,
+        }),
+        Input::Stop => json!({ "kind": "stop" }),
+    }
+}
+
+fn request_of(request: &HttpsRequest) -> Value {
+    json!({
+        "url": request.url,
+        "headers": fields_of(&request.headers),
+        "body": body_of(&request.body),
+        "timeout_ms": ms(request.timeout),
+    })
+}
+
+fn wait_of(wait: &Wait) -> Value {
+    match wait {
+        Wait::For(duration) => json!({ "kind": "for", "ms": ms(*duration) }),
+        Wait::Spread(duration) => json!({ "kind": "spread", "ms": ms(*duration) }),
+        Wait::Until(moment) => json!({ "kind": "until", "ms": ms(*moment) }),
+    }
+}
+
+fn task_of(task: &Task) -> Value {
+    match task {
+        Task::Draw => json!({ "kind": "draw" }),
+        Task::Sign {
+            target_uri,
+            headers,
+            created,
+        } => json!({
+            "kind": "sign",
+            "target_uri": target_uri,
+            "headers": fields_of(headers),
+            "created": created,
+        }),
+        Task::Carry(request) => json!({ "kind": "carry", "request": request_of(request) }),
+        Task::Wake(wait) => json!({ "kind": "wake", "wait": wait_of(wait) }),
+        Task::Stop => json!({ "kind": "stop" }),
+    }
+}
+
+fn event_of(event: &LinkEvent) -> Value {
+    match event {
+        LinkEvent::Ready(_) => json!({ "kind": "ready" }),
+        LinkEvent::Received(_, message) => {
+            json!({ "kind": "received", "message": hex(&envelope_of(message)) })
+        }
+        LinkEvent::Addressed(_, member, message) => json!({
+            "kind": "addressed",
+            "member": member,
+            "message": hex(&envelope_of(message)),
+        }),
+        LinkEvent::Unsent(_, message) => {
+            json!({ "kind": "unsent", "message": hex(&envelope_of(message)) })
+        }
+        LinkEvent::Lost(_, words) => json!({ "kind": "lost", "words": words }),
+        LinkEvent::Interrupted(_, words) => json!({ "kind": "interrupted", "words": words }),
+        LinkEvent::Restarted(_) => json!({ "kind": "restarted" }),
+        LinkEvent::Unauthenticated(_, words) => {
+            json!({ "kind": "unauthenticated", "words": words })
+        }
+        LinkEvent::Carried(_, messages) => {
+            json!({ "kind": "carried", "messages": messages_of(messages) })
+        }
+        LinkEvent::Fenced(_, messages) => {
+            json!({ "kind": "fenced", "messages": messages_of(messages) })
+        }
+    }
+}
+
+fn effect_of(effect: &Effect) -> Value {
+    match effect {
+        Effect::Count(outcome) => json!({ "count": outcome.value() }),
+        Effect::Tell(event) => json!({ "tell": event_of(event) }),
+        Effect::Ask(lane, task) => {
+            json!({ "ask": { "lane": lane_of(*lane), "task": task_of(task) } })
+        }
+    }
+}

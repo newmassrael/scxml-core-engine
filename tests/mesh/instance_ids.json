@@ -1,0 +1,29 @@
+{
+  "about": [
+    "Instance ids and whether each is one (docs/adr/0113, D1; docs/adr/0181, D3):",
+    "1 to 64 characters, each an ASCII letter or digit, '.', '_' or '-'. Written by",
+    "hand; read by the Rust test backends/rust/mesh/tests/instance_ids.rs of",
+    "is_instance_id and the C++ test of isInstanceId in",
+    "tests/mesh/HttpsClientTest.cpp, so neither rule moves alone."
+  ],
+  "cases": [
+    {"id": "0", "valid": true, "why": "one character"},
+    {"id": "A-z_9.b", "valid": true, "why": "every kind of character the set holds"},
+    {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": true, "why": "the longest"},
+    {"id": "AAAAAAAAAAAAAAAAAAAAAA", "valid": true, "why": "the form drawInstanceId writes"},
+    {"id": ".", "valid": true, "why": "a dot alone"},
+    {"id": "..", "valid": true, "why": "two dots: an id is opaque, not a path"},
+    {"id": "-_", "valid": true, "why": "the two marks of base64url"},
+    {"id": "", "valid": false, "why": "empty"},
+    {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": false, "why": "one past the longest"},
+    {"id": "a b", "valid": false, "why": "a space"},
+    {"id": "a/b", "valid": false, "why": "a slash, which would add a path segment"},
+    {"id": "a~b", "valid": false, "why": "a tilde: unreserved in a path, but not of the set"},
+    {"id": "a%2Fb", "valid": false, "why": "a percent sign, which would encode another character"},
+    {"id": "a+b", "valid": false, "why": "a plus sign"},
+    {"id": "a=b", "valid": false, "why": "an equals sign, the padding of base64"},
+    {"id": "a:b", "valid": false, "why": "a colon"},
+    {"id": "a\tb", "valid": false, "why": "a tab"},
+    {"id": "\u00e9", "valid": false, "why": "a letter outside ASCII"}
+  ]
+}

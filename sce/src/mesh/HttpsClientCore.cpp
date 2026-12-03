@@ -2,16 +2,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 // The decisions of the C++ client of the Mesh binding over HTTP
-// (docs/adr/0181, D7). The contract is stated in
+// (docs/adr/0181, D7), the Rust core's (backends/rust/mesh/src/https/
+// client_core.rs) restated step for step. The contract is stated in
 // mesh/transports/HttpsClientCore.h; Client (HttpsClient.cpp) is its shell.
 
 #include "mesh/transports/HttpsClientCore.h"
 
+#include "mesh/MeshEnvelope.h"
 #include "mesh/MeshEnvelopeCodec.h"
 
 #include <algorithm>
 #include <cstddef>
-#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -22,26 +23,81 @@ namespace SCE::Mesh::Https {
 
 namespace {
 
-/// The `step`-th wait of a schedule that starts at `initial` and grows by
-/// `multiplier` up to `cap` (step 1 is `initial`).
-std::chrono::milliseconds grow(std::chrono::milliseconds initial, double multiplier, std::chrono::milliseconds cap,
-                               std::uint32_t step) {
-    double wait = static_cast<double>(initial.count());
-    const auto ceiling = static_cast<double>(cap.count());
-    for (std::uint32_t i = 1; i < step && wait < ceiling; ++i) {
-        wait *= multiplier;
+/// What a stop tells, and what it hands back as.
+constexpr const char *kStoppedWords = "the HTTPS client stopped";
+
+/// The words of an exchange that got no response, as the Rust core's
+/// `HttpsFailure` says them: the kind's, or the adapter's own for any other.
+std::string failureWords(const HttpsExchange &answer) {
+    switch (answer.failure) {
+    case HttpsExchange::Failure::Connect:
+        return "no connection could be opened";
+    case HttpsExchange::Failure::Tls:
+        return "the TLS handshake failed";
+    case HttpsExchange::Failure::Proxy:
+        return "the proxy refused the tunnel";
+    case HttpsExchange::Failure::Timeout:
+        return "the exchange timed out";
+    case HttpsExchange::Failure::Other:
+        break;
     }
-    return std::chrono::milliseconds(static_cast<long long>(std::min(wait, ceiling)));
+    return answer.detail;
 }
 
-/// `text` without the space around it.
-std::string trimmed(std::string_view text) {
-    constexpr std::string_view kSpace = " \t\r\n\v\f";
-    const std::size_t begin = text.find_first_not_of(kSpace);
-    if (begin == std::string_view::npos) {
-        return std::string();
+/// A decimal number as a field carries it, read as the Rust core reads one
+/// (`str::parse` after `trim`): one `+` before the digits is taken.
+std::optional<std::uint64_t> fieldNumber(std::string_view text) {
+    text = trimField(text);
+    if (!text.empty() && text.front() == '+') {
+        text.remove_prefix(1);
     }
-    return std::string(text.substr(begin, text.find_last_not_of(kSpace) - begin + 1));
+    return parseUnsigned(text);
+}
+
+/// The envelope `message` is, when it is one.
+std::optional<MeshEnvelope> envelopeOf(const Message &message) {
+    MeshEnvelope env;
+    if (!decodeEnvelope(message.data(), message.size(), env)) {
+        return std::nullopt;
+    }
+    return env;
+}
+
+/// The number the sender gave the envelope `message` carries in its stream
+/// (`sequence_no`), when it is an envelope that carries one.
+std::optional<std::uint64_t> numberOf(const Message &message) {
+    const auto env = envelopeOf(message);
+    return env ? env->sequence_no : std::nullopt;
+}
+
+bool holds(const std::vector<Message> &messages, const Message &message) {
+    return std::find(messages.begin(), messages.end(), message) != messages.end();
+}
+
+/// The envelopes a body carries, in order (SCE_MESH.md section 22.2), each
+/// one CBOR data item; bytes from which no item can be read are one last
+/// piece, so that nothing is dropped unseen.
+std::vector<Message> splitSequence(const std::vector<std::uint8_t> &body) {
+    std::vector<std::pair<std::size_t, std::size_t>> items;
+    std::size_t brokenAt = 0;
+    const bool whole = splitCborSequence(body.data(), body.size(), items, brokenAt);
+    std::vector<Message> messages;
+    messages.reserve(items.size() + 1);
+    for (const auto &item : items) {
+        const auto start = body.begin() + static_cast<std::ptrdiff_t>(item.first);
+        messages.emplace_back(start, start + static_cast<std::ptrdiff_t>(item.second));
+    }
+    if (!whole) {
+        messages.emplace_back(body.begin() + static_cast<std::ptrdiff_t>(brokenAt), body.end());
+    }
+    return messages;
+}
+
+/// `seconds` as milliseconds, held to the longest a duration of them holds.
+std::chrono::milliseconds millisecondsOf(std::uint64_t seconds) {
+    using Rep = std::chrono::milliseconds::rep;
+    constexpr auto kMost = static_cast<std::uint64_t>(std::numeric_limits<Rep>::max() / 1000);
+    return std::chrono::milliseconds(static_cast<Rep>(std::min(seconds, kMost)) * 1000);
 }
 
 }  // namespace
@@ -54,6 +110,19 @@ CommunicationError linkError(ReasonCode reason, const std::string &target) {
     return err;
 }
 
+std::chrono::milliseconds Backoff::baseDelay(std::uint32_t attempt) const {
+    const double grow = factor < 1.0 ? 1.0 : factor;
+    const auto ceiling = static_cast<double>(max.count());
+    double delay = static_cast<double>(std::min(initial, max).count());
+    for (std::uint32_t i = 0; i < attempt; ++i) {
+        if (delay >= ceiling || delay <= 0.0 || !(grow > 1.0)) {
+            break;
+        }
+        delay = std::min(delay * grow, ceiling);
+    }
+    return std::chrono::milliseconds(static_cast<std::chrono::milliseconds::rep>(delay));
+}
+
 // ── Inputs ──
 
 Input Input::started() {
@@ -62,10 +131,10 @@ Input Input::started() {
     return input;
 }
 
-Input Input::transmitted(MeshEnvelope queued) {
+Input Input::transmitted(Message sent) {
     Input input;
     input.kind = Kind::Transmitted;
-    input.envelope = std::move(queued);
+    input.message = std::move(sent);
     return input;
 }
 
@@ -85,12 +154,11 @@ Input Input::signedWith(Lane of, std::optional<std::vector<HttpsHeader>> made) {
     return input;
 }
 
-Input Input::answered(Lane of, HttpsExchange came, std::chrono::system_clock::time_point when) {
+Input Input::answered(Lane of, HttpsExchange came) {
     Input input;
     input.kind = Kind::Answered;
     input.lane = of;
     input.answer = std::move(came);
-    input.at = when;
     return input;
 }
 
@@ -109,27 +177,20 @@ Input Input::stop() {
 
 // ── The core ──
 
-ClientCore::ClientCore(CoreSettings settings) : settings_(std::move(settings)) {}
+ClientCore::ClientCore(CoreSettings settings) : settings_(std::move(settings)) {
+    if (settings_.instance) {
+        membership_ = Membership{};
+    }
+}
 
 std::vector<Effect> ClientCore::step(Input input) {
     std::vector<Effect> effects;
     switch (input.kind) {
     case Input::Kind::Started:
-        // The first poll is made at once.
-        if (!stopped_ && poll_.phase == Phase::Idle) {
-            begin(Lane::Poll, effects);
-        }
+        start(effects);
         break;
     case Input::Kind::Transmitted:
-        // What the router queues waits for the send lane's next exchange. A
-        // wait of no time lets the router go on first, so that what it sends
-        // together is carried together.
-        if (!stopped_) {
-            outbox_.push_back(Pending{std::move(input.envelope), 0});
-            if (send_.phase == Phase::Idle) {
-                waitFor(Lane::Send, Wait{Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
-            }
-        }
+        transmit(std::move(input.message), effects);
         break;
     case Input::Kind::Drawn:
         takeDrawn(input.lane, std::move(input.drawn), effects);
@@ -138,7 +199,7 @@ std::vector<Effect> ClientCore::step(Input input) {
         takeSigned(input.lane, std::move(input.fields), effects);
         break;
     case Input::Kind::Answered:
-        takeAnswer(input.lane, input.answer, input.at, effects);
+        takeAnswer(input.lane, input.answer, effects);
         break;
     case Input::Kind::Woken:
         wake(input.lane, effects);
@@ -150,70 +211,175 @@ std::vector<Effect> ClientCore::step(Input input) {
     return effects;
 }
 
-void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
-    LaneState &line = state(lane);
-    std::vector<MeshEnvelope> envelopes;
-    if (lane == Lane::Send) {
-        line.batch.clear();
-        const std::size_t count = std::min(batchLimit_, outbox_.size());
-        for (std::size_t i = 0; i < count; ++i) {
-            line.batch.push_back(std::move(outbox_.front()));
-            outbox_.pop_front();
-        }
-        envelopes.reserve(line.batch.size());
-        for (const auto &pending : line.batch) {
-            envelopes.push_back(pending.env);
+void ClientCore::start(std::vector<Effect> &effects) {
+    // The first poll is made at once.
+    if (poll_.phase == Phase::Idle) {
+        waitFor(Lane::Poll, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
+    }
+}
+
+void ClientCore::transmit(Message message, std::vector<Effect> &effects) {
+    // What the router sends waits for the send lane's next exchange; a wait of
+    // no time lets the router go on first, so that what it sends together is
+    // carried together. A client that stopped hands it back.
+    if (stopped_) {
+        std::vector<Pending> refused;
+        refused.push_back(Pending{std::move(message), 0});
+        handBack(std::move(refused), kStoppedWords, false, effects);
+        return;
+    }
+    outbox_.push_back(Pending{std::move(message), 0});
+    if (send_.phase == Phase::Idle) {
+        waitFor(Lane::Send, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
+    }
+}
+
+void ClientCore::wake(Lane lane, std::vector<Effect> &effects) {
+    if (state(lane).phase == Phase::Waiting) {
+        begin(lane, effects);
+    }
+}
+
+void ClientCore::stop(std::vector<Effect> &effects) {
+    // No exchange is begun after this, what waits in the outbox is handed
+    // back, and the server is lost: a request waiting on it can be answered
+    // only by an exchange this client makes. A lane with an exchange begun is
+    // over once that exchange ended.
+    if (stopped_) {
+        return;
+    }
+    stopped_ = true;
+    std::vector<Pending> waiting(std::make_move_iterator(outbox_.begin()), std::make_move_iterator(outbox_.end()));
+    outbox_.clear();
+    handBack(std::move(waiting), kStoppedWords, false, effects);
+    ready_ = false;
+    LinkEvent lost;
+    lost.kind = LinkEvent::Kind::Lost;
+    lost.words = kStoppedWords;
+    tell(std::move(lost), effects);
+    for (const Lane lane : {Lane::Poll, Lane::Send}) {
+        const Phase phase = state(lane).phase;
+        if (phase == Phase::Idle || phase == Phase::Waiting) {
+            end(lane, effects);
         }
     }
-    const std::chrono::milliseconds hold = lane == Lane::Poll ? settings_.hold : std::chrono::milliseconds(0);
-    line.sent = Sent{acknowledged_, epoch_, std::string(), 0};
-    // SCE_MESH.md section 22.1: the headers every request carries, the
-    // acknowledgement and the incarnation it counts in (section 22.3; none
-    // before the first `200`), the hold and the credential.
+}
+
+void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
+    // A poll carries nothing and is held; a send carries what the outbox
+    // holds, up to the bound of one exchange, asks for no hold, and is not
+    // made while the outbox holds nothing. An instance joins first
+    // (docs/adr/0113, D4): while it holds no incarnation the poll lane's
+    // exchange is a join, which names none, carries nothing and asks for no
+    // hold, and the send lane waits.
+    LaneState &line = state(lane);
+    std::vector<Pending> carried;
+    std::chrono::milliseconds hold{0};
+    Asked asked = Asked::Nothing;
+    std::uint64_t under = 0;
+    if (membership_ && !membership_->incarnation) {
+        if (lane == Lane::Send) {
+            line.phase = Phase::Idle;
+            return;
+        }
+        asked = Asked::Join;
+    } else {
+        if (lane == Lane::Send && outbox_.empty()) {
+            line.phase = Phase::Idle;
+            return;
+        }
+        if (membership_) {
+            asked = Asked::Under;
+            under = *membership_->incarnation;
+        }
+        if (lane == Lane::Poll) {
+            hold = settings_.hold;
+        } else {
+            carried = takeOutbox();
+        }
+    }
+    const Mark mark{ack_, epoch_};
+    // SCE_MESH.md section 22.1: what every request carries besides its body,
+    // the media type of the framing of section 22.2, the acknowledgement and
+    // the incarnation it counts in (none before the first `200`), the hold,
+    // and the credential.
     HttpsRequest request;
     request.url = settings_.url;
     request.headers.emplace_back("Content-Type", kContentType);
-    request.headers.emplace_back("Accept", kContentType);
-    request.headers.emplace_back(kAckHeader, std::to_string(line.sent.ack));
-    if (!line.sent.epoch.empty()) {
-        request.headers.emplace_back(kEpochHeader, line.sent.epoch);
-    }
+    request.headers.emplace_back(kAckHeader, std::to_string(mark.ack));
     request.headers.emplace_back(kHoldHeader, std::to_string(hold.count()));
+    if (!mark.epoch.empty()) {
+        request.headers.emplace_back(kEpochHeader, mark.epoch);
+    }
     // docs/adr/0117, D4: a client that signs signs the last value of the
     // freshness step its server gave it, and records which, so that a refusal
     // of it is told from one of another.
+    std::uint64_t fresh = 0;
     if (settings_.signs && freshValue_) {
         request.headers.emplace_back(kFreshHeader, *freshValue_);
-        line.sent.fresh = fresh_.generation;
+        fresh = fresh_.generation;
     }
-    if (lane == Lane::Send) {
-        request.body = encodeBody(envelopes);
+    // docs/adr/0113, D4 and D5: an exchange under an incarnation names it, and
+    // carries the lowest number whose answer the instance has not; a join
+    // names none.
+    if (asked == Asked::Under) {
+        const std::uint64_t lowWater = carrying(carried);
+        request.headers.emplace_back(kIfMatchHeader, entityTag(under));
+        request.headers.emplace_back(kMarkHeader, std::to_string(lowWater));
     }
-    request.timeout = hold + kExchangeGrace;
+    if (settings_.authorization) {
+        request.headers.emplace_back("Authorization", *settings_.authorization);
+    }
+    for (const auto &pending : carried) {
+        request.body.insert(request.body.end(), pending.message.begin(), pending.message.end());
+    }
+    request.timeout = hold + settings_.exchangeTimeout;
+    line.exchange = Exchange{std::move(carried), Sent{mark, fresh, std::nullopt, asked, under}};
     line.request = std::move(request);
-    if (settings_.bearer || settings_.verify || settings_.signs) {
-        // What the shell draws for the request: the token of a `bearer`
-        // client, read before each exchange so a token the host renews is
-        // used at once, and the nonce of a client that verifies or signs.
+    // SCE_MESH.md section 22.9: a client that verifies or signs draws a nonce
+    // for each exchange, which an answer's signature covers so that it
+    // answers this request and no other; a join carries a nonce whatever the
+    // binding, which its offer is kept for (docs/adr/0113, D4). A `bearer`
+    // client draws its token for each exchange.
+    const bool nonce = settings_.verify.has_value() || settings_.signs || asked == Asked::Join;
+    if (nonce || settings_.bearer) {
         line.phase = Phase::Drawing;
         Task task;
         task.kind = Task::Kind::Draw;
-        task.nonce = settings_.verify.has_value() || settings_.signs;
+        task.nonce = nonce;
         ask(lane, std::move(task), effects);
         return;
-    }
-    if (settings_.authorization) {
-        line.request.headers.emplace_back("Authorization", *settings_.authorization);
     }
     carry(lane, effects);
 }
 
-void ClientCore::sendNext(std::vector<Effect> &effects) {
-    if (outbox_.empty()) {
-        send_.phase = Phase::Idle;
-        return;
+std::vector<ClientCore::Pending> ClientCore::takeOutbox() {
+    // As many as the bound of one exchange holds, oldest first, and at least
+    // one.
+    std::vector<Pending> carried;
+    std::size_t size = 0;
+    while (!outbox_.empty()) {
+        const std::size_t length = outbox_.front().message.size();
+        const std::size_t grown = size > std::numeric_limits<std::size_t>::max() - length
+                                      ? std::numeric_limits<std::size_t>::max()
+                                      : size + length;
+        if (!carried.empty() && grown > settings_.maxBodyBytes) {
+            break;
+        }
+        size = grown;
+        carried.push_back(std::move(outbox_.front()));
+        outbox_.pop_front();
     }
-    begin(Lane::Send, effects);
+    return carried;
+}
+
+ClientCore::Exchange ClientCore::leave(Lane lane) {
+    LaneState &line = state(lane);
+    line.phase = Phase::Idle;
+    Exchange exchange = std::move(line.exchange);
+    line.exchange = Exchange{};
+    line.request = HttpsRequest();
+    return exchange;
 }
 
 void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Effect> &effects) {
@@ -221,40 +387,56 @@ void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Ef
     if (line.phase != Phase::Drawing) {
         return;
     }
+    // A request no nonce could be drawn for ends as a failure at the
+    // transport.
     if (!drawn) {
-        notMade(lane, effects);
+        settle(lane, leave(lane),
+               HttpsExchange::failed(HttpsExchange::Failure::Other, "the random source could not be read"), effects);
         return;
     }
-    const std::optional<std::string> authorization = settings_.bearer ? drawn->authorization : settings_.authorization;
-    if (authorization) {
-        line.request.headers.emplace_back("Authorization", *authorization);
+    if (settings_.bearer && drawn->authorization) {
+        line.request.headers.emplace_back("Authorization", *drawn->authorization);
     }
-    // SCE_MESH.md section 22.9: a client that verifies or signs draws a nonce
-    // for each exchange, which a response's signature covers so that it
-    // answers this request alone; under the `key` authenticator the request
-    // is signed over its body's digest.
-    if (settings_.verify || settings_.signs) {
-        line.sent.nonce = drawn->nonce;
-        line.request.headers.emplace_back(Signatures::kNonceHeader, line.sent.nonce);
+    Sent &sent = line.exchange.sent;
+    if (settings_.verify.has_value() || settings_.signs || sent.asked == Asked::Join) {
+        // docs/adr/0113, D4: a join repeated carries the nonce of the first,
+        // so that an answer lost and asked for again is the same offer.
+        std::string nonce = drawn->nonce;
+        if (sent.asked == Asked::Join && membership_) {
+            if (!membership_->nonce) {
+                membership_->nonce = nonce;
+            }
+            nonce = *membership_->nonce;
+        }
+        line.request.headers.emplace_back(Signatures::kNonceHeader, nonce);
+        if (settings_.verify) {
+            sent.answered = Signatures::Answered{settings_.targetUri, std::to_string(sent.mark.ack), nonce,
+                                                 Signatures::fieldValue(line.request.headers, kIfMatchHeader)};
+        }
     }
     if (!settings_.signs) {
         carry(lane, effects);
         return;
     }
+    // Under the `key` authenticator the request is signed over its body's
+    // digest.
     const auto digest =
         settings_.crypto != nullptr ? Signatures::contentDigest(*settings_.crypto, line.request.body) : std::nullopt;
     if (!digest) {
-        notMade(lane, effects);
+        settle(
+            lane, leave(lane),
+            HttpsExchange::failed(HttpsExchange::Failure::Other, "the digest of the request's body could not be made"),
+            effects);
         return;
     }
     line.request.headers.emplace_back(Signatures::kContentDigestHeader, *digest);
-    line.phase = Phase::Signing;
     Task task;
     task.kind = Task::Kind::Sign;
     task.targetUri = settings_.targetUri;
     task.headers = line.request.headers;
     task.created = drawn->moment;
     ask(lane, std::move(task), effects);
+    line.phase = Phase::Signing;
 }
 
 void ClientCore::takeSigned(Lane lane, std::optional<std::vector<HttpsHeader>> fields, std::vector<Effect> &effects) {
@@ -262,13 +444,465 @@ void ClientCore::takeSigned(Lane lane, std::optional<std::vector<HttpsHeader>> f
     if (line.phase != Phase::Signing) {
         return;
     }
+    // A request the fields that sign it could not be made for ends as a
+    // failure at the transport.
     if (!fields) {
-        notMade(lane, effects);
+        settle(lane, leave(lane),
+               HttpsExchange::failed(HttpsExchange::Failure::Other, "the request lacks a field its signature covers"),
+               effects);
         return;
     }
     line.request.headers.insert(line.request.headers.end(), std::make_move_iterator(fields->begin()),
                                 std::make_move_iterator(fields->end()));
     carry(lane, effects);
+}
+
+void ClientCore::takeAnswer(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects) {
+    if (state(lane).phase != Phase::InFlight) {
+        return;
+    }
+    settle(lane, leave(lane), answer, effects);
+}
+
+void ClientCore::settle(Lane lane, Exchange exchange, const HttpsExchange &answer, std::vector<Effect> &effects) {
+    const Then then = takeOutcome(lane, std::move(exchange), answer, effects);
+    switch (then.kind) {
+    case Then::Kind::Continue:
+        begin(lane, effects);
+        break;
+    case Then::Kind::Wait:
+        waitFor(lane, then.wait, effects);
+        break;
+    case Then::Kind::Stop:
+        end(lane, effects);
+        break;
+    }
+}
+
+ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const HttpsExchange &answer,
+                                         std::vector<Effect> &effects) {
+    const Sent sent = std::move(exchange.sent);
+    std::vector<Pending> carried = std::move(exchange.carried);
+    // docs/adr/0109, D16: every exchange, by the status its server answered,
+    // or none.
+    Effect count;
+    count.kind = Effect::Kind::Count;
+    count.outcome = answer.kind == HttpsExchange::Kind::Failure ? SCE::Metrics::ExchangeOutcome::NoResponse
+                                                                : SCE::Metrics::exchangeOutcomeOf(answer.status);
+    effects.push_back(std::move(count));
+    // docs/adr/0113, D4: what an exchange under an incarnation the instance
+    // has left carried was told with the fence that ended it, and is the
+    // core's no more.
+    if (left(sent)) {
+        carried.clear();
+    }
+    if (stopped_) {
+        // The client stopped while the exchange was in flight: it told the
+        // router its server is lost, and takes nothing more in.
+        handBack(std::move(carried), kStoppedWords, false, effects);
+        return Then{Then::Kind::Stop, Https::Wait{}};
+    }
+    if (answer.kind == HttpsExchange::Kind::Failure) {
+        // SCE_MESH.md section 22.4: a failure at the transport hands what was
+        // carried back and ends readiness, and loses nothing: the server keeps
+        // the mailbox, so the link is interrupted, not lost.
+        const std::string words = failureWords(answer);
+        handBack(std::move(carried), words, true, effects);
+        if (ready_) {
+            ready_ = false;
+            LinkEvent interrupted;
+            interrupted.kind = LinkEvent::Kind::Interrupted;
+            interrupted.words = words;
+            tell(std::move(interrupted), effects);
+        }
+        return Then{Then::Kind::Wait, backOff(lane)};
+    }
+    const std::uint16_t status = answer.status;
+    if (status == 200 && sent.asked == Asked::Join) {
+        return takeOffer(lane, sent, answer, effects);
+    }
+    if (status == 200) {
+        // SCE_MESH.md section 22.9: a `200` that did not verify proves nothing
+        // of the server.
+        if (const auto why = unverified(sent, answer, false)) {
+            return distrust(lane, std::move(carried), *why, effects);
+        }
+        state(lane).failures = 0;
+        unauthenticated_ = false;
+        refused_ = false;
+        // docs/adr/0113, D5: a `200` the client took covers what its exchange
+        // carried, so the low-water mark may pass it.
+        if (membership_) {
+            auto &uncovered = membership_->uncovered;
+            uncovered.erase(std::remove_if(uncovered.begin(), uncovered.end(),
+                                           [&carried](const Message &message) {
+                                               return std::any_of(carried.begin(), carried.end(),
+                                                                  [&message](const Pending &pending) {
+                                                                      return pending.message == message;
+                                                                  });
+                                           }),
+                            uncovered.end());
+        }
+        // docs/adr/0117, D4: the present value of the freshness step, which
+        // the next request signs.
+        if (settings_.signs) {
+            (void)takeFresh(answer);
+        }
+        if (!ready_) {
+            ready_ = true;
+            LinkEvent readied;
+            readied.kind = LinkEvent::Kind::Ready;
+            tell(std::move(readied), effects);
+        }
+        takeMailbox(sent.mark, answer, effects);
+        return Then{};
+    }
+    if (status == 401 && settings_.signs && headerValue(answer.headers, kFreshHeader)) {
+        // docs/adr/0117, D4: a refusal of the request for its freshness.
+        return takeRefusal(lane, std::move(carried), sent, answer, effects);
+    }
+    if (status == 429 || status == 503) {
+        // SCE_MESH.md section 22.4: load shed is neither a failure nor a lost
+        // server. What was carried goes again, first, after at least the wait
+        // `Retry-After` asks for.
+        putBack(std::move(carried));
+        const Https::Wait backedOff = backOff(lane);
+        const auto field = headerValue(answer.headers, "Retry-After");
+        const auto asked = field ? readRetryAfter(*field) : std::nullopt;
+        if (!asked) {
+            return Then{Then::Kind::Wait, backedOff};
+        }
+        const Https::Wait::Kind kind =
+            asked->kind == RetryAfter::Kind::Delay ? Https::Wait::Kind::For : Https::Wait::Kind::Until;
+        return Then{Then::Kind::Wait, Https::Wait{kind, millisecondsOf(asked->seconds)}};
+    }
+    if (status == 412 && sent.asked == Asked::Under) {
+        // docs/adr/0113, D4: the fence of an exchange made under an
+        // incarnation.
+        return takeFence(lane, std::move(carried), sent, answer, effects);
+    }
+    // A status the binding does not take in: the server answered, so the
+    // client stays as ready as it was (SCE_MESH.md section 22.4).
+    return refuse(lane, std::move(carried), status, effects);
+}
+
+void ClientCore::takeMailbox(const Mark &sent, const HttpsExchange &answer, std::vector<Effect> &effects) {
+    // SCE_MESH.md section 22.2: a client takes nothing of a `200` without
+    // `Sce-Mesh-Epoch`, reads the body as a CBOR sequence, and numbers it
+    // from `Sce-Mesh-First`. A new incarnation that replaces one the client
+    // knew says the mailbox that held what the server sent it is gone, and the
+    // router is told before the answer's envelopes (section 22.4).
+    const auto field = headerValue(answer.headers, kEpochHeader);
+    if (!field) {
+        return;
+    }
+    const std::string named(trimField(*field));
+    if (!isEpoch(named)) {
+        return;
+    }
+    const Numbering numbering = enter(sent, named);
+    if (numbering == Numbering::Replaced) {
+        LinkEvent restarted;
+        restarted.kind = LinkEvent::Kind::Restarted;
+        tell(std::move(restarted), effects);
+    }
+    std::vector<Message> items = splitSequence(answer.body);
+    const auto firstField = headerValue(answer.headers, kFirstHeader);
+    const auto first = firstField ? fieldNumber(*firstField) : std::nullopt;
+    if (!first) {
+        return;
+    }
+    const auto count = static_cast<std::uint64_t>(items.size());
+    const auto passed = take(sent, numbering, *first, count);
+    if (!passed) {
+        return;
+    }
+    for (std::uint64_t index = *passed; index < count; ++index) {
+        LinkEvent received;
+        received.kind = LinkEvent::Kind::Received;
+        received.message = std::move(items[static_cast<std::size_t>(index)]);
+        tell(std::move(received), effects);
+    }
+}
+
+std::optional<std::string> ClientCore::unverified(const Sent &sent, const HttpsExchange &answer, bool refusal) const {
+    if (!settings_.verify) {
+        return std::nullopt;
+    }
+    if (!sent.answered) {
+        return std::string("the request was sent without a nonce");
+    }
+    if (settings_.crypto == nullptr) {
+        return std::string("the client holds no cryptography to verify with");
+    }
+    const Signatures::Refusal verdict =
+        refusal ? Signatures::verifyRefusal(*settings_.crypto, *settings_.verify, answer.status, answer.headers,
+                                            answer.body, *sent.answered)
+                : Signatures::verifyResponse(*settings_.crypto, *settings_.verify, answer.status, answer.headers,
+                                             answer.body, *sent.answered);
+    if (verdict == Signatures::Refusal::None) {
+        return std::nullopt;
+    }
+    return std::string(Signatures::refusalText(verdict));
+}
+
+ClientCore::Then ClientCore::distrust(Lane lane, std::vector<Pending> carried, const std::string &why,
+                                      std::vector<Effect> &effects) {
+    // SCE_MESH.md section 22.9: nothing of it is taken and nothing is
+    // acknowledged; what the request carried is handed back, since nothing
+    // says the server took it; readiness stands as it was, and the router is
+    // told once per run of them (section 16.7 row 19).
+    handBack(std::move(carried), why, true, effects);
+    if (!unauthenticated_) {
+        unauthenticated_ = true;
+        LinkEvent event;
+        event.kind = LinkEvent::Kind::Unauthenticated;
+        event.words = why;
+        tell(std::move(event), effects);
+    }
+    return Then{Then::Kind::Wait, backOff(lane)};
+}
+
+bool ClientCore::takeFresh(const HttpsExchange &answer) {
+    const auto field = headerValue(answer.headers, kFreshHeader);
+    if (!field) {
+        return false;
+    }
+    const std::string value(trimField(*field));
+    const auto made = FreshStep::stepOf(value);
+    if (!made) {
+        return false;
+    }
+    const bool other = freshValue_ != value;
+    if (fresh_.give(*made, other)) {
+        freshValue_ = value;
+    }
+    return true;
+}
+
+ClientCore::Then ClientCore::takeRefusal(Lane lane, std::vector<Pending> carried, const Sent &sent,
+                                         const HttpsExchange &answer, std::vector<Effect> &effects) {
+    // docs/adr/0117, D4: a refusal that does not verify is distrusted as a
+    // `200` that does not verify is, and one that gives no value of the
+    // profile is a status the binding does not take in. Otherwise the value is
+    // taken, what was carried goes again first, and the lane begins again at
+    // once when the client now holds another value than the one refused.
+    if (const auto why = unverified(sent, answer, true)) {
+        return distrust(lane, std::move(carried), *why, effects);
+    }
+    if (!takeFresh(answer)) {
+        return refuse(lane, std::move(carried), answer.status, effects);
+    }
+    putBack(std::move(carried));
+    if (fresh_.againAtOnce(sent.fresh)) {
+        return Then{};
+    }
+    return Then{Then::Kind::Wait, backOff(lane)};
+}
+
+ClientCore::Then ClientCore::refuse(Lane lane, std::vector<Pending> carried, std::uint16_t status,
+                                    std::vector<Effect> &effects) {
+    // The C++ client's own (docs/adr/0181, D7): a `401` refused the name,
+    // section 16.7 row 10, told once per run of refusals.
+    if (settings_.tellsRefusedName && status == 401 && !refused_) {
+        refused_ = true;
+        LinkEvent event;
+        event.kind = LinkEvent::Kind::Fault;
+        event.error = linkError(ReasonCode::Unauthorized, settings_.target);
+        event.error.transport_status = std::to_string(status);
+        tell(std::move(event), effects);
+    }
+    const bool transient = status == 408 || (status >= 500 && status <= 599);
+    handBack(std::move(carried), "HTTP " + std::to_string(status), transient, effects);
+    return Then{Then::Kind::Wait, backOff(lane)};
+}
+
+std::uint64_t ClientCore::carrying(const std::vector<Pending> &carried) {
+    // docs/adr/0113, D5: the lowest number of what is uncovered or waits in
+    // the outbox, and one past the highest number carried when nothing is
+    // (`Mark(i)` of docs/formal/OpenInstances.tla).
+    if (!membership_) {
+        return 1;
+    }
+    for (const auto &pending : carried) {
+        if (const auto number = numberOf(pending.message)) {
+            const std::uint64_t past = *number == std::numeric_limits<std::uint64_t>::max() ? *number : *number + 1;
+            membership_->next = std::max(membership_->next, past);
+        }
+        if (!holds(membership_->uncovered, pending.message)) {
+            membership_->uncovered.push_back(pending.message);
+        }
+    }
+    std::optional<std::uint64_t> lowest;
+    const auto consider = [&lowest](const Message &message) {
+        if (const auto number = numberOf(message)) {
+            lowest = lowest ? std::min(*lowest, *number) : *number;
+        }
+    };
+    for (const auto &message : membership_->uncovered) {
+        consider(message);
+    }
+    for (const auto &pending : outbox_) {
+        consider(pending.message);
+    }
+    return lowest.value_or(membership_->next);
+}
+
+bool ClientCore::left(const Sent &sent) const {
+    return sent.asked == Asked::Under && membership_ && membership_->incarnation != sent.under;
+}
+
+ClientCore::Then ClientCore::takeOffer(Lane lane, const Sent &sent, const HttpsExchange &answer,
+                                       std::vector<Effect> &effects) {
+    // docs/adr/0113, D4: the answer to a join. One that does not verify is
+    // distrusted as any `200` is; the incarnation one offers (`ETag`) is
+    // taken while the instance holds none, and the lane goes on at once with
+    // the exchange that confirms it, the send lane with what waits. A `200`
+    // that offers none takes nothing, and the join is made again on the lane's
+    // backoff, with its nonce.
+    if (const auto why = unverified(sent, answer, false)) {
+        return distrust(lane, {}, *why, effects);
+    }
+    const auto tag = headerValue(answer.headers, kETagHeader);
+    const auto offered = tag ? incarnationOf(*tag) : std::nullopt;
+    if (!offered) {
+        return Then{Then::Kind::Wait, backOff(lane)};
+    }
+    state(lane).failures = 0;
+    unauthenticated_ = false;
+    refused_ = false;
+    if (membership_ && !membership_->incarnation) {
+        membership_->incarnation = offered;
+        membership_->nonce.reset();
+    }
+    if (!outbox_.empty() && send_.phase == Phase::Idle) {
+        waitFor(Lane::Send, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
+    }
+    return Then{};
+}
+
+ClientCore::Then ClientCore::takeFence(Lane lane, std::vector<Pending> carried, const Sent &sent,
+                                       const HttpsExchange &answer, std::vector<Effect> &effects) {
+    // docs/adr/0113, D4 (docs/formal/OpenInstances.tla, `CFenced`): a fence
+    // that does not verify is distrusted as a `200` that does not verify is.
+    // One of the incarnation the instance holds ends it: what the server had
+    // not acknowledged, what exchanges carried under it and what waits, is
+    // told the router as of an outcome that cannot be known, none of it is
+    // carried again, and the lane goes on at once, the poll lane with a join
+    // under a nonce of its own. One of an incarnation the instance left
+    // changes nothing.
+    if (const auto why = unverified(sent, answer, false)) {
+        return distrust(lane, std::move(carried), *why, effects);
+    }
+    if (!membership_ || !membership_->incarnation || sent.asked != Asked::Under ||
+        sent.under != *membership_->incarnation) {
+        return Then{};
+    }
+    membership_->incarnation.reset();
+    membership_->nonce.reset();
+    std::vector<Message> unknown = std::move(membership_->uncovered);
+    membership_->uncovered.clear();
+    for (auto &pending : carried) {
+        if (!holds(unknown, pending.message)) {
+            unknown.push_back(std::move(pending.message));
+        }
+    }
+    for (auto &pending : outbox_) {
+        if (!holds(unknown, pending.message)) {
+            unknown.push_back(std::move(pending.message));
+        }
+    }
+    outbox_.clear();
+    state(lane).failures = 0;
+    LinkEvent fenced;
+    fenced.kind = LinkEvent::Kind::Fenced;
+    fenced.messages = std::move(unknown);
+    tell(std::move(fenced), effects);
+    return Then{};
+}
+
+void ClientCore::handBack(std::vector<Pending> carried, const std::string &why, bool retryable,
+                          std::vector<Effect> &effects) {
+    // SCE_MESH.md section 22.4: what no answered exchange took is told not
+    // sent (section 16.7 row 2). Under the C++ client's own retry policy
+    // (docs/adr/0181, D7) it goes again while it may and is row 3 when it may
+    // not; a client that stopped sends nothing again.
+    if (!settings_.retry || stopped_) {
+        for (auto &pending : carried) {
+            LinkEvent unsent;
+            unsent.kind = LinkEvent::Kind::Unsent;
+            unsent.message = std::move(pending.message);
+            unsent.words = why;
+            tell(std::move(unsent), effects);
+        }
+        return;
+    }
+    std::vector<Pending> again;
+    for (auto &pending : carried) {
+        pending.attempts += 1;
+        if (retryable && pending.attempts <= settings_.retry->max_retries) {
+            again.push_back(std::move(pending));
+            continue;
+        }
+        LinkEvent exhausted;
+        exhausted.kind = LinkEvent::Kind::Fault;
+        exhausted.error = linkError(ReasonCode::DeliveryExhausted, settings_.target);
+        exhausted.error.transport_error = why;
+        exhausted.error.attempts = static_cast<std::int64_t>(pending.attempts);
+        if (const auto env = envelopeOf(pending.message)) {
+            exhausted.error.envelope_id = env->id;
+        }
+        tell(std::move(exhausted), effects);
+    }
+    putBack(std::move(again));
+}
+
+void ClientCore::putBack(std::vector<Pending> carried) {
+    outbox_.insert(outbox_.begin(), std::make_move_iterator(carried.begin()), std::make_move_iterator(carried.end()));
+}
+
+Https::Wait ClientCore::backOff(Lane lane) {
+    std::uint32_t &failures = state(lane).failures;
+    const std::chrono::milliseconds delay = settings_.backoff.baseDelay(failures);
+    if (failures != std::numeric_limits<std::uint32_t>::max()) {
+        failures += 1;
+    }
+    return Https::Wait{settings_.backoff.jitter ? Https::Wait::Kind::Spread : Https::Wait::Kind::For, delay};
+}
+
+ClientCore::Numbering ClientCore::enter(const Mark &sent, const std::string &named) {
+    // SCE_MESH.md section 22.3: the client's own numbering; the one its
+    // request was sent in, which it has left since because the other lane's
+    // answer named a newer one; or a mailbox that numbers anew, in which the
+    // acknowledgement starts over at 0.
+    if (epoch_ == named) {
+        return Numbering::Current;
+    }
+    if (sent.epoch == named) {
+        return Numbering::Left;
+    }
+    const bool replaced = !epoch_.empty();
+    ack_ = 0;
+    epoch_ = named;
+    return replaced ? Numbering::Replaced : Numbering::Anew;
+}
+
+std::optional<std::uint64_t> ClientCore::take(const Mark &sent, Numbering numbering, std::uint64_t first,
+                                              std::uint64_t count) {
+    // How many of the `count` envelopes numbered from `first` are passed
+    // over, since they were handed on before, with the acknowledgement moved
+    // past them all; none for numbers a mailbox cannot have.
+    if (first == 0 || count == 0 || count - 1 > std::numeric_limits<std::uint64_t>::max() - first) {
+        return std::nullopt;
+    }
+    const std::uint64_t last = first + (count - 1);
+    const bool fromLeft = numbering == Numbering::Left;
+    const std::uint64_t taken = fromLeft ? sent.ack : ack_;
+    const std::uint64_t passed = taken < first ? 0 : taken >= last ? count : taken - first + 1;
+    if (!fromLeft && ack_ < last) {
+        ack_ = last;
+    }
+    return passed;
 }
 
 void ClientCore::carry(Lane lane, std::vector<Effect> &effects) {
@@ -281,486 +915,19 @@ void ClientCore::carry(Lane lane, std::vector<Effect> &effects) {
     ask(lane, std::move(task), effects);
 }
 
-void ClientCore::notMade(Lane lane, std::vector<Effect> &effects) {
-    LaneState &line = state(lane);
-    line.request = HttpsRequest();
-    if (lane == Lane::Poll) {
-        // No nonce or signature could be made: nothing left, so nothing is
-        // lost, and the poll is made again on the backoff.
-        line.failures += 1;
-        waitFor(Lane::Poll, reconnectBackoff(line.failures), effects);
-        return;
-    }
-    // Nothing left: the envelopes go again under the binding's retry policy,
-    // or are told not sent.
-    std::vector<Pending> batch = std::move(line.batch);
-    line.batch.clear();
-    failEnvelopes(std::move(batch), "no nonce or signature could be made for the exchange", true, effects);
+void ClientCore::waitFor(Lane lane, Https::Wait until, std::vector<Effect> &effects) {
+    state(lane).phase = Phase::Waiting;
+    Task task;
+    task.kind = Task::Kind::Wake;
+    task.wait = until;
+    ask(lane, std::move(task), effects);
 }
 
-void ClientCore::takeAnswer(Lane lane, const HttpsExchange &answer, std::chrono::system_clock::time_point at,
-                            std::vector<Effect> &effects) {
-    LaneState &line = state(lane);
-    if (line.phase != Phase::InFlight) {
-        return;
-    }
-    const Verdict verdict = judge(answer, line.sent, at, effects);
-    if (verdict.kind == Verdict::Kind::Stale) {
-        // docs/adr/0117, D4: a refusal for freshness took nothing in, on
-        // either lane, and is the lanes' alike.
-        takeRefusal(lane, answer, effects);
-        return;
-    }
-    const Wait backoff = verdict.kind == Verdict::Kind::Taken ? Wait{} : reconnectBackoff(line.failures + 1);
-    if (lane == Lane::Poll) {
-        switch (verdict.kind) {
-        case Verdict::Kind::Taken:
-            line.failures = 0;
-            // docs/adr/0117, D4: the present value of the freshness step,
-            // which the next request signs.
-            if (settings_.signs) {
-                takeFresh(answer);
-            }
-            becomeReady(effects);
-            takeIn(answer, line.sent, effects);
-            begin(Lane::Poll, effects);
-            break;
-        case Verdict::Kind::Unverified:
-            // SCE_MESH.md section 22.9: nothing of it is taken, so nothing is
-            // acknowledged and readiness stands as it was; the router is told
-            // once per run of them, and the poll is made again on the backoff.
-            line.failures += 1;
-            unauthenticated(verdict.error, effects);
-            waitFor(Lane::Poll, backoff, effects);
-            break;
-        case Verdict::Kind::Shed:
-            // A server shedding load is alive: readiness stands, and the
-            // client waits at least as long as it was asked to, or on its own
-            // backoff when the answer named no wait.
-            line.failures += 1;
-            waitFor(Lane::Poll, verdict.wait.count() > 0 ? Wait{Wait::Kind::For, verdict.wait} : backoff, effects);
-            break;
-        case Verdict::Kind::TooBig:
-        case Verdict::Kind::Refused:
-        case Verdict::Kind::Transient:
-            // A refusal the server answered does not end readiness, since the
-            // server is there (SCE_MESH.md section 22.4): the client stays as
-            // ready as it was and polls again on its backoff.
-            if (answer.status == 401) {
-                refusedName(answer.status, effects);
-            }
-            line.failures += 1;
-            waitFor(Lane::Poll, backoff, effects);
-            break;
-        case Verdict::Kind::Failed:
-            // Only a failure at the transport ends readiness (section 22.4).
-            line.failures += 1;
-            becomeNotReady(verdict.error, effects);
-            waitFor(Lane::Poll, backoff, effects);
-            break;
-        case Verdict::Kind::Stale:
-            // takeRefusal's, above.
-            break;
-        }
-        return;
-    }
-
-    // The send lane counts the sends not taken in, which the wait after a
-    // shed send that named none grows with, as the poll's does.
-    line.failures = verdict.kind == Verdict::Kind::Taken ? 0u : line.failures + 1u;
-    std::vector<Pending> batch = std::move(line.batch);
-    line.batch.clear();
-    switch (verdict.kind) {
-    case Verdict::Kind::Taken:
-        if (settings_.signs) {
-            takeFresh(answer);
-        }
-        becomeReady(effects);
-        batchLimit_ = kMaxBatch;
-        takeIn(answer, line.sent, effects);
-        sendNext(effects);
-        break;
-    case Verdict::Kind::Unverified:
-        // SCE_MESH.md section 22.9: nothing says the server took what the
-        // request carried, so it is handed back as not sent, which a copy
-        // sent again under the retry policy makes good (the server's
-        // duplicate window drops one it took); nothing of the response is
-        // taken, and the router is told once per run of them.
-        unauthenticated(verdict.error, effects);
-        failEnvelopes(std::move(batch), verdict.error, true, effects);
-        break;
-    case Verdict::Kind::Shed:
-        putBack(std::move(batch));
-        waitFor(Lane::Send, verdict.wait.count() > 0 ? Wait{Wait::Kind::For, verdict.wait} : backoff, effects);
-        break;
-    case Verdict::Kind::TooBig:
-        if (batch.size() > 1) {
-            // The body was too big for the server, not each envelope: carry
-            // them again in smaller sends.
-            batchLimit_ = std::max<std::size_t>(1, batch.size() / 2);
-            putBack(std::move(batch));
-            sendNext(effects);
-        } else {
-            failEnvelopes(std::move(batch), verdict.error, false, effects);
-        }
-        break;
-    case Verdict::Kind::Refused:
-        if (answer.status == 401) {
-            refusedName(answer.status, effects);
-        }
-        failEnvelopes(std::move(batch), verdict.error, false, effects);
-        break;
-    case Verdict::Kind::Transient:
-        failEnvelopes(std::move(batch), verdict.error, true, effects);
-        break;
-    case Verdict::Kind::Failed:
-        becomeNotReady(verdict.error, effects);
-        failEnvelopes(std::move(batch), verdict.error, true, effects);
-        break;
-    case Verdict::Kind::Stale:
-        // takeRefusal's, above.
-        break;
-    }
-}
-
-void ClientCore::wake(Lane lane, std::vector<Effect> &effects) {
-    LaneState &line = state(lane);
-    if (line.phase != Phase::Waiting) {
-        return;
-    }
-    if (lane == Lane::Poll) {
-        begin(Lane::Poll, effects);
-    } else {
-        sendNext(effects);
-    }
-}
-
-void ClientCore::stop(std::vector<Effect> &effects) {
-    if (stopped_) {
-        return;
-    }
-    // What the outbox still holds, and what an exchange in flight carries,
-    // is let go.
-    stopped_ = true;
-    outbox_.clear();
-    for (const Lane lane : {Lane::Poll, Lane::Send}) {
-        LaneState &line = state(lane);
-        line.phase = Phase::Stopped;
-        line.batch.clear();
-        line.request = HttpsRequest();
-        Task task;
-        task.kind = Task::Kind::Stop;
-        ask(lane, std::move(task), effects);
-    }
-}
-
-ClientCore::Verdict ClientCore::judge(const HttpsExchange &answer, const Sent &sent,
-                                      std::chrono::system_clock::time_point at, std::vector<Effect> &effects) {
-    // SCE_MESH.md section 22.4: what an answer is, by the section's status
-    // table: no response is a failure at the transport, `200` is taken in,
-    // `429` and `503` are load shed with the `Retry-After` they ask for, and
-    // any other status leaves the request's envelopes not sent.
-    //
-    // docs/adr/0109, D16: every exchange is reported by the status its server
-    // answered, and one that got no response as none.
-    Effect count;
-    count.kind = Effect::Kind::Count;
-    count.outcome = answer.kind == HttpsExchange::Kind::Failure ? SCE::Metrics::ExchangeOutcome::NoResponse
-                                                                : SCE::Metrics::exchangeOutcomeOf(answer.status);
-    effects.push_back(std::move(count));
-    Verdict verdict;
-    if (answer.kind == HttpsExchange::Kind::Failure) {
-        verdict.kind = Verdict::Kind::Failed;
-        verdict.error = std::string("no response (") + failureName(answer.failure) + ")";
-        if (!answer.detail.empty()) {
-            verdict.error += ": " + answer.detail;
-        }
-        return verdict;
-    }
-    verdict.error = "HTTP " + std::to_string(answer.status);
-    const std::uint16_t status = answer.status;
-    if (status == 200) {
-        verdict.kind = Verdict::Kind::Taken;
-        // SCE_MESH.md section 22.9: under `verify:` a `200` is the server's
-        // only when a key of the trust set signed it for this request.
-        if (settings_.verify && settings_.crypto != nullptr) {
-            const auto refusal = Signatures::verifyResponse(*settings_.crypto, *settings_.verify, answer.status,
-                                                            answer.headers, answer.body, answeredBy(sent));
-            if (refusal != Signatures::Refusal::None) {
-                verdict.kind = Verdict::Kind::Unverified;
-                verdict.error = Signatures::refusalText(refusal);
-            }
-        }
-    } else if (status == 401 && settings_.signs && headerValue(answer.headers, kFreshHeader)) {
-        // docs/adr/0117, D4: a refusal of the request for its freshness, which
-        // gives the present value of the step. Under `verify:` it is the
-        // server's only when a key of the trust set signed it for this
-        // request, and one that gives no value of the profile is a refusal of
-        // the name as any other `401` is.
-        verdict.kind = FreshStep::stepOf(*headerValue(answer.headers, kFreshHeader)) ? Verdict::Kind::Stale
-                                                                                     : Verdict::Kind::Refused;
-        if (settings_.verify && settings_.crypto != nullptr) {
-            const auto refusal = Signatures::verifyRefusal(*settings_.crypto, *settings_.verify, answer.status,
-                                                           answer.headers, answer.body, answeredBy(sent));
-            if (refusal != Signatures::Refusal::None) {
-                verdict.kind = Verdict::Kind::Unverified;
-                verdict.error = Signatures::refusalText(refusal);
-            }
-        }
-    } else if (status == 429 || status == 503) {
-        verdict.kind = Verdict::Kind::Shed;
-        if (const auto value = headerValue(answer.headers, "Retry-After")) {
-            if (const auto wait = retryAfter(*value, at)) {
-                verdict.wait = *wait;
-            }
-        }
-    } else if (status == 413) {
-        verdict.kind = Verdict::Kind::TooBig;
-    } else if (status == 408 || (status >= 500 && status <= 599)) {
-        verdict.kind = Verdict::Kind::Transient;
-    } else {
-        verdict.kind = Verdict::Kind::Refused;
-    }
-    return verdict;
-}
-
-Signatures::Answered ClientCore::answeredBy(const Sent &sent) const {
-    return Signatures::Answered{settings_.targetUri, std::to_string(sent.ack), sent.nonce, std::nullopt};
-}
-
-bool ClientCore::takeFresh(const HttpsExchange &answer) {
-    const auto field = headerValue(answer.headers, kFreshHeader);
-    if (!field) {
-        return false;
-    }
-    const std::string value = trimmed(*field);
-    const auto step = FreshStep::stepOf(value);
-    if (!step) {
-        return false;
-    }
-    const bool other = freshValue_ != value;
-    if (fresh_.give(*step, other)) {
-        freshValue_ = value;
-    }
-    return true;
-}
-
-void ClientCore::takeRefusal(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects) {
-    LaneState &line = state(lane);
-    // The verdict was Stale, so the answer gives a value of the profile.
-    takeFresh(answer);
-    // Nothing of the request was taken in: what it carried goes again first.
-    std::vector<Pending> batch = std::move(line.batch);
-    line.batch.clear();
-    putBack(std::move(batch));
-    if (fresh_.againAtOnce(line.sent.fresh)) {
-        if (lane == Lane::Poll) {
-            begin(Lane::Poll, effects);
-        } else {
-            sendNext(effects);
-        }
-        return;
-    }
-    line.failures += 1;
-    waitFor(lane, reconnectBackoff(line.failures), effects);
-}
-
-void ClientCore::takeIn(const HttpsExchange &answer, const Sent &sent, std::vector<Effect> &effects) {
-    // The incarnation the response's numbers count in (SCE_MESH.md section
-    // 22.3); a client takes no body of a `200` without it (section 22.2).
-    const auto epochText = headerValue(answer.headers, kEpochHeader);
-    if (!epochText || !isEpoch(*epochText)) {
-        if (!answer.body.empty()) {
-            // Without an incarnation the numbers say nothing the client can
-            // acknowledge, so the body is reported once here and not taken.
-            auto err = linkError(ReasonCode::EnvelopeCorrupt, settings_.target);
-            err.codec = "cbor";
-            err.detail = "a response body without a valid Sce-Mesh-Epoch";
-            fault(std::move(err), effects);
-        }
-        return;
-    }
-
-    // The numbering the client knows; one it has left since the request went,
-    // because the other exchange's response named a newer one, whose numbers
-    // above what the request acknowledged are handed on and the section 10.5
-    // window drops what arrived before; or a mailbox that numbers anew (a
-    // server that started again with it empty), in which the acknowledgement
-    // starts over at 0.
-    //
-    // A new incarnation that replaces one the client knew says the mailbox
-    // that held what the server sent this machine, a reply among it, is gone
-    // (SCE_MESH.md section 22.4): the router is told before this response's
-    // envelopes, and sends again each request still waiting on the peer. The
-    // first incarnation the client learns replaces none.
-    bool current = true;
-    if (*epochText != epoch_) {
-        if (!sent.epoch.empty() && *epochText == sent.epoch) {
-            current = false;
-        } else {
-            const bool replaced = !epoch_.empty();
-            epoch_ = *epochText;
-            acknowledged_ = 0;
-            if (replaced) {
-                LinkEvent restarted;
-                restarted.kind = LinkEvent::Kind::Restarted;
-                tell(std::move(restarted), effects);
-            }
-        }
-    }
-    if (answer.body.empty()) {
-        return;
-    }
-    const auto firstText = headerValue(answer.headers, kFirstHeader);
-    const auto first = firstText ? parseUnsigned(*firstText) : std::nullopt;
-    if (!first || *first == 0) {
-        // Without a number nothing in the body can be acknowledged, so it is
-        // reported once here and carried again by the server.
-        auto err = linkError(ReasonCode::EnvelopeCorrupt, settings_.target);
-        err.codec = "cbor";
-        err.detail = "a response body without a valid Sce-Mesh-First";
-        fault(std::move(err), effects);
-        return;
-    }
-    std::vector<std::pair<std::size_t, std::size_t>> items;
-    std::size_t brokenAt = 0;
-    const bool whole = splitCborSequence(answer.body.data(), answer.body.size(), items, brokenAt);
-
-    const std::uint64_t taken = current ? acknowledged_ : sent.ack;
-    for (std::size_t i = 0; i < items.size(); ++i) {
-        const std::uint64_t number = *first + i;
-        if (number <= taken) {
-            // Carried again because a response was lost; taken in before.
-            continue;
-        }
-        MeshEnvelope env;
-        if (decodeEnvelope(answer.body.data() + items[i].first, items[i].second, env)) {
-            LinkEvent received;
-            received.kind = LinkEvent::Kind::Receive;
-            received.envelope = std::move(env);
-            tell(std::move(received), effects);
-        } else {
-            auto err = linkError(ReasonCode::EnvelopeCorrupt, settings_.target);
-            err.codec = "cbor";
-            err.position = static_cast<std::int64_t>(items[i].first);
-            fault(std::move(err), effects);
-        }
-        if (current) {
-            acknowledged_ = number;
-        }
-    }
-    if (!whole) {
-        // The item that does not parse is acknowledged with the ones before
-        // it, so the server drops it and the next response carries the rest.
-        auto err = linkError(ReasonCode::EnvelopeCorrupt, settings_.target);
-        err.codec = "cbor";
-        err.position = static_cast<std::int64_t>(brokenAt);
-        fault(std::move(err), effects);
-        const std::uint64_t broken = *first + items.size();
-        if (current && broken > acknowledged_) {
-            acknowledged_ = broken;
-        }
-    }
-}
-
-void ClientCore::becomeReady(std::vector<Effect> &effects) {
-    refused_ = false;
-    unauthenticated_ = false;
-    if (readiness_ == Readiness::Ready) {
-        return;
-    }
-    readiness_ = Readiness::Ready;
-    LinkEvent ready;
-    ready.kind = LinkEvent::Kind::Ready;
-    tell(std::move(ready), effects);
-}
-
-void ClientCore::becomeNotReady(const std::string &why, std::vector<Effect> &effects) {
-    if (readiness_ == Readiness::NotReady) {
-        return;
-    }
-    readiness_ = Readiness::NotReady;
-    LinkEvent notReady;
-    notReady.kind = LinkEvent::Kind::NotReady;
-    notReady.error = linkError(ReasonCode::TransportUnavailable, settings_.target);
-    notReady.error.detail = why;
-    tell(std::move(notReady), effects);
-}
-
-void ClientCore::refusedName(std::uint16_t status, std::vector<Effect> &effects) {
-    if (refused_) {
-        return;
-    }
-    refused_ = true;
-    auto err = linkError(ReasonCode::Unauthorized, settings_.target);
-    err.transport_status = std::to_string(status);
-    fault(std::move(err), effects);
-}
-
-void ClientCore::unauthenticated(const std::string &why, std::vector<Effect> &effects) {
-    if (unauthenticated_) {
-        return;
-    }
-    unauthenticated_ = true;
-    auto err = linkError(ReasonCode::ResponseUnauthenticated, settings_.target);
-    err.detail = why;
-    fault(std::move(err), effects);
-}
-
-void ClientCore::failEnvelopes(std::vector<Pending> batch, const std::string &why, bool retryable,
-                               std::vector<Effect> &effects) {
-    // SCE_MESH.md section 22.4: envelopes no answered exchange took are row 2
-    // (`sendFailed`) without a retry policy, and under one are sent again
-    // until they are row 3 (`deliveryExhausted`).
-    if (!settings_.retry) {
-        for (const auto &pending : batch) {
-            auto err = linkError(ReasonCode::SendFailed, settings_.target);
-            err.transport_error = why;
-            err.envelope_id = pending.env.id;
-            fault(std::move(err), effects);
-        }
-        sendNext(effects);
-        return;
-    }
-    std::vector<Pending> again;
-    std::uint32_t fewest = std::numeric_limits<std::uint32_t>::max();
-    for (auto &pending : batch) {
-        pending.attempts += 1;
-        if (!retryable || pending.attempts > settings_.retry->max_retries) {
-            auto err = linkError(ReasonCode::DeliveryExhausted, settings_.target);
-            err.transport_error = why;
-            err.attempts = static_cast<std::int64_t>(pending.attempts);
-            err.envelope_id = pending.env.id;
-            fault(std::move(err), effects);
-        } else {
-            fewest = std::min(fewest, pending.attempts);
-            again.push_back(std::move(pending));
-        }
-    }
-    if (again.empty()) {
-        sendNext(effects);
-        return;
-    }
-    putBack(std::move(again));
-    waitFor(Lane::Send, backoffFor(fewest), effects);
-}
-
-void ClientCore::putBack(std::vector<Pending> batch) {
-    outbox_.insert(outbox_.begin(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
-}
-
-Wait ClientCore::backoffFor(std::uint32_t attempts) const {
-    const RetryPolicy &policy = *settings_.retry;
-    return Wait{Wait::Kind::Spread,
-                grow(policy.initial_backoff, policy.backoff_multiplier, policy.max_backoff, attempts)};
-}
-
-Wait ClientCore::reconnectBackoff(std::uint32_t failures) const {
-    const std::uint32_t step = std::max<std::uint32_t>(1, failures);
-    if (settings_.retry) {
-        return backoffFor(step);
-    }
-    return Wait{Wait::Kind::For, grow(kInitialReconnectBackoff, 2.0, kMaxReconnectBackoff, step)};
+void ClientCore::end(Lane lane, std::vector<Effect> &effects) {
+    state(lane).phase = Phase::Stopped;
+    Task task;
+    task.kind = Task::Kind::Stop;
+    ask(lane, std::move(task), effects);
 }
 
 void ClientCore::ask(Lane lane, Task task, std::vector<Effect> &effects) {
@@ -771,26 +938,11 @@ void ClientCore::ask(Lane lane, Task task, std::vector<Effect> &effects) {
     effects.push_back(std::move(effect));
 }
 
-void ClientCore::waitFor(Lane lane, Wait wait, std::vector<Effect> &effects) {
-    state(lane).phase = Phase::Waiting;
-    Task task;
-    task.kind = Task::Kind::Wake;
-    task.wait = wait;
-    ask(lane, std::move(task), effects);
-}
-
 void ClientCore::tell(LinkEvent event, std::vector<Effect> &effects) {
     Effect effect;
     effect.kind = Effect::Kind::Tell;
     effect.event = std::move(event);
     effects.push_back(std::move(effect));
-}
-
-void ClientCore::fault(CommunicationError err, std::vector<Effect> &effects) {
-    LinkEvent event;
-    event.kind = LinkEvent::Kind::Fault;
-    event.error = std::move(err);
-    tell(std::move(event), effects);
 }
 
 }  // namespace SCE::Mesh::Https

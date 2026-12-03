@@ -18,6 +18,7 @@
 #include "mesh/transports/HttpsClientCore.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <iterator>
 #include <limits>
@@ -224,41 +225,65 @@ std::int64_t daysFromCivil(std::int64_t year, unsigned month, unsigned day) {
     return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
 }
 
-/// Seconds since 1970 of an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`).
-std::optional<std::int64_t> parseImfFixdate(std::string_view text) {
+/// The pieces of `text` between each `separator`, empty ones among them, as
+/// Rust's `str::split` gives them.
+std::vector<std::string_view> splitOn(std::string_view text, char separator) {
+    std::vector<std::string_view> pieces;
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t at = text.find(separator, start);
+        if (at == std::string_view::npos) {
+            pieces.push_back(text.substr(start));
+            return pieces;
+        }
+        pieces.push_back(text.substr(start, at - start));
+        start = at + 1;
+    }
+}
+
+/// Seconds since 1970 of an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`),
+/// read as the Rust host core reads one: six words between single spaces, the
+/// last `GMT`, a date of 1970 or later.
+std::optional<std::uint64_t> parseImfFixdate(std::string_view text) {
     static constexpr std::array<const char *, 12> kMonths = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    if (text.size() != 29 || text[3] != ',' || text[4] != ' ' || text[7] != ' ' || text[11] != ' ' || text[16] != ' ' ||
-        text[19] != ':' || text[22] != ':' || text[25] != ' ' || text.substr(26) != "GMT") {
+    const std::vector<std::string_view> words = splitOn(text, ' ');
+    if (words.size() != 6 || words[5] != "GMT") {
         return std::nullopt;
     }
-    const auto number = [&](std::size_t at, std::size_t length) -> std::optional<unsigned> {
-        const auto value = parseUnsigned(text.substr(at, length));
-        if (!value || *value > 9999) {
-            return std::nullopt;
-        }
-        return static_cast<unsigned>(*value);
-    };
-    const auto day = number(5, 2);
-    const auto year = number(12, 4);
-    const auto hour = number(17, 2);
-    const auto minute = number(20, 2);
-    const auto second = number(23, 2);
+    const std::string_view weekday = words[0];
+    if (weekday.size() != 4 || weekday.back() != ',' || words[1].size() != 2 || words[3].size() != 4) {
+        return std::nullopt;
+    }
     unsigned month = 0;
     for (unsigned i = 0; i < kMonths.size(); ++i) {
-        if (text.substr(8, 3) == kMonths[i]) {
+        if (words[2] == kMonths[i]) {
             month = i + 1;
         }
     }
-    if (!day || !year || !hour || !minute || !second || month == 0 || *day == 0 || *day > 31 || *hour > 23 ||
-        *minute > 59 || *second > 60) {
+    const std::vector<std::string_view> clock = splitOn(words[4], ':');
+    if (clock.size() != 3) {
         return std::nullopt;
     }
-    return daysFromCivil(*year, month, *day) * 86400 + static_cast<std::int64_t>(*hour) * 3600 +
-           static_cast<std::int64_t>(*minute) * 60 + static_cast<std::int64_t>(*second);
+    const auto day = parseUnsigned(words[1]);
+    const auto year = parseUnsigned(words[3]);
+    const auto hour = parseUnsigned(clock[0]);
+    const auto minute = parseUnsigned(clock[1]);
+    const auto second = parseUnsigned(clock[2]);
+    if (month == 0 || !day || !year || !hour || !minute || !second || *year < 1970 || *day < 1 || *day > 31 ||
+        *hour > 23 || *minute > 59 || *second > 60) {
+        return std::nullopt;
+    }
+    const std::int64_t days = daysFromCivil(static_cast<std::int64_t>(*year), month, static_cast<unsigned>(*day));
+    return static_cast<std::uint64_t>(days) * 86400 + *hour * 3600 + *minute * 60 + *second;
 }
 
 // ── Pacing ──
+
+/// How far the shell spreads a wait of a backoff with jitter when the binding
+/// declares no retry policy: up to 20 percent either way, as the Rust core's
+/// shell does (`Backoff::spread`).
+constexpr std::uint32_t kBackoffJitterPct = 20;
 
 /// `base`, moved by up to `pct` percent either way.
 std::chrono::milliseconds withJitter(std::chrono::milliseconds base, std::uint32_t pct) {
@@ -276,10 +301,12 @@ std::chrono::milliseconds withJitter(std::chrono::milliseconds base, std::uint32
 
 // ── The wire ──
 
-std::string exchangeUrl(const std::string &base, const std::string &client) {
+std::string exchangeUrl(const std::string &base, const std::string &client,
+                        const std::optional<std::string> &instance) {
     // SCE_MESH.md §mesh-22.1: every exchange posts to
     // `<base>/sce-mesh/1/<client>`; the path is the only place the client's
-    // machine name travels.
+    // machine name travels. An instance of an open machine posts under the
+    // pair `<client>/<instance>` (docs/adr/0113, D2).
     std::string url = base;
     while (!url.empty() && url.back() == '/') {
         url.pop_back();
@@ -288,7 +315,39 @@ std::string exchangeUrl(const std::string &base, const std::string &client) {
     url += kBindingVersion;
     url += '/';
     url += client;
+    if (instance) {
+        url += '/';
+        url += *instance;
+    }
     return url;
+}
+
+bool isInstanceId(std::string_view id) {
+    return !id.empty() && id.size() <= kMaxInstanceIdChars && std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+               c == '-';
+    });
+}
+
+std::string_view trimField(std::string_view text) {
+    constexpr std::string_view kSpace = " \t\r\n\v\f";
+    const std::size_t begin = text.find_first_not_of(kSpace);
+    if (begin == std::string_view::npos) {
+        return std::string_view();
+    }
+    return text.substr(begin, text.find_last_not_of(kSpace) - begin + 1);
+}
+
+std::string entityTag(std::uint64_t incarnation) {
+    return "\"" + std::to_string(incarnation) + "\"";
+}
+
+std::optional<std::uint64_t> incarnationOf(std::string_view tag) {
+    tag = trimField(tag);
+    if (tag.size() < 2 || tag.front() != '"' || tag.back() != '"') {
+        return std::nullopt;
+    }
+    return parseUnsigned(tag.substr(1, tag.size() - 2));
 }
 
 std::vector<std::uint8_t> encodeBody(const std::vector<MeshEnvelope> &envelopes) {
@@ -346,28 +405,39 @@ std::optional<std::uint64_t> parseUnsigned(std::string_view text) {
     return value;
 }
 
-std::optional<std::chrono::milliseconds> retryAfter(std::string_view value, std::chrono::system_clock::time_point now) {
-    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
-        value.remove_prefix(1);
+std::optional<RetryAfter> readRetryAfter(std::string_view value) {
+    // RFC 9110 section 10.2.3: delay-seconds, all digits, or an HTTP-date.
+    const std::string_view text = trimField(value);
+    if (!text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        const auto seconds = parseUnsigned(text);
+        if (!seconds) {
+            return std::nullopt;
+        }
+        return RetryAfter{RetryAfter::Kind::Delay, *seconds};
     }
-    while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
-        value.remove_suffix(1);
-    }
-    // A delay past a day is held to a day: a server that asks for longer is
-    // asking for something no waiting client will keep.
-    constexpr std::uint64_t kLongestSeconds = 86400;
-    if (const auto seconds = parseUnsigned(value)) {
-        return std::chrono::milliseconds(static_cast<long long>(std::min(*seconds, kLongestSeconds) * 1000));
-    }
-    const auto at = parseImfFixdate(value);
+    const auto at = parseImfFixdate(text);
     if (!at) {
         return std::nullopt;
     }
-    const auto nowSeconds = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
-    const long long ahead = *at - static_cast<long long>(nowSeconds);
-    const long long clamped =
-        std::max<long long>(0, std::min<long long>(ahead, static_cast<long long>(kLongestSeconds)));
-    return std::chrono::milliseconds(clamped * 1000);
+    return RetryAfter{RetryAfter::Kind::Date, *at};
+}
+
+std::optional<std::chrono::milliseconds> retryAfter(std::string_view value, std::chrono::system_clock::time_point now) {
+    const auto asked = readRetryAfter(value);
+    if (!asked) {
+        return std::nullopt;
+    }
+    // A wait past a day is held to a day: a server that asks for longer is
+    // asking for something no waiting client will keep.
+    constexpr std::uint64_t kLongestSeconds = 86400;
+    std::uint64_t ahead = asked->seconds;
+    if (asked->kind == RetryAfter::Kind::Date) {
+        const auto nowSeconds = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+        const std::uint64_t from = nowSeconds > 0 ? static_cast<std::uint64_t>(nowSeconds) : 0;
+        ahead = asked->seconds > from ? asked->seconds - from : 0;
+    }
+    return std::chrono::milliseconds(
+        static_cast<std::chrono::milliseconds::rep>(std::min(ahead, kLongestSeconds) * 1000));
 }
 
 std::string base64url(const std::uint8_t *data, std::size_t size) {
@@ -455,6 +525,14 @@ std::optional<std::string> drawEpoch() {
     return epoch;
 }
 
+std::optional<std::string> drawInstanceId() {
+    std::array<std::uint8_t, 16> bytes{};
+    if (!fillFromSystem(bytes.data(), bytes.size())) {
+        return std::nullopt;
+    }
+    return base64url(bytes.data(), bytes.size());
+}
+
 bool isEpoch(std::string_view text) {
     return text.size() == 2 * kEpochBytes && std::all_of(text.begin(), text.end(), [](char c) {
                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -465,17 +543,30 @@ bool isEpoch(std::string_view text) {
 
 namespace {
 
+/// A fresh nonce: Signatures::kNonceBytes random bytes in base64url, drawn
+/// from the host's cryptography when it gave one and from the operating
+/// system's random source when it did not, so an instance joins with no
+/// cryptography of the host's (docs/adr/0181, D5). Empty when the source gave
+/// nothing.
+std::optional<std::string> drawNonce(const ClientHost &host) {
+    if (host.crypto != nullptr) {
+        auto bytes = host.crypto->random(Signatures::kNonceBytes);
+        return bytes ? host.crypto->base64Url(*bytes) : std::nullopt;
+    }
+    std::array<std::uint8_t, Signatures::kNonceBytes> bytes{};
+    if (!fillFromSystem(bytes.data(), bytes.size())) {
+        return std::nullopt;
+    }
+    return base64url(bytes.data(), bytes.size());
+}
+
 /// What the shell draws for a request of the core's: the moment, the
 /// Authorization of a `bearer` client and, when `nonce` says so, a nonce.
-/// Empty when a nonce was asked for and the host's random source gave none.
+/// Empty when a nonce was asked for and no random source gave one.
 std::optional<Drawn> drawFor(const ClientHost &host, const ClientConfig &config, bool nonce) {
     Drawn drawn;
     if (nonce) {
-        if (host.crypto == nullptr) {
-            return std::nullopt;
-        }
-        auto bytes = host.crypto->random(Signatures::kNonceBytes);
-        auto text = bytes ? host.crypto->base64Url(*bytes) : std::nullopt;
+        auto text = drawNonce(host);
         if (!text) {
             return std::nullopt;
         }
@@ -487,7 +578,7 @@ std::optional<Drawn> drawFor(const ClientHost &host, const ClientConfig &config,
     // each exchange so a token the host renews is used at once; `install`'s
     // is the core's, and `mtls` and `key` send none.
     if (config.authenticator == Authenticator::Bearer && host.credentials != nullptr) {
-        if (auto token = host.credentials->bearerToken(config.peer)) {
+        if (auto token = host.credentials->bearerToken(CredentialFor{config.peer, host.instance})) {
             drawn.authorization = "Bearer " + *token;
         }
     }
@@ -510,12 +601,33 @@ bool Client::start() {
         if (running_ || stopping_ || host_.transport == nullptr) {
             return false;
         }
+        // An instance id the server would refuse is refused here, before any
+        // exchange posts under it (docs/adr/0181, D3).
+        if (host_.instance && !isInstanceId(*host_.instance)) {
+            return false;
+        }
+        // The credentials of an instance are its own, under the pair its
+        // exchanges post as (docs/adr/0181, D4).
+        const CredentialFor named{config_.peer, host_.instance};
         CoreSettings settings;
-        settings.url = exchangeUrl(config_.base_url, config_.client);
+        settings.url = exchangeUrl(config_.base_url, config_.client, host_.instance);
         settings.target = config_.target;
         settings.hold = config_.hold;
-        settings.retry = config_.retry;
+        settings.maxBodyBytes = config_.max_body_bytes;
+        settings.instance = host_.instance.has_value();
         settings.crypto = host_.crypto;
+        // A lane's waits after a failed exchange: the binding's retry policy's
+        // when it declared one, the reconnect defaults when it did not.
+        if (config_.retry) {
+            settings.backoff.initial = config_.retry->initial_backoff;
+            settings.backoff.max = config_.retry->max_backoff;
+            settings.backoff.factor = config_.retry->backoff_multiplier;
+            settings.backoff.jitter = config_.retry->jitter_pct > 0;
+        }
+        // The C++ client's own (docs/adr/0181, D7), which the generated router
+        // relies on.
+        settings.retry = config_.retry;
+        settings.tellsRefusedName = true;
         settings.bearer = config_.authenticator == Authenticator::Bearer;
         // SCE_MESH.md section 22.9: what a signature covers of the exchange
         // URL, and, for a binding that verifies, the trust set it verifies
@@ -538,7 +650,7 @@ bool Client::start() {
             // and says so.
             std::optional<Signatures::Bytes> seed;
             if (host_.credentials != nullptr) {
-                seed = host_.credentials->requestKeySeed(config_.peer);
+                seed = host_.credentials->requestKeySeed(named);
             }
             if (seed && host_.crypto != nullptr && !settings.targetUri.empty()) {
                 signer_ = Signatures::RequestSigner::make(*host_.crypto, std::move(*seed));
@@ -559,10 +671,10 @@ bool Client::start() {
             // name out.
             std::optional<InstallSecret> kept;
             if (host_.credentials != nullptr) {
-                kept = host_.credentials->loadInstallSecret(config_.peer);
+                kept = host_.credentials->loadInstallSecret(named);
                 if (!kept) {
                     InstallSecret drawn{};
-                    if (drawInstallSecret(drawn) && host_.credentials->storeInstallSecret(config_.peer, drawn)) {
+                    if (drawInstallSecret(drawn) && host_.credentials->storeInstallSecret(named, drawn)) {
                         kept = drawn;
                     }
                 }
@@ -606,8 +718,14 @@ void Client::stop() {
     if (sender_.joinable()) {
         sender_.join();
     }
-    // The core lets go of what the outbox still holds.
-    feed(Input::stop());
+    // The core lets go of what the outbox still holds. What it would tell of
+    // that is not told: the router is told nothing of a stop it asked for.
+    {
+        std::lock_guard<std::mutex> turn(turn_mutex_);
+        std::lock_guard<std::mutex> core(core_mutex_);
+        (void)core_->step(Input::stop());
+        ready_.store(core_->ready(), std::memory_order_release);
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     pollTasks_.clear();
     sendTasks_.clear();
@@ -615,6 +733,10 @@ void Client::stop() {
 }
 
 Client::Offer Client::offer(const MeshEnvelope &env) {
+    // SCE_MESH.md §mesh-22.2: what an exchange carries of an envelope is its
+    // CBOR bytes, made once, here.
+    Message bytes = encodeEnvelope(env);
+    const bool unencodable = bytes.empty();
     std::vector<Effect> effects;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -625,7 +747,18 @@ Client::Offer Client::offer(const MeshEnvelope &env) {
         if (core_->outboxSize() >= kOutboxCapacity) {
             return Offer::Full;
         }
-        effects = core_->step(Input::transmitted(env));
+        if (!unencodable) {
+            effects = core_->step(Input::transmitted(std::move(bytes)));
+        }
+    }
+    if (unencodable) {
+        // No exchange can carry an envelope with no wire form: it is row 2
+        // now, and what became of it is told.
+        auto err = linkError(ReasonCode::SendFailed, config_.target);
+        err.transport_error = "the envelope has no wire form";
+        err.envelope_id = env.id;
+        raise(std::move(err));
+        return Offer::Queued;
     }
     // A step of Transmitted asks the send lane at most, and tells the router
     // nothing, so it is carried out here, outside the turn of a step whose
@@ -695,28 +828,74 @@ void Client::perform(std::vector<Effect> effects) {
 
 void Client::tell(LinkEvent event) {
     switch (event.kind) {
-    case LinkEvent::Kind::Receive:
-        if (events_.receive) {
-            events_.receive(std::move(event.envelope));
-        }
-        break;
     case LinkEvent::Kind::Ready:
         if (events_.ready) {
             events_.ready();
         }
         break;
-    case LinkEvent::Kind::NotReady:
-        if (events_.notReady) {
-            events_.notReady(std::move(event.error));
+    case LinkEvent::Kind::Received: {
+        // SCE_MESH.md §mesh-22.3: a mailbox item is handed on once, as an
+        // envelope, or raised as section 16.7 row 4 when it is none.
+        MeshEnvelope env;
+        if (decodeEnvelope(event.message.data(), event.message.size(), env)) {
+            if (events_.receive) {
+                events_.receive(std::move(env));
+            }
+        } else {
+            auto err = linkError(ReasonCode::EnvelopeCorrupt, config_.target);
+            err.codec = "cbor";
+            err.detail = "an item of a response body is no envelope";
+            raise(std::move(err));
         }
         break;
-    case LinkEvent::Kind::Fault:
-        raise(std::move(event.error));
+    }
+    case LinkEvent::Kind::Unsent: {
+        // Section 16.7 row 2: an envelope no answered exchange took.
+        auto err = linkError(ReasonCode::SendFailed, config_.target);
+        err.transport_error = std::move(event.words);
+        MeshEnvelope env;
+        if (decodeEnvelope(event.message.data(), event.message.size(), env)) {
+            err.envelope_id = std::move(env.id);
+        }
+        raise(std::move(err));
+        break;
+    }
+    case LinkEvent::Kind::Lost:
+    case LinkEvent::Kind::Interrupted:
+        if (events_.notReady) {
+            auto err = linkError(ReasonCode::TransportUnavailable, config_.target);
+            err.detail = std::move(event.words);
+            events_.notReady(std::move(err));
+        }
         break;
     case LinkEvent::Kind::Restarted:
         if (events_.restarted) {
             events_.restarted();
         }
+        break;
+    case LinkEvent::Kind::Unauthenticated: {
+        // SCE_MESH.md §mesh-22.9: an answer that did not verify under
+        // `verify:`, raised once per run of them.
+        auto err = linkError(ReasonCode::ResponseUnauthenticated, config_.target);
+        err.detail = std::move(event.words);
+        raise(std::move(err));
+        break;
+    }
+    case LinkEvent::Kind::Fenced:
+        if (events_.fenced) {
+            std::vector<MeshEnvelope> fenced;
+            fenced.reserve(event.messages.size());
+            for (const Message &message : event.messages) {
+                MeshEnvelope env;
+                if (decodeEnvelope(message.data(), message.size(), env)) {
+                    fenced.push_back(std::move(env));
+                }
+            }
+            events_.fenced(std::move(fenced));
+        }
+        break;
+    case LinkEvent::Kind::Fault:
+        raise(std::move(event.error));
         break;
     }
 }
@@ -750,15 +929,27 @@ void Client::runLane(Lane lane) {
             if (cancellation_.requested()) {
                 return;
             }
-            feed(Input::answered(lane, std::move(answer), std::chrono::system_clock::now()));
+            feed(Input::answered(lane, std::move(answer)));
             break;
         }
         case Task::Kind::Wake: {
-            // SCE_MESH.md §mesh-22.4: the wait the core named, spread by the
-            // retry policy's jitter when it asks for that.
+            // SCE_MESH.md §mesh-22.4: the wait the core named: spread by the
+            // retry policy's jitter, or by the reconnect default when the
+            // binding declared none; or until a moment, one already past no
+            // wait at all.
             std::chrono::milliseconds wait = task.wait.duration;
-            if (task.wait.kind == Wait::Kind::Spread && config_.retry) {
-                wait = withJitter(wait, config_.retry->jitter_pct);
+            switch (task.wait.kind) {
+            case Wait::Kind::For:
+                break;
+            case Wait::Kind::Spread:
+                wait = withJitter(wait, config_.retry ? config_.retry->jitter_pct : kBackoffJitterPct);
+                break;
+            case Wait::Kind::Until: {
+                const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch());
+                wait = std::max(std::chrono::milliseconds(0), task.wait.duration - now);
+                break;
+            }
             }
             if (waitStopping(wait)) {
                 return;

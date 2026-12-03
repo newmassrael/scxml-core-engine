@@ -15,15 +15,20 @@
 
 #include <gtest/gtest.h>
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -49,22 +54,27 @@ MeshEnvelope envelope(const std::string &type, std::uint8_t tag) {
     return env;
 }
 
-/// Bearer tokens and an installation secret kept in memory.
+/// Bearer tokens and an installation secret kept in memory, with every name
+/// a credential was asked for.
 class MemoryCredentials : public Https::Credentials {
 public:
     explicit MemoryCredentials(std::string token) : token_(std::move(token)) {}
 
-    std::optional<std::string> bearerToken(const std::string &) override {
+    std::optional<std::string> bearerToken(const Https::CredentialFor &named) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        asked_.push_back(named);
         return token_;
     }
 
-    std::optional<Https::InstallSecret> loadInstallSecret(const std::string &) override {
+    std::optional<Https::InstallSecret> loadInstallSecret(const Https::CredentialFor &named) override {
         std::lock_guard<std::mutex> lock(mutex_);
+        asked_.push_back(named);
         return secret_;
     }
 
-    bool storeInstallSecret(const std::string &, const Https::InstallSecret &secret) override {
+    bool storeInstallSecret(const Https::CredentialFor &named, const Https::InstallSecret &secret) override {
         std::lock_guard<std::mutex> lock(mutex_);
+        asked_.push_back(named);
         secret_ = secret;
         ++stores_;
         return true;
@@ -75,11 +85,18 @@ public:
         return stores_;
     }
 
+    /// Every name a credential was asked for, in order.
+    std::vector<Https::CredentialFor> asked() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return asked_;
+    }
+
 private:
     std::string token_;
     mutable std::mutex mutex_;
     std::optional<Https::InstallSecret> secret_;
     int stores_ = 0;
+    std::vector<Https::CredentialFor> asked_;
 };
 
 /// How Observed::order_ names a restart.
@@ -117,6 +134,11 @@ public:
             faults_.push_back(std::move(err));
             changed_.notify_all();
         };
+        e.fenced = [this](std::vector<MeshEnvelope> envs) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            fenced_.push_back(std::move(envs));
+            changed_.notify_all();
+        };
         return e;
     }
 
@@ -145,6 +167,8 @@ public:
     int ready_ = 0;
     std::vector<CommunicationError> not_ready_;
     std::vector<CommunicationError> faults_;
+    /// What each fence told, in order.
+    std::vector<std::vector<MeshEnvelope>> fenced_;
 
     std::size_t faultsOf(ReasonCode reason) const {
         std::size_t n = 0;
@@ -242,11 +266,133 @@ std::size_t envelopesIn(const std::vector<std::uint8_t> &body) {
     return items.size();
 }
 
+/// `seconds` since the Unix epoch as an IMF-fixdate (RFC 9110 section 5.6.7):
+/// the civil date of a day count by Hinnant's `civil_from_days`.
+std::string imfFixdate(std::int64_t seconds) {
+    static constexpr std::array<const char *, 7> kDays = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"};
+    static constexpr std::array<const char *, 12> kMonths = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const std::int64_t days = seconds / 86400;
+    const std::int64_t rest = seconds % 86400;
+    const std::int64_t z = days + 719468;
+    const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const std::int64_t doe = z - era * 146097;
+    const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const std::int64_t mp = (5 * doy + 2) / 153;
+    const std::int64_t day = doy - (153 * mp + 2) / 5 + 1;
+    const std::int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    const std::int64_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+    std::array<char, 40> text{};
+    std::snprintf(text.data(), text.size(), "%s, %02d %s %04d %02d:%02d:%02d GMT",
+                  kDays[static_cast<std::size_t>(days % 7)], static_cast<int>(day),
+                  kMonths[static_cast<std::size_t>(month - 1)], static_cast<int>(year), static_cast<int>(rest / 3600),
+                  static_cast<int>(rest / 60 % 60), static_cast<int>(rest % 60));
+    return std::string(text.data());
+}
+
+/// The value of the first header of `request` named `name`, empty when there
+/// is none.
+std::string fieldOf(const HttpsRequest &request, const char *name) {
+    return Https::headerValue(request.headers, name).value_or("");
+}
+
+/// The requests a scripted transport was given, kept for a test to read.
+class Requests {
+public:
+    std::size_t keep(const HttpsRequest &request) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        HttpsRequest kept;
+        kept.url = request.url;
+        kept.headers = request.headers;
+        kept.body = request.body;
+        kept.timeout = request.timeout;
+        kept_.push_back(std::move(kept));
+        return kept_.size();
+    }
+
+    std::vector<HttpsRequest> all() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return kept_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<HttpsRequest> kept_;
+};
+
 // ── The wire ──
 
 TEST(HttpsWire, ExchangePathIsTheBaseThenVersionThenClient) {
     EXPECT_EQ(Https::exchangeUrl("https://h.example/api/", "phone"), "https://h.example/api/sce-mesh/1/phone");
     EXPECT_EQ(Https::exchangeUrl("https://h.example", "phone"), "https://h.example/sce-mesh/1/phone");
+}
+
+// docs/adr/0113, D2: an instance of an open machine posts under the pair.
+// Red if exchangeUrl drops the instance or puts it anywhere but last.
+TEST(HttpsWire, AnInstancePostsUnderThePairOfItsMachineAndItself) {
+    EXPECT_EQ(Https::exchangeUrl("https://h.example/api/", "phone", std::string("a1")),
+              "https://h.example/api/sce-mesh/1/phone/a1");
+    EXPECT_EQ(Https::exchangeUrl("https://h.example", "phone", std::nullopt), "https://h.example/sce-mesh/1/phone");
+}
+
+// docs/adr/0181, D3: the C++ rule of an instance id answers every id of the
+// corpus the Rust rule answers too (backends/rust/mesh/tests/instance_ids.rs).
+// Red if isInstanceId's length or its set of characters moves without the
+// corpus.
+TEST(HttpsWire, EveryIdOfTheInstanceIdCorpusIsAnsweredAsItSays) {
+    std::ifstream in(SCE_HTTPS_INSTANCE_IDS_PATH);
+    ASSERT_TRUE(in.is_open()) << SCE_HTTPS_INSTANCE_IDS_PATH;
+    std::stringstream text;
+    text << in.rdbuf();
+    const nlohmann::json corpus = nlohmann::json::parse(text.str());
+    const nlohmann::json &cases = corpus.at("cases");
+    ASSERT_FALSE(cases.empty());
+    for (const nlohmann::json &item : cases) {
+        const std::string id = item.at("id").get<std::string>();
+        EXPECT_EQ(Https::isInstanceId(id), item.at("valid").get<bool>()) << id;
+    }
+    EXPECT_TRUE(Https::isInstanceId(std::string(Https::kMaxInstanceIdChars, 'a')));
+    EXPECT_FALSE(Https::isInstanceId(std::string(Https::kMaxInstanceIdChars + 1, 'a')));
+}
+
+// docs/adr/0181, D3: a drawn id is 22 characters of base64url, always an
+// instance id, and another each time. Red if drawInstanceId draws fewer bytes,
+// pads, or writes the standard alphabet.
+TEST(HttpsWire, ADrawnInstanceIdIsAlwaysOneAndDrawnAfresh) {
+    const auto a = Https::drawInstanceId();
+    const auto b = Https::drawInstanceId();
+    ASSERT_TRUE(a.has_value());
+    ASSERT_TRUE(b.has_value());
+    EXPECT_EQ(a->size(), 22u);
+    EXPECT_TRUE(Https::isInstanceId(*a)) << *a;
+    EXPECT_TRUE(Https::isInstanceId(*b)) << *b;
+    EXPECT_NE(*a, *b);
+}
+
+// docs/adr/0113, D4: an incarnation travels as a strong entity tag of its
+// digits, and is read back only from that form. Red if incarnationOf takes a
+// weak tag, a list, a tag without its quotes or digits it cannot hold.
+TEST(HttpsWire, AnIncarnationIsAStrongEntityTagOfItsDigits) {
+    EXPECT_EQ(Https::entityTag(7), "\"7\"");
+    EXPECT_EQ(Https::incarnationOf("\"7\""), std::optional<std::uint64_t>(7));
+    EXPECT_EQ(Https::incarnationOf(" \"18446744073709551615\" "), std::optional<std::uint64_t>(UINT64_MAX));
+    EXPECT_EQ(Https::incarnationOf(Https::entityTag(42)), std::optional<std::uint64_t>(42));
+    EXPECT_FALSE(Https::incarnationOf("W/\"7\"").has_value());
+    EXPECT_FALSE(Https::incarnationOf("7").has_value());
+    EXPECT_FALSE(Https::incarnationOf("\"7\", \"8\"").has_value());
+    EXPECT_FALSE(Https::incarnationOf("*").has_value());
+    EXPECT_FALSE(Https::incarnationOf("\"\"").has_value());
+    EXPECT_FALSE(Https::incarnationOf("\"18446744073709551616\"").has_value());
+    EXPECT_FALSE(Https::incarnationOf("\"").has_value());
+}
+
+// RFC 9110 section 5.5: a field's value is read without the space around it.
+TEST(HttpsWire, AFieldIsReadWithoutTheSpaceAroundIt) {
+    EXPECT_EQ(Https::trimField(" \t7 \r\n"), "7");
+    EXPECT_EQ(Https::trimField("a b"), "a b");
+    EXPECT_EQ(Https::trimField("   "), "");
+    EXPECT_EQ(Https::trimField(""), "");
 }
 
 TEST(HttpsWire, Base64UrlHasNoPaddingAndTheUrlAlphabet) {
@@ -293,6 +439,42 @@ TEST(HttpsWire, ASequenceThatBreaksNamesWhereAndKeepsWhatCameBefore) {
     items.clear();
     ASSERT_TRUE(Https::splitCborSequence(indefinite, sizeof(indefinite), items, at));
     EXPECT_EQ(items.size(), 2u);
+}
+
+// RFC 9110 section 10.2.3, as the Rust host core reads it: digits alone are a
+// delay, and an HTTP-date is an IMF-fixdate of six words, its last `GMT`, of
+// 1970 or later. Red if readRetryAfter takes another form of date, a date
+// before 1970, a field out of its range, or digits past 64 bits as a delay.
+TEST(HttpsWire, ARetryAfterIsADelayOrAMomentAndNothingElse) {
+    using Kind = Https::RetryAfter::Kind;
+    const auto delay = Https::readRetryAfter(" 120 ");
+    ASSERT_TRUE(delay.has_value());
+    EXPECT_EQ(delay->kind, Kind::Delay);
+    EXPECT_EQ(delay->seconds, 120u);
+    const auto date = Https::readRetryAfter("Sun, 06 Nov 1994 08:49:37 GMT");
+    ASSERT_TRUE(date.has_value());
+    EXPECT_EQ(date->kind, Kind::Date);
+    EXPECT_EQ(date->seconds, 784111777u);
+    EXPECT_EQ(imfFixdate(784111777), "Sun, 06 Nov 1994 08:49:37 GMT");
+    const auto epoch = Https::readRetryAfter("Thu, 01 Jan 1970 00:00:00 GMT");
+    ASSERT_TRUE(epoch.has_value());
+    EXPECT_EQ(epoch->seconds, 0u);
+    EXPECT_FALSE(Https::readRetryAfter("").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("18446744073709551616").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("-1").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("1.5").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sunday, 06-Nov-94 08:49:37 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun Nov  6 08:49:37 1994").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06 Nov 1994 08:49:37 UTC").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06 Nov 1994 08:49:37").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06  Nov 1994 08:49:37 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Wed, 31 Dec 1969 23:59:59 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 6 Nov 1994 08:49:37 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06 Now 1994 08:49:37 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 32 Nov 1994 08:49:37 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06 Nov 1994 24:00:00 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06 Nov 1994 08:60:00 GMT").has_value());
+    EXPECT_FALSE(Https::readRetryAfter("Sun, 06 Nov 1994 08:49 GMT").has_value());
 }
 
 TEST(HttpsWire, RetryAfterReadsSecondsAndAnHttpDate) {
@@ -712,28 +894,74 @@ TEST(HttpsClient, ARetryPolicyCarriesASendAgainAndThenGivesUpAsDeliveryExhausted
     }
 }
 
-TEST(HttpsClient, ABodyTooBigIsCarriedAgainInSmallerSends) {
+// docs/adr/0181, step 5: a send carries what the outbox holds up to the
+// binding's `max_body_bytes`, as the Rust core's does, not a count of
+// envelopes. Here the bound holds one envelope and not two. Red if takeOutbox
+// passes the bound, or carries fewer than it holds.
+TEST(HttpsClient, ASendCarriesWhatTheOutboxHoldsUpToMaxBodyBytes) {
     Scripted transport;
-    transport.onSend = [](const HttpsRequest &request, int) {
-        return envelopesIn(request.body) > 1 ? HttpsExchange::response(413, {}, {})
-                                             : HttpsExchange::response(200, {}, {});
-    };
+    transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(200, {}, {}); };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    auto c = config();
+    c.max_body_bytes = SCE::Mesh::encodeEnvelope(envelope("service.request.a", 0)).size() + 1;
+    Https::Client client(c, Https::ClientHost{&transport, &credentials}, seen.events());
+    ASSERT_TRUE(client.start());
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        ASSERT_TRUE(client.send(envelope("service.request.a", i)));
+    }
+    ASSERT_TRUE(seen.waitFor([&] { return transport.bodies().size() == 3; }));
+    client.stop();
+    for (const auto &body : transport.bodies()) {
+        EXPECT_EQ(envelopesIn(body), 1u);
+    }
+    EXPECT_TRUE(seen.faults_.empty());
+}
+
+// docs/adr/0181, step 5: a `413` is a refusal like any other, as the Rust core
+// takes it: what the send carried is told not sent (section 16.7 row 2) and is
+// not carried again in smaller sends. Red if the core halves the send and
+// carries it again, or tells nothing.
+TEST(HttpsClient, ABodyTooBigIsToldNotSent) {
+    Scripted transport;
+    transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(413, {}, {}); };
     MemoryCredentials credentials("token");
     Observed seen;
     Https::Client client(config(), Https::ClientHost{&transport, &credentials}, seen.events());
     ASSERT_TRUE(client.start());
-    for (std::uint8_t i = 0; i < 4; ++i) {
-        ASSERT_TRUE(client.send(envelope("service.request.a", i)));
-    }
-    ASSERT_TRUE(seen.waitFor([&] {
-        std::size_t taken = 0;
-        for (const auto &body : transport.bodies()) {
-            taken += envelopesIn(body) == 1 ? 1 : 0;
-        }
-        return taken == 4;
-    }));
+    const auto env = envelope("service.request.a", 3);
+    ASSERT_TRUE(client.send(env));
+    ASSERT_TRUE(seen.waitFor([&] { return seen.faultsOf(ReasonCode::SendFailed) == 1; }));
+    std::this_thread::sleep_for(100ms);
     client.stop();
-    EXPECT_TRUE(seen.faults_.empty());
+    EXPECT_EQ(transport.bodies().size(), 1u);
+    ASSERT_EQ(seen.faults_.size(), 1u);
+    EXPECT_EQ(seen.faults_[0].envelope_id, (std::optional<std::array<std::uint8_t, 16>>(env.id)));
+    EXPECT_EQ(seen.faults_[0].transport_error, std::optional<std::string>("HTTP 413"));
+}
+
+// An envelope with no wire form (an entry past its bound) can be carried by
+// no exchange: offer raises it as section 16.7 row 2 at once and answers
+// Queued, as what became of it was told. Red if offer hands the core empty
+// bytes, or drops the envelope unseen.
+TEST(HttpsClient, AnEnvelopeWithNoWireFormIsToldNotSentAndCarriedByNoExchange) {
+    Scripted transport;
+    transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(200, {}, {}); };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::Client client(config(), Https::ClientHost{&transport, &credentials}, seen.events());
+    ASSERT_TRUE(client.start());
+    auto env = envelope("service.request.a", 4);
+    env.instance = std::string(65, 'a');
+    ASSERT_TRUE(SCE::Mesh::encodeEnvelope(env).empty());
+    EXPECT_EQ(client.offer(env), Https::Client::Offer::Queued);
+    ASSERT_TRUE(seen.waitFor([&] { return seen.faultsOf(ReasonCode::SendFailed) == 1; }));
+    std::this_thread::sleep_for(50ms);
+    client.stop();
+    EXPECT_TRUE(transport.bodies().empty());
+    ASSERT_EQ(seen.faults_.size(), 1u);
+    EXPECT_EQ(seen.faults_[0].envelope_id, (std::optional<std::array<std::uint8_t, 16>>(env.id)));
+    EXPECT_EQ(seen.faults_[0].transport_error, std::optional<std::string>("the envelope has no wire form"));
 }
 
 // SCE_MESH.md section 22.4: the client is ready from the first `200` until an
@@ -780,7 +1008,7 @@ TEST(HttpsClient, AnAnsweredStatusLeavesAReadyClientReadyAndOnlyATransportFailur
         ASSERT_EQ(seen.not_ready_.size(), 1u);
         EXPECT_EQ(seen.not_ready_[0].reason, ReasonCode::TransportUnavailable);
         ASSERT_TRUE(seen.not_ready_[0].detail.has_value());
-        EXPECT_NE(seen.not_ready_[0].detail->find("no response"), std::string::npos) << *seen.not_ready_[0].detail;
+        EXPECT_EQ(*seen.not_ready_[0].detail, "no connection could be opened");
         EXPECT_EQ(seen.faultsOf(ReasonCode::TransportUnavailable), 0u);
         EXPECT_EQ(seen.faultsOf(ReasonCode::Unauthorized), static_cast<std::size_t>(status == 401 ? 1 : 0));
     }
@@ -887,7 +1115,9 @@ TEST(HttpsClient, AMailboxEnvelopeThatDoesNotDecodeIsEnvelopeCorruptAndAcknowled
     for (const auto &f : seen.faults_) {
         if (f.reason == ReasonCode::EnvelopeCorrupt) {
             EXPECT_EQ(f.codec, std::optional<std::string>("cbor"));
-            EXPECT_EQ(f.position, std::optional<std::int64_t>(0));
+            // The core hands the item on as it came, as the Rust core does, and
+            // the shell finds it no envelope: no offset is known to it.
+            EXPECT_FALSE(f.position.has_value());
         }
     }
 }
@@ -914,6 +1144,142 @@ TEST(HttpsClient, NoAdapterIsNoStart) {
     Https::Client client(config(), Https::ClientHost{}, seen.events());
     EXPECT_FALSE(client.start());
     EXPECT_FALSE(client.send(envelope("a", 1)));
+}
+
+// docs/adr/0181, D3: an id the server would refuse is refused before any
+// exchange posts under it. Red if start takes an instance it does not check.
+TEST(HttpsClient, AnInstanceThatIsNoInstanceIdIsNoStart) {
+    Scripted transport;
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::ClientHost host{&transport, &credentials};
+    host.instance = std::string("a/b");
+    Https::Client client(config(), host, seen.events());
+    EXPECT_FALSE(client.start());
+    EXPECT_FALSE(client.send(envelope("a", 1)));
+}
+
+// docs/adr/0113, D4 and D5; docs/adr/0181, D3 to D5: an instance posts under
+// the pair, joins first with a nonce of the operating system's when the host
+// gave no cryptography, asking for no hold and naming no incarnation, takes
+// the incarnation offered and makes every later exchange under it with its
+// mark; its credential is asked for under the pair. Red if the URL names the
+// machine alone, the join carries no nonce or names an incarnation, a later
+// exchange names none, or a credential is asked for under the machine alone.
+TEST(HttpsClient, AnInstanceJoinsUnderThePairAndCarriesUnderItsIncarnation) {
+    Scripted transport;
+    Requests polls;
+    Requests sends;
+    transport.onPoll = [&polls](const HttpsRequest &request) {
+        if (polls.keep(request) == 1) {
+            return HttpsExchange::response(200, {{"ETag", "\"7\""}}, {});
+        }
+        return anEmptyHold(request);
+    };
+    transport.onSend = [&sends](const HttpsRequest &request, int) {
+        sends.keep(request);
+        return HttpsExchange::response(200, {}, {});
+    };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::ClientHost host{&transport, &credentials};
+    host.instance = std::string("i-1");
+    Https::Client client(config(), host, seen.events());
+    ASSERT_TRUE(client.start());
+    ASSERT_TRUE(seen.waitFor([&] { return polls.all().size() >= 2; }));
+    ASSERT_TRUE(client.send(envelope("service.request.a", 5)));
+    ASSERT_TRUE(seen.waitFor([&] { return sends.all().size() == 1; }));
+    client.stop();
+
+    const auto asked = polls.all();
+    ASSERT_GE(asked.size(), 2u);
+    const HttpsRequest &join = asked[0];
+    EXPECT_EQ(join.url, "https://cloud.example/api/sce-mesh/1/phone/i-1");
+    EXPECT_EQ(fieldOf(join, "If-Match"), "");
+    EXPECT_EQ(fieldOf(join, Https::kHoldHeader), "0");
+    EXPECT_EQ(fieldOf(join, "Sce-Mesh-Nonce").size(), 22u);
+    EXPECT_EQ(fieldOf(join, "Authorization"), "Bearer token");
+    const HttpsRequest &confirm = asked[1];
+    EXPECT_EQ(confirm.url, join.url);
+    EXPECT_EQ(fieldOf(confirm, "If-Match"), "\"7\"");
+    EXPECT_EQ(fieldOf(confirm, "Sce-Mesh-Mark"), "1");
+    EXPECT_EQ(fieldOf(confirm, "Sce-Mesh-Nonce"), "");
+    const auto carried = sends.all();
+    ASSERT_EQ(carried.size(), 1u);
+    EXPECT_EQ(carried[0].url, join.url);
+    EXPECT_EQ(fieldOf(carried[0], "If-Match"), "\"7\"");
+    EXPECT_EQ(envelopesIn(carried[0].body), 1u);
+    const auto named = credentials.asked();
+    ASSERT_FALSE(named.empty());
+    for (const auto &name : named) {
+        EXPECT_EQ(name, (Https::CredentialFor{"cloud", std::string("i-1")}));
+    }
+    EXPECT_TRUE(seen.faults_.empty());
+}
+
+// docs/adr/0113, D4; docs/adr/0181, D9: a fence of the incarnation an
+// instance holds tells the router, through `fenced`, every envelope the
+// server had not acknowledged, sends none of it again, and the instance joins
+// anew. Red if the shell drops the fence, raises it as a fault, or the core
+// carries a fenced envelope again.
+TEST(HttpsClient, AFenceTellsTheRouterWhatWasNotAcknowledgedAndTheInstanceJoinsAnew) {
+    Scripted transport;
+    Requests polls;
+    std::atomic<int> joins{0};
+    transport.onPoll = [&](const HttpsRequest &request) {
+        polls.keep(request);
+        if (!Https::headerValue(request.headers, "If-Match")) {
+            const int n = joins.fetch_add(1);
+            return HttpsExchange::response(200, {{"ETag", n == 0 ? "\"7\"" : "\"8\""}}, {});
+        }
+        return anEmptyHold(request);
+    };
+    transport.onSend = [](const HttpsRequest &, int) { return HttpsExchange::response(412, {}, {}); };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::ClientHost host{&transport, &credentials};
+    host.instance = std::string("i-1");
+    Https::Client client(config(), host, seen.events());
+    ASSERT_TRUE(client.start());
+    ASSERT_TRUE(seen.waitFor([&] { return polls.all().size() >= 2; }));
+    const auto env = envelope("service.request.a", 6);
+    ASSERT_TRUE(client.send(env));
+    ASSERT_TRUE(seen.waitFor([&] { return seen.fenced_.size() == 1 && joins.load() >= 2; }));
+    std::this_thread::sleep_for(50ms);
+    client.stop();
+    ASSERT_EQ(seen.fenced_.size(), 1u);
+    ASSERT_EQ(seen.fenced_[0].size(), 1u);
+    EXPECT_EQ(seen.fenced_[0][0].id, env.id);
+    EXPECT_EQ(transport.bodies().size(), 1u);
+    EXPECT_TRUE(seen.faults_.empty());
+}
+
+// docs/adr/0181, step 5: a `Retry-After` that names a moment is waited until,
+// as the Rust core asks for it (`Wait::Until`). Red if the shell reads the
+// moment as a wait from now, or waits none.
+TEST(HttpsClient, ADatedRetryAfterIsWaitedUntil) {
+    Scripted transport;
+    Starts polls;
+    transport.onPoll = [&polls](const HttpsRequest &request) {
+        if (polls.mark() == 1) {
+            const auto now =
+                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                    .count();
+            return HttpsExchange::response(503, {{"Retry-After", imfFixdate(static_cast<std::int64_t>(now) + 2)}}, {});
+        }
+        return anEmptyHold(request);
+    };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::Client client(config(), Https::ClientHost{&transport, &credentials}, seen.events());
+    ASSERT_TRUE(client.start());
+    ASSERT_TRUE(seen.waitFor([&] { return seen.ready_ == 1; }));
+    client.stop();
+    const auto at = polls.at();
+    ASSERT_GE(at.size(), 2u);
+    EXPECT_GE(at[1] - at[0], 900ms);
+    EXPECT_LT(at[1] - at[0], 3000ms);
+    EXPECT_TRUE(seen.faults_.empty());
 }
 
 // docs/adr/0109, D16: every exchange the client makes is reported to its

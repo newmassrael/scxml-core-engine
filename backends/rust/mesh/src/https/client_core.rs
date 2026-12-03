@@ -352,6 +352,10 @@ pub(super) struct ClientCore {
     send: LaneState,
     /// What the client holds of its membership, when it is an instance of an open machine.
     membership: Option<Membership>,
+    /// The run of the trace this core's steps are recorded in, while its tests record one
+    /// ([`super::client_core_trace`]).
+    #[cfg(test)]
+    run: Option<usize>,
 }
 
 impl ClientCore {
@@ -361,6 +365,8 @@ impl ClientCore {
             next: 1,
             ..Membership::default()
         });
+        #[cfg(test)]
+        let run = super::client_core_trace::begin(&settings);
         ClientCore {
             settings,
             outbox: VecDeque::new(),
@@ -373,6 +379,8 @@ impl ClientCore {
             poll: LaneState::new(),
             send: LaneState::new(),
             membership,
+            #[cfg(test)]
+            run,
         }
     }
 
@@ -391,6 +399,8 @@ impl ClientCore {
 
     /// Take `input`, and answer what the shell does now.
     pub(super) fn step(&mut self, input: Input) -> Vec<Effect> {
+        #[cfg(test)]
+        let traced = self.run.map(|run| (run, input.clone()));
         let mut effects = Vec::new();
         match input {
             Input::Started => self.start(&mut effects),
@@ -401,6 +411,10 @@ impl ClientCore {
             Input::Woken(lane) => self.wake(lane, &mut effects),
             Input::Held(received) => self.hold(&received),
             Input::Stop => self.stop(&mut effects),
+        }
+        #[cfg(test)]
+        if let Some((run, input)) = traced {
+            super::client_core_trace::record(run, &input, &effects);
         }
         effects
     }
@@ -2626,5 +2640,107 @@ mod tests {
             Some(entity_tag(7)),
             "the incarnation stands"
         );
+    }
+    /// The tests above that drive the core by its steps alone, each a scenario of the trace corpus
+    /// (docs/adr/0181, D7). One that reads what the core holds between steps
+    /// (`take`, `at`) drives no step and is none of them.
+    const SCENARIOS: [(&str, fn()); 22] = [
+        (
+            "a_poll_is_held_and_the_next_acknowledges_what_it_brought",
+            a_poll_is_held_and_the_next_acknowledges_what_it_brought,
+        ),
+        (
+            "a_send_carries_what_the_outbox_holds_up_to_its_bound",
+            a_send_carries_what_the_outbox_holds_up_to_its_bound,
+        ),
+        (
+            "a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked",
+            a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked,
+        ),
+        (
+            "a_lanes_backoff_grows_with_its_failures_and_starts_over_at_a_200",
+            a_lanes_backoff_grows_with_its_failures_and_starts_over_at_a_200,
+        ),
+        (
+            "a_backoff_with_jitter_is_spread_by_the_shell",
+            a_backoff_with_jitter_is_spread_by_the_shell,
+        ),
+        (
+            "a_200_that_does_not_verify_is_taken_nothing_of_and_told_once_per_edge",
+            a_200_that_does_not_verify_is_taken_nothing_of_and_told_once_per_edge,
+        ),
+        (
+            "a_request_is_drawn_for_and_signed_before_it_is_carried",
+            a_request_is_drawn_for_and_signed_before_it_is_carried,
+        ),
+        (
+            "a_failure_to_draw_or_to_sign_is_a_failure_at_the_transport",
+            a_failure_to_draw_or_to_sign_is_a_failure_at_the_transport,
+        ),
+        (
+            "a_link_is_interrupted_once_per_edge_and_only_by_the_transport",
+            a_link_is_interrupted_once_per_edge_and_only_by_the_transport,
+        ),
+        (
+            "a_durable_client_acknowledges_only_what_a_checkpoint_holds",
+            a_durable_client_acknowledges_only_what_a_checkpoint_holds,
+        ),
+        (
+            "a_client_that_is_not_durable_acknowledges_what_it_handed_on",
+            a_client_that_is_not_durable_acknowledges_what_it_handed_on,
+        ),
+        (
+            "a_stop_hands_back_the_outbox_and_tells_the_server_lost_once",
+            a_stop_hands_back_the_outbox_and_tells_the_server_lost_once,
+        ),
+        (
+            "an_answer_after_a_stop_is_taken_nothing_of",
+            an_answer_after_a_stop_is_taken_nothing_of,
+        ),
+        (
+            "a_request_being_made_at_a_stop_is_carried_and_is_the_last",
+            a_request_being_made_at_a_stop_is_carried_and_is_the_last,
+        ),
+        (
+            "an_input_no_lane_waits_for_moves_nothing",
+            an_input_no_lane_waits_for_moves_nothing,
+        ),
+        (
+            "the_same_inputs_give_the_same_effects",
+            the_same_inputs_give_the_same_effects,
+        ),
+        (
+            "a_refusal_for_freshness_is_signed_again_at_once_with_the_value_it_gives",
+            a_refusal_for_freshness_is_signed_again_at_once_with_the_value_it_gives,
+        ),
+        (
+            "a_refusal_for_freshness_is_taken_only_when_it_verifies",
+            a_refusal_for_freshness_is_taken_only_when_it_verifies,
+        ),
+        (
+            "an_instance_joins_takes_its_offer_and_carries_under_it_with_its_mark",
+            an_instance_joins_takes_its_offer_and_carries_under_it_with_its_mark,
+        ),
+        (
+            "a_join_repeated_carries_the_nonce_of_the_first",
+            a_join_repeated_carries_the_nonce_of_the_first,
+        ),
+        (
+            "a_fence_tells_what_was_not_acknowledged_and_the_instance_joins_anew",
+            a_fence_tells_what_was_not_acknowledged_and_the_instance_joins_anew,
+        ),
+        (
+            "a_fence_that_does_not_verify_ends_nothing",
+            a_fence_that_does_not_verify_ends_nothing,
+        ),
+    ];
+
+    /// `tests/mesh/https_client_core_corpus.json` holds the runs of every scenario as the core
+    /// takes them now, which the C++ core is held to (tests/mesh/HttpsClientCoreCorpusTest.cpp).
+    /// Red when a step of the core changes and the file is not written again; under
+    /// `UPDATE_GOLDEN` it writes the file.
+    #[test]
+    fn the_trace_corpus_is_what_these_tests_drive_the_core_through() {
+        super::super::client_core_trace::check(&SCENARIOS);
     }
 }

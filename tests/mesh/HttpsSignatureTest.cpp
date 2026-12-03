@@ -365,19 +365,19 @@ public:
     SigningCredentials(Bytes seed, std::vector<Sig::TrustedKey> trusted)
         : seed_(std::move(seed)), trusted_(std::move(trusted)) {}
 
-    std::optional<std::string> bearerToken(const std::string &) override {
+    std::optional<std::string> bearerToken(const Https::CredentialFor &) override {
         return std::nullopt;
     }
 
-    std::optional<Https::InstallSecret> loadInstallSecret(const std::string &) override {
+    std::optional<Https::InstallSecret> loadInstallSecret(const Https::CredentialFor &) override {
         return std::nullopt;
     }
 
-    bool storeInstallSecret(const std::string &, const Https::InstallSecret &) override {
+    bool storeInstallSecret(const Https::CredentialFor &, const Https::InstallSecret &) override {
         return false;
     }
 
-    std::optional<Bytes> requestKeySeed(const std::string &) override {
+    std::optional<Bytes> requestKeySeed(const Https::CredentialFor &) override {
         return seed_;
     }
 

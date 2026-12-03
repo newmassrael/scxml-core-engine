@@ -6,16 +6,25 @@
 // has no thread, lock, clock, random source, credential store or transport.
 // A shell gives ClientCore::step what happened, as an Input, and carries out
 // what it answers, as Effects; the shell is Client (HttpsClient.h), over the
-// port and on its two threads. The vocabulary is the Rust host core's
-// (backends/rust/mesh/src/https/client_core.rs): an Input, an Effect, a Task
-// a Lane is asked, and a Wait.
+// port and on its two threads.
+//
+// It restates the Rust host core (backends/rust/mesh/src/https/client_core.rs)
+// in its vocabulary: an Input, an Effect, a Task a Lane is asked, a Wait and a
+// LinkEvent, each the Rust core's, so that a trace of one is a trace of the
+// other. A message is an envelope's CBOR bytes, as the Rust core's is a link
+// message: the C++ client's link is of version 1, bare (docs/adr/0181, D1),
+// and the shell encodes what the router sends and decodes what the core hands
+// on. tests/mesh/https_client_core_corpus.json holds the runs of the Rust
+// core's own tests, which the Rust core writes and HttpsClientCoreCorpusTest
+// replays here.
 //
 // A step is a function of the core and its input alone, and both are plain
 // data, so the inputs of a run with the effects each gave are the run's trace,
 // and the same inputs give the same effects again. The one host object the
 // core reads is the cryptography of a binding that verifies or signs
-// (CoreSettings::crypto), for a body's digest and a signature's verification,
-// both functions of their bytes; it never draws from its random source.
+// (CoreSettings::crypto), for a body's digest, a signature's verification and
+// an envelope's number, each a function of its bytes; it never draws from its
+// random source.
 //
 // The freshness step (docs/adr/0117, D4): a client that signs signs, with
 // each request, the last value of the freshness step its server gave it, and
@@ -23,20 +32,36 @@
 // for its freshness, each verified under `verify:` when the binding verifies.
 // A refusal took nothing in: what the request carried goes again, at once when
 // the client now holds a value other than the one refused, and after the
-// lane's backoff when it does not. Which value it holds is FreshStep's rules
-// (HttpsFreshStep.h).
+// lane's backoff when it does not (FreshStep, HttpsFreshStep.h).
+//
+// An instance of an open machine (docs/adr/0113, D4 and D5; docs/adr/0181):
+// a client whose URL names the pair `<machine>/<instance>` joins before it
+// carries anything. The poll lane's exchange is a join, which names no
+// incarnation and carries a nonce, the same one while a join is repeated, and
+// the send lane waits. It takes the incarnation the join is offered (`ETag`)
+// and makes every other exchange under it (`If-Match`) with its low-water
+// mark (`Sce-Mesh-Mark`). A fence of that incarnation (`412`) tells the
+// router every envelope the server had not acknowledged
+// (LinkEvent::Kind::Fenced), carries none of it again, and joins anew.
+//
+// What the C++ client keeps of its own (docs/adr/0181, D7): a retry policy
+// (CoreSettings::retry), row 10 for a name its server refused
+// (CoreSettings::tellsRefusedName) and a bearer token drawn for each exchange
+// (CoreSettings::bearer). The generated C++ router relies on each; none is the
+// Rust core's, and each is off in every run of the corpus.
 //
 // What the shell owes the core: it gives one input at a time; it tells its
 // host the effects of a step in their order, and those of one step before
 // those of the next; it does what a lane is asked one task at a time, in the
-// order asked, and gives back the input each task names.
+// order asked, and gives back the input each task names. A Task::Kind::Stop
+// ends a Task::Kind::Wake still being waited out; nothing else is asked of a
+// lane that has a task unanswered.
 
 #pragma once
 
 #include "host/CoseCrypto.h"
 #include "host/Metrics.h"
 #include "mesh/CommunicationError.h"
-#include "mesh/MeshEnvelope.h"
 #include "mesh/transports/HttpsClient.h"
 #include "mesh/transports/HttpsFreshStep.h"
 #include "mesh/transports/HttpsSignature.h"
@@ -56,6 +81,9 @@ namespace SCE::Mesh::Https {
 /// transport named, the rest for the caller to fill.
 CommunicationError linkError(ReasonCode reason, const std::string &target);
 
+/// One message of the client's link: an envelope's CBOR bytes.
+using Message = std::vector<std::uint8_t>;
+
 /// One of the client's two lines of exchanges, each with at most one in
 /// flight.
 enum class Lane {
@@ -70,9 +98,12 @@ struct Wait {
     enum class Kind {
         /// This long, from now.
         For,
-        /// This long, from now, moved either way by the jitter of the
-        /// binding's retry policy (RetryPolicy::jitter_pct).
+        /// This long, from now, moved either way by the jitter of the lane's
+        /// backoff (Backoff::jitter).
         Spread,
+        /// The moment `duration` names, since the Unix epoch; one already past
+        /// is no wait.
+        Until,
     };
     Kind kind = Kind::For;
     std::chrono::milliseconds duration{0};
@@ -80,6 +111,20 @@ struct Wait {
     bool operator==(const Wait &other) const {
         return kind == other.kind && duration == other.duration;
     }
+};
+
+/// The waits of a lane between exchanges after a failed one: `initial`, grown
+/// by `factor` with each failure up to `max` (the Rust core's `Backoff`).
+struct Backoff {
+    std::chrono::milliseconds initial = kInitialReconnectBackoff;
+    std::chrono::milliseconds max = kMaxReconnectBackoff;
+    /// What each failure multiplies the wait by; below 1 is read as 1.
+    double factor = 2.0;
+    /// Whether the shell spreads each wait (Wait::Kind::Spread).
+    bool jitter = false;
+
+    /// The wait before attempt `attempt` (the first is 0), before any jitter.
+    std::chrono::milliseconds baseDelay(std::uint32_t attempt) const;
 };
 
 /// What a request needs that a core without a random source, a clock and the
@@ -101,7 +146,7 @@ struct Input {
     enum class Kind {
         /// The shell started: it carries out what it is asked from now on.
         Started,
-        /// The router queued an envelope for a send.
+        /// The router sent an envelope to the server: `message`, its bytes.
         Transmitted,
         /// A Task::Kind::Draw is done.
         Drawn,
@@ -117,8 +162,8 @@ struct Input {
     Kind kind = Kind::Stop;
     /// The lane of a task's input.
     Lane lane = Lane::Poll;
-    /// Transmitted: the envelope.
-    MeshEnvelope envelope;
+    /// Transmitted: the envelope's bytes.
+    Message message;
     /// Drawn: what was drawn, or none when the random source gave nothing.
     std::optional<Https::Drawn> drawn;
     /// Signed: the fields that sign the request, or none when they could not
@@ -126,43 +171,62 @@ struct Input {
     std::optional<std::vector<HttpsHeader>> fields;
     /// Answered: what the adapter answered.
     HttpsExchange answer;
-    /// Answered: when the answer came, which an HTTP-date in Retry-After is
-    /// read against.
-    std::chrono::system_clock::time_point at{};
 
     static Input started();
-    static Input transmitted(MeshEnvelope queued);
+    static Input transmitted(Message sent);
     static Input drew(Lane of, std::optional<Https::Drawn> what);
     static Input signedWith(Lane of, std::optional<std::vector<HttpsHeader>> made);
-    static Input answered(Lane of, HttpsExchange came, std::chrono::system_clock::time_point when);
+    static Input answered(Lane of, HttpsExchange came);
     static Input woken(Lane of);
     static Input stop();
 };
 
-/// What the router is told.
+/// What the router is told, each of the server (the Rust core's `LinkEvent`,
+/// whose peer is the binding's), and one of the C++ client's own.
 struct LinkEvent {
     enum class Kind {
-        /// ClientEvents::receive, with `envelope`.
-        Receive,
-        /// ClientEvents::ready.
+        /// The binding is ready.
         Ready,
-        /// ClientEvents::notReady, with `error`.
-        NotReady,
-        /// ClientEvents::fault, with `error`.
-        Fault,
-        /// ClientEvents::restarted.
+        /// `message`, a mailbox envelope, in mailbox order and once. Bytes
+        /// that are no envelope are handed on as they are, for the shell to
+        /// raise (section 16.7 row 4), so that nothing is dropped unseen.
+        Received,
+        /// `message`, which no exchange the server answered took: not sent.
+        /// `words` say why.
+        Unsent,
+        /// The client stopped, and what the server holds for it cannot reach
+        /// it any more; `words` say so.
+        Lost,
+        /// An exchange of a ready client failed at the transport: it is ready
+        /// no more, and the server keeps what it holds for it; `words` say
+        /// how.
+        Interrupted,
+        /// The server's mailbox numbers in a new incarnation that replaces the
+        /// one the client knew: what it held is gone.
         Restarted,
+        /// An answer did not verify under `verify:` (section 22.9); told once
+        /// per run of them, `words` saying why.
+        Unauthenticated,
+        /// The server fenced the instance (docs/adr/0113, D4): `messages` are
+        /// what it had not acknowledged, each of an outcome that cannot be
+        /// known, and none is carried again.
+        Fenced,
+        /// The C++ client's own: `error`, raised as it is (a retry policy's
+        /// row 3, or row 10 for a refused name).
+        Fault,
     };
     Kind kind = Kind::Ready;
-    MeshEnvelope envelope;
+    Message message;
+    std::vector<Message> messages;
+    std::string words;
     CommunicationError error;
 };
 
 /// What a lane needs done, and the Input that says it is.
 struct Task {
     enum class Kind {
-        /// Read the moment, the bearer token under `bearer`, and, when
-        /// `nonce` says so, draw a nonce: Input::Kind::Drawn.
+        /// Read the moment and, under `bearer`, the token, and draw a nonce
+        /// when `nonce` says so: Input::Kind::Drawn.
         Draw,
         /// Make the fields that sign the request of `headers` to
         /// `targetUri`, as made at `created` (seconds since the Unix epoch),
@@ -172,7 +236,8 @@ struct Task {
         Carry,
         /// Wait `wait`: Input::Kind::Woken.
         Wake,
-        /// The lane is over: it makes no exchange any more.
+        /// The lane is over: it makes no exchange any more, and no input of it
+        /// is awaited.
         Stop,
     };
     Kind kind = Kind::Stop;
@@ -186,7 +251,7 @@ struct Task {
     std::int64_t created = 0;
     /// Carry: the exchange; its cancellation is the shell's to set.
     HttpsRequest request;
-    /// Wake: how long.
+    /// Wake: what the lane waits for.
     Wait wait;
 };
 
@@ -220,21 +285,39 @@ struct CoreSettings {
     /// The Authorization value of every request, when the credential is a
     /// fixed one (`install`).
     std::optional<std::string> authorization;
-    /// Whether each request's Authorization is read from what the shell drew
-    /// for it (`bearer`): a token the host renews is used at once.
-    bool bearer = false;
     /// Whether the client signs its requests (`key`), and with each the value
     /// of the freshness step its server gave it last. The key is the shell's.
     bool signs = false;
-    /// The keys a `200` is verified under, when the binding verifies.
+    /// The keys an answer is verified under, when the binding verifies.
     std::optional<std::vector<Signatures::TrustedKey>> verify;
     /// The host's cryptography, for a body's digest and a signature's
     /// verification; set whenever `signs` or `verify` is.
     StandardHost::CoseCrypto *crypto = nullptr;
     /// How long a poll asks the server to hold it.
     std::chrono::milliseconds hold{25000};
-    /// The binding's retry policy, if it declared one.
+    /// How long an exchange may take beyond the hold it asks for.
+    std::chrono::milliseconds exchangeTimeout = kExchangeGrace;
+    /// The most bytes of envelopes one exchange carries; a larger envelope is
+    /// carried alone.
+    std::size_t maxBodyBytes = kDefaultMaxBodyBytes;
+    /// The waits of a lane after a failed exchange.
+    Backoff backoff;
+    /// Whether the client is an instance of an open machine, whose URL names
+    /// the pair: it joins before it carries anything.
+    bool instance = false;
+
+    // The C++ client's own (docs/adr/0181, D7), each off for the Rust core's
+    // behaviour.
+
+    /// A retry policy: what no answered exchange took goes again while it may,
+    /// and is raised as row 3 when it may not, rather than told not sent.
     std::optional<RetryPolicy> retry;
+    /// Whether a `401` that refused the name is told as row 10, once per run
+    /// of refusals.
+    bool tellsRefusedName = false;
+    /// Whether each request's Authorization is read from what the shell drew
+    /// for it (`bearer`): a token the host renews is used at once.
+    bool bearer = false;
 };
 
 /// The client's state, and the one function that moves it (step).
@@ -250,16 +333,16 @@ public:
         return stopped_;
     }
 
-    /// Whether the last exchange the client judged ready it: from the first
-    /// `200` until an exchange fails at the transport.
+    /// Whether the client is ready: from a `200` it took until an exchange
+    /// fails at the transport.
     bool ready() const noexcept {
-        return readiness_ == Readiness::Ready;
+        return ready_;
     }
 
-    /// The highest mailbox number delivered, which the next request
+    /// The highest mailbox number handed on, which the next request
     /// acknowledges.
     std::uint64_t acknowledged() const noexcept {
-        return acknowledged_;
+        return ack_;
     }
 
     /// The mailbox incarnation the acknowledgement counts in: the last one a
@@ -275,52 +358,68 @@ public:
     }
 
 private:
-    enum class Readiness { Unknown, Ready, NotReady };
-
-    /// One envelope waiting for a send, with the attempts made for it.
+    /// A message waiting for a send, with the times a retry policy sent it.
     struct Pending {
-        MeshEnvelope env;
+        Message message;
         std::uint32_t attempts = 0;
     };
 
-    /// Where a request's acknowledgement stood when it was made, the nonce it
-    /// carried (empty when it carried none), which a response's signature
-    /// answers, and the generation of the value of the freshness step it
-    /// signed (0 for none).
-    struct Sent {
+    /// Where a request's acknowledgement stood: the highest number handed on
+    /// and the incarnation it counts in, empty before the first `200`.
+    struct Mark {
         std::uint64_t ack = 0;
         std::string epoch;
-        std::string nonce;
-        std::uint64_t fresh = 0;
     };
 
-    /// What one exchange's answer means for the client.
-    struct Verdict {
-        enum class Kind {
-            /// `200`: the body is taken in.
-            Taken,
-            /// `200` that did not verify under `verify:`: nothing of it is
-            /// taken (SCE_MESH.md section 22.9).
-            Unverified,
-            /// `401` that refused the request for its freshness and gave the
-            /// present value of the step (docs/adr/0117, D4): nothing of it
-            /// was taken in.
-            Stale,
-            /// `429` or `503`: wait, then make the same exchange again.
-            Shed,
-            /// `413`: the body was too big.
-            TooBig,
-            /// A status the client cannot take back (a `4xx` but `408`).
-            Refused,
-            /// A status worth trying again (`408`, a `5xx` but `503`).
-            Transient,
-            /// No response.
-            Failed,
-        };
-        Kind kind = Kind::Failed;
-        std::chrono::milliseconds wait{0};
-        std::string error;
+    /// What an instance's request asked of its membership (docs/adr/0113, D4).
+    enum class Asked {
+        /// Nothing: the client is no instance.
+        Nothing,
+        /// To be offered an incarnation: a join, which names none and carries
+        /// nothing.
+        Join,
+        /// To be taken in under the incarnation `Sent::under`.
+        Under,
     };
+
+    /// What a request was sent with that its answer is read against: its
+    /// mark, the generation of the value of the freshness step it signed (0
+    /// for none), what of it an answer's signature covers when the client
+    /// verifies, and what it asked of an instance's membership.
+    struct Sent {
+        Mark mark;
+        std::uint64_t fresh = 0;
+        std::optional<Signatures::Answered> answered;
+        Asked asked = Asked::Nothing;
+        std::uint64_t under = 0;
+    };
+
+    /// An exchange from the moment its lane began it: what its request
+    /// carries, and what the request was sent with.
+    struct Exchange {
+        std::vector<Pending> carried;
+        Sent sent;
+    };
+
+    /// What an instance holds of its membership of its server (docs/adr/0113,
+    /// D4 and D5; docs/formal/OpenInstances.tla, `cinc`, `cjn` and `slot`).
+    struct Membership {
+        /// The incarnation its server offered it and it took; none while it
+        /// joins.
+        std::optional<std::uint64_t> incarnation;
+        /// The nonce of the join it waits on, carried again by a join repeated.
+        std::optional<std::string> nonce;
+        /// What exchanges carried under the incarnation that no `200` it took
+        /// covered yet, each once, oldest first.
+        std::vector<Message> uncovered;
+        /// One past the highest number an exchange carried, 1 before any.
+        std::uint64_t next = 1;
+    };
+
+    /// Which numbering a response counts in: the client's own; the one its
+    /// request was sent in, which the client has left since; or one that is
+    /// new, replacing one the client knew or none.
+    enum class Numbering { Current, Left, Anew, Replaced };
 
     /// Where a lane is.
     enum class Phase {
@@ -328,9 +427,9 @@ private:
         Idle,
         /// It waits for Input::Kind::Woken.
         Waiting,
-        /// It waits for Input::Kind::Drawn.
+        /// It waits for Input::Kind::Drawn, which its request needs.
         Drawing,
-        /// It waits for Input::Kind::Signed.
+        /// It waits for Input::Kind::Signed, which its request needs.
         Signing,
         /// It waits for Input::Kind::Answered.
         InFlight,
@@ -340,81 +439,115 @@ private:
 
     struct LaneState {
         Phase phase = Phase::Idle;
-        /// The exchanges that ended otherwise since the lane's last `200`,
+        /// The exchanges since the lane's last `200` that ended otherwise,
         /// which its backoff grows by.
         std::uint32_t failures = 0;
-        /// The envelopes the exchange carries (the send lane's).
-        std::vector<Pending> batch;
-        /// What the exchange's request was made with.
-        Sent sent;
-        /// The request, while it is made.
+        /// The exchange begun, while it is made and in flight.
+        Exchange exchange;
+        /// Its request, while it is made.
         HttpsRequest request;
+    };
+
+    /// What an exchange's outcome asks of the lane that made it.
+    struct Then {
+        enum class Kind {
+            /// Go on at once.
+            Continue,
+            /// Wait `wait` first.
+            Wait,
+            /// Make no exchange any more: the client stopped.
+            Stop,
+        };
+        Kind kind = Kind::Continue;
+        Https::Wait wait;
     };
 
     LaneState &state(Lane lane) {
         return lane == Lane::Poll ? poll_ : send_;
     }
 
-    void begin(Lane lane, std::vector<Effect> &effects);
-    void sendNext(std::vector<Effect> &effects);
-    void takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Effect> &effects);
-    void takeSigned(Lane lane, std::optional<std::vector<HttpsHeader>> fields, std::vector<Effect> &effects);
-    void carry(Lane lane, std::vector<Effect> &effects);
-    void notMade(Lane lane, std::vector<Effect> &effects);
-    void takeAnswer(Lane lane, const HttpsExchange &answer, std::chrono::system_clock::time_point at,
-                    std::vector<Effect> &effects);
+    void start(std::vector<Effect> &effects);
+    void transmit(Message message, std::vector<Effect> &effects);
     void wake(Lane lane, std::vector<Effect> &effects);
     void stop(std::vector<Effect> &effects);
-
-    Verdict judge(const HttpsExchange &answer, const Sent &sent, std::chrono::system_clock::time_point at,
-                  std::vector<Effect> &effects);
-    /// What of the request made with `sent` an answer's signature covers.
-    Signatures::Answered answeredBy(const Sent &sent) const;
+    void begin(Lane lane, std::vector<Effect> &effects);
+    std::vector<Pending> takeOutbox();
+    void takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Effect> &effects);
+    void takeSigned(Lane lane, std::optional<std::vector<HttpsHeader>> fields, std::vector<Effect> &effects);
+    void takeAnswer(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects);
+    /// Take the lane out of its phase, and the exchange it began out of it.
+    Exchange leave(Lane lane);
+    /// The exchange of `lane`, taken out of it, ended as `answer`: take it,
+    /// and go on as it asks.
+    void settle(Lane lane, Exchange exchange, const HttpsExchange &answer, std::vector<Effect> &effects);
+    Then takeOutcome(Lane lane, Exchange exchange, const HttpsExchange &answer, std::vector<Effect> &effects);
+    /// Hand on the envelopes of a `200` to a request sent with `sent`, in
+    /// mailbox order and each once, and move the acknowledgement past them.
+    void takeMailbox(const Mark &sent, const HttpsExchange &answer, std::vector<Effect> &effects);
+    /// Why `answer` is not one the client may take, by the check of its kind
+    /// (Signatures::verifyRefusal when `refusal`, verifyResponse otherwise):
+    /// none when the binding does not verify or the answer verifies.
+    std::optional<std::string> unverified(const Sent &sent, const HttpsExchange &answer, bool refusal) const;
+    /// An answer that did not verify proves nothing of the server: nothing of
+    /// it is taken, what the request carried is handed back, and the router
+    /// is told once per run of them.
+    Then distrust(Lane lane, std::vector<Pending> carried, const std::string &why, std::vector<Effect> &effects);
     /// Take the value of the freshness step `answer` gives, when it gives one
-    /// of the profile: the client signs it from now on unless it holds a later
-    /// one (FreshStep::Held::give). Whether the answer gave one.
+    /// of the profile. Whether it gave one.
     bool takeFresh(const HttpsExchange &answer);
-    /// The server refused the exchange of `lane` for the value of the
-    /// freshness step it signed, or for signing none, and gave the present
-    /// value, which is taken: what the exchange carried goes again first, at
-    /// once when the client now holds another value, and after the lane's
-    /// backoff when it does not (FreshStep::Held::againAtOnce).
-    void takeRefusal(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects);
-    void takeIn(const HttpsExchange &answer, const Sent &sent, std::vector<Effect> &effects);
-    void becomeReady(std::vector<Effect> &effects);
-    void becomeNotReady(const std::string &why, std::vector<Effect> &effects);
-    void refusedName(std::uint16_t status, std::vector<Effect> &effects);
-    void unauthenticated(const std::string &why, std::vector<Effect> &effects);
-    /// Hand `batch`, which no answered exchange took, to the retry policy:
-    /// each envelope told not sent, or put back to go again after the
-    /// policy's backoff. Then the send lane goes on.
-    void failEnvelopes(std::vector<Pending> batch, const std::string &why, bool retryable,
-                       std::vector<Effect> &effects);
-    void putBack(std::vector<Pending> batch);
-    Wait backoffFor(std::uint32_t attempts) const;
-    Wait reconnectBackoff(std::uint32_t failures) const;
+    Then takeRefusal(Lane lane, std::vector<Pending> carried, const Sent &sent, const HttpsExchange &answer,
+                     std::vector<Effect> &effects);
+    /// A status the binding does not take in: what was carried is handed back
+    /// and the lane waits its backoff.
+    Then refuse(Lane lane, std::vector<Pending> carried, std::uint16_t status, std::vector<Effect> &effects);
+    /// The low-water mark of an exchange under an incarnation that carries
+    /// `carried`, each uncovered from now on (docs/adr/0113, D5).
+    std::uint64_t carrying(const std::vector<Pending> &carried);
+    /// Whether `sent` names an incarnation the instance holds no more.
+    bool left(const Sent &sent) const;
+    Then takeOffer(Lane lane, const Sent &sent, const HttpsExchange &answer, std::vector<Effect> &effects);
+    Then takeFence(Lane lane, std::vector<Pending> carried, const Sent &sent, const HttpsExchange &answer,
+                   std::vector<Effect> &effects);
+    /// What no answered exchange took, handed back oldest first, `why` it was
+    /// not taken: told not sent, or under a retry policy put back to go again
+    /// while it may (`retryable`) and raised as row 3 when it may not.
+    void handBack(std::vector<Pending> carried, const std::string &why, bool retryable, std::vector<Effect> &effects);
+    /// Put `carried` back at the front of the outbox, in its order.
+    void putBack(std::vector<Pending> carried);
+    /// The wait the lane's exchanges since its last `200` ask for, this one
+    /// the last of them.
+    Https::Wait backOff(Lane lane);
+    Numbering enter(const Mark &sent, const std::string &epoch);
+    std::optional<std::uint64_t> take(const Mark &sent, Numbering numbering, std::uint64_t first, std::uint64_t count);
+    void carry(Lane lane, std::vector<Effect> &effects);
+    void waitFor(Lane lane, Https::Wait until, std::vector<Effect> &effects);
+    void end(Lane lane, std::vector<Effect> &effects);
     void ask(Lane lane, Task task, std::vector<Effect> &effects);
-    void waitFor(Lane lane, Wait wait, std::vector<Effect> &effects);
     void tell(LinkEvent event, std::vector<Effect> &effects);
-    void fault(CommunicationError err, std::vector<Effect> &effects);
 
     CoreSettings settings_;
+    /// What the router sent and no exchange has carried yet, oldest first.
     std::deque<Pending> outbox_;
-    std::size_t batchLimit_ = kMaxBatch;
-    std::uint64_t acknowledged_ = 0;
+    /// Where the client stands in its server's mailbox (SCE_MESH.md section
+    /// 22.3), which every request acknowledges.
+    std::uint64_t ack_ = 0;
     std::string epoch_;
-    Readiness readiness_ = Readiness::Unknown;
-    /// Whether the last answer refused the name, so a run of them is told once.
-    bool refused_ = false;
-    /// Whether the last `200` did not verify, so a run of them is told once.
+    bool ready_ = false;
+    bool stopped_ = false;
+    /// Whether the last answer did not verify, so that a run of them is told
+    /// once.
     bool unauthenticated_ = false;
+    /// Whether the last answer refused the name, so that a run of them is
+    /// told once (CoreSettings::tellsRefusedName).
+    bool refused_ = false;
     /// What the client knows of the value of the freshness step it signs, and
     /// the value's text; read only by a client that signs.
     FreshStep::Held fresh_;
     std::optional<std::string> freshValue_;
-    bool stopped_ = false;
     LaneState poll_;
     LaneState send_;
+    /// What the client holds of its membership, when it is an instance.
+    std::optional<Membership> membership_;
 };
 
 }  // namespace SCE::Mesh::Https

@@ -5104,3 +5104,31 @@ call.
 - A call through an adapter (the algorithm also takes a record, a list or a value of an enum) is lowered the same
   way: the adapter holds the destination and answers the text. A list of texts or byte strings is still refused,
   "`F(…)`: its parameter N (a list of texts) crosses no Rust adapter yet".
+
+## The C++ https client keys a credential by the pair, and takes the Rust core's behaviour (ADR 0181, step 5)
+
+Landing: the commits that add this section. A C++ host that implements `SCE::Mesh::Https::Credentials` changes the
+signatures it overrides; a host that runs only closed machines keys what it keyed before. What the closed client does
+on the wire moves to the Rust client core's, each change below.
+
+- **`Credentials` takes the name it proves** (docs/adr/0181, D4): `bearerToken`, `loadInstallSecret`,
+  `storeInstallSecret` and `requestKeySeed` take `const CredentialFor &name` where they took `const std::string &peer`.
+  `CredentialFor` holds `peer`, the server as before, and `instance`, empty for a machine that is not open, so a host
+  that keyed its store by `peer` keys it by `name.peer` and gets the same keys. A host that runs instances keys by
+  both, since two instances in one process would otherwise write over each other's secret. `trustSet(name)` is
+  unchanged.
+- **`ClientHost::instance`** names the instance a machine runs as, when it is an instance of an open machine: every
+  exchange then posts to `<base>/sce-mesh/1/<client>/<instance>` and the client joins before it carries anything.
+  `Client::start` answers false for an id `isInstanceId` refuses; `drawInstanceId()` draws one for a first start, and
+  the host keeps it with the credentials. `ClientEvents::fenced` is told what a fence left of unknown outcome.
+- **`ClientConfig::max_body_bytes`** bounds what one send carries, 1 MiB by default, where 64 envelopes did;
+  `kMaxBatch` is gone. A `413` is told not sent (section 16.7 row 2, `transport_error` `HTTP 413`) as any refusal
+  is, where the batch was halved and sent again.
+- **What the router is told moves to the Rust core's**: `notReady` only when a ready client's exchange fails at the
+  transport, its `detail` the words of the failure's kind (`no connection could be opened`) where it was
+  `no response (connect): ...`; an envelope of the mailbox that does not decode is raised as row 4 with no
+  `position`; a `Retry-After` that names a date is waited until that moment; a `200` without `Sce-Mesh-Epoch` is
+  taken nothing of, where its body was raised as row 4. The first poll goes after a wait of no time, the request
+  carries no `Accept`, and its fields come in the Rust core's order.
+- **What the C++ client keeps of its own** (D7): the retry policy of `ClientConfig::retry`, row 10 for a refused name,
+  and a bearer token read for each exchange behave as before.

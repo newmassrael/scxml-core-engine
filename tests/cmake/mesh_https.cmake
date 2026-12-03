@@ -14,6 +14,10 @@
 #       The C++ rules of the freshness step (mesh/transports/HttpsFreshStep.h,
 #       docs/adr/0181 D6) against the corpus the Rust rules write
 #       (tests/mesh/https_fresh_step_corpus.json): every platform.
+#   mesh_https_client_core_corpus_verification
+#       The client's core held to the Rust core's trace
+#       (tests/mesh/https_client_core_corpus.json, docs/adr/0181 D7), on
+#       libsodium for the runs that sign and verify: where the build found it.
 #   mesh_https_signature_verification
 #       The client's message signatures (mesh/transports/HttpsSignature.h,
 #       docs/adr/0109 D9) against a signing server in this process, on
@@ -54,6 +58,12 @@ target_link_libraries(mesh_https_client_test
     PRIVATE
         sce_mesh_https_mailbox
         GTest::gtest_main
+)
+# The corpus of instance ids the Rust rule is read against too (docs/adr/0181,
+# D3).
+target_compile_definitions(mesh_https_client_test
+    PRIVATE
+        SCE_HTTPS_INSTANCE_IDS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh/instance_ids.json"
 )
 apply_sce_test_policies(mesh_https_client_test)
 add_test(NAME mesh_https_client_verification COMMAND mesh_https_client_test)
@@ -110,8 +120,27 @@ if(TARGET sce_host_cose)
     )
     apply_sce_test_policies(mesh_https_signature_test)
     add_test(NAME mesh_https_signature_verification COMMAND mesh_https_signature_test)
+
+    # The client's core replayed over the runs of the Rust core's own tests
+    # (docs/adr/0181, D7); the runs that sign and verify need the host's crypto.
+    add_executable(mesh_https_client_core_corpus_test
+        ${MESH_TEST_DIR}/HttpsClientCoreCorpusTest.cpp
+    )
+    target_link_libraries(mesh_https_client_core_corpus_test
+        PRIVATE
+            sce_mesh_common
+            sce_host_cose
+            GTest::gtest_main
+    )
+    target_compile_definitions(mesh_https_client_core_corpus_test
+        PRIVATE
+            SCE_HTTPS_CLIENT_CORE_CORPUS_PATH="${CMAKE_SOURCE_DIR}/tests/mesh/https_client_core_corpus.json"
+    )
+    apply_sce_test_policies(mesh_https_client_core_corpus_test)
+    add_test(NAME mesh_https_client_core_corpus_verification COMMAND mesh_https_client_core_corpus_test)
 else()
-    message(STATUS "SCE: libsodium was not found; mesh_https_signature_verification is not registered")
+    message(STATUS "SCE: libsodium was not found; mesh_https_signature_verification and "
+                   "mesh_https_client_core_corpus_verification are not registered")
 endif()
 
 # The conformance kit: a TLS server of the wire, an explicit CONNECT proxy and

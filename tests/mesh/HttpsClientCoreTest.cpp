@@ -4,11 +4,15 @@
 // The core of the client of the https binding (docs/adr/0181, D7;
 // sce/include/mesh/transports/HttpsClientCore.h) over its inputs and the
 // effects each gives: no thread, no clock and no transport, so each case is a
-// trace the core is held to step by step. The client it is the core of is held
-// to the wire by HttpsClientTest.cpp.
+// trace the core is held to step by step. The runs of the Rust core's own
+// tests are replayed by HttpsClientCoreCorpusTest.cpp; the cases here hold
+// what the C++ core keeps of its own (a retry policy, row 10 for a refused
+// name, a bearer token drawn for each exchange) and the C++ API besides. The
+// client it is the core of is held to the wire by HttpsClientTest.cpp.
 
 #include "mesh/transports/HttpsClientCore.h"
 #include "mesh/MeshEnvelope.h"
+#include "mesh/MeshEnvelopeCodec.h"
 #include "mesh/transports/HttpsClient.h"
 
 #include <gtest/gtest.h>
@@ -36,6 +40,7 @@ using Https::Effect;
 using Https::Input;
 using Https::Lane;
 using Https::LinkEvent;
+using Https::Message;
 using Https::Task;
 using Https::Wait;
 
@@ -43,8 +48,8 @@ constexpr const char *kUrl = "https://cloud.example/sce-mesh/1/edge";
 constexpr const char *kEpochA = "0123456789abcdef0123456789abcdef";
 constexpr const char *kEpochB = "fedcba9876543210fedcba9876543210";
 
-/// A binding with no authenticator of its own (`mtls`), no retry policy and
-/// no signatures.
+/// A binding with no authenticator of its own (`mtls`), none of the C++
+/// client's own behaviours and no signatures.
 CoreSettings plain() {
     CoreSettings settings;
     settings.url = kUrl;
@@ -62,9 +67,9 @@ MeshEnvelope envelope(const std::string &type, std::uint8_t tag) {
     return env;
 }
 
-/// The moment every answer of these cases came at.
-std::chrono::system_clock::time_point at() {
-    return std::chrono::system_clock::time_point(std::chrono::seconds(1800000000));
+/// The bytes a message of `env` is.
+Message bytes(const MeshEnvelope &env) {
+    return SCE::Mesh::encodeEnvelope(env);
 }
 
 /// A `200` of the incarnation `epoch` carrying `mail`, the first of it
@@ -84,6 +89,13 @@ HttpsExchange bare(std::uint16_t status) {
     return HttpsExchange::response(status, {}, {});
 }
 
+/// An answer of `status` with the one field `name`: `value`.
+HttpsExchange with(std::uint16_t status, const char *name, const std::string &value) {
+    std::vector<HttpsHeader> headers;
+    headers.emplace_back(name, value);
+    return HttpsExchange::response(status, std::move(headers), {});
+}
+
 bool asks(const Effect &effect, Lane lane, Task::Kind kind) {
     return effect.kind == Effect::Kind::Ask && effect.lane == lane && effect.task.kind == kind;
 }
@@ -96,8 +108,7 @@ bool counts(const Effect &effect, ExchangeOutcome outcome) {
     return effect.kind == Effect::Kind::Count && effect.outcome == outcome;
 }
 
-/// Whether `effect` asks `lane` to wait `duration`, spread or not as `kind`
-/// says.
+/// Whether `effect` asks `lane` to wait `duration`, as `kind` says.
 bool waits(const Effect &effect, Lane lane, Wait::Kind kind, std::chrono::milliseconds duration) {
     Wait expected;
     expected.kind = kind;
@@ -111,11 +122,31 @@ std::string field(const Effect &effect, const char *name) {
     return Https::headerValue(effect.task.request.headers, name).value_or("<none>");
 }
 
+/// The names of the fields of the request `effect` asks carried, in order.
+std::vector<std::string> names(const Effect &effect) {
+    std::vector<std::string> named;
+    for (const auto &header : effect.task.request.headers) {
+        named.push_back(header.first);
+    }
+    return named;
+}
+
+/// What was drawn for a request: `nonce`, at a fixed moment.
+Https::Drawn drawnWith(const std::string &nonce) {
+    Https::Drawn drawn;
+    drawn.nonce = nonce;
+    drawn.moment = 1800000000;
+    return drawn;
+}
+
 /// A core of `settings` whose first poll is in flight.
 ClientCore polling(CoreSettings settings) {
     ClientCore core(std::move(settings));
-    const auto effects = core.step(Input::started());
-    EXPECT_EQ(effects.size(), 1u);
+    const auto started = core.step(Input::started());
+    EXPECT_EQ(started.size(), 1u);
+    const auto woken = core.step(Input::woken(Lane::Poll));
+    EXPECT_EQ(woken.size(), 1u);
+    EXPECT_TRUE(!woken.empty() && asks(woken[0], Lane::Poll, Task::Kind::Carry));
     return core;
 }
 
@@ -123,23 +154,30 @@ ClientCore polling(CoreSettings settings) {
 /// is in flight; the effects of the wake.
 std::vector<Effect> sending(ClientCore &core, const std::vector<MeshEnvelope> &mail) {
     for (const auto &env : mail) {
-        (void)core.step(Input::transmitted(env));
+        (void)core.step(Input::transmitted(bytes(env)));
     }
     return core.step(Input::woken(Lane::Send));
 }
 
-TEST(HttpsClientCore, StartingCarriesAHeldPollWithTheMailboxFields) {
+// The first poll is made after a wait of no time, held, carrying the fields
+// of the mailbox in the Rust core's order and nothing else. Red if start
+// carries at once, or begin adds a field (an `Accept`) or orders them
+// otherwise.
+TEST(HttpsClientCore, StartingWaitsNoTimeThenCarriesAHeldPollWithTheMailboxFieldsInOrder) {
     ClientCore core(plain());
-    const auto effects = core.step(Input::started());
+    auto effects = core.step(Input::started());
+    ASSERT_EQ(effects.size(), 1u);
+    EXPECT_TRUE(waits(effects[0], Lane::Poll, Wait::Kind::For, 0ms));
+    effects = core.step(Input::woken(Lane::Poll));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Carry));
     const auto &request = effects[0].task.request;
     EXPECT_EQ(request.url, kUrl);
+    const std::vector<std::string> expected = {"Content-Type", Https::kAckHeader, Https::kHoldHeader};
+    EXPECT_EQ(names(effects[0]), expected);
     EXPECT_EQ(field(effects[0], "Content-Type"), Https::kContentType);
     EXPECT_EQ(field(effects[0], Https::kAckHeader), "0");
     EXPECT_EQ(field(effects[0], Https::kHoldHeader), "25000");
-    EXPECT_EQ(field(effects[0], Https::kEpochHeader), "<none>");
-    EXPECT_EQ(field(effects[0], "Authorization"), "<none>");
     EXPECT_TRUE(request.body.empty());
     EXPECT_EQ(request.timeout.count(), (25000ms + Https::kExchangeGrace).count());
     EXPECT_FALSE(core.ready());
@@ -147,29 +185,36 @@ TEST(HttpsClientCore, StartingCarriesAHeldPollWithTheMailboxFields) {
 
 TEST(HttpsClientCore, AnInputNoLaneWaitsForGivesNothing) {
     ClientCore core(plain());
-    EXPECT_TRUE(core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {}), at())).empty());
+    EXPECT_TRUE(core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {}))).empty());
     EXPECT_TRUE(core.step(Input::woken(Lane::Send)).empty());
+    EXPECT_TRUE(core.step(Input::woken(Lane::Poll)).empty());
     EXPECT_TRUE(core.step(Input::drew(Lane::Poll, Https::Drawn{})).empty());
     EXPECT_TRUE(core.step(Input::signedWith(Lane::Poll, std::vector<HttpsHeader>{})).empty());
     EXPECT_EQ(core.epoch(), "");
     EXPECT_EQ(core.acknowledged(), 0u);
 }
 
-TEST(HttpsClientCore, InstallSendsItsFixedAuthorization) {
+TEST(HttpsClientCore, InstallSendsItsFixedAuthorizationLast) {
     CoreSettings settings = plain();
     settings.authorization = "SCE-Install c2VjcmV0";
     ClientCore core(std::move(settings));
-    const auto effects = core.step(Input::started());
+    (void)core.step(Input::started());
+    const auto effects = core.step(Input::woken(Lane::Poll));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Carry));
     EXPECT_EQ(field(effects[0], "Authorization"), "SCE-Install c2VjcmV0");
+    EXPECT_EQ(names(effects[0]).back(), "Authorization");
 }
 
+// The C++ client's own (docs/adr/0181, D7): a bearer token is drawn for each
+// exchange, so a token the host renews is used at once. Red if begin draws
+// no token, or keeps the one of an earlier exchange.
 TEST(HttpsClientCore, BearerDrawsItsTokenBeforeEachExchange) {
     CoreSettings settings = plain();
     settings.bearer = true;
     ClientCore core(std::move(settings));
-    auto effects = core.step(Input::started());
+    (void)core.step(Input::started());
+    auto effects = core.step(Input::woken(Lane::Poll));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Draw));
     EXPECT_FALSE(effects[0].task.nonce);
@@ -184,7 +229,7 @@ TEST(HttpsClientCore, BearerDrawsItsTokenBeforeEachExchange) {
     EXPECT_EQ(field(effects[0], Https::Signatures::kNonceHeader), "<none>");
 
     // The next exchange draws again, so a token the host renewed is used.
-    effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {}), at()));
+    effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {})));
     ASSERT_EQ(effects.size(), 3u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
     EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
@@ -202,40 +247,45 @@ TEST(HttpsClientCore, AClientThatVerifiesDrawsANonceForEachExchange) {
     CoreSettings settings = plain();
     settings.verify = std::vector<Https::Signatures::TrustedKey>{};
     ClientCore core(std::move(settings));
-    auto effects = core.step(Input::started());
+    (void)core.step(Input::started());
+    auto effects = core.step(Input::woken(Lane::Poll));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Draw));
     EXPECT_TRUE(effects[0].task.nonce);
 
-    Https::Drawn drawn;
-    drawn.nonce = "bm9uY2U";
-    effects = core.step(Input::drew(Lane::Poll, drawn));
+    effects = core.step(Input::drew(Lane::Poll, drawnWith("bm9uY2U")));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Carry));
     EXPECT_EQ(field(effects[0], Https::Signatures::kNonceHeader), "bm9uY2U");
 }
 
-TEST(HttpsClientCore, APollWithNoNonceDrawnWaitsTheBackoff) {
+// A request no nonce could be drawn for ends as a failure at the transport:
+// counted as no response, and, the client not being ready, told nothing.
+TEST(HttpsClientCore, ARequestNoNonceCouldBeDrawnForIsAFailureAtTheTransport) {
     CoreSettings settings = plain();
     settings.verify = std::vector<Https::Signatures::TrustedKey>{};
     ClientCore core(std::move(settings));
     (void)core.step(Input::started());
+    (void)core.step(Input::woken(Lane::Poll));
     const auto effects = core.step(Input::drew(Lane::Poll, std::nullopt));
-    ASSERT_EQ(effects.size(), 1u);
-    EXPECT_TRUE(waits(effects[0], Lane::Poll, Wait::Kind::For, 250ms));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::NoResponse));
+    EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 250ms));
 }
 
-TEST(HttpsClientCore, ATwoHundredTakesTheMailboxInAndPollsAgain) {
+// A `200` hands on each envelope of its mailbox once, as the bytes it came
+// as. Red if takeMailbox decodes, or hands on what an earlier answer did.
+TEST(HttpsClientCore, ATwoHundredHandsOnItsMailboxOnceAsItsBytes) {
     ClientCore core = polling(plain());
     const std::vector<MeshEnvelope> mail{envelope("alpha", 1), envelope("beta", 2)};
-    auto effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, mail), at()));
+    auto effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, mail)));
     ASSERT_EQ(effects.size(), 5u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
     EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
-    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Receive));
-    EXPECT_EQ(effects[2].event.envelope.type, "alpha");
-    ASSERT_TRUE(tells(effects[3], LinkEvent::Kind::Receive));
-    EXPECT_EQ(effects[3].event.envelope.type, "beta");
+    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Received));
+    EXPECT_EQ(effects[2].event.message, bytes(mail[0]));
+    ASSERT_TRUE(tells(effects[3], LinkEvent::Kind::Received));
+    EXPECT_EQ(effects[3].event.message, bytes(mail[1]));
     ASSERT_TRUE(asks(effects[4], Lane::Poll, Task::Kind::Carry));
     EXPECT_EQ(field(effects[4], Https::kAckHeader), "2");
     EXPECT_EQ(field(effects[4], Https::kEpochHeader), kEpochA);
@@ -245,23 +295,26 @@ TEST(HttpsClientCore, ATwoHundredTakesTheMailboxInAndPollsAgain) {
 
     // The same mailbox carried again, its response having been lost, is
     // taken in once, and a client already ready is not told so again.
-    effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, mail), at()));
+    effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, mail)));
     ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
     EXPECT_TRUE(asks(effects[1], Lane::Poll, Task::Kind::Carry));
     EXPECT_EQ(core.acknowledged(), 2u);
 }
 
-TEST(HttpsClientCore, AFailureAtTheTransportEndsReadinessOnceAndWaitsTheBackoff) {
+// A failure at the transport interrupts a ready client once, in the words of
+// the failure's kind, and the lane waits its backoff. Red if a client not
+// ready is told, or the words are the adapter's for a named kind.
+TEST(HttpsClientCore, AFailureInterruptsAReadyClientOnceInTheWordsOfItsKind) {
     ClientCore core = polling(plain());
+    (void)core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {})));
+    ASSERT_TRUE(core.ready());
     auto effects =
-        core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused"), at()));
+        core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Connect, "refused")));
     ASSERT_EQ(effects.size(), 3u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::NoResponse));
-    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::NotReady));
-    EXPECT_EQ(effects[1].event.error.reason, ReasonCode::TransportUnavailable);
-    EXPECT_EQ(effects[1].event.error.detail.value_or(""), "no response (connect): refused");
-    EXPECT_EQ(effects[1].event.error.target.value_or(""), "cloud");
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Interrupted));
+    EXPECT_EQ(effects[1].event.words, "no connection could be opened");
     EXPECT_TRUE(waits(effects[2], Lane::Poll, Wait::Kind::For, 250ms));
     EXPECT_FALSE(core.ready());
 
@@ -270,18 +323,24 @@ TEST(HttpsClientCore, AFailureAtTheTransportEndsReadinessOnceAndWaitsTheBackoff)
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Carry));
 
     // The backoff doubles, and a client not ready is not told so again.
-    effects = core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Timeout, ""), at()));
+    effects = core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Other, "reset")));
     ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::NoResponse));
     EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 500ms));
 }
 
-TEST(HttpsClientCore, ARefusedNameIsToldOncePerRunAndLeavesReadiness) {
-    ClientCore core = polling(plain());
-    (void)core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {}), at()));
+// The C++ client's own (docs/adr/0181, D7): a `401` that refused the name is
+// row 10 once per run of refusals when CoreSettings::tellsRefusedName says
+// so, and nothing when it does not; readiness stands. Red if refuse tells
+// each refusal, or tells one with the setting off.
+TEST(HttpsClientCore, ARefusedNameIsRowTenOncePerRunWhenTheClientTellsIt) {
+    CoreSettings settings = plain();
+    settings.tellsRefusedName = true;
+    ClientCore core = polling(std::move(settings));
+    (void)core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {})));
     ASSERT_TRUE(core.ready());
 
-    auto effects = core.step(Input::answered(Lane::Poll, bare(401), at()));
+    auto effects = core.step(Input::answered(Lane::Poll, bare(401)));
     ASSERT_EQ(effects.size(), 3u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
     ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
@@ -291,26 +350,32 @@ TEST(HttpsClientCore, ARefusedNameIsToldOncePerRunAndLeavesReadiness) {
     EXPECT_TRUE(core.ready());
 
     (void)core.step(Input::woken(Lane::Poll));
-    effects = core.step(Input::answered(Lane::Poll, bare(401), at()));
+    effects = core.step(Input::answered(Lane::Poll, bare(401)));
     ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
     EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 500ms));
+
+    ClientCore rust = polling(plain());
+    effects = rust.step(Input::answered(Lane::Poll, bare(401)));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
+    EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 250ms));
 }
 
 TEST(HttpsClientCore, ANewIncarnationTellsTheRouterItsMailboxRestarted) {
     ClientCore core = polling(plain());
-    auto effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, {envelope("alpha", 1)}), at()));
+    auto effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, {envelope("alpha", 1)})));
     // The first incarnation the client learns replaces none.
     ASSERT_EQ(effects.size(), 4u);
     EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
-    EXPECT_TRUE(tells(effects[2], LinkEvent::Kind::Receive));
+    EXPECT_TRUE(tells(effects[2], LinkEvent::Kind::Received));
 
-    effects = core.step(Input::answered(Lane::Poll, ok(kEpochB, 1, {envelope("beta", 2)}), at()));
+    effects = core.step(Input::answered(Lane::Poll, ok(kEpochB, 1, {envelope("beta", 2)})));
     ASSERT_EQ(effects.size(), 4u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
     EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Restarted));
-    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Receive));
-    EXPECT_EQ(effects[2].event.envelope.type, "beta");
+    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Received));
+    EXPECT_EQ(effects[2].event.message, bytes(envelope("beta", 2)));
     ASSERT_TRUE(asks(effects[3], Lane::Poll, Task::Kind::Carry));
     EXPECT_EQ(field(effects[3], Https::kAckHeader), "1");
     EXPECT_EQ(field(effects[3], Https::kEpochHeader), kEpochB);
@@ -318,161 +383,276 @@ TEST(HttpsClientCore, ANewIncarnationTellsTheRouterItsMailboxRestarted) {
     EXPECT_EQ(core.acknowledged(), 1u);
 }
 
-TEST(HttpsClientCore, WhatTheRouterQueuesTogetherIsCarriedTogether) {
-    ClientCore core = polling(plain());
+// What the router sends together is carried together, up to the binding's
+// `max_body_bytes`, and an envelope larger than the bound alone. Red if
+// takeOutbox counts envelopes, or passes its bound.
+TEST(HttpsClientCore, WhatTheRouterSendsTogetherIsCarriedTogetherUpToTheBound) {
     const MeshEnvelope one = envelope("one", 1);
     const MeshEnvelope two = envelope("two", 2);
     const MeshEnvelope three = envelope("three", 3);
+    {
+        ClientCore core = polling(plain());
+        // The send lane waits no time, so the router goes on first.
+        auto effects = core.step(Input::transmitted(bytes(one)));
+        ASSERT_EQ(effects.size(), 1u);
+        EXPECT_TRUE(waits(effects[0], Lane::Send, Wait::Kind::For, 0ms));
+        EXPECT_TRUE(core.step(Input::transmitted(bytes(two))).empty());
+        EXPECT_EQ(core.outboxSize(), 2u);
 
-    // The send lane waits no time, so the router goes on first.
-    auto effects = core.step(Input::transmitted(one));
-    ASSERT_EQ(effects.size(), 1u);
-    EXPECT_TRUE(waits(effects[0], Lane::Send, Wait::Kind::For, 0ms));
-    EXPECT_TRUE(core.step(Input::transmitted(two)).empty());
-    EXPECT_EQ(core.outboxSize(), 2u);
+        effects = core.step(Input::woken(Lane::Send));
+        ASSERT_EQ(effects.size(), 1u);
+        ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
+        EXPECT_EQ(effects[0].task.request.body, Https::encodeBody({one, two}));
+        EXPECT_EQ(field(effects[0], Https::kHoldHeader), "0");
+        EXPECT_EQ(effects[0].task.request.timeout.count(), Https::kExchangeGrace.count());
+        EXPECT_EQ(core.outboxSize(), 0u);
 
-    effects = core.step(Input::woken(Lane::Send));
-    ASSERT_EQ(effects.size(), 1u);
-    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[0].task.request.body, Https::encodeBody({one, two}));
-    EXPECT_EQ(field(effects[0], Https::kHoldHeader), "0");
-    EXPECT_EQ(effects[0].task.request.timeout.count(), Https::kExchangeGrace.count());
-    EXPECT_EQ(core.outboxSize(), 0u);
-
-    // What is queued while a send is in flight goes with the next one.
-    EXPECT_TRUE(core.step(Input::transmitted(three)).empty());
-    effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {}), at()));
-    ASSERT_EQ(effects.size(), 3u);
-    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
-    EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
-    ASSERT_TRUE(asks(effects[2], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[2].task.request.body, Https::encodeBody({three}));
-
-    // An empty outbox leaves the lane idle, and the next envelope wakes it.
-    effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {}), at()));
-    ASSERT_EQ(effects.size(), 1u);
-    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
-    effects = core.step(Input::transmitted(one));
-    ASSERT_EQ(effects.size(), 1u);
-    EXPECT_TRUE(waits(effects[0], Lane::Send, Wait::Kind::For, 0ms));
+        // An empty outbox leaves the lane idle, and the next envelope wakes it.
+        effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {})));
+        ASSERT_EQ(effects.size(), 2u);
+        EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
+        EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
+        effects = core.step(Input::transmitted(bytes(three)));
+        ASSERT_EQ(effects.size(), 1u);
+        EXPECT_TRUE(waits(effects[0], Lane::Send, Wait::Kind::For, 0ms));
+    }
+    {
+        CoreSettings settings = plain();
+        settings.maxBodyBytes = bytes(one).size() + 1;
+        ClientCore core = polling(std::move(settings));
+        auto effects = sending(core, {one, two});
+        ASSERT_EQ(effects.size(), 1u);
+        EXPECT_EQ(effects[0].task.request.body, bytes(one));
+        EXPECT_EQ(core.outboxSize(), 1u);
+        effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {})));
+        ASSERT_EQ(effects.size(), 3u);
+        ASSERT_TRUE(asks(effects[2], Lane::Send, Task::Kind::Carry));
+        EXPECT_EQ(effects[2].task.request.body, bytes(two));
+    }
 }
 
-TEST(HttpsClientCore, ABodyTooBigIsCarriedAgainInHalves) {
+// docs/adr/0181, step 5: a `413` is handed back as any refusal is, not
+// carried again in halves. Red if the core splits the send.
+TEST(HttpsClientCore, ABodyTooBigIsHandedBackAsAnyRefusalIs) {
     ClientCore core = polling(plain());
-    const std::vector<MeshEnvelope> mail{envelope("e1", 1), envelope("e2", 2), envelope("e3", 3), envelope("e4", 4)};
-    auto effects = sending(core, mail);
-    ASSERT_EQ(effects.size(), 1u);
-    EXPECT_EQ(effects[0].task.request.body, Https::encodeBody(mail));
-
-    effects = core.step(Input::answered(Lane::Send, bare(413), at()));
-    ASSERT_EQ(effects.size(), 2u);
+    const std::vector<MeshEnvelope> mail{envelope("e1", 1), envelope("e2", 2)};
+    (void)sending(core, mail);
+    const auto effects = core.step(Input::answered(Lane::Send, bare(413)));
+    ASSERT_EQ(effects.size(), 4u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::PayloadTooLarge));
-    ASSERT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[1].task.request.body, Https::encodeBody({mail[0], mail[1]}));
-    EXPECT_EQ(core.outboxSize(), 2u);
-
-    effects = core.step(Input::answered(Lane::Send, bare(413), at()));
-    ASSERT_EQ(effects.size(), 2u);
-    ASSERT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[1].task.request.body, Https::encodeBody({mail[0]}));
-
-    // One envelope too big is not sent, and the next goes on.
-    effects = core.step(Input::answered(Lane::Send, bare(413), at()));
-    ASSERT_EQ(effects.size(), 3u);
-    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::PayloadTooLarge));
-    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
-    EXPECT_EQ(effects[1].event.error.reason, ReasonCode::SendFailed);
-    EXPECT_EQ(effects[1].event.error.transport_error.value_or(""), "HTTP 413");
-    EXPECT_TRUE(effects[1].event.error.envelope_id == mail[0].id);
-    ASSERT_TRUE(asks(effects[2], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[2].task.request.body, Https::encodeBody({mail[1]}));
-
-    // A send taken in carries a whole batch again.
-    effects = core.step(Input::answered(Lane::Send, ok(kEpochA, 0, {}), at()));
-    ASSERT_EQ(effects.size(), 3u);
-    ASSERT_TRUE(asks(effects[2], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[2].task.request.body, Https::encodeBody({mail[2], mail[3]}));
-}
-
-TEST(HttpsClientCore, WithoutARetryPolicyAnEnvelopeNotTakenIsToldNotSent) {
-    ClientCore core = polling(plain());
-    const MeshEnvelope one = envelope("one", 1);
-    (void)sending(core, {one});
-    const auto effects = core.step(Input::answered(Lane::Send, bare(500), at()));
-    ASSERT_EQ(effects.size(), 2u);
-    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(500)));
-    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
-    EXPECT_EQ(effects[1].event.error.reason, ReasonCode::SendFailed);
-    EXPECT_EQ(effects[1].event.error.transport_error.value_or(""), "HTTP 500");
-    EXPECT_TRUE(effects[1].event.error.envelope_id == one.id);
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Unsent));
+    EXPECT_EQ(effects[1].event.message, bytes(mail[0]));
+    EXPECT_EQ(effects[1].event.words, "HTTP 413");
+    ASSERT_TRUE(tells(effects[2], LinkEvent::Kind::Unsent));
+    EXPECT_EQ(effects[2].event.message, bytes(mail[1]));
+    EXPECT_TRUE(waits(effects[3], Lane::Send, Wait::Kind::For, 250ms));
     EXPECT_EQ(core.outboxSize(), 0u);
 }
 
-TEST(HttpsClientCore, TheRetryPolicySpreadsItsWaitsAndGivesUpAfterItsLastRetry) {
+// The C++ client's own (docs/adr/0181, D7): under a retry policy what no
+// answered exchange took is put back while it may go again, and is row 3
+// when it may not; the lane's backoff is the one the shell gave, spread when
+// it says so. Red if handBack tells it not sent under a policy, or retries
+// past max_retries.
+TEST(HttpsClientCore, TheRetryPolicyPutsBackWhatMayGoAgainAndGivesUpAfterItsLastRetry) {
     CoreSettings settings = plain();
     Https::RetryPolicy policy;
     policy.max_retries = 1;
     policy.initial_backoff = 100ms;
     settings.retry = policy;
+    settings.backoff.initial = 100ms;
+    settings.backoff.jitter = true;
     ClientCore core = polling(std::move(settings));
-
-    // A poll that failed waits on the policy's schedule, spread by its jitter.
-    auto effects =
-        core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Connect, ""), at()));
-    ASSERT_EQ(effects.size(), 3u);
-    EXPECT_TRUE(waits(effects[2], Lane::Poll, Wait::Kind::Spread, 100ms));
 
     const MeshEnvelope one = envelope("one", 1);
     (void)sending(core, {one});
-    effects = core.step(Input::answered(Lane::Send, bare(500), at()));
+    auto effects = core.step(Input::answered(Lane::Send, bare(500)));
     ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], SCE::Metrics::exchangeOutcomeOf(500)));
     EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::Spread, 100ms));
     EXPECT_EQ(core.outboxSize(), 1u);
 
     effects = core.step(Input::woken(Lane::Send));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
-    EXPECT_EQ(effects[0].task.request.body, Https::encodeBody({one}));
+    EXPECT_EQ(effects[0].task.request.body, bytes(one));
 
-    effects = core.step(Input::answered(Lane::Send, bare(500), at()));
-    ASSERT_EQ(effects.size(), 2u);
+    effects = core.step(Input::answered(Lane::Send, bare(500)));
+    ASSERT_EQ(effects.size(), 3u);
     ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
     EXPECT_EQ(effects[1].event.error.reason, ReasonCode::DeliveryExhausted);
     EXPECT_EQ(effects[1].event.error.attempts.value_or(0), 2);
+    EXPECT_EQ(effects[1].event.error.transport_error.value_or(""), "HTTP 500");
     EXPECT_TRUE(effects[1].event.error.envelope_id == one.id);
+    EXPECT_TRUE(waits(effects[2], Lane::Send, Wait::Kind::Spread, 200ms));
     EXPECT_EQ(core.outboxSize(), 0u);
 }
 
+// Load shed is waited out as long as it asks, a delay from now or a moment,
+// and what was carried goes again first. Red if a dated `Retry-After` is read
+// as a delay, or the shed send is told not sent.
 TEST(HttpsClientCore, AShedSendWaitsAsLongAsItWasAsked) {
-    ClientCore core = polling(plain());
-    (void)sending(core, {envelope("one", 1)});
-    std::vector<HttpsHeader> headers;
-    headers.emplace_back("Retry-After", "3");
-    const auto effects =
-        core.step(Input::answered(Lane::Send, HttpsExchange::response(429, std::move(headers), {}), at()));
-    ASSERT_EQ(effects.size(), 2u);
-    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::TooManyRequests));
-    EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::For, 3000ms));
-    EXPECT_EQ(core.outboxSize(), 1u);
+    {
+        ClientCore core = polling(plain());
+        (void)sending(core, {envelope("one", 1)});
+        const auto effects = core.step(Input::answered(Lane::Send, with(429, "Retry-After", "3")));
+        ASSERT_EQ(effects.size(), 2u);
+        EXPECT_TRUE(counts(effects[0], ExchangeOutcome::TooManyRequests));
+        EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::For, 3000ms));
+        EXPECT_EQ(core.outboxSize(), 1u);
+    }
+    {
+        ClientCore core = polling(plain());
+        (void)sending(core, {envelope("one", 1)});
+        const auto effects =
+            core.step(Input::answered(Lane::Send, with(503, "Retry-After", "Sun, 06 Nov 1994 08:49:37 GMT")));
+        ASSERT_EQ(effects.size(), 2u);
+        EXPECT_TRUE(counts(effects[0], ExchangeOutcome::ServiceUnavailable));
+        EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::Until, std::chrono::milliseconds(784111777000)));
+        EXPECT_EQ(core.outboxSize(), 1u);
+    }
 }
 
-TEST(HttpsClientCore, StoppingEndsBothLanesAndLetsTheOutboxGo) {
+// A stop hands back what waits, tells the server lost, ends each lane with no
+// exchange begun at once and the others once their exchange ended, and hands
+// back what is sent after it. Red if stop lets the outbox go untold, or ends
+// a lane whose exchange is in flight.
+TEST(HttpsClientCore, StoppingHandsBackTheOutboxAndTellsTheServerLost) {
     ClientCore core = polling(plain());
-    (void)core.step(Input::transmitted(envelope("one", 1)));
+    const MeshEnvelope one = envelope("one", 1);
+    (void)core.step(Input::transmitted(bytes(one)));
     auto effects = core.step(Input::stop());
-    ASSERT_EQ(effects.size(), 2u);
-    EXPECT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Stop));
-    EXPECT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Stop));
+    ASSERT_EQ(effects.size(), 3u);
+    ASSERT_TRUE(tells(effects[0], LinkEvent::Kind::Unsent));
+    EXPECT_EQ(effects[0].event.message, bytes(one));
+    EXPECT_EQ(effects[0].event.words, "the HTTPS client stopped");
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Lost));
+    EXPECT_EQ(effects[1].event.words, "the HTTPS client stopped");
+    EXPECT_TRUE(asks(effects[2], Lane::Send, Task::Kind::Stop));
     EXPECT_TRUE(core.stopped());
     EXPECT_EQ(core.outboxSize(), 0u);
 
-    // A stopped core takes nothing more.
+    // The poll in flight ends the lane when it is answered, taking nothing in.
+    effects = core.step(Input::answered(Lane::Poll, ok(kEpochA, 1, {envelope("alpha", 1)})));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
+    EXPECT_TRUE(asks(effects[1], Lane::Poll, Task::Kind::Stop));
+    EXPECT_EQ(core.acknowledged(), 0u);
+
+    // A stopped core hands back what it is sent, and takes nothing more.
+    effects = core.step(Input::transmitted(bytes(envelope("two", 2))));
+    ASSERT_EQ(effects.size(), 1u);
+    EXPECT_TRUE(tells(effects[0], LinkEvent::Kind::Unsent));
     EXPECT_TRUE(core.step(Input::stop()).empty());
-    EXPECT_TRUE(core.step(Input::transmitted(envelope("two", 2))).empty());
-    EXPECT_EQ(core.outboxSize(), 0u);
     EXPECT_TRUE(core.step(Input::woken(Lane::Send)).empty());
-    EXPECT_TRUE(core.step(Input::answered(Lane::Poll, ok(kEpochA, 0, {}), at())).empty());
     EXPECT_TRUE(core.step(Input::started()).empty());
+}
+
+// ── An instance of an open machine (docs/adr/0113, D4 and D5) ──
+
+/// An instance's binding.
+CoreSettings instance() {
+    CoreSettings settings = plain();
+    settings.instance = true;
+    return settings;
+}
+
+/// An answer to a join that offers `incarnation`.
+HttpsExchange offer(std::uint64_t incarnation) {
+    return with(200, Https::kETagHeader, Https::entityTag(incarnation));
+}
+
+// An instance joins first, with a nonce whatever the binding, carrying
+// nothing, asking for no hold and naming no incarnation, while what it is
+// sent waits; it takes the incarnation offered and makes every exchange under
+// it with its mark. Red if begin carries before the join, or a later exchange
+// names no incarnation or mark.
+TEST(HttpsClientCore, AnInstanceJoinsFirstAndCarriesUnderTheIncarnationOffered) {
+    ClientCore core(instance());
+    (void)core.step(Input::started());
+    auto effects = core.step(Input::woken(Lane::Poll));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Draw));
+    EXPECT_TRUE(effects[0].task.nonce);
+
+    const MeshEnvelope one = envelope("one", 1);
+    effects = core.step(Input::transmitted(bytes(one)));
+    ASSERT_EQ(effects.size(), 1u);
+    EXPECT_TRUE(waits(effects[0], Lane::Send, Wait::Kind::For, 0ms));
+    EXPECT_TRUE(core.step(Input::woken(Lane::Send)).empty());
+    EXPECT_EQ(core.outboxSize(), 1u);
+
+    effects = core.step(Input::drew(Lane::Poll, drawnWith("j1")));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Carry));
+    EXPECT_EQ(field(effects[0], Https::kHoldHeader), "0");
+    EXPECT_EQ(field(effects[0], Https::kIfMatchHeader), "<none>");
+    EXPECT_EQ(field(effects[0], Https::Signatures::kNonceHeader), "j1");
+    EXPECT_TRUE(effects[0].task.request.body.empty());
+
+    effects = core.step(Input::answered(Lane::Poll, offer(7)));
+    ASSERT_EQ(effects.size(), 3u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
+    EXPECT_TRUE(waits(effects[1], Lane::Send, Wait::Kind::For, 0ms));
+    ASSERT_TRUE(asks(effects[2], Lane::Poll, Task::Kind::Carry));
+    EXPECT_EQ(field(effects[2], Https::kIfMatchHeader), "\"7\"");
+    EXPECT_EQ(field(effects[2], Https::kMarkHeader), "1");
+    EXPECT_EQ(field(effects[2], Https::kHoldHeader), "25000");
+
+    effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
+    EXPECT_EQ(field(effects[0], Https::kIfMatchHeader), "\"7\"");
+    EXPECT_EQ(effects[0].task.request.body, bytes(one));
+}
+
+// A join made again carries the nonce of the first, so that an answer lost
+// and asked for again is the same offer. Red if takeDrawn takes the new one.
+TEST(HttpsClientCore, AJoinRepeatedCarriesTheNonceOfTheFirst) {
+    ClientCore core(instance());
+    (void)core.step(Input::started());
+    (void)core.step(Input::woken(Lane::Poll));
+    (void)core.step(Input::drew(Lane::Poll, drawnWith("j1")));
+    auto effects = core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Timeout, "")));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 250ms));
+    (void)core.step(Input::woken(Lane::Poll));
+    effects = core.step(Input::drew(Lane::Poll, drawnWith("j2")));
+    ASSERT_EQ(effects.size(), 1u);
+    EXPECT_EQ(field(effects[0], Https::Signatures::kNonceHeader), "j1");
+}
+
+// A fence of the incarnation the instance holds tells what the server had not
+// acknowledged, carries none of it again, and the instance joins anew under a
+// nonce of its own. Red if takeFence leaves the incarnation, puts the fenced
+// envelope back, or the next join carries the old nonce.
+TEST(HttpsClientCore, AFenceTellsWhatWasNotAcknowledgedAndTheInstanceJoinsAnew) {
+    ClientCore core(instance());
+    (void)core.step(Input::started());
+    (void)core.step(Input::woken(Lane::Poll));
+    (void)core.step(Input::drew(Lane::Poll, drawnWith("j1")));
+    (void)core.step(Input::answered(Lane::Poll, offer(7)));
+
+    const MeshEnvelope one = envelope("one", 1);
+    const auto send = sending(core, {one});
+    ASSERT_EQ(send.size(), 1u);
+    ASSERT_TRUE(asks(send[0], Lane::Send, Task::Kind::Carry));
+    auto effects = core.step(Input::answered(Lane::Send, bare(412)));
+    ASSERT_EQ(effects.size(), 2u);
+    EXPECT_TRUE(counts(effects[0], ExchangeOutcome::PreconditionFailed));
+    ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fenced));
+    ASSERT_EQ(effects[1].event.messages.size(), 1u);
+    EXPECT_EQ(effects[1].event.messages[0], bytes(one));
+    EXPECT_EQ(core.outboxSize(), 0u);
+
+    effects = core.step(Input::answered(Lane::Poll, HttpsExchange::failed(HttpsExchange::Failure::Connect, "")));
+    ASSERT_EQ(effects.size(), 2u);
+    (void)core.step(Input::woken(Lane::Poll));
+    effects = core.step(Input::drew(Lane::Poll, drawnWith("j2")));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Carry));
+    EXPECT_EQ(field(effects[0], Https::kIfMatchHeader), "<none>");
+    EXPECT_EQ(field(effects[0], Https::Signatures::kNonceHeader), "j2");
 }
 
 // ── The freshness step (docs/adr/0117, D4) ──
@@ -585,6 +765,9 @@ TEST(HttpsClientCore, ASigningClientSignsTheLatestValueItWasGiven) {
     ClientCore core(signing(crypto));
     auto effects = core.step(Input::started());
     ASSERT_EQ(effects.size(), 1u);
+    EXPECT_TRUE(waits(effects[0], Lane::Poll, Wait::Kind::For, 0ms));
+    effects = core.step(Input::woken(Lane::Poll));
+    ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Poll, Task::Kind::Draw));
     EXPECT_TRUE(effects[0].task.nonce);
 
@@ -596,7 +779,7 @@ TEST(HttpsClientCore, ASigningClientSignsTheLatestValueItWasGiven) {
     EXPECT_NE(field(carry, Https::Signatures::kContentDigestHeader), "<none>");
     EXPECT_EQ(field(carry, "Signature"), "sce=:AA==:");
 
-    effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(5)), at()));
+    effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(5))));
     ASSERT_EQ(effects.size(), 3u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Ok));
     EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Ready));
@@ -605,7 +788,7 @@ TEST(HttpsClientCore, ASigningClientSignsTheLatestValueItWasGiven) {
     EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5));
 
     // An answer that arrives late puts back no value a later one replaced.
-    effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(4)), at()));
+    effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(4))));
     ASSERT_EQ(effects.size(), 2u);
     carry = drawnAndSigned(core, Lane::Poll);
     EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5));
@@ -615,11 +798,12 @@ TEST(HttpsClientCore, ARefusalForFreshnessIsSignedAgainAtOnceWithTheValueItGives
     DigestOnly crypto;
     ClientCore core(signing(crypto));
     (void)core.step(Input::started());
+    (void)core.step(Input::woken(Lane::Poll));
     (void)drawnAndSigned(core, Lane::Poll);
 
     // A value other than the one refused: the lane signs again at once, and
     // the server is told nothing of a name refused.
-    auto effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5)), at()));
+    auto effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5))));
     ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
     ASSERT_TRUE(asks(effects[1], Lane::Poll, Task::Kind::Draw));
@@ -627,7 +811,7 @@ TEST(HttpsClientCore, ARefusalForFreshnessIsSignedAgainAtOnceWithTheValueItGives
     EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(5));
 
     // The value refused is the one held: the lane waits its backoff.
-    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5)), at()));
+    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5))));
     ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
     EXPECT_TRUE(waits(effects[1], Lane::Poll, Wait::Kind::For, 250ms));
@@ -637,7 +821,7 @@ TEST(HttpsClientCore, ARefusalForFreshnessIsSignedAgainAtOnceWithTheValueItGives
     effects = core.step(Input::woken(Lane::Poll));
     ASSERT_EQ(effects.size(), 1u);
     (void)drawnAndSigned(core, Lane::Poll);
-    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5, 'B')), at()));
+    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(5, 'B'))));
     ASSERT_EQ(effects.size(), 2u);
     ASSERT_TRUE(asks(effects[1], Lane::Poll, Task::Kind::Draw));
     carry = drawnAndSigned(core, Lane::Poll);
@@ -650,16 +834,16 @@ TEST(HttpsClientCore, WhatARefusalForFreshnessLeftUntakenGoesAgainFirst) {
     (void)core.step(Input::started());
     const MeshEnvelope one = envelope("one", 1);
     const MeshEnvelope two = envelope("two", 2);
-    auto effects = core.step(Input::transmitted(one));
+    auto effects = core.step(Input::transmitted(bytes(one)));
     ASSERT_EQ(effects.size(), 1u);
     effects = core.step(Input::woken(Lane::Send));
     ASSERT_EQ(effects.size(), 1u);
     ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Draw));
     Effect carry = drawnAndSigned(core, Lane::Send);
     EXPECT_EQ(carry.task.request.body, Https::encodeBody({one}));
-    EXPECT_TRUE(core.step(Input::transmitted(two)).empty());
+    EXPECT_TRUE(core.step(Input::transmitted(bytes(two))).empty());
 
-    effects = core.step(Input::answered(Lane::Send, refusalGiving(fresh(7)), at()));
+    effects = core.step(Input::answered(Lane::Send, refusalGiving(fresh(7))));
     ASSERT_EQ(effects.size(), 2u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
     ASSERT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Draw));
@@ -669,14 +853,19 @@ TEST(HttpsClientCore, WhatARefusalForFreshnessLeftUntakenGoesAgainFirst) {
     EXPECT_EQ(field(carry, Https::kFreshHeader), fresh(7));
 }
 
+// Row 10 for the refused name is the C++ client's own (docs/adr/0181, D7),
+// told when CoreSettings::tellsRefusedName says so.
 TEST(HttpsClientCore, ARefusalThatGivesNoValueOfTheProfileRefusesTheName) {
     DigestOnly crypto;
-    ClientCore core(signing(crypto));
+    CoreSettings settings = signing(crypto);
+    settings.tellsRefusedName = true;
+    ClientCore core(std::move(settings));
     (void)core.step(Input::started());
+    (void)core.step(Input::woken(Lane::Poll));
     (void)drawnAndSigned(core, Lane::Poll);
     std::vector<HttpsHeader> headers;
     headers.emplace_back(Https::kFreshHeader, "5");
-    auto effects = core.step(Input::answered(Lane::Poll, HttpsExchange::response(401, std::move(headers), {}), at()));
+    auto effects = core.step(Input::answered(Lane::Poll, HttpsExchange::response(401, std::move(headers), {})));
     ASSERT_EQ(effects.size(), 3u);
     EXPECT_TRUE(counts(effects[0], ExchangeOutcome::Unauthorized));
     ASSERT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
@@ -691,14 +880,16 @@ TEST(HttpsClientCore, ARefusalThatGivesNoValueOfTheProfileRefusesTheName) {
 }
 
 TEST(HttpsClientCore, AClientThatDoesNotSignTakesNoValue) {
-    ClientCore core = polling(plain());
-    auto effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(5)), at()));
+    CoreSettings settings = plain();
+    settings.tellsRefusedName = true;
+    ClientCore core = polling(std::move(settings));
+    auto effects = core.step(Input::answered(Lane::Poll, okGiving(fresh(5))));
     ASSERT_EQ(effects.size(), 3u);
     ASSERT_TRUE(asks(effects[2], Lane::Poll, Task::Kind::Carry));
     EXPECT_EQ(field(effects[2], Https::kFreshHeader), "<none>");
 
     // A refusal that gives a value is a refusal of the name to it.
-    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(6)), at()));
+    effects = core.step(Input::answered(Lane::Poll, refusalGiving(fresh(6))));
     ASSERT_EQ(effects.size(), 3u);
     EXPECT_TRUE(tells(effects[1], LinkEvent::Kind::Fault));
     EXPECT_TRUE(waits(effects[2], Lane::Poll, Wait::Kind::For, 250ms));

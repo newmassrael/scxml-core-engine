@@ -10,9 +10,11 @@
 //
 // The wire, which the Rust host core's server and client speak too:
 //   * The client POSTs to `<base>/sce-mesh/1/<client>`, `<client>` its
-//     machine name. Content-Type `application/cbor-seq`; the body is zero or
-//     more envelopes (their CBOR bytes, MeshEnvelopeCodec.h) one after
-//     another (RFC 8742).
+//     machine name, or `<client>/<instance>` for an instance of an open
+//     machine (docs/adr/0113, D2; docs/adr/0181, D1). Content-Type
+//     `application/cbor-seq`; the body is zero or more envelopes (their CBOR
+//     bytes, MeshEnvelopeCodec.h) one after another (RFC 8742), at most the
+//     binding's `max_body_bytes` of them unless one alone is more.
 //   * Request headers: `Sce-Mesh-Ack` the highest mailbox number received
 //     (0 for none), `Sce-Mesh-Epoch` the mailbox incarnation that number
 //     counts in (absent before the first `200`), `Sce-Mesh-Hold-Ms` how long
@@ -31,7 +33,11 @@
 //     over at 0 in it.
 //   * `404` an unknown version or name, `401` an authenticator refused, `413`
 //     a body too big, `429` or `503` with `Retry-After` (the client waits at
-//     least that long).
+//     least that long, or until the date it names).
+//   * An instance joins before it carries anything, takes the incarnation its
+//     server offers (`ETag`), makes every other exchange under it
+//     (`If-Match`) with its low-water mark (`Sce-Mesh-Mark`), and is fenced
+//     by a `412` of that incarnation (docs/adr/0113, D4 and D5).
 //
 // Two exchanges at most are open at once: the poll, which carries no
 // envelope and asks to be held so a server's send reaches the client while it
@@ -43,8 +49,8 @@
 //   * `ready`: the first exchange answered `200` after the client was not
 //     ready (SCE_MESH.md section 10.10);
 //   * `notReady`: an exchange that failed at the transport while the client
-//     was ready or had not yet been either: section 16.7 row 1, once per
-//     edge. The failure loses nothing: the server keeps the mailbox, a reply
+//     was ready: section 16.7 row 1, once per edge, its detail the failure's
+//     words. The failure loses nothing: the server keeps the mailbox, a reply
 //     to a request the router waits on among it, so the router keeps every
 //     request waiting (SCE_MESH.md section 22.4). A status the server
 //     answered, a refusal among them, is no failure at the transport and
@@ -55,12 +61,15 @@
 //     still waiting on the peer again (section 22.4, WaitingRequests below).
 //     Not the first incarnation the client learns, and not a late response
 //     in the incarnation its own request was sent in;
-//   * `fault`: section 16.7 row 2 for an envelope a send could not carry, row
-//     3 for one its retry policy gave up on, row 4 for a mailbox envelope that
-//     does not decode, row 9 for an envelope the outbox has no room for, row
-//     10 for a name the server's authenticator refused (once per run of
-//     refusals), and row 19 for a response that did not verify under
-//     `verify:` (once per run of them).
+//   * `fault`: section 16.7 row 2 for an envelope no exchange the server
+//     answered took (a `413` among them), row 3 for one its retry policy gave
+//     up on, row 4 for a mailbox envelope that does not decode, row 9 for an
+//     envelope the outbox has no room for, row 10 for a name the server's
+//     authenticator refused (once per run of refusals), and row 19 for an
+//     answer that did not verify under `verify:` (once per run of them);
+//   * `fenced`: what an instance's server had not acknowledged when it
+//     fenced the instance, each of an outcome that cannot be known and none
+//     sent again (docs/adr/0181, D9), before any later answer is taken in.
 //
 // Message signatures (SCE_MESH.md section 22.9, docs/adr/0109 D9;
 // mesh/transports/HttpsSignature.h): under `verify:` a `200` is taken only
@@ -150,8 +159,12 @@ inline constexpr std::chrono::milliseconds kExchangeGrace{10000};
 /// envelopes there while the client is not ready; this bounds what the client
 /// holds once they were released to it.
 inline constexpr std::size_t kOutboxCapacity = 4096;
-/// The most envelopes one send carries.
-inline constexpr std::size_t kMaxBatch = 64;
+/// The most bytes of envelopes one send carries when the binding sets none:
+/// deploy.yaml's `max_body_bytes` on the accepting side by default. An
+/// envelope larger than the bound is carried alone.
+inline constexpr std::size_t kDefaultMaxBodyBytes = 1048576;
+/// The most characters of an instance id (docs/adr/0113, D1).
+inline constexpr std::size_t kMaxInstanceIdChars = 64;
 /// The first wait before a poll after a failed one, and before an exchange
 /// again after the server shed one without naming a wait, when the binding
 /// declares no retry policy; it doubles up to kMaxReconnectBackoff (250 ms
@@ -177,30 +190,45 @@ enum class Authenticator {
 /// source.
 using InstallSecret = std::array<std::uint8_t, 32>;
 
+/// The name a credential proves, and the server it is presented to
+/// (docs/adr/0181, D4): `peer`, the server's machine name, and `instance`,
+/// the instance id of a machine that is an instance of an open machine, none
+/// for one that is not. A host keys what it keeps by both, so that two
+/// instances it runs never share a credential.
+struct CredentialFor {
+    std::string peer;
+    std::optional<std::string> instance;
+
+    bool operator==(const CredentialFor &other) const {
+        return peer == other.peer && instance == other.instance;
+    }
+};
+
 /// What the host gives the client besides the network. The host owns where a
-/// token comes from and where a secret is kept.
+/// token comes from and where a secret is kept, each by the name it proves
+/// (CredentialFor).
 class Credentials {
 public:
     virtual ~Credentials() = default;
-    /// The token a bearer client presents to `peer`, read before each
+    /// The token a bearer client presents for `name`, read before each
     /// exchange so a token the host renews is used at once. Empty when the
     /// host has none; the exchange then goes without one and the server
     /// refuses it.
-    virtual std::optional<std::string> bearerToken(const std::string &peer) = 0;
-    /// The installation secret kept for `peer`, if one was kept.
-    virtual std::optional<InstallSecret> loadInstallSecret(const std::string &peer) = 0;
-    /// Keep a secret the client drew for `peer`. The client uses it only when
+    virtual std::optional<std::string> bearerToken(const CredentialFor &name) = 0;
+    /// The installation secret kept for `name`, if one was kept.
+    virtual std::optional<InstallSecret> loadInstallSecret(const CredentialFor &name) = 0;
+    /// Keep a secret the client drew for `name`. The client uses it only when
     /// it was kept, since a secret lost at a restart would lock the name out
     /// of the server that pinned it.
-    virtual bool storeInstallSecret(const std::string &peer, const InstallSecret &secret) = 0;
+    virtual bool storeInstallSecret(const CredentialFor &name, const InstallSecret &secret) = 0;
 
     /// The 32-byte seed of the Ed25519 key the host generated once, and keeps,
-    /// for reaching `peer` under the `key` authenticator (docs/adr/0109, D7
+    /// for proving `name` under the `key` authenticator (docs/adr/0109, D7
     /// and D9). The server pins the name to its public key at the first
     /// exchange it answers, so a key the host loses locks the name out as a
     /// lost installation secret does. None when the host keeps no key.
-    virtual std::optional<Signatures::Bytes> requestKeySeed(const std::string &peer) {
-        (void)peer;
+    virtual std::optional<Signatures::Bytes> requestKeySeed(const CredentialFor &name) {
+        (void)name;
         return std::nullopt;
     }
 
@@ -237,8 +265,11 @@ struct ClientConfig {
     Authenticator authenticator = Authenticator::Bearer;
     /// The binding's `hold_ms`.
     std::chrono::milliseconds hold{25000};
-    /// The binding's `retry:`, if it declared one.
+    /// The binding's `retry:`, if it declared one: the waits of each lane
+    /// after a failed exchange, and what of a send goes again.
     std::optional<RetryPolicy> retry;
+    /// The most bytes of envelopes one send carries.
+    std::size_t max_body_bytes = kDefaultMaxBodyBytes;
     /// The binding's `verify:`: the name of the trust set of the host's that
     /// every `200` is verified under (docs/adr/0109, D9). None takes a `200`
     /// as it comes.
@@ -256,6 +287,12 @@ struct ClientEvents {
     /// router's requests are sent again before that response's envelopes
     /// reach it; it may queue envelopes on this client (send, offer).
     std::function<void()> restarted;
+    /// An instance's server fenced it (docs/adr/0181, D9): the envelopes it
+    /// had not acknowledged, each of an outcome that cannot be known and none
+    /// sent again. Runs while the client holds the answer of the fence, before
+    /// any later answer is taken in, so the router lets go of each request
+    /// among them before a restart could send it again.
+    std::function<void(std::vector<MeshEnvelope>)> fenced;
 };
 
 /// The requests a router sent over one `https` binding, each as it was handed
@@ -343,12 +380,44 @@ struct ClientHost {
     /// What the client reports each exchange to, by the status its server answered (docs/adr/0109,
     /// D16; host/Metrics.h): none reports nothing. It outlives the client.
     SCE::Metrics::Metrics *metrics = nullptr;
+    /// The instance this machine runs as, when it is an instance of an open
+    /// machine (docs/adr/0181, D3): the id the host drew once (drawInstanceId)
+    /// or has of its own, and keeps with the credentials of the name. Every
+    /// exchange then posts under the pair, and the client joins before it
+    /// carries anything.
+    std::optional<std::string> instance;
 };
 
 // ── The wire, as functions the client and the conformance kit share ──
 
-/// `<base>/sce-mesh/1/<client>`, one `/` between the base and the path.
-std::string exchangeUrl(const std::string &base, const std::string &client);
+/// `<base>/sce-mesh/1/<client>`, one `/` between the base and the path, and
+/// `<base>/sce-mesh/1/<client>/<instance>` for an instance of an open machine.
+std::string exchangeUrl(const std::string &base, const std::string &client,
+                        const std::optional<std::string> &instance = std::nullopt);
+
+/// Whether `id` is an instance id (docs/adr/0113, D1): 1 to
+/// kMaxInstanceIdChars characters, each an ASCII letter or digit, `.`, `_` or
+/// `-`, the rule of the Rust runtime's `is_instance_id`.
+bool isInstanceId(std::string_view id);
+
+/// A fresh instance id (docs/adr/0181, D3): 16 bytes of the operating
+/// system's random source, the one an installation secret is drawn from, in
+/// base64url without padding, 22 characters that are always an instance id.
+/// For a host's first start: an id that changes is another instance to the
+/// server. Empty when the source could not be read.
+std::optional<std::string> drawInstanceId();
+
+/// `text` without the space around it, as a field's value is read
+/// (RFC 9110 section 5.5).
+std::string_view trimField(std::string_view text);
+
+/// An incarnation as a strong entity tag (RFC 9110 section 8.8.3): its
+/// decimal digits in double quotes (docs/adr/0113, D4).
+std::string entityTag(std::uint64_t incarnation);
+
+/// The incarnation a strong entity tag of entityTag's form names; empty for
+/// anything else, a weak tag, a list or `*` among them.
+std::optional<std::uint64_t> incarnationOf(std::string_view tag);
 
 /// A request or response body: each envelope's CBOR bytes, one after another.
 std::vector<std::uint8_t> encodeBody(const std::vector<MeshEnvelope> &envelopes);
@@ -366,9 +435,26 @@ std::optional<std::string> headerValue(const std::vector<HttpsHeader> &headers, 
 /// A number of decimal digits that fits 64 bits, with no sign and no space.
 std::optional<std::uint64_t> parseUnsigned(std::string_view text);
 
-/// How long a `Retry-After` value asks to wait from `now`: delay-seconds, or
-/// an HTTP-date (RFC 9110 section 10.2.3; IMF-fixdate). Empty for a value of
-/// neither form.
+/// What a `Retry-After` value asks, read without a clock (RFC 9110 section
+/// 10.2.3).
+struct RetryAfter {
+    enum class Kind {
+        /// To wait `seconds`.
+        Delay,
+        /// To wait for the moment `seconds` after the Unix epoch.
+        Date,
+    };
+    Kind kind = Kind::Delay;
+    std::uint64_t seconds = 0;
+};
+
+/// The two forms a `Retry-After` value takes: delay-seconds, or an HTTP-date
+/// in the IMF-fixdate form (RFC 9110 section 5.6.7), as the Rust host core
+/// reads them. Empty for a value of neither form.
+std::optional<RetryAfter> readRetryAfter(std::string_view value);
+
+/// How long a `Retry-After` value asks to wait from `now`, at most a day: a
+/// date already past asks for no wait. Empty for a value of neither form.
 std::optional<std::chrono::milliseconds> retryAfter(std::string_view value, std::chrono::system_clock::time_point now);
 
 /// Base64url without padding (RFC 4648 section 5), the form of an
@@ -409,11 +495,13 @@ public:
     /// Start polling and sending. False when the host gave no adapter, or the
     /// client was started before, or the binding verifies (`verify:`) and the
     /// host gave no crypto or holds no trust set of that name: a deployment
-    /// that asks for verification is never run without it.
+    /// that asks for verification is never run without it. False too when the
+    /// host names an instance that is no instance id (isInstanceId).
     bool start();
 
     /// End every exchange and join the client's threads. What the outbox
-    /// still holds is discarded. Idempotent.
+    /// still holds is discarded, and the router is told nothing of the stop.
+    /// Idempotent.
     void stop();
 
     /// What became of an envelope offered for a send.
@@ -428,7 +516,10 @@ public:
 
     /// Queue an envelope for the next send, raising nothing. For a caller
     /// that reports a refusal itself, as the section 10.10 OutboundBuffer's
-    /// dispatcher does.
+    /// dispatcher does. An envelope with no wire form (an entry past its
+    /// bound, MeshEnvelopeCodec.h) is raised as section 16.7 row 2 here and
+    /// carried by no exchange; it answers Queued, as what became of it was
+    /// told.
     Offer offer(const MeshEnvelope &env);
 
     /// Queue an envelope for the next send. False when the client is not

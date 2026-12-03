@@ -819,7 +819,8 @@ inspecting proxy is a machine that does not trust the proxy's authority, and `Pr
   refused the same way, which a rotation in the wrong order causes.
 - **The key of a client** (`authenticator: key`). The client's host generates the key once and keeps it as it keeps
   an installation secret: the Rust client takes it as `Credential::Key(RequestSigner::new(pair))`, the C++ client asks
-  `Credentials::requestKeySeed(peer)`. Every request then carries `Sce-Mesh-Nonce`, `Content-Digest`,
+  `Credentials::requestKeySeed(name)`, `name` the server and, for an instance of an open machine, the instance
+  (`CredentialFor`). Every request then carries `Sce-Mesh-Nonce`, `Content-Digest`,
   `Sce-Mesh-Key`, `Signature-Input` and `Signature`, and no `Authorization`; an intermediary must pass them on as they
   are.
 

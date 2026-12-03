@@ -37,6 +37,8 @@ pub mod adapter;
 pub mod browser;
 pub mod client;
 mod client_core;
+#[cfg(test)]
+mod client_core_trace;
 mod client_mailbox;
 #[cfg(feature = "https-conformance")]
 pub mod conformance;
