@@ -2388,17 +2388,18 @@ fn reject_records_as_operands(
 }
 
 /// Refuse a record's text field anywhere but as an operand of `===` or `!==`
-/// and as the argument of a `string` parameter (SCE_FORGE.md §4.12). The text
-/// of a record is held in a buffer of the schema's bound, which each backend
-/// spells in its own storage — an owned bounded string, a fixed array, the
-/// language's string — so v1 admits the two reads every one of them lowers
-/// alike: the comparison, and the text lent to a parameter that borrows it, as
-/// the backend reads it ([`record_text_place`]). The bound is the callee's to
-/// hold: a `string` parameter states none, and reads the text it is lent. The
-/// one other read, the whole field copied into another record's string field,
-/// is judged where that write is lowered and never reaches an expression. A
-/// concatenation, an index, a length, a condition, a return or a local of the
-/// text is refused here, at the field.
+/// and as a text lent whole (SCE_FORGE.md §4.12). The text of a record is held
+/// in a buffer of the schema's bound, which each backend spells in its own
+/// storage — an owned bounded string, a fixed array, the language's string — so
+/// v1 admits the two reads every one of them lowers alike: the comparison, and
+/// the text lent whole, as the backend reads it ([`record_text_place`]), to a
+/// `string` parameter that borrows it, to `len`, which counts its bytes, or to
+/// an `<sce:append>` that copies them ([`infer_lent_type`], docs/adr/0187,
+/// D1). The bound is the reader's to hold: a `string` parameter states none,
+/// and reads the text it is lent. The one other read, the whole field copied
+/// into another record's string field, is judged where that write is lowered
+/// and never reaches an expression. A concatenation, an index, a condition, a
+/// return or a local of the text is refused here, at the field.
 ///
 /// The check runs against [`TypeCtx::record_text`], which is empty for every
 /// context but an algorithm whose records hold text.
@@ -2418,9 +2419,9 @@ fn reject_record_text_misuse(
         }
         return Err(ExprError::UnsupportedConstruct {
             construct: "a record's text field read as a value (v1 reads it only as an operand \
-                        of === or !==, lends it whole to a string parameter of a call, and \
-                        copies it whole into another record's string field with <sce:set> or \
-                        <sce:assign>)"
+                        of === or !==, lends it whole to a string parameter of a call, to len \
+                        and to an <sce:append>, and copies it whole into another record's \
+                        string field with <sce:set> or <sce:assign>)"
                 .to_string(),
             observed: expr
                 .span
@@ -2438,6 +2439,14 @@ fn reject_record_text_misuse(
         } => {
             reject_record_text_misuse(left, ctx, source, true)?;
             reject_record_text_misuse(right, ctx, source, true)
+        }
+        // `len` counts the bytes of the text it is lent whole, as a `string`
+        // parameter reads it (docs/adr/0187, D1).
+        ExprKind::Call { callee, args, .. }
+            if args.len() == 1
+                && matches!(&callee.kind, ExprKind::Ident(n) | ExprKind::Raw(n) if n == "len") =>
+        {
+            reject_record_text_misuse(&args[0], ctx, source, true)
         }
         // A text is lent whole to the parameter that takes a `string`; `params`
         // holds the callee's parameter types where a signature names them.
@@ -2491,6 +2500,21 @@ pub(crate) fn transpile_argument(
         }
     }
     transpile_expecting(written, target, ctx, renames, param)
+}
+
+/// The type of `written` where it is lent whole to a reader that keeps none
+/// of it: a record's text field is a `string` there, as
+/// [`transpile_argument`] lends it to a `string` parameter, and an
+/// `<sce:append>` reads the text it appends so ([`reject_record_text_misuse`]
+/// admits it there too). Any other expression is typed as [`infer_expr_type`]
+/// types it.
+pub(crate) fn infer_lent_type(written: &str, ctx: &TypeCtx<'_>) -> Result<InferredType, Refusal> {
+    if !ctx.record_text.is_empty()
+        && record_text_place(&parse_to_ast(written.trim())?, ctx).is_some()
+    {
+        return Ok(InferredType::Str);
+    }
+    infer_expr_type(written, ctx)
 }
 
 /// Refuse a buffer the body is building anywhere but where it is read back:

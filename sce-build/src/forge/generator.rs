@@ -49262,8 +49262,10 @@ fn lower_algorithm_stmt(
                 );
                 return Ok(());
             }
+            // The value appended is read whole and kept by none: a record's text
+            // field is lent to it as to a `string` parameter.
             let rhs_ty =
-                expr::infer_expr_type(rhs, type_ctx).map_err(|refusal| rhs_site.place(refusal))?;
+                expr::infer_lent_type(rhs, type_ctx).map_err(|refusal| rhs_site.place(refusal))?;
             // A text buffer (docs/adr/0184, D3) takes a text whole, its bytes
             // appended, or the code point an unsigned integer of at most 32 bits
             // names, encoded as UTF-8, so what it holds is UTF-8: each append is
@@ -49296,8 +49298,18 @@ fn lower_algorithm_stmt(
                 } else {
                     InferredType::Str
                 };
-                let e = expr::transpile_typed(rhs, l.expr_target(), type_ctx, renames, appended)
-                    .map_err(|refusal| rhs_site.place(refusal))?;
+                let e = if code_point {
+                    expr::transpile_typed(rhs, l.expr_target(), type_ctx, renames, appended)
+                } else {
+                    expr::transpile_argument(
+                        rhs,
+                        l.expr_target(),
+                        type_ctx,
+                        renames,
+                        expr::Expected::Slot(appended),
+                    )
+                }
+                .map_err(|refusal| rhs_site.place(refusal))?;
                 let line = match lang {
                     Language::Rust if code_point => {
                         let scalar = if channel.may_fail {
@@ -49353,12 +49365,15 @@ fn lower_algorithm_stmt(
                 return Err(at.place(refusal));
             }
             let line = if rhs_is_text {
-                let e = expr::transpile_typed(
+                // The append reads the text whole and keeps none of it, as a
+                // `string` parameter it is lent to does: a record's text field
+                // is read as the body lends it ([`expr::transpile_argument`]).
+                let e = expr::transpile_argument(
                     rhs,
                     l.expr_target(),
                     type_ctx,
                     renames,
-                    InferredType::Str,
+                    expr::Expected::Slot(InferredType::Str),
                 )
                 .map_err(|refusal| rhs_site.place(refusal))?;
                 // Each backend reads the text's own UTF-8 encoding, which is what
