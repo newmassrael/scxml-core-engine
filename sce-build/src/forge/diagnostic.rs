@@ -10493,14 +10493,15 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
         }
         ValidationError::AlgorithmAppendTypeMismatch {
             target,
+            takes,
             got,
             observed,
         } => DiagnosticPayload {
             code: DiagnosticCode::AlgorithmAppendTypeMismatch,
             stage: Stage::Validation,
-            // The accepted RHS type set is fixed metadata, not a
+            // The accepted RHS type set is the buffer's metadata, not a
             // structured repair candidate; narrowing is author-domain.
-            expected: Some(vec!["uint8".into(), "bytes".into()]),
+            expected: Some(takes.clone()),
             // The expression as written is what the author narrows; the
             // type it was inferred as is the message's, and the key's.
             actual: observed.clone(),
@@ -19782,6 +19783,7 @@ mod tests {
                 "forge/algorithm-append-type-mismatch",
                 ValidationError::AlgorithmAppendTypeMismatch {
                     target: "out".into(),
+                    takes: vec!["uint8".into(), "bytes".into()],
                     got: "uint16".into(),
                     observed: Some("wide".into()),
                 }

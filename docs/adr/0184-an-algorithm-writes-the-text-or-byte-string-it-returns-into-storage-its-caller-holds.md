@@ -122,15 +122,23 @@ string is lent. The lanes that lend a text by value or by reference lend a byte 
   a `string[M]` of the same bound and every `<sce:return>` names it, the rules of byte-buffer-build (one output, no
   second buffer of its kind, no `init`, no index write).
 - **The append.** `<sce:append target="out" expr="..."/>` takes a value by its static type: a text appends its bytes
-  whole; an unsigned integer of at most 32 bits appends the code point it names, encoded as UTF-8 (one to four bytes).
-  A code point that is no Unicode scalar value, a surrogate or past U+10FFFF, fails the statement, so an algorithm
-  that can append one declares `may-fail`; where the build proves the value is a scalar value (a literal, `65 + d`
-  with `d` proved in `0..25`, ADR 0133) the check is not generated and nothing is declared for it. Any other type
-  is `algorithm/append-type-mismatch`. The buffer holds UTF-8 because each append is a whole text or an encoded
-  scalar value.
+  whole; an unsigned integer of at most 32 bits, or an integer literal, appends the code point it names, encoded as
+  UTF-8 (one to four bytes). Any other type is `algorithm/append-type-mismatch`, whose expected list names the four
+  it takes. The buffer holds UTF-8 because each append is a whole text or an encoded scalar value, and an
+  `<sce:assign>` to it, or to an element of it, is refused (`validation/incompatible-attributes`).
+- **The scalar value.** A code point that is no Unicode scalar value, a surrogate or past U+10FFFF, fails the
+  statement with `out-of-range` in a `may-fail` body, which checks every code point it appends. A body that does
+  not declare `may-fail` appends only what the build proves a scalar value (a literal, `65 + d` with `d` proved in
+  `0..25`, ADR 0133); one it cannot prove is refused as an undeclared failure
+  (`algorithm/undeclared-integer-failure`, "append a code point that is no Unicode scalar value"), as an
+  unproved index or shift is. On Rust the proved append is `char::from_u32(..).unwrap_or(char::REPLACEMENT_CHARACTER)`,
+  whose fallback the proof leaves unreached, and the checked one is `.ok_or(AlgorithmError::OutOfRange)?`.
 - **Its bound.** An append past `M` bytes is the buffer's capacity failure (`CapacityExceeded` on Rust, `false` on
-  C11, a growth the take holds to `M` on the heap lanes), as a byte buffer's is. On Rust the buffer is D1's
-  destination itself, `clear()` when the body begins, so the text is built where the caller holds it.
+  C11, a growth the take holds to `M` on the heap lanes), as a byte buffer's is; a character is appended whole or not
+  at all (`SceString::try_push_char`). On Rust the buffer is D1's destination itself, `clear()` when the body
+  begins, so the text is built where the caller holds it, and the return writes nothing more.
+- **Where it lowers.** Rust alone for now (`ALGORITHM_TEXT_BUFFER_BACKENDS`); every other lane and the Interpreter
+  refuse a text buffer by name (`generate/unsupported-feature`) until the lane joins.
 - **Reading it back.** `len(out)` reads the bytes appended so far; the buffer is no text value and is compared,
   passed and indexed nowhere, as a byte buffer is not.
 - **The mirror.** A text appended to a byte buffer appends its UTF-8 bytes: the rule of the standard SHA-256's record,
@@ -180,7 +188,8 @@ Each a commit with its test.
 4. D1 and D2 on Rust, the statechart's side, both paths: the destination of the call, the byte string lent, the
    judge of where a returned text stands and of its bound; Rust joins `ALGORITHM_TEXT_CALL_BACKENDS`.
 5. D3 on Rust: the text buffer in the parser and the judge, the append of a text and of a scalar value, the scalar
-   value check and its proof; every other lane refuses a text buffer by name.
+   value check and its proof; every other lane refuses a text buffer by name. The mirror (a text appended to a
+   byte buffer) is a step of its own, taken with the record that needs it.
 6. D1 to D3 on C11, then C++, Kotlin, Go, Python, Swift and the Interpreter, one lane a commit, each joining the
    matrix, with a scenario every lane that joins replays.
 7. Documents: SCE_FORGE.md §4.12 and docs/SCE_ACCEPTED_SUBSET.md §2.15, in the commit of each step they describe.

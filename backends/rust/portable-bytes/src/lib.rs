@@ -1211,6 +1211,14 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
         self.0.extend_from_slice(text.as_bytes())
     }
 
+    /// Append the UTF-8 encoding of `c`, one to four bytes, refused where the
+    /// whole would pass `N` bytes; the text is then as it was. What an
+    /// algorithm's append of a code point to a text buffer writes
+    /// (docs/adr/0184, D3).
+    pub fn try_push_char(&mut self, c: char) -> Result<(), CapacityExceeded> {
+        self.try_push_str(c.encode_utf8(&mut [0u8; 4]))
+    }
+
     /// Replace the text with `text`, refused when it is more than `N` bytes;
     /// the text is then as it was. What an algorithm that returns a text
     /// writes into the destination its caller holds (docs/adr/0184, D1).
@@ -1822,6 +1830,21 @@ mod tests {
         assert_eq!(text, "");
         assert!(text.try_push_str("ab").is_ok());
         assert_eq!(text, "ab");
+    }
+
+    // A character is appended as its UTF-8 encoding, whole or not at all: one
+    // of two bytes past the bound leaves the text as it was.
+    #[test]
+    fn a_character_is_appended_whole_or_refused_whole() {
+        let mut text: SceString<4, Inline> = <Inline as ListStorage>::empty_text();
+        assert!(text.try_push_char('A').is_ok());
+        assert!(text.try_push_char('\u{e9}').is_ok());
+        assert_eq!(text, "A\u{e9}");
+        assert_eq!(text.len(), 3);
+        assert_eq!(text.try_push_char('\u{e9}'), Err(CapacityExceeded));
+        assert_eq!(text, "A\u{e9}");
+        assert!(text.try_push_char('-').is_ok());
+        assert_eq!(text, "A\u{e9}-");
     }
 
     // A literal is built whole by the macro of its type, its length judged at

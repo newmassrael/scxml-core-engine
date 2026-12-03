@@ -24640,6 +24640,7 @@ fn c_log_seam(label: &str, value: &str, ty: InferredType) -> String {
         | InferredType::List(_)
         | InferredType::ListBuffer(_)
         | InferredType::BytesBuffer
+        | InferredType::TextBuffer
         | InferredType::Record(_)
         | InferredType::Null
         | InferredType::Optional(_)

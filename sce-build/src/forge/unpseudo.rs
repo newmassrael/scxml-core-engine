@@ -1978,6 +1978,9 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
                     ),
                 })
             }
+            // A text that states no value is a text buffer, empty and filled
+            // by its appends (docs/adr/0184, D3).
+            (None, false) if matches!(sce_type, AlgorithmValueType::Text { .. }) => None,
             (None, false) => {
                 return Err(ParseError {
                     line: line.number,

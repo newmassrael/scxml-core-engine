@@ -896,6 +896,7 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
         InferredType::Unknown => enum_value,
         InferredType::Bytes
         | InferredType::BytesBuffer
+        | InferredType::TextBuffer
         | InferredType::List(_)
         | InferredType::ListBuffer(_)
         | InferredType::Record(_)

@@ -2456,11 +2456,15 @@ fn reject_buffers_as_values(
     let is_buffer = |node: &TypedExpr| {
         matches!(
             node.ty,
-            InferredType::BytesBuffer | InferredType::ListBuffer(_)
+            InferredType::BytesBuffer | InferredType::ListBuffer(_) | InferredType::TextBuffer
         ) && matches!(node.kind, ExprKind::Ident(_))
     };
     match &expr.kind {
-        ExprKind::Index { object, index } if is_buffer(object) => {
+        // A text buffer is read back by `len(out)` alone: a byte of a text is
+        // no part of the text (docs/adr/0184, D3).
+        ExprKind::Index { object, index }
+            if is_buffer(object) && object.ty != InferredType::TextBuffer =>
+        {
             reject_buffers_as_values(index, ctx, source)
         }
         // A list buffer handed to another algorithm's parameter that takes a
@@ -2483,9 +2487,14 @@ fn reject_buffers_as_values(
             Ok(())
         }
         _ if is_buffer(expr) => Err(ExprError::UnsupportedConstruct {
-            construct: "a buffer the body is building, used as a value (it is read back \
-                        by len(out) and out[i], and returned by name)"
-                .to_string(),
+            construct: if expr.ty == InferredType::TextBuffer {
+                "a text buffer the body is building, used as a value or indexed (it is read \
+                 back by len(out) alone, and returned by name)"
+            } else {
+                "a buffer the body is building, used as a value (it is read back by len(out) \
+                 and out[i], and returned by name)"
+            }
+            .to_string(),
             observed: expr
                 .span
                 .clone()
@@ -7651,6 +7660,8 @@ fn concat_operand(ty: InferredType) -> ConcatOperand {
         InferredType::Null => ConcatOperand::Refused("null"),
         InferredType::Optional(_) => ConcatOperand::Refused("an optional value"),
         InferredType::Bytes | InferredType::BytesBuffer => ConcatOperand::Refused("a byte array"),
+        // A text buffer is the algorithm's own storage and no text value.
+        InferredType::TextBuffer => ConcatOperand::Refused("a text buffer"),
         InferredType::List(_) | InferredType::ListBuffer(_) => ConcatOperand::Refused("a list"),
         InferredType::Record(_) => ConcatOperand::Refused("a record"),
         InferredType::Quantity { .. } => ConcatOperand::Refused("a quantity"),
@@ -8302,6 +8313,7 @@ fn is_len_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> bool {
             args[0].ty,
             InferredType::Bytes
                 | InferredType::BytesBuffer
+                | InferredType::TextBuffer
                 | InferredType::Str
                 | InferredType::List(_)
                 | InferredType::ListBuffer(_)

@@ -1722,6 +1722,38 @@ mod tests {
         );
     }
 
+    /// A text buffer (docs/adr/0184, D3) has no lowering here yet: the local that
+    /// declares it is refused by name, before any append to it is read.
+    #[test]
+    fn a_text_buffer_is_refused_where_its_local_is_declared() {
+        let text = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:signature>
+    <sce:param name="b" type="uint8"/>
+    <sce:return type="string[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="string[8]"/>
+    <sce:append target="out" expr="'K'"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>"#;
+        let parsed =
+            crate::forge::parser::parse_forge(text, crate::DocumentLabel::symmetric("probe"))
+                .unwrap_or_else(|e| panic!("the probe does not parse: {e:?}"))
+                .expect("an algorithm document");
+        let ForgeDocument::Algorithm(algorithm) = parsed else {
+            panic!("the probe is not an algorithm");
+        };
+        let refused = lower(&algorithm, &no_imports())
+            .expect_err("the Interpreter builds no text in a buffer yet")
+            .to_string();
+        assert!(
+            refused.contains("the buffer `out` of type `string[8]` has no ecmascript lowering yet"),
+            "{refused}"
+        );
+    }
+
     /// A list parameter is an array read by `foreach`, `len` and an index, and
     /// the item of a `foreach` is a local of the function. The counter is named
     /// by the depth, so a loop inside a loop has its own.

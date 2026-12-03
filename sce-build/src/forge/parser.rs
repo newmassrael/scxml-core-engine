@@ -13825,7 +13825,8 @@ fn parse_algorithm_stmt(
             // A `bytes` or `list<T>` local is a growable buffer seeded empty
             // and filled via `<sce:append>`: it takes a `capacity`, which it
             // must declare, and no `init`. A scalar takes the required `init`
-            // and no `capacity`. Each is refused here, on the element, rather
+            // and no `capacity`, but a text, which without one is a text
+            // buffer (docs/adr/0184, D3). Each is refused here, on the element, rather
             // than silently dropped; the rules relating the buffer to the
             // signature run once the body is read
             // (`validate_byte_buffer_build`).
@@ -13903,7 +13904,14 @@ fn parse_algorithm_stmt(
                         },
                     ));
                 }
-                Some(require_attr(node, "init", "<sce:var>", doc_name)?)
+                // A text local that states no `init` is a text buffer, empty and
+                // filled only by `<sce:append>` (docs/adr/0184, D3), its bound
+                // the type's; every other scalar starts at its `init`.
+                if matches!(sce_type, AlgorithmValueType::Text { .. }) {
+                    node.attribute("init").map(str::to_string)
+                } else {
+                    Some(require_attr(node, "init", "<sce:var>", doc_name)?)
+                }
             };
             Ok(AlgorithmStmt::Var {
                 name,
@@ -14203,8 +14211,9 @@ struct AppendBuffer<'a> {
 }
 
 /// SCE byte-buffer-build (SCE_FORGE.md §4.12): every `bytes` or `list<T>`
-/// local of the body, in document order. Recurses into block statements so a
-/// buffer declared at any nesting depth is seen.
+/// local of the body, and every text buffer (docs/adr/0184, D3), in document
+/// order. Recurses into block statements so a buffer declared at any nesting
+/// depth is seen.
 fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<AppendBuffer<'a>>) {
     for s in stmts {
         match s {
@@ -14212,9 +14221,10 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
                 name,
                 name_spelling,
                 sce_type,
+                init,
                 capacity_spelling,
                 ..
-            } if sce_type.is_append_buffer() => buffers.push(AppendBuffer {
+            } if is_buffer_local(sce_type, init.as_deref()) => buffers.push(AppendBuffer {
                 name,
                 name_spelling: name_spelling.as_ref(),
                 ty: sce_type,
@@ -14366,7 +14376,85 @@ fn validate_byte_buffer_build(
     }
 
     let names: Vec<&str> = buffers.iter().map(|b| b.name).collect();
-    judge_buffer_uses(body, buffer.name, &names, &[], doc_name)
+    judge_buffer_uses(body, buffer.name, &names, &[], doc_name)?;
+    let texts: Vec<&str> = buffers
+        .iter()
+        .filter(|b| matches!(b.ty, AlgorithmValueType::Text { .. }))
+        .map(|b| b.name)
+        .collect();
+    refuse_text_buffer_writes(body, &texts, doc_name)
+}
+
+/// docs/adr/0184, D3: a text buffer is written by `<sce:append>` alone, each
+/// append a whole text or one encoded scalar value, which is why what it holds
+/// is UTF-8 with no check of the whole. An `<sce:assign>` to it, whole or at an
+/// index, would write it some other way, so it is refused at its `target`, at
+/// any depth of `stmts`; `text_buffers` names every text buffer of the body.
+fn refuse_text_buffer_writes(
+    stmts: &[AlgorithmStmt],
+    text_buffers: &[&str],
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    if text_buffers.is_empty() {
+        return Ok(());
+    }
+    for s in stmts {
+        match s {
+            AlgorithmStmt::Assign {
+                target,
+                target_spelling,
+                ..
+            } => {
+                let root = target
+                    .trim()
+                    .split(['[', '.'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                if text_buffers.contains(&root) {
+                    let refusal = ValidationError::IncompatibleAttributes {
+                        element: "<sce:assign>".into(),
+                        detail: format!(
+                            "writes the text buffer '{root}', which is written by <sce:append> \
+                             alone, a whole text or one encoded code point at a time, so that \
+                             what it holds is UTF-8 — docs/adr/0184, D3"
+                        ),
+                    };
+                    return Err(Located::in_file(
+                        WrittenAt::attribute(target_spelling.as_ref())
+                            .place_reporting(refusal.into()),
+                        doc_name,
+                    ));
+                }
+            }
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                refuse_text_buffer_writes(then_body, text_buffers, doc_name)?;
+                if let Some(eb) = else_body {
+                    refuse_text_buffer_writes(eb, text_buffers, doc_name)?;
+                }
+            }
+            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                refuse_text_buffer_writes(body, text_buffers, doc_name)?;
+            }
+            AlgorithmStmt::Var { .. }
+            | AlgorithmStmt::RecordVar { .. }
+            | AlgorithmStmt::RecordFromCall { .. }
+            | AlgorithmStmt::UnionVar { .. }
+            | AlgorithmStmt::UnionCopied { .. }
+            | AlgorithmStmt::Append { .. }
+            | AlgorithmStmt::Put { .. }
+            | AlgorithmStmt::Remove { .. }
+            | AlgorithmStmt::Clear { .. }
+            | AlgorithmStmt::Return { .. }
+            | AlgorithmStmt::Call { .. }
+            | AlgorithmStmt::Require { .. } => {}
+        }
+    }
+    Ok(())
 }
 
 /// SCE byte-buffer-build v2 (SCE_FORGE.md §4.12): the rules that relate a

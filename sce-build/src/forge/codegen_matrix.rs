@@ -604,6 +604,23 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// parameter takes (docs/adr/0184, D1 and D2).
 pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[Language::Rust];
 
+/// The backends that lower an algorithm that builds the text it returns in a
+/// text buffer, a `string[N]` local that states no `init` (docs/adr/0184, D3):
+/// appended to by a text, whole, and by the code point an unsigned integer of at
+/// most 32 bits names, encoded as UTF-8, read back by `len` and returned by
+/// name. A backend joins this list in the change that gives it those
+/// spellings; a backend not listed refuses such an algorithm by name
+/// (`generate/unsupported-feature`) where it renders it, before any statement
+/// of its body is lowered, and the algorithm is judged alike on every backend
+/// before that, where its document is read. The Interpreter's ECMAScript
+/// lowering is no [`Language`] and refuses the buffer by name where it lowers
+/// the local.
+///
+/// Rust builds the text in the caller's destination itself, the
+/// `&mut SceString<M, SceStorage>` a text return is written into (D1), a
+/// parameter of the buffer's own name, emptied where the body declares it.
+pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[Language::Rust];
+
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local
 /// and a return, each element in the type the enum's own document declares,

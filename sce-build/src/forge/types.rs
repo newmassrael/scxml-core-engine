@@ -128,6 +128,13 @@ pub enum InferredType {
     /// `bytes`, Kotlin the buffer's own reader.
     BytesBuffer,
 
+    /// A text buffer an algorithm is building — its own output, a `string[N]`
+    /// local that states no `init` (docs/adr/0184, D3). Read back by `len(…)`
+    /// alone, the bytes appended so far; it is no text value, so it is never
+    /// compared, passed, indexed or walked, and is written by `<sce:append>`
+    /// alone.
+    TextBuffer,
+
     /// A record — a value of the event-schema document `RecordId` names
     /// (SCE_FORGE.md §4.12). It is passed whole by name, as an argument to
     /// an algorithm whose parameter is that record or as the value a record
@@ -622,6 +629,7 @@ impl InferredType {
             // The element as its type is written (docs/adr/0086, section 1).
             Self::List(elem) | Self::ListBuffer(elem) => format!("list<{}>", elem.value()),
             Self::BytesBuffer => "bytes".into(),
+            Self::TextBuffer => "string".into(),
             // By the schema document itself: two records of one `name` in
             // different places are different types, and the diagnostic
             // that refuses one for the other must say which is which.
@@ -743,6 +751,7 @@ impl InferredType {
             Self::List(_)
             | Self::ListBuffer(_)
             | Self::BytesBuffer
+            | Self::TextBuffer
             | Self::Record(_)
             | Self::Optional(_) => return None,
         })
@@ -794,6 +803,7 @@ impl InferredType {
             | Self::List(_)
             | Self::ListBuffer(_)
             | Self::BytesBuffer
+            | Self::TextBuffer
             | Self::Record(_)
             | Self::Optional(_) => None,
         }

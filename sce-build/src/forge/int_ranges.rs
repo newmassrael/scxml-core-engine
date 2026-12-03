@@ -65,6 +65,11 @@ pub enum HazardKind {
     /// fails `out-of-range` (SCE_FORGE.md §3.4.1, "The width of a shift") —
     /// the count's type is the hazard's `ty`.
     NegativeShiftCount,
+    /// An integer appended to a text buffer that can name a code point that is
+    /// no Unicode scalar value, a surrogate or one past U+10FFFF, which has no
+    /// UTF-8 encoding and fails `out-of-range` (docs/adr/0184, D3) — the
+    /// value's type is the hazard's `ty`.
+    NotAScalarValue,
 }
 
 /// One operation the analysis could not prove safe.
@@ -132,6 +137,7 @@ pub(crate) fn judge(
                 ty,
                 InferredType::Bytes
                     | InferredType::BytesBuffer
+                    | InferredType::TextBuffer
                     | InferredType::List(_)
                     | InferredType::ListBuffer(_)
             )
@@ -203,6 +209,18 @@ impl Interval {
             hi: self.hi.min(outer.hi),
         }
     }
+}
+
+/// Whether every value of `value` is a Unicode scalar value, a code point
+/// that is no surrogate (U+D800..U+DFFF) and not past U+10FFFF: what UTF-8
+/// encodes (The Unicode Standard, chapter 3, D76), and so what an append to a
+/// text buffer takes (docs/adr/0184, D3).
+fn is_scalar_value_range(value: Interval) -> bool {
+    value.within(Interval { lo: 0, hi: 0xD7FF })
+        || value.within(Interval {
+            lo: 0xE000,
+            hi: 0x10_FFFF,
+        })
 }
 
 /// Whether `node` is an integer literal as written — a number, negated or
@@ -520,7 +538,24 @@ impl Analysis<'_, '_> {
                     }
                     _ => None,
                 };
-                self.stored(expr, expr_spelling.as_ref(), env, place);
+                let value = self.stored(expr, expr_spelling.as_ref(), env, place);
+                // An integer appended to a text buffer is the code point it names,
+                // which fails where it is no Unicode scalar value
+                // (docs/adr/0184, D3): one the range does not prove a scalar value
+                // is a hazard, as an index the range does not prove in bounds is.
+                let text_buffer = self.declared_type(target) == Some(InferredType::TextBuffer);
+                if let (true, Some(value)) = (text_buffer, value) {
+                    if !is_scalar_value_range(value) {
+                        if let Some(tree) = self.typed(expr, None) {
+                            self.hazard(
+                                &tree,
+                                expr,
+                                expr_spelling.as_ref(),
+                                HazardKind::NotAScalarValue,
+                            );
+                        }
+                    }
+                }
                 // The buffer grew: what was below its length still is, but a
                 // name that held its length now holds less, and an equal
                 // length no longer is one.
@@ -569,7 +604,12 @@ impl Analysis<'_, '_> {
                 expr,
                 expr_spelling,
             } => {
-                if let Some(e) = expr {
+                // A text buffer is returned by its name, which is no value
+                // (docs/adr/0184, D3): there is nothing in it to judge.
+                if let Some(e) = expr
+                    .as_deref()
+                    .filter(|e| self.declared_type(e.trim()) != Some(InferredType::TextBuffer))
+                {
                     self.stored(e, expr_spelling.as_ref(), env, self.ret);
                 }
                 *env = Env::dead();
@@ -1547,6 +1587,7 @@ impl HazardKind {
             HazardKind::DoesNotFit => "leave the type it is stored in",
             HazardKind::IndexOutOfRange => "read outside its collection",
             HazardKind::NegativeShiftCount => "shift by a count below 0",
+            HazardKind::NotAScalarValue => "append a code point that is no Unicode scalar value",
         }
     }
 }

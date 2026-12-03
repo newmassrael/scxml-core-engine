@@ -2485,18 +2485,28 @@ pub enum ValidationError {
     },
 
     /// SCE byte-buffer-build (SCE_FORGE.md §4.12): the static type of an
-    /// `<sce:append expr>` is neither `uint8` (single-byte push) nor `bytes`
-    /// (extend). Appending a wider integer would silently truncate, so the
-    /// author must narrow it to a `uint8` first. `got` names the inferred
-    /// type; `observed` is the appended expression as written, which is what
-    /// the wire reports as `actual`.
+    /// `<sce:append expr>` is none its buffer takes. A byte buffer takes a
+    /// `uint8` (single-byte push) or `bytes` (extend): appending a wider
+    /// integer would silently truncate, so the author must narrow it to a
+    /// `uint8` first. A text buffer takes a text or the code point an unsigned
+    /// integer of at most 32 bits names (docs/adr/0184, D3). `takes` names the
+    /// types the buffer takes, which the wire reports as `expected`; `got`
+    /// names the inferred type; `observed` is the appended expression as
+    /// written, which is what the wire reports as `actual`.
     ///
     /// ⚠ `actual` used to be `got` — the type SCE inferred, `uint16`, which
     /// the row does not spell: what the author edits is the expression
     /// (SCE_ERROR_CONTRACT §2.1).
-    #[error("algorithm: <sce:append target=\"{target}\">: expr must be uint8 or bytes, got {got}")]
+    #[error(
+        "algorithm: <sce:append target=\"{target}\">: expr must be {}, got {got}",
+        .takes.join(" or ")
+    )]
     AlgorithmAppendTypeMismatch {
         target: String,
+        /// The types the buffer takes: `uint8` and `bytes` for a byte buffer,
+        /// a `string` and an unsigned integer of at most 32 bits, the code
+        /// point it names, for a text buffer (docs/adr/0184, D3).
+        takes: Vec<String>,
         got: String,
         observed: Option<String>,
     },
@@ -2521,7 +2531,8 @@ pub enum ValidationError {
         operation: String,
         /// What the operation can do: `overflow`, `divide by zero`,
         /// `divide the minimum by -1`, `leave the type it is stored in`,
-        /// `read outside its collection`, or `shift by a count below 0`.
+        /// `read outside its collection`, `shift by a count below 0`, or
+        /// `append a code point that is no Unicode scalar value`.
         hazard: String,
         /// The integer type the operation computes in — for a store, the
         /// type of the place.

@@ -5745,7 +5745,10 @@ pub enum AlgorithmStmt {
     /// `init` is the other half of the same split, the other way round: a
     /// scalar local starts at its initializer, so the parser requires one,
     /// and a bytes buffer starts empty, so the parser refuses one — absent
-    /// on a bytes buffer, present on every other local.
+    /// on a bytes buffer, present on every other local. A text local takes
+    /// either: with an `init` it is a value, and without one it is a text
+    /// buffer, empty and filled by `<sce:append>` (docs/adr/0184, D3;
+    /// [`is_text_buffer`]).
     Var {
         name: String,
         /// The `name` attribute as written and where — what a refusal that
@@ -6251,6 +6254,21 @@ impl AlgorithmModel {
         output_buffer_of(&self.signature, &self.body)
     }
 
+    /// Every text buffer the body declares, at any depth, in document order
+    /// ([`is_text_buffer`], docs/adr/0184, D3): what a lane that builds no
+    /// text in a buffer refuses the algorithm by, and what the body's scope
+    /// types as a buffer and not as a text.
+    pub fn text_buffers(&self) -> Vec<&str> {
+        let mut buffers = Vec::new();
+        let mut returned = Vec::new();
+        collect_buffers_and_returns(&self.body, &mut buffers, &mut returned);
+        buffers
+            .into_iter()
+            .filter(|(_, ty)| matches!(ty, AlgorithmValueType::Text { .. }))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
     /// Each parameter and local of `union:<alias>`, by name, with its union's
     /// alias ([`algorithm_unions`]).
     pub fn unions(&self) -> Vec<(&str, &str)> {
@@ -6374,6 +6392,22 @@ impl AlgorithmModel {
     }
 }
 
+/// Whether a `<sce:var>` of `sce_type` that states `init`, or none, declares a
+/// buffer the body fills by `<sce:append>` (SCE_FORGE.md §4.12): a byte string
+/// or a list local, which takes no `init`, or a text buffer
+/// ([`is_text_buffer`]).
+pub fn is_buffer_local(sce_type: &AlgorithmValueType, init: Option<&str>) -> bool {
+    sce_type.is_append_buffer() || is_text_buffer(sce_type, init)
+}
+
+/// Whether a `<sce:var>` of `sce_type` that states `init`, or none, is a text
+/// buffer (docs/adr/0184, D3): a text local that states no `init`, which starts
+/// empty and is filled only by `<sce:append>`, as a byte buffer is. A text local
+/// with an `init` is a value.
+pub fn is_text_buffer(sce_type: &AlgorithmValueType, init: Option<&str>) -> bool {
+    matches!(sce_type, AlgorithmValueType::Text { .. }) && init.is_none()
+}
+
 /// SCE byte-buffer-build (SCE_FORGE.md §4.12): the buffer local an algorithm
 /// whose signature returns `bytes` or a `list<T>` returns, its output; every
 /// other buffer local of the body is a working buffer of its own. It is the
@@ -6382,6 +6416,11 @@ impl AlgorithmModel {
 /// relate the output to the signature then judge. `None` for an algorithm that
 /// returns no buffer.
 ///
+/// An algorithm that returns a text builds it in a text buffer when its body
+/// declares one (docs/adr/0184, D3): the output is then chosen the same way
+/// among its text buffers, and it is `None` for a body that declares none,
+/// whose returns write their text whole.
+///
 /// ⚠ One answer for the parser, which judges the output against the
 /// signature, and every backend, which writes it into the caller's destination
 /// on Rust and C11: two selections could pick two buffers.
@@ -6389,33 +6428,42 @@ pub fn output_buffer_of<'a>(
     signature: &AlgorithmSignature,
     body: &'a [AlgorithmStmt],
 ) -> Option<&'a str> {
-    if !signature
-        .return_type
-        .as_ref()
-        .is_some_and(AlgorithmValueType::is_append_buffer)
-    {
-        return None;
-    }
+    let returns_text = match signature.return_type.as_ref() {
+        Some(ty) if ty.is_append_buffer() => false,
+        Some(AlgorithmValueType::Text { .. }) => true,
+        _ => return None,
+    };
     let mut buffers = Vec::new();
     let mut returned = Vec::new();
     collect_buffers_and_returns(body, &mut buffers, &mut returned);
+    let candidates: Vec<&str> = buffers
+        .into_iter()
+        .filter(|(_, ty)| !returns_text || matches!(ty, AlgorithmValueType::Text { .. }))
+        .map(|(name, _)| name)
+        .collect();
     returned
         .into_iter()
-        .find(|name| buffers.contains(name))
-        .or_else(|| buffers.first().copied())
+        .find(|name| candidates.contains(name))
+        .or_else(|| candidates.first().copied())
 }
 
-/// Every buffer local `stmts` declares and every name a `<sce:return>` of it
-/// returns, each in document order, nested bodies included.
+/// Every buffer local `stmts` declares, with its type, and every name a
+/// `<sce:return>` of it returns, each in document order, nested bodies
+/// included.
 fn collect_buffers_and_returns<'a>(
     stmts: &'a [AlgorithmStmt],
-    buffers: &mut Vec<&'a str>,
+    buffers: &mut Vec<(&'a str, &'a AlgorithmValueType)>,
     returned: &mut Vec<&'a str>,
 ) {
     for s in stmts {
         match s {
-            AlgorithmStmt::Var { name, sce_type, .. } if sce_type.is_append_buffer() => {
-                buffers.push(name);
+            AlgorithmStmt::Var {
+                name,
+                sce_type,
+                init,
+                ..
+            } if is_buffer_local(sce_type, init.as_deref()) => {
+                buffers.push((name.as_str(), sce_type));
             }
             AlgorithmStmt::Return {
                 expr: Some(expr), ..

@@ -37501,6 +37501,7 @@ pub fn generate_swift_with_imports(
     if let ForgeDocument::Algorithm(m) = doc {
         reject_map_in_unsupported_lang(m, Language::Swift)?;
         reject_enum_list_in_unsupported_lang(m, Language::Swift)?;
+        reject_text_buffer_in_unsupported_lang(m, Language::Swift)?;
     }
     let refused = match doc {
         ForgeDocument::Algorithm(m) => {
@@ -44639,6 +44640,39 @@ fn reject_union_in_unsupported_lang(
     .into())
 }
 
+/// docs/adr/0184, D3: an algorithm that builds the text it returns in a text
+/// buffer generates only on a backend that lowers one
+/// ([`crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS`]); on any
+/// other it is refused by name, naming the buffer and the record that lands the
+/// lowering lane by lane, before any statement of its body is lowered.
+fn reject_text_buffer_in_unsupported_lang(
+    m: &AlgorithmModel,
+    lang: crate::generator::Language,
+) -> Result<(), ForgeError> {
+    use crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS;
+    if ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&lang) {
+        return Ok(());
+    }
+    let Some(name) = m.text_buffers().first().copied() else {
+        return Ok(());
+    };
+    let served: Vec<&'static str> = ALGORITHM_TEXT_BUFFER_BACKENDS
+        .iter()
+        .map(|candidate| candidate.canonical_name())
+        .collect();
+    Err(GenerateError::unsupported_at(
+        format!(
+            "algorithm '{}' builds its text in the text buffer `{name}`, and {} does not \
+             build a text in a buffer yet (docs/adr/0184, D3; lowered for: {})",
+            m.name,
+            lang.canonical_name(),
+            served.join(", ")
+        ),
+        m.source_location.clone(),
+    )
+    .into())
+}
+
 /// docs/adr/0108, D5 and D10: an algorithm that holds a map or a set — a
 /// parameter, `inout` or not, a local or its return — generates only on a
 /// backend that lowers one ([`crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS`]);
@@ -46206,9 +46240,9 @@ fn enum_named_here(ty: &SceType, imports: &[ImportContext]) -> SceType {
         )
 }
 
-/// A buffer local of an algorithm body — `bytes` or `list<T>` — as the
-/// lowering reads it: its declared capacity, its type, and whether it is the
-/// output the algorithm returns.
+/// A buffer local of an algorithm body — `bytes`, `list<T>` or a text buffer
+/// (docs/adr/0184, D3) — as the lowering reads it: its declared capacity, its
+/// type, and whether it is the output the algorithm returns.
 #[derive(Debug, Clone)]
 struct AppendBufferDecl {
     cap: u32,
@@ -46275,18 +46309,24 @@ fn algorithm_buffers(m: &AlgorithmModel) -> std::collections::HashMap<String, Ap
 }
 
 /// SCE byte-buffer-build (§4.12): collect every `<sce:var type="bytes">` or
-/// `type="list<T>"` buffer local in an algorithm body, keyed by the SCXML
-/// name. The append lowering reads it to pick the operation and, on C11, to
-/// bound the result struct's fixed array. Recurses into block statements so a
-/// buffer declared at any nesting depth is registered.
+/// `type="list<T>"` buffer local in an algorithm body, and every text buffer
+/// (docs/adr/0184, D3), keyed by the SCXML name. The append lowering reads it
+/// to pick the operation and, on C11, to bound the result struct's fixed
+/// array. Recurses into block statements so a buffer declared at any nesting
+/// depth is registered.
 fn collect_append_buffers(
     stmts: &[AlgorithmStmt],
     out: &mut std::collections::HashMap<String, AppendBufferDecl>,
 ) {
     for s in stmts {
         match s {
-            AlgorithmStmt::Var { name, sce_type, .. } => {
-                if sce_type.is_append_buffer() {
+            AlgorithmStmt::Var {
+                name,
+                sce_type,
+                init,
+                ..
+            } => {
+                if crate::forge::model::is_buffer_local(sce_type, init.as_deref()) {
                     if let Some(bound) = sce_type.stated_outer_bound() {
                         out.insert(
                             name.clone(),
@@ -48276,6 +48316,32 @@ fn lower_algorithm_stmt(
             // `MAX_ENCODED_BYTES`). Pre-sizing is an allocation hint only — a
             // growable backend still grows past `capacity` rather than failing,
             // which is the §4.12 backend table's documented behaviour.
+            //
+            // A text buffer (docs/adr/0184, D3) is the algorithm's output, which
+            // Rust holds in the caller's destination, a parameter of its name,
+            // emptied where it is declared as a byte buffer is; every other
+            // backend refuses the algorithm by name before its body is lowered
+            // ([`reject_text_buffer_in_unsupported_lang`]).
+            if crate::forge::model::is_text_buffer(sce_type, init.as_deref()) {
+                let local = l.local_id(name);
+                return match lang {
+                    Language::Rust => {
+                        out.push_str(&format!("{pad}{local}.clear();\n"));
+                        Ok(())
+                    }
+                    Language::Cpp
+                    | Language::Kotlin
+                    | Language::Go
+                    | Language::Python
+                    | Language::C11
+                    | Language::Swift => Err(GenerateError::InvalidConfig(format!(
+                        "algorithm text buffer '{name}' reached the {} lowering, which refuses \
+                         an algorithm that builds a text in a buffer before its body is lowered",
+                        lang.canonical_name()
+                    ))
+                    .into()),
+                };
+            }
             if sce_type.is_append_buffer() {
                 let local = l.local_id(name);
                 let cap = sce_type
@@ -49167,13 +49233,79 @@ fn lower_algorithm_stmt(
                 );
                 return Ok(());
             }
+            let rhs_ty =
+                expr::infer_expr_type(rhs, type_ctx).map_err(|refusal| rhs_site.place(refusal))?;
+            // A text buffer (docs/adr/0184, D3) takes a text whole, its bytes
+            // appended, or the code point an unsigned integer of at most 32 bits
+            // names, encoded as UTF-8, so what it holds is UTF-8: each append is
+            // a whole text or one encoded scalar value. A code point that is no
+            // scalar value fails `out-of-range` in a `may-fail` body; a body that
+            // does not declare it was refused unless the analysis proved every
+            // code point it appends a scalar value ([`crate::forge::int_ranges`]),
+            // and Rust, which has no conversion that takes the proof, falls back
+            // on a character the proof leaves unreached. Rust alone lowers it
+            // ([`reject_text_buffer_in_unsupported_lang`]).
+            if matches!(buffer.ty, AlgorithmValueType::Text { .. }) {
+                let code_point = matches!(rhs_ty, InferredType::UntypedInt)
+                    || matches!(rhs_ty, InferredType::Int { signed: false, bits } if bits <= 32);
+                if rhs_ty != InferredType::Str && !code_point {
+                    let at = rhs_site.locate(Some(0..rhs.trim().len()));
+                    let refusal: ForgeError =
+                        crate::forge::error::ValidationError::AlgorithmAppendTypeMismatch {
+                            target: target.clone(),
+                            takes: TEXT_BUFFER_TAKES.iter().map(|t| t.to_string()).collect(),
+                            got: rhs_ty.describe(),
+                            observed: at.observed(),
+                        }
+                        .into();
+                    return Err(at.place(refusal));
+                }
+                let appended = if code_point {
+                    InferredType::Int {
+                        signed: false,
+                        bits: 32,
+                    }
+                } else {
+                    InferredType::Str
+                };
+                let e = expr::transpile_typed(rhs, l.expr_target(), type_ctx, renames, appended)
+                    .map_err(|refusal| rhs_site.place(refusal))?;
+                let line = match lang {
+                    Language::Rust if code_point => {
+                        let scalar = if channel.may_fail {
+                            format!(
+                                "char::from_u32({e}).ok_or(\
+                                 sce_forge_runtime::algorithm::AlgorithmError::OutOfRange)?"
+                            )
+                        } else {
+                            format!("char::from_u32({e}).unwrap_or(char::REPLACEMENT_CHARACTER)")
+                        };
+                        format!("{pad}{local}.try_push_char({scalar})?;\n")
+                    }
+                    Language::Rust => format!("{pad}{local}.try_push_str(&({e}))?;\n"),
+                    Language::Cpp
+                    | Language::Kotlin
+                    | Language::Go
+                    | Language::Python
+                    | Language::C11
+                    | Language::Swift => {
+                        return Err(GenerateError::InvalidConfig(format!(
+                            "an append to the text buffer '{target_key}' reached the {} \
+                             lowering, which refuses an algorithm that builds a text in a \
+                             buffer before its body is lowered",
+                            lang.canonical_name()
+                        ))
+                        .into())
+                    }
+                };
+                out.push_str(&line);
+                return Ok(());
+            }
             // The RHS static type selects the operation: a `bytes` value
             // extends the buffer, a `uint8` value pushes one byte. A wider
             // integer would silently truncate, so it is rejected — the author
             // narrows it explicitly. (An untyped integer literal coerces to a
             // byte and is accepted.)
-            let rhs_ty =
-                expr::infer_expr_type(rhs, type_ctx).map_err(|refusal| rhs_site.place(refusal))?;
             let rhs_is_bytes = matches!(rhs_ty, InferredType::Bytes);
             let rhs_is_byte = matches!(rhs_ty, InferredType::UntypedInt)
                 || matches!(rhs_ty, InferredType::Int { bits, .. } if bits <= 8);
@@ -49183,6 +49315,7 @@ fn lower_algorithm_stmt(
                 let refusal: ForgeError =
                     crate::forge::error::ValidationError::AlgorithmAppendTypeMismatch {
                         target: target.clone(),
+                        takes: vec!["uint8".to_string(), "bytes".to_string()],
                         got: rhs_ty.describe(),
                         observed: at.observed(),
                     }
@@ -50024,6 +50157,36 @@ fn lower_algorithm_stmt(
                         l.local_id(name)
                     };
                     channel.value(pad, &returned, false)
+                }
+                // A text built in a text buffer (docs/adr/0184, D3): the returned
+                // value is the buffer, by name, which is the caller's destination
+                // already, so the return says only that it was written, as a byte
+                // buffer's does. Every return of such a body names it.
+                Some(rhs)
+                    if append_buffers.values().any(|decl| {
+                        decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. })
+                    }) =>
+                {
+                    let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
+                    let name = rhs.trim();
+                    let is_the_buffer = append_buffers.get(name).is_some_and(|decl| {
+                        decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. })
+                    });
+                    if !is_the_buffer {
+                        let at = site.locate(Some(0..name.len()));
+                        let refusal: ForgeError =
+                            crate::forge::error::ExprError::UnsupportedConstruct {
+                                construct: "a string return that is not the text buffer the \
+                                            body builds (a body that builds its text in a \
+                                            buffer returns the buffer, by name, from every \
+                                            return)"
+                                    .to_string(),
+                                observed: at.observed(),
+                            }
+                            .into();
+                        return Err(at.place(refusal));
+                    }
+                    channel.value(pad, "", true)
                 }
                 // A `bytes` return (byte-buffer-build, §4.12): the returned
                 // value is the bytes buffer local, by name — the buffer is the
@@ -51687,6 +51850,11 @@ struct ReturnChannel<'a> {
 /// ([`rust_local_spelling`]).
 const RUST_TEXT_DESTINATION: &str = "sce_text_out";
 
+/// The types an append to a text buffer takes (docs/adr/0184, D3), as
+/// `algorithm/append-type-mismatch` reports them: a text, and an unsigned
+/// integer of at most 32 bits, the code point it names.
+const TEXT_BUFFER_TAKES: [&str; 4] = ["string", "uint8", "uint16", "uint32"];
+
 /// The name of the C11 parameter a `may-fail` algorithm that returns a list or
 /// bytes records its failure into, the caller's own record (docs/adr/0082). The
 /// body keeps its `sce_failure_` as every C11 body does and passes it on here
@@ -52062,6 +52230,9 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// Every `bytes` local — the one output buffer a byte-buffer-build body
     /// builds, read back by `len(out)` and `out[i]` (SCE_FORGE.md §4.12).
     bytes_buffers: Vec<String>,
+    /// Every text buffer — the one output a body that builds its text in a
+    /// buffer builds, read back by `len(out)` alone (docs/adr/0184, D3).
+    text_buffers: Vec<String>,
     /// Foreach items over a bounded collection, and whether their element
     /// schema was threaded (closed) or not (open).
     record_items: Vec<(&'a str, crate::forge::types::RecordShape)>,
@@ -52322,6 +52493,8 @@ impl<'a> AlgorithmTypes<'a> {
         let mut list_buffers: Vec<(String, SceType)> = Vec::new();
         let mut record_list_buffers: Vec<(String, AlgorithmValueType)> = Vec::new();
         let mut bytes_buffers: Vec<String> = Vec::new();
+        let mut text_buffers: Vec<String> = Vec::new();
+        let declared_text_buffers = m.text_buffers();
         let bindings = m.body_bindings();
         // The element of every list local, which a foreach over that buffer
         // takes its item from as one over a list parameter does.
@@ -52376,6 +52549,12 @@ impl<'a> AlgorithmTypes<'a> {
                     match sce_type.scalar() {
                         Some(SceType::Bytes) => {
                             bytes_buffers.push(name.to_string());
+                            continue;
+                        }
+                        // A text buffer is the algorithm's own storage, no text
+                        // value (docs/adr/0184, D3).
+                        Some(SceType::String) if declared_text_buffers.contains(&name) => {
+                            text_buffers.push(name.to_string());
                             continue;
                         }
                         Some(t) => t.clone(),
@@ -52691,6 +52870,7 @@ impl<'a> AlgorithmTypes<'a> {
             list_buffers,
             record_list_buffers,
             bytes_buffers,
+            text_buffers,
             record_items,
             records,
             optional_records,
@@ -52938,6 +53118,9 @@ impl<'a> AlgorithmTypes<'a> {
         for name in &self.bytes_buffers {
             type_ctx.insert_var(name.as_str(), InferredType::BytesBuffer);
         }
+        for name in &self.text_buffers {
+            type_ctx.insert_var(name.as_str(), InferredType::TextBuffer);
+        }
         // The list field of a record parameter reads as a list parameter does
         // (docs/adr/0086, section 7.3): a list as a value (`len(r.f)`, a
         // foreach source) and its element under an index (`r.f[i]`).
@@ -53182,6 +53365,7 @@ fn render_algorithm(
     reject_union_in_unsupported_lang(m, lang)?;
     reject_map_in_unsupported_lang(m, lang)?;
     reject_enum_list_in_unsupported_lang(m, lang)?;
+    reject_text_buffer_in_unsupported_lang(m, lang)?;
     let l = LangCtx::new(lang, imports);
     let mut ctx = l.base_context(&m.name);
     // docs/adr/0108, D4 "Storage" and D6 on C11: every map the algorithm holds
@@ -53707,13 +53891,37 @@ fn render_algorithm(
             };
         }
     }
+    // docs/adr/0184, D3: a Rust algorithm that builds its text in a text buffer
+    // holds the buffer in the caller's `SceString<M, SceStorage>`, a parameter
+    // of the buffer's own name, as it holds a byte buffer in the caller's
+    // `SceBytes`: the text is built where its caller holds it.
+    let rust_text_buffer = match (lang, declared_return) {
+        (Language::Rust, Some(AlgorithmValueType::Text { .. })) => append_buffers
+            .iter()
+            .find(|(_, decl)| decl.output)
+            .map(|(name, decl)| (name.clone(), decl.cap)),
+        _ => None,
+    };
+    if let Some((name, cap)) = &rust_text_buffer {
+        let parameter = format!(
+            "{}: &mut ::sce_portable_bytes::SceString<{cap}, {}>",
+            l.local_id(name),
+            crate::forge::composed_lowering::RUST_STORAGE
+        );
+        params_str = if params_str.is_empty() {
+            parameter
+        } else {
+            format!("{params_str}, {parameter}")
+        };
+    }
     // docs/adr/0184, D1: a Rust algorithm that returns a text writes it into
     // the caller's `SceString<M, SceStorage>`, a parameter after the declared
     // ones, as it writes a byte string it builds into the caller's
     // `SceBytes`; the call answers whether it was written. No heap holds the
-    // text on the way, so a text return is a no-alloc one.
+    // text on the way, so a text return is a no-alloc one. A body that builds
+    // its text in a text buffer is handed the destination as that buffer.
     let rust_text_destination = match (lang, declared_return) {
-        (Language::Rust, Some(AlgorithmValueType::Text { .. })) => {
+        (Language::Rust, Some(AlgorithmValueType::Text { .. })) if rust_text_buffer.is_none() => {
             let bound = m.signature.returns_max_size().ok_or_else(|| {
                 GenerateError::InvalidConfig(format!(
                     "algorithm '{}' returns a text that states no bound — the parser \
@@ -53734,6 +53942,9 @@ fn render_algorithm(
         }
         _ => None,
     };
+    // Whether the text the algorithm returns is written into its caller's
+    // destination, whole by a return or built there in a text buffer.
+    let rust_text_written = rust_text_destination.is_some() || rust_text_buffer.is_some();
     // A map an algorithm returns is built in the caller's destination, as a
     // list is (docs/adr/0082; docs/adr/0108, D5), a parameter after the
     // declared ones ([`HeldMaps::destination`]). The call answers whether it
@@ -53818,8 +54029,8 @@ fn render_algorithm(
             | Language::Swift,
         ) if return_optional.is_some() => return_optional.clone().expect("guarded by the arm"),
         // The text is written into the caller's `SceString<M>` (docs/adr/0184,
-        // D1): the call answers whether it was, as a byte string's does.
-        (Some(SceType::String), Language::Rust) if rust_text_destination.is_some() => {
+        // D1 and D3): the call answers whether it was, as a byte string's does.
+        (Some(SceType::String), Language::Rust) if rust_text_written => {
             format!("Result<(), {}>", rust_algorithm_failure(may_fail))
         }
         (
@@ -53894,7 +54105,7 @@ fn render_algorithm(
     let return_type = match lang {
         // A text written into the caller's destination answers `Result<(), _>`
         // already, as a buffer's does.
-        Language::Rust if may_fail && !returns_buffer && rust_text_destination.is_none() => {
+        Language::Rust if may_fail && !returns_buffer && !rust_text_written => {
             format!("Result<{return_type}, {}>", rust_algorithm_failure(true))
         }
         Language::Kotlin if may_fail => {
@@ -53980,8 +54191,8 @@ fn render_algorithm(
         }
         // A text written into the caller's destination names the text by path
         // and its failure, where it declares no `may-fail`, by name
-        // (docs/adr/0184, D1).
-        (Some(SceType::String), Language::Rust) if rust_text_destination.is_some() => {
+        // (docs/adr/0184, D1 and D3).
+        (Some(SceType::String), Language::Rust) if rust_text_written => {
             if may_fail {
                 Vec::new()
             } else {
