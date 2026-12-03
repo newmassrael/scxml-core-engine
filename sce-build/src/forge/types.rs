@@ -564,6 +564,19 @@ impl InferredType {
         matches!(self, Self::Optional(_))
     }
 
+    /// Whether a value of this type is what an append to a text buffer takes
+    /// as a code point (docs/adr/0184, D3): an unsigned integer of at most 32
+    /// bits, or an integer literal. The one rule the append's type is judged
+    /// by, and the one the range analysis asks to prove a scalar value of:
+    /// a value of any other type is refused by its type, not by its range.
+    pub fn is_code_point(self) -> bool {
+        match self {
+            Self::UntypedInt => true,
+            Self::Int { signed, bits } => !signed && bits <= 32,
+            _ => false,
+        }
+    }
+
     /// Is this type a concrete or untyped integer? Looks through a
     /// `Quantity` annotation so `Quantity { base: Int{..}, .. }` still
     /// reports as integer-like.

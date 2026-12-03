@@ -49246,8 +49246,7 @@ fn lower_algorithm_stmt(
             // on a character the proof leaves unreached. Rust alone lowers it
             // ([`reject_text_buffer_in_unsupported_lang`]).
             if matches!(buffer.ty, AlgorithmValueType::Text { .. }) {
-                let code_point = matches!(rhs_ty, InferredType::UntypedInt)
-                    || matches!(rhs_ty, InferredType::Int { signed: false, bits } if bits <= 32);
+                let code_point = rhs_ty.is_code_point();
                 if rhs_ty != InferredType::Str && !code_point {
                     let at = rhs_site.locate(Some(0..rhs.trim().len()));
                     let refusal: ForgeError =

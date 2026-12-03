@@ -543,10 +543,15 @@ impl Analysis<'_, '_> {
                 // which fails where it is no Unicode scalar value
                 // (docs/adr/0184, D3): one the range does not prove a scalar value
                 // is a hazard, as an index the range does not prove in bounds is.
-                let text_buffer = self.declared_type(target) == Some(InferredType::TextBuffer);
-                if let (true, Some(value)) = (text_buffer, value) {
-                    if !is_scalar_value_range(value) {
-                        if let Some(tree) = self.typed(expr, None) {
+                // Only a value the buffer takes as a code point is asked for the
+                // proof: one of another type is refused by its type where the
+                // append is lowered, and its range says nothing of it.
+                if self.declared_type(target) == Some(InferredType::TextBuffer) {
+                    let code_point = self
+                        .typed(expr, None)
+                        .filter(|tree| tree.ty.is_code_point());
+                    if let Some(tree) = code_point {
+                        if !value.is_some_and(is_scalar_value_range) {
                             self.hazard(
                                 &tree,
                                 expr,
@@ -2155,6 +2160,46 @@ mod tests {
             scan("i < 16"),
             vec![("s ^ a[i]".to_string(), HazardKind::IndexOutOfRange)],
             "a bound that is not the length proves nothing about it"
+        );
+    }
+
+    /// The range analysis asks a scalar-value proof only of what a text buffer
+    /// takes as a code point (docs/adr/0184, D3): a signed integer appended to
+    /// one is refused by its type where the append is lowered, and its range
+    /// is no hazard here; an unsigned one the range does not bound is.
+    #[test]
+    fn only_a_code_point_appended_to_a_text_buffer_is_asked_for_a_scalar_value() {
+        let append = |expr: &str| AlgorithmStmt::Append {
+            target: "out".into(),
+            target_spelling: None,
+            expr: expr.into(),
+            expr_spelling: None,
+        };
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("n", InferredType::from_sce_type(&SceType::Int16));
+        ctx.insert_var("cp", InferredType::from_sce_type(&SceType::Uint32));
+        ctx.insert_var("out", InferredType::TextBuffer);
+        let params = vec![
+            ("n".to_string(), AlgorithmValueType::Scalar(SceType::Int16)),
+            (
+                "cp".to_string(),
+                AlgorithmValueType::Scalar(SceType::Uint32),
+            ),
+        ];
+        let kinds = |body: &[AlgorithmStmt]| -> Vec<(String, HazardKind)> {
+            hazards(&params, None, body, &ctx, &BTreeMap::new())
+                .expect("the body types")
+                .into_iter()
+                .map(|h| (h.expr, h.kind))
+                .collect()
+        };
+        assert!(
+            kinds(&[append("n")]).is_empty(),
+            "a signed value is judged by its type"
+        );
+        assert_eq!(
+            kinds(&[append("cp")]),
+            vec![("cp".to_string(), HazardKind::NotAScalarValue)]
         );
     }
 
