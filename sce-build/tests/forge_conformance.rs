@@ -4709,14 +4709,19 @@ fn a_set_with_hot_codecs_compiles_with_and_without_views() {
                     "a codec of the set of {named} states its layout with its cold codecs printed"
                 );
             } else {
-                // A cold codec is a table of its value's layout, or its unit
-                // says why a table does not state it (docs/adr/0180, D1).
-                let code = of(case.cold);
+                // A cold codec is a table of its value's layout, or a unit
+                // says why a table does not state it (docs/adr/0180, D1): its
+                // own, or that of the codec it holds, which a codec counts as
+                // one a table states, since one that is not says why itself.
+                let says_why =
+                    |codec: &str| of(codec).contains("is not a table of its value's layout");
                 assert!(
-                    code.contains("::sce_forge_runtime::table::read_in_place(cursor, ")
-                        || code.contains("is not a table of its value's layout"),
-                    "the cold {} is neither read by its table nor says why it is printed with {named} hot",
-                    case.cold
+                    of(case.cold).contains("::sce_forge_runtime::table::read_in_place(cursor, ")
+                        || says_why(case.cold)
+                        || says_why(case.child),
+                    "the cold {} is neither read by its table nor says, or holds {} that says, why it is printed with {named} hot",
+                    case.cold,
+                    case.child
                 );
             }
             let test_id = format!("{}_{build}", case.test_id);
