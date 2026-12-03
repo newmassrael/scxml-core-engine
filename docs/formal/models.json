@@ -986,7 +986,8 @@
         {
           "config": "W3CTest388.cfg",
           "expect": "holds",
-          "states": 17
+          "states": 17,
+          "depth": 9
         },
         {
           "config": "W3CTest388_live.cfg",
@@ -1086,7 +1087,8 @@
         {
           "config": "W3CTest570.cfg",
           "expect": "holds",
-          "states": 19
+          "states": 19,
+          "depth": 9
         },
         {
           "config": "W3CTest570_live.cfg",
@@ -1184,7 +1186,8 @@
         {
           "config": "W3CTest403c.cfg",
           "expect": "holds",
-          "states": 13
+          "states": 13,
+          "depth": 7
         },
         {
           "config": "W3CTest403c_live.cfg",
@@ -1264,7 +1267,8 @@
         {
           "config": "ExitMoment.cfg",
           "expect": "holds",
-          "states": 3
+          "states": 3,
+          "depth": 3
         },
         {
           "config": "ExitMoment_without_exit_one_by_one.cfg",
