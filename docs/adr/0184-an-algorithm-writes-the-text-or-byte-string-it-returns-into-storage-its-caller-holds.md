@@ -1,0 +1,185 @@
+# ADR 0184 — An algorithm writes the text or byte string it returns into storage its caller holds
+
+- Status: Proposed (2026-12-03), under the owner's standing rule: the most long-term correct, textbook structure, cost
+  ignored, decided rather than asked. The first step, the refusal by name on every lane, is built (`d07a088702d`).
+- Date: 2026-12-03
+- Extends:
+  - ADR 0082 (an algorithm writes its list into storage its caller holds), whose destination this carries from a list
+    and a byte string built in a buffer to every text and byte string an algorithm returns;
+  - ADR 0086, sections 7.4, 8.6 (c) and 16.3 (the bounded text and byte string types, the bound a call's text
+    answers, and the storage a type names).
+- Amends:
+  - SCE_FORGE.md §4.12: the byte-buffer-build table, whose Rust row covers a byte string alone, and the rule that a
+    text local takes an `init` (D3 adds text-buffer-build beside byte-buffer-build).
+  - docs/SCE_ACCEPTED_SUBSET.md §2.15, "State an algorithm takes and gives back", which refuses "a byte string
+    parameter, ... or a text or a byte string the algorithm returns", and "A list an algorithm returns", which a text
+    and a byte string returned now stand beside.
+- Scope:
+  - `sce-build/src/forge/generator.rs`: `render_algorithm` (the destination of a text return on Rust),
+    `ReturnChannel::value`, the import signatures an algorithm body calls through;
+  - `sce-build/src/forge/type_ctx.rs`, `static_imports.rs`, `static_datamodel.rs`: the statechart's signature of
+    such a call, its lending of a byte string, and the judge of where a returned text stands;
+  - `sce-build/src/forge/static_lowering.rs` and `expr.rs`: each lane's lowering of the call and its adapter;
+  - `sce-build/src/forge/parser.rs`, `int_ranges.rs` and the per-lane append lowering: text-buffer-build (D3);
+  - `backends/rust/portable-bytes`: what a text destination is written through;
+  - `sce-build/src/forge/codegen_matrix.rs`: `ALGORITHM_TEXT_CALL_BACKENDS`, the lanes that lower the call.
+- Related:
+  - ADR 0053 (a bare-metal Rust crate asks for no feature);
+  - ADR 0078 (a consumer follows SCE one landing at a time, and each API change says how);
+  - ADR 0108, D5 (a map an algorithm returns is built in a destination its caller holds, the same shape);
+  - ADR 0133 (a check the build proves is not generated);
+  - the claim of a standard SHA-256 (`sce:std/hash/sha256`), whose byte parameter is D2 and whose "a text appended to
+    a byte buffer is its UTF-8" is the mirror of D3.
+
+## Context
+
+A license key is random bytes written as base32 in groups with separators. The rule of that text is a decision, so it
+belongs in a document: an algorithm a statechart calls with the bytes a host drew, taking back a `string[N]`. A
+survey of the tree on 2026-12-03 found the following.
+
+- **Two call paths.** A statechart calls an imported algorithm whose slots are all scalars by the plain path: its
+  signature is typed as a function's, and the call is written as one. An algorithm with a record, a list, a map, a
+  union or an enum slot is called through an adapter each lane writes for the call. A text and a byte string are
+  scalars to both (`AlgorithmValueType::scalar`).
+- **The adapter path refused both.** Every lane's adapter answered nothing for a byte string parameter and for a text
+  or a byte string returned, and the call was refused naming the slot ("the text it returns crosses no Rust adapter
+  yet").
+- **The plain path was typed, and no test ran it.** The checker accepted `<assign location="key"
+  expr="KeyOf(raw)"/>` with the return's bound. What each lane made of it had never been built:
+  - a Rust machine handed a `bytes[N]` return no destination, where the algorithm writes into one
+    (`&mut SceBytes<N, SceStorage>`, docs/adr/0082), and handed its `SceBytes` to a `&[u8]` parameter: it did not
+    compile, although `check` passed it;
+  - a Rust algorithm returns a text as a `String`, a heap value, built by `format!` or a literal's `to_string`.
+    SCE_FORGE.md §4.12 says an algorithm allocates nothing on the no-alloc profile; a text return could not be
+    built there at all, and a machine that holds every text as `SceString<N, S>` copied it into one;
+  - the heap lanes returned a value, and nothing held it to the bound the return declares.
+- **An algorithm cannot build a text.** A text local takes an `init` and is assigned whole; `+` concatenates on six
+  lanes and C11 refuses it. The standard library's one text-building algorithm returns its ASCII text as `bytes[46]`
+  (`stdlib/merge/hlc_text.scxml`) for that reason.
+
+Since `d07a088702d` every lane and the Interpreter refuse such a call by name
+(`static_lowering::text_call_unlowered`), where the lane's lowering of the document begins:
+"`F(…)`: an imported algorithm that returns a text has no rust lowering of the call yet".
+
+## What the textbooks say
+
+A function that returns a value of a size its type bounds, on a machine with no allocator, writes it into storage its
+caller provides: the out-parameter of C, the return slot of the C++ and Rust ABIs for an aggregate, and the
+caller-provided buffer of the POSIX text routines, which answer whether the text fit rather than cut it (`strftime`
+answers 0, `inet_ntop` fails with `ENOSPC`). ADR 0082 chose this for lists and byte strings; a text is a byte string
+whose bytes are UTF-8, and nothing about its storage differs. A text built forward in a bounded buffer is the same
+routine seen from inside. Well-formed UTF-8 is a property of each append (The Unicode Standard, chapter 3, D76 and
+D92: only a scalar value is encoded, never U+D800..U+DFFF and never past U+10FFFF), so a buffer that only ever takes
+whole texts and encoded scalar values holds UTF-8 with no check of the whole.
+
+## Decision
+
+### D1. A text or a byte string an algorithm returns is written into the variable it is assigned to
+
+- **Where it stands.** `<assign location="key" expr="KeyOf(raw)"/>`, with `key` a `string[N]` and the algorithm
+  returning `string[M]` (or `bytes[N]` and `bytes[M]`), takes the call whole. The call is the whole of the
+  expression and stands nowhere else: not as an operand, an argument, a condition or a `<send>`'s value, the rule a
+  returned list keeps (docs/SCE_ACCEPTED_SUBSET.md §2.15). Each other place is `expression/unsupported-construct`.
+- **Its bound is the type's.** `M > N` is refused where the document is built (`expression/unsupported-construct`,
+  naming both), because a machine holds the same text wherever it runs. The type of the return is the variable's
+  kind: a text into a text variable, a byte string into a byte string variable.
+- **Its failure.** A call that fails is a failed statement like any other: the variable is left as it was, the rest
+  of the block does not run, and `error.execution` says so. The algorithm need not declare `may-fail` for a statechart
+  to take what it returns, unlike a list: the bound `M` is the return's type, and every lane holds it where the
+  value is written (Rust's destination refuses past `M` and its signature answers that failure whether or not the
+  algorithm declares `may-fail`, as a byte string's always has), so the failure is declared by the type. An
+  algorithm that declares `may-fail` is taken too, its other failures received the same way.
+- **Rust.** An algorithm that returns a text writes it into the caller's `&mut SceString<M, SceStorage>`, the last
+  parameter, its storage a type parameter the call infers from the destination, and answers `Result<(),
+  CapacityExceeded>`, or `Result<(), AlgorithmError>` when it declares `may-fail`: the shape a byte string return has
+  had since ADR 0082. A `<sce:return expr="..."/>` of a text writes the text into the destination, refused past `M`,
+  and returns. A statechart's call hands a destination of the return's bound in the machine's storage, and the
+  variable takes it whole once the call has written it (`SceString::widened`, `M <= N` proved when the machine
+  compiles). The variable is not lent as the destination: a call that fails part way would leave it half written,
+  which ADR 0082's lists do not either.
+- **An algorithm's body** that calls an algorithm returning a text or a byte string hands no destination yet on Rust
+  (a byte string's call did not compile before, for the same reason), and is refused by name there until a later step
+  gives a body the destination a statechart has.
+- **The other lanes.** C11 writes a text into a destination its caller holds, of the shape its byte string's has
+  (a buffer of `M` bytes and its length, behind a pointer), answering `bool`. The heap lanes return the value and the
+  machine holds it to `M` where it takes it, with the capacity failure every lane raises for a list past its bound.
+  The Interpreter writes the call into the document's `<assign>` and holds it to the bound through its library. Each
+  lane joins `ALGORITHM_TEXT_CALL_BACKENDS` in the change that gives it those spellings; until then it refuses the
+  call by the refusal of `d07a088702d`.
+
+### D2. A byte string parameter is lent as a view
+
+A statechart hands an algorithm's `bytes` parameter the byte string a variable holds as the view the parameter takes
+(`&[u8]` in Rust), on both call paths, as it has lent a text (`&str`) since 2026-11-23. The algorithm reads it by
+`len`, an index and `<sce:foreach>` and does not write it; a parameter states no bound, so any variable's byte
+string is lent. The lanes that lend a text by value or by reference lend a byte string the same way.
+
+### D3. An algorithm builds a text forward in a bounded buffer: text-buffer-build
+
+- **The buffer.** `<sce:var name="out" type="string[39]"/>` with no `init` is a text buffer, empty, filled only by
+  `<sce:append>`, as a `bytes[N]` local with no `init` is a byte buffer. It is the algorithm's output: the return is
+  a `string[M]` of the same bound and every `<sce:return>` names it, the rules of byte-buffer-build (one output, no
+  second buffer of its kind, no `init`, no index write).
+- **The append.** `<sce:append target="out" expr="..."/>` takes a value by its static type: a text appends its bytes
+  whole; an unsigned integer of at most 32 bits appends the code point it names, encoded as UTF-8 (one to four bytes).
+  A code point that is no Unicode scalar value, a surrogate or past U+10FFFF, fails the statement, so an algorithm
+  that can append one declares `may-fail`; where the build proves the value is a scalar value (a literal, `65 + d`
+  with `d` proved in `0..25`, ADR 0133) the check is not generated and nothing is declared for it. Any other type
+  is `algorithm/append-type-mismatch`. The buffer holds UTF-8 because each append is a whole text or an encoded
+  scalar value.
+- **Its bound.** An append past `M` bytes is the buffer's capacity failure (`CapacityExceeded` on Rust, `false` on
+  C11, a growth the take holds to `M` on the heap lanes), as a byte buffer's is. On Rust the buffer is D1's
+  destination itself, `clear()` when the body begins, so the text is built where the caller holds it.
+- **Reading it back.** `len(out)` reads the bytes appended so far; the buffer is no text value and is compared,
+  passed and indexed nowhere, as a byte buffer is not.
+- **The mirror.** A text appended to a byte buffer appends its UTF-8 bytes: the rule of the standard SHA-256's record,
+  which builds a digest's input from a text, and the same encoding this decision appends.
+
+### D4. Every bound is the type's
+
+The return's `M` is its `string[M]` or `bytes[M]`, the variable's `N` its own, a buffer's its `<sce:var>`'s, and a
+bound a deployment chooses is read by name (ADR 0050). No attribute beside the type states one.
+
+## Considered and rejected
+
+- **A text returned by value and held to the variable's bound.** It is what the heap lanes do, and it is what Rust
+  did: a `String` the algorithm allocates and the machine copies. On the no-alloc profile there is no `String`, so it
+  makes a text return a heap-only feature of the one lane whose point is the bare-metal tier, for the reason ADR 0082
+  rejected a list returned by value.
+- **The variable lent as the destination.** One copy less, and a call that fails part way leaves the variable half
+  written; a statechart's failed statement leaves its data as it was.
+- **A host feature that formats a key.** It puts a decision in host code, which ADR 0156 keeps in documents.
+- **The `hlc_text` form**, a text returned as `bytes[N]`: the statechart holds no text, and reading it as one is a
+  fallible conversion at a boundary that has no failure channel.
+- **`may-fail` required to take a text**, as a list's is. The list rule asks for it because a list's capacity
+  failure on Rust and C11 is not in the signature of an algorithm that declares none; a text's and a byte string's
+  are, by the return's type (D1).
+
+## Consequences
+
+- A Rust algorithm that returns a text changes its signature: it takes `&mut SceString<M, SceStorage>` last and
+  answers `Result<(), _>`. A host that called one writes `let mut out = SceString::<M, Inline>::new(); f(args, &mut
+  out)?;` where it wrote `let out = f(args);`. docs/SCE_CODEC_CONSUMER_MIGRATION.md says so in the commit that
+  makes the change.
+- A Rust algorithm that returns a text compiles on the no-alloc profile when its body builds the text in a buffer or
+  returns a literal; one whose body concatenates with `+` still uses `format!`, which needs `alloc`, until the
+  concatenation into a text place is lowered as appends (D3, a later step).
+- `unhanded_slot` loses its text and byte string arms: what a lane does not lower is refused before an adapter is
+  asked.
+
+## Order of work
+
+Each a commit with its test.
+
+1. The refusal by name on every lane and the Interpreter, and the probe of each lane
+   (`sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs`). Built: `d07a088702d`.
+2. This record.
+3. D1 on Rust, the algorithm's side: a text return written into the caller's destination, `SceString`'s `clear`
+   and `assign_str`, an algorithm body's call of such an algorithm refused by name on Rust.
+4. D1 and D2 on Rust, the statechart's side, both paths: the destination of the call, the byte string lent, the
+   judge of where a returned text stands and of its bound; Rust joins `ALGORITHM_TEXT_CALL_BACKENDS`.
+5. D3 on Rust: the text buffer in the parser and the judge, the append of a text and of a scalar value, the scalar
+   value check and its proof; every other lane refuses a text buffer by name.
+6. D1 to D3 on C11, then C++, Kotlin, Go, Python, Swift and the Interpreter, one lane a commit, each joining the
+   matrix, with a scenario every lane that joins replays.
+7. Documents: SCE_FORGE.md §4.12 and docs/SCE_ACCEPTED_SUBSET.md §2.15, in the commit of each step they describe.
