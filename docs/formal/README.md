@@ -341,7 +341,7 @@ each W3C flat module. A symbolic run is a unit of its own in
 guessed length. Its cost is the SMT solver's at its bound, not its run's count of states (about 95 minutes for
 `W3CTest388Flat` at 8 steps, measured 2026-12-04 on one core), so the symbolic runs are judged apart: the gate
 `formal-models` judges `models.json` with `--units runs`, the TLC search that records each depth among them, and the
-gate `formal-symbolic` with `--units symbolic`, one job of `formal-models.yml` per symbolic run, each reading the
+gate `formal-symbolic` with `--units symbolic`, one job of `formal-symbolic.yml` per symbolic run, each reading the
 depth its run records (docs/adr/0156, D17, item 15 of step 2a). Apalache types the value a configuration gives a
 constant by the value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is
 given to it as the predicate it starts from (`--cinit`), written by the judge in a module that extends the one
