@@ -119,13 +119,24 @@ impl Passwords {
     /// A permit to compute one hash, or `None` when the policy's bound is
     /// reached.
     fn permit(&self) -> Option<Permit> {
+        // A compare-and-swap loop: fetch_update is deprecated by the pinned
+        // toolchain and try_update is newer than the crate's MSRV.
         let most = self.policy.in_flight;
-        self.in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < most).then_some(n + 1)
-            })
-            .ok()?;
-        Some(Permit(Arc::clone(&self.in_flight)))
+        let mut n = self.in_flight.load(Ordering::Acquire);
+        loop {
+            if n >= most {
+                return None;
+            }
+            match self.in_flight.compare_exchange_weak(
+                n,
+                n + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Permit(Arc::clone(&self.in_flight))),
+                Err(seen) => n = seen,
+            }
+        }
     }
 
     /// How many hashes and verifications are in flight.
