@@ -352,7 +352,7 @@ impl<S: CodecZenohResponseStorage> CodecZenohResponseIn<S> {
         let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
         let suffix = cursor.hold(suffix.map(|_v| _v.store::<S, CodecZenohResponseSuffixField>()).transpose());
         if (header & 0x80u8) != 0 {
-            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohResponseExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -1214,7 +1214,7 @@ impl<'a> CodecZenohResponseView<'a> {
         _out.suffix_len = self.suffix_len.into();
         _out.suffix = self.suffix.map(|_v| _v.into_lent()).into();
         match &self.extensions {
-            Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
+            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
                     for _e in _l.iter() {
                         ::sce_forge_runtime::codec::SceList::try_push(_vec, Default::default())?;
                         if let Some(_slot) = ::sce_forge_runtime::codec::SceList::last_mut(_vec) {
@@ -1451,7 +1451,7 @@ impl<S: CodecZenohResponseStorage> CodecZenohResponseOwned<S> {
         _out.suffix_len = self.suffix_len.clone();
         _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
         match self.extensions.as_option() {
-            Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.extensions.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.extensions = Default::default(),
         }
         self.body.try_as_borrowed_into(&mut _out.body)?;

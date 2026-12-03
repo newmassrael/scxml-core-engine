@@ -219,7 +219,7 @@ impl<S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedIn<S> {
             if _n > 4 {
                 cursor.fail(CodecError::TooManyElements);
             }
-            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(Default::default).refill_from((head & 0x1) != 0, |_vec| {
+            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from((head & 0x1) != 0, |_vec| {
                 let mut _full = false;
                 for _ in 0.._n {
                     if cursor.failed() { break; }
@@ -563,7 +563,7 @@ impl<S: CodecRepeatFlagGatedStorage> CodecRepeatFlagGatedOwned<S> {
         _out.head = self.head;
         _out.count = self.count.clone();
         match self.entries.as_option() {
-            Some(_l) => _out.entries.insert(Default::default()).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
+            Some(_l) => _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
             None => _out.entries = Default::default(),
         }
         Ok(())

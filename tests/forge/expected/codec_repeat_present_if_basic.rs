@@ -219,7 +219,7 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicIn<S> {
             if _n > 32 {
                 cursor.fail(CodecError::TooManyElements);
             }
-            cursor.hold_with(|cursor| _out.elems.get_or_insert_with(Default::default).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.elems.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
                 let mut _full = false;
                 for _ in 0.._n {
                     if cursor.failed() { break; }
@@ -524,7 +524,7 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicOwned<S> {
         _out.carrier = self.carrier;
         _out.num_elems = self.num_elems.clone();
         match self.elems.as_option() {
-            Some(_l) => _out.elems.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
+            Some(_l) => _out.elems.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
             None => _out.elems = Default::default(),
         }
         Ok(())

@@ -233,7 +233,7 @@ impl<S: CodecChainPrevTailGatedStorage> CodecChainPrevTailGatedIn<S> {
             raw[0]
         };
         if (head & 0x02u8) != 0 {
-            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(Default::default).refill_from(((head & 0x1) != 0, (),), |_vec| {
+            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(((head & 0x1) != 0, (),), |_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecChainPrevTailGatedEntriesChain, _, 2>(cursor, _vec, [0, head & 0x1], &mut [])
             }));
         } else {
@@ -584,7 +584,7 @@ impl<S: CodecChainPrevTailGatedStorage> CodecChainPrevTailGatedOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecChainPrevTailGatedIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.head = self.head;
         match self.entries.as_option() {
-            Some(_l) => _out.entries.insert(Default::default()).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
+            Some(_l) => _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill_from(_l.start(), |_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
             None => _out.entries = Default::default(),
         }
         Ok(())

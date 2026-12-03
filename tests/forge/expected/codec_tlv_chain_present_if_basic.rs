@@ -228,7 +228,7 @@ impl<S: CodecTlvChainPresentIfBasicStorage> CodecTlvChainPresentIfBasicIn<S> {
             raw[0]
         };
         if (carrier & 0x01u8) != 0 {
-            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(Default::default).refill(|_vec| {
+            cursor.hold_with(|cursor| _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecTlvChainPresentIfBasicEntriesChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
@@ -516,7 +516,7 @@ impl<S: CodecTlvChainPresentIfBasicStorage> CodecTlvChainPresentIfBasicOwned<S> 
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecTlvChainPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.carrier = self.carrier;
         match self.entries.as_option() {
-            Some(_l) => _out.entries.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
+            Some(_l) => _out.entries.get_or_insert_with(::sce_forge_runtime::codec::Unfilled::unfilled).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
             None => _out.entries = Default::default(),
         }
         Ok(())
