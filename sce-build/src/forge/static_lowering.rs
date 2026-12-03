@@ -3424,6 +3424,21 @@ pub trait StaticTarget {
     }
     /// Replace field `field` of the record at `target` with `value`.
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String;
+    /// The statement that makes the variable `target` hold a copy of the value
+    /// `source` refers to, a value of the variable's very type that the target
+    /// does not copy as it reads it
+    /// ([`crate::forge::composed_lowering::Copied::source`]): written where the
+    /// variable stands, so it keeps the storage it holds and no copy of the
+    /// whole value is built beside it (docs/adr/0175, D2). `None` for a target
+    /// whose copy is a value it assigns ([`Self::assign`]).
+    fn assign_copy(&self, _target: &str, _source: &str) -> Option<String> {
+        None
+    }
+    /// [`Self::assign_copy`] into field `field` of the record at `target`
+    /// ([`Self::assign_field`]).
+    fn assign_field_copy(&self, _target: &str, _field: &str, _source: &str) -> Option<String> {
+        None
+    }
     /// A target that rewrites the document itself rather than a model it
     /// renders: the `<assign>` that replaces field `field` of the record
     /// `record` with `value` as `(location, expr)` — the whole record, written
@@ -7043,6 +7058,21 @@ impl StaticTarget for RustTarget {
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String {
         format!("{target}.{field} = {value};")
     }
+    // A list, a text, a byte string, a record that holds a composition or an
+    // optional one of them, taken whole from a place of its own type, is
+    // written where the variable stands by `Clone::clone_from`, which the
+    // portable crate's list and text and every such record answer a member at a
+    // time, keeping the storage each holds (a union, whose derive answers it
+    // with a whole clone, is replaced as an assignment of a clone replaces it).
+    // An assignment of the place it is read out of would move the value out of
+    // a borrow, and one of a clone would hold the whole value, at its bound, in
+    // the frame of the statement (docs/adr/0175, D2).
+    fn assign_copy(&self, target: &str, source: &str) -> Option<String> {
+        Some(format!("{target}.clone_from({source});"))
+    }
+    fn assign_field_copy(&self, target: &str, field: &str, source: &str) -> Option<String> {
+        self.assign_copy(&format!("{target}.{field}"), source)
+    }
     // The count is the engine's the action is handed, and the id the engine's
     // own text, which the variable's `SceString<N>` copies through its checked
     // constructor ([`StaticTarget::assign_generated_id`]): lent as it is, never
@@ -10015,6 +10045,73 @@ fn write_place(
             }
         }
     }
+}
+
+/// `copied`, a copy into `location` of what the place `path` holds, as it is
+/// written: where the place it is read out of is `location` itself, a part of
+/// it, or one that holds it ([`reads_its_own_place`]), as the value it is,
+/// since a copy written where `location` stands would read the place it writes.
+fn written_apart(
+    copied: crate::forge::composed_lowering::Copied,
+    location: &str,
+    path: &str,
+) -> crate::forge::composed_lowering::Copied {
+    if reads_its_own_place(location, path) {
+        crate::forge::composed_lowering::Copied {
+            source: None,
+            ..copied
+        }
+    } else {
+        copied
+    }
+}
+
+/// Whether `path`, the place a value is read out of, is `location`, the place
+/// it is written to, a part of it, or a place that holds it, each as the
+/// document names it.
+fn reads_its_own_place(location: &str, path: &str) -> bool {
+    let within = |inner: &str, outer: &str| {
+        inner.strip_prefix(outer).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.starts_with('.')
+                || rest.starts_with(crate::forge::value_path::ELEMENT)
+        })
+    };
+    within(path, location) || within(location, path)
+}
+
+/// The statement that writes `copy` ([`crate::forge::composed_lowering::copy_of`])
+/// into `location`, a variable or a field of a record variable: where the copy
+/// is of the place's very type and read out of another place
+/// ([`crate::forge::composed_lowering::Copied::source`]), written where the place
+/// stands by the target's own spelling of that ([`StaticTarget::assign_copy`],
+/// [`StaticTarget::assign_field_copy`]), so the place keeps its storage and no
+/// copy of the whole value is built beside it (docs/adr/0175, D2); as the value
+/// it is ([`write_place`]) otherwise, and on a target with no such spelling.
+fn write_copy(
+    rewrites: &Rewrites<'_>,
+    renames: &HashMap<&str, &str>,
+    location: &str,
+    copy: &crate::forge::composed_lowering::Copied,
+) -> String {
+    let target = rewrites.target;
+    let location = location.trim();
+    let in_place = copy.source.as_deref().and_then(|source| {
+        match field_location(location, rewrites) {
+            // The present value of an optional record is written through the
+            // target's own read of it, which takes a value
+            // ([`StaticTarget::assign_present_field`]).
+            Some((var, _)) if rewrites.optional_records.contains_key(var) => None,
+            Some((var, field)) => target.assign_field_copy(
+                renames.get(var).copied().unwrap_or(var),
+                &target.record_field(field.trim()),
+                source,
+            ),
+            None => target.assign_copy(renames.get(location).copied().unwrap_or(location), source),
+        }
+    });
+    in_place
+        .unwrap_or_else(|| write_place(rewrites, renames, location, &copy.value, FieldValue::Plain))
 }
 
 /// The absent value of the optional value whose present value is held in
@@ -27394,14 +27491,8 @@ fn lower_action(
             // into its own type, which the value's fits (docs/adr/0086, sections
             // 5.1 and 6.1).
             if let Some(copy) = whole_list_copy(action, ctx, renames, rewrites)? {
-                rewrites.note(&action.expr, action.spellings.get("expr"), &copy);
-                action.native_code = write_place(
-                    rewrites,
-                    renames,
-                    &action.location,
-                    &copy,
-                    FieldValue::Plain,
-                );
+                rewrites.note(&action.expr, action.spellings.get("expr"), &copy.value);
+                action.native_code = write_copy(rewrites, renames, &action.location, &copy);
                 action.native_fails = false;
                 return Ok(reads_payload);
             }
@@ -27417,27 +27508,32 @@ fn lower_action(
                 // an `<assign>` of the whole record, changed in that field.
                 let rewritten = field_location(&location, rewrites).and_then(|(var, field)| {
                     let name = renames.get(var).copied().unwrap_or(var);
-                    target.field_assignment(name, field.trim(), &copy)
+                    target.field_assignment(name, field.trim(), &copy.value)
                 });
                 match &rewritten {
                     Some((record, expr)) => {
                         rewrites.note(&action.location, action.spellings.get("location"), record);
                         rewrites.note(&action.expr, action.spellings.get("expr"), expr);
                     }
-                    None => rewrites.note(&action.expr, action.spellings.get("expr"), &copy),
+                    None => rewrites.note(&action.expr, action.spellings.get("expr"), &copy.value),
                 }
-                action.native_code =
-                    write_place(rewrites, renames, &location, &copy, FieldValue::Plain);
+                action.native_code = write_copy(rewrites, renames, &location, &copy);
                 action.native_fails = false;
                 return Ok(reads_payload);
             }
             // ... and a union variable takes a union a place holds whole, or
-            // `null` where it may be absent (docs/adr/0092, section 6.1 item 5).
-            // A copy of a list's element at an index fails for an index outside
-            // the list, and then writes nothing and ends its block (docs/adr/0099,
-            // section 5.3; §scxml-4.9).
-            if let Some(copy) = whole_union_copy(action, ctx, renames, rewrites)? {
-                rewrites.note(&action.expr, action.spellings.get("expr"), &copy.value);
+            // `null` where it may be absent (docs/adr/0092, section 6.1 item 5),
+            // and a record variable whose schema holds a composition takes a
+            // record a place holds whole (docs/adr/0086, section 6.1), each
+            // copied into the variable's own type. A copy of a list's element at
+            // an index fails for an index outside the list, and then writes
+            // nothing and ends its block (docs/adr/0099, section 5.3; §scxml-4.9).
+            if let Some(copy) = whole_composed_copy(action, ctx, renames, rewrites)? {
+                rewrites.note(
+                    &action.expr,
+                    action.spellings.get("expr"),
+                    &copy.copied.value,
+                );
                 let location = action.location.trim();
                 let write = |value: &str| {
                     write_place(rewrites, renames, location, value, FieldValue::Plain)
@@ -27446,13 +27542,13 @@ fn lower_action(
                     Some(held) => (
                         target.receiving_write_of(
                             &write,
-                            &copy.value,
+                            &copy.copied.value,
                             held,
                             &failed(format!("<assign location='{location}'>")),
                         ),
                         true,
                     ),
-                    None => (write(&copy.value), false),
+                    None => (write_copy(rewrites, renames, location, &copy.copied), false),
                 };
                 return Ok(reads_payload);
             }
@@ -29601,7 +29697,7 @@ fn whole_list_copy(
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<Option<String>, GenerateError> {
+) -> Result<Option<crate::forge::composed_lowering::Copied>, GenerateError> {
     let location = action.location.trim();
     if !rewrites.lists.contains_key(location) {
         return Ok(None);
@@ -29636,7 +29732,7 @@ fn composed_field_copy(
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<Option<String>, GenerateError> {
+) -> Result<Option<crate::forge::composed_lowering::Copied>, GenerateError> {
     let location = action.location.trim();
     let Some((var, field)) = location.split_once('.') else {
         return Ok(None);
@@ -29676,7 +29772,9 @@ fn composed_field_copy(
 /// the judge proved where the document was read (section 5.1), so the copy cannot
 /// fail. The one copy a whole composed value is written into a place by, a list
 /// variable ([`whole_list_copy`]) and a field of a record variable
-/// ([`composed_field_copy`]) alike.
+/// ([`composed_field_copy`]) alike. A copy of the place's very type is answered
+/// with the reference a target that writes it where the place stands reads
+/// ([`write_copy`]), but for a value read out of the place it is written to.
 ///
 /// Refused by name, `what` naming the value, for a target that spells no composed
 /// value, and for a value reached through an index, whose read can fail where the
@@ -29691,7 +29789,7 @@ fn place_copy(
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<String, GenerateError> {
+) -> Result<crate::forge::composed_lowering::Copied, GenerateError> {
     use crate::forge::composed_lowering as composed;
     let location = action.location.trim();
     let target = rewrites.target;
@@ -29723,7 +29821,7 @@ fn place_copy(
         .and_then(|from_within| {
             let to_within = within(to)?;
             let held = place_text(path, ctx, renames, target, &*spelling)?;
-            composed::copier(
+            composed::copy_of(
                 &from.ty,
                 from_within.as_deref(),
                 &to.ty,
@@ -29734,6 +29832,7 @@ fn place_copy(
                 &composed::Held::place(held),
             )
         })
+        .map(|copied| written_apart(copied, location, path))
         .map_err(refused)
 }
 
@@ -29791,10 +29890,42 @@ fn record_field_copy(
         .map_err(refused)
 }
 
-/// The value a union variable takes whole ([`whole_union_copy`]).
-struct UnionCopy {
-    /// The copy, an expression of the variable's own type.
-    value: String,
+/// What a variable of a composed value takes whole ([`whole_composed_copy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WholeKind {
+    /// A union, or one that may be absent (docs/adr/0092, section 6.1 item 5).
+    Union,
+    /// A record whose schema holds a composition: a list, a record, a union or
+    /// an optional one of them is a field of it (docs/adr/0086, section 6.1). A
+    /// record of entries is taken whole by the rule of its own
+    /// ([`Rewrites::whole_record`]).
+    Record,
+}
+
+impl WholeKind {
+    /// The value, as a refusal names it.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Union => "union",
+            Self::Record => "record",
+        }
+    }
+
+    /// The section a refusal of a copy of it cites.
+    fn section(self) -> &'static str {
+        match self {
+            Self::Union => "docs/adr/0092, section 7",
+            Self::Record => "docs/adr/0086, section 6.1",
+        }
+    }
+}
+
+/// The value a union variable, or a record variable whose schema holds a
+/// composition, takes whole ([`whole_composed_copy`]).
+struct WholeCopy {
+    /// The copy, an expression of the variable's own type, with the reference
+    /// a copy written where the variable stands reads ([`write_copy`]).
+    copied: crate::forge::composed_lowering::Copied,
     /// The variable's type, where the copy reads a list's element at an index,
     /// which fails for an index outside the list (docs/adr/0099, section 5.3):
     /// the value is held in a local of that type while it is computed, and
@@ -29808,49 +29939,88 @@ struct UnionCopy {
 /// item, the present value of an optional one, a list's element at an index,
 /// that list itself reached through an index or a field of an element at one)
 /// in the variable's own type, which the value's fits, as the judge proved.
-/// `None` for an `<assign>` whose location is no union variable. Refused by name
-/// for a target that spells no composed value.
-fn whole_union_copy(
+/// A record variable whose schema holds a composition takes a record a place
+/// holds whole by the same rule (docs/adr/0086, section 6.1): the payload's
+/// field at any depth, another variable, a field of one, a loop's item, a
+/// list's element at an index. `None` for an `<assign>` whose location is no
+/// such variable, and for a record taken from what is no place a record is
+/// copied out of, which the rest of the walk lowers: the payload named whole,
+/// a value a call answers, the value of a map at a key, an entry a walk binds
+/// in its unit's type. Refused by name for a target that spells no composed
+/// value.
+fn whole_composed_copy(
     action: &Action,
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<Option<UnionCopy>, GenerateError> {
+) -> Result<Option<WholeCopy>, GenerateError> {
     use crate::forge::composed_lowering as composed;
     use crate::forge::value_type::ValueType;
     let location = action.location.trim();
-    let Some(to) = ctx.value_of(location).filter(|to| {
-        let held = match &to.ty {
-            ValueType::Optional { elem } => &**elem,
-            other @ (ValueType::Scalar(_)
+    if location.split('.').count() != 1 {
+        return Ok(None);
+    }
+    let Some((to, kind)) = ctx.value_of(location).and_then(|to| {
+        let kind = match &to.ty {
+            ValueType::Union { .. } => WholeKind::Union,
+            ValueType::Optional { elem } => {
+                matches!(**elem, ValueType::Union { .. }).then_some(WholeKind::Union)?
+            }
+            ValueType::Record { .. } => (rewrites.records.contains_key(location)
+                && rewrites.whole_record(location).is_none())
+            .then_some(WholeKind::Record)?,
+            ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Bytes { .. }
-            | ValueType::Record { .. }
-            | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
-            | ValueType::Inductive { .. }) => other,
+            | ValueType::Inductive { .. } => return None,
         };
-        location.split('.').count() == 1 && matches!(held, ValueType::Union { .. })
+        Some((to, kind))
     }) else {
         return Ok(None);
     };
     // A union an imported algorithm returns is the adapter's value of the machine's
     // own sum already (section 6.1 item 7), assigned as any value a call answers is.
-    if matches!(
-        rewrites.whole_state_call(&action.expr),
-        Some((_, StaticSlot::Union(_)))
-    ) {
+    if kind == WholeKind::Union
+        && matches!(
+            rewrites.whole_state_call(&action.expr),
+            Some((_, StaticSlot::Union(_)))
+        )
+    {
         return Ok(None);
     }
+    let place = crate::forge::expr::written_place(&action.expr)
+        .and_then(|path| ctx.value_of(&path).map(|place| (path, place)));
+    // A record is copied here only out of a place that holds one: the payload
+    // named whole is made field by field, an entry a walk binds in its unit's
+    // type crosses back through its unit, and a value a call answers and the
+    // value of a map at a key are taken as the rest of the walk takes them.
+    if kind == WholeKind::Record {
+        let written = action.expr.trim();
+        let copied_out = written != crate::forge::event_schema_check::EVENT_DATA_PATH
+            && ctx.unit_held_name(written).is_none()
+            && place
+                .as_ref()
+                .is_some_and(|(_, from)| matches!(from.ty, ValueType::Record { .. }))
+            && !matches!(
+                crate::forge::expr::written_elements(written),
+                Some((root, _)) if rewrites.scope.map_variable(&root).is_some()
+            );
+        if !copied_out {
+            return Ok(None);
+        }
+    }
     let target = rewrites.target;
+    let noun = kind.noun();
     let refused = |why: String| {
         GenerateError::unsupported(format!(
-            "<assign location=\"{location}\" expr=\"{}\">: {why} (docs/adr/0092, section 7)",
-            action.expr.trim()
+            "<assign location=\"{location}\" expr=\"{}\">: {why} ({})",
+            action.expr.trim(),
+            kind.section()
         ))
     };
     if is_null_literal(&action.expr) {
@@ -29863,20 +30033,21 @@ fn whole_union_copy(
             rewrites.composed.as_ref(),
             target.composed_spelling(rewrites.machine),
         ) else {
-            return Err(refused(format!("{} spells no union", target.name())));
+            return Err(refused(format!("{} spells no {noun}", target.name())));
         };
         let present = composed::machine_type(elem, None, &names.records, &names.enums, &*spelling)
             .map_err(refused)?;
         return absent_value(target, &present, location).map(|value| {
-            Some(UnionCopy {
-                value,
+            Some(WholeCopy {
+                copied: composed::Copied {
+                    value,
+                    source: None,
+                },
                 held_while_read: None,
             })
         });
     }
-    let Some((path, from)) = crate::forge::expr::written_place(&action.expr)
-        .and_then(|path| ctx.value_of(&path).map(|place| (path, place)))
-    else {
+    let Some((path, from)) = place else {
         return Err(refused(
             "a union is put into one whole from another value of the same union, by its \
              name"
@@ -29887,7 +30058,7 @@ fn whole_union_copy(
         rewrites.composed.as_ref(),
         target.composed_spelling(rewrites.machine),
     ) else {
-        return Err(refused(format!("{} spells no union", target.name())));
+        return Err(refused(format!("{} spells no {noun}", target.name())));
     };
     let within =
         |place: &crate::forge::value_path::Place| composed::within_of(&place.scope, &names.records);
@@ -29901,11 +30072,10 @@ fn whole_union_copy(
         // list a field of an element holds, or a list that is the element of a
         // list (docs/adr/0099, "Still open (2026-11-16)" item 3).
         let Some((root, steps)) = crate::forge::expr::written_elements(&action.expr) else {
-            return Err(refused(
-                "a union is taken whole from an element only where the whole of the value is \
+            return Err(refused(format!(
+                "a {noun} is taken whole from an element only where the whole of the value is \
                  the element read"
-                    .into(),
-            ));
+            )));
         };
         let list = place_text(&root, ctx, renames, target, &*spelling).map_err(refused)?;
         let mut walked = root;
@@ -29933,7 +30103,7 @@ fn whole_union_copy(
             };
             element = Some(read.ok_or_else(|| {
                 refused(format!(
-                    "{} reads no element of a list of unions whole",
+                    "{} reads no element of a list of {noun}s whole",
                     target.name()
                 ))
             })?);
@@ -29956,7 +30126,7 @@ fn whole_union_copy(
     };
     within(&from)
         .and_then(|from_within| {
-            composed::copier(
+            composed::copy_of(
                 &from.ty,
                 from_within.as_deref(),
                 &to.ty,
@@ -29967,9 +30137,18 @@ fn whole_union_copy(
                 &held,
             )
         })
-        .map(|value| {
-            Some(UnionCopy {
-                value,
+        .map(|copied| {
+            // A copy read through an index is held while it is read and then
+            // written as the value it is.
+            let copied = match held_while_read {
+                Some(_) => composed::Copied {
+                    source: None,
+                    ..copied
+                },
+                None => written_apart(copied, location, &path),
+            };
+            Some(WholeCopy {
+                copied,
                 held_while_read,
             })
         })
@@ -35177,5 +35356,162 @@ mod tests {
             place_json(&stray, &base, "x.outcome"),
             TextBound::Unbounded(Unbounded { why, .. }) if why.contains("`Nope`")
         ));
+    }
+
+    /// docs/adr/0175, D2: a copy is written where the place stands only out of a
+    /// place that neither is the one written, nor a part of it, nor one that
+    /// holds it, each as the document names it.
+    #[test]
+    fn a_copy_reads_its_own_place_where_one_holds_the_other() {
+        assert!(reads_its_own_place("a", "a"));
+        assert!(reads_its_own_place("a", "a.b"));
+        assert!(reads_its_own_place("a.b", "a"));
+        assert!(reads_its_own_place(
+            "a",
+            &format!("a{}.x", crate::forge::value_path::ELEMENT)
+        ));
+        assert!(!reads_its_own_place("ab", "a"));
+        assert!(!reads_its_own_place("a", "ab"));
+        assert!(!reads_its_own_place("a", "_event.data.a"));
+        assert!(!reads_its_own_place("a.b", "a.c"));
+    }
+
+    /// docs/adr/0086, section 6.1, and docs/adr/0175, D2: a Rust record whose
+    /// schema holds lists, and a list, taken whole out of a place that holds one,
+    /// is copied into the place written where it stands (`clone_from`), never
+    /// moved out of the place it is read through: out of the payload, a record the
+    /// payload holds, another variable, the item of a loop, and into a field of a
+    /// record variable. A copy out of the place it writes is the value it is.
+    #[test]
+    fn a_rust_record_that_holds_lists_is_copied_where_it_stands() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let schema = |name: &str, event: &str, imports: &str, fields: &str| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{event}">
+  {imports}
+  <datamodel>
+    {fields}
+  </datamodel>
+</scxml>"#
+            )
+        };
+        std::fs::write(
+            dir.path().join("copied_scope.scxml"),
+            schema(
+                "copied_scope",
+                "scope.held",
+                "",
+                r#"<data id="label" sce:type="string[16]" sce:direction="in"/>
+    <data id="names" sce:type="list&lt;string[16]&gt;[4]" sce:direction="in"/>
+    <data id="counts" sce:type="list&lt;uint32&gt;[4]" sce:direction="in"/>"#,
+            ),
+        )
+        .expect("the record");
+        std::fs::write(
+            dir.path().join("copied_holder.scxml"),
+            schema(
+                "copied_holder",
+                "holder.held",
+                r#"<sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>"#,
+                r#"<data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="scope" sce:type="record:Scope" sce:direction="in"/>"#,
+            ),
+        )
+        .expect("the holder");
+        std::fs::write(
+            dir.path().join("copied_request.scxml"),
+            schema(
+                "copied_request",
+                "scope.given",
+                r#"<sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>
+  <sce:import kind="event-schema" src="copied_holder.scxml" as="Holder"/>"#,
+                r#"<data id="scope" sce:type="record:Scope" sce:direction="in"/>
+    <data id="holder" sce:type="record:Holder" sce:direction="in"/>
+    <data id="scopes" sce:type="list&lt;record:Scope&gt;[3]" sce:direction="in"/>"#,
+            ),
+        )
+        .expect("the payload");
+        let path = dir.path().join("m.scxml");
+        std::fs::write(
+            &path,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="m">
+  <sce:import kind="event-schema" src="copied_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="copied_scope.scxml" as="Scope"/>
+  <datamodel>
+    <data id="scope" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="nested" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="kept" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="last" sce:type="record:Scope">
+      <sce:set name="label" expr="'none'"/>
+    </data>
+    <data id="names" sce:type="list&lt;string[16]&gt;[4]"/>
+  </datamodel>
+  <state id="s">
+    <transition event="scope.given" type="internal">
+      <assign location="scope" expr="_event.data.scope"/>
+      <assign location="nested" expr="_event.data.holder.scope"/>
+      <assign location="kept" expr="scope"/>
+      <assign location="kept.names" expr="_event.data.holder.scope.names"/>
+      <assign location="names" expr="_event.data.scope.names"/>
+      <foreach array="_event.data.scopes" item="each">
+        <assign location="last" expr="each"/>
+      </foreach>
+    </transition>
+    <transition event="again" type="internal">
+      <assign location="kept" expr="kept"/>
+    </transition>
+  </state>
+</scxml>"#,
+        )
+        .expect("the statechart");
+        let mut model = SCXMLParser::new()
+            .parse_file(path.to_str().expect("a UTF-8 path"))
+            .expect("parses");
+        crate::analyzer::analyze(&mut model, "m.scxml");
+        lower_rust(&mut model, "M").expect("Rust lowers a record copied whole");
+        let state = model.states.get("s").expect("the state");
+        let given = &state.transitions[0].actions;
+        let written: Vec<&str> = given[..5]
+            .iter()
+            .map(|action| action.native_code.as_str())
+            .chain(
+                given[5]
+                    .actions
+                    .iter()
+                    .map(|action| action.native_code.as_str()),
+            )
+            .collect();
+        for (code, place) in written.iter().zip([
+            "self.scope",
+            "self.nested",
+            "self.kept",
+            "self.kept.names",
+            "self.names",
+            "self.last",
+        ]) {
+            assert!(
+                code.starts_with(&format!("{place}.clone_from(")),
+                "{place} is copied into where it stands: {written:?}"
+            );
+            assert!(
+                !code.contains(" = "),
+                "{place} is never written as a value: {written:?}"
+            );
+        }
+        assert_eq!(written[2], "self.kept.clone_from(&self.scope);");
+        assert_eq!(
+            state.transitions[1].actions[0].native_code, "self.kept = self.kept.clone();",
+            "a copy out of the place it writes is the value it is"
+        );
     }
 }

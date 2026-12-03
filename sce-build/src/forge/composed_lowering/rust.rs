@@ -491,7 +491,11 @@ impl ComposedSpelling for RustComposed<'_> {
     }
     // Owned and compared whole, as a record of entries that owns a buffer is;
     // no default, since an enum a field holds has none. Every bound is held by
-    // a member's type (section 7.4), so there is nothing to check.
+    // a member's type (section 7.4), so there is nothing to check. Its `Clone`
+    // is written out rather than derived: a derived `clone_from` builds the
+    // whole record and moves it in, where this one writes each field into the
+    // one it replaces, a list element by element: what a machine's `<assign>`
+    // of a whole record writes it with (`StaticTarget::assign_copy`).
     fn record_def(
         &self,
         ty: &str,
@@ -503,10 +507,31 @@ impl ComposedSpelling for RustComposed<'_> {
             .iter()
             .map(|(id, ty)| format!("    pub {id}: {ty},\n"))
             .collect();
+        let cloned: String = fields
+            .iter()
+            .map(|(id, _)| format!("            {id}: ::core::clone::Clone::clone(&self.{id}),\n"))
+            .collect();
+        let written: String = fields
+            .iter()
+            .map(|(id, _)| {
+                format!("        ::core::clone::Clone::clone_from(&mut self.{id}, &source.{id});\n")
+            })
+            .collect();
+        let source = if fields.is_empty() {
+            "_source"
+        } else {
+            "source"
+        };
         format!(
             "/// SCE Accepted Subset §2.15: a `record:{alias}` value that holds a composed \
-             value (docs/adr/0086).\n#[derive(Clone, Debug, PartialEq)]\n\
-             #[allow(non_snake_case)]\npub struct {ty} {{\n{members}}}"
+             value (docs/adr/0086).\n#[derive(Debug, PartialEq)]\n\
+             #[allow(non_snake_case)]\npub struct {ty} {{\n{members}}}\n\n\
+             /// A copy of the record, and a copy written into one where it stands, a field\n\
+             /// at a time by the field's own type, so no copy of the whole record is built\n\
+             /// beside it (docs/adr/0175, D2).\n\
+             impl ::core::clone::Clone for {ty} {{\n    fn clone(&self) -> Self {{\n        \
+             Self {{\n{cloned}        }}\n    }}\n\n    \
+             fn clone_from(&mut self, {source}: &Self) {{\n{written}    }}\n}}"
         )
     }
     // Read out of the saved record `value` the template's `from_saved` is
@@ -1413,6 +1438,46 @@ mod tests {
         assert!(record_checks("Batch", &held, &RUST)
             .expect("checks")
             .is_empty());
+    }
+
+    /// A Rust record that holds a composed value is copied a field at a time,
+    /// and copied into one where it stands a field at a time, each field by its
+    /// own type's `clone_from` (docs/adr/0175, D2): not the `clone_from` a
+    /// derive gives, which builds the whole record beside the one it replaces.
+    #[test]
+    fn a_rust_record_is_copied_into_where_it_stands_a_field_at_a_time() {
+        let held = held();
+        let members = record_members("Item", &held, &enums(), &RUST).expect("members");
+        let def = RUST.record_def("MItemRecord", "Item", &members, &[]);
+        assert!(
+            def.contains(
+                "#[derive(Debug, PartialEq)]\n#[allow(non_snake_case)]\npub struct MItemRecord {"
+            ),
+            "{def}"
+        );
+        assert!(!def.contains("derive(Clone"), "{def}");
+        assert!(
+            def.contains("impl ::core::clone::Clone for MItemRecord {\n"),
+            "{def}"
+        );
+        assert!(
+            def.contains("    fn clone_from(&mut self, source: &Self) {\n"),
+            "{def}"
+        );
+        for (id, _) in &members {
+            assert!(
+                def.contains(&format!(
+                    "            {id}: ::core::clone::Clone::clone(&self.{id}),\n"
+                )),
+                "{def}"
+            );
+            assert!(
+                def.contains(&format!(
+                    "        ::core::clone::Clone::clone_from(&mut self.{id}, &source.{id});\n"
+                )),
+                "{def}"
+            );
+        }
     }
 
     #[test]

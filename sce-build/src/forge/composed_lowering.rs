@@ -1158,6 +1158,70 @@ fn plain(ty: &ValueType) -> bool {
     }
 }
 
+/// A copy of a value into a place of the machine ([`copy_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// The copy, an expression of the place's own type ([`copier`]).
+    pub value: String,
+    /// A reference to the value copied, where the machine holds it in the very
+    /// type it holds the place in and does not copy it as it reads it (a list,
+    /// a text, a byte string, a record, a union, or one of them that may be
+    /// absent): what a target that writes such a copy where the place stands
+    /// reads, so the copy reuses the storage the place holds and is never built
+    /// beside it (docs/adr/0175, D2). `None` for a value copied as it is read
+    /// and for one whose parts are converted on the way.
+    pub source: Option<String>,
+}
+
+/// [`copier`] of `held` into a place of `to`, with the reference a copy written
+/// where the place stands reads ([`Copied::source`]): the one decision, by the
+/// shape of the two types, of which copy a place may take where it stands.
+#[allow(clippy::too_many_arguments)]
+pub fn copy_of(
+    from: &ValueType,
+    from_within: Option<&str>,
+    to: &ValueType,
+    to_within: Option<&str>,
+    records: &dyn RecordEnv,
+    enums: &BTreeMap<String, MachineEnum>,
+    spelling: &dyn ComposedSpelling,
+    held: &Held,
+) -> Result<Copied, String> {
+    let value = copier(
+        from,
+        from_within,
+        to,
+        to_within,
+        records,
+        enums,
+        spelling,
+        held,
+    )?;
+    let in_place =
+        !plain(from) && held_alike(from, from_within, to, to_within, records, enums, spelling)?;
+    Ok(Copied {
+        value,
+        source: in_place.then(|| held.borrowed()),
+    })
+}
+
+/// Whether the machine holds a value of `from`, written in the scope
+/// `from_within` names, in the type it holds a place of `to` in, written in the
+/// scope `to_within` names: a copy of one into the other is then the value as
+/// it is ([`copier`]).
+fn held_alike(
+    from: &ValueType,
+    from_within: Option<&str>,
+    to: &ValueType,
+    to_within: Option<&str>,
+    records: &dyn RecordEnv,
+    enums: &BTreeMap<String, MachineEnum>,
+    spelling: &dyn ComposedSpelling,
+) -> Result<bool, String> {
+    Ok(machine_type(from, from_within, records, enums, spelling)?
+        == machine_type(to, to_within, records, enums, spelling)?)
+}
+
 /// The copy of `held`, a value of `from` written in the scope `from_within`
 /// names, into a place of `to` written in the scope `to_within` names, `from`
 /// fitting `to` (docs/adr/0086, section 5.1, proven where the document was
@@ -1176,9 +1240,7 @@ pub fn copier(
     spelling: &dyn ComposedSpelling,
     held: &Held,
 ) -> Result<String, String> {
-    let same = machine_type(from, from_within, records, enums, spelling)?
-        == machine_type(to, to_within, records, enums, spelling)?;
-    if same {
+    if held_alike(from, from_within, to, to_within, records, enums, spelling)? {
         // A union and a record, and one that may be absent, are copied as a
         // union and a record are.
         let present = match from {
