@@ -5,7 +5,7 @@
   Why the reference harness `static_model_harness.scxml` refused an answer
   (docs/adr/0087, section 6.1 item 2): the application's own numbered code enum.
 
-  It repeats the fifteen codes of sce:std/lift/refusal_code.scxml with the same
+  It repeats the sixteen codes of sce:std/lift/refusal_code.scxml with the same
   names and the same numbers, and numbers its own from 15, which no code of that
   enum takes (its last, `notInLanguage`, is 19), so that a lift's
   refusal is carried into the application's record by its number
@@ -36,6 +36,7 @@
       <sce:variant name="nulInText" value="13"/>
       <sce:variant name="tooFew" value="14"/>
       <sce:variant name="notOffered" value="15"/>
+      <sce:variant name="unexpected" value="17"/>
       <sce:variant name="notInLanguage" value="19"/>
     </data>
   </datamodel>

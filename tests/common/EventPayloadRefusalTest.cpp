@@ -220,7 +220,7 @@ TEST(EventPayloadRefusal, EveryCodeIsTheVariantTheStandardEnumDeclares) {
          at = document.find("<sce:variant ", at + 1)) {
         ++declared;
     }
-    // The numbers are not dense (15 to 18 are no code's), so the codes are the numbers up
+    // The numbers are not dense (15, 16 and 18 are no code's), so the codes are the numbers up
     // to notInLanguage, the last, that this runtime names.
     const auto last = static_cast<unsigned>(RefusalCode::NotInLanguage);
     size_t named = 0;
@@ -236,7 +236,7 @@ TEST(EventPayloadRefusal, EveryCodeIsTheVariantTheStandardEnumDeclares) {
         EXPECT_NE(document.find(variant), std::string::npos) << variant;
     }
     EXPECT_EQ(declared, named);
-    EXPECT_EQ(declared, 15u);
+    EXPECT_EQ(declared, 16u);
 }
 
 // RFC 6901: `/` before each token, `~` written `~0` and `/` written `~1`, `~` escaped

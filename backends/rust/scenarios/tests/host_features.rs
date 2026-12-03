@@ -1559,10 +1559,10 @@ fn every_sequence_of_outcome_classes_is_read_as_its_classes_say() {
                 .filter_map(|deferred| deferred["code"].as_str()),
         )
         .collect();
-    // The fifteen codes, `notInLanguage` the last (docs/adr/0185, section D5).
+    // The sixteen codes, `notInLanguage` the last (docs/adr/0185, section D5).
     assert_eq!(
         reached.len(),
-        15,
+        16,
         "every code of sce:std/lift/refusal_code.scxml is reached or deferred: {reached:?}"
     );
 }
@@ -1574,7 +1574,7 @@ type HarnessRow = (StaticModelHarnessState, u32);
 /// The rows a transition observer is told, in the order it is told them.
 type HarnessSeen = Arc<Mutex<Vec<HarnessRow>>>;
 
-/// The codes of the application's own checks, after the fifteen of the lift
+/// The codes of the application's own checks, after the sixteen of the lift
 /// that its enum repeats (enum_harness_code.scxml), each named for the class that
 /// reaches it.
 const APPLICATION_CODES: [&str; 1] = ["notOffered"];
@@ -1821,8 +1821,8 @@ fn every_sequence_of_outcome_classes_takes_every_row_of_the_reference_harness() 
     expected.extend(deferred.iter().cloned());
     assert_eq!(
         expected.len(),
-        16,
-        "the fifteen lift codes and the application's own: {expected:?}"
+        17,
+        "the sixteen lift codes and the application's own: {expected:?}"
     );
     let never_reached: Vec<&String> = expected
         .iter()
