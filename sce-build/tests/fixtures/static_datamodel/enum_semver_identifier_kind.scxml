@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The kind of an identifier of a Semantic Versioning 2.0.0 pre-release (item 9):
+  a numeric identifier, digits with no leading zero, or an alphanumeric one, which
+  holds at least one letter or hyphen. The tag of `union_semver_identifier.scxml`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="enum_semver_identifier_kind"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="numeric" value="0"/>
+      <sce:variant name="alphanumeric" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

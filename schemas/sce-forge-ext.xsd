@@ -648,13 +648,16 @@
   <!-- Section 4.6: Codec wire layout. `positional` (the default) places each
        field at sce:byte / sce:bit-size; `cbor` writes one CBOR map (RFC 8949)
        whose entries are the <data sce:key> elements, and refuses every
-       positional attribute and element. -->
+       positional attribute and element; `grammar` reads a text into a value of
+       the root's sce:type, and prints one back, by the <sce:token> and
+       <sce:rule> children of the root (docs/adr/0163). -->
   <xs:attribute name="encoding">
     <xs:simpleType>
       <xs:restriction base="xs:string">
         <xs:enumeration value="positional"/>
         <xs:enumeration value="cbor"/>
         <xs:enumeration value="content-line"/>
+        <xs:enumeration value="grammar"/>
       </xs:restriction>
     </xs:simpleType>
   </xs:attribute>
@@ -1943,6 +1946,133 @@
     <xs:complexType>
       <xs:attribute name="name" type="xs:string" use="required"/>
       <xs:attribute name="when" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0163, D1 to D3: the grammar of a sce:encoding="grammar" codec,
+       which reads a text into a value of the codec's sce:type and prints one
+       back. A token is a regular language (an I-Regexp, RFC 9485) whose lexeme
+       one conversion turns into a value; a rule reads a value of its type by
+       its parts, in order. Every element below the rule is declared locally,
+       so a grammar's <sce:field>, <sce:case> and <sce:value> are read as the
+       grammar's and never as a codec's, a union's or a test's. That a token
+       reads no empty text, that the grammar is LL(1), that one terminal is read
+       at each point and that every part binds its field are the build's checks
+       (grammar/*), which need the types the codec imports. -->
+  <xs:simpleType name="grammarNames">
+    <xs:list itemType="xs:NCName"/>
+  </xs:simpleType>
+
+  <xs:element name="token">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="regexp" type="xs:string" use="required"/>
+      <xs:attribute name="value" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="text"/>
+            <xs:enumeration value="decimal"/>
+            <xs:enumeration value="hex"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="case">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="ascii-lower"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="over" type="sce:grammarNames"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A fixed text: a <sce:literal>, or an option's or a list's <sce:prefix> or
+       <sce:separator>, matched as written or, with case="ascii-insensitive", in
+       either case of its ASCII letters. -->
+  <xs:complexType name="grammarLiteralType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="case">
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="ascii-insensitive"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="over" type="sce:grammarNames"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- What reads a part's value: a token or a rule, exactly one, which the
+       parser holds. -->
+  <xs:complexType name="grammarReadType">
+    <xs:attribute name="token" type="xs:NCName"/>
+    <xs:attribute name="rule" type="xs:NCName"/>
+  </xs:complexType>
+
+  <xs:complexType name="grammarFieldType">
+    <xs:complexContent>
+      <xs:extension base="sce:grammarReadType">
+        <xs:attribute name="name" type="xs:NCName" use="required"/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+
+  <xs:complexType name="grammarOptionType">
+    <xs:sequence>
+      <xs:element name="prefix" type="sce:grammarLiteralType" minOccurs="0"/>
+      <xs:element name="value" type="sce:grammarReadType"/>
+    </xs:sequence>
+    <xs:attribute name="field" type="xs:NCName" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="grammarListType">
+    <xs:sequence>
+      <xs:element name="prefix" type="sce:grammarLiteralType" minOccurs="0"/>
+      <xs:element name="separator" type="sce:grammarLiteralType" minOccurs="0"/>
+      <xs:element name="element" type="sce:grammarReadType"/>
+    </xs:sequence>
+    <xs:attribute name="field" type="xs:NCName" use="required"/>
+  </xs:complexType>
+
+  <!-- The parts of a rule or of a case, in the order they are read and
+       printed. -->
+  <xs:complexType name="grammarBodyType">
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="literal" type="sce:grammarLiteralType"/>
+      <xs:element name="field" type="sce:grammarFieldType"/>
+      <xs:element name="option" type="sce:grammarOptionType"/>
+      <xs:element name="list" type="sce:grammarListType"/>
+      <xs:element name="cases" type="sce:grammarCasesType"/>
+    </xs:choice>
+  </xs:complexType>
+
+  <!-- A union's cases or an enum's variants, one alternative each, the one
+       taken chosen by the next token. -->
+  <xs:complexType name="grammarCasesType">
+    <xs:sequence>
+      <xs:element name="case" type="sce:grammarCaseType" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="grammarCaseType">
+    <xs:complexContent>
+      <xs:extension base="sce:grammarBodyType">
+        <xs:attribute name="name" type="xs:NCName" use="required"/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+
+  <xs:element name="rule">
+    <xs:complexType>
+      <xs:complexContent>
+        <xs:extension base="sce:grammarBodyType">
+          <xs:attribute name="name" type="xs:NCName" use="required"/>
+          <xs:attribute name="type" type="sce:dataValueType" use="required"/>
+        </xs:extension>
+      </xs:complexContent>
     </xs:complexType>
   </xs:element>
 

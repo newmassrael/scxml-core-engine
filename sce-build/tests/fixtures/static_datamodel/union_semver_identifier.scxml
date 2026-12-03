@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An identifier of a pre-release (Semantic Versioning 2.0.0, item 9): a number or
+  a text, told apart by the tag `kind` of `enum_semver_identifier_kind.scxml`.
+  Held by `semver_version.scxml`'s `pre`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="union_semver_identifier">
+  <sce:import kind="enum" src="enum_semver_identifier_kind.scxml" as="IdentifierKind"/>
+  <sce:import kind="event-schema" src="semver_numeric.scxml" as="Numeric"/>
+  <sce:import kind="event-schema" src="semver_alphanumeric.scxml" as="Alphanumeric"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:IdentifierKind">
+      <sce:case variant="numeric" record="Numeric"/>
+      <sce:case variant="alphanumeric" record="Alphanumeric"/>
+    </data>
+  </datamodel>
+</scxml>

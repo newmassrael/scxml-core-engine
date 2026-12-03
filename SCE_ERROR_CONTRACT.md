@@ -889,6 +889,18 @@ references against a real document and drift silently.
 | `generate/template-load` | `generate` | no |  |
 | `generate/template-render` | `generate` | no |  |
 | `generate/unsupported-feature` | `generate` | no |  |
+| `grammar/binding-mismatch` | `validation` | no | ADR 0163 D3 |
+| `grammar/canonical-spelling-not-read` | `validation` | no | ADR 0163 D2 |
+| `grammar/conversion-mismatch` | `validation` | no | ADR 0163 D3 |
+| `grammar/empty-token` | `validation` | no | ADR 0163 D2 |
+| `grammar/not-ll1` | `validation` | no | ADR 0163 D2 |
+| `grammar/read-value-not-printable` | `validation` | no | ADR 0163 D2 |
+| `grammar/recursive-rule` | `validation` | no | ADR 0163 D2 |
+| `grammar/scan-table-too-large` | `validation` | no | ADR 0163 D2 |
+| `grammar/scanner-too-large` | `validation` | no | ADR 0163 D2 |
+| `grammar/terminals-overlap` | `validation` | no | ADR 0163 D2 |
+| `grammar/tokens-merge` | `validation` | no | ADR 0163 D2 |
+| `grammar/unbound-token` | `validation` | no | ADR 0163 D2 |
 | `import/file-not-found` | `import` | no |  |
 | `import/kind-mismatch` | `import` | `replace_with` |  |
 | `import/not-forge` | `import` | no |  |

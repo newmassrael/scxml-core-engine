@@ -1468,6 +1468,13 @@
             "content-line"
           ],
           "type": "string"
+        },
+        {
+          "description": "A text read and printed by the grammar the document declares: tokens, rules and the value each binds (docs/adr/0163).",
+          "enum": [
+            "grammar"
+          ],
+          "type": "string"
         }
       ]
     },
@@ -3481,6 +3488,17 @@
                 "$ref": "#/definitions/FlagInput"
               },
               "type": "array"
+            },
+            "grammar": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GrammarModel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The tokens and the rules of a `sce:encoding=\"grammar\"` codec (docs/adr/0163, D1 to D3). `None` for every other encoding."
             },
             "input_length": {
               "description": "Expected input frame length (from `sce:length` on input data).",
@@ -5702,6 +5720,364 @@
           "description": "A seam: the boundary below which code is neither generated nor written in a document — docs/adr/0170, D1: its operations, its abstract state, the world below it (opaque handles, a world state, the calls the body may make) and the contract of each, every type of them bounded. Rust and C11 generate its interface (D2); every other backend reads and checks it and refuses to generate it by name (`generate/unsupported-feature`).",
           "enum": [
             "seam"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "GrammarCase": {
+      "description": "`<sce:case name>`: the alternative of one case of a union or one variant of an enum.",
+      "properties": {
+        "body": {
+          "description": "The parts of the alternative, which bind the case's record.",
+          "items": {
+            "$ref": "#/definitions/GrammarPart"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The variant the case is for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "body",
+        "name"
+      ],
+      "type": "object"
+    },
+    "GrammarLiteral": {
+      "description": "A fixed text of a grammar: `<sce:literal>`, an option's or a list's `<sce:prefix>`, or a list's `<sce:separator>`.",
+      "properties": {
+        "insensitive": {
+          "description": "`case=\"ascii-insensitive\"`: matched in either case of its ASCII letters.",
+          "type": "boolean"
+        },
+        "over": {
+          "description": "`over`: the tokens this text wins over where both read one text at one point.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "The text, matched as written and printed as written.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "GrammarModel": {
+      "description": "The grammar of a `sce:encoding=\"grammar\"` codec (docs/adr/0163, D1 to D3): the tokens its texts are cut into and the rules that read them into a value of the codec's type and print one back.",
+      "properties": {
+        "rules": {
+          "description": "The rules, `<sce:rule>`, in declaration order: the first is the root, which reads the whole text.",
+          "items": {
+            "$ref": "#/definitions/GrammarRule"
+          },
+          "type": "array"
+        },
+        "sce_type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ValueType"
+            }
+          ],
+          "description": "`sce:type` on the root: the type a text is read into and printed from, of which the first rule is."
+        },
+        "tokens": {
+          "description": "The tokens, `<sce:token>`, in declaration order.",
+          "items": {
+            "$ref": "#/definitions/GrammarToken"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules",
+        "sce_type",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "GrammarPart": {
+      "description": "One part of a rule's body or of a case (docs/adr/0163, D3).",
+      "oneOf": [
+        {
+          "description": "`<sce:literal>`: a fixed text, read and printed, which binds nothing.",
+          "properties": {
+            "literal": {
+              "$ref": "#/definitions/GrammarLiteral"
+            },
+            "part": {
+              "enum": [
+                "literal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "literal",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`<sce:field name token|rule>`: the field `name` of the rule's record, read by a token or a rule.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "part": {
+              "enum": [
+                "field"
+              ],
+              "type": "string"
+            },
+            "read": {
+              "$ref": "#/definitions/GrammarRead"
+            }
+          },
+          "required": [
+            "name",
+            "part",
+            "read"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`<sce:option field>`: an optional field, present when its value is read, after an optional prefix.",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "part": {
+              "enum": [
+                "option"
+              ],
+              "type": "string"
+            },
+            "prefix": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GrammarLiteral"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "$ref": "#/definitions/GrammarRead"
+            }
+          },
+          "required": [
+            "field",
+            "part",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`<sce:list field>`: a list field, its elements read while one begins, after an optional prefix and between optional separators.",
+          "properties": {
+            "element": {
+              "$ref": "#/definitions/GrammarRead"
+            },
+            "field": {
+              "type": "string"
+            },
+            "part": {
+              "enum": [
+                "list"
+              ],
+              "type": "string"
+            },
+            "prefix": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GrammarLiteral"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "separator": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GrammarLiteral"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "element",
+            "field",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`<sce:cases>`: the alternatives of a union's cases or an enum's variants, one taken by the next token.",
+          "properties": {
+            "cases": {
+              "items": {
+                "$ref": "#/definitions/GrammarCase"
+              },
+              "type": "array"
+            },
+            "part": {
+              "enum": [
+                "cases"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "cases",
+            "part"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GrammarRead": {
+      "description": "What reads a value bound by a part: a token or a rule.",
+      "oneOf": [
+        {
+          "description": "The token of this name, its lexeme converted by its `value`.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "read": {
+              "enum": [
+                "token"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "read"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The rule of this name, inlined where it is read.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "read": {
+              "enum": [
+                "rule"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "read"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GrammarRule": {
+      "description": "A rule of a grammar, `<sce:rule name type>`: the parts that read a value of its type.",
+      "properties": {
+        "body": {
+          "description": "The parts, in the order they are read and printed.",
+          "items": {
+            "$ref": "#/definitions/GrammarPart"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sce_type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ValueType"
+            }
+          ],
+          "description": "`type`: a record, a union or an enum, which the parts bind."
+        }
+      },
+      "required": [
+        "body",
+        "name",
+        "sce_type"
+      ],
+      "type": "object"
+    },
+    "GrammarToken": {
+      "description": "A token of a grammar, `<sce:token name regexp value>` (docs/adr/0163, D2): a regular language whose lexeme one conversion turns into a value.",
+      "properties": {
+        "lower": {
+          "description": "`case=\"ascii-lower\"` on a `text` token: read in either case of its ASCII letters and held in lower case.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "over": {
+          "description": "`over`: the tokens this one wins over where both read one text at one point.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "regexp": {
+          "description": "`regexp`: the token's language, an I-Regexp (RFC 9485).",
+          "type": "string"
+        },
+        "value": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GrammarTokenValue"
+            }
+          ],
+          "description": "`value`: the conversion of a lexeme into the value it binds."
+        }
+      },
+      "required": [
+        "name",
+        "regexp",
+        "value"
+      ],
+      "type": "object"
+    },
+    "GrammarTokenValue": {
+      "description": "How a token's lexeme is turned into a value, and a value printed back (docs/adr/0163, D3).",
+      "oneOf": [
+        {
+          "description": "The lexeme itself, into a `string[N]`.",
+          "enum": [
+            "text"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A decimal numeral, into an integer, printed with no leading zero and a `-` below zero.",
+          "enum": [
+            "decimal"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A hexadecimal numeral of either case, into an integer, printed in lower case with no leading zero and a `-` below zero.",
+          "enum": [
+            "hex"
           ],
           "type": "string"
         }

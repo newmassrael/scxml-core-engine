@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A version as Semantic Versioning 2.0.0 writes it: the major, minor and patch
+  numbers (item 2), the identifiers of a pre-release (item 9) and those of the
+  build metadata (item 10), sixteen of each at most. An empty list is a version
+  with no pre-release, or no build metadata. The record `codec_semver_text.scxml`
+  reads a version's text into; no machine sends `semver.version`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="semver_version"
+       sce:event-name="semver.version">
+  <sce:import kind="union" src="union_semver_identifier.scxml" as="Identifier"/>
+  <datamodel>
+    <data id="major" sce:type="uint64" sce:direction="in"/>
+    <data id="minor" sce:type="uint64" sce:direction="in"/>
+    <data id="patch" sce:type="uint64" sce:direction="in"/>
+    <data id="pre" sce:type="list&lt;union:Identifier&gt;[16]" sce:direction="in"/>
+    <data id="build" sce:type="list&lt;string[64]&gt;[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

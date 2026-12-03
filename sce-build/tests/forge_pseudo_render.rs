@@ -1111,6 +1111,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: false,
+        grammar: None,
     };
 
     let expected = "\
@@ -1220,6 +1221,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: false,
+        grammar: None,
     };
     assert_eq!(
         render(&ForgeDocument::Codec(m)).unwrap(),

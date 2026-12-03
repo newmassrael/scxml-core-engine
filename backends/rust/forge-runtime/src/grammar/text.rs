@@ -27,7 +27,7 @@ use sce_portable_bytes::{ListStorage, SceString};
 use sce_rust_regexp::Tabulation;
 
 pub use super::Step;
-pub use sce_rust_regexp::{StateId, Table};
+pub use sce_rust_regexp::{is_unicode_version, StateId, Table};
 
 /// The number of a terminal of a plan: a token or a literal of the grammar.
 /// The numbers of a plan's terminals, nodes, points and sites are `u32`, which

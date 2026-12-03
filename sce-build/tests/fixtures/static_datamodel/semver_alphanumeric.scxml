@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An alphanumeric identifier of a pre-release (Semantic Versioning 2.0.0, item 9):
+  its text, compared in ASCII order (item 11). The record of the `alphanumeric`
+  case of `union_semver_identifier.scxml`; no machine sends `semver.alphanumeric`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="semver_alphanumeric"
+       sce:event-name="semver.alphanumeric">
+  <datamodel>
+    <data id="text" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

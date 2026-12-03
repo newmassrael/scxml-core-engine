@@ -127,6 +127,7 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
         CodecPlan::Positional(plan) => positional_forms(plan, imports),
         CodecPlan::Cbor(_) => vec!["a CBOR map".to_string()],
         CodecPlan::ContentLine(_) => vec!["a content-line component".to_string()],
+        CodecPlan::Grammar(_) => vec!["a text codec read by a grammar".to_string()],
     }
 }
 

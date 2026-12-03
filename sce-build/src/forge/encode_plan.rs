@@ -48,6 +48,10 @@ pub enum CodecPlan<'m> {
     Cbor(CborPlan<'m>),
     /// One component of content lines.
     ContentLine(ContentLinePlan<'m>),
+    /// A text read and printed by a grammar (docs/adr/0163): its plan is the
+    /// grammar's own ([`crate::forge::grammar::plan`]), and what is shared here
+    /// is where its printer refuses a value (D4).
+    Grammar(Totality),
 }
 
 impl<'m> CodecPlan<'m> {
@@ -59,6 +63,10 @@ impl<'m> CodecPlan<'m> {
             }
             CodecEncoding::Cbor => CodecPlan::Cbor(CborPlan::of(model, imports)),
             CodecEncoding::ContentLine => CodecPlan::ContentLine(ContentLinePlan::of(model)),
+            CodecEncoding::Grammar => CodecPlan::Grammar(codec_totality::analyse(
+                model,
+                &mut codec_totality::Resolved(imports),
+            )),
         }
     }
 
@@ -68,6 +76,7 @@ impl<'m> CodecPlan<'m> {
             CodecPlan::Positional(plan) => &plan.totality,
             CodecPlan::Cbor(plan) => &plan.totality,
             CodecPlan::ContentLine(plan) => &plan.totality,
+            CodecPlan::Grammar(totality) => totality,
         }
     }
 }

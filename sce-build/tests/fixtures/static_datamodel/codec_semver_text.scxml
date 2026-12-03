@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The text of a version, as Semantic Versioning 2.0.0 writes it (docs/adr/0163):
+  `1.4.0-beta.2+build.7` is the version 1.4.0, its pre-release the identifiers
+  `beta` and 2, its build metadata `build` and `7`.
+
+  A number is `0` or digits with no leading zero (items 2 and 9), so `01` is no
+  number, and a number past uint64 is `outOfRange`. An alphanumeric identifier
+  holds a letter or a hyphen (item 9), so the one token `word` and `number`
+  share no text; a pre-release identifier is the case its next token begins. A
+  build identifier is any run of the identifier characters, leading zeros among
+  them (item 10). A pre-release opens with `-` and build metadata with `+`,
+  each with one identifier at least, so `1.0.0-` is refused where it ends.
+
+  The encode refuses a value whose text the grammar does not read: an
+  alphanumeric identifier with no letter or hyphen, and a build identifier that
+  is empty or holds another character (D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="codec_semver_text"
+       sce:encoding="grammar"
+       sce:type="record:Version"
+       sce:encode-may-fail="true">
+  <sce:import kind="event-schema" src="semver_version.scxml" as="Version"/>
+  <sce:import kind="union" src="union_semver_identifier.scxml" as="Identifier"/>
+  <sce:token name="number" regexp="0|[1-9][0-9]*" value="decimal"/>
+  <sce:token name="word" regexp="[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*" value="text"/>
+  <sce:token name="build" regexp="[0-9A-Za-z-]+" value="text"/>
+  <sce:rule name="version" type="record:Version">
+    <sce:field name="major" token="number"/>
+    <sce:literal>.</sce:literal>
+    <sce:field name="minor" token="number"/>
+    <sce:literal>.</sce:literal>
+    <sce:field name="patch" token="number"/>
+    <sce:list field="pre">
+      <sce:prefix>-</sce:prefix>
+      <sce:separator>.</sce:separator>
+      <sce:element rule="identifier"/>
+    </sce:list>
+    <sce:list field="build">
+      <sce:prefix>+</sce:prefix>
+      <sce:separator>.</sce:separator>
+      <sce:element token="build"/>
+    </sce:list>
+  </sce:rule>
+  <sce:rule name="identifier" type="union:Identifier">
+    <sce:cases>
+      <sce:case name="numeric">
+        <sce:field name="number" token="number"/>
+      </sce:case>
+      <sce:case name="alphanumeric">
+        <sce:field name="text" token="word"/>
+      </sce:case>
+    </sce:cases>
+  </sce:rule>
+</scxml>
