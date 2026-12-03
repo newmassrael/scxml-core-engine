@@ -108,3 +108,118 @@ pub trait EveryFormAbstraction {
         true
     }
 }
+
+/// A breach of the contract of the seam `every_form` at a call (docs/adr/0170,
+/// the amendment of order step 6, item 5), which the machine that made the call
+/// raises as `error.seam.contract` or `error.seam.timeout`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EveryFormFault {
+    /// A clause of the operation `operation` that reads only its parameters and
+    /// its result did not hold of the call: `clause` is the clause as the
+    /// document writes it, after `requires` or `ensures`.
+    Contract {
+        operation: &'static str,
+        clause: &'static str,
+    },
+    /// The operation `operation` returned `took_us` microseconds after it was
+    /// called, later than the `within_us` its `<sce:returns within>` allows.
+    Timeout {
+        operation: &'static str,
+        within_us: u64,
+        took_us: u64,
+    },
+}
+
+mod sce_sealed {
+    /// What only [`super::EveryFormCaller`] is, so that no other type answers
+    /// [`super::EveryFormCalls`].
+    pub trait Sealed {}
+}
+
+/// The operations of the seam `every_form` as a machine calls them
+/// (docs/adr/0170, the amendment of order step 6, item 7): every operation, each
+/// checked at the call by [`EveryFormCaller`], its one implementation. An
+/// operation's parameters and result are values; a handle is the world's, and
+/// only a body's own code holds one.
+pub trait EveryFormCalls: sce_sealed::Sealed {
+    /// The operation `tx`, checked at the call: a breach of a clause that reads only its parameters and its result, or a return later than it is due, is a [`EveryFormFault`].
+    fn tx(&mut self, frame: &EveryFormBytes16) -> Result<tx_result::TxResult, EveryFormFault>;
+
+    /// The operation `close`, checked at the call: a breach of a clause that reads only its parameters and its result is a [`EveryFormFault`].
+    fn close(&mut self) -> Result<(), EveryFormFault>;
+}
+
+/// The checked caller of the seam `every_form` (docs/adr/0170, the amendment
+/// of order step 6, items 5 and 7): a body `T` over its world `W`, each call
+/// timed by `clock`, the deployment's clock in microseconds. Before the body runs
+/// it checks each precondition that reads only the parameters, and after, each
+/// postcondition that reads only the parameters and the result, and the time
+/// the call took against the operation's `<sce:returns within>`. A clause that
+/// reads the abstract state or the world is the body's proof's (D4).
+pub struct EveryFormCaller<T, W, C> {
+    body: T,
+    world: W,
+    clock: C,
+}
+
+impl<T, W, C> EveryFormCaller<T, W, C>
+where
+    W: EveryFormWorld,
+    T: EveryForm<W>,
+    C: FnMut() -> u64,
+{
+    /// The caller of `body` over `world`, its calls timed by `clock`.
+    pub fn new(body: T, world: W, clock: C) -> Self {
+        Self { body, world, clock }
+    }
+
+    /// The body the caller calls.
+    pub fn body(&self) -> &T {
+        &self.body
+    }
+
+    /// The world the body calls.
+    pub fn world(&self) -> &W {
+        &self.world
+    }
+
+    /// The body, its world and the clock, given back.
+    pub fn into_parts(self) -> (T, W, C) {
+        (self.body, self.world, self.clock)
+    }
+}
+
+impl<T, W, C> sce_sealed::Sealed for EveryFormCaller<T, W, C>
+where
+    W: EveryFormWorld,
+    T: EveryForm<W>,
+    C: FnMut() -> u64,
+{
+}
+
+#[allow(clippy::nonminimal_bool)]
+impl<T, W, C> EveryFormCalls for EveryFormCaller<T, W, C>
+where
+    W: EveryFormWorld,
+    T: EveryForm<W>,
+    C: FnMut() -> u64,
+{
+    fn tx(&mut self, frame: &EveryFormBytes16) -> Result<tx_result::TxResult, EveryFormFault> {
+        let sce_started = (self.clock)();
+        let result = self.body.tx(&mut self.world, frame);
+        let sce_took = (self.clock)().saturating_sub(sce_started);
+        if sce_took > 250 {
+            return Err(EveryFormFault::Timeout {
+                operation: "tx",
+                within_us: 250,
+                took_us: sce_took,
+            });
+        }
+        Ok(result)
+    }
+
+    fn close(&mut self) -> Result<(), EveryFormFault> {
+        self.body.close(&mut self.world);
+        Ok(())
+    }
+}

@@ -107,10 +107,10 @@ mod sce_sealed {
 }
 
 /// The operations of the seam `link_tx` as a machine calls them
-/// (docs/adr/0170, the amendment of order step 6, item 7): each operation whose
-/// parameters and result are values, checked at the call by
-/// [`LinkTxCaller`], its one implementation. An operation over a handle is
-/// not one: a handle is the world's, and only a body's own code holds one.
+/// (docs/adr/0170, the amendment of order step 6, item 7): every operation, each
+/// checked at the call by [`LinkTxCaller`], its one implementation. An
+/// operation's parameters and result are values; a handle is the world's, and
+/// only a body's own code holds one.
 pub trait LinkTxCalls: sce_sealed::Sealed {
     /// The operation `tx`, checked at the call: a breach of a clause that reads only its parameters and its result is a [`LinkTxFault`].
     fn tx(&mut self, frame: &LinkTxBytes64) -> Result<tx_result::TxResult, LinkTxFault>;

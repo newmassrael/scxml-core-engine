@@ -77,3 +77,100 @@ pub trait LinkTxAbstraction {
         true
     }
 }
+
+/// A breach of the contract of the seam `link_tx` at a call (docs/adr/0170,
+/// the amendment of order step 6, item 5), which the machine that made the call
+/// raises as `error.seam.contract` or `error.seam.timeout`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTxFault {
+    /// A clause of the operation `operation` that reads only its parameters and
+    /// its result did not hold of the call: `clause` is the clause as the
+    /// document writes it, after `requires` or `ensures`.
+    Contract {
+        operation: &'static str,
+        clause: &'static str,
+    },
+    /// The operation `operation` returned `took_us` microseconds after it was
+    /// called, later than the `within_us` its `<sce:returns within>` allows.
+    Timeout {
+        operation: &'static str,
+        within_us: u64,
+        took_us: u64,
+    },
+}
+
+mod sce_sealed {
+    /// What only [`super::LinkTxCaller`] is, so that no other type answers
+    /// [`super::LinkTxCalls`].
+    pub trait Sealed {}
+}
+
+/// The operations of the seam `link_tx` as a machine calls them
+/// (docs/adr/0170, the amendment of order step 6, item 7): every operation, each
+/// checked at the call by [`LinkTxCaller`], its one implementation. An
+/// operation's parameters and result are values; a handle is the world's, and
+/// only a body's own code holds one.
+pub trait LinkTxCalls: sce_sealed::Sealed {
+    /// The operation `tx`, checked at the call: a breach of a clause that reads only its parameters and its result is a [`LinkTxFault`].
+    fn tx(&mut self, frame: &LinkTxBytes64) -> Result<tx_result::TxResult, LinkTxFault>;
+}
+
+/// The checked caller of the seam `link_tx` (docs/adr/0170, the amendment
+/// of order step 6, items 5 and 7): a body `T` over its world `W`, each call
+/// timed by `clock`, the deployment's clock in microseconds. Before the body runs
+/// it checks each precondition that reads only the parameters, and after, each
+/// postcondition that reads only the parameters and the result, and the time
+/// the call took against the operation's `<sce:returns within>`. A clause that
+/// reads the abstract state or the world is the body's proof's (D4).
+pub struct LinkTxCaller<T, W, C> {
+    body: T,
+    world: W,
+    clock: C,
+}
+
+impl<T, W, C> LinkTxCaller<T, W, C>
+where
+    W: LinkTxWorld,
+    T: LinkTx<W>,
+    C: FnMut() -> u64,
+{
+    /// The caller of `body` over `world`, its calls timed by `clock`.
+    pub fn new(body: T, world: W, clock: C) -> Self {
+        Self { body, world, clock }
+    }
+
+    /// The body the caller calls.
+    pub fn body(&self) -> &T {
+        &self.body
+    }
+
+    /// The world the body calls.
+    pub fn world(&self) -> &W {
+        &self.world
+    }
+
+    /// The body, its world and the clock, given back.
+    pub fn into_parts(self) -> (T, W, C) {
+        (self.body, self.world, self.clock)
+    }
+}
+
+impl<T, W, C> sce_sealed::Sealed for LinkTxCaller<T, W, C>
+where
+    W: LinkTxWorld,
+    T: LinkTx<W>,
+    C: FnMut() -> u64,
+{
+}
+
+#[allow(clippy::nonminimal_bool)]
+impl<T, W, C> LinkTxCalls for LinkTxCaller<T, W, C>
+where
+    W: LinkTxWorld,
+    T: LinkTx<W>,
+    C: FnMut() -> u64,
+{
+    fn tx(&mut self, frame: &LinkTxBytes64) -> Result<tx_result::TxResult, LinkTxFault> {
+        Ok(self.body.tx(&mut self.world, frame))
+    }
+}
