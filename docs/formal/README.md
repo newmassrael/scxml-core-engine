@@ -309,10 +309,11 @@ configuration gives no table.
 
 ## Running them
 
-`sce-codegen formal models --manifest docs/formal/models.json` (`--only <module>` for one, `--shard k/N` for a part)
-checks every model as `models.json` declares it, with the TLC the judge pins by digest
-(`sce-build/src/formal/toolchain.json`, printed by `sce-codegen formal toolchain`), run on the Java runtime pinned with it
-(Eclipse Temurin's JRE 21, run by its path and never a `java` a search path finds). `sce-codegen formal install` fetches
+`sce-codegen formal models --manifest docs/formal/models.json` (`--only <module>` for one, `--shard k/N` for a part,
+`--units runs` or `--units symbolic` for one kind of unit) checks every model as `models.json` declares it, with the
+TLC the judge pins by digest (`sce-build/src/formal/toolchain.json`, printed by `sce-codegen formal toolchain`), run on
+the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and never a `java` a search path finds).
+`sce-codegen formal install` fetches
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
 one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13), which no gate runs yet. Exit 1 (`formal/declaration`,
 `formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
@@ -337,10 +338,15 @@ refused as a measurement nothing reads. The count of states less one bounds the 
 it is loose by as many steps as the graph is wide, and at 16, 18 and 12 steps Apalache ran about 40 minutes or more on
 each W3C flat module. A symbolic run is a unit of its own in
 `--shard`, named `<configuration> [symbolic]`, and a run with no recorded depth is a failure, never a search of a
-guessed length. Apalache types the value a configuration gives a constant by the
-value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is given to it as the
-predicate it starts from (`--cinit`), written by the judge in a module that extends the one checked, where the
-constant's own type types it. A constant the configuration gives by a definition (`Kind <- DocKind`) is given in that
+guessed length. Its cost is the SMT solver's at its bound, not its run's count of states (about 95 minutes for
+`W3CTest388Flat` at 8 steps, measured 2026-12-04 on one core), so the symbolic runs are judged apart: the gate
+`formal-models` judges `models.json` with `--units runs`, the TLC search that records each depth among them, and the
+gate `formal-symbolic` with `--units symbolic`, one job of `formal-models.yml` per symbolic run, each reading the
+depth its run records (docs/adr/0156, D17, item 15 of step 2a). Apalache types the value a configuration gives a
+constant by the value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is
+given to it as the predicate it starts from (`--cinit`), written by the judge in a module that extends the one
+checked, where the constant's own type types it. A constant the configuration gives by a definition
+(`Kind <- DocKind`) is given in that
 predicate too (`Kind = DocKind`), and since a definition may read any constant and the predicate reads only what it
 assigns, a configuration that gives one gives there every constant whose value holds no model value. A model value is
 named by no module, so a constant that holds one stays in the configuration, and one beside a definition is refused by
