@@ -224,7 +224,7 @@
         let actual = {{ call }}
             .expect("{{ f.name }}: a case within the declared bound");
 {% endif %}
-        assert_eq!(actual.as_str(), &*expected, "{{ f.name }}");
+        assert_eq!(actual.as_str(), expected, "{{ f.name }}");
 {% elif f.output.type == "bytes" %}
         let expected = {{ "case[\"expected\"]" | rust_unmarshal("bytes") }};
 {% if not f.may_fail %}
