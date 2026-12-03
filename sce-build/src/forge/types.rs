@@ -564,6 +564,17 @@ impl InferredType {
         matches!(self, Self::Optional(_))
     }
 
+    /// Whether this is a buffer an algorithm's body is building, of bytes, of
+    /// a list's elements or of a text (SCE_FORGE.md §4.12; docs/adr/0184, D3):
+    /// the body's own storage, read back where its kind allows and returned by
+    /// name, and no value.
+    pub fn is_buffer(self) -> bool {
+        matches!(
+            self,
+            Self::BytesBuffer | Self::ListBuffer(_) | Self::TextBuffer
+        )
+    }
+
     /// Whether a value of this type is what an append to a text buffer takes
     /// as a code point (docs/adr/0184, D3): an unsigned integer of at most 32
     /// bits, or an integer literal. The one rule the append's type is judged

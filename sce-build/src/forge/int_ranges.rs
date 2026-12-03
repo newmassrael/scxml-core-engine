@@ -609,12 +609,15 @@ impl Analysis<'_, '_> {
                 expr,
                 expr_spelling,
             } => {
-                // A text buffer is returned by its name, which is no value
-                // (docs/adr/0184, D3): there is nothing in it to judge.
-                if let Some(e) = expr
-                    .as_deref()
-                    .filter(|e| self.declared_type(e.trim()) != Some(InferredType::TextBuffer))
-                {
+                // A buffer is returned by its name, which is no value
+                // (SCE_FORGE.md §4.12; docs/adr/0184, D3): there is nothing in it
+                // to judge, and the typed pipeline, which refuses a buffer used
+                // as a value, would leave the whole body unjudged.
+                if let Some(e) = expr.as_deref().filter(|e| {
+                    !self
+                        .declared_type(e.trim())
+                        .is_some_and(InferredType::is_buffer)
+                }) {
                     self.stored(e, expr_spelling.as_ref(), env, self.ret);
                 }
                 *env = Env::dead();
@@ -2201,6 +2204,36 @@ mod tests {
             kinds(&[append("cp")]),
             vec![("cp".to_string(), HazardKind::NotAScalarValue)]
         );
+    }
+
+    /// A buffer is returned by its name (SCE_FORGE.md §4.12; docs/adr/0184,
+    /// D3): the return reads no value, and the body around it is judged, so an
+    /// overflow in a body that returns its byte, list or text buffer is found
+    /// and not left unjudged as a body the typed pipeline refuses.
+    #[test]
+    fn a_body_that_returns_its_buffer_is_judged() {
+        let int64 =
+            crate::forge::types::ListElem::of(&SceType::Int64).expect("int64 is a list element");
+        for buffer in [
+            InferredType::BytesBuffer,
+            InferredType::ListBuffer(int64),
+            InferredType::TextBuffer,
+        ] {
+            let mut ctx = TypeCtx::new();
+            ctx.insert_var("x", InferredType::from_sce_type(&SceType::Uint8));
+            ctx.insert_var("y", InferredType::from_sce_type(&SceType::Uint8));
+            ctx.insert_var("out", buffer);
+            let params = vec![("x".to_string(), u8t())];
+            let body = [var("y", u8t(), "x + 1"), ret("out")];
+            let found = hazards(&params, None, &body, &ctx, &BTreeMap::new())
+                .unwrap_or_else(|| panic!("a body that returns its {buffer:?} is judged"));
+            assert!(
+                found
+                    .iter()
+                    .any(|h| h.expr == "x + 1" && h.kind == HazardKind::Overflow),
+                "{buffer:?}: {found:?}"
+            );
+        }
     }
 
     /// `n = len(data)` carries the length to a guard on `n`, and a loop below

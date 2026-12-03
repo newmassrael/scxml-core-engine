@@ -2453,12 +2453,8 @@ fn reject_buffers_as_values(
     ctx: &TypeCtx<'_>,
     source: &str,
 ) -> Result<(), Refusal> {
-    let is_buffer = |node: &TypedExpr| {
-        matches!(
-            node.ty,
-            InferredType::BytesBuffer | InferredType::ListBuffer(_) | InferredType::TextBuffer
-        ) && matches!(node.kind, ExprKind::Ident(_))
-    };
+    let is_buffer =
+        |node: &TypedExpr| node.ty.is_buffer() && matches!(node.kind, ExprKind::Ident(_));
     match &expr.kind {
         // A text buffer is read back by `len(out)` alone: a byte of a text is
         // no part of the text (docs/adr/0184, D3).
