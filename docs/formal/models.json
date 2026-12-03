@@ -1042,6 +1042,13 @@
           "invariant": "NeverFails",
           "without": "RunToCompletion",
           "promise": "broken"
+        },
+        {
+          "config": "W3CTest388_no_capacity.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a queue of no slot (QueueCapacity <- NoCapacity), which the first event put on it passes",
+          "promise": "broken"
         }
       ]
     },
@@ -1128,6 +1135,13 @@
           "invariant": "NeverFails",
           "without": "RunToCompletion",
           "promise": "broken"
+        },
+        {
+          "config": "W3CTest570_no_capacity.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a queue of no slot (QueueCapacity <- NoCapacity), which the first event put on it passes",
+          "promise": "broken"
         }
       ]
     },
@@ -1197,6 +1211,13 @@
           "expect": "violates",
           "invariant": "NeverFails",
           "without": "RunToCompletion",
+          "promise": "broken"
+        },
+        {
+          "config": "W3CTest403c_no_capacity.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a queue of no slot (QueueCapacity <- NoCapacity), which the first event put on it passes",
           "promise": "broken"
         }
       ]

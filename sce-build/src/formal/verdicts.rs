@@ -55,6 +55,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::document_flat::NO_OVERFLOW;
 use super::document_model::SEMANTICS_MODULES;
 use super::models::Report;
 use super::properties::{
@@ -901,13 +902,15 @@ impl Runner<'_> {
         })
     }
 
-    /// One run of `spec` checking `check`.
+    /// One run of `spec` checking `check`, refused where it passed a
+    /// queue's capacity ([`overflowed`]).
     fn run(&self, spec: Spec, check: Check<'_>) -> Result<tlc::Answer, FormalError> {
         self.run_module(&self.written.module, spec, check)
     }
 
     /// One run of `spec` checking `check` over `module`, a module staged
-    /// beside the properties module that extends it.
+    /// beside the properties module that extends it, refused where it passed
+    /// a queue's capacity ([`overflowed`]).
     pub(super) fn run_module(
         &self,
         module: &str,
@@ -915,7 +918,7 @@ impl Runner<'_> {
         check: Check<'_>,
     ) -> Result<tlc::Answer, FormalError> {
         let config_name = format!("{module}.cfg");
-        tlc::run(&tlc::Run {
+        let answer = tlc::run(&tlc::Run {
             tools: self.tools,
             sources: self.sources,
             module,
@@ -924,7 +927,11 @@ impl Runner<'_> {
             extra: &[],
             resources: self.resources,
             write_graph: false,
-        })
+        })?;
+        match overflowed(module, &answer) {
+            Some(refused) => Err(refused),
+            None => Ok(answer),
+        }
     }
 
     /// What the run that judges `operator` as `judged` says of it, with the
@@ -1091,6 +1098,27 @@ fn account(output: &str) -> String {
     shown[start..].to_string()
 }
 
+/// Why a run of `module` is refused where TLC found that it gave a queue
+/// more events than the capacity the machine's flat module holds
+/// (`NoOverflow`, which every run checks, docs/adr/0156, D17): past it the
+/// queue is no longer Appendix D's, so the run says nothing of what it
+/// checked, and no lane could replay its last step. None where TLC found no
+/// such state.
+fn overflowed(module: &str, answer: &tlc::Answer) -> Option<FormalError> {
+    tlc::violated_invariants(&answer.output)
+        .iter()
+        .any(|name| name == NO_OVERFLOW)
+        .then(|| FormalError::Verdict {
+            manifest: module.to_string(),
+            runs: 1,
+            failures: vec![format!(
+                "a run gives a queue more events than the capacity the model holds, past \
+                 which the model is not Appendix D's: {}",
+                account(&answer.output)
+            )],
+        })
+}
+
 /// Why a run judged nothing: what it was to decide, TLC's status, and the end
 /// of what it printed.
 pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
@@ -1102,6 +1130,48 @@ pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run that passes a queue's capacity is refused by name, whatever it
+    /// checked, and one that breaks only what it checked is not. Turns red if
+    /// a violation of `NoOverflow` is read as one of the property the run
+    /// checked, or another invariant's violation as a queue passed.
+    #[test]
+    fn a_run_that_passes_a_capacity_is_refused() {
+        let answer = |output: &str| tlc::Answer {
+            status: tlc::SAFETY,
+            output: output.to_string(),
+            graph: None,
+        };
+        let passed = answer(
+            "Error: Invariant NoOverflow is violated.\nError: The behavior up to this point is:\n",
+        );
+        match overflowed("turnstileProperties", &passed) {
+            Some(FormalError::Verdict {
+                manifest,
+                runs,
+                failures,
+            }) => {
+                assert_eq!(manifest, "turnstileProperties");
+                assert_eq!(runs, 1);
+                assert_eq!(failures.len(), 1, "{failures:?}");
+                assert!(
+                    failures[0].contains("more events than the capacity the model holds")
+                        && failures[0].contains("Invariant NoOverflow is violated"),
+                    "{failures:?}"
+                );
+            }
+            other => panic!("expected formal/verdict, got {other:?}"),
+        }
+        for output in [
+            "Error: Invariant Guarantee1 is violated.\n",
+            "Model checking completed. No error has been found.\n",
+        ] {
+            assert!(
+                overflowed("turnstileProperties", &answer(output)).is_none(),
+                "{output}"
+            );
+        }
+    }
 
     /// One change of a valid record the schema must refuse, by what it breaks.
     type Mutation = (&'static str, fn(&mut serde_json::Value));

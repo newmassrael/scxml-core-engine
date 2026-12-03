@@ -39,7 +39,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value as Json;
 
-use super::document_flat::ACTIVE;
+use super::document_flat::{ACTIVE, NO_OVERFLOW};
 use super::document_jani::{self, Action, Encoding, Environment, JaniModel, NO_OUTCOME};
 use super::document_model;
 use super::models::{self, files_with, listed, unknown_keys, Report};
@@ -586,6 +586,17 @@ fn generated(dir: &Path, decl: &ModelDecl) -> Result<Result<JaniModel, String>, 
     }
 }
 
+/// The configuration TLC writes the graph of a document's module under: the
+/// constants of the model's own configuration, and that no queue is given
+/// more events than its capacity (docs/adr/0156, D17), so that a graph that
+/// passes one, whose states are no longer Appendix D's, is never written.
+fn graph_config(config_text: &str) -> String {
+    format!(
+        "SPECIFICATION Spec\n{}INVARIANT\n    {NO_OVERFLOW}\nCHECK_DEADLOCK FALSE\n",
+        models::constants_config(config_text)
+    )
+}
+
 /// D4.1 for one model: Storm's space of it, once its graph is the TLA+
 /// module's; or why one of the two could not be had, or how they differ.
 fn same_graph(
@@ -608,10 +619,7 @@ fn same_graph(
         ),
         None => (decl.module.as_str(), &[][..], read_config.as_str()),
     };
-    let dump = format!(
-        "SPECIFICATION Spec\n{}CHECK_DEADLOCK FALSE\n",
-        models::constants_config(config_text)
-    );
+    let dump = graph_config(config_text);
     let answer = tlc::run(&tlc::Run {
         tools: tools.tlc,
         sources: dir,
@@ -826,6 +834,21 @@ mod tests {
     use super::*;
     use crate::parser::SCXMLParser;
     use serde_json::json;
+
+    /// The graph of a document's module is written under the constants of
+    /// the model's configuration alone, checking that no queue passes its
+    /// capacity. Turns red if a graph may hold states past a capacity, or is
+    /// written under what the configuration checks.
+    #[test]
+    fn the_graph_is_written_where_no_queue_passes_its_capacity() {
+        let config = "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\n\
+                      INVARIANTS\n    LegalConfiguration\nPROPERTIES\n    Refines\nCHECK_DEADLOCK FALSE\n";
+        assert_eq!(
+            graph_config(config),
+            "SPECIFICATION Spec\nCONSTANTS\nRoot = \"scxml\"\nMaxOutside = 0\n\
+             INVARIANT\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"
+        );
+    }
 
     const DELAYED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
             datamodel="null" initial="a">
