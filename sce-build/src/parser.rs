@@ -4127,6 +4127,10 @@ impl SCXMLParser {
             // documents above are (docs/adr/0087, section 3.1, item 6).
             model.imported_text_templates =
                 crate::forge::text_template::resolve(&model, dir, diag_label)?;
+            // The text codecs the document's lifts read a text by, each with the
+            // plan of its grammar (docs/adr/0163, D12), held to its checks here
+            // where it is imported.
+            model.imported_text_codecs = crate::forge::text_lift::resolve(&model, dir, diag_label)?;
             // A schema's enum field holds the enum document the schema imports,
             // whatever this document imports under the alias the schema writes:
             // renamed here to this document's name for that enum, once, before
@@ -5942,7 +5946,8 @@ impl SCXMLParser {
                 action.location = child.attribute("location").unwrap_or("").to_string();
             }
             // docs/adr/0087, section 2.1: read a text the statechart holds into a
-            // record of an imported event schema, or keep why it is not one in a
+            // record of an imported event schema, or by the grammar of an imported
+            // text codec (docs/adr/0163, D12), or keep why it is not one in a
             // refusal record. Which names it reads and writes, and whether each
             // is of the type the statement needs, is judged with the rest of the
             // typed scope ([`crate::forge::static_datamodel`]).
@@ -5966,8 +5971,27 @@ impl SCXMLParser {
                 action.action_type = "sce_lift".to_string();
                 action.lift_text = child.attribute("text").unwrap_or("").to_string();
                 action.lift_schema = child.attribute("schema").unwrap_or("").to_string();
+                action.lift_codec = child.attribute("codec").unwrap_or("").to_string();
                 action.location = child.attribute("location").unwrap_or("").to_string();
                 action.lift_refusal = child.attribute("refusal").unwrap_or("").to_string();
+                // A text is read one way: as JSON into a record of a schema, or
+                // by the grammar of a text codec (docs/adr/0163, D12). The
+                // grammar the XSD is written in cannot say "one of two
+                // attributes", so the parser says it.
+                if child.attribute("schema").is_some() && child.attribute("codec").is_some() {
+                    return Err(crate::forge::parser::located(
+                        child,
+                        source_name,
+                        crate::forge::error::ValidationError::AttributeRuleViolated {
+                            element: "<sce:lift>".to_string(),
+                            attr: "codec".to_string(),
+                            value: action.lift_codec.clone(),
+                            rule: "one of `schema` and `codec`: a lift reads its text as the JSON \
+                                   of a schema or by the grammar of a text codec, not both"
+                                .to_string(),
+                        },
+                    ));
+                }
             }
             // docs/adr/0185, D1: print a value the statechart holds as the JSON
             // text of an imported schema into a text place, or keep why it could

@@ -147,12 +147,16 @@
         "label": {
           "type": "string"
         },
+        "lift_codec": {
+          "description": "`<sce:lift codec>` (docs/adr/0163, D12): the alias of the imported text codec (`sce:encoding=\"grammar\"`) whose grammar reads the text, in place of [`Self::lift_schema`]. Empty on a lift by schema and on every other action.",
+          "type": "string"
+        },
         "lift_refusal": {
           "description": "`<sce:lift refusal>`: the variable of `optional<record:L>`, `L` the document `sce:std/lift/refusal.scxml`, that holds why the text was refused, and is absent after a text that was read. Empty on every other action.",
           "type": "string"
         },
         "lift_schema": {
-          "description": "`<sce:lift schema>`: the alias of the imported event schema whose record the text is read as. Empty on every other action.",
+          "description": "`<sce:lift schema>`: the alias of the imported event schema whose record the text is read as. Empty on a lift by a text codec ([`Self::lift_codec`]) and on every other action.",
           "type": "string"
         },
         "lift_text": {

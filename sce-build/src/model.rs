@@ -876,9 +876,15 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lift_text: String,
     /// `<sce:lift schema>`: the alias of the imported event schema whose record
-    /// the text is read as. Empty on every other action.
+    /// the text is read as. Empty on a lift by a text codec
+    /// ([`Self::lift_codec`]) and on every other action.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lift_schema: String,
+    /// `<sce:lift codec>` (docs/adr/0163, D12): the alias of the imported text
+    /// codec (`sce:encoding="grammar"`) whose grammar reads the text, in place of
+    /// [`Self::lift_schema`]. Empty on a lift by schema and on every other action.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lift_codec: String,
     /// `<sce:lift refusal>`: the variable of `optional<record:L>`, `L` the
     /// document `sce:std/lift/refusal.scxml`, that holds why the text was
     /// refused, and is absent after a text that was read. Empty on every other
@@ -1297,7 +1303,13 @@ impl Action {
             "sce_clear" => &["location"],
             "sce_put" => &["location", "key", "expr", "outcome"],
             "sce_remove" => &["location", "key", "expr", "outcome"],
-            "sce_lift" => &["lift_text", "lift_schema", "location", "lift_refusal"],
+            "sce_lift" => &[
+                "lift_text",
+                "lift_schema",
+                "lift_codec",
+                "location",
+                "lift_refusal",
+            ],
             "sce_print" => &["expr", "print_schema", "location", "print_refusal"],
             "sce_render" => &["render_template", "location", "render_sets"],
             "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => &["test_statement"],
@@ -4880,6 +4892,15 @@ pub struct SCXMLModel {
     #[serde(skip)]
     pub imported_text_templates:
         std::collections::BTreeMap<String, crate::forge::text_template::ImportedTextTemplate>,
+    /// The text codecs (`sce:encoding="grammar"`) the document's
+    /// `<sce:lift codec>`s read a text by, by alias, each with the plan of its
+    /// grammar and the scope its document names its types in (docs/adr/0163,
+    /// D12). Resolved where the document is parsed
+    /// ([`crate::forge::text_lift::resolve`]); empty without sibling files and
+    /// not serialized.
+    #[serde(skip)]
+    pub imported_text_codecs:
+        std::collections::BTreeMap<String, crate::forge::text_lift::ImportedTextCodec>,
     /// The enums a field of an imported schema holds that the document does not
     /// import itself, each under the name the document holds it by, which its
     /// text cannot write (docs/adr/0054). A schema's enum field names the enum

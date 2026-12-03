@@ -964,8 +964,15 @@ fn same_document(identity: &str, name: &str, other_identity: &str, other_name: &
 }
 
 /// Whether `a`, named in `a_scope`, and `b`, named in `b_scope`, are one
-/// record, union or enum.
-fn same_type(a: &ValueType, a_scope: &TypeScope, b: &ValueType, b_scope: &TypeScope) -> bool {
+/// record, union or enum: what a binding is held to here, and the variable a
+/// `<sce:lift codec>` writes is held to where the statechart is judged
+/// (docs/adr/0163, D12).
+pub(crate) fn same_type(
+    a: &ValueType,
+    a_scope: &TypeScope,
+    b: &ValueType,
+    b_scope: &TypeScope,
+) -> bool {
     match (shape(a, a_scope), shape(b, b_scope)) {
         (Some(Shape::Record(x)), Some(Shape::Record(y))) => {
             same_document(&x.identity, &x.name, &y.identity, &y.name)
