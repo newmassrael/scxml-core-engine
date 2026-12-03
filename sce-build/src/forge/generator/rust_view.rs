@@ -120,9 +120,10 @@ pub(super) fn hook_name(type_name: &str) -> String {
     format!("{type_name}Hook")
 }
 
-/// The hook trait of the codec imported as `imp`, as a path a module of the set names it by.
+/// The hook trait of the codec imported as `imp`, as a path a module of the set names it by:
+/// through the module of the codec's unit ([`ImportContext::module`]).
 pub(super) fn hook_path(imp: &ImportContext) -> String {
-    format!("super::{}::{}", imp.namespace, hook_name(&imp.type_name))
+    format!("{}::{}", imp.module, hook_name(&imp.type_name))
 }
 
 /// `bound`, added to `bounds` where it is not there already.
@@ -190,7 +191,7 @@ pub(super) fn hook_item(
         } else {
             ""
         };
-        let entry = format!("super::{}::{}View{lifetime}", imp.namespace, imp.type_name);
+        let entry = format!("{}::{}View{lifetime}", imp.module, imp.type_name);
         push_once(
             &mut bounds,
             format!("{RUNTIME_CODEC}::ChainHook<'f, {entry}>"),

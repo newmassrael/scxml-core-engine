@@ -764,9 +764,15 @@ fn read_of(
                 Some(reference) => Some(Counted::of(m, reference)?),
                 None => None,
             };
+            let body = held_type(imports, alias, stated).ok_or_else(|| {
+                NotATable(format!(
+                    "the field `{}` holds `{alias}`, which names no codec it imports",
+                    f.id
+                ))
+            })?;
             Ok((
                 RowRead::Nested {
-                    table: format!("<{inner} as {RUNTIME_TABLE}::TableType>::TABLE"),
+                    table: format!("<{body} as {RUNTIME_TABLE}::TableType>::TABLE"),
                 },
                 counted,
             ))
@@ -866,8 +872,8 @@ fn list_entry(
         m,
         imports,
         plan,
-        l,
         f,
+        ..
     } = at;
     let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
     if !rust_source::list_laws(&plan.roles, &f.id).is_empty() {
@@ -888,33 +894,43 @@ fn list_entry(
             f.id
         )));
     }
-    let no_entry = |e: ForgeError| NotATable(format!("the list `{}` has no entry type: {e}", f.id));
     // The owned type holds its entries owned, in the list its profile states;
     // a view holds them as the span of the frame they were read from, each
     // read again as its entry's view.
-    let (entry, held) = match stated {
+    let entry = held_type(imports, alias, stated).ok_or_else(|| {
+        NotATable(format!(
+            "the list `{}` holds `{alias}`, which names no codec it imports",
+            f.id
+        ))
+    })?;
+    let held = match stated {
         TypeStated::Owned => {
-            let (entry, _) =
-                rust_owned_list_entry(f, &m.name, imports, l, false).map_err(no_entry)?;
             let tag = rust_storage_tag(&m.name, &f.id);
-            (
-                entry,
-                format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST"),
-            )
+            format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST")
         }
-        TypeStated::View(_) => {
-            let body =
-                resolve_repeat_body_type(&m.name, alias, imports, l.lang).map_err(no_entry)?;
-            (
-                rust_view::view_type(imports, alias, &body),
-                format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD"),
-            )
-        }
+        TypeStated::View(_) => format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD"),
     };
     Ok((
         format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
         held,
     ))
+}
+
+/// The type of the value of the codec imported as `alias`, as the type
+/// `stated` holds it, named through the module of that codec's unit
+/// ([`ImportContext::module`]): a row names the table of a codec it holds,
+/// an embedded body, a list's or a chain's entry or an arm's body, by this
+/// path, whichever unit the codec is in, so no row needs a line that brings
+/// the type in. `None` where no codec is imported as `alias`.
+fn held_type(imports: &[ImportContext], alias: &str, stated: &TypeStated<'_>) -> Option<String> {
+    let import = imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == "codec")?;
+    let ty = match stated {
+        TypeStated::Owned => rust_held_entry(imports, alias, &import.type_name),
+        TypeStated::View(_) => rust_view::view_type(imports, alias, &import.type_name),
+    };
+    Some(format!("{}::{ty}", import.module))
 }
 
 /// Whether the codec imported as `alias` is a body its caller's tag
@@ -1117,16 +1133,15 @@ fn variant_of(
                 "{named} holds `{held}`, a body its caller's tag dispatches, with a tag no row hands it"
             ));
         }
-        let body =
-            resolve_variant_arm_body_type(&m.name, held, imports, crate::generator::Language::Rust)
-                .map_err(|e| NotATable(format!("{named} has no body type: {e}")))?;
+        let body = held_type(imports, held, stated).ok_or_else(|| {
+            NotATable(format!(
+                "{named} holds `{held}`, which names no codec it imports"
+            ))
+        })?;
         arms.push(ArmOf {
             tag: arm.tag,
             feature: arm.feature.map(str::to_string),
-            body: match stated {
-                TypeStated::Owned => rust_held_entry(imports, held, &body),
-                TypeStated::View(_) => rust_view::view_type(imports, held, &body),
-            },
+            body,
             handed,
         });
     }
@@ -1708,7 +1723,7 @@ mod tests {
         assert!(!owned.rows[0].contains(".deriving("), "{}", owned.rows[0]);
         assert!(
             owned.rows[1].contains(&format!(
-                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, admit: None, entry: <Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
+                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, admit: None, entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
             )),
             "{}",
             owned.rows[1]
@@ -1731,7 +1746,7 @@ mod tests {
         assert_eq!(view.rows[0], owned.rows[0]);
         assert!(
             view.rows[1].contains(&format!(
-                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), entry: <EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
+                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), entry: <super::entry::EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
             )),
             "{}",
             view.rows[1]
@@ -1835,14 +1850,14 @@ mod tests {
         assert_eq!(owned.consts.len(), 5);
         assert!(
             owned.consts[0].ends_with(&format!(
-                "const LAYOUT_ARM_0: {t}::ArmBody = {t}::ArmBody::Built({t}::BuiltArm {{ discriminant: 0, at: {arms_at}, table: <Pick as {t}::TableType>::TABLE, inputs: &[] }});"
+                "const LAYOUT_ARM_0: {t}::ArmBody = {t}::ArmBody::Built({t}::BuiltArm {{ discriminant: 0, at: {arms_at}, table: <super::pick::Pick as {t}::TableType>::TABLE, inputs: &[] }});"
             )),
             "{}",
             owned.consts[0]
         );
         assert!(
             owned.consts[2].ends_with(&format!(
-                "const LAYOUT_ARM_DEFAULT: {t}::ArmBody = {t}::ArmBody::Built({t}::BuiltArm {{ discriminant: 2, at: {arms_at} + ::core::mem::size_of::<CodecLaidUnknownTag>().next_multiple_of(::core::mem::align_of::<Num>()), table: <Num as {t}::TableType>::TABLE, inputs: &[] }});"
+                "const LAYOUT_ARM_DEFAULT: {t}::ArmBody = {t}::ArmBody::Built({t}::BuiltArm {{ discriminant: 2, at: {arms_at} + ::core::mem::size_of::<CodecLaidUnknownTag>().next_multiple_of(::core::mem::align_of::<super::num::Num>()), table: <super::num::Num as {t}::TableType>::TABLE, inputs: &[] }});"
             )),
             "{}",
             owned.consts[2]
@@ -1867,7 +1882,7 @@ mod tests {
         assert_eq!(view.places[1].ty, "CodecLaidViewVariant");
         assert!(
             view.consts[0].contains(&format!(
-                "at: ::core::mem::align_of::<CodecLaidViewVariant>(), table: <PickView as {t}::TableType>::TABLE"
+                "at: ::core::mem::align_of::<CodecLaidViewVariant>(), table: <super::pick::PickView as {t}::TableType>::TABLE"
             )),
             "{}",
             view.consts[0]
@@ -2008,6 +2023,103 @@ mod tests {
                     .into()
             ))
         );
+    }
+
+    /// Every row and constant that names the table of a codec it holds names
+    /// that codec's type through the module of its unit, the codec being in
+    /// another unit than the one the table is printed in: an embedded body, a
+    /// list's entry, a chain's entry and each arm's body, in the owned type's
+    /// table and in the view's. A type named bare is in scope only where a line
+    /// brings it in, which no row asks for.
+    #[test]
+    fn a_row_names_a_held_codec_through_the_module_of_its_unit() {
+        let t = RUNTIME_TABLE;
+        let held_names = |layout: &Layout| -> Vec<String> {
+            let text = layout
+                .rows
+                .iter()
+                .chain(&layout.consts)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n");
+            text.match_indices(&format!(" as {t}::TableType>::TABLE"))
+                .map(|(at, _)| {
+                    let head = &text[..at];
+                    head[head.rfind('<').map_or(0, |open| open + 1)..].to_string()
+                })
+                .collect()
+        };
+        let body = r#"
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="n" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:embed id="head" type="num" sce:byte="2"/>
+    <sce:repeat id="items" type="pick" sce:byte="3" count="n" max-count="4"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x01" type="num"/>
+      <sce:arm value="0x02" type="pick"/>
+      <sce:default type="num"/>
+    </sce:variant>"#;
+        let held = model_of(ARM_IMPORTS, body);
+        let imports = arm_imports(false);
+        let owned = lower(&held, &imports).expect("a table states the codec");
+        let declared = |id: &str| -> Option<String> {
+            Some(match id {
+                "kind" | "n" => "u8".to_string(),
+                "head" => "NumView".to_string(),
+                "items" => "Items".to_string(),
+                _ => return None,
+            })
+        };
+        let view = lower_view(&held, &imports, &declared).expect("a table states the view");
+        let entry = codec_named("entry", "", ENTRY);
+        let chained = model_of(IMPORT, CHAIN);
+        let chain_imports = [entry_import("entry", entry.fields)];
+        let chain_owned = lower(&chained, &chain_imports).expect("a table states the chain");
+        let chain_declared = |id: &str| -> Option<String> {
+            Some(match id {
+                "kind" => "u8".to_string(),
+                "extensions" => "Extensions".to_string(),
+                _ => return None,
+            })
+        };
+        let chain_view = lower_view(&chained, &chain_imports, &chain_declared)
+            .expect("a table states the chain's view");
+        for (layout, expected) in [
+            (
+                &owned,
+                [
+                    "super::num::Num",
+                    "super::pick::Pick",
+                    "super::pick::Pick",
+                    "super::num::Num",
+                ]
+                .as_slice(),
+            ),
+            (
+                &view,
+                [
+                    "super::num::NumView",
+                    "super::pick::PickView",
+                    "super::pick::PickView",
+                    "super::num::NumView",
+                ]
+                .as_slice(),
+            ),
+            (&chain_owned, ["super::entry::Entry"].as_slice()),
+            (&chain_view, ["super::entry::EntryView"].as_slice()),
+        ] {
+            let names = held_names(layout);
+            assert!(
+                expected
+                    .iter()
+                    .all(|ty| names.iter().any(|name| name == ty)),
+                "{expected:?} among {names:?}"
+            );
+            assert!(
+                names.iter().all(|name| name.starts_with("super::")),
+                "a row names a held codec without the module of its unit: {names:?}"
+            );
+        }
     }
 
     /// A codec of no field, an arm's body whose tag says all there is, is a
