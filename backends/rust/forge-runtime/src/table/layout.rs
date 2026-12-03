@@ -300,6 +300,32 @@ impl<T: PartialEq> PartialEq for FrameSlice<'_, T> {
 
 impl<T: Eq> Eq for FrameSlice<'_, T> {}
 
+// A run compares with what it holds, as a slice does: code that compared the
+// slice a frame lent reads the same with the run (docs/adr/0180, D2).
+impl<T: PartialEq<U>, U> PartialEq<[U]> for FrameSlice<'_, T> {
+    fn eq(&self, other: &[U]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl<T: PartialEq<U>, U> PartialEq<&[U]> for FrameSlice<'_, T> {
+    fn eq(&self, other: &&[U]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for FrameSlice<'_, T> {
+    fn eq(&self, other: &[U; N]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl<T: PartialEq<U>, U, const N: usize> PartialEq<&[U; N]> for FrameSlice<'_, T> {
+    fn eq(&self, other: &&[U; N]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
 impl<T: core::hash::Hash> core::hash::Hash for FrameSlice<'_, T> {
     /// The entries' hash, as the slice's: a run equal to another hashes as it.
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
@@ -385,6 +411,19 @@ impl core::ops::Deref for FrameText<'_> {
 impl AsRef<str> for FrameText<'_> {
     fn as_ref(&self) -> &str {
         self.as_str()
+    }
+}
+
+// A text compares with what it holds, as a `str` does.
+impl PartialEq<str> for FrameText<'_> {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for FrameText<'_> {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
     }
 }
 

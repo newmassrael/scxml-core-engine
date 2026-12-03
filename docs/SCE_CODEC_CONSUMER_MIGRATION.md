@@ -4990,7 +4990,8 @@ refuses and writes does not change, but for the one refusal the bullet on a view
   a pointer and a length `#[repr(C)]` in place of a slice and a `&str`. A value made by hand takes them by
   `Bounded::try_from(slice)` or `Bounded::try_from(text)`, which answers `CodecError::LengthOutOfRange` outside
   the bounds, where it called `Bounded::new(slice)`; code that read one by `into_inner()` reads `.as_slice()` or
-  `.as_str()`, and `into_inner()` answers the `FrameBytes` or `FrameText`, which deref to `[u8]` and `str`.
+  `.as_str()`, and `into_inner()` answers the `FrameBytes` or `FrameText`, which deref to `[u8]` and `str`
+  and compare with a slice, an array or a `str` as the slice did, so `*value.as_bytes() == bytes[..]` reads as before.
   `into_lent`, `lent_bytes` and `lent_text` are gone: `as_bytes` and `as_text` answer what the last two did.
 - **A view of its own is `#[repr(C)]` and holds a gated field in `Maybe`**, as the value does since step 3: code that
   wrote `view.id.map(..)` writes `view.id.as_option().map(..)`, and `view.id.is_none()`, `is_some` and
