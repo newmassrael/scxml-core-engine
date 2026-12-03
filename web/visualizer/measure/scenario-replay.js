@@ -68,8 +68,9 @@ const JUDGED = new Set(['state', 'configuration', 'variables', 'ended']);
 const NOT_YET_LOWERED = 'generate/unsupported-feature';
 
 /**
- * The code of the product's diagnostic for a print, the text codec whose printer
- * Rust's runtime alone holds (docs/adr/0185, D8): a refusal by name of what the
+ * The code of the product's diagnostic for a text codec, a print or a lift by a
+ * codec's grammar, whose printer and reader Rust's runtime alone holds
+ * (docs/adr/0185, D8; docs/adr/0163, D12): a refusal by name of what the
  * Interpreter does not serve, and not a failure here either.
  */
 const TEXT_CODEC_NOT_SERVED = 'codegen/text-codec-not-served';
@@ -269,7 +270,7 @@ async function main(files) {
                 continue;
             }
             if (e.code === TEXT_CODEC_NOT_SERVED) {
-                skipped.push(`${scenario.machine}: a print the Interpreter does not serve: ${e.message}`);
+                skipped.push(`${scenario.machine}: a text codec the Interpreter does not serve: ${e.message}`);
                 continue;
             }
             failures = [`could not be lowered${e.code ? ` (${e.code})` : ''}: ${firstLine(e)}`];

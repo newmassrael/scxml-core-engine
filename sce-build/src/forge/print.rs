@@ -386,4 +386,42 @@ mod tests {
             }
         }
     }
+
+    /// Turns red if a lane whose runtime holds no reader of a text by a plan
+    /// writes a machine that lifts a text by a codec's grammar, or the lane
+    /// that holds one is refused (docs/adr/0163, D12). The machine is the
+    /// committed fixture the scenario replays: its codec is a document beside
+    /// it, which a parse of text with no place on disk reads none of.
+    #[test]
+    fn a_lift_by_a_codec_is_refused_by_name_on_every_lane_but_rust() {
+        let statechart = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/static_datamodel/static_lift_version.scxml");
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_file(statechart.to_str().expect("a UTF-8 path"))
+            .unwrap_or_else(|e| panic!("the lift fixture parses: {e:?}"));
+        crate::analyzer::analyze(&mut model, "");
+        assert!(refuse_unserved(&model, HostLane::Generated(Language::Rust)).is_ok());
+        for lane in Language::ALL
+            .iter()
+            .copied()
+            .filter(|language| *language != Language::Rust)
+            .map(HostLane::Generated)
+            .chain([HostLane::Interpreter])
+        {
+            match refuse_unserved(&model, lane) {
+                Err(GenerateError::CodegenTextCodecNotServed {
+                    construct,
+                    lane: refused,
+                    served_by,
+                    at,
+                }) => {
+                    assert_eq!(construct, "<sce:lift codec=\"VersionText\">");
+                    assert_eq!(refused, lane);
+                    assert_eq!(served_by, TEXT_CODEC_LANES);
+                    assert!(at.is_some(), "the refusal is placed on the statement");
+                }
+                other => panic!("{lane:?} must refuse the lift by name, got {other:?}"),
+            }
+        }
+    }
 }

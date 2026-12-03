@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `version.given` (docs/adr/0163, D12): the text of a version a sender hands
+  `static_lift_version.scxml`, which lifts it from the payload in place by the
+  grammar of `codec_semver_text.scxml`. 96 bytes, so a build identifier past the
+  64 bytes its list holds can be given.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="lift_version_given"
+       sce:event-name="version.given">
+  <datamodel>
+    <data id="text" sce:type="string[96]" sce:direction="in"/>
+  </datamodel>
+</scxml>

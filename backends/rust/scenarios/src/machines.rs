@@ -295,6 +295,7 @@ scenarios! {
     "static_lease" => static_lease_sm::{StaticLeasePolicy, StaticLeasePersist} @ Manual + RecordingStaticLeaseActions => static_lease < static_lease_input;
     "static_lift" => static_lift_sm::{StaticLiftPolicy, StaticLiftPersist};
     "static_lift_list" => static_lift_list_sm::{StaticLiftListPolicy, StaticLiftListPersist};
+    "static_lift_version" => static_lift_version_sm::{StaticLiftVersionPolicy, StaticLiftVersionPersist};
     "static_map" => static_map_sm::{StaticMapPolicy, StaticMapPersist};
     "static_map_composite_key" => static_map_composite_key_sm::{StaticMapCompositeKeyPolicy, StaticMapCompositeKeyPersist};
     "static_map_full" => static_map_full_sm::{StaticMapFullPolicy, StaticMapFullPersist};
