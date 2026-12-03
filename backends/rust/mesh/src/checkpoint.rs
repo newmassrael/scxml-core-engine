@@ -2088,6 +2088,93 @@ mod tests {
         );
     }
 
+    /// The rows that gave up an envelope `hmi` refused with `404`, taken
+    /// with everything else the host was told.
+    fn refusals(host: &mut Host) -> usize {
+        host.take_calls()
+            .into_iter()
+            .filter(|call| {
+                matches!(call, EngineCall::Raise(event)
+                    if event.metadata.data.contains(r#""reason":"sendFailed""#)
+                        && event.metadata.data.contains(r#""transport_error":"HTTP 404""#))
+            })
+            .count()
+    }
+
+    /// `hmi` refused `bytes` for good, its status `404` (SCE_MESH.md section
+    /// 22.4), as the `https` link tells it.
+    fn refuse(host: &mut Host, bytes: Vec<u8>) {
+        crate::link::deliver(
+            host,
+            crate::link::LinkEvent::Refused(
+                "hmi".to_string(),
+                bytes,
+                crate::outbound::Attempts::default(),
+                404,
+            ),
+        );
+    }
+
+    /// docs/adr/0181, D13: an envelope its receiver refused for good under
+    /// durable receipt is a dead letter. It is held no more, so neither the
+    /// resend nor a restore sends it again, and its row is raised once. The
+    /// checkpoint that holds the row holds its leaving: a restore from one
+    /// sealed before the refusal sends it once more, and its refusal then is
+    /// the one row of that history.
+    #[test]
+    fn a_durable_envelope_refused_for_good_leaves_as_a_dead_letter() {
+        let store = MemoryStore::new();
+        let mut writer = sink(&store, "ecu", 0);
+        let mut ecu = durable_sender(0, 0, true);
+        ecu.send(&note("go"));
+        writer
+            .write(&ecu.checkpoint(1, saved(&[], Vec::new()), false).unwrap())
+            .unwrap();
+        ecu.durable(1);
+        let first = sent(&mut ecu);
+        assert_eq!(first.len(), 1);
+
+        refuse(&mut ecu, first[0].clone());
+        assert_eq!(refusals(&mut ecu), 1, "given up as row 2, once");
+        ecu.environment_mut().now = 1_000;
+        ecu.tick();
+        assert!(sent(&mut ecu).is_empty(), "a dead letter is not sent again");
+        assert_eq!(ecu.next_retry_due_ms(), None);
+        assert!(ecu.is_quiet(), "nothing of it is held");
+
+        // A restart from the checkpoint sealed before the refusal: the
+        // envelope and its row left together, so neither is in it.
+        let before = load(&store, "ecu").unwrap().unwrap();
+        let mut early = durable_sender(1, 500, false);
+        early.restore(&before.checkpoint).unwrap();
+        let _ = early.take_calls();
+        early.peer_ready("hmi");
+        assert_eq!(sent(&mut early), first, "sent once more, as it first left");
+        refuse(&mut early, first[0].clone());
+        assert_eq!(refusals(&mut early), 1);
+        early.environment_mut().now = 5_000;
+        early.tick();
+        assert!(sent(&mut early).is_empty());
+
+        // A restart after the checkpoint that holds the refusal.
+        writer
+            .write(&ecu.checkpoint(2, saved(&[], Vec::new()), false).unwrap())
+            .unwrap();
+        ecu.durable(2);
+        drop(ecu);
+        let after = load(&store, "ecu").unwrap().unwrap();
+        let mut restored = durable_sender(1, 500, false);
+        restored.restore(&after.checkpoint).unwrap();
+        restored.peer_ready("hmi");
+        restored.environment_mut().now = 5_000;
+        restored.tick();
+        assert!(
+            sent(&mut restored).is_empty(),
+            "a restart does not send a dead letter"
+        );
+        assert_eq!(refusals(&mut restored), 0, "nor raise its row again");
+    }
+
     /// A restore tells each source the machine holds receive state for that
     /// what it sent after the checkpoint may be lost, except a source whose
     /// binding receives durably, which loses nothing, and except after a
