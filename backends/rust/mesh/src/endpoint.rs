@@ -1132,7 +1132,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         &mut self,
         peer: String,
         bytes: Vec<u8>,
-        mut attempts: Attempts,
+        attempts: Attempts,
         failure: TransportFailure,
     ) {
         // SCE_MESH.md section 10.11: what a binding with durable receipt sends
@@ -1142,6 +1142,19 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         if self.router.holds_until_acknowledged(&peer) {
             return;
         }
+        self.count_failure(peer, bytes, attempts, failure);
+    }
+
+    /// Count a failed send of `bytes` to `peer` on from `attempts`: a full
+    /// queue is its row at once, and any other failure waits out the
+    /// binding's backoff or is given up as its row.
+    fn count_failure(
+        &mut self,
+        peer: String,
+        bytes: Vec<u8>,
+        mut attempts: Attempts,
+        failure: TransportFailure,
+    ) {
         if let Some(depth) = failure.queue_full {
             return self.raise(Some(&peer), &Signal::BackpressureDrop { depth });
         }
@@ -1160,6 +1173,28 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             Ok(AfterFailure::GiveUp(signal)) => self.raise(Some(&peer), &signal),
             Err(error) => self.host_errors.push(RouterError::Rule(error)),
         }
+    }
+
+    /// `peer` refused `bytes` for good, by a status the same envelope sent
+    /// again does not change (docs/adr/0181, D13; SCE_MESH.md section 22.4):
+    /// it is given up at once, counted on from `attempts`, with `words` as
+    /// the row's `transport_error`: section 16.7 row 3 under the binding's
+    /// retry policy, row 2 without one. Under durable receipt it is a dead
+    /// letter besides ([`Router::refused`]): held no more, it is not sent
+    /// again, nor after a restore, since the checkpoint that holds the row
+    /// holds its leaving, and a restore from one sealed before holds neither.
+    pub fn peer_refused(&mut self, peer: &str, bytes: Vec<u8>, attempts: Attempts, words: String) {
+        self.router.refused(peer, &bytes);
+        self.count_failure(
+            peer.to_string(),
+            bytes,
+            attempts,
+            TransportFailure {
+                retryable: false,
+                message: Some(words),
+                queue_full: None,
+            },
+        );
     }
 
     /// Queue the `error.communication` a row raises. The C++ core raises it

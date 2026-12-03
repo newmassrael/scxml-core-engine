@@ -296,6 +296,17 @@ impl DurableOut {
     fn held(&self) -> usize {
         self.waiting + self.unacked.len()
     }
+
+    /// Hold `bytes`, an envelope released to the peer, no more, by its sequence number; bytes
+    /// that do not decode, or carry no number, are passed over.
+    fn let_go(&mut self, bytes: &[u8]) {
+        let Ok(envelope) = Envelope::decode(&mut SceCursor::new(bytes)) else {
+            return;
+        };
+        if let Some(sequence) = envelope.sequence_no {
+            self.unacked.remove(&sequence);
+        }
+    }
 }
 
 /// An envelope sent with durable receipt, kept until its acknowledgement.
@@ -623,12 +634,23 @@ impl Router {
             return;
         };
         for bytes in envelopes {
-            let Ok(envelope) = Envelope::decode(&mut SceCursor::new(bytes)) else {
-                continue;
-            };
-            if let Some(sequence) = envelope.sequence_no {
-                out.unacked.remove(&sequence);
-            }
+            out.let_go(bytes);
+        }
+    }
+
+    /// `peer` refused `bytes` for good, by a status the same envelope sent again does not change
+    /// (docs/adr/0181, D13; SCE_MESH.md section 22.4). Under durable receipt
+    /// ([`Self::send_durably`]) the envelope is a dead letter: held no more, so neither a resend
+    /// nor a restore from a checkpoint sealed after this sends it again, and its place in the
+    /// window is free. The row that gives it up is the caller's to raise, and the checkpoint that
+    /// holds the one holds the other. Anything else is passed over.
+    pub fn refused(&mut self, peer: &str, bytes: &[u8]) {
+        if let Some(out) = self
+            .peers
+            .get_mut(peer)
+            .and_then(|bound| bound.durable_out.as_mut())
+        {
+            out.let_go(bytes);
         }
     }
 

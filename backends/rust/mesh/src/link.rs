@@ -44,6 +44,8 @@ pub enum LinkEvent {
     /// docs/adr/0181, D13), which is given. With the attempts made to send it before the one
     /// refused, as [`Self::Unsent`] carries them, so that the endpoint counts the refusal on from
     /// them and gives the envelope up: section 16.7 row 3 under a retry policy, row 2 without one.
+    /// Under durable receipt the envelope is a dead letter besides, held no more
+    /// ([`Endpoint::peer_refused`]).
     Refused(String, Vec<u8>, Attempts, u16),
     /// The link to `peer` closed, failed, or stopped answering; the words say which. What `peer`
     /// held for this machine cannot reach it any more, so a request waiting on `peer` is lost.
@@ -94,16 +96,9 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
                 queue_full: None,
             },
         ),
-        LinkEvent::Refused(peer, bytes, attempts, status) => endpoint.transmit_failed(
-            &peer,
-            bytes,
-            attempts,
-            TransportFailure {
-                retryable: false,
-                message: Some(alloc::format!("HTTP {status}")),
-                queue_full: None,
-            },
-        ),
+        LinkEvent::Refused(peer, bytes, attempts, status) => {
+            endpoint.peer_refused(&peer, bytes, attempts, alloc::format!("HTTP {status}"));
+        }
         LinkEvent::Lost(peer, _) => endpoint.peer_not_ready(&peer),
         LinkEvent::Interrupted(peer, _) => endpoint.peer_interrupted(&peer),
         LinkEvent::Restarted(peer) => endpoint.peer_restarted(&peer),
