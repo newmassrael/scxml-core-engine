@@ -308,6 +308,13 @@ sce_add_state_machine(
 target_link_libraries(my_app PRIVATE sce_runtime)
 ```
 
+**What SCE declares as a subproject**: its libraries (among them `SCE::sce_forge_runtime`, and `SCE::host_cose`
+where libsodium is found) and `sce_add_state_machine()`, with SCE's paths named from its own tree, and its warnings
+and its C++20 confined to its own directories. What belongs to SCE's own development is declared only when SCE is the project being built: its
+tests and examples (`BUILD_TESTS` and `BUILD_EXAMPLES` stay your project's options), the TXML converter, warnings as
+errors, the sanitizers of a Debug build, and its rules for the build directory. `tests/subproject_consumer/` builds
+and runs a project this way, and `scripts/gate install-consumer` runs it.
+
 **Benefits**:
 - Automatic code regeneration when SCXML changes
 - CMake dependency tracking built-in
