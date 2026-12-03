@@ -100,6 +100,11 @@ pub enum RefusalCode {
     /// A list short of the lower count its type states (docs/adr/0086,
     /// section 15).
     TooFew = 14,
+    /// Where a reader by a grammar stands, the text holds nothing it reads
+    /// there (docs/adr/0163, section D12). No JSON lift answers it; it is
+    /// declared so that the machine's enum of the standard document, which a
+    /// lift through a text codec writes its refusal into, is matched whole.
+    Unexpected = 17,
     /// A value with no text in the language a print writes, as a float that
     /// is not finite has no JSON number (docs/adr/0185, section D4). No lift
     /// answers it; it is declared so that the machine's enum of the standard
@@ -109,7 +114,7 @@ pub enum RefusalCode {
 
 impl RefusalCode {
     /// Every code, in the order of their numbers.
-    pub const ALL: [RefusalCode; 15] = [
+    pub const ALL: [RefusalCode; 16] = [
         RefusalCode::NotJson,
         RefusalCode::NotObject,
         RefusalCode::TooDeep,
@@ -124,6 +129,7 @@ impl RefusalCode {
         RefusalCode::NotByteText,
         RefusalCode::NulInText,
         RefusalCode::TooFew,
+        RefusalCode::Unexpected,
         RefusalCode::NotInLanguage,
     ];
 
@@ -149,6 +155,7 @@ impl RefusalCode {
             RefusalCode::NotByteText => "notByteText",
             RefusalCode::NulInText => "nulInText",
             RefusalCode::TooFew => "tooFew",
+            RefusalCode::Unexpected => "unexpected",
             RefusalCode::NotInLanguage => "notInLanguage",
         }
     }
