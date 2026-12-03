@@ -2887,6 +2887,26 @@
     </xs:complexType>
   </xs:element>
 
+  <!--
+    Write a value a `sce-static` statechart holds as the JSON text of its
+    schema, the text the lift of that schema reads back (docs/adr/0185, D1).
+    `schema` the alias of the event schema or union; `expr` the place that
+    holds a value of it whole; `location` the `string[N]` variable, or the
+    `string[N]` field of a record variable, the text replaces whole;
+    `refusal`, written only where the print may be refused, the variable of
+    `optional<record:L>`, `L` the document `sce:std/lift/refusal.scxml`,
+    present after a refused print, which leaves the location as it was, and
+    absent after a written one. The statement raises nothing.
+  -->
+  <xs:element name="print">
+    <xs:complexType>
+      <xs:attribute name="schema" type="xs:string" use="required"/>
+      <xs:attribute name="expr" type="xs:string" use="required"/>
+      <xs:attribute name="location" type="xs:string" use="required"/>
+      <xs:attribute name="refusal" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <xs:element name="if">
     <xs:complexType>
       <xs:sequence>

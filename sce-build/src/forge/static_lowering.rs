@@ -2264,27 +2264,40 @@ pub struct PrintStatement<'a> {
     /// The value printed, read in place: the expression of the target's
     /// language that names the place that holds it ([`place_text`]).
     pub value: &'a str,
-    /// The event whose payload the value is read from, where the place is
-    /// `_event.data` or one inside it; `None` for a value the machine holds.
-    pub payload_event: Option<&'a str>,
-    /// The schema, by the alias the document imports it under, and the type a
-    /// value of it is ([`crate::forge::lift::lifted_type`]).
+    /// The payload of the event the transition takes, where the value is
+    /// `_event.data` taken whole: what the value is held as there, which is
+    /// the payload's own type and not the machine's record.
+    pub payload: Option<PrintedPayload<'a>>,
+    /// The schema, by the alias the document imports it under.
     pub alias: &'a str,
-    pub ty: &'a crate::forge::value_type::ValueType,
-    /// The JSON binding of `ty` ([`crate::forge::print::binding`]): its plan,
-    /// `J(T)`, its container depth and its longest pointer to a float.
+    /// The JSON binding of the schema's type ([`crate::forge::print::binding`]):
+    /// its plan, `J(T)`, its container depth and its longest pointer to a float.
     pub binding: &'a crate::forge::value_type::JsonBinding,
-    /// The text place, as the target names it, and its bound in bytes.
+    /// Every record, union and enum the plan reaches, which the printer is
+    /// shown by a presenter of each ([`crate::forge::print::presented`]).
+    pub presented: &'a crate::forge::print::Presented,
+    /// The text place, as the target names it.
     pub location: &'a str,
-    pub bound: u32,
     /// Where the refusal is kept; `None` for a print the judge proved total.
     pub refusal: Option<RefusalPlace<'a>>,
-    /// The scope the document names its types in, each record and union with
-    /// the document it is: what tells the machine's type of a record the plan
-    /// reaches by its identity.
-    pub types: &'a crate::forge::value_type::TypeScope,
-    /// Every enum the machine holds, by the name it holds each by.
-    pub enums: &'a std::collections::BTreeMap<String, EnumModel>,
+}
+
+/// The payload a [`PrintStatement`] prints whole: the event that carries it,
+/// and its schema where each of its fields is one entry, `None` for a schema
+/// that holds a composition.
+#[derive(Clone, Copy)]
+pub struct PrintedPayload<'a> {
+    pub event: &'a str,
+    pub entries: Option<&'a EntrySchema>,
+}
+
+/// What a target writes for a `<sce:print>` (docs/adr/0185, D3): the statement,
+/// and what it names that the machine declares beside its statements (the
+/// plan's tables and a presenter of each type the plan reaches), each under a
+/// name a second print of the same type names alike, so it is declared once.
+pub struct Printed {
+    pub statement: String,
+    pub defs: Vec<(String, String)>,
 }
 
 impl<'a> LiftStatement<'a> {
@@ -3611,14 +3624,14 @@ pub trait StaticTarget {
     fn lift(&self, _lift: &LiftStatement<'_>) -> Option<String> {
         None
     }
-    /// The whole statement a `<sce:print>` lowers to (docs/adr/0185, D1),
-    /// [`PrintStatement`] saying what it reads and writes. It raises nothing
-    /// and cannot fail, so it is a plain statement the dispatcher emits as it
-    /// stands. `None` for a target with no spelling of it, which refuses the
-    /// statement by name; every lane but those of
-    /// [`crate::forge::print::TEXT_CODEC_LANES`] refuses the machine before
-    /// the walk ([`crate::forge::print::refuse_unserved`]).
-    fn print(&self, _print: &PrintStatement<'_>) -> Option<String> {
+    /// What a `<sce:print>` lowers to (docs/adr/0185, D1), [`PrintStatement`]
+    /// saying what it reads and writes: the statement, which raises nothing
+    /// and cannot fail, so the dispatcher emits it as it stands, and what it
+    /// names beside the machine's statements. `None` for a target with no
+    /// spelling of it, which refuses the statement by name; every lane but
+    /// those of [`crate::forge::print::TEXT_CODEC_LANES`] refuses the machine
+    /// before the walk ([`crate::forge::print::refuse_unserved`]).
+    fn print(&self, _print: &PrintStatement<'_>) -> Option<Printed> {
         None
     }
     /// The line that brings the runtime's reader of a lift into scope in a unit
@@ -6100,6 +6113,110 @@ impl RustTarget {
     }
 }
 
+/// The forge runtime's printer of a value as the JSON text of its type
+/// (docs/adr/0185, D3), which a Rust machine's prints call and whose traits its
+/// presenters implement.
+const RUST_JSON: &str = "::sce_forge_runtime::grammar::json";
+
+/// The forge runtime's table of a site of a JSON binding plan (docs/adr/0185,
+/// D3), a constant expression a `static` holds.
+fn rust_json_site(site: &crate::forge::value_type::JsonSite) -> String {
+    use crate::forge::value_type::{JsonMember, JsonSite, JsonSlot};
+    fn members(members: &[JsonMember]) -> String {
+        let written: Vec<String> = members
+            .iter()
+            .map(|member| {
+                let slot = match &member.slot {
+                    JsonSlot::Field { position, site } => {
+                        format!(
+                            "{RUST_JSON}::Slot::Field({position}, {})",
+                            rust_json_site(site)
+                        )
+                    }
+                    JsonSlot::Tag => format!("{RUST_JSON}::Slot::Tag"),
+                };
+                format!(
+                    "{RUST_JSON}::Member {{ name: \"{}\", slot: {slot} }}",
+                    filters::escape_rust(member.name.clone())
+                )
+            })
+            .collect();
+        format!("&[{}]", written.join(", "))
+    }
+    match site {
+        JsonSite::Number => format!("{RUST_JSON}::Site::Number"),
+        JsonSite::Digits => format!("{RUST_JSON}::Site::Digits"),
+        JsonSite::Float32 => format!("{RUST_JSON}::Site::Float32"),
+        JsonSite::Float64 => format!("{RUST_JSON}::Site::Float64"),
+        JsonSite::Bool => format!("{RUST_JSON}::Site::Bool"),
+        JsonSite::Name { .. } => format!("{RUST_JSON}::Site::Name"),
+        JsonSite::Text => format!("{RUST_JSON}::Site::Text"),
+        JsonSite::Bytes => format!("{RUST_JSON}::Site::Bytes"),
+        JsonSite::Decimal(_) => format!("{RUST_JSON}::Site::Decimal"),
+        JsonSite::Optional(elem) => {
+            format!("{RUST_JSON}::Site::Optional(&{})", rust_json_site(elem))
+        }
+        JsonSite::List { elem, .. } => {
+            format!("{RUST_JSON}::Site::List(&{})", rust_json_site(elem))
+        }
+        JsonSite::Record(record) => format!(
+            "{RUST_JSON}::Site::Record(&{RUST_JSON}::RecordPlan {{ members: {} }})",
+            members(&record.members)
+        ),
+        JsonSite::Union(union) => {
+            let cases: Vec<String> = union
+                .cases
+                .iter()
+                .map(|case| {
+                    format!(
+                        "{RUST_JSON}::CasePlan {{ variant: \"{}\", members: {} }}",
+                        filters::escape_rust(case.variant.clone()),
+                        members(&case.members)
+                    )
+                })
+                .collect();
+            format!(
+                "{RUST_JSON}::Site::Union(&{RUST_JSON}::UnionPlan {{ cases: &[{}] }})",
+                cases.join(", ")
+            )
+        }
+    }
+}
+
+/// The printer's view of the type `ty` as the value `shown` builds, `self`
+/// the value (docs/adr/0185, D3).
+fn rust_json_show(ty: &str, shown: &str) -> String {
+    format!(
+        "impl {RUST_JSON}::Show for {ty} {{\n    fn show(&self) -> {RUST_JSON}::Shown<'_> {{\n        \
+         {RUST_JSON}::Shown::{shown}\n    }}\n}}"
+    )
+}
+
+/// The presenter of the record type `ty` whose fields the plan writes are
+/// `fields`, each by its position in the record's declared order and its
+/// identifier, and its view as a record (docs/adr/0185, D3).
+fn rust_json_present(ty: &str, fields: &[(usize, String)]) -> String {
+    let (position, body) = if fields.is_empty() {
+        ("_position", "None".to_string())
+    } else {
+        let arms: String = fields
+            .iter()
+            .map(|(position, id)| {
+                format!("            {position} => Some({RUST_JSON}::Show::show(&self.{id})),\n")
+            })
+            .collect();
+        (
+            "position",
+            format!("match position {{\n{arms}            _ => None,\n        }}"),
+        )
+    };
+    format!(
+        "impl {RUST_JSON}::Present for {ty} {{\n    fn member(&self, {position}: usize) -> \
+         ::core::option::Option<{RUST_JSON}::Shown<'_>> {{\n        {body}\n    }}\n}}\n\n{}",
+        rust_json_show(ty, "Record(self)")
+    )
+}
+
 impl StaticTarget for RustTarget {
     fn name(&self) -> &'static str {
         "Rust"
@@ -7441,6 +7558,157 @@ impl StaticTarget for RustTarget {
             absent = self.assign(lift.refusal, &self.optional_none("")?),
             refused = self.assign(lift.refusal, &refusal_present),
         ))
+    }
+    // docs/adr/0185, D3: the plan of the schema's type as a `static` of the
+    // forge runtime's printer, one presenter of each type the plan reaches,
+    // and the call: `print_total` where the judge proved the print total, with
+    // no refusal to keep, and otherwise `print_into`, which measures before it
+    // writes and answers why it did not, kept as a record of the standard
+    // refusal document, its code matched onto the machine's enum of it. The
+    // pointer fits the record's path: the judge held its bound to the longest
+    // pointer to a float of the type.
+    fn print(&self, print: &PrintStatement<'_>) -> Option<Printed> {
+        use crate::forge::composed_lowering::{ComposedSpelling, RustCarrier, RustComposed};
+        let spelling = RustComposed {
+            machine: print.machine,
+            carrier: RustCarrier::Json,
+        };
+        let plan = format!(
+            "SCE_JSON_PLAN_{}",
+            filters::to_snake_case(print.alias.to_string()).to_uppercase()
+        );
+        let mut defs = vec![(
+            plan.clone(),
+            format!(
+                "/// The JSON binding plan of `{}` (docs/adr/0185, D3).\nstatic {plan}: \
+                 {RUST_JSON}::Plan = {RUST_JSON}::Plan {{ root: {}, max_text: {}, depth: {} }};",
+                print.alias,
+                rust_json_site(&print.binding.root),
+                print.binding.max_text,
+                print.binding.depth,
+            ),
+        )];
+        for record in &print.presented.records {
+            let ty = spelling.record_type(&record.alias);
+            defs.push((
+                format!("{ty}::present"),
+                rust_json_present(&ty, &record.fields),
+            ));
+        }
+        for union in &print.presented.unions {
+            let ty = spelling.union_type(&union.name);
+            let mut cases = String::new();
+            let mut records = String::new();
+            for (index, case) in union.cases.iter().enumerate() {
+                let ident = spelling.union_case_ident(&case.variant);
+                if case.record.is_some() {
+                    cases.push_str(&format!("            Self::{ident}(_) => {index},\n"));
+                    records.push_str(&format!(
+                        "            Self::{ident}(record) => Some(record),\n"
+                    ));
+                } else {
+                    cases.push_str(&format!("            Self::{ident} => {index},\n"));
+                    records.push_str(&format!("            Self::{ident} => None,\n"));
+                }
+            }
+            defs.push((
+                format!("{ty}::present"),
+                format!(
+                    "impl {RUST_JSON}::PresentUnion for {ty} {{\n    fn case(&self) -> usize {{\n        \
+                     match self {{\n{cases}        }}\n    }}\n\n    fn record(&self) -> \
+                     ::core::option::Option<&dyn {RUST_JSON}::Present> {{\n        match self {{\n\
+                     {records}        }}\n    }}\n}}\n\n{}",
+                    rust_json_show(&ty, "Union(self)")
+                ),
+            ));
+        }
+        for alias in &print.presented.enums {
+            let ty = self.enum_type(print.machine, alias)?;
+            defs.push((
+                format!("{ty}::present"),
+                rust_json_show(&ty, "Name(self.sce_name())"),
+            ));
+        }
+        // `_event.data` taken whole is shown by the payload's own presenter:
+        // its parts where each field is one entry, a text and a byte string
+        // borrowed, and its struct where the schema holds a composition.
+        if let Some(payload) = print.payload {
+            let crate::forge::value_type::JsonSite::Record(root) = &print.binding.root else {
+                return None;
+            };
+            let ty = match payload.entries {
+                Some(schema) => {
+                    crate::forge::generator::rust_data_type(print.machine, payload.event, schema)
+                }
+                None => crate::forge::generator::rust_payload_struct(print.machine, payload.event),
+            };
+            let mut fields: Vec<(usize, String)> = root
+                .members
+                .iter()
+                .filter_map(|member| match &member.slot {
+                    crate::forge::value_type::JsonSlot::Field { position, .. } => {
+                        Some((*position, member.name.clone()))
+                    }
+                    crate::forge::value_type::JsonSlot::Tag => None,
+                })
+                .collect();
+            fields.sort();
+            defs.push((format!("{ty}::present"), rust_json_present(&ty, &fields)));
+        }
+        let shown = format!("{RUST_JSON}::Show::show(&{})", print.value);
+        let Some(refusal) = print.refusal else {
+            return Some(Printed {
+                statement: format!(
+                    "{RUST_JSON}::print_total(&{plan}, {shown}, &mut {});",
+                    print.location
+                ),
+                defs,
+            });
+        };
+        // The refusal, as a record of the standard refusal document.
+        let (code_alias, code_model) = refusal.code()?;
+        let code_ty = self.enum_type(print.machine, code_alias)?;
+        let variant = |name: &str| -> Option<String> {
+            code_model
+                .variants
+                .iter()
+                .any(|v| v.name == name)
+                .then(|| self.enum_variant(&code_ty, &code_model.name, name))
+        };
+        let code = format!(
+            "match sce_refusal.code() {{ {RUST_JSON}::PrintCode::NotInLanguage => {code_ty}::{}, \
+             {RUST_JSON}::PrintCode::TooLong => {code_ty}::{} }}",
+            variant("notInLanguage")?,
+            variant("tooLong")?,
+        );
+        let path = format!(
+            "sce_refusal.pointer::<{}, {}>()",
+            refusal.path_bound()?,
+            crate::forge::composed_lowering::RUST_STORAGE,
+        );
+        // The bound a text past it broke is the location's, which a `u32` holds.
+        let members = refusal.members(
+            self,
+            &code,
+            &path,
+            "sce_refusal.bound().and_then(|bound| u32::try_from(bound).ok())",
+        )?;
+        let record = self.record_value(&self.record_type(print.machine, refusal.alias), &members);
+        // The way to the place a refusal names, a step per level of the type.
+        let steps = match print.binding.depth {
+            0 => "&mut []".to_string(),
+            depth => format!("&mut [{RUST_JSON}::Step::Index(0); {depth}]"),
+        };
+        Some(Printed {
+            statement: format!(
+                "match {RUST_JSON}::print_into(&{plan}, {shown}, {steps}, &mut {location}) {{ \
+                 Ok(()) => {{ {absent} }} Err(sce_refusal) => {{ {refused} }} }}",
+                location = print.location,
+                absent = self.assign(refusal.variable, &self.optional_none("")?),
+                refused = self.assign(refusal.variable, &self.optional_some("", &record)?),
+            ),
+            defs,
+        })
     }
     // An expression that is `true` when the append failed: the list is full,
     // or the value could not be computed. The value is computed only where
@@ -10844,6 +11112,7 @@ pub fn lower(
         type_scope: crate::forge::value_path::statechart_scope(model),
         lifts: std::cell::Cell::new(false),
         composed_defs: Default::default(),
+        printed_defs: Default::default(),
         received_imports: Default::default(),
         logs_a_value: std::cell::Cell::new(false),
         marks: crate::forge::sensitivity::Marks::of_statechart(model),
@@ -14818,6 +15087,10 @@ struct Rewrites<'m> {
     /// ([`crate::forge::composed_lowering::ComposedSpelling::take_functions`]).
     /// Each is guarded by its name, so one reached twice is declared once.
     composed_defs: std::cell::RefCell<Vec<String>>,
+    /// The names of what the `<sce:print>`es of the machine declared among
+    /// [`Self::composed_defs`] (docs/adr/0185, D3): a plan's tables and a
+    /// type's presenter are declared once, however many prints name them.
+    printed_defs: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// The line of the unit of each enum and union a composed message a
     /// receive branch takes holds, whose values the machine's value of the
     /// message is made from (docs/SCE_TEST_PROFILE.md §12.3,
@@ -28894,24 +29167,18 @@ fn lower_action(
             let location = action.location.trim();
             // The value and the place are read in place, each spelled as the
             // walks over a composed value spell a place.
-            let spelling = target.composed_spelling(rewrites.machine).ok_or_else(|| {
-                unlowered(&format!(
+            let (Some(names), Some(spelling)) = (
+                rewrites.composed.as_ref(),
+                target.composed_spelling(rewrites.machine),
+            ) else {
+                return Err(unlowered(&format!(
                     "{lang} spells no composed value (docs/adr/0086, section 7.3)"
-                ))
-            })?;
+                )));
+            };
             let value = place_text(written, ctx, renames, target, &*spelling)
                 .map_err(|why| unlowered(&why))?;
             let location_text = place_text(location, ctx, renames, target, &*spelling)
                 .map_err(|why| unlowered(&why))?;
-            let bound = match ctx.value_of(location).map(|place| place.ty) {
-                Some(crate::forge::value_type::ValueType::Text { max }) => max.max,
-                _ => {
-                    return Err(unlowered(
-                        "its location names no text place this build typed",
-                    ))
-                }
-            };
-            let ty = crate::forge::lift::lifted_type(alias, &rewrites.type_scope);
             let binding = crate::forge::print::binding(alias, &rewrites.type_scope)
                 .map_err(|why| unlowered(&format!("its schema has no JSON binding: {why}")))?;
             let refusal = action.print_refusal.trim();
@@ -28929,31 +29196,47 @@ fn lower_action(
                     enums: &rewrites.held_enums,
                 })
             };
-            let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
-            let in_payload = written
-                .strip_prefix(payload)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
-            let payload_event = rewrites
+            // `_event.data` taken whole is held as the payload of the event the
+            // transition takes, and shown to the printer by the payload's own
+            // presenter; a part of it is a place of the machine's types.
+            let whole_payload = written == crate::forge::event_schema_check::EVENT_DATA_PATH;
+            let event = rewrites
                 .payload_event
                 .borrow()
                 .clone()
-                .filter(|_| in_payload);
+                .filter(|_| whole_payload);
+            let entries = rewrites.payload_schema.borrow().clone();
+            let payload = event.as_deref().map(|event| PrintedPayload {
+                event,
+                entries: entries.as_ref(),
+            });
+            let presented =
+                crate::forge::print::presented(&binding.root, payload.is_some(), &names.records)
+                    .map_err(|why| unlowered(&why))?;
             let statement = PrintStatement {
                 machine: rewrites.machine,
                 value: &value,
-                payload_event: payload_event.as_deref(),
+                payload,
                 alias,
-                ty: &ty,
                 binding: &binding,
+                presented: &presented,
                 location: &location_text,
-                bound,
                 refusal,
-                types: &rewrites.type_scope,
-                enums: &rewrites.held_enums,
             };
-            action.native_code = target
+            let printed = target
                 .print(&statement)
                 .ok_or_else(|| unlowered(&format!("{lang} has no lowering of it yet")))?;
+            // Each declaration once in the machine, however many prints name it.
+            {
+                let mut declared = rewrites.printed_defs.borrow_mut();
+                let mut defs = rewrites.composed_defs.borrow_mut();
+                for (name, def) in printed.defs {
+                    if declared.insert(name) {
+                        defs.push(def);
+                    }
+                }
+            }
+            action.native_code = printed.statement;
             action.native_fails = false;
             rewrites.note_element(action.spellings.get("location"), &action.native_code);
         }

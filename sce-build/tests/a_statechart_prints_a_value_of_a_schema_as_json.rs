@@ -329,3 +329,92 @@ fn every_lane_but_rust_refuses_a_print_by_name() {
         "the Interpreter refuses it by its own name:\n{out}"
     );
 }
+
+/// `generate -l rust` of the `sce-static` statechart whose transition on `event`
+/// holds `body`: whether it passed, what it said, and every Rust file it wrote,
+/// joined.
+fn generate_rust(event: &str, body: &str) -> (bool, String, String) {
+    let out_dir = tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let (ok, said) = run(
+        &["generate", "-l", "rust", "-o", out.as_str()],
+        &statechart("sce-static", event, body),
+        &siblings("value"),
+    );
+    let mut written = String::new();
+    for entry in std::fs::read_dir(out_dir.path()).expect("read the output") {
+        let path = entry.expect("an output file").path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            written.push_str(&std::fs::read_to_string(&path).expect("read a generated file"));
+        }
+    }
+    (ok, said, written)
+}
+
+/// The printer's module in the runtime the Rust machine calls.
+const JSON: &str = "::sce_forge_runtime::grammar::json";
+
+/// D7: Rust writes a print the build proves total as the total print, with no
+/// way to a refusal, through the plan of the schema's binding and the record's
+/// presenter. Turns red if the lowering writes the print that may refuse for a
+/// total one, or names another plan or presenter.
+#[test]
+fn rust_writes_a_total_print_with_no_way_to_a_refusal() {
+    let (ok, said, written) = generate_rust("answer", &print("answer", "Answer", "out", ""));
+    assert!(ok, "Rust serves a print:\n{said}");
+    for needle in [
+        format!("static SCE_JSON_PLAN_ANSWER: {JSON}::Plan = {JSON}::Plan {{ root: "),
+        format!("{JSON}::print_total(&SCE_JSON_PLAN_ANSWER, {JSON}::Show::show(&"),
+        format!("impl {JSON}::Present for ProbeAnswerRecord {{"),
+        format!("impl {JSON}::Show for ProbeAnswerRecord {{"),
+    ] {
+        assert!(
+            written.contains(&needle),
+            "expected `{needle}` in:\n{written}"
+        );
+    }
+    assert!(
+        !written.contains(&format!("{JSON}::print_into(")),
+        "a total print has no way to a refusal:\n{written}"
+    );
+}
+
+/// D4 and D7: a print that may be refused is written as the print into its
+/// place, its refusal kept as a record of the standard refusal document by both
+/// codes; and `_event.data` taken whole is shown by the payload's own presenter,
+/// its parts, not by a record the machine may not declare. Turns red if either
+/// code has no arm, or the payload is shown by another type.
+#[test]
+fn rust_writes_a_print_that_may_refuse_with_its_refusal_kept() {
+    let (ok, said, written) = generate_rust("answer", &print("answer", "Answer", "short", "why"));
+    assert!(ok, "Rust serves a print:\n{said}");
+    for needle in [
+        format!("{JSON}::print_into(&SCE_JSON_PLAN_ANSWER, {JSON}::Show::show(&"),
+        format!("{JSON}::PrintCode::NotInLanguage => "),
+        format!("{JSON}::PrintCode::TooLong => "),
+        "sce_refusal.bound().and_then(|bound| u32::try_from(bound).ok())".to_string(),
+    ] {
+        assert!(
+            written.contains(&needle),
+            "expected `{needle}` in:\n{written}"
+        );
+    }
+    assert!(
+        !written.contains(&format!("{JSON}::print_total(")),
+        "a print that may be refused is not written as a total one:\n{written}"
+    );
+
+    let (ok, said, written) =
+        generate_rust("reading", &print("_event.data", "Reading", "out", "why"));
+    assert!(ok, "Rust serves a print of a payload:\n{said}");
+    for needle in [
+        format!("static SCE_JSON_PLAN_READING: {JSON}::Plan"),
+        format!("impl {JSON}::Present for ProbeReadingRef {{"),
+        format!("{JSON}::print_into(&SCE_JSON_PLAN_READING, "),
+    ] {
+        assert!(
+            written.contains(&needle),
+            "expected `{needle}` in:\n{written}"
+        );
+    }
+}

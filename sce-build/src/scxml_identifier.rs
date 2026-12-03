@@ -287,6 +287,14 @@ pub const SCE_IDENTIFIER_ATTRIBUTES: &[(&str, &str, Grammar)] = &[
     ("lift", "schema", Grammar::CodePath),
     ("lift", "location", Grammar::CodePath),
     ("lift", "refusal", Grammar::CodePath),
+    // `<sce:print>` (docs/adr/0185, D1) names only what is declared elsewhere
+    // too: the place it prints (a variable, a field of one, a loop's item,
+    // `_event.data`), the alias of the schema, and the place and the variable
+    // it writes.
+    ("print", "expr", Grammar::CodePath),
+    ("print", "schema", Grammar::CodePath),
+    ("print", "location", Grammar::CodePath),
+    ("print", "refusal", Grammar::CodePath),
     // `<sce:render>` (docs/adr/0087, section 3.1, item 6) names the alias of
     // the template it renders and the variable it writes, each declared
     // elsewhere, so a path's rule holds each, with no keyword refused here.

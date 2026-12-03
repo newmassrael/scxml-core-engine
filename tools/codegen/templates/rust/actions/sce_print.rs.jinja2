@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0185, D1: write a value as the JSON text of its schema into a text
+   place, or keep why it was not as a refusal record. The statement is lowered
+   ahead of the template by `forge::static_lowering` and stored on
+   `action.native_code`; it raises nothing and cannot fail, so it ends no
+   block. #}
+// docs/adr/0185: <sce:print schema="{{ action.print_schema }}" expr="{{ action.expr }}">
+{{ action.native_code | rust_in_predicate }}

@@ -15,9 +15,12 @@
 //! pointer to a float that is not finite or `tooLong` with the bound, and its
 //! location is left as it was. The statement raises nothing.
 
+use crate::forge::composed_lowering::RecordEnv;
 use crate::forge::error::GenerateError;
 use crate::forge::standard_host::HostLane;
-use crate::forge::value_type::{JsonBinding, JsonBindingError, TypeScope};
+use crate::forge::value_type::{
+    JsonBinding, JsonBindingError, JsonMember, JsonSite, JsonSlot, TypeScope,
+};
 use crate::generator::Language;
 use crate::host_processor_analyzer::walk_model_actions;
 use crate::model::{Action, SCXMLModel};
@@ -106,6 +109,166 @@ impl Totality {
         });
         parts.join(", and ")
     }
+}
+
+/// What the printer is shown of a value of a print (docs/adr/0185, D3): every
+/// record, union and enum the plan of its type reaches, each once, by the name
+/// the machine holds it by. A target writes one presenter of each, which shows
+/// the printer each field by its position in the record's declared order; the
+/// plan, not the presenter, decides how a field is written.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Presented {
+    /// Each record, by the alias the statechart holds it by.
+    pub records: Vec<PresentedRecord>,
+    /// Each union, by the name of its document, which the machine names its
+    /// type by.
+    pub unions: Vec<PresentedUnion>,
+    /// Each enum a field holds a value of, by the alias the statechart holds
+    /// it by.
+    pub enums: std::collections::BTreeSet<String>,
+}
+
+/// A record the printer is shown: the statechart's alias of it, and each
+/// field the plan writes, by its position in the declared order and its
+/// identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentedRecord {
+    pub alias: String,
+    pub fields: Vec<(usize, String)>,
+}
+
+/// A union the printer is shown: the name of its document, and its cases in
+/// the order the plan holds them, the declaration order of its tag's enum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentedUnion {
+    pub name: String,
+    pub cases: Vec<PresentedCase>,
+}
+
+/// A case of a union: its variant's declared name, and the statechart's alias
+/// of the record it holds, `None` for an empty case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentedCase {
+    pub variant: String,
+    pub record: Option<String>,
+}
+
+/// What the printer is shown of a value whose plan is `root` (docs/adr/0185,
+/// D3), its types written in the statechart's scope. A value read whole from the
+/// payload of the event a transition takes (`payload`) is shown by the
+/// payload's own presenter, so its record is not among the records; what its
+/// fields hold is. `Err` names a record or union the machine does not hold.
+pub fn presented(
+    root: &JsonSite,
+    payload: bool,
+    records: &dyn RecordEnv,
+) -> Result<Presented, String> {
+    let mut presented = Presented::default();
+    match root {
+        JsonSite::Record(record) if payload => {
+            let held = records.record(None, &record.alias)?.alias.to_string();
+            reach_fields(&record.members, &held, records, &mut presented)?;
+        }
+        _ => reach(root, None, records, &mut presented)?,
+    }
+    Ok(presented)
+}
+
+/// The fields a record or a case is written with: each member that is a field,
+/// by its position and its name, in the order of the positions.
+fn fields_of(members: &[JsonMember]) -> Vec<(usize, String)> {
+    let mut fields: Vec<(usize, String)> = members
+        .iter()
+        .filter_map(|member| match &member.slot {
+            JsonSlot::Field { position, .. } => Some((*position, member.name.clone())),
+            JsonSlot::Tag => None,
+        })
+        .collect();
+    fields.sort();
+    fields
+}
+
+/// Add to `presented` what a value written at `site`, its types written in the
+/// scope `within` names ([`RecordEnv::record`]), reaches at any depth.
+fn reach(
+    site: &JsonSite,
+    within: Option<&str>,
+    records: &dyn RecordEnv,
+    presented: &mut Presented,
+) -> Result<(), String> {
+    match site {
+        JsonSite::Number
+        | JsonSite::Digits
+        | JsonSite::Float32
+        | JsonSite::Float64
+        | JsonSite::Bool
+        | JsonSite::Text
+        | JsonSite::Bytes
+        | JsonSite::Decimal(_) => {}
+        JsonSite::Name { alias } => {
+            presented.enums.insert(alias.clone());
+        }
+        JsonSite::Optional(elem) | JsonSite::List { elem, .. } => {
+            reach(elem, within, records, presented)?;
+        }
+        JsonSite::Record(record) => {
+            let held = records.record(within, &record.alias)?.alias.to_string();
+            if presented.records.iter().any(|r| r.alias == held) {
+                return Ok(());
+            }
+            reach_fields(&record.members, &held, records, presented)?;
+            presented.records.push(PresentedRecord {
+                alias: held,
+                fields: fields_of(&record.members),
+            });
+        }
+        JsonSite::Union(union) => {
+            let held = records.union(within, &union.alias)?;
+            let (key, name) = (held.key.clone(), held.union.name.clone());
+            if presented.unions.iter().any(|u| u.name == name) {
+                return Ok(());
+            }
+            let mut cases = Vec::with_capacity(union.cases.len());
+            for case in &union.cases {
+                let record = match &case.record {
+                    Some(alias) => {
+                        let held = records.record(Some(&key), alias)?.alias.to_string();
+                        reach_fields(&case.members, &held, records, presented)?;
+                        if !presented.records.iter().any(|r| r.alias == held) {
+                            presented.records.push(PresentedRecord {
+                                alias: held.clone(),
+                                fields: fields_of(&case.members),
+                            });
+                        }
+                        Some(held)
+                    }
+                    None => None,
+                };
+                cases.push(PresentedCase {
+                    variant: case.variant.clone(),
+                    record,
+                });
+            }
+            presented.unions.push(PresentedUnion { name, cases });
+        }
+    }
+    Ok(())
+}
+
+/// [`reach`] for each field of `members`, the members of a record or a case of
+/// the record the statechart holds as `within`.
+fn reach_fields(
+    members: &[JsonMember],
+    within: &str,
+    records: &dyn RecordEnv,
+    presented: &mut Presented,
+) -> Result<(), String> {
+    for member in members {
+        if let JsonSlot::Field { site, .. } = &member.slot {
+            reach(site, Some(within), records, presented)?;
+        }
+    }
+    Ok(())
 }
 
 /// Refuse `model` for `lane` when it holds a `<sce:print>` and the lane is not
