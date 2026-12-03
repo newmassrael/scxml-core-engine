@@ -22,7 +22,7 @@
 # carries (ADR 0145).
 #
 # In a configure:
-#   include(${CMAKE_SOURCE_DIR}/cmake/SCEThirdParty.cmake)
+#   include(<SCE's tree>/cmake/SCEThirdParty.cmake)
 #   sce_third_party_populate(<name> <out-var>)   the tree's path
 #   sce_third_party(<name> [ADD_SUBDIRECTORY <binary-dir> [EXCLUDE_FROM_ALL]])
 #       declares <name> to FetchContent with the store's tree as its source,
