@@ -3283,13 +3283,27 @@ impl<'a> Plan<'a> {
         derived: &Derived,
         supplied: &dyn Fn(&str) -> Option<String>,
     ) -> String {
+        self.thread_arg_list(alias, derived, supplied)
+            .iter()
+            .map(|arg| format!(", {arg}"))
+            .collect()
+    }
+
+    /// The inputs [`Self::thread_args_supplying`] passes, one expression each,
+    /// every one a `u8` as the import's writer takes it.
+    fn thread_arg_list(
+        &self,
+        alias: &str,
+        derived: &Derived,
+        supplied: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
         let Some(handed) = self.encode.handed.get(alias) else {
-            return String::new();
+            return Vec::new();
         };
-        let mut out = String::new();
+        let mut out = Vec::new();
         for handed in handed {
             if let Some(arg) = supplied(&handed.input) {
-                out.push_str(&format!(", {arg}"));
+                out.push(arg);
                 continue;
             }
             match &handed.from {
@@ -3304,13 +3318,13 @@ impl<'a> Plan<'a> {
                     let read = self.read(carrier, derived);
                     let bits = format!("{} & 0x{mask:X}", shr(&read, *bit));
                     if carrier.fixed_bits().is_some_and(|b| b <= 8) {
-                        out.push_str(&format!(", {bits}"));
+                        out.push(bits);
                     } else {
-                        out.push_str(&format!(", ({bits}) as u8"));
+                        out.push(format!("({bits}) as u8"));
                     }
                 }
                 Some(HandedFrom::Input { name }) => {
-                    out.push_str(&format!(", {}", filters::to_snake_case(name.clone())));
+                    out.push(filters::to_snake_case(name.clone()));
                 }
             }
         }
@@ -7035,19 +7049,32 @@ impl<'a> Plan<'a> {
     ) -> Measure {
         let child = self.child_of_plan(codec);
         let size = format!("_s_{}", self.accessor(body));
-        let args = self.thread_args(codec, derived);
+        let inputs = self.thread_arg_list(codec, derived, &|_| None);
+        let args: String = inputs.iter().map(|arg| format!(", {arg}")).collect();
+        let form = &child.trait_path;
         // The body's own write (`write_form` of its form trait) into a sink that
-        // counts: with nothing to handle for a body that cannot refuse, and its
-        // refusal passed on for one that can.
-        let write = format!("{}::write_form(_v, &mut _c{args})", child.trait_path);
-        let write = if refuses {
-            format!("{write}{};", self.child_write(codec, &body.id))
+        // counts. A body that cannot refuse is counted in place, with nothing to
+        // handle. One that can is counted by a function of its own, its refusal
+        // passed on: run here, inside a writer over the caller's sink `K`, the
+        // count's `CodecError: From<Infallible>` would be answered by the
+        // writer's bound `CodecError: From<K::Error>` (see [`count_function`]),
+        // and an item in a block takes no bound of the function around it.
+        let count = if refuses {
+            let refusal = self.child_write(codec, &body.id);
+            let params: String = (0..inputs.len()).map(|i| format!(", i{i}: u8")).collect();
+            let passed: String = (0..inputs.len()).map(|i| format!(", i{i}")).collect();
+            format!(
+                "{{ fn count<B: {form} + ?Sized>(v: &B{params}) -> Result<usize, CodecError> {{ \
+                 let mut _c = ::sce_forge_runtime::codec::CountSink::new(); \
+                 {form}::write_form(v, &mut _c{passed})?; Ok(_c.len()) }} \
+                 count(_v{args}){refusal} }}"
+            )
         } else {
-            format!("let Ok(()) = {write};")
+            format!(
+                "{{ let mut _c = ::sce_forge_runtime::codec::CountSink::new(); \
+                 let Ok(()) = {form}::write_form(_v, &mut _c{args}); _c.len() }}"
+            )
         };
-        let count = format!(
-            "{{ let mut _c = ::sce_forge_runtime::codec::CountSink::new(); {write} _c.len() }}"
-        );
         let read = self.read_src(body);
         lines.push(if body.present_if.is_some() {
             format!(

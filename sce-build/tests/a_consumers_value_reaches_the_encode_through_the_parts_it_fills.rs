@@ -406,3 +406,34 @@ fn every_method_a_form_trait_declares_is_called_in_its_unit() {
         }
     }
 }
+
+/// A parent counts a body it holds that can refuse by a function of its own,
+/// declared in a block of the write and generic over the body's form, and
+/// passes the refusal on: run in place in the write over the caller's sink
+/// `K`, the count's `CodecError: From<Infallible>` is answered by the
+/// write's own bound `CodecError: From<K::Error>`, which Rust cannot unify
+/// with the counting sink's error.
+///
+/// Turns red where `measure_encoded` of `rust_source.rs` counts a body that
+/// can refuse in place again.
+#[test]
+fn a_parent_counts_a_body_that_can_refuse_by_a_function_of_its_own() {
+    let code = rust_with(
+        "codec_encoded_length_checked",
+        &ForgeCompileOptions::default(),
+    );
+    let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    let form = "super::codec_length_shared::CodecLengthSharedForm";
+    assert!(
+        flat.contains(&format!(
+            "{{ fn count<B: {form} + ?Sized>(v: &B) -> Result<usize, CodecError> {{ \
+             let mut _c = ::sce_forge_runtime::codec::CountSink::new(); \
+             {form}::write_form(v, &mut _c)?; Ok(_c.len()) }} count(_v)? }}"
+        )),
+        "codec_encoded_length_checked does not count its body by a function of its own:\n{code}"
+    );
+    assert!(
+        !flat.contains(&format!("{form}::write_form(_v, &mut _c)")),
+        "codec_encoded_length_checked counts its body in place:\n{code}"
+    );
+}
