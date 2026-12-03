@@ -1108,32 +1108,34 @@ mod tests {
         assert!(transport.transmit("cloud", &[0x01]).is_err(), "stopped");
     }
 
-    /// SCE_MESH.md section 16.7 row 3 over the HTTPS binding: a send its server keeps refusing,
-    /// first with a status the binding does not take in (`401`) and then with a network that no
-    /// longer answers, comes back unsent from each exchange that carried it, and the endpoint
-    /// counts each return as one more failed attempt of the same envelope. After the retry
-    /// policy's last retry it gives the send up as `deliveryExhausted`, three attempts made, and
-    /// no exchange carries it again. Red if a return is counted as the envelope's first failure:
-    /// the send then goes again at the first backoff for as long as the server refuses it, and
-    /// the row is never raised.
-    #[test]
-    fn a_send_every_exchange_hands_back_runs_out_of_its_retries() {
+    /// The retry policy of the tests of a send given up: two retries, each after 10 ms.
+    fn two_retries() -> crate::outbound::RetryPolicy {
+        crate::outbound::RetryPolicy {
+            max_retries: 2,
+            initial_backoff_ms: 10,
+            backoff_multiplier: 1.0,
+            max_backoff_ms: 10,
+            jitter_pct: 0,
+        }
+    }
+
+    /// One send of the machine `phone` to `cloud` over a client whose server answers each exchange
+    /// that carries envelopes from `sends` in turn, and every one after them `200`, its endpoint
+    /// under `retry`: what the machine was told (the data of each `error.communication`) and how
+    /// many exchanges carried the send. Driven until a row gave the send up, and a little longer,
+    /// so that an exchange made after it is counted too.
+    fn given_up(
+        sends: Vec<Result<HttpsResponse, HttpsFailure>>,
+        retry: Option<crate::outbound::RetryPolicy>,
+    ) -> (Vec<String>, usize) {
         use crate::endpoint::{Endpoint, EngineCall, MESH_PROCESSOR_TYPE};
         use crate::link::deliver;
-        use crate::outbound::RetryPolicy;
         use crate::router::{PeerConfig, Router};
         use crate::testing::Fixed;
         use sce_rust_runtime::HostSendRequest;
 
         let port = Arc::new(Scripted::default());
-        port.sends.lock().unwrap().extend([
-            Ok(status(401, &[("WWW-Authenticate", "Bearer")])),
-            Err(HttpsFailure::Connect),
-            Err(HttpsFailure::Connect),
-            Err(HttpsFailure::Connect),
-            Err(HttpsFailure::Connect),
-            Err(HttpsFailure::Connect),
-        ]);
+        port.sends.lock().unwrap().extend(sends);
         let (tx, rx) = mpsc::channel();
         let client = HttpsClient::start(settings(), port.clone(), move |event| {
             let _ = tx.send(event);
@@ -1143,13 +1145,7 @@ mod tests {
         router.add_peer(
             "cloud",
             PeerConfig {
-                retry: Some(RetryPolicy {
-                    max_retries: 2,
-                    initial_backoff_ms: 10,
-                    backoff_multiplier: 1.0,
-                    max_backoff_ms: 10,
-                    jitter_pct: 0,
-                }),
+                retry,
                 ..dialed(HttpsAuthenticator::Bearer).config
             },
         );
@@ -1194,7 +1190,10 @@ mod tests {
                 .collect::<Vec<String>>()
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !told.iter().any(|data| data.contains("deliveryExhausted")) {
+        while !told
+            .iter()
+            .any(|data| data.contains("deliveryExhausted") || data.contains("sendFailed"))
+        {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the send was never given up: {} exchanges carried it, the machine was told {told:?}",
@@ -1202,25 +1201,104 @@ mod tests {
             );
             told.extend(drive(&mut phone));
         }
-        let carried = carrying();
         let after = std::time::Instant::now() + Duration::from_millis(100);
         while std::time::Instant::now() < after {
             told.extend(drive(&mut phone));
         }
         client.stop();
+        let carried = carrying();
+        (told, carried)
+    }
 
-        let exhausted: Vec<&String> = told
-            .iter()
-            .filter(|data| data.contains("deliveryExhausted"))
-            .collect();
+    /// The rows of `told` that say `reason`.
+    fn rows<'a>(told: &'a [String], reason: &str) -> Vec<&'a String> {
+        told.iter().filter(|data| data.contains(reason)).collect()
+    }
+
+    /// SCE_MESH.md section 16.7 row 3 over the HTTPS binding: a send its server keeps refusing,
+    /// first for its credential (`401`) and then with a network that no longer answers, comes
+    /// back from each exchange that carried it, and the endpoint counts each return as one more
+    /// failed attempt of the same envelope. After the retry policy's last retry it gives the send
+    /// up as `deliveryExhausted`, three attempts made, and no exchange carries it again. Red if a
+    /// return is counted as the envelope's first failure: the send then goes again at the first
+    /// backoff for as long as the server refuses it, and the row is never raised.
+    #[test]
+    fn a_send_every_exchange_hands_back_runs_out_of_its_retries() {
+        let mut sends = alloc::vec![Ok(status(401, &[("WWW-Authenticate", "Bearer")]))];
+        sends.extend((0..5).map(|_| Err(HttpsFailure::Connect)));
+        let (told, carried) = given_up(sends, Some(two_retries()));
+        let exhausted = rows(&told, "deliveryExhausted");
         assert_eq!(exhausted.len(), 1, "{told:?}");
         assert!(exhausted[0].contains(r#""attempts":3"#), "{}", exhausted[0]);
-        assert!(
-            !told.iter().any(|data| data.contains("sendFailed")),
-            "{told:?}"
-        );
-        assert_eq!(carried, 3, "one exchange for each attempt");
-        assert_eq!(carrying(), 3, "carried again after it was given up");
+        assert!(rows(&told, "sendFailed").is_empty(), "{told:?}");
+        assert_eq!(carried, 3, "one exchange for each attempt, and none after");
+    }
+
+    /// RFC 9110 section 15.5: a status of the client's error is the server's final answer to the
+    /// request, which asking again does not change. A send its server answers `404` is given up
+    /// after the one exchange that carried it, as `deliveryExhausted` with that one attempt, the
+    /// retry policy notwithstanding. Red if a final answer is handed back as one the server may
+    /// answer otherwise later: the send then goes again until the policy runs out.
+    #[test]
+    fn a_send_its_server_answers_finally_is_given_up_after_one_exchange() {
+        let sends = (0..6).map(|_| Ok(status(404, &[]))).collect();
+        let (told, carried) = given_up(sends, Some(two_retries()));
+        let exhausted = rows(&told, "deliveryExhausted");
+        assert_eq!(exhausted.len(), 1, "{told:?}");
+        assert!(exhausted[0].contains(r#""attempts":1"#), "{}", exhausted[0]);
+        assert!(rows(&told, "sendFailed").is_empty(), "{told:?}");
+        assert_eq!(carried, 1, "no exchange carries it again");
+    }
+
+    /// RFC 9110 section 15.5.2: a `401` refused the credential the request was made with, and a
+    /// request made again with the same one is refused again. The client sends what it carried
+    /// once more, under the credential as it stands then, and counts that send as an attempt; a
+    /// second refusal is final. So a credential that stays wrong ends the send as
+    /// `deliveryExhausted` with two attempts made under a retry policy whose two retries are not
+    /// spent, and no exchange carries it a third time. Red if a refusal of the credential is
+    /// retried under the policy (three attempts), given up at once (one), or retried without being
+    /// counted.
+    #[test]
+    fn a_credential_that_stays_wrong_ends_the_send_after_one_counted_retry() {
+        let sends = (0..6)
+            .map(|_| Ok(status(401, &[("WWW-Authenticate", "Bearer")])))
+            .collect();
+        let (told, carried) = given_up(sends, Some(two_retries()));
+        let exhausted = rows(&told, "deliveryExhausted");
+        assert_eq!(exhausted.len(), 1, "{told:?}");
+        assert!(exhausted[0].contains(r#""attempts":2"#), "{}", exhausted[0]);
+        assert!(rows(&told, "sendFailed").is_empty(), "{told:?}");
+        assert_eq!(carried, 2, "the send and its one retry");
+    }
+
+    /// Section 16.7 row 2: without a retry policy a send that failed is given up at once, and a
+    /// credential that stays wrong is no exception past its one retry: the send is carried twice
+    /// and given up as `sendFailed`. Red if the one retry is skipped without a policy, or a
+    /// refusal of the credential is retried for as long as it lasts.
+    #[test]
+    fn a_credential_that_stays_wrong_without_a_retry_policy_is_row_two_after_its_one_retry() {
+        let sends = (0..6)
+            .map(|_| Ok(status(401, &[("WWW-Authenticate", "Bearer")])))
+            .collect();
+        let (told, carried) = given_up(sends, None);
+        assert_eq!(rows(&told, "sendFailed").len(), 1, "{told:?}");
+        assert!(rows(&told, "deliveryExhausted").is_empty(), "{told:?}");
+        assert_eq!(carried, 2, "the send and its one retry");
+    }
+
+    /// RFC 9110 sections 15.5.9 and 15.6: a server that did not take the request in time (`408`),
+    /// or failed to answer it (`500`, `502`), may take it when it is asked again, so the send goes
+    /// again under the retry policy until the policy runs out. Red if one of them is taken for a
+    /// final answer.
+    #[test]
+    fn a_send_its_server_may_take_later_is_retried_under_the_policy() {
+        let mut sends = alloc::vec![Ok(status(408, &[])), Ok(status(502, &[]))];
+        sends.extend((0..4).map(|_| Ok(status(500, &[]))));
+        let (told, carried) = given_up(sends, Some(two_retries()));
+        let exhausted = rows(&told, "deliveryExhausted");
+        assert_eq!(exhausted.len(), 1, "{told:?}");
+        assert!(exhausted[0].contains(r#""attempts":3"#), "{}", exhausted[0]);
+        assert_eq!(carried, 3, "one exchange for each attempt, and none after");
     }
 
     /// A message of the binding's version `framed` (SCE_MESH.md section 22.2): `envelope` in a link frame for

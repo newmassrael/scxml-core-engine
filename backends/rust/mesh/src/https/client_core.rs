@@ -1488,6 +1488,35 @@ mod tests {
         );
     }
 
+    /// RFC 9110 section 15.5.14: a `413` says the body was larger than the server takes, not that
+    /// what it carried is refused. What an exchange of several envelopes carried goes again at once,
+    /// first, each envelope in an exchange of its own, and what was transmitted meanwhile waits
+    /// behind them. Red if a `413` of several envelopes hands them back, or carries them together
+    /// again.
+    #[test]
+    fn a_body_too_large_goes_again_one_envelope_to_an_exchange() {
+        let mut core = ready(settings());
+        core.step(transmitted(alloc::vec![1]));
+        core.step(transmitted(alloc::vec![2]));
+        let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[1, 2])]);
+        assert_eq!(core.step(transmitted(alloc::vec![3])), NOTHING);
+        assert_eq!(
+            core.step(answered(Lane::Send, status(413, &[]))),
+            [counted(ExchangeOutcome::of_status(413)), sent(&[1])],
+            "each again alone, at once"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, ok(None, &[]))),
+            [counted(ExchangeOutcome::Ok), sent(&[2])]
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, ok(None, &[]))),
+            [counted(ExchangeOutcome::Ok), sent(&[3])],
+            "what waited behind them"
+        );
+    }
+
     /// Each lane's waits grow from its own failures, whatever they are, up to the longest, and
     /// start over at its next `200`. Red if `take_outcome` leaves the count at a `200`, or the
     /// lanes share one.
