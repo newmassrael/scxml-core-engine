@@ -58,11 +58,14 @@ class WssClient(
 
     /**
      * A message handed to OkHttp: its size on the wire, and the envelope a
-     * closing link tells back unsent, `null` for an answer to one member of a
-     * causal group, which is never sent again nor raised (docs/adr/0085,
-     * section 3.4).
+     * closing link tells back unsent with the sends of it made before
+     * (docs/adr/0181, D12), `null` for an answer to one member of a causal
+     * group, which is never sent again nor raised (docs/adr/0085, section 3.4).
      */
-    private class Handed(val size: Int, val unsent: ByteArray?)
+    private class Handed(val size: Int, val unsent: Left?)
+
+    /** An envelope a closing link tells back, and the sends of it made before the one it left on. */
+    private class Left(val envelope: ByteArray, val attempts: Attempts)
 
     /**
      * What this link handed OkHttp and OkHttp may not have written yet, oldest
@@ -92,7 +95,14 @@ class WssClient(
      * An envelope for the server, or for every other member of the group it
      * realises: a frame that names no member.
      */
-    override fun transmit(peer: String, bytes: ByteArray): TransportFailure? = send(peer, null, bytes)
+    override fun transmit(peer: String, bytes: ByteArray): TransportFailure? = transmitAttempt(peer, bytes, Attempts())
+
+    /**
+     * As [transmit], with the sends of the envelope made before this one, which a closing link
+     * tells back with it (docs/adr/0181, D12).
+     */
+    override fun transmitAttempt(peer: String, bytes: ByteArray, attempts: Attempts): TransportFailure? =
+        send(peer, null, bytes, attempts)
 
     /**
      * The answer to a causal vector, to the one member [member] of the group
@@ -103,10 +113,13 @@ class WssClient(
      * the group's name.
      */
     override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? =
-        send(peer, member, bytes)
+        send(peer, member, bytes, null)
 
-    /** Write [envelope] on the link in a frame for [member] alone, or for the group when it is `null`. */
-    private fun send(peer: String, member: String?, envelope: ByteArray): TransportFailure? {
+    /**
+     * Write [envelope] on the link in a frame for [member] alone, or for the group when it is
+     * `null`; [attempts] are what a closing link tells back with an envelope for the group.
+     */
+    private fun send(peer: String, member: String?, envelope: ByteArray, attempts: Attempts?): TransportFailure? {
         val message = LinkFrames.frame(envelope, member)
             ?: return TransportFailure(
                 retryable = false,
@@ -119,7 +132,8 @@ class WssClient(
                 return TransportFailure(retryable = true, message = "the link to $peer closed")
             }
             prune(socket)
-            handed.addLast(Handed(message.size, envelope.takeIf { member == null }))
+            val unsent = if (member == null && attempts != null) Left(envelope, attempts) else null
+            handed.addLast(Handed(message.size, unsent))
             handedBytes += message.size
             return null
         }
@@ -150,7 +164,7 @@ class WssClient(
                 handedBytes = 0
             }
         }
-        for (bytes in unsent) events(LinkEvent.Unsent(server, bytes))
+        for (left in unsent) events(LinkEvent.Unsent(server, left.envelope, left.attempts))
         events(LinkEvent.Lost(server, reason))
     }
 

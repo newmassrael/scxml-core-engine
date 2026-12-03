@@ -16,8 +16,13 @@ sealed class LinkEvent {
     /** A binary message from [peer]: one envelope's bytes. */
     class Received(val peer: String, val bytes: ByteArray) : LinkEvent()
 
-    /** An envelope queued for [peer] that the link closed before writing. */
-    class Unsent(val peer: String, val bytes: ByteArray) : LinkEvent()
+    /**
+     * An envelope queued for [peer] that the link closed before writing, with [attempts], the
+     * sends of it made before, as the endpoint handed them to the transport
+     * ([Transport.transmitAttempt]), so that it counts this failure on from them
+     * (docs/adr/0181, D12).
+     */
+    class Unsent(val peer: String, val bytes: ByteArray, val attempts: Attempts) : LinkEvent()
 
     /** The link to [peer] closed, failed, or stopped answering pings; [reason] says which. */
     data class Lost(val peer: String, val reason: String) : LinkEvent()
@@ -31,6 +36,7 @@ fun deliver(endpoint: Endpoint, event: LinkEvent) {
         is LinkEvent.Unsent -> endpoint.transmitFailed(
             event.peer,
             event.bytes,
+            event.attempts,
             TransportFailure(retryable = true, message = "the link closed before the envelope was written"),
         )
         is LinkEvent.Lost -> endpoint.peerNotReady(event.peer)

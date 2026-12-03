@@ -38,12 +38,32 @@ class EndpointTest {
             return null
         }
 
+        /** What it sent with the attempts the endpoint handed it, until [handBack]. */
+        private val queued = mutableListOf<Triple<String, ByteArray, Attempts>>()
+
+        /** The sends made before each it sent, as the endpoint handed them, in order. */
+        val made = mutableListOf<UInt>()
+
+        override fun transmitAttempt(peer: String, bytes: ByteArray, attempts: Attempts): TransportFailure? {
+            val failure = transmit(peer, bytes)
+            if (failure == null) {
+                queued += Triple(peer, bytes, attempts)
+                made += attempts.made
+            }
+            return failure
+        }
+
         /**
          * Hand back, as a link that closed before writing them, what it sent and has not
-         * handed back, oldest first: the events a queueing transport tells.
+         * handed back, oldest first, each with the attempts it was handed: the events a
+         * queueing transport tells.
          */
         fun handBack(): List<LinkEvent> =
-            sent.map { (peer, bytes) -> LinkEvent.Unsent(peer, bytes) }.also { sent.clear() }
+            queued.map { (peer, bytes, attempts) -> LinkEvent.Unsent(peer, bytes, attempts) }
+                .also {
+                    queued.clear()
+                    sent.clear()
+                }
     }
 
     /** A clock the test moves, ids that count, and no jitter. */
@@ -272,6 +292,7 @@ class EndpointTest {
                 """"transport_error":"the link closed before the envelope was written","attempts":3}""",
             ecu.endpoint.takeEvents().single().metadata.data,
         )
+        assertEquals(listOf(0u, 1u, 2u), ecu.transport.made, "each send is handed the sends made before it")
         assertTrue(ecu.transport.sent.isEmpty(), "sent again past the last retry")
         ecu.environment.now += 10_000
         ecu.endpoint.tick()

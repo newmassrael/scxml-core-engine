@@ -75,6 +75,17 @@ interface Transport {
      * delivered already, so only the cost differs, never what a copy holds.
      */
     fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure?
+
+    /**
+     * Move envelope bytes to [peer] as [transmit] does, with [attempts], the sends of them made
+     * before this one (docs/adr/0181, D12). A transport that answers at once keeps nothing of them
+     * and need not say otherwise. One that takes the bytes into a queue of its own keeps them with
+     * what it queued, as they were handed, and hands them back with the bytes in
+     * [LinkEvent.Unsent] should it not send them, so that the endpoint counts that failure on from
+     * them rather than as a first one.
+     */
+    fun transmitAttempt(peer: String, bytes: ByteArray, attempts: Attempts): TransportFailure? =
+        transmit(peer, bytes)
 }
 
 /** What the core leaves to the host: the time, and the randomness an envelope id and a retry's jitter need. */
@@ -375,17 +386,22 @@ class Endpoint(
 
     /**
      * A transmission the transport accepted and then could not complete — an
-     * envelope still queued on a link that closed (SCE_MESH.md §mesh-18.3). It
-     * is that envelope's first failed send: sent again on the binding's
-     * schedule, or given up as its row.
+     * envelope still queued on a link that closed (SCE_MESH.md §mesh-18.3) —
+     * with [attempts], the sends of it made before this one, as the transport
+     * was handed them ([Transport.transmitAttempt]). The failure is counted on
+     * from them (docs/adr/0181, D12): sent again on the binding's schedule, or
+     * given up as its row once the policy's retries are spent.
      */
-    fun transmitFailed(peer: String, bytes: ByteArray, failure: TransportFailure) {
-        afterFailure(peer, bytes, Attempts(), failure)
+    fun transmitFailed(peer: String, bytes: ByteArray, attempts: Attempts, failure: TransportFailure) {
+        afterFailure(peer, bytes, attempts, failure)
     }
 
-    /** Transmit [bytes] to [peer]; a failure waits out the binding's backoff or is given up as its row. */
+    /**
+     * Transmit [bytes] to [peer], handing the transport the sends of them made before; a failure
+     * waits out the binding's backoff or is given up as its row.
+     */
     private fun transmit(peer: String, bytes: ByteArray, attempts: Attempts) {
-        val failure = transport.transmit(peer, bytes) ?: return
+        val failure = transport.transmitAttempt(peer, bytes, attempts) ?: return
         afterFailure(peer, bytes, attempts, failure)
     }
 
