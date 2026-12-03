@@ -24,7 +24,10 @@ use core::num::FpCategory;
 
 use sce_json_text::{write_escaped, write_f32, write_f64, write_quoted, Measure, Sink};
 use sce_portable_bytes::decimal::{Decimal128, Decimal32, Decimal64};
-use sce_portable_bytes::{BoundedList, CapacityExceeded, ListStorage, SceString};
+use sce_portable_bytes::{BoundedList, ListStorage, SceString};
+
+pub use super::Step;
+use super::{write_digits, Place};
 
 /// What one place of a value is written as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,13 +266,6 @@ macro_rules! show_decimal {
 
 show_decimal!(Decimal32, Decimal64, Decimal128);
 
-/// One step of the way into a value: a member's name or a list's index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Member(&'static str),
-    Index(usize),
-}
-
 /// Why a print was refused, as the codes of `sce:std/lift/refusal_code.scxml`
 /// name it (docs/adr/0185, D4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,18 +308,7 @@ impl<'s> PrintRefusal<'s> {
     /// The build holds `P` to the longest pointer to a float place the type
     /// declares, so every pointer fits.
     pub fn pointer<const P: usize, S: ListStorage>(&self) -> SceString<P, S> {
-        let mut pointer = SceString::new();
-        for step in self.place {
-            let mut measure = Measure::new();
-            write_token(&mut measure, *step).unwrap_or_else(|never| match never {});
-            if pointer.as_str().len().saturating_add(measure.len()) > P {
-                break;
-            }
-            if write_token(&mut Place(&mut pointer), *step).is_err() {
-                break;
-            }
-        }
-        pointer
+        super::pointer(self.place)
     }
 }
 
@@ -418,17 +403,6 @@ enum Stop<E> {
     NotFinite { depth: usize },
 }
 
-/// A text place as a sink: each piece appended, and one past its bound refused.
-struct Place<'p, const N: usize, S: ListStorage>(&'p mut SceString<N, S>);
-
-impl<const N: usize, S: ListStorage> Sink for Place<'_, N, S> {
-    type Error = CapacityExceeded;
-
-    fn put(&mut self, text: &str) -> Result<(), CapacityExceeded> {
-        self.0.try_push_str(text)
-    }
-}
-
 /// A sink as a formatter's writer, keeping the sink's error.
 struct Through<'k, K: Sink + ?Sized> {
     sink: &'k mut K,
@@ -446,22 +420,6 @@ impl<K: Sink + ?Sized> fmt::Write for Through<'_, K> {
 
 fn put<K: Sink + ?Sized>(sink: &mut K, text: &str) -> Result<(), Stop<K::Error>> {
     sink.put(text).map_err(Stop::Sink)
-}
-
-/// The digits of `magnitude`.
-fn write_digits<K: Sink + ?Sized>(sink: &mut K, mut magnitude: u64) -> Result<(), K::Error> {
-    let mut buffer = [0u8; 20];
-    let mut at = buffer.len();
-    loop {
-        at -= 1;
-        buffer[at] = b'0' + (magnitude % 10) as u8;
-        magnitude /= 10;
-        if magnitude == 0 {
-            break;
-        }
-    }
-    // Every byte written is an ASCII digit, so the default is never taken.
-    sink.put(core::str::from_utf8(&buffer[at..]).unwrap_or_default())
 }
 
 /// An integer's digits, a minus sign before a negative one's.
@@ -482,34 +440,6 @@ fn write_integer<K: Sink + ?Sized>(sink: &mut K, shown: Shown<'_>) -> Result<(),
 fn write_byte<K: Sink + ?Sized>(sink: &mut K, byte: u8) -> Result<(), Stop<K::Error>> {
     let mut buffer = [0u8; 4];
     write_escaped(sink, char::from(byte).encode_utf8(&mut buffer)).map_err(Stop::Sink)
-}
-
-/// One reference token of a pointer, after its `/` (RFC 6901, section 3).
-fn write_token<K: Sink + ?Sized>(sink: &mut K, step: Step) -> Result<(), K::Error> {
-    sink.put("/")?;
-    match step {
-        Step::Index(index) => write_digits(sink, index as u64),
-        Step::Member(name) => {
-            let mut plain = 0;
-            for (at, byte) in name.bytes().enumerate() {
-                let escape = match byte {
-                    b'~' => "~0",
-                    b'/' => "~1",
-                    _ => continue,
-                };
-                // `~` and `/` are ASCII, so each run ends on a character boundary.
-                if plain < at {
-                    sink.put(&name[plain..at])?;
-                }
-                sink.put(escape)?;
-                plain = at + 1;
-            }
-            if plain < name.len() {
-                sink.put(&name[plain..])?;
-            }
-            Ok(())
-        }
-    }
 }
 
 /// Keep `step` as the way out of the level `depth`, where `steps` has room.
