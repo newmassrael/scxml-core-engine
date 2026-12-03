@@ -336,21 +336,17 @@ mod tests {
     }
 
     /// Turns red if a lane that holds no printer writes a machine that
-    /// prints, or the lane that holds one is refused (docs/adr/0185, D8).
+    /// prints, or the lane that holds one is refused (docs/adr/0185, D8). The
+    /// machine is the committed fixture the scenarios replay: a print names a
+    /// schema the document imports, which a parse of text with no place on
+    /// disk reads none of.
     #[test]
     fn a_print_is_refused_by_name_on_every_lane_but_rust() {
+        let statechart = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/static_datamodel/static_print.scxml");
         let mut model = crate::parser::SCXMLParser::new()
-            .parse_string(
-                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                         version="1.0" datamodel="sce-static" initial="s">
-                     <datamodel><data id="out" sce:type="string[64]" expr="''"/></datamodel>
-                     <state id="s">
-                       <onentry><sce:print expr="out" schema="Answer" location="out"/></onentry>
-                     </state>
-                   </scxml>"#,
-                "doc",
-            )
-            .expect("a print parses under sce-static");
+            .parse_file(statechart.to_str().expect("a UTF-8 path"))
+            .unwrap_or_else(|e| panic!("the print fixture parses: {e:?}"));
         crate::analyzer::analyze(&mut model, "");
         assert!(refuse_unserved(&model, HostLane::Generated(Language::Rust)).is_ok());
         for lane in Language::ALL
@@ -367,7 +363,7 @@ mod tests {
                     served_by,
                     at,
                 }) => {
-                    assert_eq!(construct, "<sce:print schema=\"Answer\">");
+                    assert_eq!(construct, "<sce:print schema=\"Order\">");
                     assert_eq!(refused, lane);
                     assert_eq!(served_by, TEXT_CODEC_LANES);
                     assert!(at.is_some(), "the refusal is placed on the statement");
