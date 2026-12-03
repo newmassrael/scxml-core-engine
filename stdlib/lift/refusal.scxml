@@ -14,21 +14,28 @@
     `tooDeep` path names the container refused, written to this bound by whole
     tokens, so a pointer is never cut;
   - `bound`: the bound the value broke, for `tooLong` (bytes), `tooMany`
-    (elements) and `tooDeep` (levels); absent for every other code.
+    (elements) and `tooDeep` (levels); absent for every other code;
+  - `offset`: the byte offset in the text of the place refused, for a lift
+    through a text codec (docs/adr/0163, section D12); absent for a lift by
+    schema and for a print, so a lift by schema writes the record it wrote at
+    the first revision, and a record saved at the first revision is restored
+    with it absent (docs/adr/0044).
 
   The record carries no sentence: a sentence would quote the refused text, whose
-  length no type bounds, or be a function of the three fields.
+  length no type bounds, or be a function of its fields.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="event-schema"
        name="refusal"
-       sce:event-name="lift.refusal">
+       sce:event-name="lift.refusal"
+       sce:revision="2">
   <sce:import kind="enum" src="refusal_code.scxml" as="LiftRefusalCode"/>
   <datamodel>
     <data id="code" sce:type="enum:LiftRefusalCode" sce:direction="in"/>
     <data id="path" sce:type="string[lift_path=256]" sce:direction="in"/>
     <data id="bound" sce:type="optional&lt;uint32&gt;" sce:direction="in"/>
+    <data id="offset" sce:type="optional&lt;uint32&gt;" sce:direction="in" sce:since="2"/>
   </datamodel>
 </scxml>

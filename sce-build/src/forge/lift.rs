@@ -39,6 +39,10 @@ pub const REFUSAL_DOCUMENT: &str = "sce:std/lift/refusal.scxml";
 /// The field of the refusal record that holds the place refused.
 pub const REFUSAL_PATH_FIELD: &str = "path";
 
+/// The field of the refusal record's second revision that holds the byte offset
+/// of a refusal through a text codec (docs/adr/0163, D12).
+pub const REFUSAL_OFFSET_FIELD: &str = "offset";
+
 /// Whether the record the statechart imports as `alias` is the refusal record:
 /// the standard document itself, by whatever alias and path it is imported.
 pub fn is_refusal_record(alias: &str, scope: &TypeScope) -> bool {
