@@ -59,6 +59,9 @@ pub mod codec;
 pub mod cold;
 pub mod content_line;
 pub mod filter;
+/// A value printed as the JSON text of its type by one walker over the type's
+/// plan (docs/adr/0185, D3), with no allocator.
+pub mod grammar;
 /// The library of the graph statements (docs/adr/0165): searches over vertex
 /// numbers, proved against the specification of a graph, with no allocator.
 pub mod graph;

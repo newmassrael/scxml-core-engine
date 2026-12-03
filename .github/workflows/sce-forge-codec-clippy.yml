@@ -27,6 +27,7 @@ on:
       # against (tools/git-hooks/gate_registry.py, "What a build reads").
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
+      - 'backends/rust/json-text/**'
       - 'Cargo.toml'
       - '.cargo/**'
       - 'tools/codegen/templates/forge/rust/codec.rs.jinja2'
@@ -51,6 +52,7 @@ on:
       # against (tools/git-hooks/gate_registry.py, "What a build reads").
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
+      - 'backends/rust/json-text/**'
       - 'Cargo.toml'
       - '.cargo/**'
       - 'tools/codegen/templates/forge/rust/codec.rs.jinja2'

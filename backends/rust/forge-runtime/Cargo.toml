@@ -46,6 +46,15 @@ heapless.workspace = true
 # runtime so the construction logic never drifts. Re-exported whole as
 # `sce_forge_runtime::portable`.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
+# The one JSON text writer of the Rust crates (docs/adr/0163, D13): the escape of
+# a text and the spelling of a float the `grammar::json` printer writes through,
+# `no_std` with no heap, so no feature.
+sce-json-text = { path = "../json-text" }
+
+[dev-dependencies]
+# The reader the shared tables of tests/json_text are read with in the printer's
+# test. A test's only: the printer under test writes with no heap.
+serde_json = "1"
 
 # The `queue` module's memory-model checker (SCE Protocol-Synthesis RFC
 # §synth-5-P, verification layer 3). Present only when the crate is compiled
