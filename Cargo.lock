@@ -4004,8 +4004,10 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "loom",
+ "sce-forge-runtime",
  "sce-json-text",
  "sce-portable-bytes",
+ "sce-rust-regexp",
  "serde_json",
 ]
 
