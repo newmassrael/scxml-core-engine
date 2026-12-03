@@ -18,8 +18,8 @@
   ("Decided in order step 2a (D17)", item 13).
 - Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
   textbook in its foundations, cost ignored), in building order step 2a: a symbolic run is bounded by the depth of
-  TLC's search, which a holding run records, in place of its count of states ("Decided in order step 2a (D17)", item
-  14).
+  TLC's search, made by one worker and recorded only of a run a symbolic run names, in place of its count of states
+  ("Decided in order step 2a (D17)", item 14).
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -1129,19 +1129,24 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     TLC run found every queue within it.
 14. **A symbolic run is bounded by the depth of TLC's search.** Amends item 7. Apalache searches every behaviour of at
     most `depth - 1` steps, `depth` being the depth of the holding run's complete search, which TLC reports ("The depth
-    of the complete state graph search is N.") and the run records beside its count of states (`--record`); a run that
-    holds records both, and one whose search reaches another depth is not as declared. TLC searches breadth first and
-    numbers an initial state 1 and a state first reached from one of depth n with n + 1, so every reachable state ends a
-    behaviour from an initial state of at most `depth - 1` steps. An invariant is a property of each reachable state,
-    so the bounded search checks every invariant of every state TLC reached: `depth - 1` is the eccentricity of the
-    initial states, a completeness threshold for invariants, where the reachability diameter is the threshold of every
-    property (Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). With several workers TLC
-    may first reach a state by a longer behaviour than its shortest, which makes the depth larger, never smaller, so
-    the bound stays complete. `states - 1` bounds the same search, since a shortest behaviour visits no state twice,
-    but it is loose by as many steps as the graph is wide, and each step is one more copy of the step relation Apalache
-    encodes: at 16, 18 and 12 steps (the 17, 19 and 13 states of `W3CTest388`, `W3CTest570` and `W3CTest403c`)
-    Apalache ran past 40 minutes, past 40 minutes and about 39 minutes, and the models run timed out. So `depth - 1`
-    replaces it, and no run keeps both.
+    of the complete state graph search is N.") and the run records beside its count of states (`--record`). TLC
+    searches breadth first and numbers an initial state 1 and a state first reached from one of depth n with n + 1, so
+    every reachable state ends a behaviour from an initial state of at most `depth - 1` steps. An invariant is a
+    property of each reachable state, so the bounded search checks every invariant of every state TLC reached:
+    `depth - 1` is the eccentricity of the initial states, a completeness threshold for invariants, where the
+    reachability diameter is the threshold of every property (Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and
+    Strichman, VMCAI 2003). That holds of a search by one worker alone: with more, a state may be reached first along a
+    longer path, so the depth TLC reports is only an upper bound, and it moves from run to run with the cores a judge
+    is granted (as the violation TLC reports first of a level does, which is why `scripts/gates/formal-models.sh` asks
+    one worker for it). So TLC searches a run a symbolic run names (`symbolic[].run`) by one worker whatever the judge
+    was given; that run, and no other, records its depth, judged exactly as its count is; the declaration is refused
+    where such a run records no depth, and where a run no symbolic run names records one, a measurement nothing reads.
+    The runs a symbolic run names are today `W3CTest388.cfg`, `W3CTest570.cfg`, `W3CTest403c.cfg` and
+    `ExitMoment.cfg`. `states - 1` bounds the same search, since a shortest behaviour visits no state twice, but it is
+    loose by as many steps as the graph is wide, and each step is one more copy of the step relation Apalache encodes:
+    at 16, 18 and 12 steps (the 17, 19 and 13 states of `W3CTest388`, `W3CTest570` and `W3CTest403c`) Apalache ran
+    past 40 minutes, past 40 minutes and about 39 minutes, and the models run timed out. So `depth - 1` replaces it,
+    and no run keeps both.
 
 ## Sources
 
