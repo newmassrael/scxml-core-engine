@@ -27095,13 +27095,44 @@ pub(crate) fn lower_static_argument(
     lang: Language,
     proven: &Facts,
 ) -> Option<StaticArgument> {
+    lower_static_argument_into(scope, event, arg, lang, proven, None)
+}
+
+/// [`lower_static_argument`] for an argument a parameter of a declared type
+/// receives — an operation of a seam the document imports, whose parameters
+/// its document declares (docs/adr/0170, the amendment of order step 6, item
+/// 8): the argument is lowered into `into`, as validation judged it.
+pub(crate) fn lower_static_argument_as(
+    scope: &StaticScope,
+    event: Option<(&str, &EntrySchema)>,
+    arg: &crate::model::Param,
+    lang: Language,
+    proven: &Facts,
+    into: EntryType,
+) -> Option<StaticArgument> {
+    lower_static_argument_into(scope, event, arg, lang, proven, Some(into))
+}
+
+/// [`lower_static_argument`], into `into` when it is given, and otherwise
+/// into the type the argument is.
+fn lower_static_argument_into(
+    scope: &StaticScope,
+    event: Option<(&str, &EntrySchema)>,
+    arg: &crate::model::Param,
+    lang: Language,
+    proven: &Facts,
+    into: Option<EntryType>,
+) -> Option<StaticArgument> {
     let target = target_for(lang)?;
     let paths = scope.paths(event.map(|(_, schema)| schema.name.as_str()));
     let ctx = scope.ctx(&paths, &[]).proving(proven.clone());
     let names = names(scope, target);
     let accessor = event.map(|(event, _)| target.payload_accessor(event));
     let renames = renames(&names, accessor.as_deref(), target);
-    let ty = crate::forge::native_action::static_argument_type(&ctx, arg).ok()?;
+    let ty = match into {
+        Some(ty) => ty,
+        None => crate::forge::native_action::static_argument_type(&ctx, arg).ok()?,
+    };
     // The argument is lowered into a place of its own type: an optional value is
     // read as it is, and is lifted into nothing.
     let lowered = transpile_into_receiving(

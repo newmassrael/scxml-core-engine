@@ -297,6 +297,15 @@ impl SeamBreach<'_> {
             ),
         }
     }
+
+    /// Make `raised`, the event [`Self::event_name`] names, the breach of a
+    /// call an action made: the processor's own error, as every `error.*` it
+    /// raises is, with [`Self::data`] as its `_event.data`. The generated
+    /// machine fills the event it raises on its internal queue with it.
+    pub fn fill<E, P>(&self, raised: &mut crate::EventWithMetadata<E, P>) {
+        raised.metadata.event_type = crate::EventType::Platform;
+        raised.metadata.data = crate::sce_string_from_str(&self.data());
+    }
 }
 
 /// The `<invoke type>` a Mesh request/reply is: SCE_MESH.md §mesh-9.5's
@@ -1378,6 +1387,24 @@ mod tests {
         assert_eq!(
             late.data(),
             r#"{"seam":"stock","operation":"reserve","within_us":500,"took_us":812}"#
+        );
+    }
+
+    /// A breach an action raises is the processor's own error and carries what
+    /// broke. Red if `fill` leaves the event's type or its data as they were.
+    #[test]
+    fn a_breach_fills_the_event_it_raises() {
+        let breach = super::SeamBreach::Contract {
+            seam: "stock",
+            operation: "release",
+            clause: "requires held > 0",
+        };
+        let mut raised: crate::EventWithMetadata<&str> = crate::EventWithMetadata::new("error");
+        breach.fill(&mut raised);
+        assert_eq!(raised.metadata.event_type, crate::EventType::Platform);
+        assert_eq!(
+            raised.metadata.data.as_str(),
+            r#"{"seam":"stock","operation":"release","clause":"requires held > 0"}"#
         );
     }
 

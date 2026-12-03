@@ -135,7 +135,11 @@
 //!   is refused and the block ends (docs/adr/0167, D4). Counted as a statement
 //!   that fails, one per block at most, so a loop of them raises one however
 //!   many passes it makes; one with no argument is a bare host call
-//!   (`forge::native_action`, `CallRendering::lower`) and raises nothing.
+//!   (`forge::native_action`, `CallRendering::lower`) and raises nothing. In
+//!   a statechart that imports a seam, an action is a call of an operation of
+//!   one, which raises `error.seam.contract` or `error.seam.timeout` when it
+//!   breaks the operation's contract, and ends the block: counted as one
+//!   statement that fails, with arguments or without.
 //! - `entry_exit_actions.rs.jinja2`: `done.state.<parent>` on entering a
 //!   `<final>` whose parent is a state, and `done.state.<grandparent>` when the
 //!   `<parallel>` above it completes; `error.execution` for each `<donedata>`
@@ -205,8 +209,14 @@ use crate::model::{Action, BlockRole, DoneData, DoneDataContent, SCXMLModel};
 
 /// The error events generated code and the engine raise into the internal
 /// queue, each only in a document that names it (a machine's event enum has
-/// no member for an event the document does not).
-const ERROR_EVENTS: [&str; 2] = ["error.execution", "error.communication"];
+/// no member for an event the document does not): a breach of a seam's
+/// contract is named by every document that imports one.
+const ERROR_EVENTS: [&str; 4] = [
+    "error.execution",
+    "error.communication",
+    crate::forge::seam_call::CONTRACT_EVENT,
+    crate::forge::seam_call::TIMEOUT_EVENT,
+];
 
 /// The internal queue's depth for one document, or why none is proven.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -532,6 +542,15 @@ impl<'m> Analysis<'m> {
         })
     }
 
+    /// The one breach a call of an operation of a seam raises when it breaks
+    /// the operation's contract, or the `error.execution` raised in its place
+    /// for a payload it reads that was not delivered (docs/adr/0170, the
+    /// amendment of order step 6, item 8).
+    fn seam_breach(&mut self) -> usize {
+        self.may_raise_error = true;
+        1
+    }
+
     /// One `error.execution`, when the document names that event.
     fn execution_error(&mut self) -> usize {
         if self.raises_execution {
@@ -668,6 +687,13 @@ impl<'m> Analysis<'m> {
             // cannot fail; one with arguments raises when one fails or the
             // payload it reads was not delivered, and the call refused ends
             // the block (docs/adr/0167, D4).
+            // In a statechart that imports a seam, every action calls an
+            // operation of one, which raises its breach and ends the block, with
+            // its arguments or without (docs/adr/0170, the amendment of order
+            // step 6, item 8).
+            "native_action" if !self.model.imported_seams.is_empty() => {
+                Ok(Cost::ending(self.seam_breach()))
+            }
             "native_action" if action.params.is_empty() => Ok(Cost::NONE),
             "native_action" => Ok(Cost::ending(self.execution_error())),
             "if" => self.conditional(action),

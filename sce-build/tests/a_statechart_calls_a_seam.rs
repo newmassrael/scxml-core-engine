@@ -23,6 +23,13 @@
 //!   the breach as the start's completion; no invoker is registered for the
 //!   type, no exit cancels the call, and no recording host is written (items 6
 //!   and 9).
+//! - An `<sce:action>` of a statechart that imports a seam calls an operation of
+//!   no result of one, each argument held to its parameter; the Rust machine
+//!   calls it through the host's checked caller, raises the breach on its
+//!   internal queue and ends the block, and its internal queue is sized for
+//!   that breach. Each name and shape such an action cannot have is refused as
+//!   `validation/seam-call`, and a no_std Rust machine refuses the import
+//!   (items 5 and 8).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -112,6 +119,36 @@ fn caller(invoke: &str, children: &str) -> String {
     )
 }
 
+/// A `sce-static` statechart that imports [`STOCK`] as `stock` and runs
+/// `action` as it enters its state `acting`, leaving it for `broken` or
+/// `late` on the breach of a call.
+fn actor(action: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="acting" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="3"/>
+  </datamodel>
+  <state id="acting">
+    <onentry>
+      {action}
+    </onentry>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The action every accepted case of [`actor`] runs: `stock.release`, an
+/// operation of no result, given its one parameter.
+const RELEASE: &str = r#"<sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want"/></sce:action>"#;
+
 /// `doc` written as `caller.scxml` beside [`STOCK`], in a directory of its own.
 fn written(doc: &str) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
@@ -145,12 +182,19 @@ fn run(args: &[&str], doc: &str) -> (bool, String) {
 /// `sce-codegen generate -l rust` of `doc` beside the seam: every Rust file it
 /// writes, joined, or what it said when it refused.
 fn generated_rust(doc: &str) -> Result<String, String> {
+    generated_rust_with(&[], doc)
+}
+
+/// [`generated_rust`] with the further options `options`.
+fn generated_rust_with(options: &[&str], doc: &str) -> Result<String, String> {
     let (dir, path) = written(doc);
     let out_dir = dir.path().join("out");
     let output = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
         .arg(repo_root())
-        .args(["generate", "-l", "rust", "-o"])
+        .args(["generate", "-l", "rust"])
+        .args(options)
+        .arg("-o")
         .arg(&out_dir)
         .arg(&path)
         .output()
@@ -218,6 +262,134 @@ fn the_rust_machine_calls_the_operation_through_its_hosts_caller() {
             "a call of a seam writes no `{absent}`:\n{code}"
         );
     }
+}
+
+/// Item 8: an action of a statechart that imports a seam calls an operation of
+/// no result of one. Its argument is held to the parameter and passed in the
+/// operation's order; the call goes through the checked caller the host
+/// answers; a fault raises the breach naming the seam on the internal queue,
+/// and the call ends its block. The host declares no method of its own for
+/// the action, and the internal queue is sized for the breach. Red if the
+/// action is lowered as a host method, if a fault is dropped or raised as
+/// another event, or if the bound counts the call as raising nothing.
+#[test]
+fn an_action_calls_an_operation_of_no_result_through_the_hosts_caller() {
+    let code = generated_rust(&actor(RELEASE)).expect("the Rust machine is written");
+    for needle in [
+        "pub trait CallerSeams {",
+        "pub trait CallerActions: CallerSeams {",
+        "let sce_arg_0 = ",
+        "match self.actions.stock().release(sce_arg_0) { Ok(()) => false, Err(fault) => { \
+         let sce_breach = match fault { super::stock::StockFault::Contract",
+        "engine.raise_with(match sce_breach { \
+         ::sce_rust_runtime::SeamBreach::Contract { .. } => CallerEvent::ErrorSeamContract, \
+         ::sce_rust_runtime::SeamBreach::Timeout { .. } => CallerEvent::ErrorSeamTimeout }, \
+         |raised| sce_breach.fill(raised)); true } }",
+        "const INTERNAL_QUEUE_BOUND: Option<usize> = Some(1);",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("RecordingCallerActions"),
+        "an action that calls a seam writes no recording host:\n{code}"
+    );
+    let host = code
+        .split("pub trait CallerActions: CallerSeams {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("the host's trait is written");
+    assert!(
+        !host.contains("fn "),
+        "the host declares no method of its own for an action that calls a seam:\n{host}"
+    );
+}
+
+/// Item 8: each name an action of a statechart that imports a seam cannot give,
+/// and each shape its arguments cannot have, is refused on the action as
+/// `validation/seam-call`, saying why. Red if a rule is dropped from
+/// `native_action::check_seam_action`, or if such an action is taken as a
+/// method of the host's own.
+#[test]
+fn what_an_action_cannot_call_is_refused_on_the_action() {
+    for (action, said) in [
+        (
+            r#"<sce:action name="release" effect="notice"><sce:arg name="count" expr="want"/></sce:action>"#,
+            "calls every <sce:action> through one",
+        ),
+        (
+            r#"<sce:action name="store.release" effect="notice"><sce:arg name="count" expr="want"/></sce:action>"#,
+            "names no seam this document imports",
+        ),
+        (
+            r#"<sce:action name="stock.restock" effect="notice"><sce:arg name="count" expr="want"/></sce:action>"#,
+            "declares no operation 'restock'",
+        ),
+        (
+            r#"<sce:action name="stock.reserve" effect="notice"><sce:arg name="wanted" expr="want"/></sce:action>"#,
+            "and an action answers nothing",
+        ),
+        (
+            r#"<sce:action name="stock.release" effect="notice"><sce:arg expr="want"/></sce:action>"#,
+            "names the parameter it gives",
+        ),
+        (
+            r#"<sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want"/><sce:arg name="colour" expr="want"/></sce:action>"#,
+            "is no parameter of stock.release",
+        ),
+        (
+            r#"<sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want"/><sce:arg name="count" expr="want"/></sce:action>"#,
+            "is given twice",
+        ),
+        (
+            r#"<sce:action name="stock.release" effect="notice"/>"#,
+            "gives count of stock.release",
+        ),
+        (
+            r#"<sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want + 1"/></sce:action>"#,
+            "can fail as it is evaluated",
+        ),
+    ] {
+        let (ok, out) = run(&["check"], &actor(action));
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"") && out.contains(said),
+            "{action}: refused as validation/seam-call with `{said}`:\n{out}"
+        );
+    }
+}
+
+/// Item 8: an argument of an action is held to its parameter's type where it
+/// is written. Red if the argument is typed by the value it is and not by the
+/// parameter it gives.
+#[test]
+fn an_argument_of_an_action_is_held_to_its_parameter() {
+    let (ok, out) = run(
+        &["check", "-l", "rust"],
+        &actor(
+            r#"<sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="true"/></sce:action>"#,
+        ),
+    );
+    assert!(
+        !ok,
+        "a truth value was taken for a uint16 parameter:\n{out}"
+    );
+}
+
+/// Item 5: a no_std Rust machine does not build the breach a call raises, so it
+/// refuses a statechart that imports a seam, by the import. Red if the
+/// refusal is dropped and a machine is written that names a runtime type a
+/// no_std build does not carry.
+#[test]
+fn a_no_std_rust_machine_refuses_a_seam_by_its_import() {
+    let refused = generated_rust_with(&["--no-std"], &actor(RELEASE))
+        .expect_err("a no_std machine was written for a statechart that imports a seam");
+    assert!(
+        refused.contains("<sce:import kind=\"seam\" as=\"stock\">")
+            && refused.contains("a no_std Rust machine calls no seam"),
+        "the refusal names the import:\n{refused}"
+    );
 }
 
 /// Item 4: an argument is held to its parameter's type where it is written, as a

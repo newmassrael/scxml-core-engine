@@ -260,9 +260,7 @@ pub fn read(
             ));
         }
     }
-    let Some((alias, operation)) = written.split_once('.').filter(|(alias, operation)| {
-        !alias.is_empty() && !operation.is_empty() && !operation.contains('.')
-    }) else {
+    let Some((alias, operation)) = split_operation(written) else {
         return Err(refuse_on(
             node,
             written,
@@ -282,6 +280,15 @@ pub fn read(
         }),
         ..SeamCallInvoke::default()
     }))
+}
+
+/// The alias and the operation an operation's name `written` gives, as
+/// `<alias>.<operation>` with neither part empty and no further dot; `None`
+/// for any other spelling.
+pub(crate) fn split_operation(written: &str) -> Option<(&str, &str)> {
+    written.split_once('.').filter(|(alias, operation)| {
+        !alias.is_empty() && !operation.is_empty() && !operation.contains('.')
+    })
 }
 
 /// Read the seams `model` imports, from the files beside it in `base_dir`, and
@@ -436,6 +443,133 @@ const CARRIED: &str = "a call carries bool and the fixed-width integers: a handl
                        world's alone, and a byte string, a fixed array and an enumeration join \
                        with the records and texts the first seam that needs them brings";
 
+/// An operation of a seam a statechart imports, as a call of it names it
+/// (`<alias>.<operation>`), found: the import, the operation, and its
+/// parameters, each in the type a call carries it in, in the order the seam
+/// declares them. What a call answers is the form's to judge: an invocation
+/// completes with a result, and an action answers nothing (items 2 and 8).
+pub(crate) struct Called<'m> {
+    /// The import of the seam.
+    pub imported: &'m ImportedSeam,
+    /// The operation.
+    pub operation: &'m SeamOperation,
+    /// Its parameters.
+    pub params: Vec<(String, SceType)>,
+}
+
+/// Why a call cannot be what it is written as: the text it is refused on, and
+/// what the refusal says.
+pub(crate) struct Unfit {
+    /// The text the refusal is observed on.
+    pub observed: String,
+    /// What the refusal says.
+    pub detail: String,
+}
+
+/// The operation `operation` of the seam `seams` imports as `alias`: refused
+/// when no import is named `alias`, the seam declares no such operation, or
+/// one of its parameters is of a type a call does not carry (item 3).
+pub(crate) fn called<'m>(
+    seams: &'m BTreeMap<String, ImportedSeam>,
+    alias: &str,
+    operation: &str,
+) -> Result<Called<'m>, Unfit> {
+    let written = format!("{alias}.{operation}");
+    let Some(imported) = seams.get(alias) else {
+        return Err(Unfit {
+            observed: written,
+            detail: format!(
+                "'{alias}' names no seam this document imports: declare <sce:import kind=\"seam\" \
+                 as=\"{alias}\" src=\"...\"/>"
+            ),
+        });
+    };
+    let seam = &imported.seam;
+    let Some(found) = seam.operations.iter().find(|op| op.name == operation) else {
+        let declared: Vec<&str> = seam.operations.iter().map(|op| op.name.as_str()).collect();
+        return Err(Unfit {
+            observed: written,
+            detail: format!(
+                "the seam '{}' declares no operation '{operation}' (operations: {})",
+                seam.name,
+                declared.join(", ")
+            ),
+        });
+    };
+    let params = signature(found).map_err(|(name, ty)| Unfit {
+        observed: written.clone(),
+        detail: format!(
+            "the parameter '{name}' of '{}' is `{ty}`, and {CARRIED}",
+            found.name
+        ),
+    })?;
+    Ok(Called {
+        imported,
+        operation: found,
+        params,
+    })
+}
+
+/// Hold the arguments a call of `written` gives, by the names `given` in the
+/// order they are written, to `params`, the operation's (item 3): each names a
+/// parameter, none is given twice, and every parameter is given. `element` is
+/// the element that gives one, `param` or `sce:arg`. A refusal carries the
+/// position in `given` of the argument it is on, or `None` for a parameter no
+/// argument gives.
+pub(crate) fn hold_arguments<'a>(
+    params: &[(String, SceType)],
+    given: impl IntoIterator<Item = &'a str>,
+    written: &str,
+    element: &str,
+) -> Result<(), (Option<usize>, Unfit)> {
+    let mut supplied: BTreeSet<&str> = BTreeSet::new();
+    for (position, name) in given.into_iter().enumerate() {
+        if !params.iter().any(|(param, _)| param == name) {
+            let names: Vec<&str> = params.iter().map(|(param, _)| param.as_str()).collect();
+            return Err((
+                Some(position),
+                Unfit {
+                    observed: name.to_string(),
+                    detail: format!(
+                        "<{element} name=\"{name}\"> is no parameter of {written} (parameters: {})",
+                        if names.is_empty() {
+                            "none".to_string()
+                        } else {
+                            names.join(", ")
+                        }
+                    ),
+                },
+            ));
+        }
+        if !supplied.insert(name) {
+            return Err((
+                Some(position),
+                Unfit {
+                    observed: name.to_string(),
+                    detail: format!(
+                        "<{element} name=\"{name}\"> is given twice; a parameter has one value"
+                    ),
+                },
+            ));
+        }
+    }
+    let missing: Vec<&str> = params
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !supplied.contains(name))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err((
+        None,
+        Unfit {
+            observed: written.to_string(),
+            detail: format!("no <{element}> gives {} of {written}", missing.join(", ")),
+        },
+    ))
+}
+
 /// Judge the call `call` of `info` against the seam it names, and derive its
 /// records.
 fn judge(
@@ -461,31 +595,10 @@ fn judge(
         )
     };
     let at_operation = call.at.as_ref().or(info.base.source_location.as_ref());
-    let Some(imported) = seams.get(&call.alias) else {
-        return Err(refuse(
-            at_operation,
-            &written,
-            format!(
-                "'{}' names no seam this document imports: declare <sce:import kind=\"seam\" \
-                 as=\"{}\" src=\"...\"/>",
-                call.alias, call.alias
-            ),
-        ));
-    };
-    let seam = &imported.seam;
-    let Some(operation) = seam.operations.iter().find(|op| op.name == call.operation) else {
-        let declared: Vec<&str> = seam.operations.iter().map(|op| op.name.as_str()).collect();
-        return Err(refuse(
-            at_operation,
-            &written,
-            format!(
-                "the seam '{}' declares no operation '{}' (operations: {})",
-                seam.name,
-                call.operation,
-                declared.join(", ")
-            ),
-        ));
-    };
+    let unfit = |at: Option<&SourceLocation>, why: Unfit| refuse(at, &why.observed, why.detail);
+    let found =
+        called(seams, &call.alias, &call.operation).map_err(|why| unfit(at_operation, why))?;
+    let operation = found.operation;
     let Some(result) = &operation.result else {
         return Err(refuse(
             at_operation,
@@ -508,58 +621,19 @@ fn judge(
             ),
         )
     })?;
-    let params = signature(operation).map_err(|(name, ty)| {
-        refuse(
-            at_operation,
-            &written,
-            format!(
-                "the parameter '{name}' of '{}' is `{ty}`, and {CARRIED}",
-                operation.name
-            ),
-        )
+    let params = found.params;
+    hold_arguments(
+        &params,
+        info.base.params.iter().map(|param| param.name.as_str()),
+        &written,
+        "param",
+    )
+    .map_err(|(given, why)| {
+        let at = given
+            .and_then(|i| info.base.params[i].source_location.as_ref())
+            .or(at_operation);
+        unfit(at, why)
     })?;
-    let mut supplied: BTreeSet<&str> = BTreeSet::new();
-    for param in &info.base.params {
-        let at = param.source_location.as_ref().or(at_operation);
-        if !params.iter().any(|(name, _)| *name == param.name) {
-            let names: Vec<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
-            return Err(refuse(
-                at,
-                &param.name,
-                format!(
-                    "<param name=\"{}\"> is no parameter of {written} (parameters: {})",
-                    param.name,
-                    if names.is_empty() {
-                        "none".to_string()
-                    } else {
-                        names.join(", ")
-                    }
-                ),
-            ));
-        }
-        if !supplied.insert(param.name.as_str()) {
-            return Err(refuse(
-                at,
-                &param.name,
-                format!(
-                    "<param name=\"{}\"> is given twice; a parameter has one value",
-                    param.name
-                ),
-            ));
-        }
-    }
-    let missing: Vec<&str> = params
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .filter(|name| !supplied.contains(name))
-        .collect();
-    if !missing.is_empty() {
-        return Err(refuse(
-            at_operation,
-            &written,
-            format!("no <param> gives {} of {written}", missing.join(", ")),
-        ));
-    }
     let suffix = crate::filters::to_pascal_case(info.base.field_suffix.clone());
     let snake = crate::filters::to_snake_case(info.base.field_suffix.clone());
     let request = if params.is_empty() {
@@ -611,7 +685,7 @@ fn judge(
             alias: call.alias.clone(),
             operation: call.operation.clone(),
             at: call.at.clone(),
-            seam: seam.name.clone(),
+            seam: found.imported.seam.name.clone(),
             params,
             result_type: Some(result_type),
             within_us: operation.returns_within_us,
@@ -777,6 +851,53 @@ pub(crate) fn rust_call_sites(
             ))
         })
         .collect()
+}
+
+/// What the Rust call site of an `<sce:action>` that calls an operation of a
+/// seam writes (item 8), for an operation of no result.
+#[derive(Debug, Clone)]
+pub(crate) struct RustSeamAct {
+    /// The method the call goes through, on the host:
+    /// `self.actions.<accessor>().<method>`.
+    pub call: String,
+    /// The operation's parameters, each in the type a call carries it in, in
+    /// the order the seam declares them, which is the order they are passed in.
+    pub params: Vec<(String, SceType)>,
+    /// The breach a fault named `fault` raises ([`rust_breach`]).
+    pub breach: String,
+}
+
+/// The Rust call site of every operation of no result of each seam `model`
+/// imports, by the name an `<sce:action>` calls it by, `<alias>.<operation>`
+/// (item 8). An operation a call cannot carry is left out: an action that names
+/// it was refused where it is judged ([`called`]).
+pub(crate) fn rust_act_sites(model: &SCXMLModel) -> BTreeMap<String, RustSeamAct> {
+    let mut sites = BTreeMap::new();
+    for imported in model.imported_seams.values() {
+        for operation in imported
+            .seam
+            .operations
+            .iter()
+            .filter(|operation| operation.result.is_none())
+        {
+            let Ok(found) = called(&model.imported_seams, &imported.alias, &operation.name) else {
+                continue;
+            };
+            sites.insert(
+                format!("{}.{}", imported.alias, operation.name),
+                RustSeamAct {
+                    call: format!(
+                        "self.actions.{}().{}",
+                        rust_accessor(&imported.alias),
+                        crate::filters::to_snake_case(operation.name.clone())
+                    ),
+                    params: found.params,
+                    breach: rust_breach(&imported.seam, "fault"),
+                },
+            );
+        }
+    }
+    sites
 }
 
 /// Whether `model` makes a call of a seam: what the build serves

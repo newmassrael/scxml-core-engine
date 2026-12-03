@@ -416,6 +416,7 @@ fn collect_signatures(
     let static_host = static_scope.as_ref().map(|scope| StaticHostScope {
         scope,
         records: &records,
+        seams: &scxml.imported_seams,
     });
     let received = scxml.received_events();
 
@@ -730,6 +731,10 @@ fn check_host_operations(
 struct StaticHostScope<'s> {
     scope: &'s crate::forge::type_ctx::StaticScope,
     records: &'s BTreeMap<String, EntrySchema>,
+    /// The seams the document imports, by alias: when it imports one, every
+    /// `<sce:action>` is a call of an operation of one (docs/adr/0170, the
+    /// amendment of order step 6, item 8).
+    seams: &'s BTreeMap<String, crate::forge::seam_call::ImportedSeam>,
 }
 
 /// Validate one executable-content `action` against the payload scope of its
@@ -793,6 +798,12 @@ fn check_static_placement(
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
     if is_native(action) {
+        // docs/adr/0170, the amendment of order step 6, item 8: a statechart that
+        // imports a seam calls every act through one, and such a call is no
+        // operation of the machine's host, so it registers no signature.
+        if !host.seams.is_empty() {
+            return check_seam_action(action, ctx, host.seams, diag_label);
+        }
         let sig = static_signature(action, host.scope, ctx, diag_label)?;
         return register_signature(action, sig, signatures, diag_label);
     }
@@ -859,6 +870,125 @@ fn check_static_block(
             diag_label,
         )?;
         proven = proven.after(&crate::forge::narrowing::Writes::of(action));
+    }
+    Ok(())
+}
+
+/// Judge `action`, read in `ctx`, as a call of an operation of one of `seams`
+/// (docs/adr/0170, the amendment of order step 6, item 8): its name is
+/// `<alias>.<operation>`, an operation of no result of a seam the document
+/// imports, whose every parameter one `<sce:arg name>` gives, held to the
+/// parameter's type where it is written, and whose evaluation cannot fail (one
+/// that can is assigned to a variable first). Each refusal is
+/// `validation/seam-call`.
+fn check_seam_action(
+    action: &Action,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    seams: &BTreeMap<String, crate::forge::seam_call::ImportedSeam>,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    let written = action.native_action_name.as_str();
+    let construct = format!("<sce:action name=\"{written}\">");
+    let refuse = |at: Option<&SourceLocation>, observed: &str, detail: String| {
+        located_at(
+            at,
+            diag_label,
+            ValidationError::SeamCall {
+                construct: construct.clone(),
+                observed: observed.to_string(),
+                detail,
+            },
+        )
+    };
+    let at_name = name_written_at(action);
+    let Some((alias, operation)) = crate::forge::seam_call::split_operation(written) else {
+        return Err(refuse(
+            at_name.as_ref(),
+            written,
+            "a statechart that imports a seam calls every <sce:action> through one: name it \
+             <alias>.<operation>, the alias of a seam the document imports, then an operation \
+             the seam declares"
+                .to_string(),
+        ));
+    };
+    let found = crate::forge::seam_call::called(seams, alias, operation)
+        .map_err(|why| refuse(at_name.as_ref(), &why.observed, why.detail))?;
+    if found.operation.result.is_some() {
+        return Err(refuse(
+            at_name.as_ref(),
+            written,
+            format!(
+                "the operation '{operation}' answers a value, and an action answers nothing: \
+                 call it by <invoke type=\"{}\" sce:operation=\"{written}\">, whose completion \
+                 carries the result",
+                crate::forge::seam_call::SEAM_INVOKE_TYPE
+            ),
+        ));
+    }
+    let at_arg = |arg: &Param| {
+        arg.source_location
+            .clone()
+            .or_else(|| action.source_location.clone())
+    };
+    if let Some(unnamed) = action.params.iter().find(|arg| arg.name.is_empty()) {
+        return Err(refuse(
+            at_arg(unnamed).as_ref(),
+            &unnamed.expr,
+            format!(
+                "an argument of a call of a seam names the parameter it gives: write \
+                 <sce:arg name=\"...\" expr=\"{}\"/>",
+                unnamed.expr
+            ),
+        ));
+    }
+    crate::forge::seam_call::hold_arguments(
+        &found.params,
+        action.params.iter().map(|arg| arg.name.as_str()),
+        written,
+        "sce:arg",
+    )
+    .map_err(|(given, why)| {
+        let at = match given {
+            Some(i) => at_arg(&action.params[i]),
+            None => at_name.clone(),
+        };
+        refuse(at.as_ref(), &why.observed, why.detail)
+    })?;
+    for arg in &action.params {
+        let ty = found
+            .params
+            .iter()
+            .find(|(name, _)| *name == arg.name)
+            .map(|(_, ty)| ty)
+            .expect("held: every argument names a parameter");
+        let lowered = crate::forge::expr::transpile_into_receiving(
+            &arg.expr,
+            crate::forge::expr::ExprTarget::Rust,
+            ctx,
+            &std::collections::HashMap::new(),
+            crate::forge::types::InferredType::from_sce_type(ty),
+        )
+        .map_err(|refusal| {
+            crate::forge::error::Located::in_file(
+                crate::forge::expression_site::ExpressionSite::new(
+                    &arg.expr,
+                    arg.expr_spelling.as_ref(),
+                )
+                .place(refusal),
+                diag_label,
+            )
+        })?;
+        if lowered.can_fail {
+            return Err(refuse(
+                at_arg(arg).as_ref(),
+                &arg.expr,
+                format!(
+                    "the argument '{}' can fail as it is evaluated, and a call of a seam is made \
+                     whole or not at all: assign it to a variable first, and pass the variable",
+                    arg.expr
+                ),
+            ));
+        }
     }
     Ok(())
 }
@@ -1672,12 +1802,21 @@ fn render_with_options(
         lang,
         &format!("{symbol_prefix}{machine_name}"),
     );
+    // docs/adr/0170, the amendment of order step 6, item 8: an act of a machine
+    // that imports a seam is a call of an operation of one, which only Rust
+    // makes (item 11).
+    let seam_acts = if lang == Language::Rust {
+        crate::forge::seam_call::rust_act_sites(model)
+    } else {
+        BTreeMap::new()
+    };
     let mut calls = CallRendering {
         lang,
         machine_name,
         symbol_prefix,
         raises_error,
         static_scope: static_scope.as_ref(),
+        seam_acts,
         sigs: BTreeMap::new(),
         payload_events: BTreeSet::new(),
     };
@@ -1916,6 +2055,10 @@ struct CallRendering<'r> {
     /// The document's scope under `datamodel="sce-static"`; `None` under
     /// any other data model.
     static_scope: Option<&'r crate::forge::type_ctx::StaticScope>,
+    /// The operations of the seams the document imports an action calls, by
+    /// the name it calls one by ([`crate::forge::seam_call::rust_act_sites`]);
+    /// empty for a document that imports none, and for every backend but Rust.
+    seam_acts: BTreeMap<String, crate::forge::seam_call::RustSeamAct>,
     /// Signatures keyed by action name; the first occurrence defines the
     /// signature and `validate` has already proven every later occurrence
     /// agrees, so a single interface method serves every call site. A
@@ -1947,6 +2090,11 @@ impl CallRendering<'_> {
     ) {
         let lang = self.lang;
         let name = action.native_action_name.clone();
+
+        if let Some(act) = self.seam_acts.get(&name).cloned() {
+            self.lower_seam_act(action, &act, binding, proven);
+            return;
+        }
 
         if action.params.is_empty() {
             self.sigs.entry(name.clone()).or_default();
@@ -2076,6 +2224,95 @@ impl CallRendering<'_> {
             self.raises_error,
         );
         action.native_action_fails = refusal_is_expression(lang);
+    }
+}
+
+impl CallRendering<'_> {
+    /// Lower `action`, a call of the operation `act` of a seam the document
+    /// imports (docs/adr/0170, the amendment of order step 6, item 8), to an
+    /// expression that is `true` when the call broke the operation's contract:
+    /// the breach is then raised on the internal queue as `error.seam.contract`
+    /// or `error.seam.timeout`, and ends the block the action stands in, as an
+    /// error does. The call is no operation of the host's own, so it adds no
+    /// signature. Each argument is lowered into its parameter's type and held,
+    /// in the operation's order, before the call borrows the host to make it.
+    fn lower_seam_act(
+        &mut self,
+        action: &mut Action,
+        act: &crate::forge::seam_call::RustSeamAct,
+        binding: Option<&PayloadBinding>,
+        proven: &crate::forge::narrowing::Facts,
+    ) {
+        let static_scope = self
+            .static_scope
+            .expect("validated: a seam is imported under sce-static alone");
+        let event = binding.and_then(|b| b.schema.map(|schema| (b.event, schema)));
+        let mut held = String::new();
+        let mut args = Vec::with_capacity(act.params.len());
+        let mut reads_payload = false;
+        for (position, (param, ty)) in act.params.iter().enumerate() {
+            let arg = action
+                .params
+                .iter()
+                .find(|arg| arg.name == *param)
+                .expect("validated: an argument gives every parameter");
+            let lowered = crate::forge::static_lowering::lower_static_argument_as(
+                static_scope,
+                event,
+                arg,
+                self.lang,
+                proven,
+                EntryType::Scalar(ty.clone()),
+            )
+            .expect("validated: the argument is held to its parameter's type");
+            reads_payload |= lowered.reads_payload;
+            let local = format!("sce_arg_{position}");
+            held.push_str(&format!("let {local} = {}; ", lowered.text));
+            args.push(local);
+        }
+        let raised = |event: &str| {
+            format!(
+                "{}{}Event::{}",
+                self.symbol_prefix,
+                self.machine_name,
+                filters::to_event_variant(event.to_string())
+            )
+        };
+        let call = format!(
+            "match {}({}) {{ Ok(()) => false, Err(fault) => {{ \
+             let sce_breach = {}; \
+             engine.raise_with(match sce_breach {{ \
+             ::sce_rust_runtime::SeamBreach::Contract {{ .. }} => {}, \
+             ::sce_rust_runtime::SeamBreach::Timeout {{ .. }} => {} }}, \
+             |raised| sce_breach.fill(raised)); true }} }}",
+            act.call,
+            args.join(", "),
+            act.breach,
+            raised(crate::forge::seam_call::CONTRACT_EVENT),
+            raised(crate::forge::seam_call::TIMEOUT_EVENT)
+        );
+        // A block holds the arguments; a call of no argument is the match alone.
+        let rendered = if held.is_empty() {
+            call
+        } else {
+            format!("{{ {held}{call} }}")
+        };
+        action.native_action_fails = true;
+        action.native_action_rendered = match (reads_payload, binding) {
+            (true, Some(binding)) => {
+                self.payload_events.insert(binding.event.to_string());
+                guard_payload(
+                    self.lang,
+                    self.machine_name,
+                    self.symbol_prefix,
+                    binding.event,
+                    &action.native_action_name,
+                    Guarded::Refusable(&rendered),
+                    self.raises_error,
+                )
+            }
+            _ => rendered,
+        };
     }
 }
 

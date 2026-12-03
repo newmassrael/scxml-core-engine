@@ -4788,6 +4788,18 @@ fn render_rust(
                  (docs/adr/0114, D1)"
             )));
         }
+        // docs/adr/0170, the amendment of order step 6, item 5: a breach of a
+        // seam's contract is raised with the JSON that names what broke, built
+        // by the runtime's `SeamBreach`, which a `no_std` build does not carry.
+        if let Some(imported) = model.imported_seams.values().next() {
+            return Err(GenerateError::unsupported(format!(
+                "<sce:import kind=\"seam\" as=\"{}\">: a no_std Rust machine calls no seam, \
+                 since the breach of a call's contract is raised with the JSON that names what \
+                 broke, which a no_std runtime does not build (docs/adr/0170, the amendment of \
+                 order step 6, item 5)",
+                imported.alias
+            )));
+        }
     }
     let payload_events: std::collections::BTreeSet<String> = native
         .payload_events
