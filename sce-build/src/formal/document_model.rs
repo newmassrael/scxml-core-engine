@@ -920,6 +920,79 @@ pub struct ModelTables {
     /// The name of every event of `DocEventName`, the event of no name (the
     /// empty name) among them, in the order of the names.
     pub events: Vec<String>,
+    /// The most events each queue of the flat module holds.
+    pub capacities: Capacities,
+}
+
+/// The most events a queue of a document's flat module holds (docs/adr/0156,
+/// D17), and whether the document declares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueueBound {
+    pub most: usize,
+    /// The document declares it; else it is the runtime's capacity of the
+    /// queue where a document declares none.
+    pub declared: bool,
+}
+
+impl QueueBound {
+    /// `declared` where the document declares a capacity, `runtime` where it
+    /// declares none.
+    fn of(declared: Option<u32>, runtime: usize) -> Self {
+        match declared.and_then(|most| usize::try_from(most).ok()) {
+            Some(most) => Self {
+                most,
+                declared: true,
+            },
+            None => Self {
+                most: runtime,
+                declared: false,
+            },
+        }
+    }
+}
+
+/// The capacities of the queues a document's flat module holds as records
+/// of fixed slots (docs/adr/0156, D17). The external queue's is the one the
+/// document declares (`sce:capacity`, or the deployment's default where it
+/// fills the document's), and the internal queue takes it too, as the
+/// runtime's internal queue takes the external one's where no depth is
+/// proven (docs/adr/0076); the delayed sends' is `sce:scheduler-capacity`
+/// (docs/adr/0132). Where the document declares none, each is the
+/// runtime's bound of that queue. A step that would pass one sets the
+/// queue's `over`, which the flat module's `NoOverflow` forbids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacities {
+    /// The external queue's and the internal queue's.
+    pub events: QueueBound,
+    /// The delayed sends waiting.
+    pub delayed: QueueBound,
+}
+
+impl Capacities {
+    /// The capacities `model` declares, each the runtime's where it declares
+    /// none.
+    pub fn of(model: &SCXMLModel) -> Self {
+        Self {
+            events: QueueBound::of(
+                model.event_queue_capacity,
+                sce_rust_runtime::MAX_EVENT_QUEUE_DEPTH,
+            ),
+            delayed: QueueBound::of(
+                model.scheduler_capacity,
+                sce_rust_runtime::MAX_SCHEDULED_EVENTS,
+            ),
+        }
+    }
+}
+
+impl Default for Capacities {
+    /// The runtime's capacities: a document that declares none.
+    fn default() -> Self {
+        Self {
+            events: QueueBound::of(None, sce_rust_runtime::MAX_EVENT_QUEUE_DEPTH),
+            delayed: QueueBound::of(None, sce_rust_runtime::MAX_SCHEDULED_EVENTS),
+        }
+    }
 }
 
 /// The handlers of a state, `<onentry>` or `<onexit>`.
@@ -1586,6 +1659,7 @@ impl<'m> Writer<'m> {
         let tables = self.tables(DOCUMENT_PREFIX, &data0);
         let flat_module = format!("{module}{FLAT_SUFFIX}");
         let flat = if self.refusals.is_empty() {
+            self.values.capacities = Capacities::of(self.model);
             let aliases = self.aliases();
             let head = document_flat::Head {
                 module: &flat_module,
@@ -1718,8 +1792,8 @@ impl<'m> Writer<'m> {
     /// document and a module that carries a second document beside it (an
     /// observer, `super::properties`) write the same tables under two
     /// prefixes; the document's alone carry their types, which its aliases
-    /// name, and its conditions and blocks read the configuration as its
-    /// characteristic function, as its flat module holds it. Each table is
+    /// name, and its conditions and blocks read the configuration as the
+    /// record of one flag a state its flat module holds. Each table is
     /// gathered as a value too ([`ModelTables`]) as it is written.
     fn tables(&mut self, prefix: &str, data0: &str) -> TableText {
         let order = self.document_order();
@@ -1876,7 +1950,7 @@ impl<'m> Writer<'m> {
             &function("s", &states, &done, &no_event),
         );
         let condition = "{holds: Bool, raise: Seq($event), cut: Bool}";
-        let guard_type = format!("(Str, $data, $event, Str -> Bool) => {condition}");
+        let guard_type = format!("(Str, $data, $event, $fconf) => {condition}");
         if self.guards.is_empty() {
             text.push_str("\\* No transition of the document has a condition.\n");
             define(
@@ -1906,7 +1980,7 @@ impl<'m> Writer<'m> {
         }
         let effect = "{data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), \
                       call: Seq($call), ended: Bool, cut: Bool}";
-        let execute_type = format!("(Str, $data, $event, Str -> Bool) => {effect}");
+        let execute_type = format!("(Str, $data, $event, $fconf) => {effect}");
         if self.blocks.is_empty() {
             text.push_str("\\* The document has no executable content.\n");
             define(
@@ -2607,7 +2681,7 @@ fn position(location: Option<&SourceLocation>) -> (u32, u32) {
 
 /// `open`, the items separated by commas and wrapped before the 80th column,
 /// and `close`.
-fn wrapped(open: &str, items: &[String], close: &str) -> String {
+pub(super) fn wrapped(open: &str, items: &[String], close: &str) -> String {
     let indent = " ".repeat(open.len());
     let mut text = open.to_string();
     let mut width = open.len();
@@ -2755,43 +2829,54 @@ pub(super) fn push_substitutions(text: &mut String, substitutions: &[String]) {
 pub(super) const REFERENCE: &str = "Ref";
 
 /// The substitutions of each instance of Appendix D in a document's module:
-/// each table by the module's definition (`Kind <- DocKind`), and each
-/// operator by the reference's (`Guard <- RefGuard`), which reads the
-/// configuration as the set Appendix D holds.
+/// each table by the module's definition (`Kind <- DocKind`), each operator
+/// by the reference's (`Guard <- RefGuard`), which reads the configuration
+/// as the set Appendix D holds, and each queue by the sequence the flat
+/// module's record of slots holds (`externalQueue <- QueueSeq(externalQueue)`).
+/// The configuration and the history values are substituted by name: the
+/// flat module defines `configuration` and `historyValue` from its records.
 fn reference_substitutions() -> Vec<String> {
     let mut substitutions = table_assignments(DOCUMENT_PREFIX);
     substitutions.extend(operator_substitutions(REFERENCE));
+    substitutions.extend(
+        document_flat::QUEUES
+            .iter()
+            .map(|(variable, sequence)| format!("{variable} <- {sequence}({variable})")),
+    );
     substitutions
 }
 
 /// Appendix D's `Guard` and `Execute` over the document's, which read the
 /// configuration as the flat module holds it.
 const REFERENCE_OPERATORS: &str = "\\* Appendix D's Guard and Execute, which read the configuration as a set,
-\\* over the document's, which read it as the flat module holds it.
+\\* over the document's, which read it as the record the flat module holds.
 \\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
-    DocGuard(cond, data, event, [s \\in FlatStates |-> s \\in conf])
+    DocGuard(cond, data, event, ConfRecord(conf))
 
 \\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
 RefExecute(block, data, event, conf) ==
-    DocExecute(block, data, event, [s \\in FlatStates |-> s \\in conf])
+    DocExecute(block, data, event, ConfRecord(conf))
 
 ";
 
 /// What a document's module checks of its flat module at every state a run
 /// reaches: each step's guard, its result where the guard holds, the cut,
 /// and the predicates of the state are the reference's, the flat module's
-/// lifted from the characteristic functions it holds to the sets Appendix D
+/// lifted from the records it holds to the sets and the sequences Appendix D
 /// holds. The flat module is Appendix D evaluated over the tables ahead of
 /// the checker (Jones, Gomard and Sestoft 1993); this is the validation of
 /// that translation (Pnueli, Siegel and Singerman, TACAS 1998).
 const AGREEMENT: &str =
     "\\* A machine and a step's result of the flat module as AppendixD.tla holds
-\\* them: the configuration and the history values as the sets their
-\\* characteristic functions are.
+\\* them: the configuration and the history values as the sets their records
+\\* stand for, and each queue as the sequence its slots hold.
 LiftMachine(m) ==
-    [m EXCEPT !.conf = {s \\in FlatStates : m.conf[s]},
-              !.hist = [h \\in FlatHistories |-> {s \\in FlatStates : m.hist[h][s]}]]
+    [m EXCEPT !.conf = ConfSet(m.conf),
+              !.hist = HistSets(m.hist),
+              !.intq = QueueSeq(m.intq),
+              !.extq = QueueSeq(m.extq),
+              !.delayed = DelayedSeq(m.delayed)]
 
 LiftResult(r) == [r EXCEPT !.m = LiftMachine(r.m)]
 
@@ -2860,7 +2945,32 @@ pub(super) fn call_tag(name: &str) -> String {
 /// The event whose variant `tag` is, read back as [`event_tag`] writes it;
 /// none for a tag that is no event's, the empty name for `NoEvent`.
 pub(super) fn event_of_tag(tag: &str) -> Option<String> {
-    let rest = tag.strip_prefix(EVENT_TAG)?.as_bytes();
+    untagged(tag.strip_prefix(EVENT_TAG)?)
+}
+
+/// What a record field of the flat module's configuration and of each of its
+/// history values begins with (docs/adr/0156, D17).
+const STATE_FIELD: &str = "s_";
+
+/// The field of the record the flat module holds the configuration as that
+/// stands for the state `id`: `s_` and the id written as a tag's rest
+/// ([`tag_text`]), `s_s0` for `s0` and `s_p0_2ds1` for `p0-s1`. Every id
+/// has one, no two ids share one, and each is an identifier of TLA+ and of
+/// Apalache that no word of either takes, so no id is refused for it.
+pub(super) fn state_field(id: &str) -> String {
+    format!("{STATE_FIELD}{}", tag_text(id))
+}
+
+/// The id of the state whose field `field` is, read back as
+/// [`state_field`] writes it; none for a field that is no state's.
+pub(super) fn state_of_field(field: &str) -> Option<String> {
+    untagged(field.strip_prefix(STATE_FIELD)?)
+}
+
+/// The name a tag's rest is, read back as [`tag_text`] writes it; none for
+/// a text it does not write.
+fn untagged(rest: &str) -> Option<String> {
+    let rest = rest.as_bytes();
     let mut bytes = Vec::with_capacity(rest.len());
     let mut at = 0;
     while at < rest.len() {
@@ -3810,7 +3920,7 @@ mod tests {
         assert!(
             text.contains(
                 "RefGuard(cond, data, event, conf) ==\n    \
-                 DocGuard(cond, data, event, [s \\in FlatStates |-> s \\in conf])\n"
+                 DocGuard(cond, data, event, ConfRecord(conf))\n"
             ),
             "{text}"
         );
@@ -3839,7 +3949,7 @@ mod tests {
             "{flat}"
         );
         assert!(
-            flat.contains("\\* @type: (Str, $data, $event, Str -> Bool) => {holds: Bool, "),
+            flat.contains("\\* @type: (Str, $data, $event, $fconf) => {holds: Bool, "),
             "the flat module's conditions read the configuration as it holds it:\n{flat}"
         );
         for (_, definition, ty) in TABLES {
@@ -3856,8 +3966,10 @@ mod tests {
     /// read: each instance of Appendix D in a document's module substitutes
     /// every table by its definition and each operator by the reference's,
     /// and the module declares no table. Turns red if an instance reads a
-    /// table by name, or gives Appendix D the flat module's operators, which
-    /// read the configuration otherwise than Appendix D does.
+    /// table by name, gives Appendix D the flat module's operators, which
+    /// read the configuration otherwise than Appendix D does, or gives it a
+    /// queue as the record of slots the flat module holds in place of the
+    /// sequence the slots hold.
     #[test]
     fn every_instance_of_appendix_d_substitutes_every_table() {
         let model = modelled(BARE);
@@ -3885,6 +3997,17 @@ mod tests {
                 assert_eq!(
                     substituted.get(operator).copied(),
                     Some(format!("Ref{definition}").as_str()),
+                    "{line}:\n{text}"
+                );
+            }
+            for (variable, sequence) in [
+                ("internalQueue", "QueueSeq(internalQueue)"),
+                ("externalQueue", "QueueSeq(externalQueue)"),
+                ("delayed", "DelayedSeq(delayed)"),
+            ] {
+                assert_eq!(
+                    substituted.get(variable).copied(),
+                    Some(sequence),
                     "{line}:\n{text}"
                 );
             }
@@ -3942,6 +4065,32 @@ mod tests {
             ),
             "Appendix D holds the structure it is given to be its tables' own"
         );
+    }
+
+    /// A state is a field of the flat module's configuration named by its id
+    /// (docs/adr/0156, D17): every id has one, no two ids share one, each is
+    /// an identifier no word of TLA+ takes, and each reads back as the id.
+    /// Turns red if `_` is written as itself (`s_a_2db` would stand for
+    /// `a_2db` and for `a-b`), a field is not an identifier, or a field reads
+    /// back as another id or one that is no state's reads back as any.
+    #[test]
+    fn a_state_is_a_field_that_reads_back_as_its_id() {
+        assert_eq!(state_field("s0"), "s_s0");
+        assert_eq!(state_field("a_b"), "s_a__b");
+        assert_eq!(state_field("p0-s1"), "s_p0_2ds1");
+        let ids = [
+            "s0", "a_b", "a-b", "a_2db", "p0-s1", "x y", "_", "9", "TRUE", "len",
+        ];
+        let fields: BTreeSet<String> = ids.into_iter().map(state_field).collect();
+        assert_eq!(fields.len(), ids.len(), "{fields:?}");
+        for id in ids {
+            let field = state_field(id);
+            assert!(is_tla_identifier(&field), "{field}");
+            assert_eq!(state_of_field(&field).as_deref(), Some(id));
+        }
+        assert_eq!(state_of_field("len"), None);
+        assert_eq!(state_of_field("s_a_"), None);
+        assert_eq!(state_of_field("Ev_go"), None);
     }
 
     /// An event is the variant of its name (docs/adr/0156, D17), whose tag is

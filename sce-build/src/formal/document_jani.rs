@@ -53,7 +53,9 @@ use serde_json::{json, Map, Value as Json};
 
 use super::document_flat::{ACTIVE, RECORDED};
 use super::document_index::Doc;
-use super::document_model::{self, Arithmetic, Comparison, ModelTables, Term, Ty};
+use super::document_model::{
+    self, state_field, Arithmetic, Capacities, Comparison, ModelTables, Term, Ty,
+};
 use super::tla_value::{State, Value};
 use super::FormalError;
 use crate::model::SCXMLModel;
@@ -228,6 +230,8 @@ pub struct Encoding {
     /// The rows of each source's own transitions, in document order
     /// (AppendixD.tla's `TransitionsOf`).
     transitions_of: BTreeMap<String, Vec<usize>>,
+    /// The slots of each queue the TLA+ module holds (docs/adr/0156, D17).
+    capacities: Capacities,
 }
 
 impl Encoding {
@@ -246,17 +250,17 @@ impl Encoding {
             .map_or(0, |&row| i64::try_from(row).unwrap_or(0))
     }
 
-    /// The characteristic function of `states` over the states a
-    /// configuration may hold (the flat module's `FlatStates`, docs/adr/0156,
-    /// D17): how the TLA+ module holds the configuration and each history's
-    /// value.
+    /// `states` as the record of one flag a state a configuration may hold
+    /// (the flat module's `FlatStates`, each by its field,
+    /// `document_model::state_field`, docs/adr/0156, D17): how the TLA+
+    /// module holds the configuration and each history's value.
     fn held(&self, states: &BTreeSet<usize>) -> Value {
         Value::function(
             (0..self.order.len())
                 .filter(|s| !self.histories.contains(s))
                 .map(|s| {
                     (
-                        Value::string(&self.order[s]),
+                        Value::string(&state_field(&self.order[s])),
                         Value::Bool(states.contains(&s)),
                     )
                 })
@@ -264,8 +268,8 @@ impl Encoding {
         )
     }
 
-    /// The configuration `ids` as the TLA+ module holds it: the
-    /// characteristic function of the states of those ids.
+    /// The configuration `ids` as the TLA+ module holds it: the record of
+    /// one flag a state, those of the states of those ids TRUE.
     pub fn active(&self, ids: &[String]) -> Value {
         let states = (0..self.order.len())
             .filter(|&s| ids.contains(&self.order[s]))
@@ -307,7 +311,6 @@ impl Encoding {
         let name = |state: usize| Value::string(&self.order[state]);
         let names = |states: &[usize]| Value::Seq(states.iter().map(|&s| name(s)).collect());
         let event = |event: &Event| document_model::event_state(&event.join("."));
-        let queue = |events: &[Event]| Value::Seq(events.iter().map(event).collect());
         let empty = BTreeSet::new();
         let mut state = State::new();
         state.insert(ACTIVE.to_string(), self.held(&c.configuration));
@@ -316,14 +319,30 @@ impl Encoding {
             Value::function(
                 self.histories
                     .iter()
-                    .map(|&h| (name(h), self.held(c.history.get(&h).unwrap_or(&empty))))
+                    .map(|&h| {
+                        (
+                            Value::string(&state_field(&self.order[h])),
+                            self.held(c.history.get(&h).unwrap_or(&empty)),
+                        )
+                    })
                     .collect(),
             ),
         );
         state.insert("datamodel".to_string(), Value::function(data));
-        state.insert("internalQueue".to_string(), queue(&c.internal));
-        state.insert("externalQueue".to_string(), queue(&c.external));
-        state.insert("delayed".to_string(), queue(&c.delayed));
+        let events = self.capacities.events.most;
+        let delayed = self.capacities.delayed.most;
+        state.insert(
+            "internalQueue".to_string(),
+            slots(&c.internal, events, "the internal queue")?,
+        );
+        state.insert(
+            "externalQueue".to_string(),
+            slots(&c.external, events, "the external queue")?,
+        );
+        state.insert(
+            "delayed".to_string(),
+            slots(&c.delayed, delayed, "the delayed sends")?,
+        );
         state.insert("currentEvent".to_string(), event(&c.event));
         state.insert("phase".to_string(), Value::string(c.phase.name()));
         state.insert(
@@ -350,6 +369,34 @@ impl Encoding {
         );
         Ok(state)
     }
+}
+
+/// `events` as the TLA+ module holds a queue of `capacity` slots
+/// (docs/adr/0156, D17): their count, that the queue was never given more
+/// than its capacity, and a slot an event, the event of no name past the
+/// count; or why the module holds no such state, where the events are more
+/// than the capacity.
+fn slots(events: &[Event], capacity: usize, queue: &str) -> Result<Value, String> {
+    if events.len() > capacity {
+        return Err(format!(
+            "{queue} holds {} events, past its capacity of {capacity}",
+            events.len()
+        ));
+    }
+    let mut fields = BTreeMap::new();
+    fields.insert(
+        Value::string("len"),
+        Value::Int(i64::try_from(events.len()).unwrap_or(i64::MAX)),
+    );
+    fields.insert(Value::string("over"), Value::Bool(false));
+    for slot in 1..=capacity {
+        let held = events.get(slot - 1).map_or_else(
+            || document_model::event_state(""),
+            |event| document_model::event_state(&event.join(".")),
+        );
+        fields.insert(Value::string(&format!("s{slot}")), held);
+    }
+    Ok(Value::function(fields))
 }
 
 /// The interpreter's global variables as one value, as AppendixD.tla's
@@ -1140,6 +1187,7 @@ pub fn write(
             .collect(),
         controls,
         transitions_of,
+        capacities: tables.capacities,
     };
     Ok(JaniModel {
         name: written.module.clone(),
@@ -1380,8 +1428,9 @@ mod tests {
 
     /// Turns red if a state of the model is read otherwise than as the TLA+
     /// module's state it stands for, over the module's own variables: the
-    /// configuration and the history values as their characteristic
-    /// functions over the states, as the flat module holds them.
+    /// configuration and the history values as records of one flag a state,
+    /// and each queue as a record of as many slots as its capacity, as the
+    /// flat module holds them.
     #[test]
     fn a_state_reads_as_the_modules_state() {
         let environment = Environment {
@@ -1393,19 +1442,26 @@ mod tests {
             .encoding
             .state(&valuation(&[(CONTROL, json!(3))]))
             .expect("a state");
-        let parsed = super::super::tla_value::parse_state(
-            r#"/\ active = [a |-> FALSE, pass |-> TRUE, fail |-> FALSE]
+        let empty = |slots: usize| {
+            let mut fields = vec!["len |-> 0".to_string(), "over |-> FALSE".to_string()];
+            fields.extend((1..=slots).map(|k| format!("s{k} |-> [Ev_ |-> \"U_OF_UNIT\"]")));
+            format!("[{}]", fields.join(", "))
+        };
+        let events = empty(sce_rust_runtime::MAX_EVENT_QUEUE_DEPTH);
+        let delayed = empty(sce_rust_runtime::MAX_SCHEDULED_EVENTS);
+        let parsed = super::super::tla_value::parse_state(&format!(
+            r#"/\ active = [s_a |-> FALSE, s_pass |-> TRUE, s_fail |-> FALSE]
                /\ recorded = <<>>
                /\ datamodel = <<>>
-               /\ internalQueue = <<>>
-               /\ externalQueue = <<>>
-               /\ delayed = <<>>
+               /\ internalQueue = {events}
+               /\ externalQueue = {events}
+               /\ delayed = {delayed}
                /\ currentEvent = [Ev_go |-> "U_OF_UNIT"]
                /\ phase = "exit"
                /\ told = [exited |-> <<"a">>, fired |-> <<1>>, entered |-> <<"pass">>]
                /\ arrived = 1
                /\ outcome = "<none>""#,
-        )
+        ))
         .expect("a state");
         assert_eq!(state, parsed);
         assert_eq!(model.encoding.trace_row("a", 0), 1);
@@ -1415,6 +1471,26 @@ mod tests {
             .encoding
             .state(&valuation(&[(CONTROL, json!(99))]))
             .is_err());
+    }
+
+    /// A queue reads as the record of slots the TLA+ module holds it as, and
+    /// one that holds more events than its capacity reads as no state of the
+    /// module. Turns red if a slot past the count holds other than the event
+    /// of no name, the count is not the events', or a queue past its capacity
+    /// is cut to it in place of being refused.
+    #[test]
+    fn a_queue_reads_as_its_slots_and_past_its_capacity_as_none() {
+        let go = vec!["go".to_string()];
+        let held = slots(std::slice::from_ref(&go), 2, "the external queue").expect("a queue");
+        assert_eq!(held.field("len"), Some(&Value::Int(1)));
+        assert_eq!(held.field("over"), Some(&Value::Bool(false)));
+        assert_eq!(held.field("s1"), Some(&document_model::event_state("go")));
+        assert_eq!(held.field("s2"), Some(&document_model::event_state("")));
+        assert_eq!(held.field("s3"), None);
+        assert_eq!(
+            slots(&[go.clone(), go], 1, "the external queue"),
+            Err("the external queue holds 2 events, past its capacity of 1".to_string())
+        );
     }
 
     const GUARDED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"

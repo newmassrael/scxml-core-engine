@@ -17,20 +17,29 @@
 //! may select and in which order, the events each row matches, the domain of
 //! each row under each history value it may read, which states each row may
 //! exit and enter, the default entries, and the document order. What stays
-//! for the checker is what reads the state: the configuration as the
-//! characteristic function `active`, each history's value as one too
-//! (`recorded`), the datamodel, the queues, and the document's conditions
-//! and blocks. Every step is a fixed chain of definitions, one a state or a
-//! slot, with no fold, no sequence a filter derives, no set built under a
-//! condition and no row read through a symbolic index.
+//! for the checker is what reads the state: the configuration as the record
+//! `active` of one flag a state, each history's value as one too
+//! (`recorded`), the datamodel, the queues, each a record of as many slots
+//! as its capacity, and the document's conditions and blocks. Every step is
+//! a fixed chain of definitions, one a state or a slot, with no fold, no
+//! sequence a filter derives, no set built under a condition, no row read
+//! through a symbolic index and no field of a record read by a name the
+//! state computes.
+//!
+//! A field of the configuration is named by its state's id
+//! (`document_model::state_field`). A queue holds its events in slots
+//! `s1`, `s2`, and so on, with the count it holds (`len`) and whether a
+//! step ever put more on it than its capacity (`over`): past its capacity
+//! the queue is no longer Appendix D's, so the module's `NoOverflow` is a
+//! violation there, never an event dropped.
 //!
 //! The specializer is not trusted: the document's own module extends this
 //! one, instantiates AppendixD.tla over the same tables, and TLC checks at
 //! every reachable state that each step of this module is the reference's,
-//! lifted through the refinement mapping from a characteristic function to
-//! its set (translation validation: Pnueli, Siegel and Singerman,
-//! "Translation validation", TACAS 1998). A fault here is a red run of that
-//! document, never a step taken on trust.
+//! lifted through the refinement mapping from a record to its set and from a
+//! record of slots to its sequence (translation validation: Pnueli, Siegel
+//! and Singerman, "Translation validation", TACAS 1998). A fault here is a
+//! red run of that document, never a step taken on trust.
 //!
 //! Each operator is the one of AppendixD.tla of the same name. The
 //! definitions of one operator's `LET` share a prefix of its own, since the
@@ -40,19 +49,31 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::document_index::Doc;
 use super::document_model::{
-    done_event, event_tag, event_tokens, event_value, tla_string, ModelTables, DOCUMENT_PREFIX,
-    EXTENDED, PARTS,
+    done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped,
+    ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS,
 };
 
-/// The flat module's variable that holds the configuration, as the
-/// characteristic function of the states a configuration may hold: what a
-/// state of a document's module holds where AppendixD.tla's `configuration`
-/// stands.
+/// The flat module's variable that holds the configuration, as the record of
+/// one flag a state a configuration may hold: what a state of a document's
+/// module holds where AppendixD.tla's `configuration` stands.
 pub(super) const ACTIVE: &str = "active";
 
-/// The flat module's variable that holds each history's value, as the
-/// characteristic function of the states it may hold.
+/// The flat module's variable that holds each history's value, as a record
+/// of one such record a history.
 pub(super) const RECORDED: &str = "recorded";
+
+/// Each queue variable of AppendixD.tla the flat module holds as a record of
+/// slots, with the definition that reads the sequence its slots hold.
+pub(super) const QUEUES: [(&str, &str); 3] = [
+    ("internalQueue", "QueueSeq"),
+    ("externalQueue", "QueueSeq"),
+    ("delayed", "DelayedSeq"),
+];
+
+/// The invariant of the flat module that no queue was ever given more events
+/// than its capacity: every run that checks the module checks it, so a queue
+/// that would pass its capacity is a violation, never an event dropped.
+pub(crate) const NO_OVERFLOW: &str = "NoOverflow";
 
 /// What a flat module is written with beside the tables.
 pub(super) struct Head<'a> {
@@ -70,15 +91,24 @@ pub(super) struct Head<'a> {
     /// kinds and parents, its histories' types, its rows, its handlers, its
     /// datamodel when it starts, its table of event names, its event of no
     /// name, its done events, and its conditions and blocks, each of the last
-    /// two over the configuration as a characteristic function.
+    /// two over the configuration as the record the module holds.
     pub(super) tables: &'a str,
     /// Write the verdict the W3C corpus judges a test by.
     pub(super) w3c_verdict: bool,
 }
 
 /// The flat module of the document whose tables are `tables`, or why the
-/// tables are not ones Appendix D takes (`TablesHold`).
+/// tables are not ones Appendix D takes (`TablesHold`) or name a queue of no
+/// capacity, which no record of slots holds.
 pub(super) fn write(tables: &ModelTables, head: &Head<'_>) -> Result<String, String> {
+    for (queue, bound) in [
+        ("the external queue has", tables.capacities.events),
+        ("the delayed sends have", tables.capacities.delayed),
+    ] {
+        if bound.most == 0 {
+            return Err(format!("{queue} a capacity of 0, so no event is held"));
+        }
+    }
     let doc = Doc::new(tables)?;
     if !doc.initial_of.contains_key(&doc.root) {
         return Err("the document has no initial transition".to_string());
@@ -396,6 +426,11 @@ impl<'a> Flat<'a> {
         tla_string(&self.doc.ids[s])
     }
 
+    /// The field of the configuration's record that stands for `s`.
+    fn field(&self, s: usize) -> String {
+        state_field(&self.doc.ids[s])
+    }
+
     /// The name a state goes by in a definition's name.
     fn key(&self, s: usize) -> String {
         if s == self.doc.root {
@@ -407,12 +442,12 @@ impl<'a> Flat<'a> {
 
     /// The state `s` is active in the machine record `machine`.
     fn conf(&self, machine: &str, s: usize) -> Cond {
-        Cond::atom(format!("{machine}.conf[{}]", self.quoted(s)))
+        Cond::atom(format!("{machine}.conf.{}", self.field(s)))
     }
 
     /// The history `h` holds `s` in the history values `hist`.
     fn hist(&self, hist: &str, h: usize, s: usize) -> Cond {
-        Cond::atom(format!("{hist}[{}][{}]", self.quoted(h), self.quoted(s)))
+        Cond::atom(format!("{hist}.{}.{}", self.field(h), self.field(s)))
     }
 
     /// The done event of `s` (the table `Done`).
@@ -848,8 +883,8 @@ impl<'a> Flat<'a> {
                 None => prev.clone(),
             };
             let left = format!(
-                "[{ran} EXCEPT !.conf[{}] = IF ExitOneByOne THEN FALSE ELSE @]",
-                self.quoted(*y)
+                "[{ran} EXCEPT !.conf.{} = IF ExitOneByOne THEN FALSE ELSE @]",
+                self.field(*y)
             );
             prev = lets.define(&format!("{tag}{}", k + 1), choice(exited, &left, &prev));
         }
@@ -885,6 +920,35 @@ impl<'a> Flat<'a> {
                 grouped(&concatenation(&named(members)))
             ),
         )
+    }
+
+    /// What the history `h` records of the machine `m` (AppendixD.tla's
+    /// `ExitStates`): of each state, whether it is active and is a child of
+    /// `h`'s parent, or, of a deep history where `DeepHistory` holds, an
+    /// atomic state below it.
+    fn recorded_value(&self, h: usize) -> String {
+        let doc = self.doc;
+        let parent = doc.parent[h];
+        let is_deep = doc.deep.contains(&h);
+        let deep = Cond::atom("DeepHistory");
+        let fields: Vec<String> = self
+            .states
+            .iter()
+            .map(|&s| {
+                let child = doc.parent[s] == parent;
+                let below = doc.is_atomic(s) && doc.is_descendant(s, parent);
+                let kept = match (is_deep, child, below) {
+                    (false, _, _) => Cond::Const(child),
+                    (true, true, true) => TRUE,
+                    (true, false, true) => deep.clone(),
+                    (true, true, false) => !deep.clone(),
+                    (true, false, false) => FALSE,
+                };
+                let held = Cond::all([self.conf("m", s), kept]);
+                format!("{} |-> {}", self.field(s), held.tla())
+            })
+            .collect();
+        format!("[{}]", fields.join(", "))
     }
 
     /// AppendixD.tla's `InFinalState` of `s` in the machine `machine`.
@@ -1053,7 +1117,7 @@ impl<'a> Flat<'a> {
             let step = format!("{tag}{}", k + 1);
             let mut current = lets.define(
                 &format!("{step}a"),
-                format!("[{prev} EXCEPT !.conf[{}] = TRUE]", self.quoted(x)),
+                format!("[{prev} EXCEPT !.conf.{} = TRUE]", self.field(x)),
             );
             if let Some(block) = &doc.on_entry[x] {
                 current = lets.define(
@@ -1089,7 +1153,7 @@ impl<'a> Flat<'a> {
                     current = lets.define(
                         &format!("{step}w"),
                         format!(
-                            "IF DoneCompound THEN [{current} EXCEPT !.intq = Append(@, {})] \
+                            "IF DoneCompound THEN [{current} EXCEPT !.intq = QueueCat(@, <<{}>>)] \
                              ELSE {current}",
                             self.done(parent)
                         ),
@@ -1104,7 +1168,7 @@ impl<'a> Flat<'a> {
                             ),
                         );
                         let done = format!(
-                            "[{current} EXCEPT !.intq = Append(@, {})]",
+                            "[{current} EXCEPT !.intq = QueueCat(@, <<{}>>)]",
                             self.done(grand)
                         );
                         current = lets.define(&format!("{step}e"), choice(&every, &done, &current));
@@ -1201,31 +1265,12 @@ impl<'a> Flat<'a> {
         let (hist, base) = if recording.is_empty() {
             ("m.hist".to_string(), "m".to_string())
         } else {
-            let set = |members: Vec<String>| format!("{{{}}}", members.join(", "));
             let arms: Vec<String> = recording
                 .iter()
                 .map(|(h, exited)| {
-                    let parent = doc.parent[*h];
-                    let children = set(self
-                        .states
-                        .iter()
-                        .filter(|&&s| doc.parent[s] == parent)
-                        .map(|&s| self.quoted(s))
-                        .collect());
-                    let within = if doc.deep.contains(h) {
-                        let atoms = set(self
-                            .states
-                            .iter()
-                            .filter(|&&s| doc.is_atomic(s) && doc.is_descendant(s, parent))
-                            .map(|&s| self.quoted(s))
-                            .collect());
-                        format!("(IF DeepHistory THEN {atoms} ELSE {children})")
-                    } else {
-                        children
-                    };
                     let when = Cond::all([Cond::atom("RecordHistory"), exited.clone()]);
-                    let value = format!("[s \\in FlatStates |-> m.conf[s] /\\ s \\in {within}]");
-                    format!("![{}] = {}", self.quoted(*h), choice(&when, &value, "@"))
+                    let value = self.recorded_value(*h);
+                    format!("!.{} = {}", self.field(*h), choice(&when, &value, "@"))
                 })
                 .collect();
             let hist = lets.define("hist", format!("[m.hist EXCEPT {}]", arms.join(", ")));
@@ -1240,8 +1285,8 @@ impl<'a> Flat<'a> {
             let removed: Vec<String> = exits
                 .iter()
                 .map(|(y, cond)| match cond {
-                    Cond::Const(true) => format!("!.conf[{}] = FALSE", self.quoted(*y)),
-                    _ => format!("!.conf[{}] = @ /\\ ~{}", self.quoted(*y), cond.tla()),
+                    Cond::Const(true) => format!("!.conf.{} = FALSE", self.field(*y)),
+                    _ => format!("!.conf.{} = @ /\\ ~{}", self.field(*y), cond.tla()),
                 })
                 .collect();
             lets.define("left", format!("[{exited} EXCEPT {}]", removed.join(", ")))
@@ -1310,16 +1355,216 @@ impl<'a> Flat<'a> {
         let members: Vec<(usize, Cond)> = self
             .states
             .iter()
-            .map(|&y| (y, Cond::atom(format!("active[{}]", self.quoted(y)))))
+            .map(|&y| (y, Cond::atom(format!("{ACTIVE}.{}", self.field(y)))))
             .collect();
         let (stopped, sequence) = self.exit_chain(&mut lets, "Machine", &members);
         let stopped = lets.define("stopped", stopped);
         let sequence = lets.define("seq", sequence);
         lets.block(&format!(
-            "[m |-> [{stopped} EXCEPT !.conf = [s \\in FlatStates |-> FALSE], \
+            "[m |-> [{stopped} EXCEPT !.conf = Inactive, \
              !.phase = \"end\"],\n        told |-> [NoTold EXCEPT !.exited = {sequence}, \
              !.called = {stopped}.calls]]"
         ))
+    }
+
+    /// The aliases of the flat module's records: the configuration, one flag
+    /// a state; the history values, one configuration a history; the
+    /// internal and the external queue, and the delayed sends, each the count
+    /// it holds, whether it was ever given more than its capacity, and a slot
+    /// an event; then the machine over them, what a step tells, a step's
+    /// result, and a selection, a row or 0 of each slot.
+    fn flat_types(&self) -> String {
+        let doc = self.doc;
+        let conf: Vec<String> = self
+            .states
+            .iter()
+            .map(|&s| format!("{}: Bool", self.field(s)))
+            .collect();
+        let hist: Vec<String> = doc
+            .histories
+            .iter()
+            .map(|&h| format!("{}: $fconf", self.field(h)))
+            .collect();
+        let mut text = String::from("(*\n");
+        text.push_str(&wrapped("  @typeAlias: fconf = {", &conf, "};"));
+        text.push('\n');
+        if hist.is_empty() {
+            // No history: the history values are the function of no
+            // history, as AppendixD.tla's historyValue is.
+            text.push_str("  @typeAlias: fhist = Str -> $fconf;\n");
+        } else {
+            text.push_str(&wrapped("  @typeAlias: fhist = {", &hist, "};"));
+            text.push('\n');
+        }
+        for queue in self.queue_kinds() {
+            let mut fields = vec!["len: Int".to_string(), "over: Bool".to_string()];
+            fields.extend((1..=queue.slots).map(|k| format!("s{k}: $event")));
+            text.push_str(&wrapped(
+                &format!("  @typeAlias: {} = {{", queue.alias),
+                &fields,
+                "};",
+            ));
+            text.push('\n');
+        }
+        text.push_str(FLAT_TYPES);
+        text
+    }
+
+    /// The queues the module holds as records of slots, by kind: the
+    /// internal and the external queue, of the capacity of events, and the
+    /// delayed sends.
+    fn queue_kinds(&self) -> [QueueKind; 2] {
+        let capacities = self.doc.tables.capacities;
+        [
+            QueueKind {
+                prefix: "Queue",
+                alias: "fqueue",
+                slots: capacities.events.most,
+            },
+            QueueKind {
+                prefix: "Delayed",
+                alias: "fdelayed",
+                slots: capacities.delayed.most,
+            },
+        ]
+    }
+
+    /// AppendixD.tla's variables the flat module holds otherwise, as its
+    /// records determine them: the refinement mapping its document's module
+    /// checks it under, with what reads a record as a set and a set as a
+    /// record.
+    fn refinement_mapping(&self) -> String {
+        let doc = self.doc;
+        let inactive: Vec<String> = self
+            .states
+            .iter()
+            .map(|&s| format!("{} |-> FALSE", self.field(s)))
+            .collect();
+        let members: Vec<String> = self
+            .states
+            .iter()
+            .map(|&s| {
+                format!(
+                    "(IF c.{} THEN {{{}}} ELSE {{}})",
+                    self.field(s),
+                    self.quoted(s)
+                )
+            })
+            .collect();
+        let conf_set = if members.is_empty() {
+            " {}".to_string()
+        } else {
+            format!("\n    {}", members.join("\n    \\cup "))
+        };
+        let holds: Vec<String> = self
+            .states
+            .iter()
+            .map(|&s| format!("{} |-> {} \\in states", self.field(s), self.quoted(s)))
+            .collect();
+        let arms: Vec<String> = doc
+            .histories
+            .iter()
+            .enumerate()
+            .map(|(at, &h)| {
+                let lead = if at == 0 { "CASE" } else { "  []" };
+                format!(
+                    "        {lead} x = {} -> ConfSet(h.{})",
+                    self.quoted(h),
+                    self.field(h)
+                )
+            })
+            .collect();
+        let hist_sets = if arms.is_empty() {
+            " [x \\in FlatHistories |-> {}]".to_string()
+        } else {
+            format!(
+                "\n    [x \\in FlatHistories |->\n{}\n          [] OTHER -> {{}}]",
+                arms.join("\n")
+            )
+        };
+        let unrecorded = if doc.histories.is_empty() {
+            "UnrecordedHistories == [h \\in FlatHistories |-> Inactive]".to_string()
+        } else {
+            let fields: Vec<String> = doc
+                .histories
+                .iter()
+                .map(|&h| format!("{} |-> Inactive", self.field(h)))
+                .collect();
+            wrapped("UnrecordedHistories == [", &fields, "]")
+        };
+        format!(
+            "\\* The configuration no state of which is active.\n\
+             \\* @type: $fconf;\n{}\n\n\
+             \\* The history values of no history that has recorded.\n\
+             \\* @type: $fhist;\n{unrecorded}\n\n\
+             \\* The set of the states the configuration c holds.\n\
+             \\* @type: $fconf => Set(Str);\nConfSet(c) =={conf_set}\n\n\
+             \\* The configuration that holds the states of the set states, as\n\
+             \\* the document's conditions and blocks read it.\n\
+             \\* @type: Set(Str) => $fconf;\n{}\n\n\
+             \\* The history values h as the function of each history to the set\n\
+             \\* it holds.\n\
+             \\* @type: $fhist => (Str -> Set(Str));\nHistSets(h) =={hist_sets}\n\n\
+             \\* The refinement mapping to AppendixD.tla's variables: the\n\
+             \\* configuration and the history values as the sets their records\n\
+             \\* stand for. Each queue is mapped where the document's module\n\
+             \\* instantiates AppendixD.tla, by the sequence its slots hold.\n\
+             \\* @type: Set(Str);\nconfiguration == ConfSet({ACTIVE})\n\n\
+             \\* @type: Str -> Set(Str);\nhistoryValue == HistSets({RECORDED})\n\n",
+            wrapped("Inactive == [", &inactive, "]"),
+            wrapped("ConfRecord(states) == [", &holds, "]"),
+        )
+    }
+
+    /// The capacities of the queues, each queue's operators over its record
+    /// of slots, and the invariant that none was given more than its
+    /// capacity.
+    fn queues(&self) -> String {
+        let capacities = self.doc.tables.capacities;
+        let source = |bound: QueueBound, declared_by: &str, runtime: &str| {
+            if bound.declared {
+                format!("declared by {declared_by}")
+            } else {
+                format!("the document declares no {declared_by}: the runtime's {runtime}")
+            }
+        };
+        let mut text = format!(
+            "\\* The capacity of the external queue, which the internal queue takes too\n\
+             \\* (docs/adr/0076): {}.\n\
+             \\* @type: Int;\nQueueCapacity == {}\n\n\
+             \\* The capacity of the delayed sends waiting: {}.\n\
+             \\* @type: Int;\nDelayedCapacity == {}\n\n",
+            source(capacities.events, "sce:capacity", "MAX_EVENT_QUEUE_DEPTH"),
+            capacities.events.most,
+            source(
+                capacities.delayed,
+                "sce:scheduler-capacity",
+                "MAX_SCHEDULED_EVENTS"
+            ),
+            capacities.delayed.most,
+        );
+        let [events, delayed] = self.queue_kinds();
+        text.push_str(&events.empty());
+        text.push_str(&events.cat());
+        text.push_str(&events.tail());
+        text.push_str(&events.sequence());
+        text.push_str(&delayed.empty());
+        text.push_str(&delayed.cat());
+        text.push_str(&delayed.at());
+        text.push_str(&delayed.remove());
+        text.push_str(&delayed.sequence());
+        let over: Vec<String> = QUEUES
+            .iter()
+            .map(|(variable, _)| format!("~{variable}.over"))
+            .collect();
+        text.push_str(&format!(
+            "\\* No queue was ever given more events than its capacity: past it a queue\n\
+             \\* is no longer AppendixD.tla's, so a run that reaches it is a violation,\n\
+             \\* never an event dropped.\n\
+             \\* @type: Bool;\n{NO_OVERFLOW} == {}\n\n",
+            over.join(" /\\ ")
+        ));
+        text
     }
 
     /// The module.
@@ -1338,7 +1583,7 @@ impl<'a> Flat<'a> {
             .collect();
         let quoted =
             |states: &[usize]| -> Vec<String> { states.iter().map(|&s| self.quoted(s)).collect() };
-        let flag = |s: usize| format!("active[{}]", self.quoted(s));
+        let flag = |s: usize| format!("{ACTIVE}.{}", self.field(s));
         let count = |members: &[usize]| -> String {
             if members.is_empty() {
                 return "0".to_string();
@@ -1388,10 +1633,13 @@ impl<'a> Flat<'a> {
             "\\* identifier. Each operator after the tables is AppendixD.tla's of the same"
                 .to_string(),
             "\\* name with what the tables fix computed (a partial evaluation, Jones,".to_string(),
-            "\\* Gomard and Sestoft 1993): the configuration is the characteristic".to_string(),
-            "\\* function active, each history's value is one too (recorded), and a".to_string(),
-            "\\* selection picks a row or 0 for each atomic state in document order. The"
+            "\\* Gomard and Sestoft 1993): the configuration is the record active of one"
                 .to_string(),
+            "\\* flag a state, each history's value is one too (recorded), each queue is a"
+                .to_string(),
+            "\\* record of as many slots as its capacity, and a selection picks a row or 0"
+                .to_string(),
+            "\\* for each atomic state in document order. The".to_string(),
             format!(
                 "\\* module {} instantiates AppendixD.tla over the same tables and checks",
                 head.machine
@@ -1403,7 +1651,7 @@ impl<'a> Flat<'a> {
         line(&format!("EXTENDS {}", EXTENDED.join(", ")));
         line("");
         text.push_str(head.aliases);
-        text.push_str(FLAT_TYPES);
+        text.push_str(&self.flat_types());
         text.push_str(&flat_parameters());
         text.push_str(
             "\nvars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,\n          \
@@ -1418,8 +1666,9 @@ impl<'a> Flat<'a> {
             states.join(", "),
             histories.join(", ")
         ));
-        text.push_str(REFINEMENT_MAPPING);
+        text.push_str(&self.refinement_mapping());
         text.push_str(head.tables);
+        text.push_str(&self.queues());
 
         let mut rows_by_state = Vec::new();
         for (s, rows) in doc.transitions_of.iter().enumerate().take(doc.ids.len()) {
@@ -1575,12 +1824,159 @@ impl<'a> Flat<'a> {
     }
 }
 
-/// The aliases of the flat module's records: the machine, with the
-/// configuration and the history values as characteristic functions; what a
-/// step tells; a step's result; and a selection, a row or 0 of each slot.
-const FLAT_TYPES: &str = r##"(*
-  @typeAlias: fmachine = {conf: Str -> Bool, hist: Str -> (Str -> Bool), data: $data,
-                          intq: Seq($event), extq: Seq($event), delayed: Seq($event),
+/// A queue the flat module holds as a record of slots: the prefix of its
+/// operators' names, the alias of its record's type, and its slots, as many
+/// as its capacity. A record of fixed fields is what a symbolic run reads
+/// without a fold, where a sequence of a length the state decides is not.
+struct QueueKind {
+    prefix: &'static str,
+    alias: &'static str,
+    slots: usize,
+}
+
+impl QueueKind {
+    /// The definition of its capacity.
+    fn capacity(&self) -> String {
+        format!("{}Capacity", self.prefix)
+    }
+
+    /// The event of no name, which a slot past the count holds.
+    fn none() -> String {
+        format!("{DOCUMENT_PREFIX}NoEvent")
+    }
+
+    /// A record of `fields`, one a line.
+    fn record(fields: &[String]) -> String {
+        format!("    [{}]", fields.join(",\n     "))
+    }
+
+    /// `prefixEmpty`: the queue of no event.
+    fn empty(&self) -> String {
+        let mut fields = vec!["len |-> 0".to_string(), "over |-> FALSE".to_string()];
+        fields.extend((1..=self.slots).map(|k| format!("s{k} |-> {}", Self::none())));
+        format!(
+            "\\* The queue of no event.\n\\* @type: ${};\n{}Empty ==\n{}\n\n",
+            self.alias,
+            self.prefix,
+            Self::record(&fields)
+        )
+    }
+
+    /// `prefixCat(q, s)`: the events of `q`, then those of `s`
+    /// (AppendixD.tla's `\o`), with `over` where they are more than the
+    /// capacity.
+    fn cat(&self) -> String {
+        let capacity = self.capacity();
+        let mut fields = vec![
+            "len |-> q.len + Len(s)".to_string(),
+            format!("over |-> q.over \\/ q.len + Len(s) > {capacity}"),
+        ];
+        fields.extend((1..=self.slots).map(|k| {
+            format!(
+                "s{k} |-> IF {k} <= q.len THEN q.s{k} ELSE IF {k} - q.len <= Len(s) THEN s[{k} - q.len] \
+                 ELSE {}",
+                Self::none()
+            )
+        }));
+        format!(
+            "\\* The events of q, then those of s (AppendixD.tla's \\o), with over where\n\
+             \\* they are more than the capacity.\n\
+             \\* @type: (${alias}, Seq($event)) => ${alias};\n{}Cat(q, s) ==\n{}\n\n",
+            self.prefix,
+            Self::record(&fields),
+            alias = self.alias,
+        )
+    }
+
+    /// `prefixTail(q)`: `q` without its first event (AppendixD.tla's
+    /// `Tail`).
+    fn tail(&self) -> String {
+        let mut fields = vec![
+            "len |-> q.len - 1".to_string(),
+            "over |-> q.over".to_string(),
+        ];
+        fields.extend((1..=self.slots).map(|k| {
+            if k < self.slots {
+                format!("s{k} |-> q.s{}", k + 1)
+            } else {
+                format!("s{k} |-> {}", Self::none())
+            }
+        }));
+        format!(
+            "\\* The events of q but its first (AppendixD.tla's Tail).\n\
+             \\* @type: ${alias} => ${alias};\n{}Tail(q) ==\n{}\n\n",
+            self.prefix,
+            Self::record(&fields),
+            alias = self.alias,
+        )
+    }
+
+    /// `prefixAt(q, i)`: the event at the place `i` of `q`.
+    fn at(&self) -> String {
+        let arms: Vec<String> = (1..=self.slots)
+            .map(|k| {
+                let lead = if k == 1 { "    CASE" } else { "      []" };
+                format!("{lead} i = {k} -> q.s{k}")
+            })
+            .collect();
+        format!(
+            "\\* The event at the place i of q.\n\
+             \\* @type: (${}, Int) => $event;\n{}At(q, i) ==\n{}\n      [] OTHER -> {}\n\n",
+            self.alias,
+            self.prefix,
+            arms.join("\n"),
+            Self::none()
+        )
+    }
+
+    /// `prefixRemove(q, i)`: `q` without the event at the place `i`
+    /// (AppendixD.tla's `SubSeq(q, 1, i - 1) \o SubSeq(q, i + 1, Len(q))`).
+    fn remove(&self) -> String {
+        let mut fields = vec![
+            "len |-> q.len - 1".to_string(),
+            "over |-> q.over".to_string(),
+        ];
+        fields.extend((1..=self.slots).map(|k| {
+            let after = if k < self.slots {
+                format!("q.s{}", k + 1)
+            } else {
+                Self::none()
+            };
+            format!("s{k} |-> IF {k} < i THEN q.s{k} ELSE {after}")
+        }));
+        format!(
+            "\\* The events of q but the one at the place i.\n\
+             \\* @type: (${alias}, Int) => ${alias};\n{}Remove(q, i) ==\n{}\n\n",
+            self.prefix,
+            Self::record(&fields),
+            alias = self.alias,
+        )
+    }
+
+    /// `prefixSeq(q)`: the events `q` holds, as the sequence AppendixD.tla
+    /// holds them, the refinement mapping of the queue.
+    fn sequence(&self) -> String {
+        let capacity = self.capacity();
+        let slots: Vec<String> = (1..=self.slots).map(|k| format!("q.s{k}")).collect();
+        format!(
+            "\\* The events q holds, as the sequence AppendixD.tla holds.\n\
+             \\* @type: ${} => Seq($event);\n{}\n\n",
+            self.alias,
+            wrapped(
+                &format!("{}Seq(q) == SubSeq(<<", self.prefix),
+                &slots,
+                &format!(">>, 1, IF q.len > {capacity} THEN {capacity} ELSE q.len)")
+            )
+        )
+    }
+}
+
+/// The aliases of the flat module's records after those of its
+/// configuration, history values and queues ([`Flat::flat_types`]): the
+/// machine; what a step tells; a step's result; and a selection, a row or 0
+/// of each slot.
+const FLAT_TYPES: &str = r##"  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
+                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
@@ -1593,7 +1989,7 @@ FlatTypes == TRUE
 /// The constants a configuration gives a flat module, each with its type
 /// (the parts of the value modules are declared by them), and its variables:
 /// Appendix D's, but for the configuration and the history values, each a
-/// characteristic function.
+/// record of flags, and with each queue a record of slots.
 fn flat_parameters() -> String {
     let mut text = String::from(
         "CONSTANTS\n    \
@@ -1621,19 +2017,19 @@ fn flat_parameters() -> String {
 
 const FLAT_VARIABLES: &str = r##"
 VARIABLES
-    \* the active states, as the characteristic function of FlatStates
-    \* @type: Str -> Bool;
+    \* the active states, a flag of each state of FlatStates
+    \* @type: $fconf;
     active,
-    \* [the histories -> the characteristic function of what each holds]
-    \* @type: Str -> (Str -> Bool);
+    \* the states each history holds, a record of such flags a history
+    \* @type: $fhist;
     recorded,
     \* @type: $data;
     datamodel,
-    \* @type: Seq($event);
+    \* @type: $fqueue;
     internalQueue,
-    \* @type: Seq($event);
+    \* @type: $fqueue;
     externalQueue,
-    \* @type: Seq($event);
+    \* @type: $fdelayed;
     delayed,
     \* @type: $event;
     currentEvent,
@@ -1645,18 +2041,6 @@ VARIABLES
     arrived,
     \* @type: Str;
     outcome
-"##;
-
-/// AppendixD.tla's variables as the flat module's state determines them: the
-/// refinement mapping its document's module checks it under.
-const REFINEMENT_MAPPING: &str = r##"\* The refinement mapping to AppendixD.tla's variables: the configuration
-\* and the history values as the sets their characteristic functions are.
-\* @type: Set(Str);
-configuration == {s \in FlatStates : active[s]}
-
-\* @type: Str -> Set(Str);
-historyValue == [h \in FlatHistories |-> {s \in FlatStates : recorded[h][s]}]
-
 "##;
 
 /// AppendixD.tla's Machine, NoTold, Unstarted, Kept and RunBlock, over the
@@ -1672,9 +2056,9 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 
 \* AppendixD.tla's Unstarted.
 \* @type: $fmachine;
-Unstarted == [conf |-> [s \in FlatStates |-> FALSE],
-              hist |-> [h \in FlatHistories |-> [s \in FlatStates |-> FALSE]],
-              data |-> DocData0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
+Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
+              data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
+              delayed |-> DelayedEmpty,
               event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* @type: $fmachine => $fmachine;
@@ -1684,8 +2068,9 @@ Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
     LET blockEffect == DocExecute(b, m.data, m.event, m.conf)
-    IN  [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
-                  !.extq = @ \o blockEffect.send, !.delayed = @ \o blockEffect.delay,
+    IN  [m EXCEPT !.data = blockEffect.data, !.intq = QueueCat(@, blockEffect.raise),
+                  !.extq = QueueCat(@, blockEffect.send),
+                  !.delayed = DelayedCat(@, blockEffect.delay),
                   !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 "##;
@@ -1696,7 +2081,7 @@ const MACROSTEP: &str = r##"\* AppendixD.tla's TakeEvent.
 \* @type: $fmachine => $fresult;
 TakeEvent(m) ==
     LET tk_sel == SelectTransitions(m.event, m)
-        tk_raised == [m EXCEPT !.intq = @ \o tk_sel.raise, !.cut = @ \/ tk_sel.cut]
+        tk_raised == [m EXCEPT !.intq = QueueCat(@, tk_sel.raise), !.cut = @ \/ tk_sel.cut]
     IN  IF Fires(tk_sel) THEN Microstep(tk_sel, tk_raised)
         ELSE [m |-> tk_raised, told |-> NoTold]
 
@@ -1708,14 +2093,15 @@ TakeEvent(m) ==
 \* @type: $fmachine => $fresult;
 NextInMacrostep(m) ==
     LET nm_sel == SelectEventlessTransitions(m)
-        nm_raised == [m EXCEPT !.intq = @ \o nm_sel.raise, !.cut = @ \/ nm_sel.cut]
+        nm_raised == [m EXCEPT !.intq = QueueCat(@, nm_sel.raise), !.cut = @ \/ nm_sel.cut]
         nm_eventless == Fires(nm_sel)
-        nm_taken == [nm_raised EXCEPT !.intq = Tail(@), !.event = Head(nm_raised.intq)]
+        nm_taken == [nm_raised EXCEPT !.intq = QueueTail(@), !.event = nm_raised.intq.s1]
         nm_evsel == SelectTransitions(nm_taken.event, nm_taken)
         nm_in == IF nm_eventless THEN nm_raised
-                 ELSE [nm_taken EXCEPT !.intq = @ \o nm_evsel.raise, !.cut = @ \/ nm_evsel.cut]
+                 ELSE [nm_taken EXCEPT !.intq = QueueCat(@, nm_evsel.raise),
+                                       !.cut = @ \/ nm_evsel.cut]
         nm_fsel == IF nm_eventless THEN nm_sel ELSE nm_evsel
-    IN  IF ~nm_eventless /\ nm_raised.intq = <<>> THEN [m |-> nm_raised, told |-> NoTold]
+    IN  IF ~nm_eventless /\ nm_raised.intq.len = 0 THEN [m |-> nm_raised, told |-> NoTold]
         ELSE IF Fires(nm_fsel) THEN Microstep(nm_fsel, nm_in)
         ELSE [m |-> nm_in, told |-> NoTold]
 
@@ -1723,11 +2109,11 @@ NextInMacrostep(m) ==
 \* @type: $fmachine => Bool;
 MacrostepDone(m) ==
     LET md_sel == SelectEventlessTransitions(m)
-    IN  ~Fires(md_sel) /\ m.intq \o md_sel.raise = <<>>
+    IN  ~Fires(md_sel) /\ m.intq.len + Len(md_sel.raise) = 0
 
 \* AppendixD.tla's Settled.
 \* @type: Bool;
-Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue.len = 0
 
 \* @type: $fresult => Bool;
 Becomes(r) ==
@@ -1776,17 +2162,17 @@ EventlessResult == NextInMacrostep(Machine)
 CanInternal ==
     /\ phase = "loop"
     /\ ~Fires(EventlessSelection)
-    /\ internalQueue \o EventlessSelection.raise # <<>>
+    /\ internalQueue.len + Len(EventlessSelection.raise) # 0
 \* @type: $fresult;
 InternalResult == NextInMacrostep(Machine)
 
 \* @type: Bool;
 CanExternal ==
     /\ phase = "loop"
-    /\ externalQueue # <<>>
+    /\ externalQueue.len # 0
     /\ RunToCompletion => MacrostepDone(Machine)
 \* @type: $fresult;
-ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(externalQueue)])
+ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = externalQueue.s1])
 
 \* @type: Bool;
 CanStop == phase = "exit"
@@ -1844,13 +2230,14 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* AppendixD.tla's Due.
+\* AppendixD.tla's Due, of a place i the delayed sends hold.
 \* @type: Int => Bool;
 Due(i) ==
     /\ phase = "loop"
+    /\ i <= delayed.len
     /\ ArriveSettled => Settled
-    /\ externalQueue' = Append(externalQueue, delayed[i])
-    /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
+    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i)>>)
+    /\ delayed' = DelayedRemove(delayed, i)
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
                    phase, arrived, outcome>>
@@ -1860,7 +2247,7 @@ Due(i) ==
 Arrive(e) ==
     /\ phase = "loop"
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
-    /\ externalQueue' = Append(externalQueue, e)
+    /\ externalQueue' = QueueCat(externalQueue, <<e>>)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
@@ -1872,7 +2259,7 @@ Step == Start \/ Macrostep \/ External \/ Stop
 \* @type: Bool;
 Next ==
     \/ Step
-    \/ \E i \in DOMAIN delayed : Due(i)
+    \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
 \* @type: Bool;
@@ -2067,7 +2454,7 @@ mod tests {
         assert_eq!(path, vec![at("s01")]);
         assert!(resolved.states[&at("s011")]
             .tla()
-            .contains("m.hist[\"h\"][\"s011\"]"));
+            .contains("m.hist.s_h.s_s011"));
         assert_eq!(
             resolved.content.keys().copied().collect::<Vec<_>>(),
             vec![at("s0")]
@@ -2092,7 +2479,7 @@ mod tests {
         assert_eq!(
             definition(&flat, "SelectTransitions(e, m)"),
             "SelectTransitions(e, m) ==\n    \
-             LET ev_f1 == IF m.conf[\"a\"] THEN (IF (VariantTag(e) \\in {\"Ev_go\"}) THEN 1 \
+             LET ev_f1 == IF m.conf.s_a THEN (IF (VariantTag(e) \\in {\"Ev_go\"}) THEN 1 \
              ELSE 0) ELSE 0\n    \
              IN  [pick |-> <<(IF (ev_f1 = 1) THEN ev_f1 ELSE 0), 0, 0>>, raise |-> <<>>, \
              cut |-> FALSE]"
@@ -2101,7 +2488,7 @@ mod tests {
             .contains("\nFires(sel) == sel.pick[1] # 0 \\/ sel.pick[2] # 0 \\/ sel.pick[3] # 0\n"));
         let parallel = written(PARALLEL).flat;
         assert!(
-            parallel.contains("raise |-> (IF (m.conf[\"b1\"] /\\ (VariantTag(e) \\in "),
+            parallel.contains("raise |-> (IF (m.conf.s_b1 /\\ (VariantTag(e) \\in "),
             "the condition of b's row is tested where b1 is active and the event \
              matches, and raises there:\n{parallel}"
         );
@@ -2114,7 +2501,7 @@ mod tests {
         let flat = written(BARE).flat;
         assert!(
             definition(&flat, "Microstep(sel, m)")
-                .contains("    LET ms_ex0 == (m.conf[\"a\"] /\\ (sel.pick[1] = 1))\n"),
+                .contains("    LET ms_ex0 == (m.conf.s_a /\\ (sel.pick[1] = 1))\n"),
             "{flat}"
         );
     }
@@ -2132,7 +2519,10 @@ mod tests {
             "RecordHistory",
             "ExitOneByOne",
             "EnterAncestors",
-            "(IF DeepHistory THEN {\"s011\", \"s012\"} ELSE {\"s01\"})",
+            "s_s01 |-> (m.conf.s_s01 /\\ ~DeepHistory)",
+            "s_s011 |-> (m.conf.s_s011 /\\ DeepHistory)",
+            "s_s012 |-> (m.conf.s_s012 /\\ DeepHistory)",
+            "s_s1 |-> FALSE",
         ] {
             assert!(microstep.contains(part), "{part} in\n{microstep}");
         }
@@ -2290,6 +2680,196 @@ mod tests {
         assert_eq!(
             refused,
             Err("the document has no initial transition".to_string())
+        );
+    }
+
+    /// A document with `sce:capacity` and `sce:scheduler-capacity` declared.
+    const DECLARED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+            xmlns:sce="http://sce.dev/ext" sce:capacity="2" sce:scheduler-capacity="1"
+            datamodel="null" initial="a">
+        <state id="a"><transition event="go" target="pass"/></state>
+        <final id="pass"/>
+        <final id="fail"/>
+    </scxml>"#;
+
+    /// Each queue is a record of as many slots as its capacity, and putting
+    /// events on it past the capacity sets its `over`, which `NoOverflow`
+    /// forbids, so a queue that would overflow is a violation and no event is
+    /// dropped. Turns red if `QueueCat` stops setting `over` where the count
+    /// passes the capacity (the line `over |-> q.over \/ q.len + Len(s) >
+    /// {capacity}` of `QueueKind::cat`), a queue is put on otherwise than by
+    /// it, the capacity is not the one the document declares, or
+    /// `NoOverflow` stops reading a queue.
+    #[test]
+    fn a_push_past_capacity_sets_over_and_no_overflow_forbids_it() {
+        let flat = written(DECLARED).flat;
+        assert_eq!(
+            definition(&flat, "QueueCat(q, s)"),
+            "QueueCat(q, s) ==\n    \
+             [len |-> q.len + Len(s),\n     \
+             over |-> q.over \\/ q.len + Len(s) > QueueCapacity,\n     \
+             s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] \
+             ELSE DocNoEvent,\n     \
+             s2 |-> IF 2 <= q.len THEN q.s2 ELSE IF 2 - q.len <= Len(s) THEN s[2 - q.len] \
+             ELSE DocNoEvent]"
+        );
+        assert!(
+            flat.contains(
+                "over |-> q.over \\/ q.len + Len(s) > DelayedCapacity,\n     \
+                 s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] \
+                 ELSE DocNoEvent]"
+            ),
+            "{flat}"
+        );
+        assert!(
+            flat.contains("\\* (docs/adr/0076): declared by sce:capacity.\n\\* @type: Int;\nQueueCapacity == 2\n"),
+            "{flat}"
+        );
+        assert!(
+            flat.contains(
+                "declared by sce:scheduler-capacity.\n\\* @type: Int;\nDelayedCapacity == 1\n"
+            ),
+            "{flat}"
+        );
+        assert!(
+            flat.contains(
+                "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event};\n  \
+                 @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};\n"
+            ),
+            "{flat}"
+        );
+        assert_eq!(
+            definition(&flat, NO_OVERFLOW),
+            "NoOverflow == ~internalQueue.over /\\ ~externalQueue.over /\\ ~delayed.over"
+        );
+        let code: String = flat
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("\\*"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for bypass in [
+            "Append(",
+            "Head(",
+            "= Tail(",
+            "@ \\o blockEffect.raise",
+            "<<>>, extq",
+        ] {
+            assert!(!code.contains(bypass), "{bypass} in\n{flat}");
+        }
+        for (step, put) in [
+            ("RunBlock(b, m)", "!.intq = QueueCat(@, blockEffect.raise)"),
+            ("RunBlock(b, m)", "!.extq = QueueCat(@, blockEffect.send)"),
+            (
+                "RunBlock(b, m)",
+                "!.delayed = DelayedCat(@, blockEffect.delay)",
+            ),
+            (
+                "Arrive(e)",
+                "externalQueue' = QueueCat(externalQueue, <<e>>)",
+            ),
+            (
+                "Due(i)",
+                "externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i)>>)",
+            ),
+        ] {
+            assert!(definition(&flat, step).contains(put), "{put} in\n{flat}");
+        }
+        let bare = written(BARE).flat;
+        assert!(
+            bare.contains(
+                "\\* (docs/adr/0076): the document declares no sce:capacity: the runtime's \
+                 MAX_EVENT_QUEUE_DEPTH.\n\\* @type: Int;\nQueueCapacity == 64\n"
+            ),
+            "{bare}"
+        );
+        assert!(bare.contains("\nDelayedCapacity == 32\n"), "{bare}");
+    }
+
+    /// The configuration and each history's value are records of one flag a
+    /// state, named by the state's field, and the refinement mapping reads
+    /// them back as the sets Appendix D holds. Turns red if a state is read
+    /// through a symbolic index again, a field is named otherwise than
+    /// `state_field` names it, or `configuration` stops being the set the
+    /// record of `active` stands for.
+    #[test]
+    fn the_configuration_is_a_record_of_one_flag_a_state() {
+        let flat = written(HISTORY).flat;
+        assert!(
+            flat.contains(
+                "  @typeAlias: fconf = {s_s0: Bool, s_s01: Bool, s_s011: Bool, s_s012: Bool,\n"
+            ),
+            "{flat}"
+        );
+        assert!(
+            flat.contains("  @typeAlias: fhist = {s_h: $fconf};\n"),
+            "{flat}"
+        );
+        assert!(
+            flat.contains("\nUnrecordedHistories == [s_h |-> Inactive]\n"),
+            "{flat}"
+        );
+        assert!(
+            definition(&flat, "ConfSet(c)").starts_with(
+                "ConfSet(c) ==\n    (IF c.s_s0 THEN {\"s0\"} ELSE {})\n    \
+                 \\cup (IF c.s_s01 THEN {\"s01\"} ELSE {})\n"
+            ),
+            "{flat}"
+        );
+        assert_eq!(
+            definition(&flat, "HistSets(h)"),
+            "HistSets(h) ==\n    [x \\in FlatHistories |->\n        \
+             CASE x = \"h\" -> ConfSet(h.s_h)\n          [] OTHER -> {}]"
+        );
+        assert_eq!(
+            definition(&flat, "configuration"),
+            "configuration == ConfSet(active)"
+        );
+        assert_eq!(
+            definition(&flat, "historyValue"),
+            "historyValue == HistSets(recorded)"
+        );
+        let code: String = flat
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("\\*"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for indexed in ["conf[", "active[", "recorded[", "hist["] {
+            assert!(!code.contains(indexed), "{indexed} in\n{flat}");
+        }
+        let bare = written(BARE).flat;
+        assert!(
+            bare.contains("  @typeAlias: fhist = Str -> $fconf;\n"),
+            "{bare}"
+        );
+        assert_eq!(
+            definition(&bare, "HistSets(h)"),
+            "HistSets(h) == [x \\in FlatHistories |-> {}]"
+        );
+    }
+
+    /// Turns red if a queue of no capacity is written as a record of no slot
+    /// in place of being refused.
+    #[test]
+    fn a_queue_of_no_capacity_is_refused() {
+        let head = Head {
+            module: "docFlat",
+            machine: "doc",
+            document: "doc.scxml",
+            aliases: "",
+            tables: "",
+            w3c_verdict: false,
+        };
+        let mut tables = written(BARE).tables;
+        tables.capacities.events.most = 0;
+        assert_eq!(
+            write(&tables, &head),
+            Err("the external queue has a capacity of 0, so no event is held".to_string())
+        );
+        let mut tables = written(BARE).tables;
+        tables.capacities.delayed.most = 0;
+        assert_eq!(
+            write(&tables, &head),
+            Err("the delayed sends have a capacity of 0, so no event is held".to_string())
         );
     }
 }
