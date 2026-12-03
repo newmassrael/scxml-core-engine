@@ -399,6 +399,7 @@ impl RustNames {
 /// The names of the Rust unit of a seam that a reader of a body of it reads
 /// the body by (docs/adr/0170, the amendment of order step 3, item 8): each
 /// spelled here as the unit spells it, so the unit and its reader spell it once.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeamRustNames {
     /// `<Seam>`, the trait whose impl holds the operations.
@@ -421,6 +422,7 @@ pub struct SeamRustNames {
 }
 
 /// The names of the Rust unit of `m` a reader of a body reads it by.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn seam_rust_names(m: &SeamModel, imports: &[ImportContext]) -> SeamRustNames {
     let l = LangCtx::new(Language::Rust, imports);
     let names = RustNames::of(m);

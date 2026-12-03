@@ -48,6 +48,10 @@ mod rust_table;
 mod rust_test_tables;
 mod rust_test_template;
 mod rust_view;
+// A seam's Kani harness and the names its reader reads a body by are written
+// only for the native `formal` reader (`sce_build::formal`), which no wasm
+// build holds.
+#[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;
 mod seam_interface;
 mod source_notation;
@@ -65,8 +69,11 @@ pub(crate) mod test_template_walk;
 /// [`ImportContext::printed`] holds it, and a compile's options carry it for
 /// the element types an algorithm iterates. See [`printed_codec`].
 pub use printed_codec::PrintedCodec;
+#[cfg(not(target_arch = "wasm32"))]
 pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use seam_interface::seam_rust_names;
+#[cfg(not(target_arch = "wasm32"))]
 pub use seam_interface::SeamRustNames;
 
 /// A replay scenario as a C11 table, for an image that reads no file
@@ -32100,6 +32107,7 @@ pub(crate) fn render_rust_deployment(
 /// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
 /// rendered from `forge/rust/seam_harness.rs.jinja2` with the seam's imports
 /// resolved for Rust and its enumerations read.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn render_rust_seam_harness(
     template_dir: &Path,
     options: &crate::ForgeCompileOptions,

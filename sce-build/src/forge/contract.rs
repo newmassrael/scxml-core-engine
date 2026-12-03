@@ -25,6 +25,7 @@
 //! code executes no contract: a condition is typed where the document is read
 //! and judged by the checks that read contracts.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeSet;
 
 use crate::forge::error::{ExprError, ForgeError, ValidationError};
@@ -32,6 +33,7 @@ use crate::forge::expr::{self, parse_to_ast, Expected, ExprKind, Refusal, TypedE
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::generator::{AlgorithmTypes, ImportContext};
 use crate::forge::model::{AlgorithmModel, AlgorithmParam, AlgorithmSignature, ContractClause};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::forge::seam::WORLD;
 use crate::forge::static_enum::{self, EnumReading, Held};
 use crate::forge::types::{InferredType, TypeCtx};
@@ -122,6 +124,7 @@ fn refuse_at(span: Option<std::ops::Range<usize>>, what: &str) -> Refusal {
 /// variant of an enumeration (`<alias>.<variant>`, an alias `is_alias` holds)
 /// is no field. Each reader of a seam's frame, the contract module and the
 /// harness alike, reads it by this one walk.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn fields_named(
     node: &TypedExpr,
     fields: &BTreeSet<&str>,
