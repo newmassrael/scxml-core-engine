@@ -1073,9 +1073,11 @@ fn variant_of(
                 "{named} is a tag past the bits its variant's tag reads"
             ));
         }
-        if !laid_out(held) {
+        // The arm's codec and the one it holds both state their layouts: the
+        // view's hook answers the table through the arm's codec's hook.
+        if let Some(alias) = [arm.codec, held].into_iter().find(|alias| !laid_out(alias)) {
             return no(format!(
-                "{named} holds `{held}`, whose value states no layout"
+                "{named} holds `{alias}`, whose value states no layout"
             ));
         }
         if arm.by_default && arm.feature.is_some() {
@@ -1944,6 +1946,46 @@ mod tests {
             lower(&model_of(ARM_IMPORTS, VARIANT), &arm_imports(true)),
             Err(NotATable(
                 "the arm 0x2 holds `pick`, a body its caller's tag dispatches, with a tag no row hands it".into()
+            ))
+        );
+    }
+
+    /// An arm whose tag names the one arm of a body its caller's tag
+    /// dispatches holds that arm's codec, and is a table's only where the
+    /// body's codec states its layout too: the view's hook shows the arm
+    /// through the body's codec's hook.
+    #[test]
+    fn an_arm_holding_one_arm_of_a_body_needs_the_bodys_layout() {
+        let imports_xml = format!(
+            r#"{ARM_IMPORTS}
+  <sce:import src="inner.scxml" kind="codec" as="inner"/>"#
+        );
+        let known = r#"
+    <sce:flags id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="k" bit="0" width="2"/>
+    </sce:flags>
+    <sce:variant tag="kind">
+      <sce:arm value="0x02" type="pick"/>
+      <sce:default type="num"/>
+    </sce:variant>"#;
+        let model = model_of(&imports_xml, known);
+        let [num, mut pick] = arm_imports(true);
+        pick.embed_dispatch = Some(crate::forge::model::EmbedDispatch {
+            flag_source: "kind.k".into(),
+            line: None,
+        });
+        pick.codec_arm_documents = vec![crate::forge::generator::ArmDocument {
+            value: Some(0x02),
+            document_name: "inner".into(),
+        }];
+        pick.rust_laid_out = false;
+        let field = r#"<sce:field id="value" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
+        let mut inner = entry_import("inner", codec_named("inner", "", field).fields);
+        inner.document_name = "inner".into();
+        assert_eq!(
+            lower(&model, &[num, pick, inner]),
+            Err(NotATable(
+                "the arm 0x2 holds `pick`, whose value states no layout".into()
             ))
         );
     }
