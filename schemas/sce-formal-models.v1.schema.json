@@ -104,7 +104,7 @@
           "items": {
             "$ref": "#/definitions/symbolic"
           },
-          "description": "The holding runs, each by its configuration, whose invariants Apalache checks too at the same parameters, over every execution of at most as many steps as the run records distinct states, less one, which reaches every state TLC reached (docs/adr/0156, D17)."
+          "description": "The holding runs, each by its configuration, whose invariants Apalache checks too at the same parameters, over every execution of at most as many steps as the depth of the run's search, less one, which reaches every state TLC reached (docs/adr/0156, D17)."
         }
       }
     },
@@ -127,7 +127,7 @@
             "run": {
               "type": "string",
               "pattern": "\\.cfg$",
-              "description": "The configuration of the holding run whose count of distinct states bounds the executions."
+              "description": "The configuration of the holding run whose depth of search bounds the executions."
             },
             "module": {
               "$ref": "#/definitions/name",

@@ -3,21 +3,36 @@
 //
 //! The symbolic runs of a models manifest (docs/adr/0156, D17): a holding run
 //! of TLC whose invariants Apalache checks too, at the same parameters, over
-//! every execution of at most as many steps as the run records distinct
-//! states, less one.
+//! every execution of at most as many steps as the depth of the run's search,
+//! less one.
 //!
-//! Every state TLC reached is the last of a path from an initial state that
-//! visits no state twice, and such a path has at most as many steps as there
-//! are states, less one: the bound covers every reachable state, which is the
-//! completeness threshold of bounded model checking at the reachability
-//! diameter (Biere, Cimatti, Clarke and Zhu, "Symbolic model checking without
-//! BDDs", TACAS 1999; Kroening and Strichman, VMCAI 2003). So Apalache, which
+//! TLC searches the state graph breadth first and, where the search is
+//! complete, reports its depth: an initial state is at depth 1, and a state
+//! first reached by a step from a state at depth n is at depth n + 1, so every
+//! reachable state is the last of an execution from an initial state of at
+//! most the depth less one steps. An invariant is a property of each reachable
+//! state, so a bounded search to that length checks it of every state: the
+//! bound is a completeness threshold of bounded model checking, for
+//! invariants the eccentricity of the initial states, where the reachability
+//! diameter is the threshold of every property (Biere, Cimatti, Clarke and
+//! Zhu, "Symbolic model checking without BDDs", TACAS 1999; Kroening and
+//! Strichman, VMCAI 2003). With several workers TLC's search is breadth first
+//! only nearly, and a state may be first reached by a longer execution than
+//! its shortest; the depth TLC reports is then larger than the eccentricity,
+//! never smaller, and the bound still covers every state. So Apalache, which
 //! encodes the module as constraints and reads it as its own type checker
 //! types it, judges the same invariants over the same states TLC enumerated:
 //! the two tools agree on what the model is, or the module says something one
 //! of them reads otherwise.
 //!
-//! The bound is the count the holding run records, so it moves with it
+//! The count of distinct states less one bounds the same executions, since a
+//! shortest execution to a state visits no state twice, and was the bound
+//! before the depth. It is loose by as many steps as the graph is wide, and
+//! each step is another copy of the transition relation Apalache encodes: on
+//! the W3C flat modules, at 16, 18 and 12 steps (17, 19 and 13 states),
+//! Apalache ran past 40 minutes, past 40 minutes and about 39 minutes.
+//!
+//! The bound is the depth the holding run records, so it moves with it
 //! (`--record`), and a symbolic run is a unit of its own in the shards.
 //!
 //! A symbolic run may name the module and the configuration Apalache reads in
@@ -25,8 +40,8 @@
 //! document's tables ahead of the checker, which the run's module extends and
 //! checks step by step against Appendix D (`Refines`, docs/adr/0156, D17).
 //! The run's module declares no variable of its own, so the two have the same
-//! states, and the run's count bounds the flat module's executions as it
-//! bounds its own. The configuration gives the run's constants, and checks
+//! states, and the depth of the run's search bounds the flat module's
+//! executions as it bounds its own. The configuration gives the run's constants, and checks
 //! only invariants the run checks, so Apalache is asked what TLC found
 //! holding.
 
@@ -62,7 +77,7 @@ pub enum Symbolic {
 /// parameters.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Over {
-    /// The configuration of the holding run whose count bounds the
+    /// The configuration of the holding run whose depth of search bounds the
     /// executions.
     pub run: String,
     /// The module Apalache checks.
@@ -126,26 +141,29 @@ pub fn modules(model: &Model) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The steps Apalache explores for `run`: its recorded distinct states, less
-/// one. None where it records none, or more than Apalache is given a length
-/// for.
+/// The steps Apalache explores for `run`: the recorded depth of its search,
+/// less one. None where it records none, a depth of 0, or more than Apalache
+/// is given a length for.
 pub fn length(run: &RunDecl) -> Option<u32> {
-    run.recorded_states().and_then(length_of)
+    run.recorded_depth().and_then(length_of)
 }
 
-/// The steps Apalache explores for a run of `states` distinct states.
-pub fn length_of(states: u64) -> Option<u32> {
-    u32::try_from(states.checked_sub(1)?).ok()
+/// The steps Apalache explores for a run whose complete search TLC reports
+/// of `depth`: every reachable state is reached in at most that many steps
+/// less one.
+pub fn length_of(depth: u64) -> Option<u32> {
+    u32::try_from(depth.checked_sub(1)?).ok()
 }
 
 /// What is wrong with the symbolic runs `model` declares, each as one line:
-/// one that names no holding run of the model that records its states, one
-/// whose configuration checks no invariant, one declared twice, and any of an
-/// abstract module, which has no step of its own; and of one that names what
-/// Apalache reads, a key it does not know, a configuration that is not
-/// there, one that gives other constants than the run's, and an invariant
-/// the run does not check; and of a module Apalache reads that defines
-/// `NoOverflow` (a document's flat module), a run that does not check it.
+/// one that names no holding run of the model that records the depth of its
+/// search, one whose configuration checks no invariant, one declared twice,
+/// and any of an abstract module, which has no step of its own; and of one
+/// that names what Apalache reads, a key it does not know, a configuration
+/// that is not there, one that gives other constants than the run's, and an
+/// invariant the run does not check; and of a module Apalache reads that
+/// defines `NoOverflow` (a document's flat module), a run that does not check
+/// it.
 pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     let name = &model.module;
@@ -188,7 +206,7 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
         }
         if length(run).is_none() {
             problems.push(format!(
-                "{name}: {unit}: the run records no count of distinct states, which bounds the \
+                "{name}: {unit}: the run records no depth of its search, which bounds the \
                  executions Apalache checks"
             ));
         }
@@ -229,7 +247,7 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
         let run_read = models::read(&run_path);
         if models::constants_config(&read) != models::constants_config(&run_read) {
             problems.push(format!(
-                "{name}: {unit}: the configuration gives other constants than {}, whose count \
+                "{name}: {unit}: the configuration gives other constants than {}, whose search \
                  bounds the executions",
                 run.config
             ));
@@ -353,15 +371,16 @@ mod tests {
         serde_json::from_value(value).expect("a model")
     }
 
-    /// Turns red if the length is not the recorded states less one, or a run
-    /// that records none, or none past zero, is given one.
+    /// Turns red if the length is not the recorded depth of the search less
+    /// one (the count of distinct states less one among them), or a run that
+    /// records no depth, or none past zero, is given one.
     #[test]
-    fn the_length_is_the_recorded_states_less_one() {
+    fn the_length_is_the_recorded_depth_less_one() {
         let m = model(json!({"module": "M", "runs": [
-            {"config": "M.cfg", "expect": "holds", "states": 17},
-            {"config": "N.cfg", "expect": "holds"},
-            {"config": "O.cfg", "expect": "holds", "states": 0}]}));
-        assert_eq!(length(&m.runs[0]), Some(16));
+            {"config": "M.cfg", "expect": "holds", "states": 17, "depth": 9},
+            {"config": "N.cfg", "expect": "holds", "states": 17},
+            {"config": "O.cfg", "expect": "holds", "states": 17, "depth": 0}]}));
+        assert_eq!(length(&m.runs[0]), Some(8));
         assert_eq!(length(&m.runs[1]), None);
         assert_eq!(length(&m.runs[2]), None);
         assert_eq!(length_of(1), Some(0));
@@ -369,10 +388,11 @@ mod tests {
     }
 
     /// Turns red if a symbolic run of no run, of a violating run, of a run
-    /// that records no states, of a configuration with no invariant, of an
-    /// abstract module, or declared twice passes; or a whole one does not.
+    /// that records no depth of its search (though it records its states), of
+    /// a configuration with no invariant, of an abstract module, or declared
+    /// twice passes; or a whole one does not.
     #[test]
-    fn a_symbolic_run_is_of_a_holding_run_that_records_its_states() {
+    fn a_symbolic_run_is_of_a_holding_run_that_records_its_depth() {
         let dir = crate::formal::WorkDir::new("test-symbolic").expect("a working directory");
         std::fs::write(
             dir.path().join("M.cfg"),
@@ -381,19 +401,19 @@ mod tests {
         .expect("written");
         std::fs::write(dir.path().join("P.cfg"), "SPECIFICATION Spec\n").expect("written");
         let whole = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
-            {"config": "M.cfg", "expect": "holds", "states": 7}]}));
+            {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]}));
         assert_eq!(declared(&whole, dir.path()), Vec::<String>::new());
         let wrong = model(json!({"module": "M", "abstract": true,
             "symbolic": ["X.cfg", "V.cfg", "N.cfg", "P.cfg", "P.cfg"], "runs": [
             {"config": "V.cfg", "expect": "violates", "invariant": "Safe"},
-            {"config": "N.cfg", "expect": "holds"},
-            {"config": "P.cfg", "expect": "holds", "states": 3}]}));
+            {"config": "N.cfg", "expect": "holds", "states": 5},
+            {"config": "P.cfg", "expect": "holds", "states": 3, "depth": 2}]}));
         let problems = declared(&wrong, dir.path());
         for expected in [
             "M: an abstract module has no step for Apalache to take",
             "M: X.cfg [symbolic]: no run of the model has that configuration",
             "M: V.cfg [symbolic]: the run does not hold",
-            "M: N.cfg [symbolic]: the run records no count of distinct states",
+            "M: N.cfg [symbolic]: the run records no depth of its search",
             "M: P.cfg [symbolic]: the configuration checks no invariant",
             "M: P.cfg [symbolic]: declared twice",
         ] {
@@ -422,14 +442,14 @@ mod tests {
         )
         .expect("written");
         let m = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
-            {"config": "M.cfg", "expect": "holds", "states": 7}]}));
+            {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]}));
         let plain = asked(dir.path(), &m, &m.symbolic[0], &m.runs[0]);
         assert_eq!(plain.module, "M");
         assert!(plain.extra.is_empty());
         assert_eq!(plain.constants, "CONSTANTS\nPart = TRUE\n");
         assert_eq!(plain.invariants, ["Legal", "Safe"]);
         let staged = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
-            {"config": "M.cfg", "expect": "holds", "states": 7, "outside": ["go"]}]}));
+            {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4, "outside": ["go"]}]}));
         let outside = asked(dir.path(), &staged, &staged.symbolic[0], &staged.runs[0]);
         assert_eq!(outside.module, "M_Outside");
         assert_eq!(outside.extra.len(), 1);
@@ -440,7 +460,7 @@ mod tests {
         );
         let over = model(json!({"module": "M",
             "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}],
-            "runs": [{"config": "M.cfg", "expect": "holds", "states": 7, "outside": ["go"]}]}));
+            "runs": [{"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4, "outside": ["go"]}]}));
         let flat = asked(dir.path(), &over, &over.symbolic[0], &over.runs[0]);
         assert_eq!(flat.module, "MFlat_Outside");
         assert!(
@@ -500,7 +520,7 @@ mod tests {
             "MOther.cfg",
             "CONSTANTS\n    Part = FALSE\nINVARIANTS\n    Legal\n    Fresh\n",
         );
-        let runs = json!([{"config": "M.cfg", "expect": "holds", "states": 7}]);
+        let runs = json!([{"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]);
         let whole = model(json!({"module": "M", "runs": runs,
             "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
         assert_eq!(declared(&whole, dir.path()), Vec::<String>::new());
@@ -551,11 +571,11 @@ mod tests {
             "CONSTANTS\n    QueueCapacity = 1\nINVARIANTS\n    Legal\n",
         );
         let checks = model(json!({"module": "M",
-            "runs": [{"config": "M.cfg", "expect": "holds", "states": 7}],
+            "runs": [{"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}],
             "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
         assert_eq!(declared(&checks, dir.path()), Vec::<String>::new());
         let bare = model(json!({"module": "M",
-            "runs": [{"config": "MBare.cfg", "expect": "holds", "states": 7}],
+            "runs": [{"config": "MBare.cfg", "expect": "holds", "states": 7, "depth": 4}],
             "symbolic": [{"run": "MBare.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
         let problems = declared(&bare, dir.path());
         assert_eq!(problems.len(), 1, "{problems:#?}");
@@ -578,7 +598,7 @@ mod tests {
     #[test]
     fn apalache_agrees_only_by_finding_every_invariant_holding() {
         let m = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
-            {"config": "M.cfg", "expect": "holds", "states": 7}]}));
+            {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]}));
         assert_eq!(judged(&m.symbolic[0], apalache::HOLDS), None);
         assert!(judged(&m.symbolic[0], apalache::VIOLATED)
             .expect("refused")

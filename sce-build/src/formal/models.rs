@@ -10,7 +10,8 @@
 //!   must explore exactly the number of distinct states the manifest records,
 //!   in a search of exactly the depth it records. A model whose behaviour shrank
 //!   (a guard that became false, a variable that no longer moves) still reports
-//!   "no error", so the count is what says the model is the one that was judged.
+//!   "no error", so the count is what says the model is the one that was judged;
+//!   the depth bounds the executions a symbolic run checks ([`symbolic`]).
 //! - A run that VIOLATES takes one part of the protocol out, and TLC must find a
 //!   violation of the invariant it names, and of no other. A model that cannot
 //!   fail shows nothing, and one that fails for another reason shows something
@@ -140,7 +141,7 @@ pub struct Model {
     #[serde(default)]
     pub theorems: Vec<Theorem>,
     /// The holding runs whose invariants Apalache checks too, each by its
-    /// configuration, over as many steps as the run records distinct states,
+    /// configuration, over as many steps as the depth of the run's search,
     /// less one, of the model's module or of the module and the configuration
     /// named in its place (docs/adr/0156, D17; [`symbolic`]).
     #[serde(default)]
@@ -1413,14 +1414,14 @@ pub fn check(
                 continue;
             };
             judged_runs += 1;
-            // A count this judgement recorded is the one the run now has.
-            let states = recorded
+            // A depth this judgement recorded is the one the run now has.
+            let depth = recorded
                 .iter()
                 .find(|(recorded_config, _)| recorded_config == symbolic_run.run())
-                .map(|(_, measured)| measured.states)
-                .or_else(|| run.recorded_states());
-            let Some(length) = states.and_then(symbolic::length_of) else {
-                let why = "the run records no count of distinct states to bound the executions";
+                .map(|(_, measured)| measured.depth)
+                .or_else(|| run.recorded_depth());
+            let Some(length) = depth.and_then(symbolic::length_of) else {
+                let why = "the run records no depth of its search to bound the executions";
                 (report.out)(&format!("FAIL {unit}: {why}"));
                 failures.push(format!("{unit}: {why}"));
                 continue;
