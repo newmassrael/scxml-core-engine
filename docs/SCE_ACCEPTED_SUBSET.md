@@ -3546,8 +3546,12 @@ Under `datamodel="sce-static"` a `<param>` of a typed request may be an
 expression of the machine's fields, and is held to the field it supplies where
 it is written (`scxml/static-datamodel-rule`): an integer whole in the field's
 range (the same signedness and no wider, or an unsigned one into a wider signed
-field), a real no wider than the field's, a bool, and a text held by a variable
-whose `sce:capacity` is no more than the field's `sce:max-size`. A computed
+field), a real no wider than the field's, a bool, and a text or a byte string
+whose bound by its type is no more than the field's `sce:max-size`
+(docs/adr/0086, section 8.6 (c)): a variable's `sce:capacity`, the `string[B]`
+or `bytes[B]` of a field of a record the machine holds, a literal's bytes, the
+sum of a join's parts, the bound a call's callee declares on what it returns. A
+value no type bounds is refused, naming the part of it that has none. A computed
 value that fails when the invocation starts, a checked operation overflowing, is
 an argument that cannot be evaluated: `error.execution`, and the host is never
 asked. The standard host features (docs/SCE_HOST_FEATURES.md) are typed

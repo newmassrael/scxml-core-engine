@@ -6147,9 +6147,11 @@ impl<'a> Judge<'a> {
     ///   refused where the field's range does not hold it;
     /// - a real no wider than the field's;
     /// - a bool into a `bool` field;
-    /// - a string or byte string held by a variable whose `sce:capacity` is no
-    ///   more than the field's `sce:max-size`, which is the one place this model
-    ///   knows the most bytes a value ever holds;
+    /// - a string or byte string whose bound by its type is no more than the
+    ///   field's `sce:max-size` ([`request_text_within`], docs/adr/0086,
+    ///   section 8.6 (c)): a variable's `sce:capacity`, a field's `string[B]`
+    ///   or `bytes[B]` of a record it reads, a join's sum of its parts, a
+    ///   call's bound its callee declares;
     /// - a value of the field's own enum, a variant or a variable of it, which
     ///   crosses as the name the enum declares for it
     ///   ([`Self::request_enum_value`]).
@@ -6192,7 +6194,7 @@ impl<'a> Judge<'a> {
                     | (InferredType::UntypedFloat, InferredType::Float { .. }) => want,
                     _ => ty.wire_param_slot().unwrap_or(ty),
                 };
-                self.request_scalar_value(written, field.max_size, want, given)
+                self.request_scalar_value(ctx, written, field.max_size, want, given)
             };
         match verdict {
             Ok(()) => Ok(()),
@@ -6263,6 +6265,7 @@ impl<'a> Judge<'a> {
     /// field cannot hold it, if it cannot.
     fn request_scalar_value(
         &self,
+        ctx: &TypeCtx<'_>,
         written: &str,
         max_size: Option<u32>,
         want: InferredType,
@@ -6300,7 +6303,7 @@ impl<'a> Judge<'a> {
             }
             (InferredType::Bool, InferredType::Bool) => Ok(()),
             (InferredType::Str, InferredType::Str) | (InferredType::Bytes, InferredType::Bytes) => {
-                self.request_text_within(written, max_size)
+                request_text_within(written, ctx, want, max_size)
             }
             _ => Err(format!(
                 "the value is {}, and the field is {}",
@@ -6370,33 +6373,6 @@ impl<'a> Judge<'a> {
                  `{alias}` (write `{alias}.<variant>`, or a variable of that enum)"
             )),
         })
-    }
-
-    /// Whether the text `written` is held by a variable whose declared bound is
-    /// within `max_size`: a string's length is a run-time fact except where a
-    /// declaration states its most, so only a bare variable name is shown to fit.
-    fn request_text_within(&self, written: &str, max_size: Option<u32>) -> Result<(), String> {
-        let Some(max) = max_size else {
-            return Ok(());
-        };
-        let name = written.trim();
-        let held = self
-            .scope
-            .variables
-            .iter()
-            .find(|v| v.id == name)
-            .and_then(|v| v.capacity());
-        match held {
-            Some(capacity) if capacity <= max => Ok(()),
-            Some(capacity) => Err(format!(
-                "`{name}` holds up to {capacity} bytes, past the {max} the field holds"
-            )),
-            None => Err(format!(
-                "the value is not a variable, so no declaration says how long it is, and the \
-                 field holds {max} bytes at most: take it into a variable declared with \
-                 sce:capacity of {max} or less"
-            )),
-        }
     }
 
     /// A block of executable content, each action judged with the subjects
@@ -7872,6 +7848,45 @@ fn unbounded_delay(written: &str, ctx: &TypeCtx<'_>) -> Option<String> {
     }
 }
 
+/// Why the text or byte string `written`, a value of `of` (a string or a byte
+/// string), is not shown to fit the field of a typed request that holds at
+/// most `max_size` bytes; `Ok` for one that is, and for a field of no bound.
+/// The value's bound is the one its type gives it (docs/adr/0086, section
+/// 8.6 (c); [`crate::forge::text_bound`]): a variable's `sce:capacity`, the
+/// `string[B]` or `bytes[B]` of a field of a record it reads or of a loop
+/// item, a literal's bytes, a join's sum of its parts, a call's bound its
+/// callee declares. A value no type bounds is a run-time fact, and is refused
+/// naming the part of it that has none.
+fn request_text_within(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+    of: InferredType,
+    max_size: Option<u32>,
+) -> Result<(), String> {
+    use crate::forge::text_bound::{byte_string_bound_of, text_bound_of, TextBound};
+    let Some(max) = max_size else {
+        return Ok(());
+    };
+    let bound = if of == InferredType::Bytes {
+        byte_string_bound_of(written, ctx)
+    } else {
+        text_bound_of(written, ctx)
+    };
+    let value = written.trim();
+    match bound {
+        Ok(TextBound::Bounded(bytes)) if bytes <= u64::from(max) => Ok(()),
+        Ok(TextBound::Bounded(bytes)) => Err(format!(
+            "`{value}` holds up to {bytes} bytes, past the {max} the field holds"
+        )),
+        Ok(TextBound::Unbounded(why)) => Err(format!(
+            "{}, so no type says how long the value is, and the field holds {max} bytes at \
+             most",
+            why.describe(value)
+        )),
+        Err(refusal) => Err(format!("`{value}` {}", refusal.error)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7905,6 +7920,52 @@ mod tests {
         }
         let why = unbounded_delay("Free() + 'ms'", &ctx).expect("a call with no bound has none");
         assert!(why.starts_with("`Free()`"), "{why}");
+    }
+
+    /// docs/adr/0086, section 8.6 (c): a text or a byte string a typed request's
+    /// field takes is held to the field's bound by the bound its type gives it,
+    /// whichever place it reads or expression computes it; one no type bounds
+    /// is refused naming the part of it that has none.
+    #[test]
+    fn a_request_text_is_held_to_its_field_by_the_bound_of_its_type() {
+        use crate::forge::types::FuncSig;
+        use crate::forge::value_path::Place;
+        use crate::forge::value_type::{Bound, ValueType};
+        let mut ctx = TypeCtx::new();
+        ctx.insert_value("note", Place::of(ValueType::Text { max: Bound::of(8) }));
+        ctx.insert_var("key", InferredType::Bytes);
+        ctx.insert_value("key", Place::of(ValueType::Bytes { max: Bound::of(32) }));
+        ctx.insert_func("Free", FuncSig::new(Vec::new(), InferredType::Str));
+        let within = |written: &str, of: InferredType, max: u32| {
+            request_text_within(written, &ctx, of, Some(max))
+        };
+        assert_eq!(within("note", InferredType::Str, 8), Ok(()));
+        // 8 + 2: a join is the sum of its parts.
+        assert_eq!(within("note + 'ab'", InferredType::Str, 10), Ok(()));
+        let past = within("note + 'ab'", InferredType::Str, 9).expect_err("10 bytes past 9");
+        assert_eq!(
+            past,
+            "`note + 'ab'` holds up to 10 bytes, past the 9 the field holds"
+        );
+        assert_eq!(within("key", InferredType::Bytes, 32), Ok(()));
+        let past = within("key", InferredType::Bytes, 31).expect_err("32 bytes past 31");
+        assert_eq!(
+            past,
+            "`key` holds up to 32 bytes, past the 31 the field holds"
+        );
+        // A text is no byte string, whatever bounds it.
+        assert!(within("note", InferredType::Bytes, 64).is_err());
+        let unbounded =
+            within("note + Free()", InferredType::Str, 64).expect_err("a call no type bounds");
+        assert!(
+            unbounded.starts_with("`Free()` is a call whose callee declares no bound"),
+            "{unbounded}"
+        );
+        // A field of no bound holds any text.
+        assert_eq!(
+            request_text_within("note + Free()", &ctx, InferredType::Str, None),
+            Ok(())
+        );
     }
 
     /// The type of one value of the scalar `t`.

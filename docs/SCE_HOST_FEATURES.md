@@ -500,8 +500,10 @@ once. Not provided here: any binding to a real provider.
   (`scxml/static-datamodel-rule`): an integer whole in the field's range (a
   literal takes the field's type, and one past its range is
   `expression/literal-out-of-range`), a real no wider than the field's, a bool,
-  and a text held by a variable whose
-  `sce:capacity` is no more than the field's `sce:max-size`. A computed value that
+  and a text or a byte string whose bound by its type (a variable's
+  `sce:capacity`, a record field's `string[B]` or `bytes[B]`, a join's sum of
+  its parts; docs/adr/0086, section 8.6 (c)) is no more than the field's
+  `sce:max-size`. A computed value that
   fails at run time (a checked operation overflowing) refuses the request:
   `error.execution`, and nothing starts. Before this, a typed request could carry
   literals only under `sce-static`, and every backend's template had no path for a

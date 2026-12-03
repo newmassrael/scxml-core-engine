@@ -10,6 +10,12 @@
 //! fields, `text` (16 bytes), `n` (int32), `flag` and `ratio` (float32), and
 //! changes one argument. The accepted case comes first: without it, every
 //! refusal below could be the document failing for a reason of its own.
+//!
+//! A text or a byte string is held to its field's bound by the bound its type
+//! gives it (docs/adr/0086, section 8.6 (c)): a variable's `sce:capacity`, the
+//! `string[B]` or `bytes[B]` of a field of a record the machine holds, the sum
+//! of a join's parts. The cases of a record's fields ask with a record of a
+//! text of 16 bytes and a byte string of 32.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,6 +43,32 @@ const RESULT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
   </datamodel>
 </scxml>"#;
 
+/// A request of a text of 16 bytes and a byte string of 32, as a request that
+/// asks for a keyed digest names its key and its tag.
+const SIGN_REQUEST: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       name="sign_request" sce:kind="event-schema" sce:event-name="sign.request">
+  <datamodel>
+    <data id="text" sce:type="string[16]" sce:direction="in"/>
+    <data id="key" sce:type="bytes[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+
+/// The record the machine holds: texts of 8, 16 and 17 bytes and byte strings
+/// of 32 and 33, each a field the request's field of 16 or of 32 holds, or
+/// one byte past it.
+const PENDING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       name="pending_held" sce:kind="event-schema" sce:event-name="pending.held">
+  <datamodel>
+    <data id="half" sce:type="string[8]" sce:direction="in"/>
+    <data id="whole" sce:type="string[16]" sce:direction="in"/>
+    <data id="over" sce:type="string[17]" sce:direction="in"/>
+    <data id="key" sce:type="bytes[32]" sce:direction="in"/>
+    <data id="wider" sce:type="bytes[33]" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
@@ -48,12 +80,14 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// `sce-codegen check <args> <doc>` with the two schemas beside the document:
+/// `sce-codegen check <args> <doc>` with the schemas beside the document:
 /// whether it succeeded, and everything it wrote.
 fn check(args: &[&str], doc: &str) -> (bool, String) {
     let dir = tempdir().expect("tempdir");
     std::fs::write(dir.path().join("ask_request.scxml"), REQUEST).expect("write schema");
     std::fs::write(dir.path().join("ask_result.scxml"), RESULT).expect("write schema");
+    std::fs::write(dir.path().join("sign_request.scxml"), SIGN_REQUEST).expect("write schema");
+    std::fs::write(dir.path().join("pending_held.scxml"), PENDING).expect("write schema");
     let path = dir.path().join("probe.scxml");
     std::fs::write(&path, doc).expect("write probe");
     let out = Command::new(sce_codegen_bin())
@@ -111,6 +145,43 @@ fn doc(capacity: &str, text: &str, n: &str, flag: &str, ratio: &str) -> String {
     )
 }
 
+/// A statechart holding the record `pending`, whose invoke asks with the
+/// record of a text and a byte string, each supplied by the expression given.
+fn held_doc(text: &str, key: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="probe">
+  <sce:import kind="event-schema" src="sign_request.scxml" as="SignRequest"/>
+  <sce:import kind="event-schema" src="ask_result.scxml" as="AskResult"/>
+  <sce:import kind="event-schema" src="pending_held.scxml" as="Pending"/>
+  <datamodel>
+    <data id="pending" sce:type="record:Pending">
+      <sce:set name="half" expr="''"/>
+      <sce:set name="whole" expr="''"/>
+      <sce:set name="over" expr="''"/>
+      <sce:set name="key" expr="''"/>
+      <sce:set name="wider" expr="''"/>
+    </data>
+    <data id="finished" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="a">
+    <transition event="go" target="b"/>
+  </state>
+  <state id="b">
+    <invoke type="x-app-host" id="sign" sce:request="SignRequest" sce:result="AskResult">
+      <param name="text" expr="{text}"/>
+      <param name="key" expr="{key}"/>
+    </invoke>
+    <transition event="done.invoke.sign" target="a">
+      <assign location="finished" expr="_event.data.ok"/>
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
 #[test]
 fn values_the_fields_hold_are_accepted_on_every_backend() {
     // `byte_v` widens into an int32, `label` is bound within the field's 16
@@ -128,6 +199,12 @@ fn values_the_fields_hold_are_accepted_on_every_backend() {
         ok,
         "a smaller text, an int32 and a bool expression were refused: {text}"
     );
+    // Two texts of 8 bytes joined hold 16 at most.
+    let (ok, text) = check(
+        &[],
+        &doc("8", "label + label", "count_s", "truth", "real_s"),
+    );
+    assert!(ok, "a join within the field's bound was refused: {text}");
 }
 
 #[test]
@@ -144,7 +221,7 @@ fn a_value_a_field_cannot_hold_is_refused_where_it_is_written() {
         doc("16", "label", "count_s", "count_s", "real_s"),
         // A double does not fit a float32 whole.
         doc("16", "label", "count_s", "truth", "real_d"),
-        // A text no declaration bounds is a run-time fact.
+        // Two texts of 16 bytes joined may hold 32.
         doc("16", "label + label", "count_s", "truth", "real_s"),
     ];
     for document in &refused {
@@ -156,6 +233,67 @@ fn a_value_a_field_cannot_hold_is_refused_where_it_is_written() {
         assert!(
             text.contains("scxml/static-datamodel-rule"),
             "the refusal is not on its row: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_field_of_a_record_is_held_by_the_bound_its_type_declares_on_every_backend() {
+    // A text of 16 bytes and a byte string of 32, read from the fields of a
+    // record the machine holds: no variable of their own declares a capacity.
+    let accepted = held_doc("pending.whole", "pending.key");
+    for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+        let (ok, text) = check(&["-l", language], &accepted);
+        assert!(
+            ok,
+            "{language} refused fields of a record the request's fields hold: {text}"
+        );
+    }
+    for (text_value, why) in [
+        ("pending.half", "a text of 8 bytes"),
+        ("pending.half + pending.half", "two texts of 8 bytes joined"),
+        (
+            "'ab' + pending.half",
+            "a literal of 2 bytes and a text of 8 joined",
+        ),
+    ] {
+        let (ok, text) = check(&[], &held_doc(text_value, "pending.key"));
+        assert!(ok, "{why} was refused a field of 16 bytes: {text}");
+    }
+}
+
+#[test]
+fn a_field_of_a_record_past_the_bound_is_refused_by_the_bound_its_type_declares() {
+    for (text_value, key, said) in [
+        (
+            "pending.over",
+            "pending.key",
+            "`pending.over` holds up to 17 bytes, past the 16 the field holds",
+        ),
+        (
+            "pending.whole",
+            "pending.wider",
+            "`pending.wider` holds up to 33 bytes, past the 32 the field holds",
+        ),
+        (
+            "pending.half + pending.whole",
+            "pending.key",
+            "`pending.half + pending.whole` holds up to 24 bytes, past the 16 the field holds",
+        ),
+    ] {
+        let document = held_doc(text_value, key);
+        let (ok, text) = check(&[], &document);
+        assert!(
+            !ok,
+            "a value past its field's bound was accepted: {document}"
+        );
+        assert!(
+            text.contains("scxml/static-datamodel-rule"),
+            "the refusal is not on its row: {text}"
+        );
+        assert!(
+            text.contains(said),
+            "the refusal does not say {said:?}: {text}"
         );
     }
 }
