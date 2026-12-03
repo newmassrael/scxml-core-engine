@@ -325,11 +325,16 @@ A model's `symbolic` names runs that hold whose every reachable state Apalache c
 for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks
 under it, or `{"run", "module", "config"}`, the run and the module and the configuration Apalache reads in its place,
 a document's flat module at the run's constants, checking no invariant the run does not. Apalache searches every
-behaviour of at most `states - 1` steps, `states` being the count TLC recorded for the run (`--record`): no state is
-farther from the initial ones than that, so the bounded search covers every reachable state (a completeness threshold
-at the reachability diameter; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). A
-symbolic run is a unit of its own in `--shard`, named `<configuration> [symbolic]`, and a run with no recorded count
-is a failure, never a search of a guessed length. Apalache types the value a configuration gives a constant by the
+behaviour of at most `depth - 1` steps, `depth` being the depth of the run's complete search that TLC reported and
+the run records (`--record`, beside its count of `states`): TLC numbers an initial state 1 and a state first reached
+from one of depth n with n + 1, so no reachable state is farther from the initial ones than that, and the bounded search
+checks every invariant of every reachable state (a completeness threshold, for invariants the eccentricity of the
+initial states; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). The count of states
+less one bounds the same search and was the bound before; it is loose by as many steps as the graph is wide, and at
+16, 18 and 12 steps Apalache ran past 40 minutes on each W3C flat module. A holding run records its depth as it records
+its count, and a run whose search reaches another depth is not as declared. A symbolic run is a unit of its own in
+`--shard`, named `<configuration> [symbolic]`, and a run with no recorded depth is a failure, never a search of a
+guessed length. Apalache types the value a configuration gives a constant by the
 value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is given to it as the
 predicate it starts from (`--cinit`), written by the judge in a module that extends the one checked, where the
 constant's own type types it. A constant the configuration gives by a definition (`Kind <- DocKind`) is given in that
@@ -402,7 +407,8 @@ to, an implementation of `seams.json` and a change of its body it must refuse) i
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,
 which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge.
 
-After a change that moves a count on purpose, `--record` writes the counts TLC found, and the diff is read.
+After a change that moves a count on purpose, `--record` writes the counts TLC found and the depths of its searches, and
+the diff is read.
 
 The JANI models are `quantities.json`'s, judged by `sce-codegen formal quantities --manifest docs/formal/quantities.json`
 (ADR 0119, D4), with the pinned TLC and the pinned Storm. A JANI model is the same document's model as its TLA+ module, in
