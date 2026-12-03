@@ -1088,6 +1088,121 @@ mod tests {
         assert!(transport.transmit("cloud", &[0x01]).is_err(), "stopped");
     }
 
+    /// SCE_MESH.md section 16.7 row 3 over the HTTPS binding: a send its server keeps refusing,
+    /// first with a status the binding does not take in (`401`) and then with a network that no
+    /// longer answers, comes back unsent from each exchange that carried it, and the endpoint
+    /// counts each return as one more failed attempt of the same envelope. After the retry
+    /// policy's last retry it gives the send up as `deliveryExhausted`, three attempts made, and
+    /// no exchange carries it again. Red if a return is counted as the envelope's first failure:
+    /// the send then goes again at the first backoff for as long as the server refuses it, and
+    /// the row is never raised.
+    #[test]
+    fn a_send_every_exchange_hands_back_runs_out_of_its_retries() {
+        use crate::endpoint::{Endpoint, EngineCall, MESH_PROCESSOR_TYPE};
+        use crate::link::deliver;
+        use crate::outbound::RetryPolicy;
+        use crate::router::{PeerConfig, Router};
+        use crate::testing::Fixed;
+        use sce_rust_runtime::HostSendRequest;
+
+        let port = Arc::new(Scripted::default());
+        port.sends.lock().unwrap().extend([
+            Ok(status(401, &[("WWW-Authenticate", "Bearer")])),
+            Err(HttpsFailure::Connect),
+            Err(HttpsFailure::Connect),
+            Err(HttpsFailure::Connect),
+            Err(HttpsFailure::Connect),
+            Err(HttpsFailure::Connect),
+        ]);
+        let (tx, rx) = mpsc::channel();
+        let client = HttpsClient::start(settings(), port.clone(), move |event| {
+            let _ = tx.send(event);
+        })
+        .unwrap();
+        let mut router = Router::new("phone", 8, 50).expect("a router");
+        router.add_peer(
+            "cloud",
+            PeerConfig {
+                retry: Some(RetryPolicy {
+                    max_retries: 2,
+                    initial_backoff_ms: 10,
+                    backoff_multiplier: 1.0,
+                    max_backoff_ms: 10,
+                    jitter_pct: 0,
+                }),
+                ..dialed(HttpsAuthenticator::Bearer).config
+            },
+        );
+        let mut phone = Endpoint::new(router, client.transport(), Fixed::default());
+        let ready = next(&rx);
+        assert_eq!(ready, LinkEvent::Ready("cloud".to_string()));
+        deliver(&mut phone, ready);
+        phone.send(&HostSendRequest {
+            processor_type: MESH_PROCESSOR_TYPE.to_string(),
+            event_name: "go".to_string(),
+            target: "#cloud".to_string(),
+            send_id: "s-1".to_string(),
+            event_data: r#"{"v":1}"#.to_string(),
+            ..HostSendRequest::default()
+        });
+
+        let carrying = || {
+            port.asked
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|request| !request.body.is_empty())
+                .count()
+        };
+        let mut told: Vec<String> = Vec::new();
+        let drive = |phone: &mut Endpoint<HttpsClientTransport, Fixed>| {
+            if let Ok(event) = rx.recv_timeout(Duration::from_millis(10)) {
+                deliver(phone, event);
+            }
+            // Every wait the endpoint chose is over by its next tick.
+            phone.environment_mut().now += 1_000;
+            phone.tick();
+            phone
+                .take_calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    EngineCall::Raise(event) if event.name == "error.communication" => {
+                        Some(event.metadata.data)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<String>>()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !told.iter().any(|data| data.contains("deliveryExhausted")) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the send was never given up: {} exchanges carried it, the machine was told {told:?}",
+                carrying()
+            );
+            told.extend(drive(&mut phone));
+        }
+        let carried = carrying();
+        let after = std::time::Instant::now() + Duration::from_millis(100);
+        while std::time::Instant::now() < after {
+            told.extend(drive(&mut phone));
+        }
+        client.stop();
+
+        let exhausted: Vec<&String> = told
+            .iter()
+            .filter(|data| data.contains("deliveryExhausted"))
+            .collect();
+        assert_eq!(exhausted.len(), 1, "{told:?}");
+        assert!(exhausted[0].contains(r#""attempts":3"#), "{}", exhausted[0]);
+        assert!(
+            !told.iter().any(|data| data.contains("sendFailed")),
+            "{told:?}"
+        );
+        assert_eq!(carried, 3, "one exchange for each attempt");
+        assert_eq!(carrying(), 3, "carried again after it was given up");
+    }
+
     /// A message of the binding's version `framed` (SCE_MESH.md section 22.2): `envelope` in a link frame for
     /// `member` alone, or for the group.
     fn framed(envelope: &[u8], member: Option<&str>) -> Vec<u8> {
