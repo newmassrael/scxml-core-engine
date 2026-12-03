@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A seat a machine keeps by its id, its bytes at a bound of four KiB, so that a
+  list or a map of a few hundred of them is larger than the stack a host thread
+  runs a machine on (docs/adr/0175, D7). The payload of `seat.taken` and the
+  record `built_where_it_lives` keeps in a map and in a list.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="in_place_seat"
+       sce:event-name="seat.taken">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="blob" sce:type="bytes[4096]" sce:direction="in"/>
+  </datamodel>
+</scxml>

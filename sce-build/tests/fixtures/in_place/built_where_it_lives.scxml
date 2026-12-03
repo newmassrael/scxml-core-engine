@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0175, D1 to D4): a machine whose collections
+  are each larger than the stack a host thread runs it on, kept inside the
+  machine as one generated with no deployment keeps them (docs/adr/0086,
+  section 16.3): a map of records, a list of records, a set of numbers and a
+  record that holds a list, each of about two MiB.
+
+  Each is built, given its parameters again, saved, judged and restored where
+  it lives, so a step that holds one by value on the stack overflows the
+  thread. backends/rust/scenarios/tests/a_machine_holds_no_collection_on_the_stack.rs
+  drives it on a thread of one MiB. A machine of the Rust lane alone: it is
+  generated into the Rust tree by a generation of its own
+  (tools/codegen/trees/rust-static-datamodel.toml), and no scenario replays it.
+
+  `seat.taken` puts its seat into `seats` at its id, appends it to
+  `waiting`, puts its id into `ids` and counts it in `taken`, the one
+  variable a parent may hand a value.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="built_where_it_lives">
+  <sce:import kind="event-schema" src="in_place_seat.scxml" as="Seat"/>
+  <sce:import kind="event-schema" src="in_place_shelf.scxml" as="Shelf"/>
+  <datamodel>
+    <data id="seats" sce:type="map&lt;uint32, record:Seat&gt;[512]"/>
+    <data id="waiting" sce:type="list&lt;record:Seat&gt;[512]"/>
+    <data id="ids" sce:type="set&lt;uint32&gt;[65536]"/>
+    <data id="shelf" sce:type="record:Shelf">
+      <sce:set name="count" expr="0"/>
+    </data>
+    <data id="taken" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="seat.taken" type="internal">
+      <sce:put target="seats" key="_event.data.id" expr="_event.data"/>
+      <sce:append target="waiting" expr="_event.data"/>
+      <sce:put target="ids" key="_event.data.id"/>
+      <assign location="taken" expr="taken + 1"/>
+    </transition>
+  </state>
+</scxml>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A record that holds a list of texts at a bound of four KiB each, beside a
+  number: `built_where_it_lives` declares a variable of it built where it is
+  declared, its number given and its list empty (docs/adr/0087, "Decided while
+  landing item 8", decision 10). An event schema used as a record type: no
+  machine sends `shelf.held`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="in_place_shelf"
+       sce:event-name="shelf.held">
+  <datamodel>
+    <data id="count" sce:type="uint32" sce:direction="in"/>
+    <data id="items" sce:type="list&lt;string[4096]&gt;[512]" sce:direction="in"/>
+  </datamodel>
+</scxml>

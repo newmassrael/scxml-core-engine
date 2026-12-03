@@ -95,6 +95,22 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0175, D1 to D4: a machine whose map, list, set and record that
+# holds a list are each larger than the stack a host thread runs it on, kept in
+# the machine (`Inline`), with the two schemas it imports. Its own directory,
+# apart from the static_datamodel fixtures every backend generates, since only
+# the Rust machine is built where it lives;
+# backends/rust/scenarios/tests/a_machine_holds_no_collection_on_the_stack.rs
+# builds, saves, judges and restores it on a thread of one MiB.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/in_place/built_where_it_lives.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
 # tests/a_test_template_matches_its_values.rs matches against values (§11.4,
 # §11.9), with the records, enums and unions they name; the components
