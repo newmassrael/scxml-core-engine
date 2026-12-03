@@ -329,10 +329,13 @@ behaviour of at most `depth - 1` steps, `depth` being the depth of the run's com
 the run records (`--record`, beside its count of `states`): TLC numbers an initial state 1 and a state first reached
 from one of depth n with n + 1, so no reachable state is farther from the initial ones than that, and the bounded search
 checks every invariant of every reachable state (a completeness threshold, for invariants the eccentricity of the
-initial states; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). The count of states
-less one bounds the same search and was the bound before; it is loose by as many steps as the graph is wide, and at
-16, 18 and 12 steps Apalache ran past 40 minutes on each W3C flat module. A holding run records its depth as it records
-its count, and a run whose search reaches another depth is not as declared. A symbolic run is a unit of its own in
+initial states; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). Only a search by one
+worker is breadth first exactly: with more, a state may be reached first along a longer path, and the depth reported is
+only an upper bound that moves from run to run. So TLC searches a run a symbolic run names by one worker, whatever the
+judge was given; that run records its depth beside its count and is judged on both, and a depth on any other run is
+refused as a measurement nothing reads. The count of states less one bounds the same search and was the bound before;
+it is loose by as many steps as the graph is wide, and at 16, 18 and 12 steps Apalache ran about 40 minutes or more on
+each W3C flat module. A symbolic run is a unit of its own in
 `--shard`, named `<configuration> [symbolic]`, and a run with no recorded depth is a failure, never a search of a
 guessed length. Apalache types the value a configuration gives a constant by the
 value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is given to it as the
@@ -407,8 +410,8 @@ to, an implementation of `seams.json` and a change of its body it must refuse) i
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,
 which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge.
 
-After a change that moves a count on purpose, `--record` writes the counts TLC found and the depths of its searches, and
-the diff is read.
+After a change that moves a count on purpose, `--record` writes the counts TLC found, and the depth of the search of
+each run a symbolic run names, and the diff is read.
 
 The JANI models are `quantities.json`'s, judged by `sce-codegen formal quantities --manifest docs/formal/quantities.json`
 (ADR 0119, D4), with the pinned TLC and the pinned Storm. A JANI model is the same document's model as its TLA+ module, in
