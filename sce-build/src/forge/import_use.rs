@@ -270,6 +270,15 @@ impl Names<'_> {
                 self.ty(entry.present_type());
             }
         }
+        // A grammar codec names the type it reads a text into and the type of
+        // each of its rules (docs/adr/0163, D2): its plan is held to them where
+        // the codec is generated, from the imports that name them.
+        if let Some(grammar) = &m.grammar {
+            self.value_type_aliases(&grammar.sce_type);
+            for rule in &grammar.rules {
+                self.value_type_aliases(&rule.sce_type);
+            }
+        }
     }
 
     fn codec_variant(&mut self, variant: &CodecVariant, arms: Arms) {
