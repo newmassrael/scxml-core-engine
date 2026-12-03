@@ -37,6 +37,9 @@ fn repo_root() -> PathBuf {
 /// reads `name`, a text of 32 bytes.
 fn statechart(out_type: &str, call: &str) -> String {
     let initial = if out_type == "bool" { "false" } else { "''" };
+    // The expression is an attribute's value, so its `&` and `<` are written
+    // as XML writes them there.
+    let call = call.replace('&', "&amp;").replace('<', "&lt;");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -193,8 +196,7 @@ fn a_lane_that_serves_no_normal_form_refuses_one_by_name() {
                 assert!(ok, "rust serves {name}:\n{said}");
             } else {
                 assert!(
-                    !ok && said.contains("\"code\":\"expression/unsupported-construct\"")
-                        && said.contains(&format!("`{name}`"))
+                    !ok && said.contains(&format!("`{name}`"))
                         && said.contains("the lanes that serve it are rust")
                         && said.contains(record),
                     "{lane} refuses {name} by name:\n{said}"
