@@ -703,8 +703,10 @@ impl Analysis<'_, '_> {
             } => {
                 // The item holds any element of the source; how many there
                 // are is the caller's, so the body runs any number of times.
+                // The element is read to learn its range alone: one no index
+                // reads (a record's) holds none, and leaves the body judged.
                 let item_range = self
-                    .typed(&format!("{source}[0]"), None)
+                    .typed_aside(&format!("{source}[0]"), None)
                     .and_then(|t| type_range(t.ty))
                     .or(Some(Interval { lo: 0, hi: 255 }));
                 // A fact holds in the body only where nothing in it ends it.
@@ -882,6 +884,20 @@ impl Analysis<'_, '_> {
     /// (`expr::land_integers`), so `(1 << m) - 1` stored in a `uint64` is a
     /// `uint64` subtraction here as it is in every backend.
     fn typed(&self, expr: &str, place: Option<InferredType>) -> Option<TypedExpr> {
+        let tree = self.typed_aside(expr, place);
+        if tree.is_none() {
+            self.untyped.set(true);
+        }
+        tree
+    }
+
+    /// `expr` typed as [`Self::typed`] types it, or `None` where the typed
+    /// pipeline refuses it, the body still judged: for an expression the
+    /// analysis writes itself to learn a range, which no author wrote and whose
+    /// refusal is no refusal of the body. The element `xs[0]` of a list of
+    /// records a `<sce:foreach>` walks is one: a record element is never read
+    /// by index, and its item holds no integer range.
+    fn typed_aside(&self, expr: &str, place: Option<InferredType>) -> Option<TypedExpr> {
         // Where the body has proven a value present, the expression is typed
         // with that fact ([`Self::proven`]); a scope that proves nothing is the
         // algorithm's own, read as it is.
@@ -893,13 +909,7 @@ impl Analysis<'_, '_> {
             &proving
         };
         let landing = Expected::Hint(place.unwrap_or(InferredType::Unknown));
-        match judged(expr, ctx, landing) {
-            Ok(tree) => Some(tree),
-            Err(_) => {
-                self.untyped.set(true);
-                None
-            }
-        }
+        judged(expr, ctx, landing).ok()
     }
 
     fn hazard(
