@@ -286,6 +286,23 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
 8. **An event schema may import an event schema** (`<sce:import kind="event-schema">`) to name a record anywhere in
    a field's type.
 
+   **Amended 2026-12-03, under the owner's standing rule, at a downstream consumer's request: a type is resolved in
+   the scope of the document that declares it.** An alias is local to the document that writes it, and the record a
+   schema's `record:Terms` names is the document the schema's own import resolves to, at any depth. A statechart that
+   imports the schema holds a value of that record whatever it imports itself, as a module sees the types of a type
+   it imports through that type's own module: it reads the record's fields, carries it whole and relays it
+   (`<content expr="_event.data"/>`, section 5.2) with no import of the record's document. Where the statechart
+   imports that document too, the record is held under the statechart's alias, found by the record's identity; where
+   it does not, under a name made from the record document's own name, as an enum a schema's field holds is (ADR
+   0054), never the spelling of one of the statechart's aliases and never one its text can write
+   (`SCXMLModel::schema_records`, named once where the document is parsed, `name_schema_records`). An enum field of
+   such a record is named the same way, from the record's own import. Every lane and the Interpreter read the records
+   a statechart holds through one table (`composed_lowering::StatechartRecords`), so the rule is kept once. A
+   statechart imports a document only for a name its own text writes: a `record:<alias>` or an `enum:<alias>` its
+   variables, expressions or params name is refused without its import as before (section 7.3), whatever schema it
+   imports holds that type. Held by `sce-build/tests/a_record_a_schema_imports_is_held_through_that_schema.rs` and by
+   `scenarios/static_composed_relay.json` on every lane.
+
 ### 2. The size calculus
 
 1. **Three sizes, one recursion.** For every type the generator computes, by structural recursion, the largest

@@ -267,11 +267,12 @@ pub fn scoped_record(
 
 /// What a walk of a document's imports carries down: the schemas on the way,
 /// which are not read again, and the marks (`sce:sensitivity`) of every record
-/// it read, by the record's identity.
+/// it read and the schema of each, by the record's identity.
 #[derive(Default)]
 struct ScopeWalk {
     on_path: Vec<PathBuf>,
     marks: crate::forge::sensitivity::Marks,
+    schemas: std::collections::BTreeMap<String, crate::forge::model::EventSchemaModel>,
 }
 
 impl ScopeWalk {
@@ -279,7 +280,7 @@ impl ScopeWalk {
     fn starting_at(path: &Path) -> Self {
         Self {
             on_path: vec![path.to_path_buf()],
-            marks: crate::forge::sensitivity::Marks::default(),
+            ..Self::default()
         }
     }
 }
@@ -293,6 +294,9 @@ fn scoped_record_at(
 ) -> ScopedRecord {
     let identity = crate::forge::stdlib::identity(path);
     walk.marks.note(identity.clone(), schema);
+    walk.schemas
+        .entry(identity.clone())
+        .or_insert_with(|| schema.clone());
     ScopedRecord {
         identity,
         name: schema.name.clone(),
@@ -400,20 +404,35 @@ pub fn added_fields(
 /// (docs/adr/0086, sections 2 and 6.2; docs/adr/0092, section 1.1). Silent as
 /// [`parse_quietly`] is, for the same reason.
 pub fn type_scope(imports: &[ForgeImport], base_dir: &Path) -> TypeScope {
-    type_scope_and_marks(imports, base_dir).0
+    type_scope_at(imports, base_dir, &mut ScopeWalk::default())
 }
 
-/// [`type_scope`], and the marks (`sce:sensitivity`, docs/adr/0109, D14) of
-/// every record it reaches, by the record's identity, read in the same walk:
-/// what a statechart's `<log>` of a marked value is judged by
-/// ([`crate::forge::sensitivity`]).
-pub fn type_scope_and_marks(
-    imports: &[ForgeImport],
-    base_dir: &Path,
-) -> (TypeScope, crate::forge::sensitivity::Marks) {
+/// What one walk of a statechart's imports reads ([`imported_types`]).
+pub struct ImportedTypes {
+    /// The scope the statechart's types are read in ([`type_scope`]).
+    pub scope: TypeScope,
+    /// The marks (`sce:sensitivity`, docs/adr/0109, D14) of every record the
+    /// scope reaches, by the record's identity: what a statechart's `<log>` of a
+    /// marked value is judged by ([`crate::forge::sensitivity`]).
+    pub marks: crate::forge::sensitivity::Marks,
+    /// Every event schema the walk read, at any depth, by the identity of its
+    /// document ([`ScopedRecord::identity`]): what a record the statechart holds
+    /// through a schema it imports, and does not import itself, is held as
+    /// (docs/adr/0086, section 1.8, amended 2026-12-03,
+    /// [`crate::forge::event_schema_check::name_schema_records`]).
+    pub schemas: std::collections::BTreeMap<String, crate::forge::model::EventSchemaModel>,
+}
+
+/// [`type_scope`], with the marks of every record it reaches and every event
+/// schema it reads, each read in the same walk ([`ImportedTypes`]).
+pub fn imported_types(imports: &[ForgeImport], base_dir: &Path) -> ImportedTypes {
     let mut walk = ScopeWalk::default();
     let scope = type_scope_at(imports, base_dir, &mut walk);
-    (scope, walk.marks)
+    ImportedTypes {
+        scope,
+        marks: walk.marks,
+        schemas: walk.schemas,
+    }
 }
 
 /// Each enum and event schema `imports` names (written relative to

@@ -883,8 +883,9 @@ of a payload that holds one, are composed values: a backend whose statechart doe
 not lower them refuses each by name, as it refuses any composed value it does not
 lower (`generate/unsupported-feature`). The Rust machine reads a payload that holds
 a union at any depth: it holds the union as a sum of its own whose cases hold the
-machine's records, so the statechart imports the record each case holds and the
-tag's enum, as it imports a record another record holds; the lift reads the tag
+machine's records, so the statechart imports the tag's enum; the record each case
+holds is known through the union's own import, as a record another record holds is
+(docs/adr/0086, section 1, item 8, as amended 2026-12-03); the lift reads the tag
 first and then the case's record; a tag read is the sum's tag method, and a field
 read is the proven read of the one case the tests leave, or, where they leave
 several cases that share a field whose value is copied as it is read (a number, a
@@ -4658,7 +4659,13 @@ field none, and is refused as a `<send>` of no pair is. A `namelist` name the
 event's schema does not declare is refused as a `<param>` of that name is
 (`validation/event-payload-field-unknown`). A refusal of a field of the record, by the
 judge or by a backend's lowering, is said of the `<content expr>` and the field and is
-placed on that attribute, never on a `<param>` the author did not write. Any other expression is the one value the event
+placed on that attribute, never on a `<param>` the author did not write. A record the
+payload holds at any depth, and an enum such a record's field holds, are known through
+the imports of the schema that declares each (docs/adr/0086, section 1, item 8, as
+amended 2026-12-03): a relay of `_event.data` needs no import of the records and enums
+the payload holds (`scenarios/static_composed_relay.json`), and a statechart imports a
+document only for a name its own text writes, a `record:<alias>` or an `enum:<alias>`
+it names without its import being refused as before. Any other expression is the one value the event
 carries, whole: it is held to the rule a `<param>`'s value is (a bool, a string, an
 integer, a real or an enum value, read from the machine's fields
 when the send runs; anything else is refused at the attribute, naming the
@@ -6070,7 +6077,11 @@ in a record as the machine's own enum type for the enum document the schema impo
 identified by its document, as a record is (SCE_FORGE.md §4.12): the statechart's
 own import of that document, under any alias and by any path, names the field's enum,
 and one with the same variants in another file is another enum, whatever alias it is
-imported under. The enum is closed, whether imported or not: a record variable or a
+imported under. Where the statechart does not import the document, the field holds
+the enum under a name made from the document's own, which the statechart's text cannot
+write; that holds for a record the statechart imports and for one it holds through a
+schema that imports it (docs/adr/0086, section 1, item 8, as amended 2026-12-03),
+whose enum fields are read from the record document's own imports. The enum is closed, whether imported or not: a record variable or a
 list of records whose field holds an enum that declares `sce:strict-variants="false"`
 is refused where it is declared (`scxml/static-datamodel-rule`, "a statechart holds a
 closed enum"). A list of records starts empty and names no variant, so it needs no

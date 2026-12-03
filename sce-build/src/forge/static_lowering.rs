@@ -13509,15 +13509,19 @@ fn declare_composed(
             enums.insert(alias.clone(), declared.machine_enum());
         }
     }
-    let entries = model.entry_records();
     let saved = matches!(holder, ComposedHolder::Variable);
     for alias in reached.records.iter().filter(|alias| match holder {
         ComposedHolder::Payload(payload) => alias.as_str() != payload,
         ComposedHolder::Variable | ComposedHolder::Deployment => true,
     }) {
-        match entries.get(alias) {
+        // A record held through a schema that names it, and not imported, is
+        // declared as an imported one is (docs/adr/0086, section 1.8).
+        match model
+            .held_record(alias)
+            .and_then(|schema| schema.entry_schema().ok())
+        {
             Some(entry) => {
-                declarations.record(alias, entry)?;
+                declarations.record(alias, &entry)?;
             }
             None => {
                 let ty = spelling.record_type(alias);
@@ -13533,7 +13537,7 @@ fn declare_composed(
                         .push(spelling.record_def(&ty, alias, &members, &checks));
                 }
                 if saved && declarations.saved_composed.insert(ty.clone()) {
-                    let schema = model.imported_records.get(alias).ok_or_else(|| {
+                    let schema = model.held_record(alias).ok_or_else(|| {
                         refused(format!(
                             "the statechart holds no record of `record:{alias}`"
                         ))
@@ -18177,7 +18181,7 @@ impl StaticTarget for GoTarget<'_> {
         // The reader a field gets is its id in Pascal case, and the method a
         // record writes its saved form with is `ToSaved`: one field cannot have
         // both.
-        if let Some((alias, field)) = model.imported_records.iter().find_map(|(alias, schema)| {
+        if let Some((alias, field)) = model.held_records().find_map(|(alias, schema)| {
             schema
                 .fields
                 .iter()
@@ -19677,7 +19681,7 @@ impl StaticTarget for PythonTarget {
         // at once ([`crate::scxml_identifier::reject_malformed`]).
         // The methods a record writes and reads its saved form with are named on the
         // type, beside its fields: one field cannot have either name.
-        if let Some((alias, field)) = model.imported_records.iter().find_map(|(alias, schema)| {
+        if let Some((alias, field)) = model.held_records().find_map(|(alias, schema)| {
             schema
                 .fields
                 .iter()

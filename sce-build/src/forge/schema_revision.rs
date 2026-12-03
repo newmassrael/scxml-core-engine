@@ -697,9 +697,11 @@ pub struct EnumDocuments {
     /// The statechart's own enum imports, by the alias it imports each under —
     /// what an `enum:<alias>` variable holds.
     pub by_alias: BTreeMap<String, EnumDocument>,
-    /// For each event schema the statechart imports, by the event it declares,
-    /// the document each enum field of it is of, by field id — read from the
-    /// schema's own imports, since that is the enum the field's value is.
+    /// For each event schema the statechart imports, and each event schema one
+    /// of those imports at any depth (docs/adr/0086, section 1.8), by the event
+    /// it declares, the document each enum field of it is of, by field id —
+    /// read from the schema's own imports, since that is the enum the field's
+    /// value is.
     pub by_field: BTreeMap<String, BTreeMap<String, EnumDocument>>,
 }
 
@@ -751,72 +753,109 @@ fn relative_key(base: &Path, target: &Path) -> String {
 }
 
 /// The enum documents `model`, a statechart parsed from `base_dir`, holds values
-/// of ([`EnumDocuments`]). An import that cannot be read is left out: the import
-/// pass reports it.
+/// of ([`EnumDocuments`]): its own enum imports, and the enum fields of every
+/// schema it imports and of every schema one of those imports, at any depth,
+/// since a record a schema holds reaches the machine whole whether or not the
+/// statechart imports it (docs/adr/0086, section 1.8, amended 2026-12-03). An
+/// import that cannot be read is left out: the import pass reports it.
 pub fn enum_documents(model: &crate::model::SCXMLModel, base_dir: &Path) -> EnumDocuments {
-    use crate::forge::import_source::ImportSource;
     use crate::forge::model::ForgeKind;
 
-    let read_enum = |import: &crate::forge::model::ForgeImport, dir: &Path| {
-        let source = ImportSource::read(dir, import).ok()?;
-        let parsed = source.parse().ok()??;
-        match parsed.document {
-            ForgeDocument::Enum(enum_model) => Some(EnumDocument {
-                key: document_key(base_dir, &source.path),
-                model: enum_model,
-            }),
-            _ => None,
-        }
-    };
     let mut documents = EnumDocuments::default();
+    let mut walked = std::collections::BTreeSet::new();
     for import in &model.forge_imports {
         match import.kind {
             ForgeKind::Enum => {
-                if let Some(document) = read_enum(import, base_dir) {
+                if let Some(document) = read_enum_document(import, base_dir, base_dir) {
                     documents.by_alias.insert(import.alias.clone(), document);
                 }
             }
             ForgeKind::EventSchema => {
-                let Ok(source) = ImportSource::read(base_dir, import) else {
-                    continue;
-                };
-                let Ok(Some(parsed)) = source.parse() else {
-                    continue;
-                };
-                let ForgeDocument::EventSchema(schema) = &parsed.document else {
-                    continue;
-                };
-                // The schema's own imports are written relative to the schema.
-                let schema_dir = source.path.parent().unwrap_or(base_dir);
-                let mut fields = BTreeMap::new();
-                for field in &schema.fields {
-                    // An optional enum field holds a value of its document when
-                    // present (docs/adr/0055), and a list of an enum holds values
-                    // of it at any depth (docs/adr/0086): a field's type has one
-                    // leaf.
-                    let Some(reference) = field.sce_type.enum_leaf() else {
-                        continue;
-                    };
-                    let Some(enum_import) = parsed
-                        .imports
-                        .iter()
-                        .find(|i| i.alias == reference.alias && i.kind == ForgeKind::Enum)
-                    else {
-                        continue;
-                    };
-                    if let Some(document) = read_enum(enum_import, schema_dir) {
-                        fields.insert(field.id.clone(), document);
-                    }
-                }
-                documents
-                    .by_field
-                    .entry(schema.event_name.clone())
-                    .or_insert(fields);
+                schema_enum_documents(import, base_dir, base_dir, &mut walked, &mut documents);
             }
             _ => {}
         }
     }
     documents
+}
+
+/// The enum document `import`, written relative to `dir`, names, keyed from
+/// `base_dir` ([`document_key`]); `None` for an import that cannot be read or
+/// names no enum.
+fn read_enum_document(
+    import: &crate::forge::model::ForgeImport,
+    dir: &Path,
+    base_dir: &Path,
+) -> Option<EnumDocument> {
+    let source = crate::forge::import_source::ImportSource::read(dir, import).ok()?;
+    let parsed = source.parse().ok()??;
+    match parsed.document {
+        ForgeDocument::Enum(model) => Some(EnumDocument {
+            key: document_key(base_dir, &source.path),
+            model,
+        }),
+        _ => None,
+    }
+}
+
+/// Note in `documents` the enum document each enum field of the event schema
+/// `import` names (written relative to `dir`), by the schema's event and the
+/// field's id, and then the same of each event schema it imports, at any depth;
+/// `walked` holds each schema already read, so a document is read once and a
+/// cycle of imports ends. The first schema of an event read keeps it.
+fn schema_enum_documents(
+    import: &crate::forge::model::ForgeImport,
+    dir: &Path,
+    base_dir: &Path,
+    walked: &mut std::collections::BTreeSet<std::path::PathBuf>,
+    documents: &mut EnumDocuments,
+) {
+    use crate::forge::model::ForgeKind;
+
+    let Ok(source) = crate::forge::import_source::ImportSource::read(dir, import) else {
+        return;
+    };
+    if !walked.insert(source.path.clone()) {
+        return;
+    }
+    let Ok(Some(parsed)) = source.parse() else {
+        return;
+    };
+    let ForgeDocument::EventSchema(schema) = &parsed.document else {
+        return;
+    };
+    // The schema's own imports are written relative to the schema.
+    let schema_dir = source.path.parent().unwrap_or(dir);
+    let mut fields = BTreeMap::new();
+    for field in &schema.fields {
+        // An optional enum field holds a value of its document when present
+        // (docs/adr/0055), and a list of an enum holds values of it at any
+        // depth (docs/adr/0086): a field's type has one leaf.
+        let Some(reference) = field.sce_type.enum_leaf() else {
+            continue;
+        };
+        let Some(enum_import) = parsed
+            .imports
+            .iter()
+            .find(|i| i.alias == reference.alias && i.kind == ForgeKind::Enum)
+        else {
+            continue;
+        };
+        if let Some(document) = read_enum_document(enum_import, schema_dir, base_dir) {
+            fields.insert(field.id.clone(), document);
+        }
+    }
+    documents
+        .by_field
+        .entry(schema.event_name.clone())
+        .or_insert(fields);
+    for nested in parsed
+        .imports
+        .iter()
+        .filter(|nested| nested.kind == ForgeKind::EventSchema)
+    {
+        schema_enum_documents(nested, schema_dir, base_dir, walked, documents);
+    }
 }
 
 /// Whether `first` and `second` are revisions of one enum, and where they part

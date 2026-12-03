@@ -4891,6 +4891,18 @@ pub struct SCXMLModel {
     /// sibling files and not serialized.
     #[serde(skip)]
     pub schema_enums: std::collections::BTreeMap<String, crate::forge::model::EnumModel>,
+    /// The records a schema the document imports holds, at any depth, whose
+    /// documents the document does not import itself, each under the name the
+    /// document holds it by, which its text cannot write (docs/adr/0086, section
+    /// 1.8, amended 2026-12-03). A type is resolved in the scope of the document
+    /// that declares it, so a value of such a record reaches the machine whole
+    /// through the schema that names it; the document imports a record only to
+    /// write its name. Resolved where the document is parsed
+    /// ([`crate::forge::event_schema_check::name_schema_records`]); empty without
+    /// sibling files and not serialized.
+    #[serde(skip)]
+    pub schema_records:
+        std::collections::BTreeMap<String, crate::forge::event_schema_check::ReachedRecord>,
     /// The enum documents the document holds values of — its own enum imports
     /// by alias, and each imported schema's enum fields by the document the
     /// schema names — each by the document it is, as a saved state and the
@@ -6181,6 +6193,30 @@ impl SCXMLModel {
         self.imported_enums
             .get(name)
             .or_else(|| self.schema_enums.get(name))
+    }
+
+    /// The record the machine holds under `name`: one the document imports, or
+    /// one a schema it imports holds and it does not import itself
+    /// ([`Self::schema_records`], docs/adr/0086, section 1.8).
+    pub fn held_record(&self, name: &str) -> Option<&crate::forge::model::EventSchemaModel> {
+        self.imported_records
+            .get(name)
+            .or_else(|| self.schema_records.get(name).map(|record| &record.schema))
+    }
+
+    /// Every record [`Self::held_record`] answers, by the name it answers it
+    /// for: the imported ones, then the ones held through a schema.
+    pub fn held_records(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::forge::model::EventSchemaModel)> {
+        self.imported_records
+            .iter()
+            .map(|(name, schema)| (name.as_str(), schema))
+            .chain(
+                self.schema_records
+                    .iter()
+                    .map(|(name, record)| (name.as_str(), &record.schema)),
+            )
     }
 
     /// Every enum [`Self::held_enum`] answers, by the name it answers it for.

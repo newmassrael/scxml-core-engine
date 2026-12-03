@@ -4019,10 +4019,18 @@ impl SCXMLParser {
             // place inside a record a field holds is typed at any depth
             // (docs/adr/0086, section 6.2). The marks of every record it reaches
             // are read in the same walk (docs/adr/0109, D14 and Open question 9).
-            let (type_scope, marks) =
-                crate::forge::import_source::type_scope_and_marks(&model.forge_imports, dir);
-            model.imported_type_scope = type_scope;
-            model.imported_marks = marks;
+            let imported = crate::forge::import_source::imported_types(&model.forge_imports, dir);
+            model.imported_type_scope = imported.scope;
+            model.imported_marks = imported.marks;
+            // A record a schema this document imports holds, at any depth, is
+            // known through the imports of the document that declares it, and
+            // held by the machine under a name of its own where this document
+            // does not import it: a statechart imports a document only for a
+            // name its own text writes (docs/adr/0086, section 1.8, amended
+            // 2026-12-03). Named once here, before the enum fields of every
+            // schema are named below, so a record held this way has its enum
+            // fields named as an imported one's are.
+            crate::forge::event_schema_check::name_schema_records(&mut model, &imported.schemas);
             // A variable of a member of an inductive document is held to its
             // member's least value and least depth, and each import to the
             // member it names, against the scope just read (docs/adr/0164, D3).

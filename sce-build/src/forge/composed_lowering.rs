@@ -173,27 +173,50 @@ pub trait RecordEnv {
     fn union_of_key(&self, key: &str) -> Result<HeldUnion<'_>, String>;
 }
 
-/// The records of a statechart: the schemas it imports, by alias, the scope
-/// each document names its records in, and every union a type it reads names
-/// at any depth, by key. Held apart from the model, so a walk that rewrites
-/// the model's states reads them.
+/// The records of a statechart: the schemas it holds, by the name it holds
+/// each under, the scope each document names its records in, and every union a
+/// type it reads names at any depth, by key. Held apart from the model, so a
+/// walk that rewrites the model's states reads them.
+///
+/// A record is held when the statechart imports it, under its alias, or when a
+/// schema it holds names it at any depth, under the name made for it
+/// ([`crate::model::SCXMLModel::schema_records`]): a type is resolved in the
+/// scope of the document that declares it (docs/adr/0086, section 1.8, amended
+/// 2026-12-03). Only the first is a name the statechart's own text writes, so a
+/// record it names itself is held only when it imports it.
 #[derive(Debug, Clone)]
 pub struct StatechartRecords {
     scope: TypeScope,
     records: BTreeMap<String, EventSchemaModel>,
+    /// The names of [`Self::records`] the statechart's text cannot write: the
+    /// records held only through a schema that names them.
+    reached: std::collections::BTreeSet<String>,
     unions: BTreeMap<String, ScopedUnion>,
 }
 
 impl StatechartRecords {
     /// The records `model` holds.
     pub fn of(model: &crate::model::SCXMLModel) -> Self {
-        let scope = crate::forge::value_path::statechart_scope(model);
+        let mut scope = crate::forge::value_path::statechart_scope(model);
+        let mut records = model.imported_records.clone();
+        let mut reached = std::collections::BTreeSet::new();
+        for (name, record) in &model.schema_records {
+            scope
+                .records
+                .entry(name.clone())
+                .or_insert_with(|| record.scoped.clone());
+            records
+                .entry(name.clone())
+                .or_insert_with(|| record.schema.clone());
+            reached.insert(name.clone());
+        }
         let mut unions = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
         gather_unions(&scope, &mut unions, &mut seen);
         Self {
             scope,
-            records: model.imported_records.clone(),
+            records,
+            reached,
             unions,
         }
     }
@@ -239,6 +262,8 @@ impl RecordEnv for StatechartRecords {
         // document, and held by the statechart under the alias it imports the
         // same document by.
         let held: &str = match within {
+            // A name the statechart writes itself is one of its own imports.
+            None if self.reached.contains(alias) => return Err(unheld()),
             None => alias,
             Some(within) => {
                 let identity = &self

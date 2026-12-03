@@ -964,10 +964,107 @@ pub fn held_enums(
         .collect()
 }
 
+/// A record a statechart holds through a schema it imports and does not import
+/// itself (docs/adr/0086, section 1.8, amended 2026-12-03): its schema, as every
+/// reader of a record's fields reads it, and the record with the scope its own
+/// document names types in, as a place that holds it is typed.
+#[derive(Debug, Clone)]
+pub struct ReachedRecord {
+    pub schema: EventSchemaModel,
+    pub scoped: crate::forge::value_type::ScopedRecord,
+}
+
+/// Name each record a schema `model` imports holds, at any depth, whose document
+/// `model` does not import, and keep it in [`SCXMLModel::schema_records`] with
+/// its schema read from `schemas` (the event schemas the walk of the imports
+/// read, by identity, [`crate::forge::import_source::ImportedTypes`]).
+///
+/// A type is resolved in the scope of the document that declares it (docs/adr/0086,
+/// section 1.8, amended 2026-12-03): a schema's `record:Terms` names the
+/// document the schema's own import resolves to, and the statechart that imports
+/// the schema holds a value of it whatever the statechart imports, as a module
+/// sees the types of a type it imports through that type's own module. A record
+/// the statechart imports under any alias is held under that alias, which every
+/// reader finds by the record's identity ([`crate::forge::composed_lowering::StatechartRecords`]);
+/// a record it does not import is held under a name made from the record
+/// document's own name, as an enum a schema's field holds is (docs/adr/0054,
+/// [`name_schema_enums`]). The name is never the spelling of one of the
+/// statechart's own aliases (a suffix `_2`, `_3`... is added where it would be),
+/// and the statechart's text cannot write it: its expressions and its variables
+/// name the records it imports and no other, so a `record:<alias>` it writes
+/// itself is refused without its import as before. A record whose document
+/// could not be read is left out: the import pass reports the document.
+///
+/// Requires [`SCXMLModel::imported_type_scope`] to have been read.
+pub fn name_schema_records(model: &mut SCXMLModel, schemas: &BTreeMap<String, EventSchemaModel>) {
+    use crate::forge::value_type::{ScopedRecord, TypeScope};
+    use std::collections::BTreeSet;
+    /// Each record `scope` names at any depth, through its records' and its
+    /// unions' own scopes, each document once, in the order the walk meets
+    /// them: depth first, by alias at each depth.
+    fn reach(scope: &TypeScope, seen: &mut BTreeSet<String>, reached: &mut Vec<ScopedRecord>) {
+        for record in scope.records.values() {
+            if seen.insert(record.identity.clone()) {
+                reached.push(record.clone());
+                reach(&record.scope, seen, reached);
+            }
+        }
+        for union in scope.unions.values() {
+            if seen.insert(union.identity.clone()) {
+                reach(&union.scope, seen, reached);
+            }
+        }
+    }
+    let own: BTreeSet<&str> = model
+        .imported_type_scope
+        .records
+        .values()
+        .map(|record| record.identity.as_str())
+        .collect();
+    let mut reached = Vec::new();
+    reach(
+        &model.imported_type_scope,
+        &mut BTreeSet::new(),
+        &mut reached,
+    );
+    // The spelling a name is declared under in every backend's machine: two
+    // names of one spelling would be two records in one type.
+    let spelled = |name: &str| crate::filters::to_pascal_case(name.to_string());
+    let mut taken: Vec<String> = model
+        .imported_records
+        .keys()
+        .chain(model.imported_type_scope.records.keys())
+        .map(|alias| spelled(alias.as_str()))
+        .collect();
+    let mut held = BTreeMap::new();
+    for record in reached {
+        if own.contains(record.identity.as_str()) {
+            continue;
+        }
+        let Some(schema) = schemas.get(&record.identity) else {
+            continue;
+        };
+        let base = record.name.as_str();
+        let name = std::iter::once(base.to_string())
+            .chain((2u32..).map(|n| format!("{base}_{n}")))
+            .find(|candidate| !taken.contains(&spelled(candidate.as_str())))
+            .expect("an endless run of names holds one a finite set does not take");
+        taken.push(spelled(name.as_str()));
+        held.insert(
+            name,
+            ReachedRecord {
+                schema: schema.clone(),
+                scoped: record,
+            },
+        );
+    }
+    model.schema_records = held;
+}
+
 /// Name each enum field of the schemas `model` imports by `model`'s own name for
 /// the enum document the field holds (docs/adr/0054), in
-/// [`SCXMLModel::imported_event_schemas`] and [`SCXMLModel::imported_records`]
-/// alike.
+/// [`SCXMLModel::imported_event_schemas`], [`SCXMLModel::imported_records`] and
+/// the records it holds through them ([`SCXMLModel::schema_records`]) alike.
 ///
 /// An alias is local to the document that declares it: a schema's
 /// `enum:Command` names the enum document the schema's own
@@ -1010,7 +1107,13 @@ pub fn name_schema_enums(model: &mut SCXMLModel) {
     let schemas = model
         .imported_event_schemas
         .values_mut()
-        .chain(model.imported_records.values_mut());
+        .chain(model.imported_records.values_mut())
+        .chain(
+            model
+                .schema_records
+                .values_mut()
+                .map(|record| &mut record.schema),
+        );
     for schema in schemas {
         let Some(held_by_field) = documents.by_field.get(&schema.event_name) else {
             continue;
@@ -1020,7 +1123,8 @@ pub fn name_schema_enums(model: &mut SCXMLModel) {
             // present (docs/adr/0055), and a list of one holds values of it at
             // any depth (docs/adr/0086), so each is named alike: a field's type
             // has one leaf. An enum a record of the field holds is that record
-            // schema's, named where the statechart imports the record.
+            // schema's, named where the statechart holds the record, imported or
+            // reached through a schema it imports (docs/adr/0086, section 1.8).
             let Some(reference) = field.sce_type.enum_leaf_mut() else {
                 continue;
             };
