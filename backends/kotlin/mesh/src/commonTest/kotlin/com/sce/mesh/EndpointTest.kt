@@ -37,6 +37,13 @@ class EndpointTest {
             sentTo += Triple(peer, member, bytes)
             return null
         }
+
+        /**
+         * Hand back, as a link that closed before writing them, what it sent and has not
+         * handed back, oldest first: the events a queueing transport tells.
+         */
+        fun handBack(): List<LinkEvent> =
+            sent.map { (peer, bytes) -> LinkEvent.Unsent(peer, bytes) }.also { sent.clear() }
     }
 
     /** A clock the test moves, ids that count, and no jitter. */
@@ -241,6 +248,34 @@ class EndpointTest {
             """{"errorName":"communication","reason":"deliveryExhausted","target":"hmi","transport":"wss","transport_error":"reset","attempts":2}""",
             ecu.endpoint.takeEvents().single().metadata.data,
         )
+    }
+
+    /**
+     * docs/adr/0181, D12: a send the link takes and hands back every time is counted on from the
+     * attempts it was transmitted with, so it is given up as row 3 after the policy's last retry
+     * rather than sent again at the first backoff for as long as the link keeps closing. Red if
+     * [Endpoint.transmitFailed] counts each hand-back as a first failure.
+     */
+    @Test
+    fun aSendTheLinkHandsBackEveryTimeRunsOutOfRetries() {
+        val ecu = Host("ecu", "hmi", RetryPolicy(2u, 10, 2.0, 100, 0))
+        ecu.endpoint.send(send("go", "s-1"))
+        repeat(3) { round ->
+            assertEquals(1, ecu.transport.sent.size, "send $round")
+            for (event in ecu.transport.handBack()) deliver(ecu.endpoint, event)
+            ecu.environment.now += 1000
+            ecu.endpoint.tick()
+        }
+
+        assertEquals(
+            """{"errorName":"communication","reason":"deliveryExhausted","target":"hmi","transport":"wss",""" +
+                """"transport_error":"the link closed before the envelope was written","attempts":3}""",
+            ecu.endpoint.takeEvents().single().metadata.data,
+        )
+        assertTrue(ecu.transport.sent.isEmpty(), "sent again past the last retry")
+        ecu.environment.now += 10_000
+        ecu.endpoint.tick()
+        assertTrue(ecu.transport.sent.isEmpty())
     }
 
     @Test
