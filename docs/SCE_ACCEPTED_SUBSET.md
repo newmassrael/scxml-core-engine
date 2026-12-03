@@ -152,12 +152,18 @@ reader asks was dropped with everything inside it. Reported 2026-12-03: a
 `generate`, the `<assign>` it held never ran, and the surface listed no
 input for its event. `scxml_content_model` holds each element's "Children"
 section: which children it takes, how many of each (one `<datamodel>` in the
-root or a state, one `<donedata>` in a `<final>`, one `<transition>` in an
-`<initial>` or `<history>`), the two it takes one of (the `<content>` and
-`<param>` of a `<send>` or a `<donedata>`), and the order an `<if>` keeps
-(`<else>` after every `<elseif>`). The table is held to the specification
-ledger by `an_scxml_child_outside_its_content_model_is_refused`. Both
-parsers run it before any reader asks for a child, and refuse the document
+root or a state, one `<donedata>` in a `<final>`, exactly one `<transition>` in
+an `<initial>` or `<history>`), the two it takes one of (the `<content>` and
+`<param>` of a `<send>` or a `<donedata>`), the order an `<if>` keeps
+(`<else>` after every `<elseif>`), and the children a statechart's root holds
+at least one of (`<state>`, `<parallel>` or `<final>`). The table is one file,
+`sce/src/parsing/scxml_content_model.json`, which `sce-build` and the
+Interpreter's parser both compile in, so the two engines refuse the same
+documents; it is held to the specification ledger by
+`an_scxml_child_outside_its_content_model_is_refused`. Every parser runs it
+before any reader asks for a child: the statechart parser and the
+Interpreter's, and the forge parser, whose root declares no state and so is
+not asked for one. A child written where it is not admitted is refused
 as `validation/unexpected-child-element`, one record per child at its tag:
 `actual` is the tag as written, `message` names the parent, what it takes
 and the elements that do take the child, and `fix` is `replace_one_of` with
@@ -168,10 +174,16 @@ is admitted wherever the schema's `##other` wildcard stands, and SCE's are
 judged by the read ledger above and by the reader of executable content. SCE's
 native blocks, `<cpp>` and `<kt>` in a `<script>`, are admitted, one per
 `<script>`, which is all its reader takes. The children of `<data>`,
-`<assign>` and `<content>` are a value and are not judged, and a child that
-is missing (an `<initial>` with no `<transition>`) is not this rule's.
-Measured 2026-12-03 over the committed documents (`git ls-files '*.scxml'`):
-none holds such a child.
+`<assign>` and `<content>` are a value and are not judged. A child that is
+missing is refused at the tag of the element that lacks it, with nothing
+`actual` and no `fix`, since what to write is the author's:
+`validation/missing-element` for the one `<transition>` of an `<initial>` or
+`<history>`, and `validation/empty-collection` for a statechart's root that
+holds no state. The `<foreach>` the Recommendation's prose asks to hold
+executable content is not held to it: its schema says zero or more, and the
+W3C conformance documents write it empty. Measured 2026-12-03 over the
+committed documents (`git ls-files '*.scxml'`): none breaks its content model
+but the cross-producer fixtures written to be refused.
 
 This was never the comment-encoding problem §2.10 describes, and the
 repair is not an encoder. The comments are already safe: the
