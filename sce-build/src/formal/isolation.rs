@@ -35,7 +35,7 @@
 //! beside anything, for tlapm proves every obligation of them and the judge of
 //! theorems refuses what a proof takes on trust, so no edit of a proof passes a
 //! theorem that is false. The count of obligations a theorem must prove moves by
-//! itself, as the count of states a run must find does.
+//! itself, as the count of states a run must find and the depth of its search do.
 //!
 //! The body of an implementation of a seam is no check either, nor the
 //! abstraction and the invariant written beside it (docs/adr/0170, D3): the judge
@@ -46,8 +46,8 @@
 //!
 //! A commit that changes one of these may carry documents beside it (`docs/**.md`)
 //! and nothing more: not the rest of the same module, the counts of states a run
-//! must find, a bound of a configuration, the code of the proved file, the
-//! judges, or any other file. It names its reason in a bullet of its message that
+//! must find and the depths of its search, a bound of a configuration, the code
+//! of the proved file, the judges, or any other file. It names its reason in a bullet of its message that
 //! begins `- Spec: `.
 //!
 //! The judges are among those other files, and are named by no path of their
@@ -542,6 +542,13 @@ fn contract_of(source: &str) -> (String, String) {
 /// of the check. What it implies is judged by what it says less.
 const THEOREM_STATES: [&str; 4] = ["spec", "refines", "assumptions", "without"];
 
+/// The keys of a run that record what its search measured (`--record`), which
+/// move by themselves, each with what a change of it is said to move.
+const RUN_MEASURES: [(&str, &str); 2] = [
+    ("states", "the states it must find"),
+    ("depth", "the depth of the search it must make"),
+];
+
 /// What the models manifest says less or otherwise, and what a run must find
 /// or a theorem must prove that moved.
 fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>, Vec<String>) {
@@ -589,15 +596,21 @@ fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>,
                 .into_iter()
                 .chain(now_run.as_object())
                 .flat_map(|fields| fields.keys())
-                .filter(|key| key.as_str() != "states")
+                .filter(|key| {
+                    RUN_MEASURES
+                        .iter()
+                        .all(|(measure, _)| key.as_str() != *measure)
+                })
                 .collect();
             for key in keys {
                 if run.get(key) != now_run.get(key) {
                     spec.push(format!("{name_of}: {config}: {key}"));
                 }
             }
-            if run.get("states") != now_run.get("states") {
-                judged.push(format!("{name_of}: {config}: the states it must find"));
+            for (measure, what) in RUN_MEASURES {
+                if run.get(measure) != now_run.get(measure) {
+                    judged.push(format!("{name_of}: {config}: {what}"));
+                }
             }
         }
         let theorems = listed(new, "theorems");
@@ -1330,6 +1343,25 @@ mod tests {
         f.swap(DEFAULT_MODELS, "7", "9");
         f.swap("docs/formal/M.tla", "x < 3", "x < 9");
         assert!(f.judged(REASONED).contains("the states it must find"));
+    }
+
+    /// Turns red if the depth of a run's search, recorded or moved by itself,
+    /// is read as a change of a check, or moved beside one is let through.
+    #[test]
+    fn a_depth_recorded_alone_is_no_change_of_a_check() {
+        let f = Fixture::new();
+        f.swap(
+            DEFAULT_MODELS,
+            r#""states": 7"#,
+            r#""states": 7, "depth": 3"#,
+        );
+        f.put("code.rs", "fn f() {}");
+        assert_eq!(f.judged(PLAIN), "");
+        f.swap(DEFAULT_MODELS, r#""depth": 3"#, r#""depth": 4"#);
+        f.swap("docs/formal/M.tla", "x < 3", "x < 9");
+        assert!(f
+            .judged(REASONED)
+            .contains("M.cfg: the depth of the search it must make"));
     }
 
     #[test]

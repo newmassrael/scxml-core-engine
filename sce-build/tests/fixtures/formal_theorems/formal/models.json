@@ -12,7 +12,8 @@
         {
           "config": "Mutex.cfg",
           "expect": "holds",
-          "states": 3
+          "states": 3,
+          "depth": 2
         },
         {
           "config": "Mutex_without_guard.cfg",

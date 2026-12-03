@@ -12,7 +12,8 @@
         {
           "config": "Counter.cfg",
           "expect": "holds",
-          "states": 4
+          "states": 4,
+          "depth": 4
         },
         {
           "config": "Counter_without_bound.cfg",

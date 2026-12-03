@@ -236,6 +236,11 @@
           "minimum": 0,
           "description": "The distinct states a holding run explores."
         },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The depth of a holding run's complete search, as TLC reports it: an initial state is at depth 1, so every state the run explores is reached in at most this many steps less one."
+        },
         "invariant": {
           "$ref": "#/definitions/name"
         },
