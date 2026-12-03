@@ -234,11 +234,20 @@ order across keys is a statechart that keeps it, the process manager of the requ
 
 ### D9. The protocol is a model before it is code
 
-`docs/formal/StoreQueue.tla`, checked by `scripts/formal/check.sh` and registered in `docs/formal/models.json`,
+`docs/formal/StoreQueue.tla`, judged by `sce-codegen formal models` and registered in `docs/formal/models.json`,
 written and checked before any code of steps 4 to 11, as ADR 0113 D8 and ADR 0114 D7 were. It models two sending
 sessions of one machine and two receiving keys of another, held by two processes that take over each other's leases,
 crashes of either side at every write, positions taken in one order and committed in another, and the window.
 
+- **Its bounds.** No one configuration holds all of that within what TLC explores: two keys with two fences of each
+  lease did not finish in 90 minutes on 8 workers. The bounds are chosen by the small-scope method (Jackson, *Software
+  Abstractions*): every dimension is at two in some configuration TLC explores whole. `StoreQueue.cfg` has two keys
+  and one fence, so a lease is taken over only once its process stopped (236,105 states). `StoreQueue_two_fences.cfg`
+  has one key and two fences, so a lease is taken from a process that still runs (7,186,564 states).
+  `StoreQueue_two_sends.cfg` has two sends of each session and a window of one (288,938 states). `StoreQueue_live.cfg`
+  has two fences and a window of one (2,794,391 states). Each part's mutation runs within the bounds of a
+  configuration that holds, so a violation shows the part is needed where the whole is shown to keep its promise;
+  the mutation of the fence needs the lease taken from a running process and runs in the bounds of the two fences.
 - **What it refines.** For each stream of (sending session, receiving key), `ReceiptService.tla` (everything
   committed is taken in once, and nothing a durable checkpoint of the receiver took in is lost) and `OrderService.tla`
   with `Durable` (taken in in increasing order, nothing passed over). These are the connector's promise that ADR 0156

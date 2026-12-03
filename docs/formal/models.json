@@ -2009,15 +2009,23 @@
       "runs": [
         {
           "config": "StoreQueue.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 236105
+        },
+        {
+          "config": "StoreQueue_two_fences.cfg",
+          "expect": "holds",
+          "states": 7186564
         },
         {
           "config": "StoreQueue_two_sends.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 288938
         },
         {
           "config": "StoreQueue_live.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 2794391
         },
         {
           "config": "StoreQueue_live_without_fairness.cfg",
