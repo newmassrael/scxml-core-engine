@@ -173,6 +173,16 @@ sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-rust-runtime 
 sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
     --features alloc --lib held_list:: \
     || sce_gate_fail "Rust forge codec lists under Miri"
+# The interpreter over a codec's table (docs/adr/0180, D8): its unit tests,
+# over tables and `#[repr(C)]` types written by hand, read and write a value
+# through raw places at the offsets its table states. Every row form, a refusal
+# at every row, a list's entry refused mid-read in each storage and a read in
+# place over a value that owns heap storage run under Miri with the same pinned
+# nightly, which reports a place read out of bounds, uninitialised or dropped
+# twice that `cargo test` passes.
+sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
+    --features alloc --lib table:: \
+    || sce_gate_fail "Rust forge codec table interpreter under Miri"
 # A list taken by value, in each storage, walked from either end and dropped
 # with elements left: the inline walk reads each slot by its position past the
 # slots' address, which `cargo test` cannot see read twice, read uninitialised
