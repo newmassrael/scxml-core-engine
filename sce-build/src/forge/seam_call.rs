@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A statechart's call of a seam (docs/adr/0170, the amendment of order step 6).
+//!
+//! A `sce-static` statechart imports a seam as it imports any document, and calls
+//! an operation of it that answers a value by a host-run invocation of the type
+//! SCE serves, `sce:seam`, that names the operation:
+//!
+//! ```xml
+//! <sce:import kind="seam" src="stock.scxml" as="stock"/>
+//! ...
+//! <invoke type="sce:seam" id="reserve" sce:operation="stock.reserve">
+//!   <param name="wanted" expr="3"/>
+//! </invoke>
+//! ```
+//!
+//! The build does four things with it:
+//!
+//! - **It refuses what a call cannot be** (item 3): its shape where the
+//!   `<invoke>` is written ([`read`]), and what it names where the imports
+//!   resolve ([`resolve`]): an alias no seam import names, an operation the seam
+//!   does not declare, one with no result, a `<param>` of no parameter, given
+//!   twice or missing, and a type a call does not carry. Each is
+//!   `validation/seam-call`; an import of a seam under any data model but
+//!   `sce-static` is `scxml/static-datamodel-rule` (item 1).
+//! - **It derives the call's records** (item 4): the request, one field per
+//!   parameter, and the completion, the one field `result`
+//!   ([`SeamCallInvoke::request`], [`SeamCallInvoke::result`]), which the
+//!   invocation's request and completion are, as a typed request's and result's
+//!   are (`crate::model::UnsupportedInvokeInfo::request_record`): so the start
+//!   site holds each argument to its parameter, and `done.invoke.<id>` carries
+//!   `_event.data.result`, typed by the result.
+//! - **It serves the type** where the build decides which invocations a host
+//!   serves (`crate::host_processor_analyzer::declare_host_surfaces`, item 2), with
+//!   the two events a breach of the operation's contract raises, [`CONTRACT_EVENT`]
+//!   and [`TIMEOUT_EVENT`] (items 5 and 6).
+//! - **It refuses a lane that calls no seam** ([`refuse_unserved`], item 11):
+//!   Rust calls one; every other backend, and the Interpreter, refuses the
+//!   machine by name at the import, as does a Rust machine whose seam the build
+//!   did not read, which a document parsed without its imports is.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use crate::forge::error::{
+    ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
+};
+use crate::forge::model::{
+    EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, SceType, SeamModel, SeamOperation,
+    SeamType, SCE_NAMESPACE,
+};
+use crate::forge::standard_host::HostLane;
+use crate::forge::value_type::{ScopedRecord, ValueType};
+use crate::generator::Language;
+use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
+use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
+use crate::scxml_semantic::ScxmlSemanticError;
+
+/// The `type` of a host-run invocation that calls an operation of a seam
+/// (docs/adr/0170, the amendment of order step 6, item 2). The `sce:` prefix is
+/// SCE's, so no host declares or registers it.
+pub const SEAM_INVOKE_TYPE: &str = "sce:seam";
+
+/// The `sce:` attribute of the `<invoke>` that names the operation it calls,
+/// `<alias>.<operation>`.
+pub const OPERATION_ATTRIBUTE: &str = "operation";
+
+/// The event a breach of a clause the call checks raises (item 5).
+pub const CONTRACT_EVENT: &str = "error.seam.contract";
+
+/// The event a result later than the operation's `<sce:returns within>`
+/// raises (item 5).
+pub const TIMEOUT_EVENT: &str = "error.seam.timeout";
+
+/// The one field of a call's completion record (item 4).
+pub const RESULT_FIELD: &str = "result";
+
+/// The lanes whose machine calls a seam (item 11): Rust's, whose bodies Kani
+/// proves. C11, and C++ over a C11 body, join with order step 4.
+pub const SEAM_CALL_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
+
+/// A seam a statechart imports, by its alias, as the build read it.
+#[derive(Debug, Clone)]
+pub struct ImportedSeam {
+    /// The alias the import names it by.
+    pub alias: String,
+    /// The seam document, checked as its own check checks it.
+    pub seam: SeamModel,
+    /// The line of the `<sce:import>`.
+    pub line: Option<u32>,
+}
+
+/// What `<invoke type="sce:seam" sce:operation="<alias>.<operation>">` names,
+/// read where the invocation is written ([`read`]) and completed where the
+/// imports resolve ([`resolve`]). Kept boxed on the invoke
+/// (`crate::model::UnsupportedInvokeInfo::seam_call`).
+#[derive(Debug, Clone, Default)]
+pub struct SeamCallInvoke {
+    /// The alias of the seam's import.
+    pub alias: String,
+    /// The operation's name.
+    pub operation: String,
+    /// Where `sce:operation`'s value is spelled.
+    pub at: Option<SourceLocation>,
+    /// The name of the seam's document; empty until resolved.
+    pub seam: String,
+    /// The operation's parameters, each with the type a call carries it in, in
+    /// the order the seam declares them; empty until resolved.
+    pub params: Vec<(String, SceType)>,
+    /// The operation's result, in the type a call carries it in; `None` until
+    /// resolved.
+    pub result_type: Option<SceType>,
+    /// The operation's `<sce:returns within>`, in microseconds.
+    pub within_us: Option<u64>,
+    /// The alias of the request record the build derives; empty for an
+    /// operation of no parameter, whose request is no record, and until resolved.
+    pub request: String,
+    /// The alias of the completion record the build derives; empty until
+    /// resolved.
+    pub result: String,
+}
+
+/// How a refusal names the call written on `node`.
+fn construct(node: &roxmltree::Node, invoke_type: &str) -> String {
+    match node.attribute("id") {
+        Some(id) => format!("<invoke type=\"{invoke_type}\" id=\"{id}\">"),
+        None => format!("<invoke type=\"{invoke_type}\">"),
+    }
+}
+
+/// The attributes of the W3C `<invoke>` a call of a seam does not write: the
+/// operation it calls and the arguments its `<param>`s give are the whole
+/// call (item 3).
+const UNWRITTEN_ATTRIBUTES: &[&str] = &[
+    "src",
+    "srcexpr",
+    "typeexpr",
+    "idlocation",
+    "namelist",
+    "autoforward",
+];
+
+/// The `sce:` attributes of a typed host-run invocation a call of a seam does
+/// not write: the build derives its request and its completion (item 4).
+const DERIVED_ATTRIBUTES: &[&str] = &["request", "result"];
+
+/// Read `sce:operation` from the `<invoke>` `node` of type `invoke_type`, and
+/// refuse the shapes a call of a seam cannot have where they are written
+/// (docs/adr/0170, the amendment of order step 6, items 2 and 3): `sce:operation`
+/// on an invocation of another type; a call of none, of no `id`, of a value
+/// that is no `<alias>.<operation>`; one that writes a `src`, a `srcexpr`, a
+/// `typeexpr`, an `idlocation`, a `namelist`, an `autoforward`, a
+/// `sce:request` or a `sce:result`, a `<content>` or a `<finalize>`, or the
+/// deadline parameter. `None` for an invocation of another type that names no
+/// operation. What it names is judged where the imports resolve ([`resolve`]).
+pub fn read(
+    node: &roxmltree::Node,
+    invoke_type: &str,
+    diag_label: &str,
+) -> Result<Option<SeamCallInvoke>, Located<ForgeError>> {
+    let operation = crate::sce_attr::attribute(node, OPERATION_ATTRIBUTE);
+    let refuse_on = |at: &roxmltree::Node, observed: &str, detail: String| {
+        crate::forge::parser::located(
+            at,
+            diag_label,
+            ValidationError::SeamCall {
+                construct: construct(node, invoke_type),
+                observed: observed.to_string(),
+                detail,
+            },
+        )
+    };
+    if invoke_type != SEAM_INVOKE_TYPE {
+        let Some(attribute) = operation else {
+            return Ok(None);
+        };
+        let typed_as = if invoke_type.is_empty() {
+            "names no type".to_string()
+        } else {
+            format!("is of type \"{invoke_type}\"")
+        };
+        return Err(refuse_on(
+            node,
+            attribute.value(),
+            format!(
+                "sce:operation names the operation of a seam a call of type \"{SEAM_INVOKE_TYPE}\" \
+                 makes, and this <invoke> {typed_as}: write type=\"{SEAM_INVOKE_TYPE}\""
+            ),
+        ));
+    }
+    let Some(attribute) = operation else {
+        return Err(refuse_on(
+            node,
+            SEAM_INVOKE_TYPE,
+            "a call of a seam names the operation it calls by \
+             sce:operation=\"<alias>.<operation>\", and this one names none"
+                .to_string(),
+        ));
+    };
+    let written = attribute.value();
+    if node.attribute("id").is_none() {
+        return Err(refuse_on(
+            node,
+            written,
+            "a call of a seam has an id of its own: its completion is done.invoke.<id>, and \
+             the records the build derives for it are named after it"
+                .to_string(),
+        ));
+    }
+    for &name in UNWRITTEN_ATTRIBUTES {
+        if node.attribute(name).is_some() {
+            return Err(refuse_on(
+                node,
+                name,
+                format!(
+                    "`{name}` is written, and a call of a seam is the operation sce:operation \
+                     names, with the arguments its <param>s give, and nothing else"
+                ),
+            ));
+        }
+    }
+    for &name in DERIVED_ATTRIBUTES {
+        if node.attribute((SCE_NAMESPACE, name)).is_some() {
+            return Err(refuse_on(
+                node,
+                &format!("sce:{name}"),
+                format!(
+                    "sce:{name} is written, and the build derives a call's request and its \
+                     completion from the operation's parameters and its result"
+                ),
+            ));
+        }
+    }
+    for child in node.children().filter(|child| {
+        child.is_element() && child.tag_name().namespace() == Some(crate::model::SCXML_NAMESPACE)
+    }) {
+        let tag = child.tag_name().name();
+        if matches!(tag, "content" | "finalize") {
+            return Err(refuse_on(
+                &child,
+                tag,
+                format!(
+                    "a call of a seam has no <{tag}>: its arguments are its <param>s, and its \
+                     completion is the operation's result"
+                ),
+            ));
+        }
+        if tag == "param" && child.attribute("name") == Some(HOST_INVOKE_DEADLINE_PARAM) {
+            return Err(refuse_on(
+                &child,
+                HOST_INVOKE_DEADLINE_PARAM,
+                "a call of a seam is bounded by the operation's <sce:returns within>, which the \
+                 deployment's clock measures, and names no deadline of its own"
+                    .to_string(),
+            ));
+        }
+    }
+    let Some((alias, operation)) = written.split_once('.').filter(|(alias, operation)| {
+        !alias.is_empty() && !operation.is_empty() && !operation.contains('.')
+    }) else {
+        return Err(refuse_on(
+            node,
+            written,
+            "sce:operation names an operation as <alias>.<operation>: the alias of a seam the \
+             document imports, then an operation the seam declares"
+                .to_string(),
+        ));
+    };
+    let pos = node.document().text_pos_at(attribute.range_value().start);
+    Ok(Some(SeamCallInvoke {
+        alias: alias.to_string(),
+        operation: operation.to_string(),
+        at: Some(SourceLocation {
+            file: crate::parser::artifact_label(diag_label),
+            line: Some(pos.row),
+            col: Some(pos.col),
+        }),
+        ..SeamCallInvoke::default()
+    }))
+}
+
+/// Read the seams `model` imports, from the files beside it in `base_dir`, and
+/// judge each call of a seam it makes against the operation it names
+/// (docs/adr/0170, the amendment of order step 6, items 1, 3 and 4): an import
+/// under any data model but `sce-static`, a file that is no seam, and a seam
+/// its own check refuses are refused at the import; an alias no seam import
+/// names, an operation the seam does not declare, one with no result, a type a
+/// call does not carry, and a `<param>` of no parameter, given twice or
+/// missing, at the call. Each call's request and completion records are derived
+/// into `model.imported_records` and its type scope, and written onto the call.
+/// Run where the imports resolve, before a typed host-run invocation is judged.
+pub fn resolve(
+    model: &mut SCXMLModel,
+    base_dir: &Path,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    let seams = read_imports(model, base_dir, diag_label)?;
+    let mut derived: Vec<Derived> = Vec::new();
+    for info in crate::forge::standard_host::host_invokes(model) {
+        if let Some(call) = info.seam_call.as_deref() {
+            derived.push(judge(model, &seams, info, call, diag_label)?);
+        }
+    }
+    for one in derived {
+        for (alias, schema, scoped) in one.records {
+            model.imported_records.insert(alias.clone(), schema);
+            model.imported_type_scope.records.insert(alias, scoped);
+        }
+        for state in model.states.values_mut() {
+            for invoke in &mut state.invokes {
+                let Invoke::Unsupported(info) = invoke else {
+                    continue;
+                };
+                if info.base.invoke_id != one.invoke_id {
+                    continue;
+                }
+                if let Some(call) = info.seam_call.as_deref_mut() {
+                    *call = one.call.clone();
+                }
+            }
+        }
+    }
+    model.imported_seams = seams;
+    Ok(())
+}
+
+/// What [`resolve`] derives of one call: the call completed, and the records
+/// it names, each with its alias and its scoped description.
+struct Derived {
+    invoke_id: String,
+    call: SeamCallInvoke,
+    records: Vec<(String, EventSchemaModel, ScopedRecord)>,
+}
+
+/// The seams `model` imports, by alias, each read and checked.
+fn read_imports(
+    model: &SCXMLModel,
+    base_dir: &Path,
+    diag_label: &str,
+) -> Result<BTreeMap<String, ImportedSeam>, Located<ForgeError>> {
+    let mut seams = BTreeMap::new();
+    for import in model
+        .forge_imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Seam)
+    {
+        let at_the_import = |error: ForgeError| Located::new(error, diag_label, import.line, None);
+        if model.datamodel != Datamodel::SceStatic {
+            return Err(at_the_import(
+                ScxmlSemanticError::StaticDatamodelRule {
+                    construct: format!("<sce:import kind=\"seam\" as=\"{}\">", import.alias),
+                    datamodel: model.datamodel.as_str().to_string(),
+                    rule: "a statechart calls a seam only under datamodel=\"sce-static\": a call \
+                           is judged against the operation's signature where it is written, \
+                           which needs every argument typed (docs/adr/0170, the amendment of \
+                           order step 6, item 1)"
+                        .to_string(),
+                    state: String::new(),
+                    observed: Some(import.alias.clone()),
+                }
+                .into(),
+            ));
+        }
+        let source = crate::forge::import_source::ImportSource::read(base_dir, import)
+            .map_err(|error| at_the_import(error.into()))?;
+        let parsed = source.parse()?.ok_or_else(|| {
+            at_the_import(
+                ImportError::NotForge {
+                    src: import.src.clone(),
+                }
+                .into(),
+            )
+        })?;
+        // A defect of the seam is reported at the seam, in its own words, as its
+        // own check reports it.
+        crate::forge::seam::check(
+            &parsed,
+            source.path.parent().unwrap_or(base_dir),
+            source.label().diagnostic_label,
+        )?;
+        let actual = parsed.document.kind().to_string();
+        let ForgeDocument::Seam(seam) = parsed.document else {
+            return Err(at_the_import(
+                ImportError::KindMismatch {
+                    src: import.src.clone(),
+                    declared: import.kind.to_string(),
+                    actual,
+                }
+                .into(),
+            ));
+        };
+        seams.insert(
+            import.alias.clone(),
+            ImportedSeam {
+                alias: import.alias.clone(),
+                seam,
+                line: import.line,
+            },
+        );
+    }
+    Ok(seams)
+}
+
+/// The type a call carries a value of `ty` in: `bool` and the fixed-width
+/// integers (item 3); `None` for every other type.
+pub fn carried(ty: &SeamType) -> Option<SceType> {
+    match ty.value()? {
+        ValueType::Scalar(scalar)
+            if matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some() =>
+        {
+            Some(scalar.clone())
+        }
+        _ => None,
+    }
+}
+
+/// `ty` as a seam document writes it.
+fn written_type(ty: &SeamType) -> String {
+    match ty {
+        SeamType::Value(value) => value.to_string(),
+        SeamType::Handle { handle } => format!("{}{handle}", SeamType::HANDLE_PREFIX),
+        SeamType::OptionalHandle { optional_handle } => {
+            format!("optional<{}{optional_handle}>", SeamType::HANDLE_PREFIX)
+        }
+    }
+}
+
+/// Why a call does not carry a value of a type it does not, as each refusal of
+/// one ends.
+const CARRIED: &str = "a call carries bool and the fixed-width integers: a handle is the \
+                       world's alone, and a byte string, a fixed array and an enumeration join \
+                       with the records and texts the first seam that needs them brings";
+
+/// Judge the call `call` of `info` against the seam it names, and derive its
+/// records.
+fn judge(
+    model: &SCXMLModel,
+    seams: &BTreeMap<String, ImportedSeam>,
+    info: &UnsupportedInvokeInfo,
+    call: &SeamCallInvoke,
+    diag_label: &str,
+) -> Result<Derived, Located<ForgeError>> {
+    let invoke_id = &info.base.invoke_id;
+    let construct = format!("<invoke type=\"{SEAM_INVOKE_TYPE}\" id=\"{invoke_id}\">");
+    let written = format!("{}.{}", call.alias, call.operation);
+    let refuse = |at: Option<&SourceLocation>, observed: &str, detail: String| {
+        Located::new(
+            ForgeError::from(ValidationError::SeamCall {
+                construct: construct.clone(),
+                observed: observed.to_string(),
+                detail,
+            }),
+            diag_label,
+            at.and_then(|l| l.line),
+            at.and_then(|l| l.col),
+        )
+    };
+    let at_operation = call.at.as_ref().or(info.base.source_location.as_ref());
+    let Some(imported) = seams.get(&call.alias) else {
+        return Err(refuse(
+            at_operation,
+            &written,
+            format!(
+                "'{}' names no seam this document imports: declare <sce:import kind=\"seam\" \
+                 as=\"{}\" src=\"...\"/>",
+                call.alias, call.alias
+            ),
+        ));
+    };
+    let seam = &imported.seam;
+    let Some(operation) = seam.operations.iter().find(|op| op.name == call.operation) else {
+        let declared: Vec<&str> = seam.operations.iter().map(|op| op.name.as_str()).collect();
+        return Err(refuse(
+            at_operation,
+            &written,
+            format!(
+                "the seam '{}' declares no operation '{}' (operations: {})",
+                seam.name,
+                call.operation,
+                declared.join(", ")
+            ),
+        ));
+    };
+    let Some(result) = &operation.result else {
+        return Err(refuse(
+            at_operation,
+            &written,
+            format!(
+                "the operation '{}' answers nothing, and an invocation completes with a result: \
+                 call an effect by <sce:action name=\"{written}\">",
+                operation.name
+            ),
+        ));
+    };
+    let result_type = carried(result).ok_or_else(|| {
+        refuse(
+            at_operation,
+            &written,
+            format!(
+                "the result of '{}' is `{}`, and {CARRIED}",
+                operation.name,
+                written_type(result)
+            ),
+        )
+    })?;
+    let params = signature(operation).map_err(|(name, ty)| {
+        refuse(
+            at_operation,
+            &written,
+            format!(
+                "the parameter '{name}' of '{}' is `{ty}`, and {CARRIED}",
+                operation.name
+            ),
+        )
+    })?;
+    let mut supplied: BTreeSet<&str> = BTreeSet::new();
+    for param in &info.base.params {
+        let at = param.source_location.as_ref().or(at_operation);
+        if !params.iter().any(|(name, _)| *name == param.name) {
+            let names: Vec<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
+            return Err(refuse(
+                at,
+                &param.name,
+                format!(
+                    "<param name=\"{}\"> is no parameter of {written} (parameters: {})",
+                    param.name,
+                    if names.is_empty() {
+                        "none".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                ),
+            ));
+        }
+        if !supplied.insert(param.name.as_str()) {
+            return Err(refuse(
+                at,
+                &param.name,
+                format!(
+                    "<param name=\"{}\"> is given twice; a parameter has one value",
+                    param.name
+                ),
+            ));
+        }
+    }
+    let missing: Vec<&str> = params
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !supplied.contains(name))
+        .collect();
+    if !missing.is_empty() {
+        return Err(refuse(
+            at_operation,
+            &written,
+            format!("no <param> gives {} of {written}", missing.join(", ")),
+        ));
+    }
+    let suffix = crate::filters::to_pascal_case(info.base.field_suffix.clone());
+    let snake = crate::filters::to_snake_case(info.base.field_suffix.clone());
+    let request = if params.is_empty() {
+        String::new()
+    } else {
+        format!("SeamRequestOf{suffix}")
+    };
+    let completion = format!("SeamResultOf{suffix}");
+    for alias in [&request, &completion] {
+        if !alias.is_empty() && model.imported_records.contains_key(alias.as_str()) {
+            return Err(refuse(
+                at_operation,
+                &written,
+                format!(
+                    "the build names the call's records `SeamRequestOf{suffix}` and \
+                     `{completion}`, and the document imports another record as `{alias}`: \
+                     rename the import"
+                ),
+            ));
+        }
+    }
+    let mut records = Vec::new();
+    if !request.is_empty() {
+        let fields: Vec<(String, ValueType)> = params
+            .iter()
+            .map(|(name, ty)| (name.clone(), ValueType::Scalar(ty.clone())))
+            .collect();
+        records.push(record(
+            &request,
+            format!("seam_request_{snake}"),
+            format!("sce.seam.request.{invoke_id}"),
+            format!("sce:seam-request#{invoke_id}"),
+            fields,
+        ));
+    }
+    records.push(record(
+        &completion,
+        format!("seam_result_{snake}"),
+        format!("done.invoke.{invoke_id}"),
+        format!("sce:seam-result#{invoke_id}"),
+        vec![(
+            RESULT_FIELD.to_string(),
+            ValueType::Scalar(result_type.clone()),
+        )],
+    ));
+    Ok(Derived {
+        invoke_id: invoke_id.clone(),
+        call: SeamCallInvoke {
+            alias: call.alias.clone(),
+            operation: call.operation.clone(),
+            at: call.at.clone(),
+            seam: seam.name.clone(),
+            params,
+            result_type: Some(result_type),
+            within_us: operation.returns_within_us,
+            request,
+            result: completion,
+        },
+        records,
+    })
+}
+
+/// The parameters of `operation`, each in the type a call carries it in; the
+/// first that a call does not carry, with its type as written, otherwise.
+pub fn signature(operation: &SeamOperation) -> Result<Vec<(String, SceType)>, (String, String)> {
+    operation
+        .params
+        .iter()
+        .map(|param| {
+            carried(&param.sce_type)
+                .map(|ty| (param.name.clone(), ty))
+                .ok_or_else(|| (param.name.clone(), written_type(&param.sce_type)))
+        })
+        .collect()
+}
+
+/// A record the build derives for a call, `fields` its fields: the schema the
+/// typed paths read it by and its scoped description, under `alias`.
+fn record(
+    alias: &str,
+    name: String,
+    event_name: String,
+    identity: String,
+    fields: Vec<(String, ValueType)>,
+) -> (String, EventSchemaModel, ScopedRecord) {
+    let schema = EventSchemaModel {
+        name: name.clone(),
+        event_name,
+        fields: fields
+            .iter()
+            .map(|(id, ty)| crate::forge::journal::derived_field(id, ty.clone()))
+            .collect(),
+        payload_none: false,
+        datamodel_markers: Vec::new(),
+        revision: None,
+        source_location: None,
+    };
+    let scoped = ScopedRecord {
+        identity,
+        name,
+        fields,
+        scope: Default::default(),
+        added: Default::default(),
+        lineage: Default::default(),
+    };
+    (alias.to_string(), schema, scoped)
+}
+
+/// Whether `model` makes a call of a seam: what the build serves
+/// [`SEAM_INVOKE_TYPE`] for, with no declaration.
+pub fn calls_a_seam(model: &SCXMLModel) -> bool {
+    crate::forge::standard_host::host_invokes(model)
+        .any(|info| info.invoke_type == SEAM_INVOKE_TYPE)
+}
+
+/// Refuse `model` for `lane` when it imports a seam and `lane` is no lane of
+/// [`SEAM_CALL_LANES`], at the first such import, as
+/// `generate/unsupported-feature` (docs/adr/0170, the amendment of order step
+/// 6, item 11); and, on a lane that calls a seam, when a call's seam was not
+/// read, which a document parsed without its imports is. Asked where a machine
+/// is written for a lane: for a backend where its artifacts are emitted
+/// (`crate::emit_model_artifacts`), for the Interpreter where each document of
+/// a set is lowered (`crate::forge::static_js`).
+pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
+    let file = model
+        .source_location
+        .as_ref()
+        .map(|at| at.file.clone())
+        .unwrap_or_default();
+    if let Some(import) = model
+        .forge_imports
+        .iter()
+        .find(|import| import.kind == ForgeKind::Seam)
+    {
+        if !SEAM_CALL_LANES.contains(&lane) {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<sce:import kind=\"seam\" as=\"{}\">: the {} lane does not call a seam, {}; \
+                     a statechart that imports one is generated for {} (docs/adr/0170, the \
+                     amendment of order step 6, item 11)",
+                    import.alias,
+                    lane.wire_name(),
+                    why_not(lane),
+                    lanes()
+                ),
+                Some(import_location(import, file)),
+            ));
+        }
+    }
+    for info in crate::forge::standard_host::host_invokes(model) {
+        let unread = match info.seam_call.as_deref() {
+            Some(call) => call.result.is_empty(),
+            None => info.invoke_type == SEAM_INVOKE_TYPE,
+        };
+        if unread {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<invoke type=\"{SEAM_INVOKE_TYPE}\" id=\"{}\">: the seam it calls was not \
+                     read, so the build has no signature to call it by: read the document with \
+                     its imports",
+                    info.base.invoke_id
+                ),
+                info.base.source_location.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Why `lane` calls no seam, as its refusal says it.
+fn why_not(lane: HostLane) -> &'static str {
+    match lane {
+        HostLane::Generated(Language::C11) => {
+            "until the checker that proves a C11 body, CBMC, judges one (order step 4)"
+        }
+        HostLane::Generated(Language::Cpp) => {
+            "until it calls a C11 body, which the checker of order step 4 proves"
+        }
+        HostLane::Generated(Language::Rust) => "",
+        HostLane::Generated(_) => "as it generates no seam",
+        HostLane::Interpreter => "as it has no compiled body to call",
+    }
+}
+
+/// The lanes that call a seam, as a refusal lists them.
+fn lanes() -> String {
+    SEAM_CALL_LANES
+        .iter()
+        .map(|lane| lane.wire_name())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Where `import` is written, in the document named `file`.
+fn import_location(import: &ForgeImport, file: String) -> SourceLocation {
+    SourceLocation {
+        file,
+        line: import.line,
+        col: None,
+    }
+}

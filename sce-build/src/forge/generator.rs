@@ -8658,7 +8658,7 @@ pub fn c11_data_slot(
         .flat_map(|state| state.invokes.iter())
         .filter_map(|invoke| match invoke {
             crate::model::Invoke::Unsupported(info) if info.host_served => {
-                Some(info.result_schema.as_str())
+                Some(info.result_record())
             }
             _ => None,
         })

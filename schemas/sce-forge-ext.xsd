@@ -842,6 +842,15 @@
   <xs:attribute name="stream" type="xs:string"/>
   <xs:attribute name="entries" type="xs:string"/>
 
+  <!-- docs/adr/0170, the amendment of order step 6, items 2 and 3: on an
+       `<invoke type="sce:seam">`, the operation of an imported seam the call
+       makes, `<alias>.<operation>`. Global for the reason `request` is.
+       `xs:string`: the parser and the build own the refusals (on an invoke of
+       another type, a call of none, of no id, of no alias or no operation the
+       seam declares, of a parameter it does not declare or a type a call does
+       not carry), each `validation/seam-call`. -->
+  <xs:attribute name="operation" type="xs:string"/>
+
   <!-- docs/adr/0116, D3 and D4: the person behind an instance. `principal` on a
        statechart's `<scxml>` names the imported record schema the document reads
        the person as (`_x.principal`, `_x.quoted`), and on a `<transition>` takes

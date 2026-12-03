@@ -2455,6 +2455,12 @@ pub fn emit_model_artifacts(
     // other, on the statement, here for the reason the refusals above are.
     forge::print::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0170, the amendment of order step 6, item 11: a statechart that
+    // imports a seam is generated for the lanes whose machine calls one, and
+    // refused by name at the import on every other, here for the reason the
+    // refusals above are.
+    forge::seam_call::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
+        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/SCE_TEST_PROFILE.md §11.9: a `test-component` is read and checked
     // on every backend, and a backend generates one only once the profile's
     // runtime lands there (`codegen_matrix::TEST_COMPONENT_BACKENDS`); every

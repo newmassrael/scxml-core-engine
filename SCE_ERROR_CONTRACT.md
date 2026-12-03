@@ -1145,6 +1145,7 @@ references against a real document and drift silently.
 | `validation/reserved-code-identifier` | `validation` | no | SCE Accepted Subset §2.14 |
 | `validation/reserved-context-id` | `validation` | no |  |
 | `validation/sce-attribute-unread` | `validation` | `remove_fields` |  |
+| `validation/seam-call` | `validation` | no | ADR 0170 D8 |
 | `validation/seam-init-success` | `validation` | no | ADR 0170 D1 |
 | `validation/seam-name-taken` | `validation` | no | ADR 0170 D1 |
 | `validation/seam-outcome-undeclared` | `validation` | no | ADR 0170 D1 |

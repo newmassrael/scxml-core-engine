@@ -1714,6 +1714,23 @@ pub enum ValidationError {
         successes: String,
     },
 
+    /// docs/adr/0170, the amendment of order step 6, items 3 and 8: a call of
+    /// a seam's operation a statechart writes that the operation does not
+    /// admit, judged against its signature where it is written. `construct`
+    /// names the call as written, `observed` the token the refusal is about,
+    /// and `detail` what the operation admits.
+    ///
+    /// Wire code: `validation/seam-call`.
+    #[error(
+        "{construct}: {detail}; a call of a seam is judged against the operation's signature \
+         (docs/adr/0170, the amendment of order step 6)"
+    )]
+    SeamCall {
+        construct: String,
+        observed: String,
+        detail: String,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

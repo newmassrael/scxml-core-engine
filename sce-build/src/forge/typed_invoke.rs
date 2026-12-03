@@ -186,15 +186,15 @@ pub fn bind_results(model: &mut SCXMLModel) {
             // page of the event journal with the one whose entries hold the
             // union its `sce:entries` names (docs/adr/0114, D5).
             let bound_to = if !info.payload_result.is_empty() {
-                &info.payload_result
+                info.payload_result.as_str()
             } else if let Some(read) = info
                 .journal
                 .as_deref()
                 .filter(|read| !read.result.is_empty())
             {
-                &read.result
+                read.result.as_str()
             } else {
-                &info.result_schema
+                info.result_record()
             };
             if let Some(schema) = model.imported_records.get(bound_to) {
                 let event = format!("{DONE_INVOKE_PREFIX}{}", info.base.invoke_id);

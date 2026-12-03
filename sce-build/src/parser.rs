@@ -4087,6 +4087,12 @@ impl SCXMLParser {
             // schemas by alias, so it is judged against the alias map just
             // resolved — and its completion is bound to its result schema
             // before any typed-path validator reads the event map below.
+            // A call of a seam names the operation of an imported seam, and its
+            // request and completion are records the build derives of the
+            // operation (docs/adr/0170, the amendment of order step 6, items 1 to
+            // 4), so it is judged and its records derived here, against the same
+            // imports, before any typed invoke is judged.
+            crate::forge::seam_call::resolve(&mut model, dir, diag_label)?;
             crate::forge::typed_invoke::validate(&model, &model.imported_records, diag_label)?;
             // An invoke of a standard host type (docs/SCE_HOST_FEATURES.md) is
             // held to the records the standard library gives that type.
@@ -6178,6 +6184,10 @@ impl SCXMLParser {
                 && elem.attribute("typeexpr").is_none(),
             source_name,
         )?;
+        // docs/adr/0170, the amendment of order step 6, items 2 and 3: a call of
+        // an operation of an imported seam, its shape judged here where it is
+        // written; what it names is judged where the imports resolve.
+        let seam_call = crate::forge::seam_call::read(elem, &invoke_type, source_name)?;
 
         // SCE Mesh §9.5: <invoke type="sce:mesh-rpc"> — short-lived RPC
         // layered on W3C invoke lifecycle. Parsed through a dedicated
@@ -6701,6 +6711,7 @@ impl SCXMLParser {
                             ..crate::forge::journal::JournalReadInvoke::default()
                         })
                     }),
+                seam_call: seam_call.map(Box::new),
                 // What lowering fills in, for a document that has it lowered.
                 ..UnsupportedInvokeInfo::default()
             })));

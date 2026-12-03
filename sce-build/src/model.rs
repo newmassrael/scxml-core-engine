@@ -2431,6 +2431,14 @@ pub struct UnsupportedInvokeInfo {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub journal: Option<Box<crate::forge::journal::JournalReadInvoke>>,
+    /// What a call of a seam names, `<invoke type="sce:seam" sce:operation>`, and
+    /// what the build derives of it (docs/adr/0170, the amendment of order step
+    /// 6; [`crate::forge::seam_call::SeamCallInvoke`]). `None` for every other
+    /// invoke. Boxed, so that an invoke that calls no seam carries one pointer
+    /// for it.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub seam_call: Option<Box<crate::forge::seam_call::SeamCallInvoke>>,
     /// Codegen-internal: the field of the request whose bytes are the record
     /// [`Self::payload_schema`] names, in its deterministic CBOR (`payload` of
     /// a signing, `plaintext` of a seal); empty for every other invoke. Set
@@ -3296,6 +3304,29 @@ impl HybridInvokeInfo {
 }
 
 impl UnsupportedInvokeInfo {
+    /// The alias, in [`SCXMLModel::imported_records`], of the record this
+    /// invocation's request is: the one the build derives for a call of a seam
+    /// (docs/adr/0170, the amendment of order step 6, item 4), or the one
+    /// `sce:request` names (SCE Accepted Subset §2.12). Empty for a request that
+    /// is no record.
+    pub fn request_record(&self) -> &str {
+        match self.seam_call.as_deref() {
+            Some(call) => &call.request,
+            None => &self.request_schema,
+        }
+    }
+
+    /// The alias of the record this invocation completes with, as
+    /// [`Self::request_record`] names its request's: the call's derived
+    /// completion, or the one `sce:result` names. Empty for a completion that is
+    /// no record.
+    pub fn result_record(&self) -> &str {
+        match self.seam_call.as_deref() {
+            Some(call) => &call.result,
+            None => &self.result_schema,
+        }
+    }
+
     /// §scxml-6.4.1: the `namelist` of an `<invoke>` a host runs is its
     /// `<param name="x" expr="x"/>`s written short — the host receives the pairs
     /// beside the `<param>`s — so each name is appended to the params, in the
@@ -4918,6 +4949,13 @@ pub struct SCXMLModel {
     /// ([`crate::forge::static_imports`]); empty without them, and not serialized.
     #[serde(skip)]
     pub imported_callees: Vec<crate::forge::type_ctx::StaticCallee>,
+    /// The seams a `sce-static` statechart imports, by alias, each read and
+    /// checked where the document is parsed (docs/adr/0170, the amendment of
+    /// order step 6; [`crate::forge::seam_call::resolve`]). Empty without sibling
+    /// files, and not serialized.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub imported_seams: std::collections::BTreeMap<String, crate::forge::seam_call::ImportedSeam>,
     /// The document's initial state, as the parser leaves it: resolved to
     /// a leaf, and for a multi-token value collapsed to its first token.
     ///

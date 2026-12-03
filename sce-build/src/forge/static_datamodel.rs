@@ -8478,7 +8478,7 @@ impl<'a> Judge<'a> {
                 let pair = WireParam::of_namelist_name(name, None, at);
                 self.wire_param(ctx, &pair, &element, Carrier::Text, state)?;
             }
-            if let Some(request) = self.schemas.get(&info.request_schema) {
+            if let Some(request) = self.schemas.get(info.request_record()) {
                 for param in base
                     .params
                     .iter()

@@ -2474,6 +2474,14 @@ fn lower_parsed(
     // binding, so a print is refused by name here too.
     crate::forge::print::refuse_unserved(model, crate::forge::standard_host::HostLane::Interpreter)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
+    // docs/adr/0170, the amendment of order step 6, item 11: the Interpreter has
+    // no compiled body to call, so a statechart that imports a seam is refused
+    // by name here too.
+    crate::forge::seam_call::refuse_unserved(
+        model,
+        crate::forge::standard_host::HostLane::Interpreter,
+    )
+    .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     if model.datamodel != Datamodel::SceStatic {
         return install_doors(text, model).map_err(refuse);
     }

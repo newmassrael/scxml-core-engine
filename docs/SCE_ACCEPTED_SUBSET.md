@@ -12553,6 +12553,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/seam-name-taken` | Validation |
 | `validation/seam-outcome-undeclared` | Validation |
 | `validation/seam-init-success` | Validation |
+| `validation/seam-call` | Validation |
 | `timer/period-below-tick-rate` | Validation |
 | `timer/slot-overflow` | Mesh Deploy |
 | `extern/symbol-not-in-whitelist` | Validation |

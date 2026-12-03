@@ -2070,6 +2070,10 @@ pub enum DiagnosticCode {
     /// An init whose result leaves no success, or more than one.
     #[serde(rename = "validation/seam-init-success")]
     ValidationSeamInitSuccess,
+    /// A statechart's call of a seam's operation that its signature does not
+    /// admit (docs/adr/0170, the amendment of order step 6).
+    #[serde(rename = "validation/seam-call")]
+    ValidationSeamCall,
 
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
@@ -4834,6 +4838,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationSeamNameTaken,
         ValidationSeamOutcomeUndeclared,
         ValidationSeamInitSuccess,
+        ValidationSeamCall,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5413,6 +5418,7 @@ impl DiagnosticCode {
             | ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess => Some("ADR 0170 D1"),
+            ValidationSeamCall => Some("ADR 0170 D8"),
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
@@ -7130,6 +7136,7 @@ impl DiagnosticCode {
             | ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess
+            | ValidationSeamCall
             | ValidationMigrationChainBroken => DerivationClass::ProductOnly,
         }
     }
@@ -7582,6 +7589,7 @@ impl DiagnosticCode {
             ValidationSeamNameTaken => "validation/seam-name-taken",
             ValidationSeamOutcomeUndeclared => "validation/seam-outcome-undeclared",
             ValidationSeamInitSuccess => "validation/seam-init-success",
+            ValidationSeamCall => "validation/seam-call",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -9918,6 +9926,18 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(result.clone()),
             fix: None,
             key_fragments: vec![document.clone(), result.clone(), successes.clone()],
+        },
+        ValidationError::SeamCall {
+            construct,
+            observed,
+            detail,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamCall,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(observed.clone()),
+            fix: None,
+            key_fragments: vec![construct.clone(), observed.clone(), detail.clone()],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -16655,6 +16675,21 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:56a9eaa57aec0e26","code":"validation/seam-init-success","stage":"validation","spec":"ADR 0170 D1","message":"seam 'link_tx': the init's result `enum:init_outcome` leaves `ready`, `refused` as its success: the variants of an init's result but one are declared failures, and that one is the success the generated `init` returns its state for (docs/adr/0170, D1); declare every other variant with <sce:fails outcome>","actual":"enum:init_outcome"}"#,
+            ),
+            (
+                // A call of an operation its seam does not declare (docs/adr/0170,
+                // the amendment of order step 6, item 3): the call as written is
+                // `actual`.
+                "forge/seam-call",
+                ValidationError::SeamCall {
+                    construct: "<invoke type=\"sce:seam\" id=\"reserve\">".into(),
+                    observed: "stock.restock".into(),
+                    detail: "the seam 'stock' declares no operation 'restock' (operations: \
+                             reserve, release)"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:6d8fbafa63cbd934","code":"validation/seam-call","stage":"validation","spec":"ADR 0170 D8","message":"<invoke type=\"sce:seam\" id=\"reserve\">: the seam 'stock' declares no operation 'restock' (operations: reserve, release); a call of a seam is judged against the operation's signature (docs/adr/0170, the amendment of order step 6)","actual":"stock.restock"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -24997,6 +25032,10 @@ mod tests {
             ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess => NeutralOrDeterministic,
+            // docs/adr/0170, the amendment of order step 6: the repair is the
+            // author's choice of an operation, a parameter or a type, and none
+            // is offered.
+            ValidationSeamCall => NeutralOrDeterministic,
         }
     }
 
@@ -25770,7 +25809,8 @@ mod tests {
                 | ValidationSeamTypeUnbounded
                 | ValidationSeamNameTaken
                 | ValidationSeamOutcomeUndeclared
-                | ValidationSeamInitSuccess => true,
+                | ValidationSeamInitSuccess
+                | ValidationSeamCall => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -27033,6 +27073,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0170, the amendment of order step 6: placed on the token
+            // of the call the refusal is about, through `Located`; no scenario
+            // raises one yet.
+            ValidationSeamCall => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

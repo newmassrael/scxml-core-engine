@@ -469,6 +469,16 @@ pub fn declare_host_surfaces(
             served_invoke_types.push(standard);
         }
     }
+    // docs/adr/0170, the amendment of order step 6, item 2: a call of a seam is
+    // a host-run invocation of a type SCE serves, so a document that makes one
+    // needs no declaration, and none can name the type (its prefix is SCE's).
+    if crate::forge::seam_call::calls_a_seam(model)
+        && !served_invoke_types
+            .iter()
+            .any(|served| served == crate::forge::seam_call::SEAM_INVOKE_TYPE)
+    {
+        served_invoke_types.push(crate::forge::seam_call::SEAM_INVOKE_TYPE.to_string());
+    }
     let invoke_types = served_invoke_types.as_slice();
     model.host_processor_types = send_types.to_vec();
     model.host_invoker_types = invoke_types.to_vec();
@@ -509,6 +519,17 @@ pub fn declare_host_surfaces(
             .any(|i| matches!(i, Invoke::Unsupported(info) if info.host_served))
         {
             model.events.insert("done.invoke".to_string());
+        }
+        // docs/adr/0170, the amendment of order step 6, items 5 and 6: a call of
+        // a seam whose result breaks a clause the call checks, or comes later
+        // than the operation allows, completes with the breach in its place.
+        if crate::forge::seam_call::calls_a_seam(model) {
+            model
+                .events
+                .insert(crate::forge::seam_call::CONTRACT_EVENT.to_string());
+            model
+                .events
+                .insert(crate::forge::seam_call::TIMEOUT_EVENT.to_string());
         }
         // A deadline (`_sce_deadline_ms`) is armed on the engine's scheduler
         // and, if it passes, raises `error.invoke.<id>` — or the generic

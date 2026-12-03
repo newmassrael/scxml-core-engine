@@ -4421,7 +4421,7 @@ pub fn emitted_beside_templates(model: &SCXMLModel, language: Language) -> Strin
         .flat_map(|s| s.invokes.iter())
         .filter_map(|invoke| match invoke {
             crate::model::Invoke::Unsupported(info)
-                if !info.request_schema.is_empty() || !info.result_schema.is_empty() =>
+                if !info.request_record().is_empty() || !info.result_record().is_empty() =>
             {
                 Some(info.invoke_type.clone())
             }

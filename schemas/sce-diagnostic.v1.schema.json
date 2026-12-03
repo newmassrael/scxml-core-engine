@@ -322,6 +322,7 @@
         "validation/seam-name-taken",
         "validation/seam-outcome-undeclared",
         "validation/seam-init-success",
+        "validation/seam-call",
         "codegen/no-std-script-not-supported",
         "codegen/no-std-http-not-supported",
         "codegen/no-std-fs-load-not-supported",

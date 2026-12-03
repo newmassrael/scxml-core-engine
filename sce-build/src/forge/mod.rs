@@ -101,6 +101,7 @@ pub mod saved_migration;
 pub mod schema_revision;
 pub(crate) mod schema_unit_type;
 pub mod seam;
+pub mod seam_call;
 pub mod sensitivity;
 pub mod set_calls;
 pub mod sourcemap;

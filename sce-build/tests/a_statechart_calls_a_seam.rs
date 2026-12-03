@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A statechart calls an operation of a seam it imports (docs/adr/0170, the
+//! amendment of order step 6): `<invoke type="sce:seam" sce:operation>` is
+//! judged against the operation's signature where it is written, its request
+//! and completion are records the build derives of the operation, and only the
+//! Rust lane calls a seam.
+//!
+//! # What is held
+//!
+//! - A call of an operation of value parameters and a value result is read, its
+//!   `<param>` typed by its parameter and `_event.data.result` by the result, and
+//!   the Rust machine is written (items 2 and 4).
+//! - Each shape a call cannot have, and each name it cannot give, is refused as
+//!   `validation/seam-call` on the call (item 3).
+//! - An import of a seam under another data model than `sce-static` is refused
+//!   (item 1).
+//! - Every lane but Rust, the Interpreter among them, refuses a statechart that
+//!   imports a seam by name (item 11).
+//!
+//! Each document is written beside the seam it imports, since an import resolves
+//! through sibling files, the path the CLI takes. The accepted case comes first:
+//! without it, every refusal below could be the document failing for a reason
+//! of its own.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sce_build::forge::diagnostic::ToDiagnostics;
+use sce_build::forge::standard_host::HostLane;
+use sce_build::generator::Language;
+use tempfile::{tempdir, TempDir};
+
+fn sce_codegen_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// A seam of one world call and four operations: `reserve`, of a value
+/// parameter and a value result, within 500 microseconds; `release`, an effect
+/// of no result; `label`, whose result is a byte string; and `count`, of no
+/// parameter.
+const STOCK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stock">
+  <sce:world>
+    <sce:call name="take" result="uint16">
+      <sce:param name="wanted" type="uint16"/>
+      <sce:ensure cond="result &lt;= wanted"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="reserve" result="uint16">
+    <sce:param name="wanted" type="uint16"/>
+    <sce:returns within="500us"/>
+    <sce:require cond="wanted &gt; 0"/>
+    <sce:ensure cond="result &lt;= wanted"/>
+  </sce:operation>
+  <sce:operation name="release">
+    <sce:param name="count" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="label" result="bytes[8]"/>
+  <sce:operation name="count" result="uint8"/>
+</scxml>
+"#;
+
+/// The `<invoke>` attributes of the call every accepted case makes.
+const RESERVE: &str = r#" type="sce:seam" id="reserve" sce:operation="stock.reserve""#;
+
+/// The one `<param>` of [`RESERVE`].
+const WANTED: &str = r#"
+      <param name="wanted" expr="want"/>"#;
+
+/// A `sce-static` statechart that imports [`STOCK`] as `stock` and, in its
+/// state `asking`, makes the call `<invoke{invoke}>` of the children
+/// `children`, taking the result of its completion into `got`.
+fn caller(invoke: &str, children: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="3"/>
+    <data id="got" sce:type="uint16" expr="0"/>
+  </datamodel>
+  <state id="asking">
+    <invoke{invoke}>{children}
+    </invoke>
+    <transition event="done.invoke.reserve" target="granted">
+      <assign location="got" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="granted"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// `doc` written as `caller.scxml` beside [`STOCK`], in a directory of its own.
+fn written(doc: &str) -> (TempDir, PathBuf) {
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("stock.scxml"), STOCK).expect("write the seam");
+    let path = dir.path().join("caller.scxml");
+    std::fs::write(&path, doc).expect("write the caller");
+    (dir, path)
+}
+
+/// `sce-codegen --error-format=json <args...> caller.scxml`, the document beside
+/// the seam: whether it succeeded, and what it said.
+fn run(args: &[&str], doc: &str) -> (bool, String) {
+    let (dir, path) = written(doc);
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).expect("out dir");
+    let output = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json")
+        .args(args)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout),
+    )
+}
+
+/// Items 2 and 4: the call is read, its argument held to the parameter, and the
+/// completion's `_event.data.result` typed by the result, a `uint16` the machine
+/// assigns to a `uint16` variable; the Rust lane writes the machine. Red if the
+/// build derives no completion record, so that `_event.data.result` names
+/// nothing, or if the Rust lane refuses a call it serves.
+#[test]
+fn a_call_of_a_seam_is_read_and_its_completion_typed_by_the_result() {
+    let (ok, out) = run(&["check", "-l", "rust"], &caller(RESERVE, WANTED));
+    assert!(ok, "the call of stock.reserve is read:\n{out}");
+}
+
+/// Item 4: an argument is held to its parameter's type where it is written, as a
+/// typed request's field is. Red if the derived request record is not the one
+/// the data model judges the `<param>` against.
+#[test]
+fn an_argument_is_held_to_its_parameter() {
+    let (ok, out) = run(
+        &["check", "-l", "rust"],
+        &caller(
+            RESERVE,
+            r#"
+      <param name="wanted" expr="true"/>"#,
+        ),
+    );
+    assert!(
+        !ok,
+        "a truth value was taken for a uint16 parameter:\n{out}"
+    );
+    assert!(
+        out.contains("wanted"),
+        "the refusal names the parameter:\n{out}"
+    );
+}
+
+/// Item 3: each shape a call cannot have, and each name it cannot give, is
+/// refused on the call as `validation/seam-call`, saying why. Red if a rule is
+/// dropped from `seam_call::read` or `seam_call::resolve`.
+#[test]
+fn what_a_call_cannot_be_is_refused_on_the_call() {
+    for (invoke, children, said) in [
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="stock.restock""#,
+            WANTED,
+            "declares no operation 'restock'",
+        ),
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="store.reserve""#,
+            WANTED,
+            "names no seam this document imports",
+        ),
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="stock.release""#,
+            "",
+            "answers nothing",
+        ),
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="stock.label""#,
+            "",
+            "a call carries bool and the fixed-width integers",
+        ),
+        (
+            RESERVE,
+            r#"
+      <param name="wanted" expr="want"/>
+      <param name="colour" expr="1"/>"#,
+            "is no parameter of stock.reserve",
+        ),
+        (
+            RESERVE,
+            r#"
+      <param name="wanted" expr="want"/>
+      <param name="wanted" expr="want"/>"#,
+            "is given twice",
+        ),
+        (RESERVE, "", "gives wanted of stock.reserve"),
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="reserve""#,
+            WANTED,
+            "names an operation as",
+        ),
+        (
+            r#" type="sce:seam" id="reserve""#,
+            WANTED,
+            "and this one names none",
+        ),
+        (
+            r#" type="x-app-host" id="reserve" sce:operation="stock.reserve""#,
+            WANTED,
+            "sce:operation names the operation of a seam",
+        ),
+        (
+            r#" type="sce:seam" sce:operation="stock.reserve""#,
+            WANTED,
+            "has an id of its own",
+        ),
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="stock.reserve" src="x""#,
+            WANTED,
+            "is written, and a call of a seam is the operation",
+        ),
+        (
+            r#" type="sce:seam" id="reserve" sce:operation="stock.reserve" sce:request="X""#,
+            WANTED,
+            "the build derives a call's request",
+        ),
+        (
+            RESERVE,
+            r#"
+      <param name="wanted" expr="want"/>
+      <finalize/>"#,
+            "a call of a seam has no",
+        ),
+        (
+            RESERVE,
+            r#"
+      <param name="wanted" expr="want"/>
+      <param name="_sce_deadline_ms" expr="10"/>"#,
+            "names no deadline of its own",
+        ),
+    ] {
+        let (ok, out) = run(&["check"], &caller(invoke, children));
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"") && out.contains(said),
+            "<invoke{invoke}>: refused as validation/seam-call with `{said}`:\n{out}"
+        );
+    }
+}
+
+/// Item 1: a statechart calls a seam only under `sce-static`, the data model
+/// that types each argument where it is written. Red if the import is read
+/// under another data model.
+#[test]
+fn a_seam_is_imported_only_under_the_static_data_model() {
+    let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="ecmascript" name="caller">
+  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+  <state id="idle"/>
+</scxml>
+"#;
+    let (ok, out) = run(&["check"], doc);
+    assert!(
+        !ok && out.contains("scxml/static-datamodel-rule")
+            && out.contains("calls a seam only under"),
+        "the import is refused under ecmascript:\n{out}"
+    );
+}
+
+/// Item 11: every backend but Rust refuses a statechart that imports a seam by
+/// name, at the import. Red if a lane generates a machine that calls a seam it
+/// has no caller for.
+#[test]
+fn every_lane_but_rust_refuses_a_seam_by_name() {
+    let doc = caller(RESERVE, WANTED);
+    for language in Language::ALL.iter().filter(|l| **l != Language::Rust) {
+        let lane = HostLane::Generated(*language).wire_name();
+        let (ok, out) = run(&["check", "-l", lane], &doc);
+        assert!(
+            !ok && out.contains("generate/unsupported-feature")
+                && out.contains(&format!("the {lane} lane does not call a seam")),
+            "{lane} refuses the seam by name:\n{out}"
+        );
+    }
+}
+
+/// Item 11: the Interpreter has no compiled body to call, and a lowering for it
+/// refuses the statechart by its name, `interpreter`.
+#[test]
+fn a_lowering_for_the_interpreter_refuses_a_seam_by_name() {
+    let (_dir, path) = written(&caller(RESERVE, WANTED));
+    let refusal =
+        sce_build::forge::static_js::lower_file_set(path.to_str().expect("utf-8 path"), Vec::new())
+            .expect_err("the Interpreter took a call of a seam");
+    let diagnostic = &refusal.to_diagnostics()[0];
+    assert_eq!(diagnostic.code.as_str(), "generate/unsupported-feature");
+    assert!(
+        diagnostic
+            .message
+            .contains("the interpreter lane does not call a seam"),
+        "{}",
+        diagnostic.message
+    );
+}

@@ -73,8 +73,8 @@ pub fn typed_host_invokes<'m>(
 ) -> Vec<TypedHostInvoke<'m>> {
     host_invokes(model)
         .filter_map(|info| {
-            let request = records.get(&info.request_schema);
-            let result = records.get(&info.result_schema);
+            let request = records.get(info.request_record());
+            let result = records.get(info.result_record());
             (request.is_some() || result.is_some()).then_some(TypedHostInvoke {
                 invoke_type: &info.invoke_type,
                 invoke_id: &info.base.invoke_id,
@@ -91,8 +91,8 @@ pub fn typed_host_invokes<'m>(
 fn has_untyped_invoke_of(model: &SCXMLModel, invoke_type: &str) -> bool {
     host_invokes(model).any(|info| {
         info.invoke_type == invoke_type
-            && !model.imported_records.contains_key(&info.request_schema)
-            && !model.imported_records.contains_key(&info.result_schema)
+            && !model.imported_records.contains_key(info.request_record())
+            && !model.imported_records.contains_key(info.result_record())
     })
 }
 

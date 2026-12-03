@@ -11871,8 +11871,12 @@ pub fn lower(
                     let host_served = info.host_served;
                     // A request typed by `sce:request` is the record its params
                     // are the fields of.
-                    let requested = (!info.request_schema.is_empty())
-                        .then_some(Landing::Requested(info.request_schema.as_str()));
+                    // A call of a seam's request is the record the build
+                    // derives of the operation (docs/adr/0170, the amendment
+                    // of order step 6, item 4).
+                    let request_record = info.request_record().to_string();
+                    let requested = (!request_record.is_empty())
+                        .then_some(Landing::Requested(request_record.as_str()));
                     for param in &mut info.base.params {
                         lower_wire_param(param, requested, &plain_ctx, &plain_renames, &rewrites)?;
                         composed_writes_unlowered(
@@ -12210,7 +12214,7 @@ pub fn lower(
             _ => None,
         })
     {
-        let Some(request) = records.get(&info.request_schema) else {
+        let Some(request) = records.get(info.request_record()) else {
             continue;
         };
         for field in &request.fields {

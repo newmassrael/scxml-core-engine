@@ -429,7 +429,7 @@ pub fn document(name: &str) -> String {
 }
 
 /// The host-run `<invoke>`s of `model`, in document order.
-fn host_invokes(model: &SCXMLModel) -> impl Iterator<Item = &UnsupportedInvokeInfo> {
+pub(crate) fn host_invokes(model: &SCXMLModel) -> impl Iterator<Item = &UnsupportedInvokeInfo> {
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|s| s.document_order);
     states
@@ -526,7 +526,7 @@ pub fn refuse_enum_request_fields(model: &SCXMLModel, lane: HostLane) -> Result<
     }
     let records = model.entry_records();
     for info in host_invokes(model) {
-        let Some(request) = records.get(&info.request_schema) else {
+        let Some(request) = records.get(info.request_record()) else {
             continue;
         };
         let Some(field) = request
@@ -545,7 +545,7 @@ pub fn refuse_enum_request_fields(model: &SCXMLModel, lane: HostLane) -> Result<
                 "<invoke id=\"{}\"> names the request record '{}', whose field '{}' is {}: the {} \
                  lane does not read an enum field of a typed host-run request; it is read on {}",
                 info.base.invoke_id,
-                info.request_schema,
+                info.request_record(),
                 field.id,
                 field.sce_type.as_attr(),
                 lane.wire_name(),

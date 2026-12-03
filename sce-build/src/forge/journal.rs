@@ -922,7 +922,7 @@ pub fn resolve_reads(model: &SCXMLModel, diag_label: &str) -> Result<(), Located
 }
 
 /// A field of a record the build derives, of `ty`.
-fn derived_field(id: &str, ty: ValueType) -> crate::forge::model::SchemaField {
+pub(crate) fn derived_field(id: &str, ty: ValueType) -> crate::forge::model::SchemaField {
     crate::forge::model::ForgeField {
         id: id.to_string(),
         sce_type: ty,
