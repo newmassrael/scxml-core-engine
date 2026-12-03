@@ -5849,6 +5849,41 @@ replayed by `scenarios/static_lift_list.json` on each engine whose row holds
 `records`, which is every generated backend's, the Interpreter refusing its variable
 by name until its own landing.
 
+**A text read by a grammar: `<sce:lift codec>`** (docs/adr/0163, D12). `<sce:lift
+text="_event.data.text" codec="VersionText" location="version" refusal="why"/>` reads
+the text by the grammar of the text codec the document imports as `VersionText` (a
+codec of `sce:encoding="grammar"`), in place of the JSON of a schema; a lift names one
+of `schema` and `codec`, never both (`validation/attribute-rule-violated`). What the
+statement writes is as above, and each name is judged where the document is read,
+with these differences:
+
+- `codec` names a text codec the document imports (`validation/invalid-attribute`,
+  with the aliases of the text codecs it imports);
+- `location` is a variable of the type the codec's `sce:type` names, or of an optional
+  of it, the type named in the codec's document and the variable's in this one
+  (`validation/lift-location`, naming the type the codec reads);
+- the scanners of the codec hold Reps's tables of a bit for each byte of the text and
+  each state of a tabulated point, so check 4 of docs/adr/0163, D2 is judged at the
+  bound of the text the lift reads: past `grammar_scan_table_bits` the lift is
+  `grammar/scan-table-too-large`, on `text`, naming the text, its bound and the bits;
+- the longest pointer to a place of the codec's type fits the refusal's `path`
+  (`validation/lift-path-bound`, on `codec`).
+
+The reader refuses at the first place it cannot read, by docs/adr/0163, D6: a stretch
+of the text the grammar does not read there, or a text that ends where more is read,
+is `unexpected`; a number past its type's range `outOfRange`; a text or a list past
+its bound `tooLong` or `tooMany`, with the bound; a list short of its lower count
+`tooFew`; a text holding U+0000 `nulInText`. `path` is the pointer to the place
+being read when the read stopped (the record between two of its fields, the list
+at its separator, the field or element at a token), and `offset`, the refusal
+record's second revision, the byte offset in the text of the place refused; a lift by
+schema and a print leave `offset` absent. The value is read into a scratch of its
+type and replaces `location` whole only when the read succeeds. Rust alone holds the
+reader (`sce_forge_runtime::grammar::text`, its `grammar-text` feature, Rust 1.87);
+every other lane and the Interpreter refuse the machine by name on the statement
+(`codegen/text-codec-not-served`). `scenarios/static_lift_version.json` replays it on
+Rust.
+
 **A text rendered from a template: `<sce:render>`** (docs/adr/0087, section 3.1,
 item 6). `<sce:render template="AskDate" location="prompt">` with one `<sce:set
 name="today" expr="todayText"/>` per hole renders the text template the document
@@ -12862,7 +12897,7 @@ or SCE-internal issues.
 | `codegen/standard-host-bound-relation` | Generate | A machine that runs a standard signing or sealing operation built with bounds (`--limit`) that break a relation of the table of standard types: the bound of a signed object at least 256 bytes above its payload's, of a sealed one at least 128 above its plaintext's (`docs/SCE_HOST_FEATURES.md` section 10, ADR 0109 D17) |
 | `codegen/inline-decode-codec-not-in-set` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`) or to be kept printed off its hot path (`--printed`, ADR 0180 D1), a codec that is no codec of the set being generated: the name is a build's argument, checked against the set before any document of it is generated, so a name misspelt cannot leave a hot read out of line or a codec a table; the message names the list the name was given in (ADR 0139) |
 | `codegen/inline-decode-codec-ambiguous` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`) or to be kept printed off its hot path (`--printed`, ADR 0180 D1), a codec by a name that names two codecs of the set being generated: the stem of one codec's document and an alias an import gives another, or one alias two imports give two codecs. The name is checked against the set before any document of it is generated, so the hot path the build measured is not read as another codec's; the build names the codec by its document's stem (ADR 0140) |
-| `codegen/text-codec-not-served` | Generate | A machine that holds a text codec, a `<sce:print>`, generated for a lane, or lowered for the Interpreter (`sce-codegen lower`), whose runtime holds no printer of a type's JSON binding: Rust's alone holds one, and every other lane refuses the machine by name on the statement (ADR 0185 D8) |
+| `codegen/text-codec-not-served` | Generate | A machine that holds a text codec, a `<sce:print>` or a `<sce:lift codec>`, generated for a lane, or lowered for the Interpreter (`sce-codegen lower`), whose runtime holds no printer of a type's JSON binding or no reader of a text by the plan of its grammar: Rust's alone holds both, and every other lane refuses the machine by name on the statement (ADR 0185 D8, ADR 0163 D12) |
 | `generate/extern-not-importable` | Generate | A build that names where the unit of a document lives (`generate --extern`, a tree's `[extern]`) for a document whose unit no importer names by its path: only an enum, an event schema and an algorithm are imported by their unit's path, and a statechart or a kind an importer holds an instance of is generated with its importer. The mapping is a build's argument, refused where the build is read or at the import that names the document (ADR 0174 D3) |
 | `generate/extern-unused` | Generate | A build that names where the unit of a document lives for a document no document of the build imports, at any depth: a mapping that names nothing would do nothing, and a stale one would go unseen. Refused before any document is generated (ADR 0174 D3) |
 | `generate/extern-path-malformed` | Generate | A build that names, as where the unit of a document lives, a path the lane cannot spell: a Rust path that does not parse as a path to a module, a header that is not a relative path, a Go import path or a Python module path that is not one, a Kotlin package other than the one the document's unit is generated in, a Swift module that is not one identifier. Refused where it is given (ADR 0174 D3) |

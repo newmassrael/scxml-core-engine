@@ -6,8 +6,13 @@
   the second, as listed in "Amended on acceptance".
 - Landed: step 1 of "Order of work" (this record, accepted, and the "Amended by: ADR 0163" lines of ADR 0087 and ADR
   0164). Built: step 2 (the operations on automata in `sce-rust-regexp`) and step 3 (the crate `sce-json-text`, the
-  runtime's JSON writers delegating to it, and C11's `float32` writer, "Decided while building step 3"); steps 4 to
-  18 are not. No theorem or model of it has been run.
+  runtime's JSON writers delegating to it, and C11's `float32` writer, "Decided while building step 3"); and the
+  reader's half on Rust, "Decided while building step 6": step 6's checks of a grammar and its plan, printed as a Rust
+  unit; step 8's walker `sce_forge_runtime::grammar::text`, without its proofs; and of step 12, `<sce:lift codec>`
+  with the refusal record's `offset` and the code `unexpected` (17) on every runtime, its scenario
+  `static_lift_version.json` replayed on Rust and every other lane refusing it by name. The printer, the path, JSON and
+  JSON5, the other four codes, and steps 4, 5, 7, 9 to 11 and 13 to 18 are not. No theorem or model of it has been
+  run.
 - Date: 2026-11-28 (proposed); 2026-11-29 (reworked, and accepted).
 - Amended by: ADR 0185 (2026-12-03, accepted, not yet built): D12's `<sce:print>` takes `schema` beside `codec`, the
   JSON text the lift of that schema reads, and a print writes no `offset`; `notInLanguage` (19) lands in
@@ -1549,6 +1554,59 @@ Each a reading of the record where it left the form open; none changes what is w
    digits for a binary32 and read back by `strtof`, which rounds once into binary32) and one placement
    (`sce_number_text_in`). The search is the one `sce_number_text` already ran; 2^-96 is its binary32 witness of the
    decimal one unit above.
+
+## Decided while building step 6
+
+The reader's half on Rust: step 6's checks and plan, step 8's walker without its proofs, and of step 12 the lift by a
+codec with `offset` and `unexpected`. Each a reading of the record where it left the form open.
+
+1. **A plan's numbers are `u32`.** Its nodes, points, sites and terminals are numbered by `u32` in the build and in
+   `sce_forge_runtime::grammar::text`, which no grammar a build can expand passes, so no plan is refused for its size
+   and no bound of it is a limit a deployment names.
+2. **Check 4 is judged where a statement reads a text, at that text's bound.** Reps's tables hold a bit for each byte of
+   the text and each state of a tabulated point's scanner (`TextPlan::scan_table_bits`), so the codec alone has no
+   size to judge: `grammar::plan` holds a grammar to every check that does not depend on the text, where the codec is
+   imported, and the judge of `<sce:lift codec>` holds the bits at the bound of the text it reads (that bound times
+   the states of the tabulated points) to `grammar_scan_table_bits`, refused `grammar/scan-table-too-large` on
+   `text`, naming the text, its bound and the bits. A codec two lifts read at two bounds is judged at each.
+3. **A refusal of the statement keeps the codes a lift by schema has.** D12 names `validation/lift-codec` for a
+   location of another type; the build refuses it `validation/lift-location`, the code a lift by schema already gives
+   the same fact (a location that is no variable of the type the lift reads), as ADR 0092 §4 keeps one code per fact,
+   and the message names the type the codec reads. A codec the document does not import as a text codec is
+   `validation/invalid-attribute` with the aliases of those it does; a lift that names `schema` and `codec` both is
+   `validation/attribute-rule-violated`, said by the parser since the XSD cannot say "one of two attributes"; and a
+   pointer past `lift_path` is `validation/lift-path-bound` on `codec`, the record naming the attribute. No
+   diagnostic code is added.
+4. **The codec's type and the location's are one type when they name one document.** The codec names its type in its
+   own document's scope and the statechart its variable's in its own, each by its own alias; the two are compared by the
+   document each alias resolves to (`grammar::same_type` across the two scopes), so a statechart may import the record
+   under another alias than the codec does.
+5. **A codec is read where the statechart is parsed only when a lift names it** (`forge::text_lift::resolve`): the
+   statechart's imports of a codec for other ends (a link's framer) are read by their own readers, as before, and a
+   codec a lift names that is not of `sce:encoding="grammar"` is left out, so the lift is refused by the judge with
+   the text codecs there are.
+6. **The value is read into a scratch and moved whole.** The statement reads into a local of the codec's type,
+   started at a blank value (the first variant of an enum, the first case of a union, zero, an empty text or list,
+   an absent option), and replaces the location only when the read succeeds, as D12 states for a place. Its workspace
+   and its steps are arrays of the statement's frame whose lengths are the plan's constants at the text's bound
+   (`workspace_bytes(N, PLAN.tabulated_states, PLAN.tabulated)`, `PLAN.depth`), so the read takes no heap.
+7. **One binder of a codec in a machine, an arm for each site.** The machine declares `<Machine><Codec>TextBind` once
+   however many lifts read by it; each site's arm reaches its place by the site's steps: a field by its name, an option
+   through its present value, a list through its last element, a union through the mutable read of its proven case.
+   A step that finds no place there ends in `disagrees()`, a defect of the generator, since the walker begins every
+   option, element and case before it reads below it.
+8. **The pointer is the place being read when the read stopped.** `Refusal::place` is the walker's steps at its stop:
+   the record between two of its fields, the list at its separator or its prefix, the field or the element at a token.
+   So a version `1.0.0-01` is `unexpected` at offset 7 with the pointer `/pre`, where the list reads a `.`, a
+   `+` or the end, and `1.0` at offset 3 with the empty pointer.
+9. **The offset is written where a `uint32` holds it.** The text a lift reads is a `string[N]`, whose bound is a
+   `u32`, so every offset fits; the record writes `u32::try_from(offset).ok()`, as the bound is written, rather than
+   a cast that would hide a text past that.
+10. **The lanes that read a text by a plan are the lanes that print a type's JSON**, one list
+    (`forge::print::TEXT_CODEC_LANES`): Rust's alone. `forge::print::refuse_unserved` refuses a machine that lifts
+    by a codec on every other lane and the Interpreter as it refuses a print, `codegen/text-codec-not-served` naming
+    `<sce:lift codec="Alias">` on the statement. The crates that build the Rust machines of the static data model
+    (`sce-rust-tests`, `sce-rust-scenarios`) ask for `grammar-text`, whose Rust 1.87 they declare already.
 
 ## Sources
 
