@@ -342,12 +342,13 @@ use crate::forge::model::{
     CapacitySource, CodecEncoding, CodecField, CodecModel, CodecTestVector, CodecVariant,
     CollectionOrdering, ConcurrencyMode, ConditionModel, CountRef, DecodedFieldValue, DecodedValue,
     Direction, Endian, EnumModel, EventSchemaModel, FeaturesModel, FilterModel, FilterType,
-    FlagDef, FoldBody, ForgeDocument, ForgeField, InterpolationMethod, InterpolationModel,
-    LinkClass, LinkModel, LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy,
-    PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureHelper, ProcedureModel,
-    ProcedureState, ProcedureTransition, QueueCardinality, QueueModel, QueueProgress, QueueStorage,
-    SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
-    TlvTerminateStrategy, TransformModel, ValidatorModel, WorkerModel,
+    FlagDef, FoldBody, ForgeDocument, ForgeField, GrammarLiteral, GrammarPart, GrammarRead,
+    GrammarTokenValue, InterpolationMethod, InterpolationModel, LinkClass, LinkModel, LookupModel,
+    MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PoolSharing, PresentIfPredicate,
+    PresentIfScope, ProcedureHelper, ProcedureModel, ProcedureState, ProcedureTransition,
+    QueueCardinality, QueueModel, QueueProgress, QueueStorage, SceType, TestVector,
+    TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat, TlvTerminateStrategy,
+    TransformModel, ValidatorModel, WorkerModel,
 };
 use crate::forge::model::{ContractClause, SeamField, SeamLiteral, SeamModel, SeamParam, SeamType};
 use crate::forge::model::{
@@ -599,6 +600,9 @@ pub fn render_nodes(
         ForgeDocument::Worker(m) => Ok(render_worker(m)),
         ForgeDocument::BufferPool(m) => Ok(render_buffer_pool(m)),
         ForgeDocument::Link(m) => Ok(render_link(m)),
+        // A text a grammar reads (docs/adr/0163) has a page that can refuse a
+        // shape it cannot carry back; every other encoding's cannot.
+        ForgeDocument::Codec(m) if m.encoding == CodecEncoding::Grammar => render_grammar_codec(m),
         ForgeDocument::Codec(m) => Ok(render_codec(m)),
         ForgeDocument::Statechart(m) => render_statechart(m, deployment),
     }
@@ -4614,6 +4618,158 @@ fn render_content_line_codec(m: &CodecModel) -> Vec<Node> {
         }
     });
     out.nodes
+}
+
+/// `codec <name> encoding grammar [encode-may-fail]`, then the codec's type and
+/// its grammar (docs/adr/0163, D2 and D3), each author text one word
+/// ([`word`]):
+///
+/// ```text
+/// codec semver_text encoding grammar encode-may-fail
+///   type record:Version
+///   token number decimal regexp 0|[1-9][0-9]*
+///   rule version type record:Version
+///     field major token number
+///     literal .
+///     list pre rule identifier
+///       prefix -
+///       separator .
+///     option build token build
+///       prefix + over plus
+///     cases
+///       case numeric
+///         field number token number
+/// ```
+///
+/// A literal clause is the text, then `insensitive` and an `over <token>` for each
+/// token it wins over; a token's is its name, its conversion, `lower`, its
+/// `over` clauses, then `regexp`. A text or an expression that is empty has no
+/// word to be written as, and the page is refused rather than written without
+/// it.
+fn render_grammar_codec(m: &CodecModel) -> Result<Vec<Node>, Unsupported> {
+    let mut out = Out::new();
+    let mut head = vec![
+        Part::Word(Word::Codec),
+        Part::Text(text(&m.name).into_owned()),
+        Part::Word(Word::Encoding),
+        Part::Word(Word::Grammar),
+    ];
+    if m.encode_may_fail {
+        head.push(Part::Word(Word::EncodeMayFail));
+    }
+    out.line_of(head);
+    let Some(grammar) = &m.grammar else {
+        return Err(Unsupported::feature(
+            "codec",
+            "sce:encoding=\"grammar\" with no grammar",
+        ));
+    };
+    out.nested(|out| {
+        out.line(&format!("type {}", grammar.sce_type));
+        for token in &grammar.tokens {
+            let mut line = format!(
+                "token {} {}",
+                word(&token.name),
+                match token.value {
+                    GrammarTokenValue::Text => "text",
+                    GrammarTokenValue::Decimal => "decimal",
+                    GrammarTokenValue::Hex => "hex",
+                }
+            );
+            if token.lower {
+                line.push_str(" lower");
+            }
+            for over in &token.over {
+                let _ = write!(line, " over {}", word(over));
+            }
+            if token.regexp.is_empty() {
+                out.refuse("a grammar token whose regexp is empty");
+            }
+            let _ = write!(line, " regexp {}", word(&token.regexp));
+            out.line(&line);
+        }
+        for rule in &grammar.rules {
+            out.line(&format!("rule {} type {}", word(&rule.name), rule.sce_type));
+            out.nested(|out| render_grammar_parts(&rule.body, out));
+        }
+    });
+    if let Some(gap) = out.refused {
+        return Err(Unsupported::feature("codec", gap));
+    }
+    Ok(out.nodes)
+}
+
+/// The parts of a grammar rule or case, one line each, an option's and a list's
+/// literals and a choice's cases nested under it.
+fn render_grammar_parts(parts: &[GrammarPart], out: &mut Out<'_>) {
+    let read = |read: &GrammarRead| match read {
+        GrammarRead::Token(name) => format!("token {}", word(name)),
+        GrammarRead::Rule(name) => format!("rule {}", word(name)),
+    };
+    for part in parts {
+        match part {
+            GrammarPart::Literal { literal } => {
+                let line = grammar_literal("literal", literal, out);
+                out.line(&line);
+            }
+            GrammarPart::Field { name, read: by } => {
+                out.line(&format!("field {} {}", word(name), read(by)));
+            }
+            GrammarPart::Optional {
+                field,
+                prefix,
+                value,
+            } => {
+                out.line(&format!("option {} {}", word(field), read(value)));
+                out.nested(|out| {
+                    if let Some(prefix) = prefix {
+                        let line = grammar_literal("prefix", prefix, out);
+                        out.line(&line);
+                    }
+                });
+            }
+            GrammarPart::List {
+                field,
+                prefix,
+                separator,
+                element,
+            } => {
+                out.line(&format!("list {} {}", word(field), read(element)));
+                out.nested(|out| {
+                    for (clause, literal) in [("prefix", prefix), ("separator", separator)] {
+                        if let Some(literal) = literal {
+                            let line = grammar_literal(clause, literal, out);
+                            out.line(&line);
+                        }
+                    }
+                });
+            }
+            GrammarPart::Cases { cases } => {
+                out.line("cases");
+                out.nested(|out| {
+                    for case in cases {
+                        out.line(&format!("case {}", word(&case.name)));
+                        out.nested(|out| render_grammar_parts(&case.body, out));
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// `<clause> <text> [insensitive] [over <token>]...`: a fixed text of a grammar.
+fn grammar_literal(clause: &str, literal: &GrammarLiteral, out: &mut Out<'_>) -> String {
+    if literal.text.is_empty() {
+        out.refuse("a grammar literal whose text is empty");
+    }
+    let mut line = format!("{clause} {}", word(&literal.text));
+    if literal.insensitive {
+        line.push_str(" insensitive");
+    }
+    for over in &literal.over {
+        let _ = write!(line, " over {}", word(over));
+    }
+    line
 }
 
 fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {

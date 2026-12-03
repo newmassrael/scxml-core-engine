@@ -75,7 +75,8 @@ fn held_by(encoding: CodecEncoding, ty: &ValueType) -> bool {
             Ok((entry, _)) => !matches!(entry.present_type(), SceType::Bytes),
             Err(_) => false,
         },
-        CodecEncoding::Positional => false,
+        // A text a grammar reads is lifted from a text, and holds no entry.
+        CodecEncoding::Positional | CodecEncoding::Grammar => false,
     }
 }
 
@@ -130,6 +131,7 @@ fn codec_entries(path: &Path) -> Result<(CodecEncoding, Vec<Entry>), String> {
             .collect::<Result<_, _>>()
             .map(|entries| (CodecEncoding::ContentLine, entries)),
         CodecEncoding::Positional => Err("is a positional codec, which no binding reads".into()),
+        CodecEncoding::Grammar => Err("is a text a grammar reads, which no binding reads".into()),
     }
 }
 

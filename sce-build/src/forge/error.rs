@@ -2671,6 +2671,22 @@ pub enum ValidationError {
     )]
     CodecEncodeMayFailWithoutRefusal { codec: String },
 
+    /// docs/adr/0163, D2 and D3: a grammar codec fails one of the checks that
+    /// prove it reads every text one way and prints back what it reads, or a
+    /// part binds a field or a type it does not fit. `check` names which,
+    /// each its own `grammar/*` code; `element` and `name` the part refused,
+    /// and `detail` why, with a witness text where the check has one.
+    ///
+    /// No `fix`: the repair is a change to the grammar its author chooses.
+    #[error("codec '{codec}' (sce:encoding=\"grammar\"): the {element} `{name}` {detail}")]
+    Grammar {
+        check: crate::forge::grammar::Check,
+        codec: String,
+        element: String,
+        name: String,
+        detail: String,
+    },
+
     /// A deployment's capacity for a codec's field that no form can hold
     /// (docs/adr/0077 §7): it names no field of the codec, a field a form
     /// stores nothing of, nothing at all, or more than the field's bound. The
@@ -7787,7 +7803,11 @@ pub enum GenerateError {
     /// binding: a backend's generated machine, or the document lowered for the
     /// Interpreter. Writing it would give the lane a statement it has no
     /// spelling of. Producer: [`crate::forge::print::refuse_unserved`], asked
-    /// where a machine is written for a lane. `construct` names the statement
+    /// where a machine is written for a lane. A codec that is a text a grammar
+    /// reads (`sce:encoding="grammar"`, docs/adr/0163) is refused the same way
+    /// for a lane that prints no reader of it, by
+    /// [`crate::forge::grammar::refuse_unserved`], asked where the codec is
+    /// compiled. `construct` names the statement
     /// and its schema; `served_by` is [`crate::forge::print::TEXT_CODEC_LANES`],
     /// borrowed so the variant stays under the size every
     /// `Result<_, GenerateError>` is held to (`clippy::result_large_err`,

@@ -90,6 +90,7 @@ pub(crate) fn unlowered(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Opti
         CodecPlan::Positional(plan) => unlowered_positional(plan, imports),
         CodecPlan::Cbor(_) => Some("a CBOR map".to_string()),
         CodecPlan::ContentLine(_) => Some("a component of content lines".to_string()),
+        CodecPlan::Grammar(_) => Some("a text codec read by a grammar".to_string()),
     }
 }
 

@@ -1,0 +1,112 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "rust", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec", sce:encoding="grammar")
+// Do not edit — regenerate from the source SCXML file.
+
+{#- The plan of the text codec `{{ codec_name }}` (docs/adr/0163, D6), as the
+    runtime's `grammar::text` holds it: one scanner for each point a token is read
+    at, the tree of nodes the walker reads the text by, and `PLAN` over both. The
+    numbers are the build's (`forge::grammar::plan`); nothing here spells a rule. #}
+{%- set rt = "::sce_forge_runtime::grammar::text" %}
+
+/// The terminal a scanner reads where the text ends, as the runtime numbers it.
+#[allow(dead_code)]
+const END: {{ rt }}::Terminal = {{ rt }}::END;
+
+/// The Unicode version the classes of the scanners below were expanded from: a
+/// scanner built from one version runs only on a runtime of the same one
+/// (docs/adr/0149, D4).
+#[allow(dead_code)]
+const UNICODE_VERSION: &str = "{{ unicode_version }}";
+const _: () = assert!(
+    {{ rt }}::is_unicode_version(UNICODE_VERSION),
+    "a scanner built from one Unicode version runs on a runtime of another"
+);
+{% for p in points %}
+{%- if p.table %}
+/// The class of each byte, in the scanner of point {{ p.index }}.
+#[allow(dead_code)]
+const CLASSES_{{ p.index }}: [u8; 256] = [{{ p.table.classes }}];
+/// The state each state of the scanner of point {{ p.index }} goes to on each class.
+#[allow(dead_code)]
+const NEXT_{{ p.index }}: [{{ state_type }}; {{ p.table.next_len }}] = [{{ p.table.next }}];
+/// Whether each state of the scanner of point {{ p.index }} accepts.
+#[allow(dead_code)]
+const ACCEPTING_{{ p.index }}: [bool; {{ p.table.states }}] = [{{ p.table.accepting }}];
+{%- endif %}
+/// The terminal each state of the scanner of point {{ p.index }} reads, `END` where it reads none.
+#[allow(dead_code)]
+const ENDS_{{ p.index }}: [{{ rt }}::Terminal; {{ p.ends_len }}] = [{{ p.ends }}];
+{% endfor %}
+/// The points a token is read at, each with the scanner of what may come next there.
+#[allow(dead_code)]
+const POINTS: [{{ rt }}::Point<{{ state_type }}>; {{ points | length }}] = [
+{%- for p in points %}
+    {{ rt }}::Point {
+        table: {% if p.table %}Some(match {{ rt }}::Table::<{{ state_type }}>::printed(&CLASSES_{{ p.index }}, &NEXT_{{ p.index }}, &ACCEPTING_{{ p.index }}, {{ p.table.start }}, {{ p.table.dead }}) {
+            Ok(table) => table,
+            Err(_) => panic!("the build printed a scanner whose parts disagree"),
+        }){% else %}None{% endif %},
+        ends: &ENDS_{{ p.index }},
+        tabulation: {% if p.tabulation %}Some({{ rt }}::Tabulated { states_before: {{ p.tabulation.states_before }}, index: {{ p.tabulation.index }} }){% else %}None{% endif %},
+        end: {{ "true" if p.end else "false" }},
+    },
+{%- endfor %}
+];
+
+/// The nodes the text is read by, each naming the nodes below it by their index.
+#[allow(dead_code)]
+const NODES: [{{ rt }}::Node; {{ nodes | length }}] = [
+{%- for n in nodes %}
+{%- if n.kind == "seq" %}
+    {{ rt }}::Node::Seq(&[{{ n.parts }}]),
+{%- elif n.kind == "literal" %}
+    {{ rt }}::Node::Literal { point: {{ n.point }}, terminal: {{ n.terminal }} },
+{%- elif n.kind == "token" %}
+    {{ rt }}::Node::Token { point: {{ n.point }}, terminal: {{ n.terminal }}, site: {{ n.site }} },
+{%- elif n.kind == "field" %}
+    {{ rt }}::Node::Field { member: "{{ n.member }}", body: {{ n.body }} },
+{%- elif n.kind == "optional" %}
+    {{ rt }}::Node::Optional { point: {{ n.point }}, starts: &[{{ n.starts }}], site: {{ n.site }}, body: {{ n.body }} },
+{%- elif n.kind == "list" %}
+    {{ rt }}::Node::List({{ rt }}::List {
+        first: {{ n.first }},
+        next: {{ n.next }},
+        starts: &[{{ n.starts }}],
+        prefix: {% if n.prefix is not none %}Some({{ n.prefix }}){% else %}None{% endif %},
+        separator: {% if n.separator is not none %}Some({{ n.separator }}){% else %}None{% endif %},
+        site: {{ n.site }},
+        body: {{ n.body }},
+        min: {{ n.min }},
+        max: {{ n.max }},
+    }),
+{%- elif n.kind == "choice" %}
+    {{ rt }}::Node::Choice {
+        point: {{ n.point }},
+        alternatives: &[
+{%- for a in n.alternatives %}
+            {{ rt }}::Alternative { starts: &[{{ a.starts }}], site: Some({{ a.site }}), body: {{ a.body }} },
+{%- endfor %}
+        ],
+    },
+{%- elif n.kind == "end" %}
+    {{ rt }}::Node::End { point: {{ n.point }} },
+{%- endif %}
+{%- endfor %}
+];
+
+/// The plan of the text codec `{{ codec_name }}`: what a statement that reads a text
+/// by it walks, with the binder it prints for the codec's type.
+#[allow(dead_code)]
+pub const PLAN: {{ rt }}::Plan<{{ state_type }}> = {{ rt }}::Plan {
+    nodes: &NODES,
+    points: &POINTS,
+    root: {{ root }},
+    depth: {{ depth }},
+    tabulated_states: {{ tabulated_states }},
+    tabulated: {{ tabulated }},
+};

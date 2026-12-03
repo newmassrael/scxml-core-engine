@@ -3810,6 +3810,10 @@ pub struct CodecModel {
     /// [`crate::forge::codec_totality`] before any backend renders.
     #[serde(default)]
     pub encode_may_fail: bool,
+    /// The tokens and the rules of a `sce:encoding="grammar"` codec (docs/adr/0163, D1 to D3).
+    /// `None` for every other encoding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar: Option<GrammarModel>,
 }
 
 /// How a codec lays its fields on the wire (SCE_FORGE.md §4.6).
@@ -3830,6 +3834,9 @@ pub enum CodecEncoding {
     /// `END:`), folded at 75 octets, with TEXT escapes and `;`-separated
     /// parameters (docs/adr/0010).
     ContentLine,
+    /// A text read and printed by the grammar the document declares: tokens, rules and the value
+    /// each binds (docs/adr/0163).
+    Grammar,
 }
 
 impl CodecEncoding {
@@ -3941,6 +3948,147 @@ pub struct ContentLineModel {
     /// The entries, in declaration order: the order a property's line is
     /// written in, and a property's parameters after its name.
     pub entries: Vec<ContentLineEntry>,
+}
+
+/// The grammar of a `sce:encoding="grammar"` codec (docs/adr/0163, D1 to D3): the tokens its texts
+/// are cut into and the rules that read them into a value of the codec's type and print one back.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GrammarModel {
+    /// `sce:type` on the root: the type a text is read into and printed from, of which the first
+    /// rule is.
+    pub sce_type: crate::forge::value_type::ValueType,
+    /// The tokens, `<sce:token>`, in declaration order.
+    pub tokens: Vec<GrammarToken>,
+    /// The rules, `<sce:rule>`, in declaration order: the first is the root, which reads the whole
+    /// text.
+    pub rules: Vec<GrammarRule>,
+}
+
+/// A token of a grammar, `<sce:token name regexp value>` (docs/adr/0163, D2): a regular language
+/// whose lexeme one conversion turns into a value.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GrammarToken {
+    pub name: String,
+    /// 1-based row of the declaring element, as on [`CodecField`].
+    #[serde(skip)]
+    pub line: Option<u32>,
+    /// `regexp`: the token's language, an I-Regexp (RFC 9485).
+    pub regexp: String,
+    /// `value`: the conversion of a lexeme into the value it binds.
+    pub value: GrammarTokenValue,
+    /// `case="ascii-lower"` on a `text` token: read in either case of its ASCII letters and held in
+    /// lower case.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lower: bool,
+    /// `over`: the tokens this one wins over where both read one text at one point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub over: Vec<String>,
+}
+
+/// How a token's lexeme is turned into a value, and a value printed back (docs/adr/0163, D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum GrammarTokenValue {
+    /// The lexeme itself, into a `string[N]`.
+    Text,
+    /// A decimal numeral, into an integer, printed with no leading zero and a `-` below zero.
+    Decimal,
+    /// A hexadecimal numeral of either case, into an integer, printed in lower case with no leading
+    /// zero and a `-` below zero.
+    Hex,
+}
+
+/// A rule of a grammar, `<sce:rule name type>`: the parts that read a value of its type.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GrammarRule {
+    pub name: String,
+    /// 1-based row of the declaring element, as on [`CodecField`].
+    #[serde(skip)]
+    pub line: Option<u32>,
+    /// `type`: a record, a union or an enum, which the parts bind.
+    pub sce_type: crate::forge::value_type::ValueType,
+    /// The parts, in the order they are read and printed.
+    pub body: Vec<GrammarPart>,
+}
+
+/// One part of a rule's body or of a case (docs/adr/0163, D3).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "part", rename_all = "kebab-case")]
+pub enum GrammarPart {
+    /// `<sce:literal>`: a fixed text, read and printed, which binds nothing.
+    Literal { literal: GrammarLiteral },
+    /// `<sce:field name token|rule>`: the field `name` of the rule's record, read by a token or a
+    /// rule.
+    Field { name: String, read: GrammarRead },
+    /// `<sce:option field>`: an optional field, present when its value is read, after an optional
+    /// prefix.
+    #[serde(rename = "option")]
+    Optional {
+        field: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<GrammarLiteral>,
+        value: GrammarRead,
+    },
+    /// `<sce:list field>`: a list field, its elements read while one begins, after an optional
+    /// prefix and between optional separators.
+    List {
+        field: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<GrammarLiteral>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        separator: Option<GrammarLiteral>,
+        element: GrammarRead,
+    },
+    /// `<sce:cases>`: the alternatives of a union's cases or an enum's variants, one taken by the
+    /// next token.
+    Cases { cases: Vec<GrammarCase> },
+}
+
+/// A fixed text of a grammar: `<sce:literal>`, an option's or a list's `<sce:prefix>`, or a list's
+/// `<sce:separator>`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GrammarLiteral {
+    /// The text, matched as written and printed as written.
+    pub text: String,
+    /// `case="ascii-insensitive"`: matched in either case of its ASCII letters.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub insensitive: bool,
+    /// `over`: the tokens this text wins over where both read one text at one point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub over: Vec<String>,
+    /// 1-based row of the declaring element, as on [`CodecField`].
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// What reads a value bound by a part: a token or a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "read", content = "name", rename_all = "kebab-case")]
+pub enum GrammarRead {
+    /// The token of this name, its lexeme converted by its `value`.
+    Token(String),
+    /// The rule of this name, inlined where it is read.
+    Rule(String),
+}
+
+/// `<sce:case name>`: the alternative of one case of a union or one variant of an enum.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GrammarCase {
+    /// The variant the case is for.
+    pub name: String,
+    /// 1-based row of the declaring element, as on [`CodecField`].
+    #[serde(skip)]
+    pub line: Option<u32>,
+    /// The parts of the alternative, which bind the case's record.
+    pub body: Vec<GrammarPart>,
 }
 
 /// One entry of a content-line codec: a property's value, or one of its

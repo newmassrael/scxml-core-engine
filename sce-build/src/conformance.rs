@@ -4833,6 +4833,13 @@ fn fold_case_rows(
                                 ),
                             }
                         }
+                        // A text codec reads a text, not a frame a case makes.
+                        CodecPlan::Grammar(_) => {
+                            return Err(format!(
+                                "{at}: a text codec (sce:encoding=\"grammar\") reads a text, so \
+                                 no value of it is made from a case"
+                            ));
+                        }
                         // A map and a component take no flag input and no
                         // caller's tag: a case that states one is of another
                         // codec.

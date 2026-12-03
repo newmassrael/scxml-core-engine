@@ -142,6 +142,13 @@ pub fn largest_encoded_bytes(codec: &SizedCodec) -> Result<u64, Unbounded> {
         CodecEncoding::Positional => positional_codec(codec),
         CodecEncoding::Cbor => cbor_codec(codec),
         CodecEncoding::ContentLine => content_line_codec(codec),
+        // A text a grammar reads is lifted from a text and printed into one
+        // (docs/adr/0163, D12); no frame holds it, so it has no encoded size.
+        CodecEncoding::Grammar => Err(Unbounded::NoWireForm(format!(
+            "codec '{}' is a text a grammar reads (docs/adr/0163), which no frame holds, so it \
+             has no encoded size",
+            codec.model.name
+        ))),
     }
 }
 
@@ -381,7 +388,9 @@ fn can_take_no_bytes(codec: &SizedCodec) -> bool {
                 })
         }
         // A CBOR map writes its head, and a content-line component its lines.
-        CodecEncoding::Cbor | CodecEncoding::ContentLine => false,
+        // A text a grammar reads is held by no frame, whose size it would leave
+        // unbounded (`largest_encoded_bytes`), so it takes no part here.
+        CodecEncoding::Cbor | CodecEncoding::ContentLine | CodecEncoding::Grammar => false,
     }
 }
 
