@@ -9,6 +9,12 @@
   runtime's JSON writers delegating to it, and C11's `float32` writer, "Decided while building step 3"); steps 4 to
   18 are not. No theorem or model of it has been run.
 - Date: 2026-11-28 (proposed); 2026-11-29 (reworked, and accepted).
+- Amended by: ADR 0185 (2026-12-03, accepted, not yet built): D12's `<sce:print>` takes `schema` beside `codec`, the
+  JSON text the lift of that schema reads, and a print writes no `offset`; `notInLanguage` (19) lands in
+  `refusal_code.scxml`'s revision 2, before ADR 0164's `tooManyNodes`, which then takes revision 3; D13's typed
+  payload writers of Rust are the printer; D16's `codegen/text-codec-not-served` names a print by schema too; "Order
+  of work": the printer half of steps 9 and 12 and the Rust half of step 4 come first, and the reader, with T2, stays
+  owed.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
   needs, Rust by default; its contract is general, and what is special to one application stays in the application. A

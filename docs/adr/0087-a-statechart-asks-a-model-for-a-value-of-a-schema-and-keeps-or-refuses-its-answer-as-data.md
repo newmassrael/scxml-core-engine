@@ -41,6 +41,10 @@
   `}`, a refusal inside a span a reader keeps for a later tag at its own offset), the reader keeping the least and not
   the first it finds; section 2.1 gives `<sce:lift>` a text codec and a place; section 2.3 gains codes 17 to 21; section
   2.4's record gains `offset` in its second revision; section 2.5's Rust reader becomes the generated JSON codec.
+- Amended by: ADR 0185 (2026-12-03, accepted, not yet built): section 2.1 gains `<sce:print schema>` beside the lift
+  by schema, which writes a value of the schema as the JSON text the lift reads into a `string[N]`, or the refusal
+  record; section 2.3 gains code 19, `notInLanguage`, a value the printer has no text for (a float that is not
+  finite).
 - Amends:
   - ADR 0086 section 4.2: a refused delivery keeps its sentence, whose path that section calls a JSON Pointer; it is
     RFC 6901's reference tokens joined by `/` without the leading `/` the RFC requires. The sentence keeps that
