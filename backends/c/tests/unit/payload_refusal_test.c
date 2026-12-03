@@ -346,7 +346,7 @@ static int check_codes(void) {
     for (const char *at = strstr(document, "<sce:variant "); at != NULL; at = strstr(at + 1, "<sce:variant ")) {
         declared++;
     }
-    /* The numbers are not dense (15 to 18 are no code's), so the codes are the numbers up to
+    /* The numbers are not dense (15, 16 and 18 are no code's), so the codes are the numbers up to
        SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE, the last, that this runtime names. */
     int named = 0;
     for (uint8_t code = SCE_PAYLOAD_CODE_NOT_JSON; code <= SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE; ++code) {

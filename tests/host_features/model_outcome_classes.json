@@ -52,6 +52,7 @@
   "deferred": [
     {"code": "tooMany", "why": "a list past its bound: the answer schema every lane's machine lifts holds a list once every lane holds a variable of a record that holds one (docs/adr/0087, Landing order item 8)"},
     {"code": "tooFew", "why": "a list short of its lower count: the answer schema every lane's machine lifts holds a list once every lane holds a variable of a record that holds one (docs/adr/0086, section 15.11; docs/adr/0087, Landing order item 8)"},
+    {"code": "unexpected", "why": "a text a grammar does not read: the refusal of a lift through a text codec, which the harness's lift by schema never answers (docs/adr/0163, section D12)"},
     {"code": "notInLanguage", "why": "a value with no text in the language a print writes: a print's refusal, which no lift answers (docs/adr/0185, section D5)"}
   ],
   "harness": {

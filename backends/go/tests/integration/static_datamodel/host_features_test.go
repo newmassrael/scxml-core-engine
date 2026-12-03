@@ -720,8 +720,8 @@ func TestEverySequenceOfOutcomeClassesIsReadAsItsClassesSay(t *testing.T) {
 	for _, raw := range table["deferred"].([]any) {
 		codes[raw.(map[string]any)["code"].(string)] = true
 	}
-	// The fifteen codes, notInLanguage the last (docs/adr/0185, section D5).
-	if len(codes) != 15 {
+	// The sixteen codes, notInLanguage the last (docs/adr/0185, section D5).
+	if len(codes) != 16 {
 		t.Fatalf("every code of sce:std/lift/refusal_code.scxml is reached or deferred: %v", codes)
 	}
 }
@@ -784,7 +784,7 @@ func TestTheReferenceHarnessRunsEachCaseOfItsScenario(t *testing.T) {
 type harnessRow = sce.TransitionTaken[static_model_harness.StaticModelHarnessState]
 
 // harnessApplicationCodes are the codes of the application's own checks, after the
-// fifteen of the lift its enum repeats (enum_harness_code.scxml), each named for
+// sixteen of the lift its enum repeats (enum_harness_code.scxml), each named for
 // the class that reaches it.
 var harnessApplicationCodes = []string{"notOffered"}
 
@@ -1024,8 +1024,8 @@ func TestEverySequenceOfOutcomeClassesTakesEveryRowOfTheReferenceHarness(t *test
 	for code := range deferred {
 		expectedCodes[code] = true
 	}
-	if len(expectedCodes) != 16 {
-		t.Fatalf("the fifteen lift codes and the application's own: %v", expectedCodes)
+	if len(expectedCodes) != 17 {
+		t.Fatalf("the sixteen lift codes and the application's own: %v", expectedCodes)
 	}
 	var neverReached, unknown []string
 	for code := range expectedCodes {

@@ -1475,9 +1475,9 @@ static int every_outcome_class_sequence(void) {
                 codes[code_count++] = code->s;
             }
         }
-        /* The fifteen codes, notInLanguage the last (docs/adr/0185, section D5). */
-        if (code_count != 15u) {
-            (void)fprintf(stderr, "host_features: %zu refusal codes are reached or deferred, not 15\n", code_count);
+        /* The sixteen codes, notInLanguage the last (docs/adr/0185, section D5). */
+        if (code_count != 16u) {
+            (void)fprintf(stderr, "host_features: %zu refusal codes are reached or deferred, not 16\n", code_count);
             bad = 1;
         }
     }
@@ -1756,7 +1756,7 @@ static int every_harness_sequence(void) {
         }
     }
     if (!fatal) {
-        // The fifteen lift codes, reached by a class or deferred, and the application's own.
+        // The sixteen lift codes, reached by a class or deferred, and the application's own.
         char expected_codes[HARNESS_KEYS_MAX][HARNESS_NAME_MAX];
         size_t expected_count = 0;
         char deferred[HARNESS_KEYS_MAX][HARNESS_NAME_MAX];
@@ -1774,8 +1774,8 @@ static int every_harness_sequence(void) {
                 (void)harness_key_seen(expected_codes, &expected_count, jn_get(why, "code")->s, true);
             }
         }
-        if (expected_count != 16u) {
-            (void)fprintf(stderr, "host_features: %zu refusal codes, not the fifteen lift codes and notOffered\n",
+        if (expected_count != 17u) {
+            (void)fprintf(stderr, "host_features: %zu refusal codes, not the sixteen lift codes and notOffered\n",
                           expected_count);
             bad = 1;
         }

@@ -233,7 +233,7 @@ func TestEveryCodeIsTheVariantTheStandardEnumDeclares(t *testing.T) {
 		t.Fatalf("the standard refusal code: %v", err)
 	}
 	document := string(raw)
-	// The numbers are not dense (15 to 18 are no code's), so the codes are the
+	// The numbers are not dense (15, 16 and 18 are no code's), so the codes are the
 	// numbers this runtime names.
 	var codes []RefusalCode
 	for number := range refusalCodeNames {

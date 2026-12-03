@@ -30,21 +30,27 @@
   - `nulInText`: a text holds U+0000, which no text of SCE holds;
   - `tooFew`: a list short of the lower count its type states (docs/adr/0086,
     section 15);
+  - `unexpected`: where a reader by a grammar stands, the text holds nothing it
+    reads there: no token it expects, the end where a token is expected, or text
+    after the value (docs/adr/0163, section D12);
   - `notInLanguage`: a value has no text in the language a print writes, as a
     float that is not finite has no JSON number (docs/adr/0185, section D4).
 
   A print by schema (`<sce:print>`) refuses with the same record and two of these
   codes: `notInLanguage` at the place of the value, and `tooLong` with the empty
-  pointer and the bound of the place the text goes into. The numbers 15 to 18 are no
-  code's: an application's enum that repeats these codes numbers its own from 15
-  (docs/adr/0087, section 6.1), and 16 to 18 are the numbers docs/adr/0164 and
-  docs/adr/0163 give the codes of their statements, so no code is renumbered when
-  they land. `notInLanguage` is the second revision's (docs/adr/0044): a document
-  built against the first reads every code it knew by the number it had.
+  pointer and the bound of the place the text goes into. A lift through a text
+  codec (`<sce:lift codec>`) refuses with the same record, its `offset` the byte
+  the refusal is at. The numbers 15, 16 and 18 are no code's: an application's enum
+  that repeats these codes numbers its own from 15 (docs/adr/0087, section 6.1),
+  and 16 and 18 are the numbers docs/adr/0164 and docs/adr/0163 give the codes of
+  their statements still to land, so no code is renumbered when they land.
+  `notInLanguage` is the second revision's and `unexpected` the third's
+  (docs/adr/0044): a document built against an earlier one reads every code it
+  knew by the number it had.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="enum" name="refusal_code" sce:underlying-type="uint8"
-       sce:revision="2">
+       sce:revision="3">
   <datamodel>
     <data id="variants">
       <sce:variant name="notJson" value="1"/>
@@ -61,6 +67,7 @@
       <sce:variant name="notByteText" value="12"/>
       <sce:variant name="nulInText" value="13"/>
       <sce:variant name="tooFew" value="14"/>
+      <sce:variant name="unexpected" value="17" sce:since="3"/>
       <sce:variant name="notInLanguage" value="19" sce:since="2"/>
     </data>
   </datamodel>
