@@ -24,7 +24,7 @@ use crate::generated::tx_result::TxResult;
 /// answers `dropped`.
 pub const BLOCKING_TRIES: u32 = 3;
 
-/// The transmit of [`crate::StubLink`]: hands the world the frame as given and
+/// The transmit of `StubLink`, which `std` compiles: hands the world the frame as given and
 /// answers what the world answered.
 #[derive(Debug)]
 pub struct PassThroughLinkTx;

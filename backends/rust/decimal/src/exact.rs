@@ -44,12 +44,12 @@ use core::cmp::Ordering;
 #[cfg(verus_only)]
 use vstd::prelude::*;
 
-/// The comparison of every value, a decimal's order among them.
+// The comparison of every value, a decimal's order among them.
 #[cfg(verus_only)]
 #[path = "../../formal-spec/compare.rs"]
 pub mod order;
 
-/// The specification each operation here is proved to compute.
+// The specification each operation here is proved to compute.
 #[cfg(verus_only)]
 #[path = "../../formal-spec/decimal.rs"]
 pub mod spec;

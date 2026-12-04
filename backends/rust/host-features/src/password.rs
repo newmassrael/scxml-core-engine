@@ -18,7 +18,7 @@
 //! A hash asks tens of MiB for tens of milliseconds, so the host neither holds
 //! the lock it shares with every session while it computes nor computes more
 //! than its policy's bound at once (docs/adr/0183, D6 and D7). Under the lock a
-//! start is judged, a permit taken and the salt drawn ([`begin`]); the hash is
+//! start is judged, a permit taken and the salt drawn (`begin`); the hash is
 //! a [`Work`] that owns what it needs and is computed after the lock is let go
 //! ([`Work::finish`], which [`crate::serve`] calls). A start past the bound
 //! fails `busy` at once.

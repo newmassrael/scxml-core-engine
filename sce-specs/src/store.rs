@@ -59,7 +59,7 @@
 //!
 //! The text, the model, the owner's answers, the requirement list and the acceptances are
 //! five chains kept by ONE implementation
-//! ([`Artifact`] says where each lives and how large it may be), because two
+//! (`Artifact` says where each lives and how large it may be), because two
 //! implementations of "what a save is" would be two chances to disagree about
 //! it. A model's save also records the source revision the writer read
 //! (`written_for`), so that "this model is about the text on screen" is a
@@ -522,7 +522,7 @@ impl<C: Clock> SpecStore<C> {
     /// removal that cannot be taken back, done by the person who means it.
     ///
     /// The marker is written under the spec's lock, and a save re-checks for it
-    /// once it holds the lock. Without that a save that passed [`Self::existing`]
+    /// once it holds the lock. Without that a save that passed `Self::existing`
     /// just before the removal would write into a spec the person was told is gone.
     pub fn remove_spec(&self, id: &SpecId) -> Result<Spec, StoreError> {
         let dir = self.existing(id)?;
@@ -632,9 +632,9 @@ impl<C: Clock> SpecStore<C> {
     /// is the folder as the second look at the pointers found it.
     ///
     /// No lock is taken, so a screen that reads on every change never makes a save wait.
-    /// That is sound for the reason [`read_chain`] is: a pointer is replaced by one atomic
+    /// That is sound for the reason `read_chain` is: a pointer is replaced by one atomic
     /// rename and a revision's file is never rewritten. A folder that is written to
-    /// between every look cannot be read that way, and after [`READ_TRIES`] the read takes
+    /// between every look cannot be read that way, and after `READ_TRIES` the read takes
     /// the lock a save takes, so the answer is one state in that case too.
     pub fn read_spec_snapshot(&self, id: &SpecId) -> Result<SpecSnapshot, StoreError> {
         self.snapshot_between(id, || {})
@@ -710,7 +710,7 @@ impl<C: Clock> SpecStore<C> {
     /// again; when any moved it starts over. What is returned is what `read` made of them as
     /// the second look found them.
     ///
-    /// No lock is taken, which is sound for the reason [`read_chain`] is. After
+    /// No lock is taken, which is sound for the reason `read_chain` is. After
     /// [`READ_TRIES`] the read takes the lock a save takes and reads once.
     ///
     /// `between_reads` runs after the first look and before `read`: a seam for the test that

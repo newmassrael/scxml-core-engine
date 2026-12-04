@@ -26,7 +26,7 @@ use core::cmp::Ordering;
 #[cfg(verus_only)]
 use vstd::prelude::*;
 
-/// The specification each function here is proved to compute.
+// The specification each function here is proved to compute.
 #[cfg(verus_only)]
 #[path = "../../../formal-spec/compare.rs"]
 pub mod spec;

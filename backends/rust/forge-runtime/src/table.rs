@@ -10,7 +10,7 @@
 //! through a place whose layout the runtime states ([`Maybe`],
 //! [`FrameBytes`], [`FrameText`], [`FrameSlice`], the containers of
 //! `sce-portable-bytes`). A type is read and written through the safe entry
-//! points ([`read`], [`read_hooked`], [`read_in_place`], [`write`],
+//! points ([`read`], [`read_hooked`], [`read_in_place`], [`write()`],
 //! [`measure`]) over its [`TableType`], and a read over its [`TableLayout`]
 //! too, which generated code alone implements.
 //!

@@ -23,7 +23,7 @@
 //!
 //! Where a collection keeps its elements is the last parameter of its type, and
 //! no type has a default: [`Inline`], the bound reserved in the value, which
-//! never allocates; [`Heap`], grown as the collection fills and never past its
+//! never allocates; `Heap`, grown as the collection fills and never past its
 //! bound, where an allocator is available. A map and a set take, beside these,
 //! [`Linear`] and a run of memory its host lends, [`Lent`] or [`LentIndexed`]
 //! (docs/adr/0154). One family of markers serves every collection, so the
@@ -36,7 +36,7 @@
 //! crate's `alloc` feature chose would move every collection of a build onto
 //! the heap as soon as one crate had an allocator. As a type, a machine of fixed
 //! memory keeps its collections inline beside a machine that grows them, in one
-//! build. The `alloc` feature only says whether [`Heap`] exists.
+//! build. The `alloc` feature only says whether `Heap` exists.
 //!
 //! A storage decides where the elements live and never how many there may be:
 //! every operation answers alike on every storage, two values of one type are
@@ -56,9 +56,9 @@ extern crate alloc;
 
 pub mod compare;
 pub mod map;
-/// The stated layouts of the storages of a list, a byte string and a text, and
-/// the operations that write them, generic over nothing but the element's
-/// layout (docs/adr/0180, D2).
+// The stated layouts of the storages of a list, a byte string and a text, and
+// the operations that write them, generic over nothing but the element's
+// layout (docs/adr/0180, D2).
 pub mod raw;
 
 /// A decimal of declared precision and scale and its arithmetic
@@ -90,7 +90,7 @@ pub struct CapacityExceeded;
 
 /// Where a list, a byte string and a text keep their elements
 /// (docs/adr/0086, section 16.3), a parameter of their type: [`Inline`], the
-/// bound reserved in the value, or [`Heap`], grown as the value fills and never
+/// bound reserved in the value, or `Heap`, grown as the value fills and never
 /// past its bound. The markers are the map's ([`MapStorage`]), so one marker names
 /// the storage of every collection a machine holds. Sealed: the bound is held
 /// by the collections' own constructors, written once over what the two
@@ -931,7 +931,7 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
 
     /// The same elements, at the same bound, in the storage `R` (docs/adr/0086,
     /// section 16.3, item 3): both hold at most `N`, so the conversion cannot
-    /// fail. `From` between [`Inline`] and [`Heap`] is this.
+    /// fail. `From` between [`Inline`] and `Heap` is this.
     pub fn into_storage<R: ListStorage>(self) -> BoundedList<T, N, R> {
         self.map_each(core::convert::identity)
     }
@@ -1247,7 +1247,7 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
 
     /// The same text, at the same bound, in the storage `R` (docs/adr/0086,
     /// section 16.3, item 3): both hold at most `N` bytes, so the conversion
-    /// cannot fail. `From` between [`Inline`] and [`Heap`] is this.
+    /// cannot fail. `From` between [`Inline`] and `Heap` is this.
     pub fn into_storage<R: ListStorage>(self) -> SceString<N, R> {
         SceString::widened(&self)
     }

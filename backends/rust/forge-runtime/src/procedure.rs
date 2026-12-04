@@ -62,11 +62,11 @@ pub struct ProcedureServiceResponse {
 /// that compare dispatched byte sequences across languages.
 #[derive(Debug)]
 pub struct ProcedureRunResult {
-    /// Whether the procedure reached a <final> state.
+    /// Whether the procedure reached a `<final>` state.
     pub completed: bool,
     /// Name of the final state reached.
     pub final_state: String,
-    /// Parameters from <donedata> in the final state.
+    /// Parameters from `<donedata>` in the final state.
     pub done_data: BTreeMap<String, String>,
 }
 
@@ -87,14 +87,14 @@ pub trait ProcedurePolicy {
     fn none_event() -> Self::Event;
     /// Initial state of the procedure.
     fn initial_state(&self) -> Self::State;
-    /// Whether the given state is a <final> state.
+    /// Whether the given state is a `<final>` state.
     fn is_final(state: Self::State) -> bool;
     /// SCXML id of the final state (e.g., "done", "error").
     fn final_state_name(state: Self::State) -> &'static str;
 
     /// W3C SCXML 5.10: store _event.data for access in guards/actions.
     fn set_pending_event_data(&mut self, data: String);
-    /// Collected <donedata> from final states.
+    /// Collected `<donedata>` from final states.
     fn done_data(&self) -> &BTreeMap<String, String>;
 
     /// Execute entry actions for a state; returns (event, eventData).
@@ -132,7 +132,7 @@ const MAX_ITERATIONS: usize = 1000;
 /// Run a procedure to completion using the given policy.
 ///
 /// Drives the state machine from the initial state through service sends
-/// until a <final> state is reached or no transition is possible.
+/// until a `<final>` state is reached or no transition is possible.
 pub fn run_procedure<P: ProcedurePolicy>(policy: &mut P) -> ProcedureRunResult {
     let mut current = policy.initial_state();
     let mut event;

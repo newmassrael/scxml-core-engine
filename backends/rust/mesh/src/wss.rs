@@ -7,7 +7,7 @@
 //! A link — one connection to one peer — runs as a task. It hands the host
 //! [`LinkEvent`]s: the peer became ready, arrived bytes, was lost, and each
 //! envelope still queued when it was. The host feeds them to its
-//! [`Endpoint`] with [`deliver`], on the thread that steps the engine, so
+//! [`Endpoint`](crate::endpoint::Endpoint) with [`deliver`], on the thread that steps the engine, so
 //! every decision stays in the core. The core's sends reach a link through
 //! [`WssTransport`], which only queues bytes for that link's writer.
 //!
@@ -263,7 +263,7 @@ where
 /// The name in the path is the client's own word, so a name table (`is_bound`) lets in anyone
 /// who knows a machine's name. Who a link is belongs to the host that accepted it (the token it
 /// issued after its own login, the certificate it verified), and `admit` is where it says so.
-/// What a link may then deliver is [`Endpoint::forbid_events_from`], and what the members' hosts
+/// What a link may then deliver is [`Endpoint::forbid_events_from`](crate::endpoint::Endpoint::forbid_events_from), and what the members' hosts
 /// hold to is `sce-rust-trust`.
 pub async fn accept_authenticated<S>(
     stream: S,

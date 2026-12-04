@@ -36,7 +36,7 @@
 #[cfg(verus_only)]
 use vstd::prelude::*;
 
-/// The specification each function here is proved to compute, and T1.
+// The specification each function here is proved to compute, and T1.
 #[cfg(verus_only)]
 #[path = "../../formal-spec/view.rs"]
 pub mod spec;

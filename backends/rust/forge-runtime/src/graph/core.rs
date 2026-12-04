@@ -47,12 +47,12 @@
 #[cfg(verus_only)]
 use vstd::prelude::*;
 
-/// The least fixed point the specification states `Reach` by.
+// The least fixed point the specification states `Reach` by.
 #[cfg(verus_only)]
 #[path = "../../../formal-spec/fixpoint.rs"]
 pub mod fixpoint;
 
-/// The specification each search here is proved to compute.
+// The specification each search here is proved to compute.
 #[cfg(verus_only)]
 #[path = "../../../formal-spec/graph.rs"]
 pub mod spec;

@@ -441,13 +441,13 @@ impl<'a> SceReader<'a> {
     /// `read` reads nothing. `n` is the length as its field holds it, of the
     /// field's own integer type ([`WireLength`]): a negative one, or one past
     /// what the target's `usize` holds, names no bytes the input can hold and
-    /// is `LengthOutOfRange` ([`Self::begin_within`]), never cut to its low
+    /// is `LengthOutOfRange` (`Self::begin_within`), never cut to its low
     /// bits.
     ///
     /// It is generic over the read, so each body read within a length has its
     /// own copy, and that copy is the call of the read alone: the start of the
-    /// inner frame is [`Self::begin_within`] and what it recorded is made this
-    /// frame's by [`Self::end_within`], each one function for every codec of a
+    /// inner frame is `Self::begin_within` and what it recorded is made this
+    /// frame's by `Self::end_within`, each one function for every codec of a
     /// program (docs/adr/0138).
     #[inline]
     pub fn within<T>(
@@ -493,10 +493,10 @@ impl<'a> SceReader<'a> {
         inner
     }
 
-    /// What `inner`, begun by [`Self::begin_within`], recorded, made this
+    /// What `inner`, begun by `Self::begin_within`, recorded, made this
     /// frame's: its refusal, the first of the two counting first, and a value
     /// past a capacity. One function, out of line, for every codec, as
-    /// [`Self::begin_within`] is (docs/adr/0138).
+    /// `Self::begin_within` is (docs/adr/0138).
     #[inline(never)]
     fn end_within(&mut self, inner: &SceReader<'a>) {
         if let Some(refused) = inner.fault {
@@ -520,8 +520,8 @@ impl<'a> SceCursor<'a> {
     ///
     /// It is generic over the read, so each decode has its own copy, inlined
     /// where the decode is, and that copy is the call of the read alone: the
-    /// reader's start is [`Self::begin_frame`] (docs/adr/0138), and the verdict
-    /// and the move of the cursor are [`Self::end_frame`] (docs/adr/0137), each
+    /// reader's start is `Self::begin_frame` (docs/adr/0138), and the verdict
+    /// and the move of the cursor are `Self::end_frame` (docs/adr/0137), each
     /// one function for every decode of a program.
     #[inline]
     pub fn read_frame<T>(
@@ -536,7 +536,7 @@ impl<'a> SceCursor<'a> {
     /// A reader over the bytes from where this cursor stands, with nothing
     /// recorded: the start of the frame [`Self::read_frame`] reads. Not generic
     /// over anything a decode reads, so it is one function, out of line, for
-    /// every codec, as [`Self::end_frame`] is (docs/adr/0138).
+    /// every codec, as `Self::end_frame` is (docs/adr/0138).
     #[inline(never)]
     fn begin_frame(&self) -> SceReader<'a> {
         SceReader::new(self.rest)
@@ -552,7 +552,7 @@ impl<'a> SceCursor<'a> {
             return Err(refused);
         }
         // The reader was begun over this cursor's unread bytes
-        // ([`Self::begin_frame`]), and a reader that refused nothing holds a
+        // (`Self::begin_frame`), and a reader that refused nothing holds a
         // suffix of what it was begun over: what it left unread is what this
         // cursor leaves, with no position counted and no length tested again
         // (docs/adr/0143).

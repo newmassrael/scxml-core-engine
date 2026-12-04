@@ -163,7 +163,7 @@ pub enum EngineCall {
 }
 
 /// What the runtime applies: the one body that tells an engine what its
-/// endpoint has for it ([`Engine::apply_mesh_call`]), for a top-level
+/// endpoint has for it ([`EngineState::apply_mesh_call`](sce_rust_runtime::EngineState::apply_mesh_call)), for a top-level
 /// machine ([`apply_to`]) and for a child session alike.
 impl From<EngineCall> for MeshCall {
     fn from(call: EngineCall) -> Self {
@@ -1244,7 +1244,7 @@ impl<T, E> Endpoint<T, E> {
 /// An answer carries `_event.origin` `mesh://<source>` and origin type
 /// `sce:mesh-rpc` (§mesh-9.5); a deadline the requester reached itself has
 /// no peer to name, and carries neither. Applied by the engine's own
-/// [`Engine::apply_mesh_call`], the body a child session's calls go through.
+/// [`EngineState::apply_mesh_call`](sce_rust_runtime::EngineState::apply_mesh_call), the body a child session's calls go through.
 ///
 /// An event an instance sent is told beside the person its edge stamped on it
 /// (docs/adr/0116, D3), in the slot the machine's policy holds a person in: the

@@ -22,7 +22,7 @@
 //!
 //! A field may be of any type of the language (docs/adr/0086): a list of any
 //! type, an optional value, a record, nested to any depth. Each is read by
-//! [`PayloadValue`](crate::event_payload::PayloadValue), one value at the path
+//! [`PayloadValue`], one value at the path
 //! that names it, and three combinators walk the constructors that hold other
 //! values, each calling the reader of its part:
 //! [`PayloadValue::list`](crate::event_payload::PayloadValue::list),
@@ -42,7 +42,7 @@
 //!
 //! The sentence is what the delivery's `error.execution` carries. Beside it a
 //! refusal carries what a statechart acts on (docs/adr/0087, section 2.4): a
-//! [`RefusalCode`](crate::event_payload::RefusalCode), the place as a strict RFC 6901 pointer (`/items/2/tags/0`,
+//! [`RefusalCode`], the place as a strict RFC 6901 pointer (`/items/2/tags/0`,
 //! `~` written `~0` and `/` written `~1`, empty for the whole text), and the
 //! bound the value broke. The sentence's path keeps the spelling it always had,
 //! the reference tokens joined by `/` with nothing escaped. A repeated name

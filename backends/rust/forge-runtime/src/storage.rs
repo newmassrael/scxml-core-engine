@@ -16,7 +16,7 @@
 //! field of a codec has a generated tag type, and a profile answers
 //! [`HoldsList`], [`HoldsStr`] or [`HoldsBytes`] for it. A capacity is therefore
 //! a fact about a profile and not a number in the generated tree, so one tree
-//! serves every deployment in a build (docs/adr/0077 §7). [`Heap`] answers for
+//! serves every deployment in a build (docs/adr/0077 §7). `Heap` answers for
 //! every tag. [`Inline`] answers in the generated tree, from the bound the
 //! document states. A deployment is a type of its own that answers the same
 //! way, from a file of its own.
@@ -334,7 +334,7 @@ impl<'f: 'a, 'a, D, Tag> StoresStr<'f, Tag> for Lent<'a, D> {
 /// What the origin IS belongs to the profile, not to this crate: this crate is
 /// `no_std`, takes no position on reference counting, and ships no profile that
 /// uses an origin. A profile implements this trait beside its [`HoldsBytes`] and
-/// [`HoldsStr`] impls; [`Heap`] and [`Inline`] do not — an inline profile has no
+/// [`HoldsStr`] impls; `Heap` and [`Inline`] do not — an inline profile has no
 /// origin to refer to, which is the point of it — and neither impl, nor the
 /// generated output of a document that does not ask, changes.
 ///
@@ -829,7 +829,7 @@ impl<const CAP: usize> SceByteBuf for ArrayBytes<CAP> {
 /// capacity semantics live in one place. The destination profile is inferred
 /// from the field the result is being placed in, which is what lets one
 /// generated body serve every storage profile: on [`Inline`] an over-long
-/// source raises [`CodecError::CapacityExceeded`], on [`Heap`] it cannot fail.
+/// source raises [`CodecError::CapacityExceeded`], on `Heap` it cannot fail.
 ///
 /// The inverse direction (owned→borrowed) is
 /// [`crate::codec::try_project_bounded`], which always targets the borrowed

@@ -315,7 +315,7 @@ impl Member {
 
     /// The epochs whose commit the log names and this host does not hold, among the ones it would use
     /// next (the epoch after its own, or, for a device in no group yet, the epoch of each Welcome it
-    /// holds) and for which it dropped a commit at the limit ([`MAX_CANDIDATES`]) while the log named
+    /// holds) and for which it dropped a commit at the limit (`MAX_CANDIDATES`) while the log named
     /// none. A relay's feed does not give a record twice, so [`Self::advance`] has nothing to do for
     /// these epochs and would stay quiet; [`Self::follow`] reads the relay again from the start, and the
     /// log names the commit by then, so the true one is kept. A commit the relay has not given yet (the

@@ -28,7 +28,7 @@
 //! Where a map keeps its slots and its index is a parameter of its type, its
 //! storage `S` ([`MapStorage`], D4 "Storage"), not a feature of the build.
 //! [`Inline`] holds them in the map, the bound reserved, and never allocates;
-//! [`Heap`], under the crate's `alloc` feature, grows them as the map is
+//! `Heap`, under the crate's `alloc` feature, grows them as the map is
 //! filled, up to what the bound needs and never past it; [`Linear`] holds
 //! the slots in the map and keeps no index, for a small bound, where an index
 //! buys nothing a scan of a few keys does not: such a map hashes no key and
@@ -68,7 +68,7 @@
 //! drawn one; because the map is bounded, the worst a chosen set of keys does to
 //! it until then is make each lookup a scan of its `N` entries. A map in
 //! [`Linear`] storage, built the same way or by `BoundedMap::new`, is all
-//! zero bytes too, and holds nothing for an index. A map in [`Heap`] storage
+//! zero bytes too, and holds nothing for an index. A map in `Heap` storage
 //! is not all zero when empty: a `Vec` that holds nothing holds a dangling
 //! pointer, which is not zero.
 
@@ -552,7 +552,7 @@ fn slot_number(link: u32) -> usize {
 
 /// Where a map keeps its slots and how it finds the slot of a key
 /// (docs/adr/0108, D4 "Storage"), a parameter of its type: [`Inline`], the
-/// bound and a hash index reserved in the map itself; [`Heap`], the slots and
+/// bound and a hash index reserved in the map itself; `Heap`, the slots and
 /// the index grown as the map is filled; [`Linear`], the bound reserved and
 /// no index at all; or, in a run of memory the host lends for the map's life
 /// (docs/adr/0154, D1), [`Lent`], the slots and no index, and
@@ -1880,7 +1880,7 @@ impl<G: Copy, H> MapFound<G, H> {
 /// A map of at most `N` entries, each a key of `K` and a value of `V`, no two
 /// keys alike, in the order each key was first put (docs/adr/0108): the value
 /// of a `map<K, V>[N]`, its slots and its index kept in the storage `S`
-/// ([`Inline`], [`Heap`], [`Linear`], [`Lent`] or [`LentIndexed`]), which
+/// ([`Inline`], `Heap`, [`Linear`], [`Lent`] or [`LentIndexed`]), which
 /// the type always names (docs/adr/0086, section 16.3). See the
 /// [module](self) for how it holds them.
 pub struct BoundedMap<K, V, const N: usize, S: MapStorage> {
@@ -1913,7 +1913,7 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
     /// in `.bss`, not `.data` (see the [module](self)). Its keys then hash
     /// under a key anyone knows until [`Self::reseed`] gives it a drawn one, and
     /// a peer that chooses them can make each lookup a scan of the `N` entries,
-    /// no worse, the map being bounded (docs/adr/0108, D8). In [`Heap`] storage
+    /// no worse, the map being bounded (docs/adr/0108, D8). In `Heap` storage
     /// the empty map is not all zero: its `Vec`s hold a dangling pointer, which
     /// is not zero. In [`Linear`] storage no lookup reads the seed: the map
     /// keeps it only to hand on ([`Self::derived_seed`]). In [`Lent`] and

@@ -21,86 +21,86 @@
 extern crate alloc;
 
 pub mod algorithm;
-/// A write the build proves fits an array, and the bytes it wrote (docs/adr/0065
-/// §4), re-exported from [`codec`].
+// A write the build proves fits an array, and the bytes it wrote (docs/adr/0065
+// §4), re-exported from [`codec`].
 pub mod array_sink;
-/// Lists of at most a bound (docs/adr/0065 §6 R2), re-exported from [`codec`].
+// Lists of at most a bound (docs/adr/0065 §6 R2), re-exported from [`codec`].
 pub mod bounded;
-/// The bounded broadcast log (ADR 0062), 64-bit row: one publisher, any number of
-/// readers, the oldest entry forgotten when full. Its stamps are 64-bit atomics, so
-/// a target without them has no such module, as it has no SCQ; the row for those
-/// is [`broadcast_log_narrow`].
+// The bounded broadcast log (ADR 0062), 64-bit row: one publisher, any number of
+// readers, the oldest entry forgotten when full. Its stamps are 64-bit atomics, so
+// a target without them has no such module, as it has no SCQ; the row for those
+// is [`broadcast_log_narrow`].
 #[cfg(all(target_has_atomic = "64", target_has_atomic = "8"))]
 pub mod broadcast_log;
-/// The bounded broadcast log's one implementation (ADR 0062), generic over the
-/// width of the atomics it keeps its stamps in: the two rows below are its
-/// instantiations. Absent where a pointer is 16 bits, whose cell cannot hold a
-/// word of it.
+// The bounded broadcast log's one implementation (ADR 0062), generic over the
+// width of the atomics it keeps its stamps in: the two rows below are its
+// instantiations. Absent where a pointer is 16 bits, whose cell cannot hold a
+// word of it.
 #[cfg(any(target_pointer_width = "32", target_pointer_width = "64"))]
 pub mod broadcast_log_core;
-/// The bounded broadcast log, narrow row: a 32-bit stamp in pointer-width atomics,
-/// for a target without 64-bit atomics, with loads and stores alone where the
-/// target has no swap (ADR 0062 section 4, "Stamp width").
+// The bounded broadcast log, narrow row: a 32-bit stamp in pointer-width atomics,
+// for a target without 64-bit atomics, with loads and stores alone where the
+// target has no swap (ADR 0062 section 4, "Stamp width").
 #[cfg(any(target_pointer_width = "32", target_pointer_width = "64"))]
 pub mod broadcast_log_narrow;
-/// The containers of a heap node's policy limit (docs/adr/0077 §7), re-exported
-/// from [`codec`].
+// The containers of a heap node's policy limit (docs/adr/0077 §7), re-exported
+// from [`codec`].
 #[cfg(feature = "alloc")]
 pub mod capped;
 pub mod cbor;
-/// The one read of a chain into its list and the one scan of a chain a view
-/// keeps as its bytes, out of line and shared by every chain of one entry type
-/// (docs/adr/0136), re-exported from [`codec`].
+// The one read of a chain into its list and the one scan of a chain a view
+// keeps as its bytes, out of line and shared by every chain of one entry type
+// (docs/adr/0136), re-exported from [`codec`].
 pub mod chain;
 pub mod codec;
-/// The field forms a body outside a build's hot closure reads and writes each
-/// field through, one function out of line for every such field
-/// (docs/adr/0173 decision 3).
+// The field forms a body outside a build's hot closure reads and writes each
+// field through, one function out of line for every such field
+// (docs/adr/0173 decision 3).
 pub mod cold;
 pub mod content_line;
 pub mod filter;
-/// A value printed as the JSON text of its type by one walker over the type's
-/// plan (docs/adr/0185, D3), and, with `grammar-text`, a text read into a value
-/// by the plan of its grammar (docs/adr/0163, D6), with no allocator.
+// A value printed as the JSON text of its type by one walker over the type's
+// plan (docs/adr/0185, D3), and, with `grammar-text`, a text read into a value
+// by the plan of its grammar (docs/adr/0163, D6), with no allocator.
 pub mod grammar;
-/// The library of the graph statements (docs/adr/0165): searches over vertex
-/// numbers, proved against the specification of a graph, with no allocator.
+// The library of the graph statements (docs/adr/0165): searches over vertex
+// numbers, proved against the specification of a graph, with no allocator.
 pub mod graph;
 // The tests of the lists a profile holds a codec's list in, as the runtime
 // writes and projects them, run under Miri.
 #[cfg(test)]
 mod held_list;
 pub mod interpolation;
-/// Lists whose entries say their inputs by a law (docs/adr/0065 §6 R8),
-/// re-exported from [`codec`].
+// Lists whose entries say their inputs by a law (docs/adr/0065 §6 R8),
+// re-exported from [`codec`].
 pub mod law;
 pub mod lookup;
-/// Lists refined by the kind of entry a chain's gate names (docs/adr/0065 §6 R6),
-/// re-exported from [`codec`].
+// Lists refined by the kind of entry a chain's gate names (docs/adr/0065 §6 R6),
+// re-exported from [`codec`].
 pub mod membership;
 pub mod observer;
 pub mod optional;
 pub mod queue;
-/// The reader a generated decode reads one frame through, every read total and
-/// the frame's verdict said once (docs/adr/0128), re-exported from [`codec`].
+// The reader a generated decode reads one frame through, every read total and
+// the frame's verdict said once (docs/adr/0128), re-exported from [`codec`].
 pub mod reader;
-/// A sequence of frames read one record at a time, and the hook a chain's entries
-/// are shown to as they are read (docs/adr/0130), re-exported from [`codec`].
+// A sequence of frames read one record at a time, and the hook a chain's entries
+// are shown to as they are read (docs/adr/0130), re-exported from [`codec`].
 pub mod records;
 pub mod storage;
-/// A codec read and written by one interpreter over the table of its value's
-/// layout (docs/adr/0180), and a chain's rule as data, whose vocabulary is
-/// re-exported from [`codec`].
+// A codec read and written by one interpreter over the table of its value's
+// layout (docs/adr/0180), and a chain's rule as data, whose vocabulary is
+// re-exported from [`codec`].
 pub mod table;
-/// The fence of a text template's untrusted hole (docs/adr/0087, section 3.1):
-/// every marker removed from the value, in place, with no allocator.
+// The fence of a text template's untrusted hole (docs/adr/0087, section 3.1):
+// every marker removed from the value, in place, with no allocator.
 pub mod text_template;
 pub mod timer;
-/// The read of a union's case a test of its tag proved (docs/adr/0092, section
-/// 6.1): the one arm of the other cases, which no run reaches.
+// The read of a union's case a test of its tag proved (docs/adr/0092, section
+// 6.1): the one arm of the other cases, which no run reaches.
 pub mod union_case;
-/// The type of a value as generated code declares it, a constant of no heap: the runtime's
-/// mirror of the build's one value type (docs/adr/0086, section 1).
+// The type of a value as generated code declares it, a constant of no heap: the runtime's
+// mirror of the build's one value type (docs/adr/0086, section 1).
 pub mod value_type;
 pub mod view;
 // The generated views, compiled from where they are committed and run against the

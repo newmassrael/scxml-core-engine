@@ -149,7 +149,7 @@ pub const TYPES: [&str; 30] = [
 pub enum Outcome {
     /// The operation ended: the result record, as the JSON a completion
     /// carries. A failure is such a record whose `error` is a code of the
-    /// operation's closed set ([`failure`]); the machine reads it as a field.
+    /// operation's closed set (`failure`); the machine reads it as a field.
     Done(String),
     /// The host would not start it; the reason, as the JSON `error.execution`
     /// carries.

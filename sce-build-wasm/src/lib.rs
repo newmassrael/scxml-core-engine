@@ -165,7 +165,7 @@ fn documents_named_by_content(scxml_content: &str) -> Result<Vec<String>, String
 }
 
 /// The documents `scxml_content` names beside itself, as a JSON array of paths;
-/// see [`documents_named_by_content`].
+/// see `documents_named_by_content`.
 #[wasm_bindgen]
 pub fn documents_named_by(scxml_content: &str) -> Result<String, JsValue> {
     let named = documents_named_by_content(scxml_content).map_err(|e| JsValue::from_str(&e))?;
@@ -260,8 +260,8 @@ fn lowering_answer(
 }
 
 /// The documents the Interpreter runs for `scxml_content`, or the refusal of
-/// them, as the JSON of [`lowering_answer`]. `siblings_json` is an object of
-/// the documents beside it, by name. See [`lowered_for_interpreter`].
+/// them, as the JSON of `lowering_answer`. `siblings_json` is an object of
+/// the documents beside it, by name. See `lowered_for_interpreter`.
 #[wasm_bindgen]
 pub fn lower_for_interpreter(
     scxml_content: &str,

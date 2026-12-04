@@ -361,7 +361,7 @@ where
 }
 
 /// Write `value`, of a codec whose encode refuses no value, into `sink`: as
-/// [`write`], every value of such a codec having a frame (docs/adr/0065), so
+/// [`write()`], every value of such a codec having a frame (docs/adr/0065), so
 /// the one error is the sink's own, handed back as `K` raised it. What a
 /// generated `encode` of such a codec is one call of, its signature the
 /// printed one's.

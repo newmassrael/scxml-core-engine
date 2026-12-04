@@ -9,7 +9,7 @@
 //! its counts as key-value pairs, and installs nothing. The program that runs it installs the sink:
 //! `sce-relay` writes each record as a line on stderr, which the service manager's journal keeps, and
 //! the peer core's C ABI hands each to the function its host gave (`sce_peer_set_log_sink`). Between
-//! them is the form, written once here ([`line`]): `event=<the record's message>` and then each pair
+//! them is the form, written once here ([`line()`]): `event=<the record's message>` and then each pair
 //! as `key=value`, a value in quotes when it would split the line ([`word`]), so that a line is read
 //! back by splitting it wherever it was written.
 //!
@@ -104,7 +104,7 @@ pub fn list_digest(list: &str) -> String {
 const OWN_TARGET: &str = "sce_";
 
 /// Whether a sink that keeps records at `most` and the levels before it keeps the record `metadata`
-/// describes. A record of this workspace is kept at `most`, since its form ([`line`]) names nothing
+/// describes. A record of this workspace is kept at `most`, since its form ([`line()`]) names nothing
 /// secret. A record of another crate the image links (the WebSocket, TLS and MLS libraries, the
 /// runtime) is kept only at `warn` and `error`, and only when `most` keeps those: their `debug` and
 /// `trace` are written for their own authors and are bound by no rule of this module, and they were
@@ -144,7 +144,7 @@ macro_rules! refused {
 }
 pub(crate) use refused;
 
-/// A sink that keeps each record, as [`line`] writes it, for the thread that logged it: what a test
+/// A sink that keeps each record, as [`line()`] writes it, for the thread that logged it: what a test
 /// of what this workspace logs installs, so that tests running at once on their own threads read
 /// their own records. The relay, the driver and the peer core log on the thread that calls them.
 pub mod capture {

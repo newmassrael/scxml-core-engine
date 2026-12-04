@@ -568,7 +568,7 @@ fn decode_zint_whole(b: &[u8; ZINT_MAX_BYTES]) -> (u64, usize) {
 ///
 /// The one decode of every ZInt, of every length and width, for the cursor's
 /// and the frame reader's reads alike (docs/adr/0130), written once and held
-/// inside [`SceCursor::read_vle_inner`], the one out-of-line ZInt read of the program, so
+/// inside `SceCursor::read_vle_inner`, the one out-of-line ZInt read of the program, so
 /// its answer is not handed back through memory (docs/adr/0138, fourth and
 /// fifth amendments). No field holds a read of its own.
 #[inline(always)]
@@ -616,7 +616,7 @@ pub(crate) fn read_zint_short(rest: &mut &[u8]) -> Option<u64> {
 }
 
 /// The cursor's ZInt read's answer as a `Result`: its value, or its refusal
-/// (see [`SceCursor::read_vle_inner`]). Held where it is called, so the pair
+/// (see `SceCursor::read_vle_inner`). Held where it is called, so the pair
 /// stays in the registers it came back in.
 #[inline(always)]
 pub(crate) fn vle_answer((value, refused): (u64, Option<CodecError>)) -> Result<u64, CodecError> {
@@ -855,7 +855,7 @@ pub trait SceSink {
     }
 
     /// Append `value` as a base-128 VLE of `max_bits` payload width.
-    /// The write-side counterpart of [`SceCursor::read_vle_inner`]: the
+    /// The write-side counterpart of `SceCursor::read_vle_inner`: the
     /// leading bytes carry 7 data bits with bit 7 as the continuation
     /// flag, and the final byte (after at most `VLE_LEN - 1`
     /// continuation bytes) carries a full 8 data bits with no flag, so a
