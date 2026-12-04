@@ -4,8 +4,8 @@
      while it is narrower than three and keeps its width as `due`; `swap`
      takes the union `other`, which is late by five, whole; `look` reads the
      field of the late case where its tag proves it; `count` reads `due`, or
-     nothing where it is absent. So `days` is never above five, and no
-     statement fails. -->
+     nothing where it is absent. So `days`, which the machine publishes,
+     is never above five, and no statement fails. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="static_shapes" initial="shaping">
   <sce:import kind="event-schema" src="static_shapes_panel.scxml" as="Panel"/>
@@ -25,7 +25,7 @@
       <sce:set name="last" expr="5"/>
     </data>
     <data id="due" sce:type="optional&lt;uint8&gt;" expr="null"/>
-    <data id="days" sce:type="uint8" expr="0"/>
+    <data id="days" sce:type="uint8" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="shaping">
     <transition event="grow" cond="panel.width &lt; 3" type="internal">

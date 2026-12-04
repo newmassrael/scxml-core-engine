@@ -674,11 +674,27 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         }
     }
 
-    let readable: BTreeSet<String> = documents
-        .machine
-        .model
+    // docs/adr/0115, D15: a property reads what the machine's user sees: a
+    // variable a reader is generated for, and in a `sce-static` statechart,
+    // whose variables are fields of the machine and have no reader, one it
+    // publishes.
+    let statechart = &documents.machine.model;
+    let static_data = statechart.datamodel == crate::model::Datamodel::SceStatic;
+    let readable: BTreeSet<String> = statechart
         .readable_variables
         .iter()
+        .chain(
+            statechart
+                .variables
+                .iter()
+                .chain(
+                    statechart
+                        .states
+                        .values()
+                        .flat_map(|state| state.datamodel.iter()),
+                )
+                .filter(|variable| static_data && variable.is_published()),
+        )
         .map(|variable| variable.id.clone())
         .collect();
     let world = World {

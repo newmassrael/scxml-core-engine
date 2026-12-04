@@ -1880,6 +1880,13 @@ impl Variable {
         self.direction == Some(crate::forge::model::Direction::In)
     }
 
+    /// Whether a `sce-static` statechart publishes this variable
+    /// (`sce:direction="out"`): a value its host reads, which is what the
+    /// machine's user sees of its state.
+    pub fn is_published(&self) -> bool {
+        self.direction == Some(crate::forge::model::Direction::Out)
+    }
+
     /// A list, text or byte string variable's bound: the most elements, or
     /// UTF-8 bytes, it ever holds, on every backend, at the number the build
     /// gave its limit name. An append or an assignment past it is an execution
