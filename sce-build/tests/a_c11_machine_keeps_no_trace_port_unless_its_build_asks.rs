@@ -9,7 +9,10 @@
 // lies inside a region the preprocessor keeps only when the switch is on: removing
 // those regions removes the port entirely, and the rest of the output never
 // depended on it. And a machine that asks tells every kind of step: each one the
-// port opens, it closes and hands the host.
+// port opens, it closes and hands the host. A document of the compiled class is
+// printed twice in one source, as the machine over its tables and as the walk of
+// its own transitions below it (docs/adr/0168), and each form opens, closes and
+// tells its steps on its own.
 //
 // This reads the generated text rather than compiling it, so it runs on a host with
 // no C toolchain. That the machine builds and runs both ways is the C11 lane's: the
@@ -156,10 +159,26 @@ fn every_line_naming_the_port_is_kept_only_when_the_build_asks() {
     }
 }
 
-#[test]
-fn every_kind_of_step_is_opened_and_each_step_opened_is_closed() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (_, source) = generated(dir.path());
+/// The banner the walk printed below the tables' machine opens with
+/// (`c/compiled_walk.jinja2`): a document of the compiled class is printed a
+/// second time as a walk of its own transitions over the same struct, which
+/// runs the same main event loop, included again under the walk's names
+/// (docs/adr/0168, "C11, as built"). So the source holds each step's
+/// opening once per form, and each form is judged on its own.
+const WALK: &str = "docs/adr/0168: the walk printed as the document's own transitions";
+
+/// The generated source split into its two forms: the machine that walks its
+/// tables, and the walk printed below it.
+fn forms(source: &str) -> (&str, &str) {
+    let at = source.find(WALK).unwrap_or_else(|| {
+        panic!("the document is of the compiled class, so it is printed as a walk too:\n{source}")
+    });
+    source.split_at(at)
+}
+
+/// Each kind of step is opened at one place of `form` and only there, and each
+/// place that opens one closes it and hands it to the host.
+fn opens_and_closes_every_kind_of_step(form: &str, which: &str) {
     for kind in [
         "SCE_TRACE_START",
         "SCE_TRACE_EVENTLESS",
@@ -168,37 +187,72 @@ fn every_kind_of_step_is_opened_and_each_step_opened_is_closed() {
         "SCE_TRACE_STOP",
     ] {
         assert_eq!(
-            source
-                .lines()
+            form.lines()
                 .filter(|line| line.contains("sce_trace_begin(") && line.contains(kind))
                 .count(),
             1,
-            "one place opens a step of {kind}:\n{source}"
+            "one place of {which} opens a step of {kind}:\n{form}"
         );
     }
     assert_eq!(
-        lines_with(&source, "sce_trace_begin("),
+        lines_with(form, "sce_trace_begin("),
         5,
-        "a step is opened only where Appendix D begins one"
+        "a step is opened in {which} only where Appendix D begins one"
     );
     assert_eq!(
-        lines_with(&source, "trace_port_end(sm);"),
+        lines_with(form, "trace_port_end(sm);"),
         5,
-        "each place that opens a step closes it and hands it to the host"
+        "each place of {which} that opens a step closes it and hands it to the host"
     );
     assert_eq!(
-        lines_with(&source, "sce_trace_exited("),
+        lines_with(form, "sce_trace_fired("),
+        1,
+        "a transition is told where {which} takes its set"
+    );
+}
+
+#[test]
+fn every_kind_of_step_is_opened_and_each_step_opened_is_closed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, source) = generated(dir.path());
+    let (tables, walk) = forms(&source);
+    opens_and_closes_every_kind_of_step(tables, "the machine over its tables");
+    opens_and_closes_every_kind_of_step(walk, "the printed walk");
+    assert_eq!(
+        lines_with(tables, "sce_trace_exited("),
         2,
         "a state is told exited where a microstep exits it and where the interpreter's exit does"
     );
     assert_eq!(
-        lines_with(&source, "sce_trace_entered("),
+        lines_with(tables, "sce_trace_entered("),
         1,
         "a state is told entered where every entry enters it"
     );
-    assert_eq!(
-        lines_with(&source, "sce_trace_fired("),
-        1,
-        "a transition is told where the microstep takes its set"
-    );
+}
+
+#[test]
+fn the_printed_walk_tells_each_state_it_exits_and_enters() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, source) = generated(dir.path());
+    let (_, walk) = forms(&source);
+    // The walk prints the states each transition exits and enters, so it tells
+    // each one by name, where the machine over its tables tells whichever state
+    // its loop reaches.
+    let told = |hook: &str, state: &str| {
+        let name = format!("traced_state_name(TRACED_STATE_{state}))");
+        walk.lines()
+            .any(|line| line.contains(hook) && line.contains(&name))
+    };
+    for state in ["IDLE", "BUSY", "READY"] {
+        assert!(
+            told("sce_trace_exited(", state),
+            "the walk tells {state} exited where a transition leaves it:\n{walk}"
+        );
+    }
+    for state in ["IDLE", "BUSY", "READY", "DONE"] {
+        assert!(
+            told("sce_trace_entered(", state),
+            "the walk tells {state} entered where a transition enters it:\n{walk}"
+        );
+    }
 }
