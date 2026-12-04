@@ -17,6 +17,12 @@ repository.workspace = true
 authors.workspace = true
 description = "SCXML code generator for sce-rust-runtime (build.rs helper)"
 
+# The generator's crate is read by its own developers, so the rustdoc gate
+# (scripts/gates/rustdoc-links.sh) documents it with its private items, and
+# its docs link to them (src/lib.rs allows rustdoc::private_intra_doc_links).
+[package.metadata.sce]
+document-private-items = true
+
 [dependencies]
 # XML parsing — read-only DOM, zero-copy, fast
 roxmltree = "0.20"

@@ -28,11 +28,12 @@
 # Doc links are kept profile-stable: a target that only some profiles compile
 # is a plain code span, not a link.
 #
-# sce-build is the one library left out. It is the generator's crate, read by
-# its own binaries, and its docs fail on links to its private items and on
-# module docs it states twice; the files that carry most of them are being
-# changed by work in flight, so its round follows that work. It is named here,
-# and only here, so the exclusion is a line someone must delete.
+# A library whose readers are its own developers, as the generator's crate
+# sce-build is, says so in `[package.metadata.sce] document-private-items`:
+# it is documented with its private items in every profile, so its docs may
+# link to them (its lib.rs allows `rustdoc::private_intra_doc_links`), and
+# its largest profile is all of its features, which hold every feature the
+# members that depend on it ask of it.
 #
 # The registry maps this gate to doc-check.yml. Under the numbered stage
 # table it was mapped to sce-rust-runtime-no-std.yml instead, while this
@@ -42,11 +43,10 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-excluded=(sce-build)
-
-# `name<TAB>features<TAB>default<TAB>fewest` for every workspace library: how
-# many features it declares besides `default`, the ones `default` turns on
-# and the fewest it builds with, each list comma-separated.
+# `name<TAB>features<TAB>default<TAB>fewest<TAB>private` for every workspace
+# library: how many features it declares besides `default`, the ones
+# `default` turns on and the fewest it builds with, each list
+# comma-separated, and 1 when it is documented with its private items.
 libraries="$(cargo metadata --no-deps --format-version 1 | python3 -I -c '
 import json, sys
 metadata = json.load(sys.stdin)
@@ -57,18 +57,23 @@ for package in metadata["packages"]:
     if not any("lib" in kind for target in package["targets"] for kind in target["kind"]):
         continue
     features = package["features"]
-    fewest = ((package.get("metadata") or {}).get("sce") or {}).get("fewest-features", [])
-    print("%s\t%d\t%s\t%s" % (package["name"], len([f for f in features if f != "default"]),
-                               ",".join(sorted(features.get("default", []))), ",".join(sorted(fewest))))
+    sce = (package.get("metadata") or {}).get("sce") or {}
+    fewest = sce.get("fewest-features", [])
+    private = 1 if sce.get("document-private-items", False) else 0
+    print("%s\t%d\t%s\t%s\t%d" % (package["name"], len([f for f in features if f != "default"]),
+                                   ",".join(sorted(features.get("default", []))), ",".join(sorted(fewest)),
+                                   private))
 ')" || sce_gate_fail "cargo metadata did not list the workspace"
 [[ -n "$libraries" ]] || sce_gate_fail "cargo metadata listed no workspace library"
 
+# The libraries documented with their private items leave the unified run,
+# which documents public items only, and take their own largest profile.
 exclude_args=()
-for name in "${excluded[@]}"; do
-    grep -q "^$name"$'\t' <<<"$libraries" \
-        || sce_gate_fail "$name is excluded here but is no workspace library: delete it from \`excluded\`"
-    exclude_args+=(--exclude "$name")
-done
+while IFS=$'\t' read -r name _ _ _ private; do
+    if (( private )); then
+        exclude_args+=(--exclude "$name")
+    fi
+done <<<"$libraries"
 
 failed=()
 
@@ -76,16 +81,24 @@ sce_gate_step "the workspace, its features unified"
 sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc --workspace "${exclude_args[@]}" --no-deps --lib --keep-going \
     || failed+=("the workspace, its features unified")
 
-while IFS=$'\t' read -r name features defaults fewest; do
+while IFS=$'\t' read -r name features defaults fewest private; do
+    private_args=()
+    if (( private )); then
+        private_args=(--document-private-items)
+        sce_gate_step "$name alone, all its features, with its private items"
+        sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib \
+            "${private_args[@]}" --all-features \
+            || failed+=("$name, all its features")
+    fi
     (( features > 0 )) || continue
-    [[ " ${excluded[*]} " == *" $name "* ]] && continue
     sce_gate_step "$name alone, its default features"
     sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib \
+        "${private_args[@]}" \
         || failed+=("$name, its default features")
     [[ "$fewest" != "$defaults" ]] || continue
     sce_gate_step "$name alone, the fewest features it builds with (${fewest:-none})"
     sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib --no-default-features \
-        ${fewest:+--features "$fewest"} \
+        "${private_args[@]}" ${fewest:+--features "$fewest"} \
         || failed+=("$name, the fewest features (${fewest:-none})")
 done <<<"$libraries"
 
