@@ -6699,7 +6699,7 @@ mod tests {
         <sce:import kind="event-schema" src="schema_take_duplicate.scxml" as="Duplicate"/>
         <sce:import kind="union" src="union_take_result.scxml" as="TakeResult"/>
         <datamodel>
-            <data id="box" sce:type="record:Rect">
+            <data id="panel" sce:type="record:Rect">
                 <sce:set name="width" expr="1"/>
                 <sce:set name="height" expr="2"/>
             </data>
@@ -6712,7 +6712,7 @@ mod tests {
         </datamodel>
         <state id="a">
             <transition event="grow" type="internal">
-                <assign location="box.width" expr="box.width + 1"/>
+                <assign location="panel.width" expr="panel.width + 1"/>
             </transition>
             <transition event="plan" type="internal">
                 <assign location="due" expr="7"/>
@@ -6756,26 +6756,26 @@ mod tests {
                    VariantTag(data.took) = \"Case_duplicate\" -> \"duplicate\" [] \
                    VariantTag(data.took) = \"Case_no__room\" -> \"no_room\")";
         for expected in [
-            "DocData0 == [box |-> [width |-> 0, height |-> 0], took |-> \
+            "DocData0 == [panel |-> [width |-> 0, height |-> 0], took |-> \
              Variant(\"Case_taken\", UNIT), due |-> Absent, days |-> 0]"
                 .to_string(),
-            "Unchanged([data EXCEPT !.box = [width |-> 1, height |-> 2]])".to_string(),
+            "Unchanged([data EXCEPT !.panel = [width |-> 1, height |-> 2]])".to_string(),
             " EXCEPT !.took = Variant(\"Case_duplicate\", [last |-> 3])])".to_string(),
             " EXCEPT !.due = Absent])".to_string(),
-            "@typeAlias: data = {box: {height: Int, width: Int}, took: Case_taken(UNIT) | \
+            "@typeAlias: data = {panel: {height: Int, width: Int}, took: Case_taken(UNIT) | \
              Case_duplicate({last: Int}) | Case_no__room(UNIT), due: Absent(UNIT) | \
              Present(Int), days: Int};"
                 .to_string(),
-            "DocDataOK(d) == (InWidth(\"uint16\", d.box.width) /\\ InWidth(\"uint16\", \
-             d.box.height)) /\\ (VariantTag(d.took) \\in {\"Case_taken\", \"Case_duplicate\", \
+            "DocDataOK(d) == (InWidth(\"uint16\", d.panel.width) /\\ InWidth(\"uint16\", \
+             d.panel.height)) /\\ (VariantTag(d.took) \\in {\"Case_taken\", \"Case_duplicate\", \
              \"Case_no__room\"} /\\ (VariantTag(d.took) = \"Case_duplicate\" => \
              (InWidth(\"uint64\", VariantGetUnsafe(\"Case_duplicate\", d.took).last)))) /\\ \
              (IsPresent(d.due) => InWidth(\"uint8\", VariantGetUnsafe(\"Present\", d.due))) \
              /\\ InWidth(\"uint8\", d.days)"
                 .to_string(),
             // A field of a record is written in place, its record kept.
-            "Computed(data, Add(\"uint16\", data.box.width, 1), LAMBDA DocGot".to_string(),
-            ": Unchanged([data EXCEPT !.box = [data.box EXCEPT !.width = DocGot".to_string(),
+            "Computed(data, Add(\"uint16\", data.panel.width, 1), LAMBDA DocGot".to_string(),
+            ": Unchanged([data EXCEPT !.panel = [data.panel EXCEPT !.width = DocGot".to_string(),
             "Unchanged([data EXCEPT !.due = Present(7)])".to_string(),
             format!("Ok(({tag} = \"duplicate\"))"),
             // The case's field, read and written where the test proves it.

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The record `static_shapes.scxml` holds as its box (docs/adr/0156, D17):
+<!-- The record `static_shapes.scxml` holds as its panel (docs/adr/0156, D17):
      two fields of one width. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="event-schema"
-       name="static_shapes_box"
-       sce:event-name="shapes.box">
+       name="static_shapes_panel"
+       sce:event-name="shapes.panel">
   <datamodel>
     <data id="width" sce:type="uint8" sce:direction="in"/>
     <data id="height" sce:type="uint8" sce:direction="in"/>
