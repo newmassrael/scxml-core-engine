@@ -2281,6 +2281,12 @@ const ENVIRONMENT_NO_PLAN_DEPENDS_ON: &[(&str, &str)] = &[
         "the instance of that server the project's actions are kept under; a plan asks \
          no cache",
     ),
+    (
+        "SCE_DISCHARGE_CACHE",
+        "the root of the store a formal judge keeps its discharges in \
+         (`formal::discharge::Store::local`), read only by `sce-codegen formal`, which \
+         `--plan` refuses (`plan_refusal`); a plan judges no proof",
+    ),
 ];
 
 /// Every `SCE_` environment variable the generator's sources read: a name
