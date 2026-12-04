@@ -453,8 +453,56 @@ pub fn parse_forge_with_imports(
     content: &str,
     label: DocumentLabel<'_>,
 ) -> Result<Option<ParsedForge>, Located<ForgeError>> {
-    parse_forge_with_imports_and_plugin(content, label, &[])
+    parsed_once(content, label, || {
+        parse_forge_with_imports_and_plugin(content, label, &[])
+    })
 }
+
+/// What `parse` returns for `content` under `label`, parsed once per thread.
+///
+/// A parse is a function of the text and its label alone: the schema it is
+/// validated against and the registry it reads are fixed for a process. So
+/// a document read again, by any of the walks that read a statechart's
+/// imports, is answered by its first parse. Each of those walks reads every
+/// document it reaches, and one generation runs many of them, so without
+/// this a document was parsed hundreds of times in one run (sce-licensing
+/// claim 20). The text is part of the key, so an answer is never stale. A
+/// refusal is not kept: it ends the run that meets it, and its diagnostics
+/// are made by the parse that reports them. The memo is cleared when it
+/// holds [`PARSE_MEMO_ENTRIES`] documents, which bounds it for a process
+/// that reads many texts.
+fn parsed_once(
+    content: &str,
+    label: DocumentLabel<'_>,
+    parse: impl FnOnce() -> Result<Option<ParsedForge>, Located<ForgeError>>,
+) -> Result<Option<ParsedForge>, Located<ForgeError>> {
+    type Key = (String, String, String);
+    thread_local! {
+        static PARSED: std::cell::RefCell<std::collections::HashMap<Key, Option<ParsedForge>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let key: Key = (
+        label.identifier.to_string(),
+        label.diagnostic_label.to_string(),
+        content.to_string(),
+    );
+    if let Some(parsed) = PARSED.with(|memo| memo.borrow().get(&key).cloned()) {
+        return Ok(parsed);
+    }
+    let parsed = parse()?;
+    PARSED.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.len() >= PARSE_MEMO_ENTRIES {
+            memo.clear();
+        }
+        memo.insert(key, parsed.clone());
+    });
+    Ok(parsed)
+}
+
+/// The most documents [`parsed_once`] keeps per thread: far more than the
+/// closure of any statechart's imports, so one generation never clears it.
+const PARSE_MEMO_ENTRIES: usize = 16_384;
 
 /// Plugin-aware variant of [`parse_forge_with_imports`] (deploy-yaml
 /// plugin consumer). Validates `<sce:extern>` declarations against the
