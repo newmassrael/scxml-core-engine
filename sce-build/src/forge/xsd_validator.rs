@@ -208,9 +208,8 @@ pub fn find_schema_path() -> Result<Option<PathBuf>, String> {
 }
 
 /// Cache the resolved schema path so we resolve filesystem paths once per
-/// process instead of on every parse call. The validation context itself
-/// is rebuilt per-call because libxml's `SchemaValidationContext` holds
-/// raw FFI pointers and is not `Sync`.
+/// process instead of on every parse call. The schema it names is compiled
+/// once per thread ([`with_compiled_schema`]).
 #[cfg(feature = "xsd")]
 fn cached_schema_path() -> Result<Option<&'static Path>, &'static str> {
     static SCHEMA_PATH: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
@@ -253,14 +252,65 @@ pub fn validate(xml_text: &str, source_label: &str, schema_path: &Path) -> Resul
         }],
     })?;
 
-    let mut schema_parser = SchemaParserContext::from_file(schema_path_str);
-    let mut schema_ctx =
-        SchemaValidationContext::from_parser(&mut schema_parser).map_err(|errs| XsdErrors {
+    with_compiled_schema(schema_path_str, |compiled| {
+        let schema_ctx = compiled.map_err(|diagnostics| XsdErrors {
             source_label: source_label.to_string(),
-            diagnostics: errs.into_iter().map(|e| format_error(&e)).collect(),
+            diagnostics: diagnostics.to_vec(),
         })?;
+        // A validation that passes may still have logged warnings: each
+        // document is judged by what its own validation logs.
+        schema_ctx.drain_errors();
+        validate_compiled(schema_ctx, &doc, xml_text, source_label)
+    })
+}
 
-    schema_ctx.validate_document(&doc).map_err(|errs| {
+/// Run `use_it` with the schema at `schema_path` compiled into a validation
+/// context, or with the diagnostics its compilation refused it with.
+///
+/// The schema is compiled once per thread and path, and every document the
+/// thread validates is checked against that one context. Compiling it is
+/// most of what a validation costs (it parses both schema files and builds
+/// their automata), and one generation validates each document it imports,
+/// so compiling it per document made a run's time grow with its imports
+/// (sce-licensing claim 20: 9200 compilations for one `generate`). libxml2
+/// resets a validation context at the start of each `xmlSchemaValidateDoc`,
+/// so a context serves any number of documents. It is held per thread
+/// because libxml's `SchemaValidationContext` holds raw FFI pointers and is
+/// neither `Send` nor `Sync`.
+#[cfg(feature = "xsd")]
+fn with_compiled_schema<R>(
+    schema_path: &str,
+    use_it: impl FnOnce(Result<&mut SchemaValidationContext, &[XsdDiag]>) -> R,
+) -> R {
+    type Compiled = Result<SchemaValidationContext, Vec<XsdDiag>>;
+    thread_local! {
+        static COMPILED: std::cell::RefCell<std::collections::HashMap<String, Compiled>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    COMPILED.with(|compiled| {
+        let mut compiled = compiled.borrow_mut();
+        let entry = compiled.entry(schema_path.to_string()).or_insert_with(|| {
+            let mut schema_parser = SchemaParserContext::from_file(schema_path);
+            SchemaValidationContext::from_parser(&mut schema_parser)
+                .map_err(|errs| errs.iter().map(format_error).collect())
+        });
+        match entry {
+            Ok(context) => use_it(Ok(context)),
+            Err(diagnostics) => use_it(Err(diagnostics)),
+        }
+    })
+}
+
+/// `doc`, parsed from `xml_text`, judged by the compiled `schema_ctx`
+/// ([`validate`]).
+#[cfg(feature = "xsd")]
+fn validate_compiled(
+    schema_ctx: &mut SchemaValidationContext,
+    doc: &libxml::tree::Document,
+    xml_text: &str,
+    source_label: &str,
+) -> Result<(), XsdErrors> {
+    schema_ctx.validate_document(doc).map_err(|errs| {
         // The text libxml2 validated, read again for where each violation
         // was written. A text this reader refuses keeps libxml2's rows.
         let written = roxmltree::Document::parse(xml_text).ok();
