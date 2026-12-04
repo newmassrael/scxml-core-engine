@@ -1034,6 +1034,7 @@ impl Shape for Endmark {
         // is the depth those lines sit at, which is how a line says
         // which blocks it has left.
         let mut open: Vec<Word> = Vec::new();
+        let markers = Markers::new(lexicon);
         let close = |out: &mut String, w: Word, depth: usize| {
             let _ = writeln!(
                 out,
@@ -1070,20 +1071,28 @@ impl Shape for Endmark {
                 let spelling = (lexicon.word)(*w);
                 let full = join_parts(node, lexicon, false);
                 let rest = &full[spelling.len()..];
-                let _ = writeln!(
-                    out,
-                    "{}{spelling} {}{rest}",
-                    "  ".repeat(node.depth),
-                    (lexicon.word)(Word::Begin)
-                );
+                let line = format!("{spelling} {}{rest}", markers.begin);
+                if markers.opened(&line) != Some(*w) {
+                    return Err(Refusal {
+                        shape: "endmark",
+                        why: format!("`{line}`, which reads back as another word's open"),
+                    });
+                }
+                let _ = writeln!(out, "{}{line}", "  ".repeat(node.depth));
                 open.push(*w);
             } else {
-                let _ = writeln!(
-                    out,
-                    "{}{}",
-                    "  ".repeat(node.depth),
-                    join_parts(node, lexicon, false)
-                );
+                // ⚠ A value is free text, so a line can spell a marker:
+                // `log end` logs the text `end`, and `raise beginning`
+                // starts with `raise begin`. The reader would close or
+                // open a block there, so the page is refused instead.
+                let line = join_parts(node, lexicon, false);
+                if let Some(read) = markers.misread(line.trim_start_matches(' ')) {
+                    return Err(Refusal {
+                        shape: "endmark",
+                        why: format!("`{line}`, which reads back as {read}"),
+                    });
+                }
+                let _ = writeln!(out, "{}{line}", "  ".repeat(node.depth));
             }
         }
         while let Some(w) = open.pop() {
@@ -1098,8 +1107,8 @@ impl Shape for Endmark {
     /// that names a word no open is waiting for is a page this shape
     /// did not write, and it is refused rather than guessed at.
     fn normalise(&self, page: &str, lexicon: &Lexicon) -> Result<String, Refusal> {
-        let begin = (lexicon.word)(Word::Begin);
-        let end = (lexicon.word)(Word::End);
+        let markers = Markers::new(lexicon);
+        let begin = markers.begin;
         // ⚠ Longest spelling first, and matched as a STRING rather
         // than by counting tokens. A word may be spelled with a space
         // — `on entry` is — so "the second token is the open marker"
@@ -1107,9 +1116,7 @@ impl Shape for Endmark {
         // followed then arrived with nothing open. The same hazard the
         // word substitution already handles by sorting; this is its
         // structural half, and leaving one fixed and the other naive
-        // is how a defect grows a second face.
-        let mut words: Vec<Word> = Word::ALL.to_vec();
-        words.sort_by_key(|&w| std::cmp::Reverse((lexicon.word)(w).len()));
+        // is how a defect grows a second face. `Markers` holds the order.
 
         let mut out = String::new();
         let mut depth = 0usize;
@@ -1120,14 +1127,8 @@ impl Shape for Endmark {
             // depth from content lines so any spaces in a value survive.
             let marker = line.trim_start_matches(' ');
             let content = line.strip_prefix(&"  ".repeat(depth)).unwrap_or(line);
-            let opened = words
-                .iter()
-                .copied()
-                .find(|&w| content.starts_with(&format!("{} {begin}", (lexicon.word)(w))));
-            let closed = words
-                .iter()
-                .copied()
-                .find(|&w| marker == format!("{} {end}", (lexicon.word)(w)));
+            let opened = markers.opened(content);
+            let closed = markers.closed(marker);
 
             if let Some(w) = closed {
                 let _ = w;
@@ -1164,6 +1165,60 @@ impl Shape for Endmark {
             });
         }
         Ok(out)
+    }
+}
+
+/// How `endmark` reads its markers off a written line, for both of its
+/// halves: `normalise` reads a page by it, and `write` refuses a line
+/// that it would read as a marker the writer did not put there.
+///
+/// ⚠ One reading, not two. A writer that checked its lines with a
+/// predicate of its own would agree with the reader only until one of
+/// them changed.
+struct Markers<'l> {
+    lexicon: &'l Lexicon,
+    /// Every word, longest spelling first (see `normalise`).
+    words: Vec<Word>,
+    begin: &'static str,
+    end: &'static str,
+}
+
+impl<'l> Markers<'l> {
+    fn new(lexicon: &'l Lexicon) -> Self {
+        let mut words: Vec<Word> = Word::ALL.to_vec();
+        words.sort_by_key(|&w| std::cmp::Reverse((lexicon.word)(w).len()));
+        Markers {
+            lexicon,
+            words,
+            begin: (lexicon.word)(Word::Begin),
+            end: (lexicon.word)(Word::End),
+        }
+    }
+
+    /// The word whose block `line`, taken without its indentation, opens.
+    fn opened(&self, line: &str) -> Option<Word> {
+        self.words
+            .iter()
+            .copied()
+            .find(|&w| line.starts_with(&format!("{} {}", (self.lexicon.word)(w), self.begin)))
+    }
+
+    /// The word whose block `line`, taken without its indentation, closes.
+    fn closed(&self, line: &str) -> Option<Word> {
+        self.words
+            .iter()
+            .copied()
+            .find(|&w| line == format!("{} {}", (self.lexicon.word)(w), self.end))
+    }
+
+    /// Whether `line`, written as a line that opens no block, would read
+    /// back as one that opens or closes a block.
+    fn misread(&self, line: &str) -> Option<String> {
+        if let Some(w) = self.closed(line) {
+            return Some(format!("the close of a `{}` block", (self.lexicon.word)(w)));
+        }
+        self.opened(line)
+            .map(|w| format!("the open of a `{}` block", (self.lexicon.word)(w)))
     }
 }
 
@@ -1850,6 +1905,34 @@ mod tests {
             refused.why.contains("something:"),
             "the refusal names the line: {}",
             refused.why
+        );
+    }
+
+    /// ⚠ A value that spells a marker. The reader would end the block
+    /// at `log end` or open one at `log beginning`, so the writer
+    /// refuses both lines and names them.
+    #[test]
+    fn endmark_refuses_a_line_that_reads_back_as_a_marker() {
+        for (value, read) in [("end", "the close"), ("beginning", "the open")] {
+            let nodes = vec![Node {
+                depth: 0,
+                parts: vec![Part::Word(Word::Log), Part::Text(value.into())],
+            }];
+            let refused = Endmark.write(&nodes, &EN).unwrap_err();
+            assert_eq!("endmark", refused.shape);
+            assert!(
+                refused.why.contains(&format!("log {value}")) && refused.why.contains(read),
+                "the refusal names the line and what it reads as: {}",
+                refused.why
+            );
+        }
+        let nodes = vec![Node {
+            depth: 0,
+            parts: vec![Part::Word(Word::Log), Part::Text("종료".into())],
+        }];
+        assert!(
+            Endmark.write(&nodes, &KO).is_err(),
+            "출력 종료 closes a block"
         );
     }
 
