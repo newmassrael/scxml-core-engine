@@ -163,6 +163,7 @@ IsText(t, n) == (\A i \in DOMAIN t : IsScalar(t[i])) /\ TextSize(t) <= n
 (*
   @typeAlias: timeReading = {at: Str, unit: Int, msLen: Int, msOrder: Int,
                              sLen: Int, sOrder: Int, frac: Int};
+  @typeAlias: millisReading = {at: Str, unit: Int, whole: Int, frac: Int, digits: Int};
 *)
 ValuesTypes == TRUE
 
@@ -276,6 +277,50 @@ DecimalText(n) ==
 \* reads it. A negative count spells a minus sign first, which is no time.
 \* @type: (Int, Seq(Int)) => Bool;
 CountIsTime(n, unit) == n >= 0 /\ IsDuration(DecimalText(n) \o unit)
+
+\* The milliseconds of the time t (IsDuration) as every lane counts them
+\* (tests/durations/css2_time.json): its whole digits, and of seconds the
+\* first three digits of its fraction, the rest of a fraction dropped. It is
+\* read a code point at a time, as TimeRead reads it, and a count past cap
+\* is read as cap + 1, so no count past TLC's integers is formed where cap
+\* is below a tenth of them.
+\* @type: (Seq(Int), Int) => Int;
+MillisUpTo(t, cap) ==
+    LET \* @type: Int => Int;
+        CappedAt(n) == IF n > cap THEN cap + 1 ELSE n
+        \* @type: ($millisReading, Int) => $millisReading;
+        MillisRead(r, c) ==
+            CASE IsDigit(c) /\ r.at \in {"lead", "whole"} ->
+                     [r EXCEPT !.at = "whole", !.whole = CappedAt(r.whole * 10 + (c - 48))]
+              [] IsDigit(c) /\ r.at = "fraction" ->
+                     IF r.digits < 3
+                     THEN [r EXCEPT !.frac = r.frac * 10 + (c - 48), !.digits = r.digits + 1]
+                     ELSE r
+              [] c = 46 -> [r EXCEPT !.at = "fraction"]
+              [] c \in {77, 109} -> [r EXCEPT !.at = "m"]
+              [] c \in {83, 115} -> [r EXCEPT !.at = "unit", !.unit = IF r.at = "m" THEN 1 ELSE 1000]
+              [] OTHER -> r
+        millisRead ==
+            ApaFoldSeqLeft(MillisRead,
+                           [at |-> "lead", unit |-> 0, whole |-> 0, frac |-> 0, digits |-> 0],
+                           t)
+        thousandths ==
+            millisRead.frac * (IF millisRead.digits = 1 THEN 100
+                               ELSE IF millisRead.digits = 2 THEN 10 ELSE 1)
+    IN IF millisRead.unit = 1 THEN millisRead.whole
+       ELSE IF millisRead.whole > cap \div 1000 THEN cap + 1
+       ELSE CappedAt(millisRead.whole * 1000 + thousandths)
+
+\* The time t (IsDuration) as a count of units of unit milliseconds, of at
+\* most horizon units (docs/adr/0115, D15, the timed module): -1 where it is
+\* no whole number of units, or more than horizon of them, which the timed
+\* module cannot hold.
+\* @type: (Seq(Int), Int, Int) => Int;
+DelayIn(t, unit, horizon) ==
+    LET delayMillis == MillisUpTo(t, horizon * unit)
+    IN IF delayMillis <= horizon * unit /\ delayMillis % unit = 0
+       THEN delayMillis \div unit
+       ELSE -1
 
 \* The predicate of a byte string bytes[n].
 \* @type: (Seq(Int), Int) => Bool;

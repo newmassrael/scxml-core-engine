@@ -1348,13 +1348,15 @@ pub struct Effect {
 }
 
 /// A timer a block sets (Effects.tla's `$timer`): a send with a delay, its
-/// event the sequence of its name's tokens and the id it is made under where
-/// the document names one, or the cancel of every send pending under an id.
+/// event the sequence of its name's tokens, the id it is made under where
+/// the document names one and the delay its `delay` writes, or the cancel
+/// of every send pending under an id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Timer {
     Delay {
         event: Vec<String>,
         id: Option<String>,
+        delay: String,
     },
     Cancel(String),
 }
@@ -1799,11 +1801,39 @@ impl Queue {
     }
 
     /// The effect of putting `event` on it over the datamodel `d`: a send
-    /// with a delay made under `id` (Effects.tla's `SentLater`).
-    fn made(self, d: &str, event: &str, id: &str) -> String {
+    /// with the delay `delay`, a text, made under `id` (Effects.tla's
+    /// `SentLater`).
+    fn made(self, d: &str, event: &str, id: &str, delay: &str) -> String {
         match self {
-            Queue::Later => format!("SentLater({d}, {event}, {id})"),
+            Queue::Later => format!("SentLater({d}, {event}, {id}, {delay})"),
             Queue::Internal | Queue::External => format!("{}({d}, {event})", self.operator()),
+        }
+    }
+}
+
+/// The delay of a send, as the model reads it ([`Writer::delay_read`]).
+enum DelayRead {
+    /// The send is not delayed.
+    Now,
+    /// The text its `delay` writes.
+    Written(String),
+    /// What its `delayexpr` computes: `value`, read by `name`, the test
+    /// it must pass to be a time where it may be none, and the delay as a
+    /// text over `name`.
+    Computed {
+        value: Printed,
+        name: String,
+        test: Option<String>,
+        text: String,
+    },
+}
+
+impl DelayRead {
+    /// The delay as a text, empty where the send is not delayed.
+    fn text(&self) -> &str {
+        match self {
+            DelayRead::Now => "",
+            DelayRead::Written(text) | DelayRead::Computed { text, .. } => text,
         }
     }
 }
@@ -2351,10 +2381,16 @@ impl<'m> Writer<'m> {
                     if let Some((event, delayed)) = self.send(place, action) {
                         if delayed {
                             let id = literal_id(&action.id);
-                            timers.push(delay_timer(&event, &id_value(id)));
+                            let delay = action.delay.trim();
+                            timers.push(delay_timer(
+                                &event,
+                                &id_value(id),
+                                &static_terms::code_points(delay),
+                            ));
                             made.timers.push(Timer::Delay {
                                 event: event_tokens(&action.event),
                                 id: id.map(str::to_string),
+                                delay: delay.to_string(),
                             });
                         } else {
                             sent.push(event);
@@ -3744,16 +3780,34 @@ impl<'m> Writer<'m> {
     /// and then does `then` with what it computed: `then` of the value where
     /// it cannot fail, and `Computed` of its answer where it can.
     fn with_value(&mut self, value: Printed, d: &str, then: impl FnOnce(&str) -> String) -> String {
+        let name = self.bound_name(&value);
+        let effect = then(&name);
+        self.binding(&value, d, &name, effect)
+    }
+
+    /// The name the effect of a statement that computes `value` reads it
+    /// by: a fresh name its answer is bound to where it can fail, the value
+    /// itself where it cannot ([`Self::binding`]).
+    fn bound_name(&mut self, value: &Printed) -> String {
         if value.answer {
-            let got = self.fresh_name("Got");
-            let effect = then(&got);
+            self.fresh_name("Got")
+        } else {
+            value.text.clone()
+        }
+    }
+
+    /// `effect`, over the datamodel `d`, reading `value` by `name`
+    /// ([`Self::bound_name`]): `Computed` of its answer where it can fail,
+    /// `effect` itself where it cannot.
+    fn binding(&mut self, value: &Printed, d: &str, name: &str, effect: String) -> String {
+        if value.answer {
             let errors = self.errors();
             format!(
-                "Computed({d}, {}, LAMBDA {got}: {effect}, {errors})",
+                "Computed({d}, {}, LAMBDA {name}: {effect}, {errors})",
                 value.text
             )
         } else {
-            then(&value.text)
+            effect
         }
     }
 
@@ -4182,8 +4236,9 @@ impl<'m> Writer<'m> {
     }
 
     /// The send itself over the datamodel `d`, made under `id` where it is
-    /// delayed: its delay read first ([`Self::delay_checked`]), then its
-    /// event's data.
+    /// delayed: its delay read first ([`Self::delay_read`]), then its
+    /// event's data, and the send made with the event and the delay each
+    /// computed.
     fn send_made(
         &mut self,
         place: &str,
@@ -4201,11 +4256,8 @@ impl<'m> Writer<'m> {
             .statics
             .as_ref()
             .and_then(|statics| statics.payloads.get(name).cloned());
-        let fields = match schema {
-            None if pairs.is_empty() => {
-                let sent = queue.made(d, &format!("Variant({tag}, UNIT)"), id);
-                return self.delay_checked(place, action, trigger, d, sent);
-            }
+        let record = match schema {
+            None if pairs.is_empty() => Printed::value(format!("Variant({tag}, UNIT)")),
             None => {
                 self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
                 return None;
@@ -4214,108 +4266,118 @@ impl<'m> Writer<'m> {
                 self.refuse(place, Construct::Send(UNHELD_DATA));
                 return None;
             }
-            Some(Some(fields)) => fields,
-        };
-        let mut values: Vec<(String, Computation)> = Vec::with_capacity(fields.len());
-        let mut whole = true;
-        for pair in &pairs {
-            if !fields.iter().any(|(field, _)| *field == pair.name) {
-                self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
-                whole = false;
-            }
-        }
-        if fields
-            .iter()
-            .any(|(field, _)| !pairs.iter().any(|pair| pair.name == *field))
-        {
-            self.refuse(place, Construct::UnsetField(name.to_string()));
-            whole = false;
-        }
-        for (field, held) in &fields {
-            let Some(pair) = pairs.iter().find(|pair| pair.name == *field) else {
-                continue;
-            };
-            let text = if pair.expr.trim().is_empty() {
-                pair.location.as_str()
-            } else {
-                pair.expr.as_str()
-            };
-            let Some(got) = self.computed(place, text, trigger, held.inferred()) else {
-                whole = false;
-                continue;
-            };
-            match fitted(held, &got) {
-                Some(value) => values.push((field.clone(), value)),
-                None => {
-                    self.refuse(
-                        place,
-                        expression_refusal(
-                            text,
-                            format!(
-                                "gives the field `{field}` a value that is no {}",
-                                held.word()
-                            ),
-                        ),
-                    );
+            Some(Some(fields)) => {
+                let mut values: Vec<(String, Computation)> = Vec::with_capacity(fields.len());
+                let mut whole = true;
+                for pair in &pairs {
+                    if !fields.iter().any(|(field, _)| *field == pair.name) {
+                        self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
+                        whole = false;
+                    }
+                }
+                if fields
+                    .iter()
+                    .any(|(field, _)| !pairs.iter().any(|pair| pair.name == *field))
+                {
+                    self.refuse(place, Construct::UnsetField(name.to_string()));
                     whole = false;
                 }
+                for (field, held) in &fields {
+                    let Some(pair) = pairs.iter().find(|pair| pair.name == *field) else {
+                        continue;
+                    };
+                    let text = if pair.expr.trim().is_empty() {
+                        pair.location.as_str()
+                    } else {
+                        pair.expr.as_str()
+                    };
+                    let Some(got) = self.computed(place, text, trigger, held.inferred()) else {
+                        whole = false;
+                        continue;
+                    };
+                    match fitted(held, &got) {
+                        Some(value) => values.push((field.clone(), value)),
+                        None => {
+                            self.refuse(
+                                place,
+                                expression_refusal(
+                                    text,
+                                    format!(
+                                        "gives the field `{field}` a value that is no {}",
+                                        held.word()
+                                    ),
+                                ),
+                            );
+                            whole = false;
+                        }
+                    }
+                }
+                if !whole {
+                    return None;
+                }
+                let printed: Vec<Printed> = values
+                    .iter()
+                    .map(|(_, value)| self.print(value, d))
+                    .collect();
+                Printer::new(&self.prefix, &mut self.fresh).sequence(printed, |written| {
+                    let fields: Vec<String> = values
+                        .iter()
+                        .zip(written)
+                        .map(|((field, _), value)| format!("{field} |-> {value}"))
+                        .collect();
+                    Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
+                })
             }
-        }
-        if !whole {
-            return None;
-        }
-        let printed: Vec<Printed> = values
-            .iter()
-            .map(|(_, value)| self.print(value, d))
-            .collect();
-        let record = Printer::new(&self.prefix, &mut self.fresh).sequence(printed, |written| {
-            let fields: Vec<String> = values
-                .iter()
-                .zip(written)
-                .map(|((field, _), value)| format!("{field} |-> {value}"))
-                .collect();
-            Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
-        });
-        let sent = self.with_value(record, d, |event| queue.made(d, event, id));
-        self.delay_checked(place, action, trigger, d, sent)
+        };
+        let event = self.bound_name(&record);
+        let delay = self.delay_read(place, action, trigger, d, queue)?;
+        let sent = queue.made(d, &event, id, delay.text());
+        let sent = self.binding(&record, d, &event, sent);
+        Some(self.delayed_by(delay, d, sent))
     }
 
-    /// `sent`, a send over the datamodel `d`, where its `delayexpr` is a
-    /// time (docs/adr/0156, D17): evaluated before the send's data, as the
-    /// attribute it is, a delay that fails, or is no time as every lane reads
-    /// one (Values.tla's IsDuration), raises error.execution and sends
-    /// nothing. An integer joined to the unit it counts is read as the text it
-    /// spells (Values.tla's CountIsTime), and needs no test where every value
-    /// it can take is a time. The model keeps no value of the delay: the send
-    /// is due at any moment after it is made.
-    fn delay_checked(
+    /// The delay of a send over the datamodel `d` that puts its event on
+    /// `queue` (docs/adr/0156, D17): none where it is not delayed, the text
+    /// its `delay` writes, or what its `delayexpr` computes. An integer
+    /// joined to the unit it counts is read as the text it spells
+    /// (Values.tla's DecimalText and CountIsTime), and needs no test where
+    /// every value it can take is a time; another `delayexpr` must compute
+    /// a text, tested as a time (Values.tla's IsDuration). The timed module
+    /// reads the text (docs/adr/0115, D15); the untimed one keeps no value
+    /// of it.
+    fn delay_read(
         &mut self,
         place: &str,
         action: &Action,
         trigger: Option<&str>,
         d: &str,
-        sent: String,
-    ) -> Option<String> {
+        queue: Queue,
+    ) -> Option<DelayRead> {
+        if queue != Queue::Later {
+            return Some(DelayRead::Now);
+        }
         let text = action.delayexpr.trim();
         if text.is_empty() {
-            return Some(sent);
+            return Some(DelayRead::Written(static_terms::code_points(
+                action.delay.trim(),
+            )));
         }
         if let Some(count) = self.delay_count(text, trigger) {
             let got = self.computed(place, &count.count, trigger, Some(count.slot()))?;
-            let printed = self.print(&got.value, d);
-            let always = count.always_a_time();
+            let value = self.print(&got.value, d);
+            let name = self.bound_name(&value);
             let unit = static_terms::code_points(match count.unit {
                 DelayUnit::Milliseconds => "ms",
                 DelayUnit::Seconds => "s",
             });
-            let errors = if always { String::new() } else { self.errors() };
-            return Some(self.with_value(printed, d, |n| {
-                if always {
-                    sent
-                } else {
-                    format!("(IF CountIsTime({n}, {unit}) THEN {sent} ELSE Failed({d}, {errors}))")
-                }
-            }));
+            let test = (!count.always_a_time()).then(|| format!("CountIsTime({name}, {unit})"));
+            let text = format!("DecimalText({name}) \\o {unit}");
+            return Some(DelayRead::Computed {
+                value,
+                name,
+                test,
+                text,
+            });
         }
         let got = self.computed(place, text, trigger, Some(InferredType::Str))?;
         if got.ty != static_terms::TEXT_TYPE || got.value.may_be_absent() {
@@ -4325,11 +4387,35 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
-        let printed = self.print(&got.value, d);
-        let errors = self.errors();
-        Some(self.with_value(printed, d, |t| {
-            format!("(IF IsDuration({t}) THEN {sent} ELSE Failed({d}, {errors}))")
-        }))
+        let value = self.print(&got.value, d);
+        let name = self.bound_name(&value);
+        Some(DelayRead::Computed {
+            test: Some(format!("IsDuration({name})")),
+            text: name.clone(),
+            value,
+            name,
+        })
+    }
+
+    /// `sent`, a send over the datamodel `d` with the delay `delay`
+    /// ([`Self::delay_read`]): evaluated before the send's data, as the
+    /// attribute it is, a delay that fails, or is no time as every lane reads
+    /// one, raises error.execution and sends nothing.
+    fn delayed_by(&mut self, delay: DelayRead, d: &str, sent: String) -> String {
+        let DelayRead::Computed {
+            value, name, test, ..
+        } = delay
+        else {
+            return sent;
+        };
+        let checked = match test {
+            Some(test) => {
+                let errors = self.errors();
+                format!("(IF {test} THEN {sent} ELSE Failed({d}, {errors}))")
+            }
+            None => sent,
+        };
+        self.binding(&value, d, &name, checked)
     }
 
     /// `text`, a `delayexpr`, read as an integer joined to the unit it
@@ -4891,10 +4977,11 @@ fn id_value(id: Option<&str>) -> String {
     )
 }
 
-/// The timer of a send with a delay of the event `event` made under `id`,
-/// each as the model writes it (Effects.tla's `Delay`).
-fn delay_timer(event: &str, id: &str) -> String {
-    format!("Variant(\"Delay\", [event |-> {event}, id |-> {id}])")
+/// The timer of a send with the delay `delay`, a text, of the event
+/// `event` made under `id`, each as the model writes it (Effects.tla's
+/// `Delay`).
+fn delay_timer(event: &str, id: &str, delay: &str) -> String {
+    format!("Variant(\"Delay\", [event |-> {event}, id |-> {id}, delay |-> {delay}])")
 }
 
 /// The timer of a cancel of the id `id`, as the model writes it
@@ -5491,7 +5578,7 @@ mod tests {
             "DocData0 == [Var1 |-> 0]",
             "DocGuard(cond, data, event, conf) ==\n    CASE cond = \"Var1 == 1\" -> Holds(data.Var1 = 1)\n",
             "\n      [] OTHER -> Holds(FALSE)\n",
-            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<Variant(\"Delay\", [event |-> Variant(\"Ev_timeout\", UNIT), id |-> Absent])>>, <<>>)",
+            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<Variant(\"Delay\", [event |-> Variant(\"Ev_timeout\", UNIT), id |-> Absent, delay |-> <<50, 115>>])>>, <<>>)",
             "block = \"onentry s0\" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)",
             "block = \"onentry s011\" -> Effect(data, <<Variant(\"Ev_entering_2es011\", UNIT)>>, <<>>, <<>>, <<>>)",
             "\n      [] OTHER -> Unchanged(data)\n",
@@ -6018,7 +6105,8 @@ mod tests {
             tables.blocks["states.s0.transitions[0]"].timers,
             vec![Timer::Delay {
                 event: vec!["timeout".to_string()],
-                id: None
+                id: None,
+                delay: "2s".to_string()
             }]
         );
         assert_eq!(
@@ -6921,7 +7009,7 @@ mod tests {
             ),
             "block = \"states.waiting.transitions[2]\" -> Then(Unchanged([data EXCEPT \
              !.ready = TRUE]), LAMBDA DocThen4: SentLater(DocThen4, Variant(\"Ev_tick\", UNIT), \
-             Absent))"
+             Absent, <<49, 115>>))"
                 .to_string(),
             "@typeAlias: data = {level: Int, ready: Bool};".to_string(),
             "DocDataOK(d) == InWidth(\"uint8\", d.level) /\\ d.ready \\in BOOLEAN".to_string(),
@@ -7570,8 +7658,9 @@ mod tests {
         }
         let by_expr = both(&static_file("static_cancel_expr.scxml"));
         for expected in [
-            "SentLater(data, Variant(\"Ev_a_2edue\", UNIT), Present(<<97>>))",
-            "Variant(\"Ev_b_2edue\", UNIT), Present(<<98>>))",
+            "SentLater(data, Variant(\"Ev_a_2edue\", UNIT), Present(<<97>>), \
+             <<50, 48, 48, 109, 115>>)",
+            "Variant(\"Ev_b_2edue\", UNIT), Present(<<98>>), <<50, 48, 48, 109, 115>>)",
             "Cancelled(data, data.which)",
             ": Cancelled(data, DocGot",
         ] {
@@ -7617,7 +7706,7 @@ mod tests {
         let text = written(TIMED, Options::default());
         for expected in [
             "block = \"states.a.transitions[0]\" -> Then(SentLater(data, \
-             Variant(\"Ev_ping\", UNIT), Present(<<116>>)), LAMBDA DocThen",
+             Variant(\"Ev_ping\", UNIT), Present(<<116>>), <<49, 115>>), LAMBDA DocThen",
             ": Cancelled(DocThen",
             "block = \"states.a.transitions[1]\" -> Then(Cancelled(data, <<116>>), \
              LAMBDA DocThen",
@@ -7661,21 +7750,28 @@ mod tests {
     /// docs/adr/0156, D17: a `delayexpr` is evaluated where Appendix D
     /// evaluates the send's other arguments, and one that fails, or computes
     /// a text that is no CSS2 time, raises error.execution and sends nothing;
-    /// a `sendidexpr` that fails raises it and cancels nothing. Turns red if
-    /// either is computed as though it cannot fail, a delay is not checked as
-    /// a time, or the failure raises another event or none where the
-    /// document's events hold error.execution.
+    /// a `sendidexpr` that fails raises it and cancels nothing; the send that
+    /// passes is made with the delay computed. Turns red if either is
+    /// computed as though it cannot fail, a delay is not checked as a time,
+    /// the send is made with another delay than the one tested, or the
+    /// failure raises another event or none where the document's events hold
+    /// error.execution.
     #[test]
     fn a_delay_or_an_id_that_fails_raises_error_execution() {
         let error = "<<Variant(\"Ev_error_2eexecution\", UNIT)>>";
         let text = written(FAILING, Options::default());
+        let tested = "(IF IsDuration(";
+        let at = text.find(tested).map(|at| at + tested.len());
+        let delay = at
+            .and_then(|at| text[at..].find(')').map(|end| &text[at..at + end]))
+            .unwrap_or_else(|| panic!("no delay tested in\n{text}"));
+        assert!(delay.starts_with("DocGot"), "{delay}");
         for expected in [
             "block = \"states.a.transitions[0]\" -> Computed(data, ".to_string(),
             format!(
-                "THEN SentLater(data, Variant(\"Ev_ping\", UNIT), Absent) ELSE Failed(data, \
-                 {error})), {error})"
+                "THEN SentLater(data, Variant(\"Ev_ping\", UNIT), Absent, {delay}) ELSE \
+                 Failed(data, {error})), {error})"
             ),
-            "(IF IsDuration(DocGot".to_string(),
             "block = \"states.a.transitions[1]\" -> Computed(data, ".to_string(),
             ": Cancelled(data, DocGot".to_string(),
         ] {
@@ -7696,9 +7792,11 @@ mod tests {
 
     /// docs/adr/0156, D17: a `delayexpr` that joins a count to its unit is
     /// checked as a time where the count can be one that is none, a negative
-    /// one, and sent as it is where every value of the count is a time.
-    /// Turns red if a count that may be negative is sent unchecked, or one
-    /// that is always a time is checked.
+    /// one, and sent as it is where every value of the count is a time; the
+    /// delay the send is made with is the text the count spells joined to its
+    /// unit (Values.tla's DecimalText). Turns red if a count that may be
+    /// negative is sent unchecked, one that is always a time is checked, or
+    /// the send is made with a delay of another count or unit.
     #[test]
     fn a_count_joined_to_its_unit_is_checked_where_it_may_be_no_time() {
         let text = written(
@@ -7722,10 +7820,10 @@ mod tests {
         );
         for expected in [
             "block = \"states.a.transitions[0]\" -> SentLater(data, Variant(\"Ev_ping\", UNIT), \
-             Absent)",
+             Absent, DecimalText(data.wait) \\o <<109, 115>>)",
             "block = \"states.a.transitions[1]\" -> (IF CountIsTime(data.shift, <<115>>) THEN \
-             SentLater(data, Variant(\"Ev_ping\", UNIT), Absent) ELSE Failed(data, \
-             <<Variant(\"Ev_error_2eexecution\", UNIT)>>))",
+             SentLater(data, Variant(\"Ev_ping\", UNIT), Absent, DecimalText(data.shift) \\o \
+             <<115>>) ELSE Failed(data, <<Variant(\"Ev_error_2eexecution\", UNIT)>>))",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -7814,7 +7912,8 @@ mod tests {
             vec![
                 Timer::Delay {
                     event: vec!["tick".to_string()],
-                    id: Some("x".to_string())
+                    id: Some("x".to_string()),
+                    delay: "1s".to_string()
                 },
                 Timer::Cancel("x".to_string()),
             ]
@@ -7898,17 +7997,18 @@ mod tests {
     #[test]
     fn a_lease_rearmed_under_its_id_and_its_cancel_have_their_model() {
         let lease = "<<108, 101, 97, 115, 101>>";
+        let ten = "<<49, 48, 115>>";
         let text = written(LEASE, Options::default());
         for expected in [
             format!(
                 "block = \"onentry open\" -> SentLater(data, \
-                 Variant(\"Ev_lease_2echeck\", UNIT), Present({lease}))"
+                 Variant(\"Ev_lease_2echeck\", UNIT), Present({lease}), {ten})"
             ),
             "Add(\"uint64\", data.heard, 1)".to_string(),
             "cond = \"heard !== armed\" -> Holds((data.heard # data.armed))".to_string(),
             "Then(Unchanged([data EXCEPT !.armed = data.heard]), LAMBDA DocThen".to_string(),
             ": SentLater(DocThen".to_string(),
-            format!("Variant(\"Ev_lease_2echeck\", UNIT), Present({lease})))"),
+            format!("Variant(\"Ev_lease_2echeck\", UNIT), Present({lease}), {ten}))"),
             format!("block = \"states.open.transitions[3]\" -> Cancelled(data, {lease})"),
             "DocDataOK(d) == InWidth(\"uint64\", d.heard) /\\ InWidth(\"uint64\", d.armed)"
                 .to_string(),

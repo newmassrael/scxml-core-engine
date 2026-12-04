@@ -587,7 +587,7 @@ impl Doc<'_> {
         // sends pending at once held to the capacity (TimedPeak).
         for timer in &effect.timers {
             match timer {
-                Timer::Delay { event, id } => {
+                Timer::Delay { event, id, .. } => {
                     let mark = free_mark(&m.armed, &m.delayed);
                     m.delayed.push(Pending {
                         event: event.clone(),

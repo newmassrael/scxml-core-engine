@@ -45,11 +45,14 @@ Marks == 1..(2 * Capacity)
 \* The keep-alive's id, "p" as its code points.
 Pulse == <<112>>
 
+\* The keep-alive comes due 1s after it is armed, the deadline 5s after the
+\* machine starts, each delay as its code points: this module keeps no value
+\* of either, as Effects.tla's Timed keeps none.
 \* @type: $timer;
-Beat == Variant("Delay", [event |-> "beat", id |-> Present(Pulse)])
+Beat == Variant("Delay", [event |-> "beat", id |-> Present(Pulse), delay |-> <<49, 115>>])
 
 \* @type: $timer;
-Deadline == Variant("Delay", [event |-> "deadline", id |-> Absent])
+Deadline == Variant("Delay", [event |-> "deadline", id |-> Absent, delay |-> <<53, 115>>])
 
 Init ==
     /\ pending = Timed(<<>>, <<Beat, Deadline>>, <<>>)
