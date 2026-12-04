@@ -494,16 +494,17 @@ pub fn observed_module(
     let call_is = table(arms("call", "c"), "FALSE");
     let receive_is = table(arms("receive", "e"), "FALSE");
     let timed = tick.is_some();
-    let (init, step, arrive, due, model_vars) = if timed {
+    let (init, step, arrive, due, seams, model_vars) = if timed {
         (
             "TimedInit",
             "TimedStep",
             "TimedArrive",
             "TimedDue",
+            "TimedCall",
             "timedVars",
         )
     } else {
-        ("Init", "Step", "Arrive", "Due", "vars")
+        ("Init", "Step", "Arrive", "Due", "Call", "vars")
     };
     let counted = |held: &str| -> String {
         if timed {
@@ -657,12 +658,20 @@ TraceDue ==
     /\ tracePending = <<>>
     /\ \E i \in 1..DelayedCapacity : {due}(i)
     /\ UNCHANGED {due_held}
+
+\* The calls of seams a macrostep left to make are made, which no one sees: a
+\* seam is the chart's environment, not its host (docs/adr/0170).
+TraceSeams ==
+    /\ tracePending = <<>>
+    /\ {seams}
+    /\ UNCHANGED {due_held}
 {tick_action}
 TraceNext ==
     \/ TraceInterpreter
     \/ TraceCall
     \/ TraceReceive
-    \/ TraceDue{tick_next}
+    \/ TraceDue
+    \/ TraceSeams{tick_next}
 
 \* Violated by a behaviour that makes every observation: the run accepted.
 {UNFINISHED} == traceCursor <= TraceLength
@@ -908,9 +917,9 @@ mod tests {
     }
 
     /// D2. Turns red if a step's calls are shown other than one at a time
-    /// before anything else happens, or a receive, a due send or a step is
-    /// taken while a call waits, or an observation is compared at another
-    /// place.
+    /// before anything else happens, or a receive, a due send, a call of a
+    /// seam or a step is taken while a call waits, a chart's calls of seams
+    /// are no hidden step, or an observation is compared at another place.
     #[test]
     fn an_observed_module_shows_a_steps_calls_one_at_a_time() {
         let run = seen();
@@ -964,6 +973,17 @@ mod tests {
             ),
             "{module}"
         );
+        assert!(
+            module.contains(
+                "TraceSeams ==\n    /\\ tracePending = <<>>\n    /\\ Call\n    \
+                 /\\ UNCHANGED <<traceCursor, tracePending>>\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains("    \\/ TraceDue\n    \\/ TraceSeams\n"),
+            "{module}"
+        );
         assert!(module.contains("TraceInit ==\n    /\\ Init\n"), "{module}");
         assert!(
             module.contains("\nTraceUnfinished == traceCursor <= TraceLength\n===="),
@@ -1004,6 +1024,7 @@ mod tests {
             "    /\\ TimedStep\n",
             "TimedArrive(e)",
             "TimedDue(i)",
+            "    /\\ TimedCall\n",
             "    /\\ UNCHANGED <<timedVars, traceTicks>>\n",
             "    /\\ traceTicks = 0",
             "       ELSE /\\ traceTicks < TraceNextAt(traceCursor)\n",
