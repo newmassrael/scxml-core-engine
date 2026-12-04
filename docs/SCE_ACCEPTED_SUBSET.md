@@ -12270,7 +12270,7 @@ identity in, `keep="<field>"` (ADR 0180, D6).
   is a `keep` that names a field of the codec, `body`, or the field another
   identity is kept in.
 
-## Appendix — `DiagnosticCode` index (652 codes)
+## Appendix — `DiagnosticCode` index (653 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
