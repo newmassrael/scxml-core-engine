@@ -558,7 +558,7 @@
       "description": "One statement in an algorithm body. Lowered to language-idiomatic constructs by each backend (RFC §synth-5-J-5 emitter table).",
       "oneOf": [
         {
-          "description": "`<sce:var name=... type=... init=.../>` — local mutable binding. A buffer local (`bytes[N]`, `list<T>[N]`) that `<sce:append>` ([`AlgorithmStmt::Append`]) fills (SCE byte-buffer-build, SCE_FORGE.md §4.12), and a text, state their bound in `sce_type` (docs/adr/0086, section 1.2), the legacy `capacity=` read as that bracket ([`crate::forge::value_type::WrittenType::stated_outer_bound`]).\n\n`init` is the other half of the same split, the other way round: a scalar local starts at its initializer, so the parser requires one, and a bytes buffer starts empty, so the parser refuses one — absent on a bytes buffer, present on every other local.",
+          "description": "`<sce:var name=... type=... init=.../>` — local mutable binding. A buffer local (`bytes[N]`, `list<T>[N]`) that `<sce:append>` ([`AlgorithmStmt::Append`]) fills (SCE byte-buffer-build, SCE_FORGE.md §4.12), and a text, state their bound in `sce_type` (docs/adr/0086, section 1.2), the legacy `capacity=` read as that bracket ([`crate::forge::value_type::WrittenType::stated_outer_bound`]).\n\n`init` is the other half of the same split, the other way round: a scalar local starts at its initializer, so the parser requires one, and a bytes buffer starts empty, so the parser refuses one — absent on a bytes buffer, present on every other local. A text local takes either: with an `init` it is a value, and without one it is a text buffer, empty and filled by `<sce:append>` (docs/adr/0184, D3; [`is_text_buffer`]).",
           "properties": {
             "init": {
               "type": [
