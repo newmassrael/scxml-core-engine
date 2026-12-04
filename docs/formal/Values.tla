@@ -267,7 +267,7 @@ DecimalText(n) ==
     LET \* @type: ({rest: Int, text: Seq(Int)}, Int) => {rest: Int, text: Seq(Int)};
         Digit(acc, i) ==
             IF acc.rest = 0 /\ i > 1 THEN acc
-            ELSE [rest |-> acc.rest \div 10, text |-> <<48 + acc.rest % 10>> \o acc.text]
+            ELSE [rest |-> acc.rest \div 10, text |-> <<48 + (acc.rest % 10)>> \o acc.text]
     IN Repeat(Digit, 20, [rest |-> n, text |-> <<>>]).text
 
 \* Whether the integer n joined to the unit text unit, a delayexpr written
