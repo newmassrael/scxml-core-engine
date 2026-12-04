@@ -1,0 +1,732 @@
+---- MODULE ObservedCallsFlat ----
+\* The document docs/formal/documents/observed_calls.scxml as the tables of AppendixD.tla and Appendix D
+\* evaluated over them ahead of the checker (docs/adr/0156, D17), written by
+\* `sce-codegen model --flat`: regenerate it, never edit it. Row r of
+\* DocTransitions is the transition the generated code numbers r - 1
+\* (sce-build/src/document_tables.rs): the written transitions by state in
+\* document order, then the initial transition of each compound state, the
+\* default transition of each <history>, and the document's own. A block of
+\* executable content is named by where it is written, and a condition by
+\* its expression. An event is a variant whose tag is its name written as an
+\* identifier. Each operator after the tables is AppendixD.tla's of the same
+\* name with what the tables fix computed (a partial evaluation, Jones,
+\* Gomard and Sestoft 1993): the configuration is the record active of one
+\* flag a state, each history's value is one too (recorded), each queue is a
+\* record of as many slots as its capacity, and a selection picks a row or 0
+\* for each atomic state in document order. The
+\* module ObservedCalls instantiates AppendixD.tla over the same tables and checks
+\* that every step of this one is Appendix D's (Refines).
+EXTENDS DocumentTables, Effects, ObservedCallsAssumptions
+
+(*
+  @typeAlias: data = {n: Int};
+  @typeAlias: event =
+          Ev_(UNIT)
+        | Ev_done_2estate_2ea(UNIT)
+        | Ev_done_2estate_2ea1(UNIT)
+        | Ev_done_2estate_2eb(UNIT)
+        | Ev_go(UNIT);
+  @typeAlias: call =
+          Call_arrive(UNIT)
+        | Call_close(UNIT)
+        | Call_leave(UNIT)
+        | Call_mark(UNIT)
+        | Call_note(UNIT)
+        | Call_open(UNIT);
+*)
+DocTypes == TRUE
+
+(*
+  @typeAlias: fconf = {s_a: Bool, s_a1: Bool, s_b: Bool};
+  @typeAlias: fhist = Str -> $fconf;
+  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event};
+  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $pending};
+  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
+                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
+                          event: $event, phase: Str, calls: Seq($call), cut: Bool,
+                          made: Seq($made)};
+  @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
+  @typeAlias: fresult = {m: $fmachine, told: $ftold};
+  @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
+*)
+FlatTypes == TRUE
+
+CONSTANTS
+    \* the <scxml> element, which is no state
+    \* @type: Str;
+    Root,
+    \* the events that may come from outside
+    \* @type: Set($event);
+    Outside
+
+VARIABLES
+    \* the active states, a flag of each state of FlatStates
+    \* @type: $fconf;
+    active,
+    \* the states each history holds, a record of such flags a history
+    \* @type: $fhist;
+    recorded,
+    \* @type: $data;
+    datamodel,
+    \* @type: $fqueue;
+    internalQueue,
+    \* @type: $fqueue;
+    externalQueue,
+    \* @type: $fdelayed;
+    delayed,
+    \* @type: $event;
+    currentEvent,
+    \* @type: Str;
+    phase,
+    \* @type: $ftold;
+    told,
+    \* @type: Int;
+    arrived,
+    \* @type: Str;
+    outcome
+
+vars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,
+          currentEvent, phase, told, arrived, outcome>>
+
+\* The states a configuration may hold, and the histories.
+\* @type: Set(Str);
+FlatStates == {"a", "a1", "b"}
+
+\* @type: Set(Str);
+FlatHistories == {}
+
+\* The configuration no state of which is active.
+\* @type: $fconf;
+Inactive == [s_a |-> FALSE, s_a1 |-> FALSE, s_b |-> FALSE]
+
+\* The history values of no history that has recorded.
+\* @type: $fhist;
+UnrecordedHistories == [h \in FlatHistories |-> Inactive]
+
+\* The set of the states the configuration c holds.
+\* @type: $fconf => Set(Str);
+ConfSet(c) ==
+    (IF c.s_a THEN {"a"} ELSE {})
+    \cup (IF c.s_a1 THEN {"a1"} ELSE {})
+    \cup (IF c.s_b THEN {"b"} ELSE {})
+
+\* The configuration that holds the states of the set states, as
+\* the document's conditions and blocks read it.
+\* @type: Set(Str) => $fconf;
+ConfRecord(states) == [s_a |-> "a" \in states, s_a1 |-> "a1" \in states,
+                       s_b |-> "b" \in states]
+
+\* The history values h as the function of each history to the set
+\* it holds.
+\* @type: $fhist => (Str -> Set(Str));
+HistSets(h) == [x \in FlatHistories |-> {}]
+
+\* The refinement mapping to AppendixD.tla's variables: the
+\* configuration and the history values as the sets their records
+\* stand for. Each queue is mapped where the document's module
+\* instantiates AppendixD.tla, by the sequence its slots hold.
+\* @type: Set(Str);
+configuration == ConfSet(active)
+
+\* @type: Str -> Set(Str);
+historyValue == HistSets(recorded)
+
+\* @type: Set(Str);
+DocStates == {"a", "a1", "b"}
+
+\* @type: Seq(Str);
+DocOrder == <<"a", "a1", "b">>
+
+\* @type: Str -> Str;
+DocKind == [s \in DocStates |->
+    CASE s = "b" -> "final"
+      [] OTHER -> "state"]
+
+\* @type: Str -> Str;
+DocParent == [s \in DocStates |->
+    CASE s = "a1" -> "a"
+      [] OTHER -> Root]
+
+\* @type: Str -> Str;
+DocHistoryType == [h \in {} |-> "shallow"]
+
+\* @type: Seq($row);
+DocTransitions == <<
+    Transition("a", {<<"go">>}, NoCond, <<"b">>, "states.a.transitions[0]"),
+    Initial("a", <<"a1">>, NoContent),
+    Initial(Root, <<"a">>, NoContent)
+>>
+
+\* @type: Str -> Seq(Str);
+DocOnEntry == [s \in DocStates |->
+    CASE s = "a" -> <<"onentry a">>
+      [] s = "b" -> <<"onentry b">>
+      [] OTHER -> <<>>]
+
+\* @type: Str -> Seq(Str);
+DocOnExit == [s \in DocStates |->
+    CASE s = "a" -> <<"onexit a">>
+      [] s = "a1" -> <<"onexit a1">>
+      [] OTHER -> <<>>]
+
+\* @type: $data;
+DocData0 == [n |-> 0]
+
+\* @type: Str;
+DocBindData == NoContent
+
+\* @type: Set(Str);
+DocEventTags == {"Ev_", "Ev_done_2estate_2ea", "Ev_done_2estate_2ea1",
+                 "Ev_done_2estate_2eb", "Ev_go"}
+
+\* @type: Str -> Seq(Str);
+DocEventName == [t \in DocEventTags |->
+    CASE t = "Ev_done_2estate_2ea" -> <<"done", "state", "a">>
+      [] t = "Ev_done_2estate_2ea1" -> <<"done", "state", "a1">>
+      [] t = "Ev_done_2estate_2eb" -> <<"done", "state", "b">>
+      [] t = "Ev_go" -> <<"go">>
+      [] OTHER -> <<>>]
+
+\* @type: $event;
+DocNoEvent == Variant("Ev_", UNIT)
+
+\* @type: Str -> $event;
+DocDone == [s \in DocStates |->
+    CASE s = "a" -> Variant("Ev_done_2estate_2ea", UNIT)
+      [] s = "a1" -> Variant("Ev_done_2estate_2ea1", UNIT)
+      [] s = "b" -> Variant("Ev_done_2estate_2eb", UNIT)
+      [] OTHER -> DocNoEvent]
+
+\* @type: $event => Bool;
+DocEventOK(e) == VariantTag(e) \in DocEventTags
+
+\* @type: $data => Bool;
+DocDataOK(d) == d.n \in Int
+
+\* @type: $call => Bool;
+DocCallOK(c) == VariantTag(c) \in {"Call_arrive", "Call_close", "Call_leave", "Call_mark", "Call_note", "Call_open"}
+
+\* No transition of the document has a condition.
+\* @type: (Str, $data, $event, $fconf) => {holds: Bool, raise: Seq($event), cut: Bool};
+DocGuard(cond, data, event, conf) == Holds(FALSE)
+
+\* @type: (Str, $data, $event, $fconf, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+DocExecute(block, data, event, conf, pending) ==
+    CASE block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<Variant("Call_note", UNIT), Variant("Call_mark", UNIT)>>)
+      [] block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_open", UNIT)>>)
+      [] block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_arrive", UNIT)>>)
+      [] block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_close", UNIT)>>)
+      [] block = "onexit a1" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_leave", UNIT)>>)
+      [] OTHER -> Unchanged(data)
+
+\* The queue of no event.
+\* @type: $fqueue;
+QueueEmpty ==
+    [len |-> 0,
+     over |-> FALSE,
+     s1 |-> DocNoEvent]
+
+\* The events of q, then those of s (AppendixD.tla's \o), with over where
+\* they are more than the capacity.
+\* @type: ($fqueue, Seq($event)) => $fqueue;
+QueueCat(q, s) ==
+    [len |-> q.len + Len(s),
+     over |-> q.over \/ q.len + Len(s) > QueueCapacity,
+     s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] ELSE DocNoEvent]
+
+\* The events of q but its first (AppendixD.tla's Tail).
+\* @type: $fqueue => $fqueue;
+QueueTail(q) ==
+    [len |-> q.len - 1,
+     over |-> q.over,
+     s1 |-> DocNoEvent]
+
+\* The events q holds, as the sequence AppendixD.tla holds.
+\* @type: $fqueue => Seq($event);
+QueueSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > QueueCapacity THEN QueueCapacity ELSE q.len)
+
+\* The queue of no event.
+\* @type: $fdelayed;
+DelayedEmpty ==
+    [len |-> 0,
+     over |-> FALSE,
+     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
+
+\* The sends s in the slots of q, with over where q was or where the most
+\* held at once while they were made, peak, are more than the capacity
+\* (Effects.tla's Timed and TimedPeak).
+\* @type: ($fdelayed, Seq($pending), Int) => $fdelayed;
+DelayedOf(q, s, peak) ==
+    [len |-> Len(s),
+     over |-> q.over \/ peak > DelayedCapacity,
+     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
+
+\* The event at the place i of q.
+\* @type: ($fdelayed, Int) => $pending;
+DelayedAt(q, i) ==
+    CASE i = 1 -> q.s1
+      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]
+
+\* The events of q but the one at the place i.
+\* @type: ($fdelayed, Int) => $fdelayed;
+DelayedRemove(q, i) ==
+    [len |-> q.len - 1,
+     over |-> q.over,
+     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
+
+\* The events q holds, as the sequence AppendixD.tla holds.
+\* @type: $fdelayed => Seq($pending);
+DelayedSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > DelayedCapacity THEN DelayedCapacity ELSE q.len)
+
+\* No queue was ever given more events than its capacity: past it a queue
+\* is no longer AppendixD.tla's, so a run that reaches it is a violation,
+\* never an event dropped.
+\* @type: Bool;
+NoOverflow == ~internalQueue.over /\ ~externalQueue.over /\ ~delayed.over
+
+\* The rows written in each state, in document order (AppendixD.tla's
+\* TransitionsOf), which a trace names a row by.
+\* @type: Str => Seq(Int);
+TransitionsOf(s) ==
+    CASE s = "a" -> <<1>>
+      [] OTHER -> <<>>
+
+\* Each state and a proper ancestor of it (AppendixD.tla's IsDescendant).
+\* @type: Set(<<Str, Str>>);
+DescendantPairs == {<<"a1", "a">>}
+
+\* AppendixD.tla's Machine.
+\* @type: $fmachine;
+Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
+            intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
+            armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
+            cut |-> FALSE, made |-> <<>>]
+
+\* @type: $ftold;
+NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
+
+\* AppendixD.tla's Unstarted.
+\* @type: $fmachine;
+Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
+              data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
+              delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
+              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
+              made |-> <<>>]
+
+\* @type: $fmachine => $fmachine;
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
+
+\* AppendixD.tla's RunBlock, of a block the document writes: the block's
+\* timers run on the sends pending as it begins (Effects.tla's Timed), the
+\* most held at once while they ran is held to the capacity, and the sends
+\* they made are told by mark and delay (Effects.tla's TimedMade).
+\* @type: (Str, $fmachine) => $fmachine;
+RunBlock(b, m) ==
+    LET blockPending == DelayedSeq(m.delayed)
+        blockArmed == DelayedSeq(m.armed)
+        blockEffect == DocExecute(b, m.data, m.event, m.conf, blockPending)
+    IN  [m EXCEPT !.data = blockEffect.data, !.intq = QueueCat(@, blockEffect.raise),
+                  !.extq = QueueCat(@, blockEffect.send),
+                  !.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),
+                                        TimedPeak(blockPending, blockEffect.timers, blockArmed)),
+                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut,
+                  !.made = @ \o TimedMade(blockPending, blockEffect.timers, blockArmed)]
+
+\* AppendixD.tla's SelectEventlessTransitions.
+\* @type: $fmachine => $fselection;
+SelectEventlessTransitions(m) ==
+    [pick |-> <<0, 0>>, raise |-> <<>>, cut |-> FALSE]
+
+\* AppendixD.tla's SelectTransitions.
+\* @type: ($event, $fmachine) => $fselection;
+SelectTransitions(e, m) ==
+    LET ev_f1 == IF m.conf.s_a1 THEN (IF (VariantTag(e) \in {"Ev_go"}) THEN 1 ELSE 0) ELSE 0
+    IN  [pick |-> <<(IF (ev_f1 = 1) THEN ev_f1 ELSE 0), 0>>, raise |-> <<>>, cut |-> FALSE]
+
+\* The selection takes a row.
+\* @type: $fselection => Bool;
+Fires(sel) == sel.pick[1] # 0 \/ sel.pick[2] # 0
+
+\* The rows the selection takes, in the order taken.
+\* @type: $fselection => Seq(Int);
+Fired(sel) == (IF sel.pick[1] # 0 THEN <<sel.pick[1]>> ELSE <<>>) \o (IF sel.pick[2] # 0 THEN <<sel.pick[2]>> ELSE <<>>)
+
+\* AppendixD.tla's Microstep.
+\* @type: ($fselection, $fmachine) => $fresult;
+Microstep(sel, m) ==
+    LET ms_ex0 == (m.conf.s_a /\ (sel.pick[1] = 1))
+        ms_ex1 == (m.conf.s_a1 /\ (sel.pick[1] = 1))
+        ms_ex2 == (m.conf.s_b /\ (sel.pick[1] = 1))
+        ms_xr1 == IF ms_ex2 THEN [m EXCEPT !.conf.s_b = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+        ms_xr2 == IF ms_ex1 THEN [RunBlock("onexit a1", ms_xr1) EXCEPT !.conf.s_a1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
+        ms_xr3 == IF ms_ex0 THEN [RunBlock("onexit a", ms_xr2) EXCEPT !.conf.s_a = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
+        ms_xo1 == IF ms_ex0 THEN [RunBlock("onexit a", m) EXCEPT !.conf.s_a = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+        ms_xo2 == IF ms_ex1 THEN [RunBlock("onexit a1", ms_xo1) EXCEPT !.conf.s_a1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
+        ms_xo3 == IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_b = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
+        ms_exited == IF ExitOrder THEN ms_xr3 ELSE ms_xo3
+        ms_left == [ms_exited EXCEPT !.conf.s_a = @ /\ ~ms_ex0, !.conf.s_a1 = @ /\ ~ms_ex1, !.conf.s_b = @ /\ ~ms_ex2]
+        ms_exitSeq == IF ExitOrder THEN (IF ms_ex2 THEN <<"b">> ELSE <<>>) \o (IF ms_ex1 THEN <<"a1">> ELSE <<>>) \o (IF ms_ex0 THEN <<"a">> ELSE <<>>) ELSE (IF ms_ex0 THEN <<"a">> ELSE <<>>) \o (IF ms_ex1 THEN <<"a1">> ELSE <<>>) \o (IF ms_ex2 THEN <<"b">> ELSE <<>>)
+        ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.a.transitions[0]", ms_left) ELSE ms_left
+        ms_fired == ms_c1
+        ms_nd3a == [ms_fired EXCEPT !.conf.s_b = TRUE]
+        ms_nd3b == RunBlock("onentry b", ms_nd3a)
+        ms_nd3e == [ms_nd3b EXCEPT !.phase = "exit"]
+        ms_nd3 == IF (sel.pick[1] = 1) THEN ms_nd3e ELSE ms_fired
+        ms_nr1a == [ms_fired EXCEPT !.conf.s_b = TRUE]
+        ms_nr1b == RunBlock("onentry b", ms_nr1a)
+        ms_nr1e == [ms_nr1b EXCEPT !.phase = "exit"]
+        ms_nr1 == IF (sel.pick[1] = 1) THEN ms_nr1e ELSE ms_fired
+        ms_entered == IF EntryOrder THEN ms_nd3 ELSE ms_nr1
+        ms_entrySeq == (IF (sel.pick[1] = 1) THEN <<"b">> ELSE <<>>)
+    IN  [m |-> ms_entered,
+        told |-> [exited |-> ms_exitSeq, fired |-> Fired(sel), entered |-> ms_entrySeq,
+                  called |-> ms_entered.calls]]
+
+\* AppendixD.tla's TakeEvent.
+\* @type: $fmachine => $fresult;
+TakeEvent(m) ==
+    LET tk_sel == SelectTransitions(m.event, m)
+        tk_raised == [m EXCEPT !.intq = QueueCat(@, tk_sel.raise), !.cut = @ \/ tk_sel.cut]
+    IN  IF Fires(tk_sel) THEN Microstep(tk_sel, tk_raised)
+        ELSE [m |-> tk_raised, told |-> NoTold]
+
+\* AppendixD.tla's NextInMacrostep. Its two branches, a microstep on the
+\* eventless selection and TakeEvent of the event taken off the internal
+\* queue, each end in a microstep; the selection that fires and the machine
+\* it runs on are chosen first, so the microstep is written once and a
+\* symbolic run expands it once (docs/adr/0156, D17, decision 7).
+\* @type: $fmachine => $fresult;
+NextInMacrostep(m) ==
+    LET nm_sel == SelectEventlessTransitions(m)
+        nm_raised == [m EXCEPT !.intq = QueueCat(@, nm_sel.raise), !.cut = @ \/ nm_sel.cut]
+        nm_eventless == Fires(nm_sel)
+        nm_taken == [nm_raised EXCEPT !.intq = QueueTail(@), !.event = nm_raised.intq.s1]
+        nm_evsel == SelectTransitions(nm_taken.event, nm_taken)
+        nm_in == IF nm_eventless THEN nm_raised
+                 ELSE [nm_taken EXCEPT !.intq = QueueCat(@, nm_evsel.raise),
+                                       !.cut = @ \/ nm_evsel.cut]
+        nm_fsel == IF nm_eventless THEN nm_sel ELSE nm_evsel
+    IN  IF ~nm_eventless /\ nm_raised.intq.len = 0 THEN [m |-> nm_raised, told |-> NoTold]
+        ELSE IF Fires(nm_fsel) THEN Microstep(nm_fsel, nm_in)
+        ELSE [m |-> nm_in, told |-> NoTold]
+
+\* AppendixD.tla's MacrostepDone.
+\* @type: $fmachine => Bool;
+MacrostepDone(m) ==
+    LET md_sel == SelectEventlessTransitions(m)
+    IN  ~Fires(md_sel) /\ m.intq.len + Len(md_sel.raise) = 0
+
+\* AppendixD.tla's Settled.
+\* @type: Bool;
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue.len = 0
+
+\* @type: $fresult => Bool;
+Becomes(r) ==
+    /\ active' = r.m.conf
+    /\ recorded' = r.m.hist
+    /\ datamodel' = r.m.data
+    /\ internalQueue' = r.m.intq
+    /\ externalQueue' = r.m.extq
+    /\ delayed' = r.m.delayed
+    /\ currentEvent' = r.m.event
+    /\ phase' = r.m.phase
+    /\ told' = r.told
+
+\* AppendixD.tla's Init.
+\* @type: Bool;
+Init ==
+    /\ active = Unstarted.conf
+    /\ recorded = Unstarted.hist
+    /\ datamodel = Unstarted.data
+    /\ internalQueue = Unstarted.intq
+    /\ externalQueue = Unstarted.extq
+    /\ delayed = Unstarted.delayed
+    /\ currentEvent = Unstarted.event
+    /\ phase = Unstarted.phase
+    /\ told = NoTold
+    /\ arrived = 0
+    /\ outcome = None
+
+\* AppendixD.tla's StartFrom.
+\* @type: $fmachine => $fresult;
+StartFrom(m) ==
+    LET st_b == [m EXCEPT !.phase = "loop"]
+        st_nd1a == [st_b EXCEPT !.conf.s_a = TRUE]
+        st_nd1b == RunBlock("onentry a", st_nd1a)
+        st_nd1 == st_nd1b
+        st_nd2a == [st_nd1 EXCEPT !.conf.s_a1 = TRUE]
+        st_nd2 == st_nd2a
+        st_nr2a == [st_b EXCEPT !.conf.s_a1 = TRUE]
+        st_nr2 == st_nr2a
+        st_nr3a == [st_nr2 EXCEPT !.conf.s_a = TRUE]
+        st_nr3b == RunBlock("onentry a", st_nr3a)
+        st_nr3 == st_nr3b
+        st_entered == IF EntryOrder THEN st_nd2 ELSE st_nr3
+        st_entrySeq == IF EntryOrder THEN <<"a">> \o <<"a1">> ELSE <<"a1">> \o <<"a">>
+    IN  [m |-> st_entered,
+        told |-> [NoTold EXCEPT !.fired = <<3>>, !.entered = st_entrySeq,
+                                !.called = st_entered.calls]]
+
+\* @type: Bool;
+CanStart == phase = "start"
+\* @type: $fresult;
+StartResult == StartFrom(Machine)
+
+\* @type: $fselection;
+EventlessSelection == SelectEventlessTransitions(Machine)
+
+\* @type: Bool;
+CanEventless == phase = "loop" /\ Fires(EventlessSelection)
+\* @type: $fresult;
+EventlessResult == NextInMacrostep(Machine)
+
+\* @type: Bool;
+CanInternal ==
+    /\ phase = "loop"
+    /\ ~Fires(EventlessSelection)
+    /\ internalQueue.len + Len(EventlessSelection.raise) # 0
+\* @type: $fresult;
+InternalResult == NextInMacrostep(Machine)
+
+\* @type: Bool;
+CanExternal ==
+    /\ phase = "loop"
+    /\ externalQueue.len # 0
+    /\ RunToCompletion => MacrostepDone(Machine)
+\* @type: $fresult;
+ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = externalQueue.s1])
+
+\* @type: Bool;
+CanStop == phase = "exit"
+
+\* AppendixD.tla's StopResult.
+\* @type: $fresult;
+StopResult ==
+    LET sp_xr1 == IF active.s_b THEN [Machine EXCEPT !.conf.s_b = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+        sp_xr2 == IF active.s_a1 THEN [RunBlock("onexit a1", sp_xr1) EXCEPT !.conf.s_a1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
+        sp_xr3 == IF active.s_a THEN [RunBlock("onexit a", sp_xr2) EXCEPT !.conf.s_a = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
+        sp_xo1 == IF active.s_a THEN [RunBlock("onexit a", Machine) EXCEPT !.conf.s_a = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+        sp_xo2 == IF active.s_a1 THEN [RunBlock("onexit a1", sp_xo1) EXCEPT !.conf.s_a1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
+        sp_xo3 == IF active.s_b THEN [sp_xo2 EXCEPT !.conf.s_b = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
+        sp_stopped == IF ExitOrder THEN sp_xr3 ELSE sp_xo3
+        sp_seq == IF ExitOrder THEN (IF active.s_b THEN <<"b">> ELSE <<>>) \o (IF active.s_a1 THEN <<"a1">> ELSE <<>>) \o (IF active.s_a THEN <<"a">> ELSE <<>>) ELSE (IF active.s_a THEN <<"a">> ELSE <<>>) \o (IF active.s_a1 THEN <<"a1">> ELSE <<>>) \o (IF active.s_b THEN <<"b">> ELSE <<>>)
+    IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end"],
+        told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]
+
+\* AppendixD.tla's StopOutcome: the first top-level final state active.
+\* @type: Str;
+StopOutcome == IF active.s_b THEN "b" ELSE None
+
+\* AppendixD.tla's CutHere.
+\* @type: Bool;
+CutHere ==
+    \/ CanStart /\ StartResult.m.cut
+    \/ phase = "loop" /\ EventlessSelection.cut
+    \/ CanEventless /\ EventlessResult.m.cut
+    \/ CanInternal /\ InternalResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanStop /\ StopResult.m.cut
+
+\* The cut a step of the loop can reach. The start, the loop and the exit
+\* are distinct phases, so CutHere under a step's guard is its own phase's
+\* part; the loop's steps share all of the loop's, since an eventless step
+\* and an external one are both enabled where RunToCompletion is taken out.
+\* Each step carries only its phase's cut, so a symbolic run does not
+\* expand the other phases' results in it (docs/adr/0156, D17, decision 7).
+\* @type: Bool;
+CutInLoop ==
+    \/ EventlessSelection.cut
+    \/ (CanEventless \/ CanInternal) /\ EventlessResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+
+\* @type: Bool;
+Start == CanStart /\ ~StartResult.m.cut /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* AppendixD.tla's Eventless and Internal, which the trace and properties
+\* modules name; Step takes them as Macrostep.
+\* @type: Bool;
+Eventless == CanEventless /\ ~CutInLoop /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+Internal == CanInternal /\ ~CutInLoop /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* Eventless \/ Internal: both results are NextInMacrostep(Machine), so the
+\* step is written with it once.
+\* @type: Bool;
+Macrostep ==
+    /\ CanEventless \/ CanInternal
+    /\ ~CutInLoop
+    /\ Becomes(EventlessResult)
+    /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+Stop ==
+    CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
+
+\* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
+\* the internal queue, between macrosteps, where the send was made to it,
+\* else onto the external queue.
+\* @type: Int => Bool;
+Due(i) ==
+    LET du_send == DelayedAt(delayed, i)
+    IN  /\ phase = "loop"
+        /\ i <= delayed.len
+        /\ ArriveSettled => Settled
+        /\ du_send.internal => MacrostepDone(Machine)
+        /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
+                            ELSE internalQueue
+        /\ externalQueue' = IF du_send.internal THEN externalQueue
+                            ELSE QueueCat(externalQueue, <<du_send.event>>)
+        /\ delayed' = DelayedRemove(delayed, i)
+        /\ told' = NoTold
+        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
+
+\* AppendixD.tla's Arrive.
+\* @type: $event => Bool;
+Arrive(e) ==
+    /\ phase = "loop"
+    /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
+    /\ externalQueue' = QueueCat(externalQueue, <<e>>)
+    /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
+                   currentEvent, phase, outcome>>
+
+\* The machine's own steps, which LiveSpec's fairness is of.
+\* @type: Bool;
+Step == Start \/ Macrostep \/ External \/ Stop
+
+\* One disjunct a named action, Step's written out beside the environment's,
+\* so each action is an obligation of its own: of an inductive invariant,
+\* that the action keeps it (docs/adr/0156, D4).
+\* @type: Bool;
+Next ==
+    \/ Start
+    \/ Macrostep
+    \/ External
+    \/ Stop
+    \/ \E i \in 1..DelayedCapacity : Due(i)
+    \/ \E e \in Outside : Arrive(e)
+
+\* @type: Bool;
+Spec == Init /\ [][Next]_vars
+
+\* AppendixD.tla's Moves.
+\* @type: $fresult => Bool;
+Moves(r) == Kept(r.m) # Machine \/ r.told # told
+
+\* AppendixD.tla's StepEnabled.
+\* @type: Bool;
+StepEnabled ==
+    \/ CanStart /\ Moves(StartResult)
+    \/ CanEventless /\ Moves(EventlessResult)
+    \/ CanInternal /\ Moves(InternalResult)
+    \/ CanExternal /\ Moves(ExternalResult)
+    \/ CanStop /\ (Moves(StopResult) \/ StopOutcome # outcome)
+
+\* AppendixD.tla's LiveSpec.
+\* @type: Bool;
+LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
+
+\* AppendixD.tla's LegalConfiguration, of the configuration active holds.
+\* @type: Bool;
+OneChildOfScxml ==
+    (active.s_a \/ active.s_a1 \/ active.s_b) => (IF active.s_a THEN 1 ELSE 0) + (IF active.s_b THEN 1 ELSE 0) = 1
+\* @type: Bool;
+OneChildOfCompound ==
+    /\ active.s_a => (IF active.s_a1 THEN 1 ELSE 0) = 1
+\* @type: Bool;
+EveryChildOfParallel == TRUE
+\* @type: Bool;
+AncestorsClosed ==
+    /\ active.s_a1 => active.s_a
+\* No history is a state active holds.
+\* @type: Bool;
+NoPseudoState == TRUE
+
+\* @type: Bool;
+LegalConfiguration ==
+    /\ OneChildOfScxml
+    /\ OneChildOfCompound
+    /\ EveryChildOfParallel
+    /\ AncestorsClosed
+    /\ NoPseudoState
+
+\* AppendixD.tla's ChildrenExitFirst.
+\* @type: Bool;
+ChildrenExitFirst ==
+    \A i, j \in DOMAIN told.exited :
+        i < j => <<told.exited[j], told.exited[i]>> \notin DescendantPairs
+
+\* AppendixD.tla's ParentsEnterFirst.
+\* @type: Bool;
+ParentsEnterFirst ==
+    \A i, j \in DOMAIN told.entered :
+        i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+\* The type invariant of the flat module (docs/adr/0156, D4): each variable
+\* holds a value of its type, as the tables give the values of each, and
+\* each bounded structure holds no more than its bound.
+\* @type: Set($fconf);
+FlatConfigurations == [s_a: BOOLEAN, s_a1: BOOLEAN, s_b: BOOLEAN]
+
+\* @type: Set($fhist);
+FlatHistoryValues == [FlatHistories -> FlatConfigurations]
+
+\* A send pending: an event of the document, the id it was made under or
+\* none, and its mark.
+\* @type: $pending => Bool;
+PendingTyped(p) ==
+    /\ DocEventOK(p.event)
+    /\ VariantTag(p.id) \in {"Absent", "Present"}
+    /\ p.mark \in Nat
+
+\* A queue of events: the count it holds, whether it was ever given more
+\* than its capacity, and an event of the document in each slot.
+\* @type: $fqueue => Bool;
+QueueTyped(q) ==
+    /\ q.len \in Nat
+    /\ q.over \in BOOLEAN
+    /\ DocEventOK(q.s1)
+
+\* The delayed sends, held as a queue holds its events.
+\* @type: $fdelayed => Bool;
+DelayedTyped(q) ==
+    /\ q.len \in Nat
+    /\ q.over \in BOOLEAN
+    /\ PendingTyped(q.s1)
+
+\* Every variable holds a value of its type.
+\* @type: Bool;
+VariablesTyped ==
+    /\ active \in FlatConfigurations
+    /\ recorded \in FlatHistoryValues
+    /\ DocDataOK(datamodel)
+    /\ QueueTyped(internalQueue)
+    /\ QueueTyped(externalQueue)
+    /\ DelayedTyped(delayed)
+    /\ DocEventOK(currentEvent)
+    /\ phase \in {"start", "loop", "exit", "end"}
+    /\ \A i \in DOMAIN told.exited : told.exited[i] \in FlatStates
+    /\ \A i \in DOMAIN told.fired : told.fired[i] \in 1..Len(DocTransitions)
+    /\ \A i \in DOMAIN told.entered : told.entered[i] \in FlatStates
+    /\ \A i \in DOMAIN told.called : DocCallOK(told.called[i])
+    /\ arrived \in 0..MaxOutside
+    /\ outcome \in {None, "b"}
+
+\* No queue of events holds more than its capacity.
+\* @type: Bool;
+QueueBound == internalQueue.len <= QueueCapacity /\ externalQueue.len <= QueueCapacity
+
+\* The delayed sends are no more than their capacity.
+\* @type: Bool;
+DelayedBound == delayed.len <= DelayedCapacity
+
+\* The type invariant: every variable typed, and every bound held.
+\* @type: Bool;
+TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
+
+====
