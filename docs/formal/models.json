@@ -1358,6 +1358,83 @@
       ]
     },
     {
+      "module": "Door",
+      "decision": "docs/adr/0170",
+      "parts": {
+        "SeamsKeepContracts": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "progress": [
+        "Passes"
+      ],
+      "symbolic": [
+        {
+          "run": "Door.cfg",
+          "module": "DoorFlat",
+          "config": "DoorFlat.cfg"
+        }
+      ],
+      "runs": [
+        {
+          "config": "Door.cfg",
+          "expect": "holds",
+          "states": 7,
+          "depth": 7
+        },
+        {
+          "config": "Door_live.cfg",
+          "expect": "holds",
+          "states": 7
+        },
+        {
+          "config": "Door_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Passes",
+          "against": "the fairness of LiveSpec",
+          "promise": "kept",
+          "why": "fairness is what makes the interpreter take its next step and make its calls; Appendix D's steps are safety and need none"
+        },
+        {
+          "config": "Door_without_contracts.cfg",
+          "expect": "violates",
+          "invariant": "NeverFails",
+          "without": "SeamsKeepContracts",
+          "promise": "kept",
+          "why": "the seam's guarantee is the environment's, not a step of Appendix D: without it a call answers any result, as Appendix D's Call does over the same operator Invoke"
+        },
+        {
+          "config": "Door_without_contracts_precondition.cfg",
+          "expect": "violates",
+          "invariant": "CallsKeepPreconditions",
+          "without": "SeamsKeepContracts",
+          "promise": "kept",
+          "why": "the seam's guarantee is the environment's, not a step of Appendix D: without it the gate may be left shut, and the chart calls it again, as Appendix D's Call does over the same operator Invoke"
+        },
+        {
+          "config": "Door_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "Door_queue_bound_below_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "QueueBound",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "Door_types_below_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "TypeOK",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        }
+      ]
+    },
+    {
       "module": "ExitMoment",
       "decision": "docs/adr/0156",
       "parts": {

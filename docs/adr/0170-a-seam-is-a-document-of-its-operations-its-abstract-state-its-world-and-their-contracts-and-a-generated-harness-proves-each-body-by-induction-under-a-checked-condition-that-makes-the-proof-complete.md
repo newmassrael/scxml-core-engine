@@ -846,9 +846,11 @@ it rests on. Item 1 amends `docs/formal/AppendixD.tla`; items 2 to 5 are the gen
    the contract no guarantee to give.
 3. **The answers of a call.** The arguments are computed as every `sce-static` expression is, each held to its
    parameter's type: one that fails raises `error.execution` and calls nothing (§scxml-6.4). Then every result of the
-   operation's type and every state of the seam within the frame of its postcondition (D1: a field no postcondition
-   names outside `old` is unchanged) is an outcome, and the outcomes are those its checked postconditions admit and,
-   under the part `SeamsKeepContracts` (the seam's guarantee), its unchecked ones too. Each is `done.invoke.<id>`
+   operation's type and every state of the seam is an outcome, and the outcomes are those its checked postconditions
+   admit and, under the part `SeamsKeepContracts` (the seam's guarantee) where the chart kept the preconditions, the
+   frame of its postcondition (D1: a field no postcondition names outside `old` is unchanged) and its unchecked ones
+   too: the frame is a postcondition the document leaves implicit, and a body that breaks its contract keeps none.
+   Each is `done.invoke.<id>`
    with `[result |-> r]`. Beside them, ADR 0169 D12's events are outcomes of every call that can raise them:
    `error.seam.contract` where a postcondition is checked at the call, and `error.seam.timeout` where the operation
    declares `<sce:returns within>`, each with the seam in a state the body may leave it in. Every property of the
@@ -867,3 +869,19 @@ it rests on. Item 1 amends `docs/formal/AppendixD.tla`; items 2 to 5 are the gen
    one `Effect` does not hold; a seam whose state, world state or contract reads a byte string, a fixed array or a seam
    below, which the calls of a statechart do not carry (item 3 of that amendment); and a statechart a properties
    document observes, whose scenarios replay inputs the seam does not answer.
+
+**Progress (2026-12-05).** Items 1 to 6 are in the generator. `formal::document_model` writes `Invokers`,
+`ServicesStart` and `Invoke` of a document that calls a seam, each call's operators over the contract the seam's
+reader (`formal::seam_model::CallReader`) translates, and the empty forms of a document that calls none;
+`formal::document_flat` holds `invoking`, `services`, `Call` and `CallsKeepPreconditions`, its type invariant holds
+`invoking` and `services` to `Invokers` and `Services`, every state of the seams called, and its assumptions module
+declares `SeamsKeepContracts` beside the other constants a run gives (docs/adr/0156, D4); the timed module makes the
+calls as `docs/formal/AppendixDTimed.tla` does. Under the guarantee a breach of a checked postcondition is no
+outcome, since the body keeps the contract; a timeout stays one, since no proof of a body bounds its time. The
+fixture `sce-build/tests/fixtures/formal_seam_call` is a chart, `door.scxml`, that calls the seam `gate.scxml`
+beside it twice, the second time with what the first answered, and a seam whose state holds a byte string
+(`tape.scxml`), which item 6 refuses. The chart's model, `docs/formal/Door.tla`, `DoorFlat.tla` and
+`DoorAssumptions.tla`, is written by the regeneration's step `formal-models` and judged as `docs/formal/models.json`
+declares it: under `SeamsKeepContracts` the session passes, every call keeps the gate's preconditions and every
+variable keeps its type, and Apalache agrees at the run's depth; without it TLC finds a session that ends in `fail`
+(`NeverFails`) and a call made while the gate is shut (`CallsKeepPreconditions`).
