@@ -318,9 +318,10 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("read_manifest", 1), ("declared", 4), ("implementation", 1)],
     ),
     // The work tree a seams manifest is read in: the seam documents among the files git tracks
-    // (`--list`), the entries linked into the copy an implementation is judged in, and the files
+    // (`--list`), the entries linked into the copy an implementation is judged in, the files
     // cargo says a crate is built from with the work tree's lock, hashed into the key its
-    // discharge is kept under.
+    // discharge is kept under, and the generated interface a body compiles against, whose
+    // header is held to the seam it was generated from.
     (
         "src/formal/seams.rs",
         Why::Repository,
@@ -329,6 +330,8 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("stage", 1),
             ("link", 1),
             ("built_from", 2),
+            ("interface_file", 1),
+            ("interface_problem", 1),
         ],
     ),
     // The `cargo-kani` beside the pinned Kani the toolchain admitted.
