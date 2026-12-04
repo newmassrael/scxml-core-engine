@@ -266,6 +266,10 @@ on:
       # holds to what `sce-codegen contract-module` writes.
       - 'docs/formal/LinkTx.tla'
       - 'docs/formal/LinkTx.cfg'
+      # The laws of the formal reader of a delay, whose cases
+      # `the_duration_laws_read_every_case_of_the_shared_table` holds to the
+      # shared duration table.
+      - 'docs/formal/DurationLaws.tla'
       # The seams manifest, which
       # `this_repositorys_seams_manifest_validates_and_is_declared` holds to its
       # schema and to the judge's declaration.
@@ -496,6 +500,10 @@ on:
       # holds to what `sce-codegen contract-module` writes.
       - 'docs/formal/LinkTx.tla'
       - 'docs/formal/LinkTx.cfg'
+      # The laws of the formal reader of a delay, whose cases
+      # `the_duration_laws_read_every_case_of_the_shared_table` holds to the
+      # shared duration table.
+      - 'docs/formal/DurationLaws.tla'
       # The seams manifest, which
       # `this_repositorys_seams_manifest_validates_and_is_declared` holds to its
       # schema and to the judge's declaration.

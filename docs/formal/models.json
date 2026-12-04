@@ -1308,6 +1308,27 @@
       ]
     },
     {
+      "module": "DurationLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "UnitNamed": "TRUE"
+      },
+      "no_progress": "it states the laws of the reading of a time, which takes no step: every state is one case of the table every lane's reader is held to",
+      "runs": [
+        {
+          "config": "DurationLaws.cfg",
+          "expect": "holds",
+          "states": 31
+        },
+        {
+          "config": "DurationLaws_without_unit.cfg",
+          "expect": "violates",
+          "invariant": "ReadAsEveryLaneReads",
+          "without": "UnitNamed"
+        }
+      ]
+    },
+    {
       "module": "CheckedLaws",
       "decision": "docs/adr/0156",
       "parts": {

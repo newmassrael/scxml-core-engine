@@ -7203,4 +7203,43 @@ mod tests {
             "{found:#?}"
         );
     }
+
+    /// Turns red if a case of tests/durations/css2_time.json is missing from
+    /// the cases `docs/formal/DurationLaws.tla` judges `IsDuration` by, or
+    /// is written there with other code points or another reading, or if the
+    /// module holds a case the table does not: the laws of the formal reader
+    /// of a delay are the table every lane's reader is held to.
+    #[test]
+    fn the_duration_laws_read_every_case_of_the_shared_table() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let table: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{root}/tests/durations/css2_time.json"))
+                .expect("the shared duration table"),
+        )
+        .expect("the table is JSON");
+        let laws = std::fs::read_to_string(format!("{root}/docs/formal/DurationLaws.tla"))
+            .expect("the duration laws");
+        let cases = table["cases"].as_array().expect("the table has cases");
+        for case in cases {
+            let name = case["name"].as_str().expect("a case's name is a string");
+            let text = case["text"].as_str().expect("a case's text is a string");
+            let points = text
+                .chars()
+                .map(|c| u32::from(c).to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let time = if case["ms"].as_i64().is_some() {
+                "TRUE"
+            } else {
+                "FALSE"
+            };
+            let line = format!("[name |-> \"{name}\", text |-> <<{points}>>, time |-> {time}]");
+            assert!(laws.contains(&line), "{name}: {line}");
+        }
+        assert_eq!(
+            laws.matches("[name |-> ").count(),
+            cases.len(),
+            "the laws hold a case the table does not"
+        );
+    }
 }

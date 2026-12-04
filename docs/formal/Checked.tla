@@ -1,10 +1,10 @@
 ------------------------------ MODULE Checked ------------------------------
 (***************************************************************************)
 (* The integer operations of SCE_FORGE.md sections 3.4.1 and 3.4.2 as      *)
-(* every lane computes them (docs/adr/0156, D17), each answering Ok with   *)
-(* its value, Fail with the failure every lane names (overflow,            *)
-(* divide-by-zero, out-of-range, capacity-exceeded, precondition), or      *)
-(* Beyond.                                                                 *)
+(* every lane computes them (docs/adr/0156, D17), and the store of a text, *)
+(* each answering Ok with its value, Fail with the failure every lane      *)
+(* names (overflow, divide-by-zero, out-of-range, capacity-exceeded,       *)
+(* precondition), or Beyond.                                               *)
 (*                                                                         *)
 (* Beyond is no failure: under CutToTLC an operation whose exact result,   *)
 (* or an intermediate it would form, leaves TLC's range answers it, and is *)
@@ -128,6 +128,12 @@ Saturated(w, e) ==
 \* 3.4.1): it must fit.
 \* @type: (Str, Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
 Store(w, v) == Held(w, v)
+
+\* A text stored where string[n] is declared (docs/SCE_ACCEPTED_SUBSET.md
+\* section 2.15, "String variables"): it must fit the bound, which counts its
+\* UTF-8 bytes, else the store fails capacity-exceeded.
+\* @type: (Int, Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);
+StoreText(n, t) == IF TextSize(t) <= n THEN Ok(t) ELSE Fail(CapacityExceeded)
 
 \* a + b. Without AdditionChecked the addition wraps, as a lane that did not
 \* check it would.
