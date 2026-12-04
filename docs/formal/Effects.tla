@@ -137,8 +137,8 @@ TimerRan(now, t, armed) ==
          IN Append(now, [event |-> made.event, id |-> made.id, mark |-> FreeMark(armed, now)])
     ELSE LET gone == Variant("Present", VariantGetUnsafe("Cancel", t))
              \* @type: (Seq($pending), $pending) => Seq($pending);
-             Keep(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
-         IN ApaFoldSeqLeft(Keep, <<>>, now)
+             Survivors(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
+         IN ApaFoldSeqLeft(Survivors, <<>>, now)
 
 \* The sends pending after the timers of a block ran, in the order set, on
 \* the sends pending before it (TimerRan), armed the sends pending when the
@@ -146,8 +146,8 @@ TimerRan(now, t, armed) ==
 \* @type: (Seq($pending), Seq($timer), Seq($pending)) => Seq($pending);
 Timed(pending, timers, armed) ==
     LET \* @type: (Seq($pending), $timer) => Seq($pending);
-        RunTimer(now, t) == TimerRan(now, t, armed)
-    IN ApaFoldSeqLeft(RunTimer, pending, timers)
+        TimerOn(now, t) == TimerRan(now, t, armed)
+    IN ApaFoldSeqLeft(TimerOn, pending, timers)
 
 \* The most sends pending at any point while the timers ran on pending
 \* (Timed): what a scheduler of fixed capacity must hold. A cancel that
@@ -156,10 +156,10 @@ Timed(pending, timers, armed) ==
 \* @type: (Seq($pending), Seq($timer), Seq($pending)) => Int;
 TimedPeak(pending, timers, armed) ==
     LET \* @type: ({now: Seq($pending), peak: Int}, $timer) => {now: Seq($pending), peak: Int};
-        RunTimer(acc, t) ==
+        PeakOn(acc, t) ==
             LET next == TimerRan(acc.now, t, armed)
             IN [now |-> next, peak |-> IF Len(next) > acc.peak THEN Len(next) ELSE acc.peak]
-    IN ApaFoldSeqLeft(RunTimer, [now |-> pending, peak |-> Len(pending)], timers).peak
+    IN ApaFoldSeqLeft(PeakOn, [now |-> pending, peak |-> Len(pending)], timers).peak
 
 \* The id the machine gives a send that names none of its own and has an
 \* idlocation: prefix, which no text the document writes begins with,

@@ -3057,9 +3057,11 @@ mod tests {
             "the control: Machine is read as the record it is: {machine:?}"
         );
         assert_eq!(fields(&unstarted), fields(&machine));
+        // `calls`, `cut` and `armed` are no variable: what a step has made so
+        // far, whether it was cut, and the sends pending as it began.
         for (field, variable) in machine
             .iter()
-            .filter(|(field, _)| field != "calls" && field != "cut")
+            .filter(|(field, _)| !["calls", "cut", "armed"].contains(&field.as_str()))
         {
             let given = format!("    /\\ {variable} = Unstarted.{field}\n");
             assert!(semantics.contains(&given), "Init does not say {given:?}");

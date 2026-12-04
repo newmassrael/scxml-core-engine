@@ -186,8 +186,8 @@ LargestDelayDigits == <<9, 2, 2, 3, 3, 7, 2, 0, 3, 6, 8, 5, 4, 7, 7, 5, 8, 0, 7>
 DigitFed(len, order, d) ==
     IF len = 0 /\ d = 0 THEN [len |-> 0, order |-> 0]
     ELSE IF order # 0 \/ len >= Len(LargestDelayDigits) THEN [len |-> len + 1, order |-> order]
-    ELSE LET bound == LargestDelayDigits[len + 1]
-         IN [len |-> len + 1, order |-> IF d < bound THEN -1 ELSE IF d > bound THEN 1 ELSE 0]
+    ELSE LET largest == LargestDelayDigits[len + 1]
+         IN [len |-> len + 1, order |-> IF d < largest THEN -1 ELSE IF d > largest THEN 1 ELSE 0]
 
 \* Whether a count of len significant digits that compares with
 \* LargestDelayDigits as order is at most the largest delay.
@@ -205,9 +205,9 @@ WithinLargestDelay(len, order) ==
 \* took.
 \* @type: ($timeReading, Int) => $timeReading;
 TimeRead(r, c) ==
-    LET d == c - 48
-        ms == DigitFed(r.msLen, r.msOrder, d)
-        s == DigitFed(r.sLen, r.sOrder, d)
+    LET digit == c - 48
+        ms == DigitFed(r.msLen, r.msOrder, digit)
+        s == DigitFed(r.sLen, r.sOrder, digit)
         whole == [r EXCEPT !.at = "whole", !.msLen = ms.len, !.msOrder = ms.order,
                            !.sLen = s.len, !.sOrder = s.order]
         fraction ==
