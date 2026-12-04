@@ -787,8 +787,9 @@ fn read_enum_document(
     dir: &Path,
     base_dir: &Path,
 ) -> Option<EnumDocument> {
-    let source = crate::forge::import_source::ImportSource::read(dir, import).ok()?;
-    let parsed = source.parse().ok()??;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(dir, import).ok()?;
+    let parsed = parsed?;
     match parsed.document {
         ForgeDocument::Enum(model) => Some(EnumDocument {
             key: document_key(base_dir, &source.path),
@@ -812,15 +813,16 @@ fn schema_enum_documents(
 ) {
     use crate::forge::model::ForgeKind;
 
-    let Ok(source) = crate::forge::import_source::ImportSource::read(dir, import) else {
+    let Ok(crate::forge::import_source::Imported {
+        source,
+        parsed: Some(parsed),
+    }) = crate::forge::import_source::imported(dir, import)
+    else {
         return;
     };
     if !walked.insert(source.path.clone()) {
         return;
     }
-    let Ok(Some(parsed)) = source.parse() else {
-        return;
-    };
     let ForgeDocument::EventSchema(schema) = &parsed.document else {
         return;
     };

@@ -176,8 +176,10 @@ impl<'a> Site<'a> {
         import: &ForgeImport,
         take: impl FnOnce(ForgeDocument) -> Option<D>,
     ) -> Result<Opened<D>, Located<ForgeError>> {
-        let source = self.source(import)?;
-        let Some(parsed) = source.parse()? else {
+        let crate::forge::import_source::Imported { source, parsed } =
+            crate::forge::import_source::imported(self.dir, import)
+                .map_err(|failure| failure.located(|error| self.refuse(error, import.line)))?;
+        let Some(parsed) = parsed else {
             return Err(self.refuse(other_kind(import, &source), import.line));
         };
         let actual = parsed.document.kind();

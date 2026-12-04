@@ -33,6 +33,7 @@ use crate::DocumentLabel;
 /// reference that names it wrote: its `src`, and the arguments an import
 /// passes a generic document (docs/adr/0166, D3), none for a reference by
 /// `src` alone.
+#[derive(Clone)]
 pub struct ImportSource {
     pub path: PathBuf,
     pub content: String,
@@ -137,7 +138,10 @@ impl ImportSource {
     /// a parameter without its argument and an argument without its
     /// parameter are refused, and so is a generic given every argument, whose
     /// instance no part of this build makes (`type_param::hold_import`).
-    pub fn parse(&self) -> Result<Option<ParsedForge>, Located<ForgeError>> {
+    ///
+    /// Asked only by the fact [`imported`] computes, which every reader of an
+    /// imported document asks instead.
+    fn parse(&self) -> Result<Option<ParsedForge>, Located<ForgeError>> {
         let label = self.label();
         let parsed = crate::forge::parser::parse_forge_with_imports(&self.content, label)?;
         if let Some(parsed) = &parsed {
@@ -187,6 +191,98 @@ pub fn element_src(element_type: &str) -> String {
     format!("{element_type}.scxml")
 }
 
+/// The kind of the fact [`imported`] is (docs/adr/0189, D3), as
+/// `crate::query` keeps it and `--timings` counts it.
+pub const IMPORTS: &str = "imports";
+
+/// The document a reference names, read and parsed: what [`imported`]
+/// answers.
+#[derive(Clone)]
+pub struct Imported {
+    /// The document as it was read, and the reference that names it.
+    pub source: ImportSource,
+    /// The document parsed and held to the arguments the reference passes, or
+    /// `None` when it is a plain statechart, which the statechart parser reads.
+    pub parsed: Option<ParsedForge>,
+}
+
+/// Why the document a reference names is not [`Imported`].
+#[derive(Debug)]
+pub enum ImportFailure {
+    /// It could not be read ([`ImportSource::read`]): not there, or not text.
+    Unread(ImportError),
+    /// It was read, and its parse refused it, in its own file and words, or
+    /// the arguments the reference passes do not fit it.
+    Refused(Located<ForgeError>),
+}
+
+impl ImportFailure {
+    /// The failure as a reader reports it: a document that could not be read
+    /// placed by `unread` (at the reference, as each reader words it), and a
+    /// refusal of the document as its parse placed it.
+    pub fn located(
+        self,
+        unread: impl FnOnce(ImportError) -> Located<ForgeError>,
+    ) -> Located<ForgeError> {
+        match self {
+            Self::Unread(error) => unread(error),
+            Self::Refused(refusal) => refusal,
+        }
+    }
+}
+
+/// The document `import` names, resolved against `base_dir`, read and
+/// parsed: the fact `imports` of docs/adr/0189 (D3), computed once per
+/// reference and given again while what it read holds (`crate::query`).
+///
+/// Its key is the reference: the directory it is resolved against, its `src`
+/// and the arguments it passes. What it reads is recorded as it reads it: the
+/// file (`crate::confine`; a document of the standard library is fixed for
+/// the process and reads none), and the limits its parse resolves, by the fact
+/// `parse` it asks. So an edited document is read again, and a document
+/// whose bound a deployment moves is parsed again. A failure is not kept.
+///
+/// Every reader that parses an imported document asks this, and reads the
+/// document itself ([`ImportSource::read`]) only to look at its text before
+/// a parse, as the import enrichment looks at its kind.
+pub fn imported(base_dir: &Path, import: &ForgeImport) -> Result<Imported, ImportFailure> {
+    imported_src(base_dir, &import.src, &import.arguments)
+}
+
+/// [`imported`] of a reference known by its `src` and the arguments it
+/// passes.
+pub fn imported_src(
+    base_dir: &Path,
+    src: &str,
+    arguments: &crate::forge::type_param::Arguments,
+) -> Result<Imported, ImportFailure> {
+    let key = (
+        base_dir.to_path_buf(),
+        src.to_string(),
+        crate::forge::type_param::arguments_text(arguments),
+    );
+    crate::query::get(IMPORTS, key, || {
+        let mut source = ImportSource::read_src(base_dir, src).map_err(ImportFailure::Unread)?;
+        source.arguments = arguments.clone();
+        let parsed = source.parse().map_err(ImportFailure::Refused)?;
+        Ok(Imported { source, parsed })
+    })
+}
+
+/// [`imported`] of the document the `<sce:element-type>` `element_type`
+/// names, read from `base_dir` as [`ImportSource::read_element`] reads it:
+/// `Ok(None)` when there is no such document.
+pub fn imported_element(
+    base_dir: &Path,
+    element_type: &str,
+) -> Result<Option<Imported>, ImportFailure> {
+    match imported_src(base_dir, &element_src(element_type), &Default::default()) {
+        Ok(imported) => Ok(Some(imported)),
+        Err(ImportFailure::Unread(ImportError::FileNotFound { .. })) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
 /// The document `import` names, parsed — or `None` when it cannot be
 /// read, is refused, or is not a forge document.
 ///
@@ -197,7 +293,7 @@ pub fn element_src(element_type: &str) -> String {
 /// cycle's `of=` is one, since the enrichment never looks at it — must
 /// turn `None` into its own refusal rather than skip.
 pub fn parse_quietly(base_dir: &Path, import: &ForgeImport) -> Option<ParsedForge> {
-    ImportSource::read(base_dir, import).ok()?.parse().ok()?
+    imported(base_dir, import).ok()?.parsed
 }
 
 /// The variant names the enum imported as `alias` declares, in document
@@ -456,15 +552,16 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 }
             }
             ForgeKind::EventSchema => {
-                let Ok(source) = ImportSource::read(base_dir, import) else {
+                let Ok(Imported {
+                    source,
+                    parsed: Some(parsed),
+                }) = imported(base_dir, import)
+                else {
                     continue;
                 };
                 if walk.on_path.contains(&source.path) {
                     continue;
                 }
-                let Ok(Some(parsed)) = source.parse() else {
-                    continue;
-                };
                 let ForgeDocument::EventSchema(schema) = &parsed.document else {
                     continue;
                 };
@@ -477,15 +574,16 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
             // docs/adr/0092, section 1.1: a union, with its own document's
             // scope, read as a record is.
             ForgeKind::Union => {
-                let Ok(source) = ImportSource::read(base_dir, import) else {
+                let Ok(Imported {
+                    source,
+                    parsed: Some(parsed),
+                }) = imported(base_dir, import)
+                else {
                     continue;
                 };
                 if walk.on_path.contains(&source.path) {
                     continue;
                 }
-                let Ok(Some(parsed)) = source.parse() else {
-                    continue;
-                };
                 let ForgeDocument::Union(model) = &parsed.document else {
                     continue;
                 };
@@ -505,15 +603,16 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 let Some(member) = &import.member else {
                     continue;
                 };
-                let Ok(source) = ImportSource::read(base_dir, import) else {
+                let Ok(Imported {
+                    source,
+                    parsed: Some(parsed),
+                }) = imported(base_dir, import)
+                else {
                     continue;
                 };
                 if walk.on_path.contains(&source.path) {
                     continue;
                 }
-                let Ok(Some(parsed)) = source.parse() else {
-                    continue;
-                };
                 let ForgeDocument::Inductive(model) = &parsed.document else {
                     continue;
                 };
@@ -666,5 +765,115 @@ mod tests {
             .parse_test_component()
             .unwrap_or_else(|e| panic!("{e:?}"))
             .is_none());
+    }
+
+    /// An enum document named `name` whose variants are `variants`, each with
+    /// its position as its value.
+    fn enum_document(name: &str, variants: &[&str]) -> String {
+        let variants: String = variants
+            .iter()
+            .enumerate()
+            .map(|(value, variant)| format!(r#"<sce:variant name="{variant}" value="{value}"/>"#))
+            .collect();
+        format!(
+            "{SCXML_HEAD} version=\"1.0\" sce:kind=\"enum\" name=\"{name}\" \
+             sce:underlying-type=\"uint8\">\n  <datamodel><data id=\"variants\">{variants}\
+             </data></datamodel>\n</scxml>\n"
+        )
+    }
+
+    /// An event schema whose one field is bytes bounded by the named limit
+    /// `cose_sealed`, written as 4480.
+    fn sealed_document() -> String {
+        format!(
+            "{SCXML_HEAD} version=\"1.0\" sce:kind=\"event-schema\" name=\"sealed\" \
+             sce:event-name=\"service.request.seal\">\n  <datamodel>\n    <data id=\"cose\" \
+             sce:type=\"bytes[cose_sealed=4480]\" sce:direction=\"in\"/>\n  </datamodel>\n\
+             </scxml>\n"
+        )
+    }
+
+    /// The variant names of the enum `phase.scxml` in `dir`, read by the fact
+    /// `imports`.
+    fn phase_variants(dir: &Path) -> Vec<String> {
+        let imported = imported_src(dir, "phase.scxml", &Default::default())
+            .unwrap_or_else(|e| panic!("the enum is imported: {e:?}"));
+        match imported.parsed.map(|parsed| parsed.document) {
+            Some(ForgeDocument::Enum(model)) => {
+                model.variants.into_iter().map(|v| v.name).collect()
+            }
+            _ => panic!("phase.scxml is read as an enum"),
+        }
+    }
+
+    /// Turns red if the fact `imports` is given again after the document it
+    /// read was edited (docs/adr/0189, D2): a build script that edits a
+    /// document between two generations would get the first one's parse.
+    #[test]
+    fn an_imported_document_edited_between_asks_is_read_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("phase.scxml");
+        std::fs::write(&path, enum_document("phase", &["todo"])).expect("write the enum");
+        assert_eq!(phase_variants(dir.path()), ["todo"]);
+        assert_eq!(phase_variants(dir.path()), ["todo"]);
+        std::fs::write(&path, enum_document("phase", &["todo", "done"])).expect("rewrite it");
+        assert_eq!(phase_variants(dir.path()), ["todo", "done"]);
+    }
+
+    /// Turns red if the fact `imports` is given again under a deployment that
+    /// resolves a bound its document names to another number.
+    #[test]
+    fn an_imported_document_is_parsed_again_under_another_limit() {
+        use crate::limits::{self, Limits};
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("sealed.scxml"), sealed_document()).expect("write it");
+        let sealed = || {
+            let imported = imported_src(dir.path(), "sealed.scxml", &Default::default())
+                .unwrap_or_else(|e| panic!("the schema is imported: {e:?}"));
+            format!("{:?}", imported.parsed)
+        };
+        let as_written = {
+            let _scope = limits::scope(&Limits::none());
+            sealed()
+        };
+        let larger = {
+            let _scope = limits::scope(&Limits::parse(["cose_sealed=9000"]).unwrap());
+            sealed()
+        };
+        assert!(as_written.contains("4480"), "{as_written}");
+        assert!(larger.contains("9000"), "{larger}");
+    }
+
+    /// Turns red if the fact `imports`, given again, stops making the reads it
+    /// made when it was computed: the file it read and the limit its parse
+    /// resolved, so the facts that ask it are verified by them and the run
+    /// reports the limit as read.
+    #[test]
+    fn an_imported_document_given_again_makes_its_reads() {
+        use crate::limits::{self, Limits};
+        use crate::query::{reads_of, Read};
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("sealed.scxml"), sealed_document()).expect("write it");
+        let limits = Limits::parse(["cose_sealed=9000"]).unwrap();
+        let ask = || imported_src(dir.path(), "sealed.scxml", &Default::default()).is_ok();
+        let (first, computed) = {
+            let _scope = limits::scope(&limits);
+            reads_of(ask)
+        };
+        assert!(first);
+        let _scope = limits::scope(&limits);
+        assert_eq!(limits::unused(), ["cose_sealed"]);
+        let (again, given) = reads_of(ask);
+        assert!(again);
+        assert_eq!(given, computed, "given again, the same reads");
+        assert!(given.as_slice().iter().any(|read| matches!(
+            read,
+            Read::File { path, digest: Some(_) } if path.ends_with("sealed.scxml")
+        )));
+        assert!(given.as_slice().iter().any(|read| matches!(
+            read,
+            Read::Limit { name, value: 9000, .. } if name == "cose_sealed"
+        )));
+        assert!(limits::unused().is_empty(), "the replay took the limit");
     }
 }

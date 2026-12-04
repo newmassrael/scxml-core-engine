@@ -957,8 +957,9 @@ fn read_imported(
     dir: &Path,
     refuse: Refuse<'_>,
 ) -> Result<(ForgeDocument, Vec<ForgeImport>, PathBuf), Located<ForgeError>> {
-    let source = ImportSource::read(dir, import).map_err(|e| refuse(e.into()))?;
-    let parsed = source.parse()?.ok_or_else(|| {
+    let imported = crate::forge::import_source::imported(dir, import)
+        .map_err(|failure| failure.located(|e| refuse(e.into())))?;
+    let parsed = imported.parsed.ok_or_else(|| {
         refuse(
             ImportError::NotForge {
                 src: import.src.clone(),
@@ -977,7 +978,7 @@ fn read_imported(
             .into(),
         ));
     }
-    Ok((parsed.document, parsed.imports, source.path))
+    Ok((parsed.document, parsed.imports, imported.source.path))
 }
 
 /// Whether a value of `a`, a type `a_scope`'s document writes, is a value of
@@ -1281,8 +1282,11 @@ fn message_event(template: &Imported<TestTemplateModel>) -> Option<String> {
     };
     let scope = template.scope();
     let import = scope.imports.iter().find(|i| i.alias == *alias)?;
-    let source = ImportSource::read(scope.dir, import).ok()?;
-    match source.parse().ok()??.document {
+    match crate::forge::import_source::imported(scope.dir, import)
+        .ok()?
+        .parsed?
+        .document
+    {
         ForgeDocument::EventSchema(schema) => Some(schema.event_name),
         _ => None,
     }

@@ -208,9 +208,10 @@ pub(super) fn reach(
             if documents.contains_key(&identity) || components.contains_key(&identity) {
                 continue;
             }
-            let source = ImportSource::read(&dir, import)
-                .map_err(|e| Located::new(ForgeError::from(e), label.clone(), import.line, None))?;
             if import.kind == ForgeKind::TestComponent {
+                let source = ImportSource::read(&dir, import).map_err(|e| {
+                    Located::new(ForgeError::from(e), label.clone(), import.line, None)
+                })?;
                 let Some(model) = source.parse_test_component()? else {
                     return Err(Located::new(
                         other_kind(import, &source).into(),
@@ -238,7 +239,7 @@ pub(super) fn reach(
                 );
                 continue;
             }
-            let reached = forge_document(import, &source, identity.clone(), &dir, &label)?;
+            let reached = forge_document(import, identity.clone(), &dir, &label)?;
             pending.push((
                 reached.parsed.imports.clone(),
                 reached.dir.clone(),
@@ -263,10 +264,8 @@ pub(super) fn feature_model(
     dir: &Path,
     label: &str,
 ) -> Result<Reached, Located<ForgeError>> {
-    let source = ImportSource::read(dir, import)
-        .map_err(|e| Located::new(ForgeError::from(e), label.to_string(), import.line, None))?;
     let identity = stdlib::identity(&stdlib::resolve(dir, &import.src));
-    forge_document(import, &source, identity, dir, label)
+    forge_document(import, identity, dir, label)
 }
 
 /// The directory the imports of `source`, read from the document in `dir`,
@@ -279,19 +278,23 @@ fn directory_of(source: &ImportSource, dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
-/// The forge document `source`, which `import` of the document read in `dir`
-/// and labelled `label` names, known by `identity`: parsed, of the kind the
-/// import declares, and held to [`check_document`].
+/// The forge document `import` of the document read in `dir` and labelled
+/// `label` names, known by `identity`: read and parsed
+/// ([`crate::forge::import_source::imported`]), of the kind the import
+/// declares, and held to [`check_document`]. A document that cannot be read
+/// is refused at the import.
 fn forge_document(
     import: &ForgeImport,
-    source: &ImportSource,
     identity: String,
     dir: &Path,
     label: &str,
 ) -> Result<Reached, Located<ForgeError>> {
     let at_import = |error: ForgeError| Located::new(error, label.to_string(), import.line, None);
-    let Some(parsed) = source.parse()? else {
-        return Err(at_import(other_kind(import, source).into()));
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(dir, import)
+            .map_err(|failure| failure.located(|e| at_import(e.into())))?;
+    let Some(parsed) = parsed else {
+        return Err(at_import(other_kind(import, &source).into()));
     };
     if parsed.document.kind() != import.kind {
         return Err(at_import(
@@ -303,7 +306,7 @@ fn forge_document(
             .into(),
         ));
     }
-    let source_dir = directory_of(source, dir);
+    let source_dir = directory_of(&source, dir);
     let source_label = source.label().diagnostic_label.to_string();
     check_document(&parsed, &source_dir, &source_label)?;
     let scope = type_scope(&parsed.imports, &source_dir);

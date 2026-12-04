@@ -208,7 +208,6 @@ use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::composed_lowering::JsComposed;
 use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::expr::ExprTarget;
-use crate::forge::import_source::ImportSource;
 use crate::forge::model::{
     EntryField, EntryType, EnumModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType,
 };
@@ -2814,8 +2813,9 @@ struct ReadAlgorithm {
 /// The document `import` names, read from `base_dir`. `None` for one that
 /// cannot be read, which the caller words in its own name for the document.
 fn read_algorithm(base_dir: &Path, import: &ForgeImport) -> Option<ReadAlgorithm> {
-    let source = ImportSource::read(base_dir, import).ok()?;
-    let parsed = source.parse().ok().flatten()?;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(base_dir, import).ok()?;
+    let parsed = parsed?;
     let dir = source
         .path
         .parent()

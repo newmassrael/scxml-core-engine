@@ -3229,10 +3229,10 @@ impl SCXMLParser {
                 .into(),
             ));
         };
-        let source = crate::forge::import_source::ImportSource::read(dir, import)
-            .map_err(|error| at_the_import(error.into()))?;
         // A defect of the model is reported at the model, in its own words.
-        let Some(parsed) = source.parse()? else {
+        let imported = crate::forge::import_source::imported(dir, import)
+            .map_err(|failure| failure.located(|error| at_the_import(error.into())))?;
+        let Some(parsed) = imported.parsed else {
             return Err(at_the_import(
                 ImportError::NotForge {
                     src: import.src.clone(),
@@ -3304,7 +3304,10 @@ impl SCXMLParser {
                 }
             }
             // A defect of the sibling is reported at the sibling, in its own words.
-            let Some(parsed) = source.parse()? else {
+            let Some(parsed) = crate::forge::import_source::imported(base_dir, import)
+                .map_err(|failure| failure.located(at_the_import))?
+                .parsed
+            else {
                 return Err(at_the_import(ImportError::NotForge {
                     src: import.src.clone(),
                 }));

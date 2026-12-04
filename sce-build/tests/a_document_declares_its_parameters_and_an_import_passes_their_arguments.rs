@@ -9,7 +9,7 @@
 //!
 //! The declarations are judged on inline documents through the library's
 //! parse; an import's arguments are judged where every reader of an imported
-//! document reads it (`ImportSource::parse`); the command line's flags are
+//! document reads it (`import_source::imported`); the command line's flags are
 //! judged through `sce-codegen`.
 
 use std::path::{Path, PathBuf};
@@ -17,8 +17,8 @@ use std::process::Command;
 
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
-use sce_build::forge::import_source::ImportSource;
-use sce_build::forge::model::{AlgorithmValueType, ForgeDocument, ParsedForge};
+use sce_build::forge::import_source::{imported, ImportFailure};
+use sce_build::forge::model::{AlgorithmValueType, ForgeDocument, ForgeImport, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::type_param::TypeClass;
 use sce_build::forge::value_type::ValueType;
@@ -358,9 +358,21 @@ fn import_with(dir: &Path, arguments: &str) -> Result<Option<ParsedForge>, Locat
 "#
     );
     let parsed = parse(&holder);
-    ImportSource::read(dir, &parsed.imports[0])
-        .expect("the generic reads")
-        .parse()
+    read_import(dir, &parsed.imports[0])
+}
+
+/// The document `import` names, read from `dir` and parsed as every reader of
+/// an imported document reads it ([`imported`]): its parse, or the refusal of
+/// the document or of the arguments the import passes. The document is there.
+fn read_import(
+    dir: &Path,
+    import: &ForgeImport,
+) -> Result<Option<ParsedForge>, Located<ForgeError>> {
+    match imported(dir, import) {
+        Ok(imported) => Ok(imported.parsed),
+        Err(ImportFailure::Refused(refusal)) => Err(refusal),
+        Err(ImportFailure::Unread(error)) => panic!("the document reads: {error}"),
+    }
 }
 
 #[test]
@@ -444,10 +456,7 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
 </scxml>
 "#,
     );
-    let refused = ImportSource::read(dir.path(), &plain.imports[0])
-        .expect("the schema reads")
-        .parse()
-        .expect_err("the import is refused");
+    let refused = read_import(dir.path(), &plain.imports[0]).expect_err("the import is refused");
     let got = code_of(&refused).0;
     assert!(
         matches!(got, DiagnosticCode::TypeParamArgumentUnknown),
@@ -571,10 +580,7 @@ fn the_fixtures_declare_every_parameter_and_pass_every_argument() {
             .iter()
             .find(|import| import.alias == alias)
             .expect("the import of the generic");
-        let refused = ImportSource::read(&dir, import)
-            .expect("the generic reads")
-            .parse()
-            .expect_err("no instance is made");
+        let refused = read_import(&dir, import).expect_err("no instance is made");
         let got = code_of(&refused).0;
         assert!(
             matches!(got, DiagnosticCode::GenerateUnsupportedFeature),

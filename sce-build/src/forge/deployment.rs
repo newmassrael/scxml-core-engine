@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 
 use crate::filters;
 use crate::forge::error::{ForgeError, Located, ValidationError};
-use crate::forge::import_source::ImportSource;
 use crate::forge::model::{CodecCapacities, CodecModel, ForgeDocument, ForgeImport, ForgeKind};
 
 /// Which kind of node a deployment's storing forms run on (docs/adr/0077 §7),
@@ -154,12 +153,14 @@ fn codec_closure(
             });
         }
         for import in imports.iter().filter(|i| i.kind == ForgeKind::Codec) {
-            let source = ImportSource::read(&base, import)
-                .map_err(|e| Located::new(e.into(), label.clone(), import.line, None))?;
+            let crate::forge::import_source::Imported { source, parsed } =
+                crate::forge::import_source::imported(&base, import).map_err(|failure| {
+                    failure.located(|e| Located::new(e.into(), label.clone(), import.line, None))
+                })?;
             if !seen.insert(source.path.clone()) {
                 continue;
             }
-            let Some(parsed) = source.parse()? else {
+            let Some(parsed) = parsed else {
                 continue;
             };
             deps.push(source.path.clone());

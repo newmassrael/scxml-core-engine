@@ -213,7 +213,7 @@ pub fn resolve(
     base_dir: &Path,
     diag_label: &str,
 ) -> Result<BTreeMap<String, ImportedTextTemplate>, Located<ForgeError>> {
-    use crate::forge::import_source::ImportSource;
+    use crate::forge::import_source::{imported, Imported};
     let mut templates = BTreeMap::new();
     for import in model
         .forge_imports
@@ -221,8 +221,9 @@ pub fn resolve(
         .filter(|i| i.kind == ForgeKind::TextTemplate)
     {
         let refused = |error: ForgeError| Located::new(error, diag_label, import.line, None);
-        let source = ImportSource::read(base_dir, import).map_err(|e| refused(e.into()))?;
-        let parsed = source.parse()?.ok_or_else(|| {
+        let Imported { source, parsed } =
+            imported(base_dir, import).map_err(|failure| failure.located(|e| refused(e.into())))?;
+        let parsed = parsed.ok_or_else(|| {
             refused(
                 crate::forge::error::ImportError::NotForge {
                     src: import.src.clone(),
@@ -251,22 +252,26 @@ pub fn resolve(
                 .imports
                 .iter()
                 .find(|i| i.alias == reference.alias && i.kind == ForgeKind::Enum)
-                .and_then(|i| ImportSource::read(&template_dir, i).ok())
-                .and_then(|enum_source| {
-                    let parsed = enum_source.parse().ok()??;
-                    match parsed.document {
-                        ForgeDocument::Enum(enum_model) => {
-                            Some(crate::forge::schema_revision::EnumDocument {
-                                key: crate::forge::schema_revision::document_key(
-                                    base_dir,
-                                    &enum_source.path,
-                                ),
-                                model: enum_model,
-                            })
+                .and_then(|i| imported(&template_dir, i).ok())
+                .and_then(
+                    |Imported {
+                         source: enum_source,
+                         parsed,
+                     }| {
+                        match parsed?.document {
+                            ForgeDocument::Enum(enum_model) => {
+                                Some(crate::forge::schema_revision::EnumDocument {
+                                    key: crate::forge::schema_revision::document_key(
+                                        base_dir,
+                                        &enum_source.path,
+                                    ),
+                                    model: enum_model,
+                                })
+                            }
+                            _ => None,
                         }
-                        _ => None,
-                    }
-                });
+                    },
+                );
             let detail = match &document {
                 None => Some(format!(
                     "holds a value of enum:{}, and the template imports no enum document it can \
