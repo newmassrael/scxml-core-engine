@@ -398,6 +398,9 @@ fn a_projection_that_reaches_the_end_holds_every_entry() {
 /// profile's: what a projection of four entries writes.
 type Projected<T> = Bounded<List<T, 4>, 4>;
 
+// The owned chain of one kind a projection in these tests makes.
+type OwnedChain = Chain<List<u8, 4>, (Zero,), (), 4>;
+
 /// Four counted entries of the kinds `kinds`, in a list of the storage `S`.
 fn kinded<S: sce_portable_bytes::ListStorage>(
     drops: &Cell<usize>,
@@ -522,8 +525,7 @@ fn a_chain_projected_where_it_stands_keeps_its_kinds_or_is_refused() {
         let drops = Cell::new(0);
         let decoded: Chain<_, (Zero,), (), 4> =
             Chain::from_list(kinded::<S>(&drops, [1, 0, 1, 1])).expect("an entry of the kind");
-        let out: Result<Chain<List<u8, 4>, (Zero,), (), 4>, _> =
-            try_collect_held(decoded, |entry| Ok(entry.kind));
+        let out: Result<OwnedChain, _> = try_collect_held(decoded, |entry| Ok(entry.kind));
         let owned = out.expect("each kind is kept");
         assert_eq!(SceList::as_slice(owned.inner()), &[1u8, 0, 1, 1]);
         assert_eq!(
@@ -535,8 +537,7 @@ fn a_chain_projected_where_it_stands_keeps_its_kinds_or_is_refused() {
         let drops = Cell::new(0);
         let decoded: Chain<_, (Zero,), (), 4> =
             Chain::from_list(kinded::<S>(&drops, [1, 0, 1, 1])).expect("an entry of the kind");
-        let out: Result<Chain<List<u8, 4>, (Zero,), (), 4>, _> =
-            try_collect_held(decoded, |entry| Ok(entry.kind + 1));
+        let out: Result<OwnedChain, _> = try_collect_held(decoded, |entry| Ok(entry.kind + 1));
         assert!(matches!(out, Err(CodecError::PresentIfMismatch)));
         assert_eq!(drops.get(), 4, "each entry is dropped once");
 
@@ -544,7 +545,7 @@ fn a_chain_projected_where_it_stands_keeps_its_kinds_or_is_refused() {
         let decoded: Option<Chain<_, (Zero,), (), 4>> =
             Chain::from_list(kinded::<S>(&drops, [1, 0, 1, 1]));
         assert!(decoded.is_some(), "an entry of the kind");
-        let out: Result<Option<Chain<List<u8, 4>, (Zero,), (), 4>>, _> =
+        let out: Result<Option<OwnedChain>, _> =
             try_collect_optional(decoded, |entry| Ok(entry.kind));
         let owned = out
             .expect("each kind is kept")
