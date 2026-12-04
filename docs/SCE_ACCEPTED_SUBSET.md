@@ -3647,7 +3647,11 @@ whose bound by its type is no more than the field's `sce:max-size`
 (docs/adr/0086, section 8.6 (c)): a variable's `sce:capacity`, the `string[B]`
 or `bytes[B]` of a field of a record the machine holds, a literal's bytes, the
 sum of a join's parts, the bound a call's callee declares on what it returns. A
-value no type bounds is refused, naming the part of it that has none. A computed
+value no type bounds is refused, naming the part of it that has none. A text
+stands in a field of bytes as the bytes of its UTF-8 (SCE_FORGE.md §3.4, "Typing
+convention"): its bound is counted in those bytes, a literal's included, and it
+crosses as the byte string they are. A byte string is refused in a field of text,
+since not every byte string is UTF-8 text. A computed
 value that fails when the invocation starts, a checked operation overflowing, is
 an argument that cannot be evaluated: `error.execution`, and the host is never
 asked. The standard host features (docs/SCE_HOST_FEATURES.md) are typed
@@ -6272,14 +6276,20 @@ lowered it and replayed the shared scenario; the refusal was removed from the sh
 check when the last backend did (2026-10-07), so every backend holds a byte string
 in every place below.
 
-A byte string is assigned from a printable-ASCII literal or from another byte string,
-held to its bound where it is written (past it the assignment fails as any other does:
-nothing is written, `error.execution` is raised, the block ends), compared with `===`
-and `!==`, and measured by `len`. A string that is not such a literal — another
-variable, a concatenation — is refused where it would be held as bytes, since no
-backend takes a text for a byte string; so is one, a literal included, handed to a
-parameter of a called algorithm that is a byte string, except in an algorithm's body,
-which hands the text's UTF-8 bytes. A saved state writes it as its byte-exact
+A byte string is assigned from another byte string or from a text, which stands as
+the bytes of its UTF-8 (SCE_FORGE.md §3.4, "Typing convention"): a printable-ASCII
+literal as the constant of its bytes, and any other text — a variable, a record's
+field, a concatenation, a literal past ASCII — as the bytes the backend's text holds
+(`text_as_its_bytes`: `as_bytes` in Rust, `[]byte` in Go, `encode("utf-8")` in
+Python, the UTF-8 view in Swift, `toByteArray` in Kotlin, a copy of a
+`std::string`'s bytes in C++, the view of a C string's bytes in C11, the library's
+`textBytes` in the Interpreter). Either is held to its bound where it is written, in
+bytes (past it the assignment fails as any other does: nothing is written,
+`error.execution` is raised, the block ends); a byte string is compared with `===`
+and `!==`, and measured by `len`. A byte string never stands as a text, since not
+every byte string is UTF-8. A text handed to a parameter of a called algorithm that is
+a byte string is refused, a literal included, except in an algorithm's body, which
+hands the text's UTF-8 bytes. A saved state writes it as its byte-exact
 Latin-1 text, each byte the character of that code point, and reads it back only as
 Latin-1 text of at most the bound: a character past U+00FF is no byte and is refused,
 not cut. **Rust** holds a `bytes` variable as a `SceBytes<N>`, its bound in its type
@@ -6374,7 +6384,11 @@ already holds it, and the C11 wire value (`sce/forge/wire.h`) holds it with its 
 since a C string is NUL-terminated and a byte string may hold a 0x00. That is also the one
 place C11 differs: where a request carries a `<param>` as text, which is a C string,
 a byte string that holds a 0x00 is refused and not cut short; it crosses whole as the JSON
-of the event's data (`forge_wire_bytes_test.c`).
+of the event's data (`forge_wire_bytes_test.c`). A text a `<param>` supplies to a field of
+bytes — of a typed request, or of the schema the sent event is declared by — crosses as
+the byte string of its UTF-8 (`StaticTarget::wire_text_bytes`), each byte the character
+of that code point, so the receiver reads back those bytes and not the text's characters
+one to a byte; a literal past ASCII is written as the text of its UTF-8 bytes.
 
 A saved state holds the variant by its declared name, `"agenda_list"`, which is
 the same on every backend and is not the constant a backend spells for it; one
