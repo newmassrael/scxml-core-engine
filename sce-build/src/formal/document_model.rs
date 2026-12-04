@@ -1657,6 +1657,16 @@ fn fitted_value(
     }
 }
 
+/// The data of the event an expression of a `sce-static` document is read on
+/// ([`Writer::computed`]): the kind of each field its schema declares, in the
+/// schema's order, the text that reads the record of them from the event
+/// ([`payload_record`]), and the schema's name.
+struct EventData<'a> {
+    fields: &'a [(String, Held)],
+    record: String,
+    schema: &'a str,
+}
+
 /// One step from a value to a place inside it ([`Writer::place_below`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
@@ -3402,13 +3412,13 @@ impl<'m> Writer<'m> {
                 }
                 None => crate::forge::expr::resolve(text, &ctx),
             };
-            let fields: Option<(&[(String, Held)], String, &str)> =
+            let event_data: Option<EventData<'_>> =
                 trigger.and_then(|event| match statics.payloads.get(event) {
-                    Some(Some(fields)) => Some((
-                        fields.as_slice(),
-                        payload_record(event, fields),
-                        schema.map_or(event, |schema| schema.name.as_str()),
-                    )),
+                    Some(Some(fields)) => Some(EventData {
+                        fields: fields.as_slice(),
+                        record: payload_record(event, fields),
+                        schema: schema.map_or(event, |schema| schema.name.as_str()),
+                    }),
                     _ => None,
                 });
             typed
@@ -3418,13 +3428,11 @@ impl<'m> Writer<'m> {
                         variables: &statics.held,
                         unheld: &statics.unheld,
                         inputs: &self.inputs,
-                        payload: fields
-                            .as_ref()
-                            .map(|&(fields, ref record, schema)| Payload {
-                                fields,
-                                record: record.as_str(),
-                                schema,
-                            }),
+                        payload: event_data.as_ref().map(|data| Payload {
+                            fields: data.fields,
+                            record: data.record.as_str(),
+                            schema: data.schema,
+                        }),
                         states: &statics.states,
                         enums: &model.imported_enums,
                     };
