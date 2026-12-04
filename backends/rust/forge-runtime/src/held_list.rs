@@ -4,14 +4,13 @@
 //! The lists a storage profile holds a codec's list in, as the codec runtime
 //! writes and projects them: the language's `BoundedList` in either storage
 //! (docs/adr/0180, D2), whose push and removal are one body each over the
-//! list's stated layout (`sce_portable_bytes::raw`), and whose walk by value
-//! reads each slot by its position past the slots' address and indexes no
-//! slice.
+//! list's stated layout (`sce_portable_bytes::raw`), and whose drain reads
+//! each slot by its position past the slots' address and indexes no slice.
 //!
-//! No other list is one: a list whose walk by value indexes its slots, as
+//! No other list is one: a list whose drain indexes its slots, as
 //! `heapless::Vec`'s drop does, would put a bounds check, and the panic it
 //! calls, in every owned projection of a codec, whose
-//! [`crate::storage::try_collect_list`] drops the walk of a source with
+//! [`crate::storage::try_collect_list`] drops the drain of a source with
 //! entries left where an entry's projection fails.
 //!
 //! The tests below are run under Miri by `scripts/gates/forge-rust.sh`, which
@@ -22,6 +21,7 @@ use core::cell::Cell;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::{mem, ptr};
 
+use crate::bounded::{try_collect_bounded, Bounded};
 use crate::codec::{push_keeping, CodecError, EntryKinds, NoKinds};
 use crate::storage::{try_collect_list, BoundedList, SceList};
 
@@ -311,6 +311,52 @@ fn a_projection_that_fails_part_way_drops_every_entry_once() {
     failing::<sce_portable_bytes::Inline>();
     #[cfg(feature = "alloc")]
     failing::<sce_portable_bytes::Heap>();
+}
+
+// A decoded list held to its bound is projected as a list is: the entries
+// handed out are the projection's to drop, the ones not reached are dropped
+// with the drain, each once, and the list is emptied where it stands in the
+// argument and dropped with it.
+#[test]
+fn a_bounded_projection_that_fails_part_way_drops_every_entry_once() {
+    fn failing<S: sce_portable_bytes::ListStorage>() {
+        let drops = Cell::new(0);
+        let decoded: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let mut reached = 0;
+        let out: Result<Bounded<List<u8, 4>, 4>, _> = try_collect_bounded(decoded, |entry| {
+            reached += 1;
+            if entry.id == 2 {
+                Err(CodecError::InvalidUtf8)
+            } else {
+                Ok(entry.id)
+            }
+        });
+        assert!(matches!(out, Err(CodecError::InvalidUtf8)));
+        assert_eq!(reached, 3, "the projection stops at the entry that fails");
+        assert_eq!(drops.get(), 4, "each entry is dropped once");
+    }
+    failing::<sce_portable_bytes::Inline>();
+    #[cfg(feature = "alloc")]
+    failing::<sce_portable_bytes::Heap>();
+}
+
+// A decoded list held to its bound, projected to its end, keeps its entries in
+// order and drops none of them on the way.
+#[test]
+fn a_bounded_projection_that_reaches_the_end_holds_every_entry() {
+    fn whole<S: sce_portable_bytes::ListStorage>() {
+        let drops = Cell::new(0);
+        let decoded: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let out: Result<Bounded<List<Counted<'_>, 4>, 4>, _> = try_collect_bounded(decoded, Ok);
+        let held = out.expect("four fit four").into_inner();
+        assert_eq!(ids(&held), &[0u8, 1, 2, 3]);
+        assert_eq!(drops.get(), 0);
+        drop(held);
+        assert_eq!(drops.get(), 4);
+    }
+    whole::<sce_portable_bytes::Inline>();
+    #[cfg(feature = "alloc")]
+    whole::<sce_portable_bytes::Heap>();
 }
 
 // The destination refuses an entry past its capacity: the entry projected and

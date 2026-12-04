@@ -396,8 +396,8 @@ pub unsafe extern "C" fn sce_codec_frame_maybe_set(out: *mut c_void) {
 }
 
 /// Take the lent `codec_chain_has_envelope` value at `value` into an owned one
-/// at [`Owner`], written to `out`: `try_collect_list` walks the chain's list
-/// by value, and where an entry's projection fails or the owned list is full
+/// at [`Owner`], written to `out`: `try_collect_list` drains the chain's list
+/// where it stands, and where an entry's projection fails or the owned list is full
 /// it stops and drops the entries it did not reach. Answers 0, or 1 where the
 /// projection refused the value.
 ///
@@ -424,8 +424,8 @@ pub unsafe extern "C" fn sce_codec_frame_chain_try_into_owned(
 
 /// Take the lent `codec_repeat_unconditional_count` value at `value` into an
 /// owned one at the inline profile, written to `out`, as
-/// [`sce_codec_frame_chain_try_into_owned`] does: each of its lists is walked
-/// by value into the owned one (`try_collect_bounded`).
+/// [`sce_codec_frame_chain_try_into_owned`] does: each of its lists is drained
+/// into the owned one where it stands (`try_collect_bounded`).
 ///
 /// # Safety
 ///

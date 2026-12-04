@@ -37,8 +37,8 @@ Two more entry points are read for the calls they reach, not for their frames:
 | `sce_codec_frame_chain_try_into_owned` | `codec_chain_has_envelope` | `Owner`, this crate's deployment: every list at 4 entries, every byte string at 16 bytes |
 | `sce_codec_frame_paired_try_into_owned` | `codec_repeat_unconditional_count` | `Inline` |
 
-Each takes a lent value into an owned one, which walks a list by value and, where an entry does not fit, stops and
-drops the entries it did not reach. A walk whose drop indexes its slots puts the bounds-check panic in every such
+Each takes a lent value into an owned one, which drains a list where it stands and, where an entry does not fit, stops and
+drops the entries it did not reach. A drain whose drop indexes its slots puts the bounds-check panic in every such
 projection (docs/adr/0180, D2), so the script refuses a projection that reaches `core::panicking::panic_bounds_check`
 or a slice's index failure (`worst_case_stack.py --refuse-callee`). It trusts that reading only once it has found the
 call in `sce_codec_frame_control_index`, which indexes a slice its caller gives the length of. The chain codec's owned

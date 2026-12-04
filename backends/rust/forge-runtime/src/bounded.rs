@@ -32,7 +32,7 @@
 use core::ops::Deref;
 
 use crate::array_sink::ArraySink;
-use crate::storage::SceList;
+use crate::storage::{HeldList, SceList};
 use crate::view::{ListIter, ListView, ListWalk};
 
 /// A list a [`Bounded`] can hold: its entries in order, and how many there are.
@@ -1286,16 +1286,34 @@ impl<'s, T, const N: usize, S: sce_portable_bytes::ListStorage, const MAX: usize
 ///
 /// The decoded list is a `Bounded` of whatever list its profile holds it in, a
 /// growable one or an inline one (docs/adr/0077 §7); the projection keeps its
-/// count, so the owned list keeps both bounds.
+/// count, so the owned list keeps both bounds. Its entries are taken out of it
+/// where it stands, in the argument (`crate::storage::try_collect_list` says
+/// why), so the decoded list is not moved out of its `Bounded` first.
 pub fn try_collect_bounded<K, L, T, U, const MAX: usize, const MIN: usize>(
-    src: Bounded<K, MAX, MIN>,
+    mut src: Bounded<K, MAX, MIN>,
     f: impl FnMut(T) -> Result<U, crate::codec::CodecError>,
 ) -> Result<Bounded<L, MAX, MIN>, crate::codec::CodecError>
 where
-    K: IntoIterator<Item = T>,
-    L: crate::storage::SceList<U>,
+    K: HeldList<Entry = T>,
+    L: SceList<U>,
 {
-    crate::storage::try_collect_list(src.into_inner(), f).map(Bounded)
+    try_collect_taken(&mut src, f)
+}
+
+/// [`try_collect_bounded`] over a decoded list where it stands, which it
+/// leaves empty: what a projection whose list is held in a value of its own (a
+/// lawful list) takes the entries out with. An emptied list may hold fewer than
+/// `MIN`, which no `Bounded` may, so only a caller that owns the list and
+/// drops it unread after takes this; the function is not public.
+pub(crate) fn try_collect_taken<K, L, T, U, const MAX: usize, const MIN: usize>(
+    src: &mut Bounded<K, MAX, MIN>,
+    f: impl FnMut(T) -> Result<U, crate::codec::CodecError>,
+) -> Result<Bounded<L, MAX, MIN>, crate::codec::CodecError>
+where
+    K: HeldList<Entry = T>,
+    L: SceList<U>,
+{
+    crate::storage::try_collect_drained(&mut src.0, f).map(Bounded)
 }
 
 impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {

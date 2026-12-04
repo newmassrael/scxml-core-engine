@@ -604,17 +604,18 @@ fn law_broken() -> ! {
 /// start. The projection keeps what each entry says, and the owned list is held
 /// to the law again.
 pub fn try_collect_lawful<K, L, T, U, A, const MAX: usize, const MIN: usize>(
-    src: Lawful<Bounded<K, MAX, MIN>, A>,
+    mut src: Lawful<Bounded<K, MAX, MIN>, A>,
     f: impl FnMut(T) -> Result<U, CodecError>,
 ) -> Result<Lawful<Bounded<L, MAX, MIN>, A>, CodecError>
 where
-    K: IntoIterator<Item = T>,
+    K: HeldList<Entry = T>,
     L: SceList<U> + Follows<A>,
     A: Law,
 {
-    let (start, list) = src.into_parts();
-    let list: Bounded<L, MAX, MIN> = crate::bounded::try_collect_bounded(list, f)?;
-    Lawful::new(start, list).ok_or(CodecError::PresentIfMismatch)
+    // The entries are taken out of the list where it stands in the argument,
+    // which is dropped emptied: the list is not moved out of the value first.
+    let list: Bounded<L, MAX, MIN> = crate::bounded::try_collect_taken(&mut src.list, f)?;
+    Lawful::new(src.start, list).ok_or(CodecError::PresentIfMismatch)
 }
 
 #[cfg(test)]

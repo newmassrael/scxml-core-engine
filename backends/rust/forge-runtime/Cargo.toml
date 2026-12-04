@@ -85,6 +85,13 @@ loom = "0.7"
 #       --config 'build.rustflags=["--cfg","loom"]' --test loom_queue_spsc
 #
 # `scripts/gates/forge-rust.sh` runs exactly that, once per model file.
+# A projection of a list held in the value onto the heap, on a thread of a
+# stack twice the list's size: a binary of its own, since a thread that
+# overflows its stack ends the process.
+[[test]]
+name = "an_inline_list_is_projected_onto_the_heap_in_a_stack_of_twice_its_size"
+required-features = ["alloc"]
+
 [[test]]
 name = "loom_queue_spsc"
 path = "tests/loom_queue_spsc.rs"

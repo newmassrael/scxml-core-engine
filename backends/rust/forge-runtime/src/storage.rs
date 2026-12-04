@@ -96,6 +96,19 @@ pub trait SceList<T>: Sized {
     /// projection, which re-bounds them into the borrowed view's inline list.
     fn as_slice(&self) -> &[T];
 
+    /// The walk [`Self::drain`] takes the elements out with.
+    type Drain<'a>: Iterator<Item = T>
+    where
+        Self: 'a;
+
+    /// Take every element out, in order, through a borrow of the list, which
+    /// holds none of them from the start of the walk: what an owned projection
+    /// moves a decoded list's entries with ([`try_collect_list`]). The list is
+    /// walked where it stands, where a walk by value of a list held in the value
+    /// carries the whole list with it. The elements the walk has not handed out
+    /// when it is dropped are dropped with it, each once.
+    fn drain(&mut self) -> Self::Drain<'_>;
+
     /// The last element, where a decode builds an entry in place.
     fn last_mut(&mut self) -> Option<&mut T>;
 
@@ -613,6 +626,15 @@ impl<T> SceList<T> for alloc::vec::Vec<T> {
         self.as_slice()
     }
 
+    type Drain<'a>
+        = alloc::vec::Drain<'a, T>
+    where
+        Self: 'a;
+
+    fn drain(&mut self) -> Self::Drain<'_> {
+        alloc::vec::Vec::drain(self, ..)
+    }
+
     fn last_mut(&mut self) -> Option<&mut T> {
         self.as_mut_slice().last_mut()
     }
@@ -644,6 +666,15 @@ impl<T, const N: usize, S: sce_portable_bytes::ListStorage> SceList<T> for Bound
 
     fn as_slice(&self) -> &[T] {
         BoundedList::as_slice(self)
+    }
+
+    type Drain<'a>
+        = sce_portable_bytes::Drain<'a, T>
+    where
+        Self: 'a;
+
+    fn drain(&mut self) -> Self::Drain<'_> {
+        BoundedList::drain(self)
     }
 
     fn last_mut(&mut self) -> Option<&mut T> {
@@ -840,20 +871,42 @@ impl<const CAP: usize> SceByteBuf for ArrayBytes<CAP> {
 /// projection consumes the entry (a held codec's own `try_into_owned_in` takes
 /// it by value), so a projection by reference would copy each entry first, and
 /// a walk drained to its end before the error is returned drops the same
-/// entries one at a time and is still dropped after. The entries not reached
-/// are dropped with the source's walk, which is the list's own: every list a
-/// profile holds a codec's list in is the language's `BoundedList`, whose walk
-/// by value and its drop index no slice, so neither the path that reaches the
-/// end nor the one that stops holds a bounds check (`crate::held_list`).
-pub fn try_collect_list<L, T, U>(
-    src: impl IntoIterator<Item = T>,
+/// entries one at a time and is still dropped after.
+///
+/// The entries are taken out of the source where it stands, through a borrow
+/// of it ([`SceList::drain`]), so the call's argument is the one copy of the
+/// source a projection makes: a walk by value of a list held in the value
+/// carries the whole list, and a debug build holds each move of it in a frame
+/// of its own. The entries not reached are dropped with the drain, each once,
+/// and the source, emptied, after it. Every list a profile holds a codec's list
+/// in is the language's `BoundedList`, whose drain and its drop index no
+/// slice, so neither the path that reaches the end nor the one that stops
+/// holds a bounds check (`crate::held_list`).
+pub fn try_collect_list<K, L, T, U>(
+    mut src: K,
+    f: impl FnMut(T) -> Result<U, CodecError>,
+) -> Result<L, CodecError>
+where
+    K: HeldList<Entry = T>,
+    L: SceList<U>,
+{
+    try_collect_drained(&mut src, f)
+}
+
+/// [`try_collect_list`] over a list where it stands, which it leaves empty:
+/// what a projection whose source is held inside a value of its own (a
+/// [`crate::bounded::Bounded`], a lawful list) takes the entries out with, so
+/// the list is not moved out of that value first.
+pub(crate) fn try_collect_drained<K, L, T, U>(
+    src: &mut K,
     mut f: impl FnMut(T) -> Result<U, CodecError>,
 ) -> Result<L, CodecError>
 where
+    K: HeldList<Entry = T>,
     L: SceList<U>,
 {
     let mut out = L::empty();
-    for item in src {
+    for item in src.drain() {
         out.try_push(f(item)?)?;
     }
     Ok(out)
@@ -863,19 +916,24 @@ where
 mod tests {
     use super::*;
 
+    /// A decoded list of the bytes `items`, the source of a projection.
+    fn source(items: &[u8]) -> BoundedList<u8, 64, sce_portable_bytes::Inline> {
+        BoundedList::from_slice(items).expect("the bytes fit the source")
+    }
+
     #[test]
     fn inline_list_is_bounded_at_its_declared_capacity() {
         type List = BoundedList<u8, 2, sce_portable_bytes::Inline>;
-        let full: Result<List, _> = try_collect_list([1u8, 2], Ok);
+        let full: Result<List, _> = try_collect_list(source(&[1, 2]), Ok);
         assert!(full.is_ok());
-        let over: Result<List, _> = try_collect_list([1u8, 2, 3], Ok);
+        let over: Result<List, _> = try_collect_list(source(&[1, 2, 3]), Ok);
         assert_eq!(over, Err(CodecError::CapacityExceeded));
     }
 
     #[test]
     fn projection_error_propagates_before_capacity() {
         let out: Result<BoundedList<u8, 8, sce_portable_bytes::Inline>, _> =
-            try_collect_list([1u8, 2], |_| Err(CodecError::InvalidUtf8));
+            try_collect_list(source(&[1, 2]), |_| Err(CodecError::InvalidUtf8));
         assert_eq!(out, Err(CodecError::InvalidUtf8));
     }
 
@@ -884,7 +942,8 @@ mod tests {
     fn heap_list_accepts_more_than_the_declared_capacity() {
         // The same call shape on the growable profile: `N` is advisory, so a
         // run longer than any inline bound still collects.
-        let out: Result<alloc::vec::Vec<u8>, _> = try_collect_list(0..64u8, Ok);
+        let run: alloc::vec::Vec<u8> = (0..64u8).collect();
+        let out: Result<alloc::vec::Vec<u8>, _> = try_collect_list(run, Ok);
         assert_eq!(out.unwrap().len(), 64);
     }
 
