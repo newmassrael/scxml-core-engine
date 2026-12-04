@@ -11,8 +11,10 @@
 use super::init_outcome;
 use super::tx_result;
 
-/// A byte string of at most 64 bytes, held in place: every `bytes[64]` of the seam.
-pub type LinkTxBytes64 = ::sce_portable_bytes::SceBytes<64, ::sce_portable_bytes::Inline>;
+/// A byte string of at most 64 bytes, held in place: every `bytes[frame_max=64]` of the seam.
+/// It is named by the limit `frame_max`, not by its number, so code that names it compiles
+/// unchanged at every number a deployment gives the limit.
+pub type LinkTxBytesFrameMax = ::sce_portable_bytes::SceBytes<64, ::sce_portable_bytes::Inline>;
 
 /// The world below the seam `link_tx` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may
@@ -30,7 +32,7 @@ pub trait LinkTxWorld {
     ///
     /// Ensures `result === tx_result.sent ? sent === bytes : sent === old(sent)`.
     /// Ensures `result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)`.
-    fn transmit(&mut self, bytes: &LinkTxBytes64) -> tx_result::TxResult;
+    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> tx_result::TxResult;
 }
 
 /// The operations of the seam `link_tx` (docs/adr/0170, D1 and D2), which an
@@ -49,7 +51,7 @@ pub trait LinkTx<W: LinkTxWorld>: Sized {
     ///
     /// Ensures `result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)`.
     /// Ensures `result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)`.
-    fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> tx_result::TxResult;
+    fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> tx_result::TxResult;
 }
 
 /// The abstract state of the seam `link_tx` (docs/adr/0170, D1), what its
@@ -116,7 +118,7 @@ mod sce_sealed {
 /// only a body's own code holds one.
 pub trait LinkTxCalls: sce_sealed::Sealed {
     /// The operation `tx`, checked at the call: a breach of a clause that reads only its parameters and its result is a [`LinkTxFault`].
-    fn tx(&mut self, frame: &LinkTxBytes64) -> Result<tx_result::TxResult, LinkTxFault>;
+    fn tx(&mut self, frame: &LinkTxBytesFrameMax) -> Result<tx_result::TxResult, LinkTxFault>;
 }
 
 /// The checked caller of the seam `link_tx` (docs/adr/0170, the amendment
@@ -174,7 +176,7 @@ where
     T: LinkTx<W>,
     C: FnMut() -> u64,
 {
-    fn tx(&mut self, frame: &LinkTxBytes64) -> Result<tx_result::TxResult, LinkTxFault> {
+    fn tx(&mut self, frame: &LinkTxBytesFrameMax) -> Result<tx_result::TxResult, LinkTxFault> {
         Ok(self.body.tx(&mut self.world, frame))
     }
 }

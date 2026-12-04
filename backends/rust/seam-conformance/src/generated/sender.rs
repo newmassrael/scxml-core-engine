@@ -10,8 +10,10 @@
 
 use super::tx_result;
 
-/// A byte string of at most 64 bytes, held in place: every `bytes[64]` of the seam.
-pub type SenderBytes64 = ::sce_portable_bytes::SceBytes<64, ::sce_portable_bytes::Inline>;
+/// A byte string of at most 64 bytes, held in place: every `bytes[frame_max=64]` of the seam.
+/// It is named by the limit `frame_max`, not by its number, so code that names it compiles
+/// unchanged at every number a deployment gives the limit.
+pub type SenderBytesFrameMax = ::sce_portable_bytes::SceBytes<64, ::sce_portable_bytes::Inline>;
 
 /// The world below the seam `sender` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may
@@ -34,7 +36,7 @@ pub trait Sender<W: SenderWorld>: Sized {
     ///
     /// Ensures `result === tx_result.sent ? world.link.world.sent === frame : world.link.world.sent === old(world.link.world.sent)`.
     /// Ensures `result === tx_result.sent ? world.link.world.frames === old(world.link.world.frames) + 1 : world.link.world.frames === old(world.link.world.frames)`.
-    fn send(&mut self, world: &mut W, frame: &SenderBytes64) -> tx_result::TxResult;
+    fn send(&mut self, world: &mut W, frame: &SenderBytesFrameMax) -> tx_result::TxResult;
 }
 
 /// What an implementation of the seam `sender` gives its proof (docs/adr/0170,
@@ -83,7 +85,7 @@ mod sce_sealed {
 /// only a body's own code holds one.
 pub trait SenderCalls: sce_sealed::Sealed {
     /// The operation `send`, checked at the call: a breach of a clause that reads only its parameters and its result is a [`SenderFault`].
-    fn send(&mut self, frame: &SenderBytes64) -> Result<tx_result::TxResult, SenderFault>;
+    fn send(&mut self, frame: &SenderBytesFrameMax) -> Result<tx_result::TxResult, SenderFault>;
 }
 
 /// The checked caller of the seam `sender` (docs/adr/0170, the amendment
@@ -141,7 +143,7 @@ where
     T: Sender<W>,
     C: FnMut() -> u64,
 {
-    fn send(&mut self, frame: &SenderBytes64) -> Result<tx_result::TxResult, SenderFault> {
+    fn send(&mut self, frame: &SenderBytesFrameMax) -> Result<tx_result::TxResult, SenderFault> {
         Ok(self.body.send(&mut self.world, frame))
     }
 }
