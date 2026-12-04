@@ -1432,6 +1432,88 @@
       ]
     },
     {
+      "module": "TimedLease",
+      "decision": "docs/adr/0115",
+      "parts": {
+        "TickSettled": "TRUE",
+        "DueAtZero": "TRUE",
+        "TickBounded": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "progress": [
+        "TimePasses"
+      ],
+      "runs": [
+        {
+          "config": "TimedLease.cfg",
+          "expect": "holds",
+          "states": 10
+        },
+        {
+          "config": "TimedLease_without_tick_settled.cfg",
+          "expect": "violates",
+          "invariant": "NeverLost",
+          "without": "TickSettled",
+          "promise": "kept",
+          "why": "time passing within a macrostep changes when a send comes due, never whether: each step is still Appendix D's, and each send still comes due"
+        },
+        {
+          "config": "TimedLease_without_due_at_zero.cfg",
+          "expect": "violates",
+          "invariant": "NeverLost",
+          "without": "DueAtZero",
+          "promise": "kept",
+          "why": "a send due before its time is a send due at any moment after it is made, which is all the untimed module says of it"
+        },
+        {
+          "config": "TimedLease_without_tick_bound.cfg",
+          "expect": "violates",
+          "invariant": "NeverLost",
+          "without": "TickBounded",
+          "promise": "kept",
+          "why": "a tick past a send that is due reorders the sends that come due, and the untimed module holds no order of them"
+        },
+        {
+          "config": "TimedLease_below_horizon.cfg",
+          "expect": "violates",
+          "invariant": "OnClock",
+          "against": "a horizon below the longest delay the document writes",
+          "promise": "kept",
+          "why": "the start is withheld while it is enabled, so no behaviour is fair and none breaks the promise"
+        },
+        {
+          "config": "TimedLease_few_marks.cfg",
+          "expect": "violates",
+          "invariant": "MarksHeld",
+          "against": "fewer marks than the sends the document keeps pending take",
+          "promise": "broken"
+        },
+        {
+          "config": "TimedLease_without_tick_fairness.cfg",
+          "expect": "violates",
+          "property": "TimePasses",
+          "against": "the fairness of TimedLiveSpec to the clock",
+          "promise": "broken"
+        },
+        {
+          "config": "TimedLease_without_due_fairness.cfg",
+          "expect": "violates",
+          "property": "Refines",
+          "against": "the fairness of TimedLiveSpec to each send that is due",
+          "promise": "broken"
+        },
+        {
+          "config": "TimedLease_untimed.cfg",
+          "expect": "violates",
+          "invariant": "NeverLost",
+          "against": "the untimed module, which keeps no time",
+          "promise": "kept",
+          "why": "the untimed module is what the promise states, so it keeps it by definition"
+        }
+      ]
+    },
+    {
       "module": "CheckpointService",
       "decision": "docs/adr/0115",
       "abstract": true,
