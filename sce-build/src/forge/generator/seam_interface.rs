@@ -278,6 +278,9 @@ pub(super) fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
 pub(super) struct RustNames {
     /// The document's name in Pascal case, the stem of every type.
     pub(super) pascal: String,
+    /// The unit the names are read through from outside it, `<unit>::`;
+    /// empty inside the unit.
+    unit: String,
 }
 
 impl RustNames {
@@ -289,7 +292,24 @@ impl RustNames {
     pub(super) fn named(name: &str) -> Self {
         Self {
             pascal: filters::to_pascal_case(name.to_string()),
+            unit: String::new(),
         }
+    }
+
+    /// The names of the interface of the seam `m`, read from outside its
+    /// unit, `unit`: a type of it as `unit::<Type>`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn in_unit(m: &SeamModel, unit: &str) -> Self {
+        Self {
+            unit: format!("{unit}::"),
+            ..Self::of(m)
+        }
+    }
+
+    /// `name`, an item of the unit, as it is read where these names are.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn qualified(&self, name: &str) -> String {
+        format!("{}{name}", self.unit)
     }
 
     /// The trait of the world's calls, `<Seam>World`.
@@ -335,7 +355,7 @@ impl RustNames {
 
     /// The alias of a byte string of at most `bound` bytes, held in place.
     pub(super) fn bytes(&self, bound: u32) -> String {
-        format!("{}Bytes{bound}", self.pascal)
+        format!("{}{}Bytes{bound}", self.unit, self.pascal)
     }
 
     /// The Rust type of a value of `ty`.
@@ -450,11 +470,32 @@ pub struct SeamRustNames {
     pub byte_strings: Vec<String>,
     /// The types of the seam's enumerations, each by its last segment.
     pub enumerations: Vec<String>,
+    /// The seams below the seam, each by the accessor of its checked caller
+    /// (docs/adr/0170, the amendment for the first seam written above
+    /// another, item 2).
+    pub below: Vec<SeamBelowNames>,
 }
 
-/// The names of the Rust unit of `m` a reader of a body reads it by.
+/// A seam below a seam as a body calls it: the accessor of the world that
+/// answers its checked caller, and the methods of that caller, each an
+/// operation of the seam below and a world call of the seam above.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn seam_rust_names(m: &SeamModel, imports: &[ImportContext]) -> SeamRustNames {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamBelowNames {
+    /// `<alias>`, the accessor of `<Seam>World`.
+    pub accessor: String,
+    /// The methods of `<Below>Calls`, one per operation.
+    pub operations: Vec<String>,
+}
+
+/// The names of the Rust unit of `m` a reader of a body reads it by, and of
+/// each seam `below` it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn seam_rust_names(
+    m: &SeamModel,
+    imports: &[ImportContext],
+    below: &[crate::forge::seam::Below],
+) -> SeamRustNames {
     let l = LangCtx::new(Language::Rust, imports);
     let names = RustNames::of(m);
     SeamRustNames {
@@ -485,6 +526,18 @@ pub(crate) fn seam_rust_names(m: &SeamModel, imports: &[ImportContext]) -> SeamR
                     .next()
                     .unwrap_or(qualified)
                     .to_string()
+            })
+            .collect(),
+        below: below
+            .iter()
+            .map(|one| SeamBelowNames {
+                accessor: snake(&one.alias),
+                operations: one
+                    .model()
+                    .operations
+                    .iter()
+                    .map(|op| snake(&op.name))
+                    .collect(),
             })
             .collect(),
     }
@@ -672,6 +725,47 @@ pub(super) fn render_seam_rust(
                 None,
             )),
             format!("fn {ident}(&mut self{spelled}){returns};"),
+        ));
+    }
+    // Each seam below: an accessor of its checked caller, whose operations are
+    // world calls of this seam (docs/adr/0170, the amendment for the first
+    // seam written above another, item 2).
+    for below in &m.below {
+        let ident = snake(&below.alias);
+        let what = format!(
+            "the accessor of the seam below imported as `{}`",
+            below.alias
+        );
+        calls.take(&ident, what)?;
+        let Some(import) = imports
+            .iter()
+            .find(|import| import.kind == "seam" && import.alias == below.alias)
+        else {
+            return Err(refused(
+                m,
+                format!("the seam below imported as `{}` was not read", below.alias),
+            ));
+        };
+        let (below_calls, _) = seam_caller_names(&import.document_name);
+        world_items.push(item(
+            rust_doc(&[
+                vec![format!(
+                    "The seam `{}` below, imported as `{}`: its checked caller, which the world \
+                     holds by value.",
+                    import.document_name, below.alias
+                )],
+                vec![
+                    "Each operation of it is a world call: its precondition the implementation \
+                     keeps, its postcondition what the implementation may assume, and its \
+                     abstract state and its world state are world state of this seam, which \
+                     only its operations change."
+                        .to_string(),
+                ],
+            ]),
+            format!(
+                "fn {ident}(&mut self) -> &mut dyn {}::{below_calls};",
+                import.module
+            ),
         ));
     }
 
@@ -927,6 +1021,22 @@ pub(super) fn render_seam_c11(
     m: &SeamModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
+    // A seam above another holds the checked caller of each seam below in its
+    // world, which C11 has no interface for until the checked call reaches it
+    // (docs/adr/0170, order step 4, and the amendment for the first seam
+    // written above another, item 2).
+    if let Some(below) = m.below.first() {
+        return Err(refused(
+            m,
+            format!(
+                "the seam below imported as `{}` is a world call of this seam through its \
+                 checked caller, which the C11 interface does not have until order step 4 of \
+                 docs/adr/0170 gives C11 the checked call; a seam above another is generated \
+                 for Rust",
+                below.alias
+            ),
+        ));
+    }
     let l = LangCtx::new(Language::C11, imports);
     let names = CNames::of(m);
     let p = &names.prefix;

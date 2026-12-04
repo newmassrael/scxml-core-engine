@@ -76,7 +76,7 @@ pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use seam_interface::seam_rust_names;
 #[cfg(not(target_arch = "wasm32"))]
-pub use seam_interface::SeamRustNames;
+pub use seam_interface::{SeamBelowNames, SeamRustNames};
 
 /// A replay scenario as a C11 table, for an image that reads no file
 /// (docs/adr/0110, D3 item 3).

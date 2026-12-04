@@ -24,6 +24,9 @@
 //!   parameters and result, and the time it returns within, and leaves the
 //!   clauses over the abstract state or the world to the body's proof. Every
 //!   operation is a call, since a handle stands in no operation.
+//! - A seam above another (the fixture `transport`, over `link_tx`) holds
+//!   the checked caller of the seam below in its world, by the import's alias,
+//!   and C11, which has no checked call, refuses it by name.
 
 use std::path::{Path, PathBuf};
 
@@ -403,5 +406,70 @@ fn every_operation_is_a_call_and_a_handle_stands_in_none() {
     assert!(
         refused.contains("`handle:frame_buffer` is no type a seam takes here"),
         "the handle is refused as a type of the operation:\n{refused}"
+    );
+}
+
+/// The fixture of a seam written above another: the standard library's
+/// `link_tx` below it, imported as `link`.
+fn transport() -> PathBuf {
+    fixture_dir().join("transport.scxml")
+}
+
+/// The unit `language` generates from `transport`, or the refusal: the unit
+/// of the seam above, whatever else the lane writes beside it.
+fn transport_unit(language: Language, extension: &str) -> Result<String, String> {
+    let content = std::fs::read_to_string(transport()).expect("read transport");
+    let output = compile_forge_with_imports(
+        &content,
+        DocumentLabel::symmetric("transport"),
+        language,
+        &fixture_dir(),
+        &ForgeCompileOptions::default(),
+    )
+    .map_err(|e| e.error.to_string())?;
+    let name = format!("transport.{extension}");
+    Ok(output
+        .files
+        .into_iter()
+        .find(|(file, _)| *file == name)
+        .unwrap_or_else(|| panic!("no {name} among what transport generates"))
+        .1)
+}
+
+/// A seam above another holds the checked caller of each seam below in its
+/// world (docs/adr/0170, the amendment for the first seam written above
+/// another, item 2): `<Seam>World` answers it by the import's alias, as
+/// `&mut dyn <Below>Calls`, and the operations below are no operations of
+/// the seam above.
+#[test]
+fn a_seam_above_another_holds_the_checked_caller_of_the_seam_below() {
+    let unit = transport_unit(Language::Rust, "rs").expect("transport generates its Rust unit");
+    for line in [
+        "pub trait TransportWorld {",
+        "    fn link(&mut self) -> &mut dyn super::link_tx::LinkTxCalls;",
+        "pub trait Transport<W: TransportWorld>: Sized {",
+        "    fn start(&mut self, world: &mut W);",
+        "    fn send(&mut self, world: &mut W, frame: &TransportBytes64) -> tx_result::TxResult;",
+        "pub struct TransportState {",
+        "    pub ready: bool,",
+    ] {
+        assert!(unit.contains(line), "missing `{line}` in:\n{unit}");
+    }
+    assert!(
+        !unit.contains("fn tx("),
+        "the operation below is a world call, no operation above:\n{unit}"
+    );
+}
+
+/// C11 has no checked call yet, so a seam above another, whose world holds the
+/// checked caller of the seam below, is refused there by name.
+#[test]
+fn c11_refuses_a_seam_above_another_by_name() {
+    let why = transport_unit(Language::C11, "h").expect_err("C11 has no checked caller to hold");
+    assert!(
+        why.contains("seam 'transport'")
+            && why.contains("the seam below imported as `link`")
+            && why.contains("a seam above another is generated for Rust"),
+        "{why}"
     );
 }

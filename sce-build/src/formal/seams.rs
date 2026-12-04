@@ -2124,6 +2124,7 @@ mod tests {
                 handles: Vec::new(),
                 byte_strings: Vec::new(),
                 enumerations: Vec::new(),
+                below: Vec::new(),
             },
             documents: vec![("seams/link_tx.scxml".to_string(), SEAM.to_string())],
         };

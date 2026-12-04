@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use crate::forge::error::{Located, ValidationError};
 use crate::forge::import_source::ImportSource;
-use crate::forge::model::{ForgeImport, ParsedForge};
+use crate::forge::model::{ForgeImport, ForgeKind, ParsedForge};
 
 /// Walk the `<sce:import>` graph rooted at `entry_label` (the document
 /// being compiled) and reject any cycle with
@@ -48,18 +48,26 @@ use crate::forge::model::{ForgeImport, ParsedForge};
 /// again as `./x.scxml` put documents outside the cycle into its path. A
 /// document is now one place on the stack, keyed by its canonical path,
 /// and the entry is on it from the start whenever it is a file.
+///
+/// A cycle every import of which is of a seam is refused as
+/// `validation/seam-below-cycle`: each seam a seam imports is below it, so
+/// such a cycle is a seam below itself (docs/adr/0170, the amendment for the
+/// first seam written above another, item 2).
 pub(crate) fn check_imports_acyclic(
     entry_imports: &[ForgeImport],
     entry_label: &str,
     base_dir: &Path,
 ) -> Result<Vec<PathBuf>, Located<crate::forge::error::ForgeError>> {
     // `visited` holds documents fully processed (no cycle through them);
-    // `stack` is the current DFS frontier, each document's canonical path
-    // and the name the cycle path gives it, so a back-edge into it is the
-    // cycle signal and the cycle is the stack from that document on.
+    // `stack` is the current DFS frontier, each document's canonical path,
+    // the name the cycle path gives it and the kind of the import that
+    // reached it (none for the entry), so a back-edge into it is the cycle
+    // signal and the cycle is the stack from that document on.
     let mut visited: HashSet<PathBuf> = HashSet::new();
-    let mut stack: Vec<(PathBuf, String)> =
-        entry_identity(entry_label, base_dir).into_iter().collect();
+    let mut stack: Vec<Frame> = entry_identity(entry_label, base_dir)
+        .into_iter()
+        .map(|(canonical, name)| (canonical, name, None))
+        .collect();
     // Every document this walk read, in traversal order. The walk
     // already visits the transitive closure of `<sce:import>` to decide
     // acyclicity; returning what it read costs nothing and is the only
@@ -74,7 +82,7 @@ pub(crate) fn check_imports_acyclic(
         imports: &[ForgeImport],
         base_dir: &Path,
         visited: &mut HashSet<PathBuf>,
-        stack: &mut Vec<(PathBuf, String)>,
+        stack: &mut Vec<Frame>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), Located<crate::forge::error::ForgeError>> {
         for imp in imports {
@@ -84,25 +92,31 @@ pub(crate) fn check_imports_acyclic(
             let canonical =
                 crate::confine::canonicalize(&child_path).unwrap_or_else(|_| child_path.clone());
 
-            if let Some(start) = stack.iter().position(|(on, _)| on == &canonical) {
+            if let Some(start) = stack.iter().position(|(on, _, _)| on == &canonical) {
                 // Cycle detected: the stack from the document this import
-                // reaches again, closed with the import that reaches it.
+                // reaches again, closed with the import that reaches it. Its
+                // imports are those that reached each document after the
+                // first, and this one.
                 let mut cycle: Vec<String> = stack[start..]
                     .iter()
-                    .map(|(_, name)| name.clone())
+                    .map(|(_, name, _)| name.clone())
                     .collect();
                 cycle.push(imp.src.clone());
-                return Err(Located::new(
-                    ValidationError::CrossKindCircularDependency { cycle }.into(),
-                    doc_label,
-                    imp.line,
-                    None,
-                ));
+                let of_seams = imp.kind == ForgeKind::Seam
+                    && stack[start + 1..]
+                        .iter()
+                        .all(|(_, _, kind)| *kind == Some(ForgeKind::Seam));
+                let error = if of_seams {
+                    ValidationError::SeamBelowCycle { cycle }
+                } else {
+                    ValidationError::CrossKindCircularDependency { cycle }
+                };
+                return Err(Located::new(error.into(), doc_label, imp.line, None));
             }
             if visited.contains(&canonical) {
                 continue;
             }
-            stack.push((canonical.clone(), imp.src.clone()));
+            stack.push((canonical.clone(), imp.src.clone(), Some(imp.kind)));
 
             // Re-parse the imported document to read its own imports.
             // Read errors / parse errors flow up from the import
@@ -156,6 +170,10 @@ pub(crate) fn check_imports_acyclic(
     )?;
     Ok(sources)
 }
+
+/// A document on the walk's stack: its canonical path, the name a cycle path
+/// gives it, and the kind of the import that reached it, `None` for the entry.
+type Frame = (PathBuf, String, Option<ForgeKind>);
 
 /// The entry document's place on the import graph: its canonical path and
 /// its file name, when its label names a document in the directory its

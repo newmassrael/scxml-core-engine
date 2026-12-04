@@ -9147,6 +9147,14 @@ pub struct SeamModel {
     pub init: Option<SeamInit>,
     /// The operations, in document order: at least one.
     pub operations: Vec<SeamOperation>,
+    /// The seams below this one, each an `<sce:import kind="seam">` of the
+    /// document, in document order (docs/adr/0170, the amendment for the first
+    /// seam written above another, item 2): each operation of one is a world
+    /// call of this seam, and its abstract state and its world state are world
+    /// state of this seam, read as `world.<alias>.<field>` and
+    /// `world.<alias>.world.<field>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub below: Vec<SeamBelow>,
     /// Post-preprocessor source position of the `<scxml sce:kind="seam">`
     /// root element, where a refusal of the whole document anchors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9169,6 +9177,19 @@ pub struct SeamWorld {
     /// The calls a body may make, in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<SeamCall>,
+}
+
+/// A seam below a seam: the alias its `<sce:import kind="seam">` names it by
+/// (docs/adr/0170, the amendment for the first seam written above another,
+/// item 2). The seam itself is read where the imports are read
+/// ([`crate::forge::seam::belows`]).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamBelow {
+    pub alias: String,
+    /// Source line of the `<sce:import>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
 }
 
 /// One `<sce:handle name>` of a seam's world.

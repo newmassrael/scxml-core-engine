@@ -28,6 +28,9 @@
 //!   no name its scope does not hold.
 //! - An algorithm's `<sce:ensure>` is typed in the scope of its parameters
 //!   and `result`, and reads back from its pseudocode rendering.
+//! - A seam above another reads the seam below as world state, a field the
+//!   seam below does not declare is no member of it, and seams below one
+//!   another in a cycle are refused (`validation/seam-below-cycle`).
 //!
 //! Every document is run through the binary an author's goes through, with
 //! no backend named: the rules are judged before a backend is chosen, and a
@@ -857,5 +860,84 @@ fn an_algorithm_postcondition_reads_back_from_its_rendering() {
         unpseudo::ir_for_comparison(&parsed.document).expect("a model serialises"),
         unpseudo::ir_for_comparison(&read_back).expect("a model serialises"),
         "the rendering:\n{rendered}"
+    );
+}
+
+/// The fixture of a seam written above another, over the standard library's
+/// `link_tx` imported as `link`: its contracts read the seam below as
+/// world state, `world.link.open` and `world.link.world.sent`, and are typed
+/// in that scope, so the seam is accepted.
+#[test]
+fn a_seam_above_another_reads_the_seam_below_as_world_state() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam");
+    let output = check(&dir, "transport.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A seam above `link_tx` whose operation `send` holds `ensure` as its
+/// postcondition.
+fn above_link(ensure: &str) -> String {
+    seam(
+        "above",
+        &format!(
+            r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="send" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[64]"/>
+    <sce:require cond="world.link.open"/>
+    <sce:ensure cond="{ensure}"/>
+  </sce:operation>"#
+        ),
+    )
+}
+
+/// The world state of a seam below is a record of the fields it declares: a
+/// field it does not declare is refused as no member of it, and the record's
+/// members are named.
+#[test]
+fn a_field_the_seam_below_does_not_declare_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("above.scxml"),
+        above_link("result === tx_result.sent ? world.link.world.sant === frame : true"),
+    )
+    .expect("write the seam");
+    let (exit, record) = refusal(dir.path(), "above.scxml").expect("refused");
+    assert_eq!(exit, 4, "{record}");
+    assert_eq!(record["code"], "expression/unknown-member", "{record}");
+    assert_eq!(record["actual"], "world.link.world.sant", "{record}");
+}
+
+/// A seam is defined by the seams below it, so seams below one another in a
+/// cycle are refused as such (docs/adr/0170, the amendment for the first seam
+/// written above another, item 2), not as a cycle of imports of any kind.
+#[test]
+fn seams_below_one_another_in_a_cycle_are_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, other) in [("upper", "lower"), ("lower", "upper")] {
+        std::fs::write(
+            dir.path().join(format!("{name}.scxml")),
+            seam(
+                name,
+                &format!(
+                    r#"  <sce:import kind="seam" src="{other}.scxml" as="{other}"/>
+  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+  </sce:operation>"#
+                ),
+            ),
+        )
+        .expect("write the seam");
+    }
+    let (exit, record) = refusal(dir.path(), "upper.scxml").expect("refused");
+    assert_eq!(exit, 3, "{record}");
+    assert_eq!(record["code"], "validation/seam-below-cycle", "{record}");
+    let message = record["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("upper.scxml") && message.contains("lower.scxml"),
+        "{record}"
     );
 }

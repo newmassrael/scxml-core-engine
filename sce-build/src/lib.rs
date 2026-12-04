@@ -3567,6 +3567,10 @@ struct SeamRust<'a> {
     parsed: &'a forge::model::ParsedForge,
     model: &'a forge::model::SeamModel,
     imports: &'a [forge::generator::ImportContext],
+    /// The seams below it, each with its imports resolved as the Rust lane
+    /// resolves them (docs/adr/0170, the amendment for the first seam written
+    /// above another, item 2).
+    below: &'a [forge::seam::Below],
     base_dir: &'a Path,
     /// What a refusal names the document by.
     label: &'a str,
@@ -3613,15 +3617,48 @@ fn read_seam_rust<R>(
         label.diagnostic_label,
     )
     .map_err(|err| loaded.positions.authored(err))?;
+    let mut below = forge::seam::belows(&parsed, base_dir, label.diagnostic_label)
+        .map_err(|err| loaded.positions.authored(err))?;
+    resolve_below_imports(&mut below, &language, options)?;
     read(&SeamRust {
         parsed: &parsed,
         model,
         imports: &import_ctx,
+        below: &below,
         base_dir,
         label: label.diagnostic_label,
         text: loaded.text(),
     })
     .map(Some)
+}
+
+/// Resolve and enrich the imports of each seam of `below`, and of each seam
+/// below it, as `language` resolves the imports of the seam above: what each
+/// is spelled by in the harness of a body above it.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_below_imports(
+    below: &mut [forge::seam::Below],
+    language: &generator::Language,
+    options: &ForgeCompileOptions,
+) -> Result<(), forge::error::Located<forge::error::ForgeError>> {
+    use forge::error::Located;
+
+    for one in below {
+        let mut imports =
+            forge::generator::resolve_imports(&one.seam.parsed.imports, language, options)
+                .map_err(|e| Located::in_file(e, &one.seam.label))?;
+        validate_and_enrich_imports(
+            &mut imports,
+            &one.seam.parsed.imports,
+            &one.seam.base_dir,
+            language,
+            options,
+            &one.seam.label,
+        )?;
+        one.imports = imports;
+        resolve_below_imports(&mut one.seam.below, language, options)?;
+    }
+    Ok(())
 }
 
 /// What `sce-codegen formal seams` reads of a seam before it reads a body
@@ -3648,16 +3685,70 @@ pub fn seam_reading_file(
 ) -> Result<Option<SeamReading>, forge::error::Located<forge::error::ForgeError>> {
     read_seam_rust(path, include_dirs, options, |seam| {
         let mut documents = vec![(seam.label.to_string(), seam.text.to_string())];
-        for import in &seam.parsed.imports {
-            let source = forge::import_source::ImportSource::read(seam.base_dir, import)
-                .map_err(|e| forge::error::Located::in_file(e.into(), seam.label))?;
-            documents.push((import.src.clone(), source.content));
-        }
+        push_imported_documents(
+            &mut documents,
+            &seam.parsed.imports,
+            seam.base_dir,
+            seam.label,
+            "",
+        )?;
+        push_below_documents(&mut documents, seam.below, "world")?;
         Ok(SeamReading {
-            names: forge::generator::seam_rust_names(seam.model, seam.imports),
+            names: forge::generator::seam_rust_names(seam.model, seam.imports, seam.below),
             documents,
         })
     })
+}
+
+/// Push the text of each document `imports` names, read from `base_dir`, by
+/// its `src`, behind `qualifier` and a space where the qualifier is not
+/// empty.
+#[cfg(not(target_arch = "wasm32"))]
+fn push_imported_documents(
+    documents: &mut Vec<(String, String)>,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    label: &str,
+    qualifier: &str,
+) -> Result<(), forge::error::Located<forge::error::ForgeError>> {
+    for import in imports {
+        let source = forge::import_source::ImportSource::read(base_dir, import)
+            .map_err(|e| forge::error::Located::in_file(e.into(), label))?;
+        let name = if qualifier.is_empty() {
+            import.src.clone()
+        } else {
+            format!("{qualifier} {}", import.src)
+        };
+        documents.push((name, source.content));
+    }
+    Ok(())
+}
+
+/// Push the text of each document a seam of `below`, or a seam below it,
+/// imports: the proof of a body above is a function of the contracts below it
+/// too (docs/adr/0170, D6, and the amendment for the first seam written above
+/// another, item 2). The seams themselves are imports of the seam above them,
+/// pushed with its imports. Each is named behind the path a contract above
+/// reads the seam that imports it by, `world.<alias>`, so two seams that
+/// import one `src` keep two names.
+#[cfg(not(target_arch = "wasm32"))]
+fn push_below_documents(
+    documents: &mut Vec<(String, String)>,
+    below: &[forge::seam::Below],
+    prefix: &str,
+) -> Result<(), forge::error::Located<forge::error::ForgeError>> {
+    for one in below {
+        let at = format!("{prefix}.{}", one.alias);
+        push_imported_documents(
+            documents,
+            &one.seam.parsed.imports,
+            &one.seam.base_dir,
+            &one.seam.label,
+            &at,
+        )?;
+        push_below_documents(documents, &one.seam.below, &format!("{at}.world"))?;
+    }
+    Ok(())
 }
 
 /// The Kani harness of `target`, an implementation of the seam at `path`

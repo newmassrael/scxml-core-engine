@@ -50,9 +50,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::forge::error::{
-    ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
-};
+use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{
     EnumModel, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType,
     SeamModel, SeamOperation, SeamType, SCE_NAMESPACE,
@@ -453,31 +451,13 @@ fn read_imports(
                 .into(),
             ));
         }
-        let source = crate::forge::import_source::ImportSource::read(base_dir, import)
-            .map_err(|error| at_the_import(error.into()))?;
-        let parsed = source.parse()?.ok_or_else(|| {
-            at_the_import(
-                ImportError::NotForge {
-                    src: import.src.clone(),
-                }
-                .into(),
-            )
-        })?;
-        // A defect of the seam is reported at the seam, in its own words, as its
+        // The one reading of an imported seam, a seam's above it as well: a
+        // defect of the seam is reported at the seam, in its own words, as its
         // own check reports it.
-        let seam_dir = source.path.parent().unwrap_or(base_dir);
-        crate::forge::seam::check(&parsed, seam_dir, source.label().diagnostic_label)?;
-        let enums = seam_enums(&parsed, seam_dir, &callers);
-        let actual = parsed.document.kind().to_string();
-        let ForgeDocument::Seam(seam) = parsed.document else {
-            return Err(at_the_import(
-                ImportError::KindMismatch {
-                    src: import.src.clone(),
-                    declared: import.kind.to_string(),
-                    actual,
-                }
-                .into(),
-            ));
+        let read = crate::forge::seam::read_import(import, base_dir, diag_label)?;
+        let enums = seam_enums(&read.parsed, &read.base_dir, &callers);
+        let ForgeDocument::Seam(seam) = read.parsed.document else {
+            unreachable!("read_import reads a seam alone");
         };
         seams.insert(
             import.alias.clone(),
@@ -1304,6 +1284,7 @@ mod tests {
                 state: Vec::new(),
                 init: None,
                 operations: Vec::new(),
+                below: Vec::new(),
                 source_location: None,
             },
             line: None,

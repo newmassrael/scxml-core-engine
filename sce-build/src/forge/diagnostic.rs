@@ -2119,6 +2119,11 @@ pub enum DiagnosticCode {
     /// admit (docs/adr/0170, the amendment of order step 6).
     #[serde(rename = "validation/seam-call")]
     ValidationSeamCall,
+    /// Seams whose imports make a cycle, a seam below itself through a chain
+    /// of seams (docs/adr/0170, the amendment for the first seam written above
+    /// another, item 2).
+    #[serde(rename = "validation/seam-below-cycle")]
+    ValidationSeamBelowCycle,
 
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
@@ -4897,6 +4902,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationSeamOutcomeUndeclared,
         ValidationSeamInitSuccess,
         ValidationSeamCall,
+        ValidationSeamBelowCycle,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5475,7 +5481,8 @@ impl DiagnosticCode {
             ValidationSeamTypeUnbounded
             | ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
-            | ValidationSeamInitSuccess => Some("ADR 0170 D1"),
+            | ValidationSeamInitSuccess
+            | ValidationSeamBelowCycle => Some("ADR 0170 D1"),
             ValidationSeamCall => Some("ADR 0170 D8"),
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
@@ -7219,6 +7226,7 @@ impl DiagnosticCode {
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess
             | ValidationSeamCall
+            | ValidationSeamBelowCycle
             | ValidationMigrationChainBroken => DerivationClass::ProductOnly,
         }
     }
@@ -7684,6 +7692,7 @@ impl DiagnosticCode {
             ValidationSeamOutcomeUndeclared => "validation/seam-outcome-undeclared",
             ValidationSeamInitSuccess => "validation/seam-init-success",
             ValidationSeamCall => "validation/seam-call",
+            ValidationSeamBelowCycle => "validation/seam-below-cycle",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -10052,6 +10061,18 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(observed.clone()),
             fix: None,
             key_fragments: vec![construct.clone(), observed.clone(), detail.clone()],
+        },
+        ValidationError::SeamBelowCycle { cycle } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamBelowCycle,
+            stage: Stage::Validation,
+            expected: None,
+            // The cycle joins the `src` of imports written in several
+            // documents, and no line holds it: it travels in `message`, and the
+            // record stands on the import that closes the cycle, as a cycle of
+            // any imports does.
+            actual: None,
+            fix: None,
+            key_fragments: cycle.clone(),
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -16823,6 +16844,22 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:6d8fbafa63cbd934","code":"validation/seam-call","stage":"validation","spec":"ADR 0170 D8","message":"<invoke type=\"sce:seam\" id=\"reserve\">: the seam 'stock' declares no operation 'restock' (operations: reserve, release); a call of a seam is judged against the operation's signature (docs/adr/0170, the amendment of order step 6)","actual":"stock.restock"}"#,
+            ),
+            (
+                // Two seams each below the other (docs/adr/0170, the amendment
+                // for the first seam written above another, item 2): the cycle
+                // is a path SCE joins across documents, the message's, and no
+                // `actual`.
+                "forge/seam-below-cycle",
+                ValidationError::SeamBelowCycle {
+                    cycle: vec![
+                        "transport.scxml".into(),
+                        "link.scxml".into(),
+                        "transport.scxml".into(),
+                    ],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e151f1f6e666c023","code":"validation/seam-below-cycle","stage":"validation","spec":"ADR 0170 D1","message":"the seams below one another make a cycle: transport.scxml → link.scxml → transport.scxml; a seam is defined by the seams below it, and a cycle of them has no bottom (docs/adr/0170, the amendment for the first seam written above another, item 2); drop one of the imports"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -25325,6 +25362,10 @@ mod tests {
             // author's choice of an operation, a parameter or a type, and none
             // is offered.
             ValidationSeamCall => NeutralOrDeterministic,
+            // docs/adr/0170, the amendment for the first seam written above
+            // another, item 2: which import of the cycle to drop is the
+            // author's choice, and none is offered.
+            ValidationSeamBelowCycle => NeutralOrDeterministic,
         }
     }
 
@@ -26111,7 +26152,8 @@ mod tests {
                 | ValidationSeamNameTaken
                 | ValidationSeamOutcomeUndeclared
                 | ValidationSeamInitSuccess
-                | ValidationSeamCall => true,
+                | ValidationSeamCall
+                | ValidationSeamBelowCycle => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -26123,9 +26165,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            651,
+            652,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 651 distinct variants to match the DiagnosticCode \
+             expected 652 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27390,6 +27432,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // of the call the refusal is about, through `Located`; no scenario
             // raises one yet.
             ValidationSeamCall => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0170, the amendment for the first seam written above
+            // another, item 2: placed on the import that closes the cycle,
+            // through `Located`; no scenario raises one yet.
+            ValidationSeamBelowCycle => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

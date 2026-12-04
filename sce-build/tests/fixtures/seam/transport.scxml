@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  transport.scxml - a seam written above another (docs/adr/0170, the amendment
+  for the first seam written above another, item 2): the standard library's
+  link_tx is below it, imported as `link`.
+
+  The seam below is world state of this one. A contract reads its abstract
+  state as world.link.<field> and its world state as world.link.world.<field>,
+  and each operation of it is a world call of this seam, link.<operation>,
+  whose precondition a body keeps and whose postcondition it may assume. Only
+  those operations change the state below: send names what tx sent, and every
+  other field below is as it was.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="transport">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:state>
+    <sce:field name="ready" type="bool" initial="false"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+  </sce:init>
+  <sce:operation name="start">
+    <sce:ensure cond="ready"/>
+  </sce:operation>
+  <sce:operation name="send" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[64]"/>
+    <sce:require cond="ready &amp;&amp; world.link.open"/>
+    <sce:ensure cond="result === tx_result.sent ? world.link.world.sent === frame : world.link.world.sent === old(world.link.world.sent)"/>
+  </sce:operation>
+</scxml>

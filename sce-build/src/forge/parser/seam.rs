@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{
-    AlgorithmValueType, ContractClause, ForgeKind, NumericLiteral, SceType, SeamCall, SeamFailure,
-    SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamOperation, SeamParam, SeamType,
-    SeamWorld,
+    AlgorithmValueType, ContractClause, ForgeKind, NumericLiteral, SceType, SeamBelow, SeamCall,
+    SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamOperation, SeamParam,
+    SeamType, SeamWorld, SCE_NAMESPACE,
 };
 use crate::forge::seam::{admits, HANDLE_TYPES, RESERVED, VALUE_TYPES};
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
@@ -126,6 +126,7 @@ pub(super) fn parse_seam(
         None => SeamWorld::default(),
     };
     let handle_names: Vec<&str> = world.handles.iter().map(|h| h.name.as_str()).collect();
+    let below = read_below(root, doc, &world)?;
 
     // The abstract state's fields are one scope, which every operation's
     // contract reads them in by name; a handle's name is no field's.
@@ -191,8 +192,66 @@ pub(super) fn parse_seam(
         state,
         init,
         operations,
+        below,
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The seams below the seam `root` is (docs/adr/0170, the amendment for the
+/// first seam written above another, item 2): each `<sce:import kind="seam">`
+/// of the document, by its alias, in document order. A seam below is world
+/// state its contracts read as `world.<alias>` and a world call its body makes
+/// through `world.<alias>()`, so its alias is a name of the world's scope:
+/// none of `result`, `world` and `old`, and no handle's, field's or call's of
+/// the world.
+fn read_below(
+    root: &roxmltree::Node,
+    doc: &str,
+    world: &SeamWorld,
+) -> Result<Vec<SeamBelow>, Refused> {
+    let mut scope = Scope::reserved();
+    for handle in &world.handles {
+        scope.names.insert(
+            handle.name.clone(),
+            format!("the handle type '{}' of the world", handle.name),
+        );
+    }
+    for field in &world.state {
+        scope.names.insert(
+            field.name.clone(),
+            format!("the field '{}' of the world state", field.name),
+        );
+    }
+    for call in &world.calls {
+        scope
+            .names
+            .insert(call.name.clone(), format!("the world call '{}'", call.name));
+    }
+    let mut below = Vec::new();
+    for node in root.children().filter(|c| {
+        c.is_element()
+            && c.tag_name().name() == "import"
+            && c.tag_name().namespace() == Some(SCE_NAMESPACE)
+            && c.attribute("kind") == Some(ForgeKind::Seam.as_attr())
+    }) {
+        // An import without its alias is refused where every import is read
+        // (`parse_imports`).
+        let Some(alias) = node.attribute("as") else {
+            continue;
+        };
+        scope.take(
+            &node,
+            doc,
+            &format!("<sce:import kind=\"seam\" as=\"{alias}\">"),
+            alias,
+            format!("the seam '{alias}' below"),
+        )?;
+        below.push(SeamBelow {
+            alias: alias.to_string(),
+            source_line: Some(row_of(&node)),
+        });
+    }
+    Ok(below)
 }
 
 /// `<sce:field name="n">`, as a refusal names it.

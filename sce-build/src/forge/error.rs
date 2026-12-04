@@ -1736,6 +1736,25 @@ pub enum ValidationError {
         detail: String,
     },
 
+    /// docs/adr/0170, the amendment for the first seam written above another,
+    /// item 2: seams whose imports make a cycle, a seam below itself through a
+    /// chain of seams. A layer is defined by what lies under it, and a cycle of
+    /// layers has no bottom. `cycle` names each document of the cycle by the
+    /// `src` that reached it, starting and ending with the same one.
+    ///
+    /// Wire code: `validation/seam-below-cycle`.
+    #[error(
+        "the seams below one another make a cycle: {}; a seam is defined by the seams below \
+         it, and a cycle of them has no bottom (docs/adr/0170, the amendment for the first \
+         seam written above another, item 2); drop one of the imports",
+        .cycle.join(" → ")
+    )]
+    SeamBelowCycle {
+        /// The cycle in the order the imports reach it, each document by the
+        /// `src` that reached it. Length >= 2 by construction.
+        cycle: Vec<String>,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

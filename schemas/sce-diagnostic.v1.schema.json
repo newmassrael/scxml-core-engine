@@ -335,6 +335,7 @@
         "validation/seam-outcome-undeclared",
         "validation/seam-init-success",
         "validation/seam-call",
+        "validation/seam-below-cycle",
         "codegen/no-std-script-not-supported",
         "codegen/no-std-http-not-supported",
         "codegen/no-std-fs-load-not-supported",

@@ -118,10 +118,14 @@ fn refuse_at(span: Option<std::ops::Range<usize>>, what: &str) -> Refusal {
 
 /// The fields a postcondition names outside `old` (docs/adr/0170, D1, the
 /// frame condition): each name of `fields` it reads bare that no parameter of
-/// `params` shadows, into `bare`, and each `world.<field>`, into `world`. A
-/// variant of an enumeration (`<alias>.<variant>`, an alias `is_alias` holds)
-/// is no field. Each reader of a seam's frame, the contract module and the
-/// harness alike, reads it by this one walk.
+/// `params` shadows, into `bare`, and each `world.<path>`, into `world` by
+/// its path below `world`: `sent` for `world.sent`, and `link.open` and
+/// `link.world.sent` for the state of the seam below imported as `link`
+/// (the amendment for the first seam written above another, item 2). A path
+/// names every field below it. A variant of an enumeration
+/// (`<alias>.<variant>`, an alias `is_alias` holds) is no field. Each reader
+/// of a seam's frame, the contract module and the harness alike, reads it by
+/// this one walk.
 pub(crate) fn fields_named(
     node: &TypedExpr,
     fields: &BTreeSet<&str>,
@@ -137,17 +141,39 @@ pub(crate) fn fields_named(
         {
             bare.insert(name.clone());
         }
-        ExprKind::Member { object, property } => match &object.kind {
-            ExprKind::Ident(name) if name == WORLD => {
-                world.insert(property.clone());
+        ExprKind::Member { object, .. } => match crate::forge::expr::dotted_path(node)
+            .as_deref()
+            .and_then(|path| path.strip_prefix(WORLD)?.strip_prefix('.'))
+        {
+            Some(path) => {
+                world.insert(path.to_string());
             }
-            ExprKind::Ident(alias) if is_alias(alias) => {}
-            _ => fields_named(object, fields, params, is_alias, bare, world),
+            None => match &object.kind {
+                ExprKind::Ident(alias) if is_alias(alias) => {}
+                _ => fields_named(object, fields, params, is_alias, bare, world),
+            },
         },
         _ => {
             for child in node.children() {
                 fields_named(child, fields, params, is_alias, bare, world);
             }
+        }
+    }
+}
+
+/// Whether the world field at `path` is one of the paths `named` holds, or
+/// below one: what the frame condition leaves out of a postcondition that
+/// names it ([`fields_named`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn path_named(named: &BTreeSet<String>, path: &str) -> bool {
+    let mut prefix = path;
+    loop {
+        if named.contains(prefix) {
+            return true;
+        }
+        match prefix.rsplit_once('.') {
+            Some((head, _)) => prefix = head,
+            None => return false,
         }
     }
 }

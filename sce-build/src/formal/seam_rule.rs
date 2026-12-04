@@ -40,7 +40,7 @@ use quote::ToTokens;
 use syn::visit::Visit;
 use syn::{Expr, Fields, FnArg, ImplItem, Item, Pat, Stmt, Type};
 
-use crate::forge::generator::{BodyFields, SeamRustNames};
+use crate::forge::generator::{BodyFields, SeamBelowNames, SeamRustNames};
 
 /// The version of this rule and of the reader of its text, a part of the key
 /// a discharge is kept under (the amendment of order step 3, item 10): what
@@ -906,16 +906,51 @@ impl MethodReader<'_, '_> {
             .fold(Reads::CONSTANT, |r, e| r.and(self.reads_in(e, derived)))
     }
 
-    /// Whether `call` is `world.<call>(..)` on the world parameter.
+    /// Whether `call` is `world.<call>(..)` on the world parameter, the
+    /// accessor `world.<alias>()` of a seam below, or `.<operation>(..)` of
+    /// the checked caller that accessor answers: each operation of a seam
+    /// below is a world call (docs/adr/0170, the amendment for the first seam
+    /// written above another, item 2).
     fn is_world_method(&self, call: &syn::ExprMethodCall) -> bool {
+        let method = call.method.to_string();
         let on_world = match (&*call.receiver, self.world) {
             (Expr::Path(p), Some(world)) => p.path.is_ident(world),
             _ => false,
         };
-        on_world && self.names.world_calls.contains(&call.method.to_string())
+        if on_world {
+            return self.names.world_calls.contains(&method)
+                || self
+                    .names
+                    .below
+                    .iter()
+                    .any(|below| below.accessor == method);
+        }
+        self.below_of(&call.receiver)
+            .is_some_and(|below| below.operations.contains(&method))
     }
 
-    /// Whether `call` is `W::<call>(world, ..)` or `<W as ..>::<call>(..)`.
+    /// The seam below whose checked caller `receiver` is: `world.<alias>()`,
+    /// `W::<alias>(world)` or `<W as ..>::<alias>(world)`.
+    fn below_of(&self, receiver: &Expr) -> Option<&SeamBelowNames> {
+        let accessor = match strip(receiver) {
+            Expr::MethodCall(call) => match (&*call.receiver, self.world) {
+                (Expr::Path(p), Some(world)) if p.path.is_ident(world) => call.method.to_string(),
+                _ => return None,
+            },
+            Expr::Call(call) if self.is_world_path_call(call) => match &*call.func {
+                Expr::Path(p) => last_ident(&p.path)?,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.names
+            .below
+            .iter()
+            .find(|below| below.accessor == accessor)
+    }
+
+    /// Whether `call` is `W::<call>(world, ..)` or `<W as ..>::<call>(..)`, a
+    /// world call or the accessor of a seam below.
     fn is_world_path_call(&self, call: &syn::ExprCall) -> bool {
         let Expr::Path(p) = &*call.func else {
             return false;
@@ -923,7 +958,9 @@ impl MethodReader<'_, '_> {
         let Some(last) = last_ident(&p.path) else {
             return false;
         };
-        if !self.names.world_calls.contains(&last) {
+        if !self.names.world_calls.contains(&last)
+            && !self.names.below.iter().any(|below| below.accessor == last)
+        {
             return false;
         }
         match &p.qself {
@@ -1317,6 +1354,7 @@ mod tests {
             handles: vec!["FrameBuffer".into()],
             byte_strings: vec!["LinkTxBytes64".into()],
             enumerations: vec!["TxResult".into(), "InitOutcome".into()],
+            below: Vec::new(),
         }
     }
 
@@ -1383,6 +1421,61 @@ mod tests {
                 fields: BodyFields::Named(vec!["staged".into()]),
                 loop_bound: 0
             })
+        );
+    }
+
+    /// The names of a seam whose world holds a seam below it as `link`, whose
+    /// one operation is `tx`.
+    fn names_over_a_seam_below() -> SeamRustNames {
+        SeamRustNames {
+            below: vec![SeamBelowNames {
+                accessor: "link".into(),
+                operations: vec!["tx".into()],
+            }],
+            ..names()
+        }
+    }
+
+    /// An operation of a seam below, called through the world's accessor of
+    /// its checked caller, is a world call, and a decision on its result is
+    /// one on a world call's (docs/adr/0170, the amendment for the first seam
+    /// written above another, item 2); with no seam below, the accessor is a
+    /// method clause 4 admits not.
+    #[test]
+    fn a_call_of_a_seam_below_is_a_world_call() {
+        let items = "pub struct Relay;\n\
+            impl<W: LinkTxWorld> LinkTx<W> for Relay {\n\
+                fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(Relay) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                    match world.link().tx(frame) { Ok(TxResult::Sent) => TxResult::Sent, _ => TxResult::Dropped }\n\
+                }\n\
+            }";
+        let module = vec!["bodies".to_string()];
+        let judged_with = |names: &SeamRustNames| {
+            judge(
+                &expanded(items),
+                "",
+                &Body {
+                    file: "bodies.rs",
+                    module: &module,
+                    type_spelling: "Relay",
+                },
+                names,
+            )
+        };
+        assert_eq!(
+            judged_with(&names_over_a_seam_below()),
+            Ok(Admitted {
+                fields: BodyFields::Unit,
+                loop_bound: 0
+            })
+        );
+        let why = judged_with(&names())
+            .expect_err("no seam is below")
+            .join("\n");
+        assert!(
+            why.contains("clause 4: the operation `tx` calls the method `link`"),
+            "{why}"
         );
     }
 

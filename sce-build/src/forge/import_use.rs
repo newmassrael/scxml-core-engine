@@ -615,13 +615,18 @@ impl Names<'_> {
                 Ok(())
             }
             // A seam's types name the enums its fields, parameters and results
-            // are of, and its contracts the enums whose variants they compare
-            // with (docs/adr/0170, D1).
+            // are of, its contracts the enums whose variants they compare with
+            // (docs/adr/0170, D1), and its world each seam below it, whose
+            // checked caller the world answers (the amendment for the first
+            // seam written above another, item 2).
             ForgeDocument::Seam(m) => {
                 for ty in m.types() {
                     if let Some(ty) = ty.value() {
                         self.value_type_aliases(ty);
                     }
+                }
+                for below in &m.below {
+                    self.name(&below.alias);
                 }
                 let world = &m.world;
                 let clauses = world
