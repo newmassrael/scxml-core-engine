@@ -112,10 +112,12 @@ judge() {
 # of its run, and a mapping no step changes, which must be found vacuous
 # (docs/adr/0156, D6); a uint32 counter that counts past TLC's integers, the
 # step past them withheld and never read as a failure, which holds within the
-# bound integer-range and ends every macrostep (docs/adr/0156, D17). `$1` the
-# properties, `$2` the exploration, `$3` the status the judge must end with,
-# and each further argument a line its report must hold; flags for the judge
-# are PROPERTIES_FLAGS.
+# bound integer-range and ends every macrostep (docs/adr/0156, D17); a record,
+# a union and an optional value, built, read and written in place, whose
+# integer beside them stays in its bound and whose statements never fail
+# (docs/adr/0156, D17). `$1` the properties, `$2` the exploration, `$3` the
+# status the judge must end with, and each further argument a line its report
+# must hold; flags for the judge are PROPERTIES_FLAGS.
 #
 # One worker: with more, the violation TLC reports first of a level is the one
 # whichever worker reached first, so its run, and the scenario written of it,
@@ -292,6 +294,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties static_counter_properties.scxml static_counter_exploration.scxml 0 \
         "every macrostep ends: holds within: the most events from outside (3); integer-range reached" \
         "COUNT-1 (<sce:always>): holds within: the most events from outside (3); integer-range reached" \
+        "every property holds as judged"
+    judge_properties static_shapes_properties.scxml static_shapes_exploration.scxml 0 \
+        "every macrostep ends: holds within: the most events from outside (4) reached" \
+        "SHAPES-1 (<sce:always>): holds within: the most events from outside (4) reached" \
+        "SHAPES-2 (<sce:always>): holds within: the most events from outside (4) reached" \
         "every property holds as judged"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \

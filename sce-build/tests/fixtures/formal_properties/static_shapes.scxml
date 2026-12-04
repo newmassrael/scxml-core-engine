@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a record, a union and an optional value, each built
+     where it is declared, read, and written in place. `grow` widens the box
+     while it is narrower than three and keeps its width as `due`; `swap`
+     takes the union `other`, which is late by five, whole; `look` reads the
+     field of the late case where its tag proves it; `count` reads `due`, or
+     nothing where it is absent. So `days` is never above five, and no
+     statement fails. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="static_shapes" initial="shaping">
+  <sce:import kind="event-schema" src="static_shapes_box.scxml" as="Box"/>
+  <sce:import kind="enum" src="static_shapes_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="static_shapes_late.scxml" as="Late"/>
+  <sce:import kind="union" src="static_shapes_result.scxml" as="Result"/>
+  <datamodel>
+    <data id="box" sce:type="record:Box">
+      <sce:set name="width" expr="0"/>
+      <sce:set name="height" expr="2"/>
+    </data>
+    <data id="took" sce:type="union:Result">
+      <sce:set name="kind" expr="Kind.taken"/>
+    </data>
+    <data id="other" sce:type="union:Result">
+      <sce:set name="kind" expr="Kind.late"/>
+      <sce:set name="last" expr="5"/>
+    </data>
+    <data id="due" sce:type="optional&lt;uint8&gt;" expr="null"/>
+    <data id="days" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="shaping">
+    <transition event="grow" cond="box.width &lt; 3" type="internal">
+      <assign location="box.width" expr="box.width + 1"/>
+      <assign location="due" expr="box.width"/>
+    </transition>
+    <transition event="swap" type="internal">
+      <assign location="took" expr="other"/>
+    </transition>
+    <transition event="look" type="internal">
+      <if cond="took.kind === Kind.late">
+        <assign location="days" expr="took.last"/>
+      </if>
+    </transition>
+    <transition event="count" type="internal">
+      <assign location="days" expr="due ?? 0"/>
+    </transition>
+    <transition event="error.execution" target="failed"/>
+  </state>
+  <final id="failed"/>
+</scxml>

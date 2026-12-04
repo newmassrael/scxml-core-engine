@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The union `static_shapes.scxml` holds twice (docs/adr/0156, D17): over
+     `static_shapes_kind.scxml`, its `taken` case carrying nothing and its
+     `late` case the record of `static_shapes_late.scxml`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="static_shapes_result">
+  <sce:import kind="enum" src="static_shapes_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="static_shapes_late.scxml" as="Late"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:Kind">
+      <sce:case variant="taken"/>
+      <sce:case variant="late" record="Late"/>
+    </data>
+  </datamodel>
+</scxml>

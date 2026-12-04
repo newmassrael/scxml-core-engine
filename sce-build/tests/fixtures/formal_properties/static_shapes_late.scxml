@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The case of `static_shapes_result.scxml` for what came late
+     (docs/adr/0156, D17): by how much. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="static_shapes_late"
+       sce:event-name="shapes.late">
+  <datamodel>
+    <data id="last" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

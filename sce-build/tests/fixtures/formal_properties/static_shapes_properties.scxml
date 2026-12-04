@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: what a record, a union and an optional value carry
+     keeps `days` at five or below, and no statement that reads or writes
+     them fails. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="static_shapes_properties">
+  <sce:machine src="static_shapes.scxml"/>
+  <sce:guarantee>
+    <sce:always req="SHAPES-1" cond="days &lt;= 5"/>
+    <sce:always req="SHAPES-2" cond="!In('failed')"/>
+  </sce:guarantee>
+</scxml>

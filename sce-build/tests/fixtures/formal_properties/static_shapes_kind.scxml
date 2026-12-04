@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tag of `static_shapes_result.scxml` (docs/adr/0156, D17): taken, or
+     late. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="static_shapes_kind"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="taken" value="0"/>
+      <sce:variant name="late" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

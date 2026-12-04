@@ -2447,6 +2447,36 @@ mod tests {
         );
     }
 
+    /// docs/adr/0156, D17: the shapes the properties judge holds within their
+    /// bound, a record, a union and an optional value each built where it is
+    /// declared, read and written in place, are written in their forms and
+    /// with no literal TLC cannot hold, so TLC runs them. Turns red if the
+    /// shapes' model is refused, the late case is built or read as another
+    /// form, a value stored where the optional value is held is stored bare,
+    /// or `??` drops its fallback.
+    #[test]
+    fn the_shapes_are_written_in_their_forms_for_tlc() {
+        let written = write(
+            &read(
+                &fixture("static_shapes_properties.scxml"),
+                &fixture("static_shapes_exploration.scxml"),
+            )
+            .expect("the documents"),
+        )
+        .expect("a module");
+        assert_eq!(written.most, 4);
+        assert_eq!(written.machine.tables.past_tlc, Vec::<i128>::new());
+        let model = format!("{}{}", written.machine.text, written.machine.flat);
+        for expected in [
+            "Variant(\"Case_late\", [last |-> 5])",
+            "EXCEPT !.due = Present(DocThen",
+            "VariantGetUnsafe(\"Case_late\", DocThen",
+            "(IF IsPresent(data.due) THEN VariantGetUnsafe(\"Present\", data.due) ELSE 0)",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
     /// docs/adr/0115, D15: a machine written against a feature model is
     /// judged only as a variant its exploration names, and a feature its
     /// model does not declare names none. Turns red if an exploration that

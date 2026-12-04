@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the shapes searched with at most four events from
+     outside, any of the four in any order. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="static_shapes_exploration">
+  <sce:machine src="static_shapes.scxml"/>
+  <sce:outside most="4">
+    <sce:event name="grow"/>
+    <sce:event name="swap"/>
+    <sce:event name="look"/>
+    <sce:event name="count"/>
+  </sce:outside>
+</scxml>
