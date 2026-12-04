@@ -13,7 +13,8 @@
 // no `process`, no `require` and no file system.
 //
 // No driver and no package: this starts a loopback server that serves the page
-// (`page.html`) and the glue, launches a headless Chrome at it, and waits for the
+// (`page.html`), the worker it replays each scenario in (`scenario_worker.mjs`)
+// and the glue, launches a headless Chrome at it, and waits for the
 // page to post its result back. Chrome is found on PATH (or in $CHROME_BIN); a
 // machine without one exits 3, which the gate reports as "cannot run" and not as a
 // fault in the module.
@@ -73,6 +74,12 @@ const server = http.createServer((request, response) => {
   if (request.method === "GET" && pathname === "/") {
     response.writeHead(200, { "content-type": "text/html" });
     response.end(readFileSync(path.join(here, "page.html")));
+    return;
+  }
+  // The worker the page replays each scenario in.
+  if (request.method === "GET" && pathname === "/scenario_worker.mjs") {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    response.end(readFileSync(path.join(here, "scenario_worker.mjs")));
     return;
   }
   // Only the files of the glue directory, by name: a path with a separator in it

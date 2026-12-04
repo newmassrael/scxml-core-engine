@@ -8,10 +8,16 @@
   in an instance of its own, and posts what happened back to the server that served it.
 
   A panic on wasm32-unknown-unknown stops the module and cannot be caught inside it, so
-  a scenario that fails leaves its instance unusable. Each scenario therefore imports
-  the glue under a URL of its own: a different query string is a different module
-  record, and a different instance of the module with it. The `.wasm` is resolved
-  against the glue's URL without the query, so every instance reads the same file.
+  a scenario that fails leaves its instance unusable, and each scenario is replayed in
+  a dedicated worker (`scenario_worker.mjs`) that the page ends once it has answered.
+  The page compiles the `.wasm` once and sends the compiled module to every worker.
+
+  An instance cannot be held in the page itself, one per scenario: the glue keeps its
+  instance in module scope, a module record the page imports lives as long as the
+  page, and so does every instance's memory. Chrome reserves address space for each
+  wasm32 memory and refuses a new one once a process holds about 126 of them, so the
+  page that imported the glue once per scenario stopped at the 125th scenario with
+  "Cannot allocate Wasm memory for new instance". An ended worker gives its memory back.
 -->
 <meta charset="utf-8">
 <title>Rust engine scenarios</title>
@@ -19,39 +25,38 @@
   const pattern = new URLSearchParams(location.search).get("only");
   const only = pattern ? new RegExp(pattern) : null;
 
-  const instance = async (label) => {
-    const glue = await import(`./pkg/sce_rust_scenarios.js?instance=${label}`);
-    await glue.default();
-    return glue;
+  // One scenario in a worker of its own, which is ended whatever it answered.
+  const replay = (module, name) => {
+    const worker = new Worker("./scenario_worker.mjs", { type: "module" });
+    return new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) =>
+        data.error ? reject(new Error(`${name}: ${data.error}`)) : resolve(data);
+      worker.onerror = (event) => {
+        event.preventDefault();
+        reject(new Error(`${name}: the scenario worker failed: ${event.message || "its script did not load"}`));
+      };
+      worker.postMessage({ module, name });
+    }).finally(() => worker.terminate());
   };
 
   let result;
   try {
-    const table = await instance("names");
+    const module = await WebAssembly.compileStreaming(fetch("./pkg/sce_rust_scenarios_bg.wasm"));
+    // The page's one instance, which only reads the module's table of scenarios.
+    const table = await import("./pkg/sce_rust_scenarios.js");
+    await table.default({ module_or_path: module });
     const names = table.scenario_names().split(",").filter(Boolean);
     const notYetLowered = table.scenarios_not_yet_lowered().split(",").filter(Boolean);
     const selected = names.filter((name) => !only || only.test(name));
     const failures = [];
     let pass = 0;
     const started = performance.now();
-    const original = console.error;
-    for (const [n, name] of selected.entries()) {
-      const glue = await instance(n);
-      const panics = [];
-      // The panic hook in the module writes the message to console.error, which is
-      // the whole of why a scenario failed.
-      console.error = (...args) => panics.push(args.join(" "));
-      try {
-        glue.run_scenario(name);
+    for (const name of selected) {
+      const outcome = await replay(module, name);
+      if (outcome.pass) {
         pass += 1;
-      } catch (trap) {
-        failures.push({
-          name,
-          trap: String(trap?.message ?? trap).split("\n")[0],
-          panic: panics.join(" | ").replace(/\s+/g, " "),
-        });
-      } finally {
-        console.error = original;
+      } else {
+        failures.push({ name, trap: outcome.trap, panic: outcome.panic });
       }
     }
     result = {
