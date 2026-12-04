@@ -1091,8 +1091,8 @@ fn ascii(text: &str) -> String {
 /// integer of its width's range, a boolean and an enum as the position of its
 /// variant; a `uint64`, whose range passes a signed 64-bit integer, is
 /// refused by the name of its kind until an amendment of ADR 0119 writes it,
-/// and so are a record, a union and an optional value, which no variable of
-/// it holds.
+/// and so are a record, a union, an optional value and a text, which no
+/// variable of it holds.
 /// A document whose data it would hold is refused for its computations, each
 /// checked at its width (`docs/formal/Checked.tla`), which the encoding
 /// writes at a step of its own.
@@ -1108,6 +1108,7 @@ fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
             Held::Record { .. } => Some(unheld_composite(data, "a record")),
             Held::Union { .. } => Some(unheld_composite(data, "a union")),
             Held::Optional(_) => Some(unheld_composite(data, "an optional value")),
+            Held::Text { .. } => Some(unheld_composite(data, "a text")),
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => None,
         })
         .collect();
@@ -1748,6 +1749,27 @@ mod tests {
             refused[2],
             "the <data> `due`: an optional value, which no variable of the second encoding \
              holds (docs/adr/0156, D17)"
+        );
+    }
+
+    /// docs/adr/0156, D17: a text the first encoding holds as its code points
+    /// has no variable of the second encoding, which holds integers and
+    /// booleans alone, so it is refused by its kind as a record is. Turns red
+    /// if the text is given a variable, refused as another kind, or left
+    /// unnamed.
+    #[test]
+    fn a_text_is_refused_by_its_kind_by_the_second_encoding() {
+        let text = STATIC_COUNTER.replace(
+            "<data id=\"count\" sce:type=\"uint32\" expr=\"0\"/>",
+            "<data id=\"count\" sce:type=\"uint32\" expr=\"0\"/>\n            \
+             <data id=\"said\" sce:type=\"string[8]\" expr=\"'hi'\"/>",
+        );
+        let refused = jani_refusals(&text);
+        assert_eq!(refused.len(), 3, "{refused:#?}");
+        assert_eq!(
+            refused[2],
+            "the <data> `said`: a text, which no variable of the second encoding holds \
+             (docs/adr/0156, D17)"
         );
     }
 }

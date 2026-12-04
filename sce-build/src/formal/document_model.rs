@@ -787,6 +787,11 @@ pub enum Held {
     /// An optional value (docs/adr/0055): `Absent`, or `Present` of a value of
     /// the kind it holds.
     Optional(Box<Held>),
+    /// A text of `string[bound]`, as its code points, at most `bound` UTF-8
+    /// bytes (Values.tla's `IsText`).
+    Text {
+        bound: u32,
+    },
 }
 
 /// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
@@ -860,6 +865,7 @@ impl Held {
                 alternatives.join(" | ")
             }
             Held::Optional(inner) => format!("Absent(UNIT) | Present({})", inner.snowcat()),
+            Held::Text { .. } => static_terms::TEXT_TYPE.to_string(),
         }
     }
 
@@ -872,6 +878,7 @@ impl Held {
             Held::Record { alias, .. } => format!("record `{alias}`"),
             Held::Union { alias, .. } => format!("value of the union `{alias}`"),
             Held::Optional(inner) => format!("optional {}", inner.word()),
+            Held::Text { bound } => format!("string[{bound}]"),
         }
     }
 
@@ -918,6 +925,7 @@ impl Held {
                 "(IsPresent({value}) => {})",
                 inner.predicate(&format!("VariantGetUnsafe(\"Present\", {value})"))
             ),
+            Held::Text { bound } => format!("IsText({value}, {bound})"),
         }
     }
 
@@ -949,6 +957,7 @@ impl Held {
                 },
             ),
             Held::Optional(_) => "Absent".to_string(),
+            Held::Text { .. } => "<<>>".to_string(),
         }
     }
 
@@ -959,6 +968,7 @@ impl Held {
         match self {
             Held::Integer(width) => Some(width.inferred()),
             Held::Boolean => Some(InferredType::Bool),
+            Held::Text { .. } => Some(InferredType::Str),
             Held::Optional(inner) => match **inner {
                 Held::Integer(width) => Some(InferredType::Optional(OptionalElem::Number(
                     NumericBaseType::Int {
@@ -967,6 +977,7 @@ impl Held {
                     },
                 ))),
                 Held::Boolean => Some(InferredType::Optional(OptionalElem::Bool)),
+                Held::Text { .. } => Some(InferredType::Optional(OptionalElem::Str)),
                 _ => None,
             },
             Held::Enum { .. } | Held::Record { .. } | Held::Union { .. } => None,
@@ -1634,6 +1645,23 @@ fn fitted_value(
                 fitted_value(inner, value, kind, ty)
                     .map(|value| Computation::Present(Box::new(value)))
             }
+        }
+        Held::Text { bound } => {
+            if ty != static_terms::TEXT_TYPE {
+                return None;
+            }
+            // A literal of no more bytes than the bound, or the value of a
+            // place or a field of a bound no larger, fits as it is; any other
+            // text is held to the bound where it is stored.
+            let fits = match value {
+                Computation::Text(text) => u32::try_from(text.len()).is_ok_and(|n| n <= *bound),
+                _ => matches!(kind, Some(Held::Text { bound: of }) if of <= bound),
+            };
+            Some(if fits {
+                value.clone()
+            } else {
+                Computation::StoreText(*bound, Box::new(value.clone()))
+            })
         }
         Held::Integer(width) => {
             if ty != "Int" {
@@ -3176,7 +3204,8 @@ impl<'m> Writer<'m> {
                 Held::Enum { .. }
                 | Held::Record { .. }
                 | Held::Union { .. }
-                | Held::Optional(_) => {}
+                | Held::Optional(_)
+                | Held::Text { .. } => {}
             }
         }
         self.values.typed = Some(
@@ -5696,7 +5725,7 @@ mod tests {
                     version="1.0" datamodel="sce-static" initial="idle">
                 <datamodel>
                     <data id="attempts" sce:type="uint32" expr="0"/>
-                    <data id="label" sce:type="string[8]" expr="''"/>
+                    <data id="label" sce:type="bytes[8]" expr="'ab'"/>
                 </datamodel>
                 <state id="idle">
                     <transition event="show" type="internal">
@@ -5716,7 +5745,7 @@ mod tests {
             Options::default(),
         );
         for expected in [
-            format!("the <data> `label`: {}", no_form("a text")),
+            format!("the <data> `label`: {}", no_form("a byte string")),
             "transition 0 of state `idle`: `label`: `label` holds a value the model refuses \
              where it is declared"
                 .to_string(),
@@ -6882,21 +6911,20 @@ mod tests {
     }
 
     /// docs/adr/0156, D17: a record is held where each of its fields is, so a
-    /// record of a schema with a text field is refused where it is declared
-    /// by the kind of that field. Turns red if the record is let through, or
-    /// refused as another kind.
+    /// record of a schema with a byte-string field is refused where it is
+    /// declared by the kind of that field. Turns red if the record is let
+    /// through, or refused as another kind.
     #[test]
     fn a_record_that_holds_a_kind_without_a_form_is_refused_by_that_kind() {
         let found = refused(
             &static_fixture(
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="a">
-                    <sce:import kind="event-schema" src="schema_echo.scxml" as="Echo"/>
+                    <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
                     <datamodel>
-                        <data id="echoed" sce:type="record:Echo">
-                            <sce:set name="total" expr="0"/>
-                            <sce:set name="ok" expr="false"/>
-                            <sce:set name="tag" expr="''"/>
+                        <data id="framed" sce:type="record:Framed">
+                            <sce:set name="sensor" expr="1"/>
+                            <sce:set name="frame" expr="'ab'"/>
                         </data>
                     </datamodel>
                     <state id="a"/>
@@ -6906,8 +6934,85 @@ mod tests {
         );
         assert_eq!(
             found,
-            [format!("the <data> `echoed`: {}", no_form("a text"))]
+            [format!("the <data> `framed`: {}", no_form("a byte string"))]
         );
+    }
+
+    /// docs/adr/0156, D17: a text is its code points, held within its bound
+    /// in UTF-8 bytes: a literal is the sequence of its code points, a
+    /// comparison of texts is their equality, and the predicate of a
+    /// `string[n]` is Values.tla's `IsText`; a record of a schema with a text
+    /// field holds it so. Turns red if a text is refused as a kind with no
+    /// form, written as anything but its code points, or typed otherwise
+    /// than `Seq(Int)`.
+    #[test]
+    fn a_text_is_its_code_points_compared_by_equality() {
+        let text = both(&static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="schema_echo.scxml" as="Echo"/>
+                <datamodel>
+                    <data id="said" sce:type="string[4]" expr="'hi'"/>
+                    <data id="echoed" sce:type="record:Echo">
+                        <sce:set name="total" expr="0"/>
+                        <sce:set name="ok" expr="false"/>
+                        <sce:set name="tag" expr="'café'"/>
+                    </data>
+                </datamodel>
+                <state id="a">
+                    <transition event="go" cond="said === 'hi'" type="internal">
+                        <assign location="said" expr="'ok'"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        ));
+        for expected in [
+            "DocData0 == [said |-> <<>>, echoed |-> [total |-> 0, ok |-> FALSE, tag |-> <<>>]]",
+            "Unchanged([data EXCEPT !.said = <<104, 105>>])",
+            "tag |-> <<99, 97, 102, 233>>",
+            "cond = \"said === 'hi'\" -> Holds((data.said = <<104, 105>>))",
+            "Unchanged([data EXCEPT !.said = <<111, 107>>])",
+            "said: Seq(Int)",
+            "tag: Seq(Int)",
+            "IsText(d.said, 4)",
+            "IsText(d.echoed.tag, 32)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: a text stored where `string[n]` is declared fits
+    /// the bound or fails `capacity-exceeded` (Checked.tla's `StoreText`),
+    /// unless it is the value of a place of a bound no larger, which fits by
+    /// its kind. Turns red if a wider text is stored unchecked, or a narrower
+    /// one is checked.
+    #[test]
+    fn a_text_is_held_to_the_bound_of_the_place_it_is_stored_in() {
+        let text = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="short" sce:type="string[2]" expr="''"/>
+                    <data id="wide" sce:type="string[8]" expr="'abc'"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="narrow" type="internal">
+                        <assign location="short" expr="wide"/>
+                    </transition>
+                    <transition event="widen" type="internal">
+                        <assign location="wide" expr="short"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        for expected in [
+            "Computed(data, StoreText(2, data.wide), LAMBDA DocGot",
+            "Unchanged([data EXCEPT !.wide = data.short])",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains("StoreText(8,"), "{text}");
     }
 
     /// SCE_FORGE.md section 3.4.2: a wrapping and a saturating operation are
@@ -6960,15 +7065,18 @@ mod tests {
 
     /// docs/adr/0156, D17: a value of a kind the model holds no form of yet,
     /// and a binary floating number, are refused where they are declared, by
-    /// name. Turns red if one is let through, or refused as another kind.
+    /// name; a text is held, and what is computed of texts that has no form
+    /// yet, a concatenation, is refused by what it is. Turns red if one is
+    /// let through, refused as another kind, or a text is refused as a kind.
     #[test]
     fn a_kind_without_a_form_is_refused_by_its_name() {
-        let found = refusals(
+        let mut found = refusals(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                     version="1.0" datamodel="sce-static" initial="a">
                 <datamodel>
                     <data id="r" sce:type="float64" expr="1.5"/>
                     <data id="t" sce:type="string[8]" expr="''"/>
+                    <data id="u" sce:type="string[16]" expr="t + 'x'"/>
                     <data id="l" sce:type="list&lt;uint8&gt;[2]"/>
                     <data id="m" sce:type="map&lt;uint32, int32&gt;[2]"/>
                 </datamodel>
@@ -6976,15 +7084,18 @@ mod tests {
             </scxml>"#,
             Options::default(),
         );
-        assert_eq!(
-            found,
-            [
-                format!("the <data> `r`: {}", Construct::Real),
-                format!("the <data> `t`: {}", no_form("a text")),
-                format!("the <data> `l`: {}", no_form("a list")),
-                format!("the <data> `m`: {}", no_form("a map")),
-            ]
-        );
+        found.sort();
+        let mut expected = [
+            format!("the <data> `r`: {}", Construct::Real),
+            format!(
+                "the <data> `u`: `t + 'x'`: a concatenation of texts, whose form \
+                 (docs/adr/0156, D17) no translation writes yet"
+            ),
+            format!("the <data> `l`: {}", no_form("a list")),
+            format!("the <data> `m`: {}", no_form("a map")),
+        ];
+        expected.sort();
+        assert_eq!(found, expected);
     }
 
     /// docs/adr/0156, D17's table, over the fixtures every lane runs: a delay
@@ -7021,8 +7132,11 @@ mod tests {
                 Construct::Action("cancel".to_string())
             )
         };
+        assert!(
+            !ids.iter().any(|refusal| refusal.starts_with("the <data>")),
+            "{ids:#?}"
+        );
         for expected in [
-            format!("the <data> `first`: {}", no_form("a text")),
             format!(
                 "transition 0 of state `idle`: {}",
                 Construct::Send("an idlocation")
