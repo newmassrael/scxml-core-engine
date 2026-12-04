@@ -40,7 +40,7 @@
 //! ([`Unsupported`]) — never rendered partially. The `match` in
 //! [`render`] lists every kind on its own line rather than collapsing
 //! the remainder behind `_`, so a kind added to
-//! [`ForgeDocument`](crate::forge::model::ForgeDocument) stops the build
+//! [`ForgeDocument`] stops the build
 //! until somebody decides which of the two it is. That is the same
 //! discipline [`crate::forge::requirement_nodes`] states for itself.
 //!
@@ -383,7 +383,7 @@ pub struct Unsupported {
     ///
     /// All eighteen kinds render, so there is no "this kind has no
     /// rendering" case left to express. A kind added to
-    /// [`ForgeDocument`](crate::forge::model::ForgeDocument) breaks the
+    /// [`ForgeDocument`] breaks the
     /// `match` in [`render`] until somebody either renders it or names
     /// what stops them.
     pub feature: &'static str,

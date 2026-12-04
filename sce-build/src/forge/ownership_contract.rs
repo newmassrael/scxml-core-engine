@@ -269,7 +269,7 @@ pub const RUNTIME_CONTRACTS: [OwnershipContract<'static>; 2] = [
 
 /// A per-pool function's contract. The pool's snake_case name
 /// is a codegen-time value, so the contract stores the suffix and
-/// [`pool_contract`] assembles the full name at render time.
+/// [`Self::qualified_name`] assembles the full name at render time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolFnContract {
     /// Appended to the pool's snake_case name, e.g. `_slot_read`.

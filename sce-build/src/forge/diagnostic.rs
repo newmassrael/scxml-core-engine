@@ -50,6 +50,8 @@ use serde::Serialize;
 /// violation. These types implement `ToDiagnostics` directly and do
 /// **not** implement `SingleDiagnostic` — there is nothing the type
 /// system lets them pretend about in terms of a single payload.
+///
+/// [`XsdErrors`]: crate::forge::xsd_validator::XsdErrors
 pub trait ToDiagnostics: std::fmt::Display {
     fn exit_code(&self) -> i32;
 
@@ -74,6 +76,8 @@ pub trait ToDiagnostics: std::fmt::Display {
 /// trait split exists: there is no `unreachable!` payload method on
 /// any type, because multi-record containers are not obliged by the
 /// type system to have a single payload in the first place.
+///
+/// [`XsdErrors`]: crate::forge::xsd_validator::XsdErrors
 pub trait SingleDiagnostic: ToDiagnostics {
     /// Per-variant structured payload: code, stage, key fragments, and
     /// optional `expected` / `actual` / `fix` fields.
@@ -652,7 +656,7 @@ impl QuestionKind {
 
 /// Exhaustive list of [`QuestionKind`] variants in declaration
 /// order. The drift guard
-/// [`tests::json_schema_enums_match_rust_source_of_truth`] reads
+/// `tests::json_schema_enums_match_rust_source_of_truth` reads
 /// the JSON schema and asserts byte equality against this slice.
 pub const ALL_QUESTION_KINDS: &[QuestionKind] = &[
     QuestionKind::ImplicitDefault,
@@ -2443,7 +2447,7 @@ pub enum DiagnosticCode {
 
     /// Declared `<sce:link-class>` cannot run on the deploy-resolved
     /// `platform.os` per RFC §synth-5-C lines 765-771 / 838. The matrix
-    /// (single source of truth: [`forge::model::LinkClass::admits_os`])
+    /// (single source of truth: [`crate::forge::model::LinkClass::admits_os`])
     /// admits `udp`/`tcp` on `bare_metal|linux|qnx`; `serial`/
     /// `websocket`/`raw_eth` on `bare_metal` only. Validate-time —
     /// the diagnostic only reaches the consumer when the new
@@ -2501,7 +2505,7 @@ pub enum DiagnosticCode {
     /// RFC §synth-5-E buffer-pool placement validation (item B7): declared
     /// `<sce:section>` body is not in deploy.yaml `machines.<m>.memory.
     /// sram_regions`. Validate-time — fires only via
-    /// [`compile_forge_with_deploy`] when both `deploy` and
+    /// [`crate::compile_forge_with_deploy`] when both `deploy` and
     /// `target_machine` resolve and the machine has a `memory` block;
     /// missing pieces skip silently per the deploy-unaware
     /// silent-skip discipline. Repair:
@@ -2515,7 +2519,7 @@ pub enum DiagnosticCode {
     /// RFC §synth-5-E buffer-pool size validation (item B7): storage footprint
     /// (`slot_count × slot_size`) does not fit inside the resolved
     /// region's `size` field. Validate-time — fires only via
-    /// [`compile_forge_with_deploy`] after `mem/pool-section-conflict`
+    /// [`crate::compile_forge_with_deploy`] after `mem/pool-section-conflict`
     /// passes (the section must resolve before its size matters); same
     /// silent-skip when deploy.yaml is unavailable. No
     /// candidate set — the repair is to raise the region size in
@@ -2537,7 +2541,7 @@ pub enum DiagnosticCode {
     /// RFC §synth-5-E C5 cache-maintenance validation: pool `<sce:alignment>`
     /// is smaller than the resolved target's `platform.dcache_line_size`
     /// while `cache-policy: maintain` is in effect. Validate-time —
-    /// fires only via [`compile_forge_with_deploy`] after section
+    /// fires only via [`crate::compile_forge_with_deploy`] after section
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Partial-line cache_invalidate_by_addr corrupts
     /// adjacent slot data on the start side. RFC §synth-5-E line 1544 +
@@ -2547,7 +2551,7 @@ pub enum DiagnosticCode {
 
     /// RFC §synth-5-E C5 cache-maintenance validation:
     /// `platform.dcache_line_size` is not a power of two. Validate-time
-    /// — fires only via [`compile_forge_with_deploy`]. Load-bearing for
+    /// — fires only via [`crate::compile_forge_with_deploy`]. Load-bearing for
     /// the rules around it, which divide by this value and rely on a
     /// line size no larger than an alignment dividing it. RFC
     /// §synth-5-E line 1544 + §synth-5-I lines 1759-1761 spec anchor.
@@ -2580,7 +2584,7 @@ pub enum DiagnosticCode {
     /// resolved target platform has `has_dcache: false`. Cache
     /// maintenance call sites are meaningless on a core without a
     /// data cache. Validate-time — fires only via
-    /// [`compile_forge_with_deploy`]. Repair: `Fix::ReplaceOneOf`
+    /// [`crate::compile_forge_with_deploy`]. Repair: `Fix::ReplaceOneOf`
     /// candidates = `["none"]`. RFC §synth-5-E line 1543 spec anchor.
     #[serde(rename = "mem/cache-policy-unsupported-on-no-dcache-core")]
     MemCachePolicyUnsupportedOnNoDcacheCore,
@@ -2603,7 +2607,7 @@ pub enum DiagnosticCode {
     /// RFC §synth-5-E C5 cache-maintenance config-completeness diagnostic:
     /// a target machine declares `platform.has_dcache: true` without
     /// setting `platform.has_speculative_prefetch`. Validate-time —
-    /// fires only via [`compile_forge_with_deploy`] when at least
+    /// fires only via [`crate::compile_forge_with_deploy`] when at least
     /// one buffer-pool with `cache-policy: maintain` exists in the
     /// build. Codegen cannot decide whether to emit the
     /// `free → dma-armed-rx` pre-arm cache-invalidate edge. Author
@@ -2776,7 +2780,7 @@ pub enum DiagnosticCode {
     /// in `deploy.machines.<m>.workers`. Spec §synth-5-D line 912 verbatim
     /// (`worker/scheduler-unsupported` — "worker count exceeds scheduler
     /// slot count"). The deploy-side anchor for the sum check is
-    /// [`MeshDeploySchedulerIncompatibleWithWorkerCount`] (spec §synth-5-K
+    /// [`Self::MeshDeploySchedulerIncompatibleWithWorkerCount`] (spec §synth-5-K
     /// line 2440); this forge-side code fires when
     /// [`crate::compile_forge_with_deploy`] sees a Worker doc whose
     /// `name` is absent from the resolved machine's `workers` map,
@@ -2974,8 +2978,8 @@ pub enum DiagnosticCode {
     /// guard against template regression that would silently fall back
     /// to spoofable wire ID."
     ///
-    /// Wired into [`super::generator::render_buffer_pool_rust`] and
-    /// [`super::generator::render_buffer_pool_c`] as a post-render
+    /// Wired into `super::generator::render_buffer_pool_rust` and
+    /// `super::generator::render_buffer_pool_c` as a post-render
     /// substring check when the resolved variant is
     /// [`super::model::BufferPoolVariant::Reassembly`]. In well-formed
     /// templates the diagnostic never fires — the reassembly variant
@@ -3003,8 +3007,8 @@ pub enum DiagnosticCode {
     /// regress to single-instance shape (which would re-introduce the
     /// OQ-W22 contradiction)."
     ///
-    /// Wired into [`super::generator::render_link_rust`] +
-    /// [`super::generator::render_link_c`] as a post-render substring
+    /// Wired into `super::generator::render_link_rust` +
+    /// `super::generator::render_link_c` as a post-render substring
     /// check when [`crate::ForgeCompileOptions::listener_links`]
     /// contains the rendered link's name: the emitted output must
     /// carry the durable `EstablishedSession` type-name suffix (Rust)
@@ -3765,7 +3769,7 @@ pub enum DiagnosticCode {
     /// SCE Protocol-Synthesis RFC §synth-5-K line 2445-2446 verbatim
     /// (`deploy/worker-slot-budget-missing`). Cooperative scheduler
     /// declared without `worker_slot_budget_us`. Validator
-    /// [`crate::mesh::deploy::validate_worker_slot_budget_required_when_cooperative`]
+    /// `crate::mesh::deploy::validate_worker_slot_budget_required_when_cooperative`
     /// fires at deploy.yaml parse time.
     #[serde(rename = "deploy/worker-slot-budget-missing")]
     MeshDeploySchedulerCooperativeMissingSlotBudget,
@@ -3773,7 +3777,7 @@ pub enum DiagnosticCode {
     /// (`deploy/keepalive-jitter-budget-missing`). Cooperative
     /// scheduler declared without `keepalive_jitter_budget_us`.
     /// Validator
-    /// [`crate::mesh::deploy::validate_keepalive_jitter_required_when_cooperative`]
+    /// `crate::mesh::deploy::validate_keepalive_jitter_required_when_cooperative`
     /// fires at deploy.yaml parse time.
     #[serde(rename = "deploy/keepalive-jitter-budget-missing")]
     MeshDeploySchedulerCooperativeMissingKeepaliveJitterBudget,
@@ -3832,10 +3836,10 @@ pub enum DiagnosticCode {
     /// scheduler's derived slot count (`floor(tick_period_us /
     /// worker_slot_budget_us)`) is less than the number of workers
     /// declared under `machines.<m>.workers`. Validator
-    /// [`crate::mesh::deploy::validate_machine_scheduler_worker_capacity`]
+    /// `crate::mesh::deploy::validate_machine_scheduler_worker_capacity`
     /// fires at deploy.yaml parse time after the three "*-missing"
     /// validators have confirmed the budget fields are present. The
-    /// forge-side anchor for the same axis is [`WorkerSchedulerUnsupported`]
+    /// forge-side anchor for the same axis is [`Self::WorkerSchedulerUnsupported`]
     /// (spec §synth-5-D line 912).
     #[serde(rename = "deploy/scheduler-incompatible-with-worker-count")]
     MeshDeploySchedulerIncompatibleWithWorkerCount,
@@ -5430,7 +5434,7 @@ impl Diagnostic {
     /// from [`crate::GENERATOR_SOURCE_DIGEST`] because `concat!` takes
     /// literals, not constants. Both read the same build-script
     /// variable in the same compilation, and
-    /// [`terminal_fallback_line_matches_what_serde_would_emit`] pins
+    /// `terminal_fallback_line_matches_what_serde_would_emit` pins
     /// this line to what the struct serializes to, so the two spellings
     /// cannot disagree without a test failing. The stamp matters most
     /// here: this is the record a consumer receives when everything
@@ -13508,6 +13512,8 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
 /// hash to distinct wire ids. (Theoretical — same callback string
 /// can only fail one way today — but the discipline keeps id
 /// stability robust against future reason-arm growth.)
+///
+/// [`CallbackPathReason`]: crate::forge::error::CallbackPathReason
 fn callback_reason_tag(reason: &crate::forge::error::CallbackPathReason) -> &'static str {
     use crate::forge::error::CallbackPathReason;
     match reason {
@@ -13526,6 +13532,8 @@ fn callback_reason_tag(reason: &crate::forge::error::CallbackPathReason) -> &'st
 /// per-instance message. (Two layers are reachable today; additional
 /// layers grow the enum without disturbing existing
 /// ids.)
+///
+/// [`WorkerSharedStateReason`]: crate::forge::error::WorkerSharedStateReason
 fn worker_shared_state_layer_tag(
     reason: &crate::forge::error::WorkerSharedStateReason,
 ) -> &'static str {
@@ -26228,7 +26236,7 @@ mod tests {
 /// thing that actually decides it, and neither answer is a guess:
 ///
 /// * [`Pipeline::ForgeKind`] is answered ONCE, for every code, by
-///   [`a_forge_document_has_no_anchor_for_a_diagnostic_to_carry`].
+///   `a_forge_document_has_no_anchor_for_a_diagnostic_to_carry`.
 /// * [`Pipeline::Statechart`] is answered per code, by executing a
 ///   document — the standard the roster already held itself to.
 ///
