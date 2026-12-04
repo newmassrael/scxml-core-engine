@@ -1,0 +1,175 @@
+---- MODULE W3CTest570Timed ----
+\* The document resources/570/test570.scxml with a clock (docs/adr/0115, D15), written by
+\* `sce-codegen model --timed`: regenerate it, never edit it. The module
+\* W3CTest570 checks that each step of its flat module is Appendix D's
+\* (Refines); this one puts the digital clock of Clock.tla beside those
+\* steps, as AppendixDTimed.tla puts it beside Appendix D's, and checks that
+\* with the clock the module still refines Appendix D, its fairness to the
+\* interpreter and to each send earned from the clock's (TimedRefines).
+EXTENDS W3CTest570
+
+CONSTANTS
+    \* the milliseconds of one tick
+    \* @type: Int;
+    DelayUnit,
+    \* the most ticks a send may wait
+    \* @type: Int;
+    Horizon,
+    \* the marks a send pending may hold, each owed its coming due
+    \* @type: Set(Int);
+    Marks,
+    \* time passes only when the machine is settled
+    \* @type: Bool;
+    TickSettled,
+    \* a send comes due only when no tick is left to it
+    \* @type: Bool;
+    DueAtZero,
+    \* no tick passes a send that is due
+    \* @type: Bool;
+    TickBounded
+
+VARIABLES
+    \* [the mark of each send pending -> the ticks left before it is due]
+    \* @type: Int -> Int;
+    left
+
+timedVars == <<vars, left>>
+
+\* The clock (Clock.tla) over the sends the flat module holds.
+DocClock == INSTANCE Clock
+
+\* The ticks left to each send pending after the step of result r.
+\* @type: $fresult => (Int -> Int);
+LeftAfter(r) == DocClock!TicksAfter(DelayedSeq(r.m.delayed), r.m.made)
+
+\* The step of result r makes a send the clock cannot count.
+\* @type: $fresult => Bool;
+OffClock(r) == DocClock!Uncountable(DelayedSeq(r.m.delayed), r.m.made)
+
+\* The step the flat module would take next makes a send the clock cannot
+\* count, so no step of the interpreter is taken.
+\* @type: Bool;
+OffClockHere ==
+    \/ CanStart /\ OffClock(StartResult)
+    \/ (CanEventless \/ CanInternal) /\ OffClock(EventlessResult)
+    \/ CanExternal /\ OffClock(ExternalResult)
+    \/ CanStop /\ OffClock(StopResult)
+
+\* No run reaches a step that makes a send the clock cannot count.
+\* @type: Bool;
+OnClock == ~OffClockHere
+
+\* Every send pending holds a mark the fairness of each send names.
+\* @type: Bool;
+MarksHeld == DocClock!HeldByMarks
+
+\* The flat module's steps, each giving the sends pending after it their
+\* ticks.
+\* @type: Bool;
+TimedStart == Start /\ ~OffClockHere /\ left' = LeftAfter(StartResult)
+\* @type: Bool;
+TimedMacrostep == Macrostep /\ ~OffClockHere /\ left' = LeftAfter(EventlessResult)
+\* @type: Bool;
+TimedExternal == External /\ ~OffClockHere /\ left' = LeftAfter(ExternalResult)
+\* @type: Bool;
+TimedStop == Stop /\ ~OffClockHere /\ left' = LeftAfter(StopResult)
+
+\* What the interpreter does, as against its environment and the clock.
+\* @type: Bool;
+TimedStep == TimedStart \/ TimedMacrostep \/ TimedExternal \/ TimedStop
+
+\* The mark of the send at the place i of the sends pending.
+\* @type: Int => Int;
+MarkAt(i) == DelayedAt(delayed, i).mark
+
+\* The send at the place i comes due (the flat module's Due), only once the
+\* clock allows it, and leaves the clock.
+\* @type: Int => Bool;
+TimedDue(i) ==
+    /\ Due(i)
+    /\ DocClock!DueNow(MarkAt(i))
+    /\ left' = DocClock!LeftWithout(MarkAt(i))
+
+\* An event comes from outside (the flat module's Arrive), which takes no
+\* time.
+\* @type: $event => Bool;
+TimedArrive(e) == Arrive(e) /\ UNCHANGED left
+
+\* The clock may tick on the running machine, settled as the flat module
+\* settles.
+\* @type: Bool;
+TickReady == DocClock!TickAllowed(phase = "loop", Settled)
+
+\* One tick passes: every send that waits has one tick less, and nothing of
+\* the flat module's state changes.
+\* @type: Bool;
+Tick == TickReady /\ DocClock!Ticked /\ UNCHANGED vars
+
+\* @type: Bool;
+TimedInit == Init /\ left = DocClock!NoTicks
+
+\* @type: Bool;
+TimedNext ==
+    \/ TimedStep
+    \/ \E i \in 1..DelayedCapacity : TimedDue(i)
+    \/ \E e \in Outside : TimedArrive(e)
+    \/ Tick
+
+\* @type: Bool;
+TimedSpec == TimedInit /\ [][TimedNext]_timedVars
+
+\* The send pending of the mark n comes due, in the flat module and here.
+\* @type: Int => Bool;
+CameDue(n) == \E i \in 1..DelayedCapacity : Due(i) /\ MarkAt(i) = n
+\* @type: Int => Bool;
+TimedCameDue(n) == \E i \in 1..DelayedCapacity : TimedDue(i) /\ MarkAt(i) = n
+
+\* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
+\* mark n is pending, and the environment may give it; and ENABLED
+\* <<TimedCameDue(n)>>_timedVars: the clock allows it too.
+\* @type: Int => Bool;
+DueEnabled(n) ==
+    /\ phase = "loop"
+    /\ ArriveSettled => Settled
+    /\ n \in DocClock!PendingMarks(DelayedSeq(delayed))
+\* @type: Int => Bool;
+DueNowEnabled(n) == DueEnabled(n) /\ DocClock!DueNow(n)
+
+\* The interpreter is not starved: WF of TimedStep, with StepEnabled for its
+\* enabledness, so a step withheld by OffClockHere, as one withheld by a
+\* cut, leaves the behaviour unfair.
+\* @type: Bool;
+InterpreterFair == []<>(~StepEnabled) \/ []<><<TimedStep>>_timedVars
+
+\* The clock is not stopped: WF of Tick.
+\* @type: Bool;
+TickFair == []<>(~TickReady) \/ []<><<Tick>>_timedVars
+
+\* Each send that is due comes due: WF of TimedCameDue(n), each mark apart.
+\* @type: Bool;
+DueFair == \A n \in Marks : []<>(~DueNowEnabled(n)) \/ []<><<TimedCameDue(n)>>_timedVars
+
+\* @type: Bool;
+TimedLiveSpec == TimedSpec /\ InterpreterFair /\ TickFair /\ DueFair
+
+\* What the module with the clock earns of the module's fairness: each send
+\* pending comes due, WF of CameDue(n) for each mark, and the interpreter is
+\* not starved.
+\* @type: Bool;
+SendsComeDue == \A n \in Marks : []<>(~DueEnabled(n)) \/ []<><<CameDue(n)>>_vars
+\* @type: Bool;
+UntimedFair == ([]<>(~StepEnabled) \/ []<><<Step>>_vars) /\ SendsComeDue
+
+\* With the clock beside its steps, the module still refines Appendix D
+\* (Refines), with the fairness the interpreter and each send are owed,
+\* earned from the clock's and not assumed.
+TimedRefines == Refines /\ UntimedFair
+
+\* No time passes within a macrostep: a step that moves the clock alone is
+\* taken on a settled machine.
+TimeWaitsForSettling == [][DocClock!Ticking => Settled]_timedVars
+
+\* A send comes due only when no tick is left to it.
+DueOnTime ==
+    [][\A i \in 1..DelayedCapacity : Due(i) => DocClock!ZeroLeft(MarkAt(i))]_timedVars
+====
