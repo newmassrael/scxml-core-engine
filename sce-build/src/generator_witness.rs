@@ -66,6 +66,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "docs/formal/AppendixD.tla",
     "docs/formal/AppendixDTimed.tla",
     "docs/formal/Checked.tla",
+    "docs/formal/Clock.tla",
     "docs/formal/DocumentTables.tla",
     "docs/formal/Effects.tla",
     "docs/formal/Map.tla",

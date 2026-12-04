@@ -72,9 +72,9 @@ pub const EXTENDED: [&str; 2] = ["DocumentTables", "Effects"];
 /// a judge that runs one stages the modules it was written against, wherever
 /// it runs. Appendix D first, then the words of the tables and the value
 /// modules in the order each extends the one before (docs/adr/0156, D17),
-/// and last Appendix D with a clock, which extends Appendix D (docs/adr/0115,
-/// D15).
-pub const SEMANTICS_MODULES: [(&str, &str); 7] = [
+/// then Appendix D with a clock, which extends Appendix D, and last the
+/// clock it and every document's timed module read (docs/adr/0115, D15).
+pub const SEMANTICS_MODULES: [(&str, &str); 8] = [
     (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
     (
         "DocumentTables",
@@ -88,6 +88,7 @@ pub const SEMANTICS_MODULES: [(&str, &str); 7] = [
         "AppendixDTimed",
         checkout_file!("docs/formal/AppendixDTimed.tla"),
     ),
+    ("Clock", checkout_file!("docs/formal/Clock.tla")),
 ];
 
 /// The parts of Appendix D, each a constant a model of the semantics takes
@@ -144,7 +145,7 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC and Apalache find before any module beside it.
-pub(super) const TAKEN_MODULE_NAMES: [&str; 14] = [
+pub(super) const TAKEN_MODULE_NAMES: [&str; 15] = [
     SEMANTICS,
     "DocumentTables",
     "Values",
@@ -152,6 +153,7 @@ pub(super) const TAKEN_MODULE_NAMES: [&str; 14] = [
     "Map",
     "Effects",
     "AppendixDTimed",
+    "Clock",
     "Apalache",
     "Variants",
     "Naturals",
@@ -6211,23 +6213,37 @@ mod tests {
     }
 
     /// docs/adr/0115, D15: Appendix D with a clock is staged with the
-    /// semantics, extends Appendix D, and reads of each step the sends it
-    /// made with their delays, which Appendix D's RunBlock tells and its Kept
-    /// forgets. Turns red if the timed module is not compiled in, stops
-    /// reading what a step made, or Appendix D stops telling it or keeps it
-    /// in the variables.
+    /// semantics, extends Appendix D, and puts beside its steps the clock,
+    /// staged too, which reads of each step the sends it made with their
+    /// delays, which Appendix D's RunBlock tells and its Kept forgets. Turns
+    /// red if the timed module or the clock is not compiled in, the timed
+    /// module stops reading the clock or the clock what a step made, or
+    /// Appendix D stops telling it or keeps it in the variables.
     #[test]
     fn the_timed_module_reads_what_a_step_of_appendix_d_made() {
-        let (_, timed) = SEMANTICS_MODULES
-            .iter()
-            .find(|(module, _)| *module == "AppendixDTimed")
-            .expect("the timed module is staged");
+        let staged = |name: &str| {
+            SEMANTICS_MODULES
+                .iter()
+                .find(|(module, _)| *module == name)
+                .map(|(_, text)| *text)
+                .unwrap_or_else(|| panic!("{name} is staged"))
+        };
+        let timed = staged("AppendixDTimed");
         for read in [
             "\nEXTENDS AppendixD\n",
-            "DelayIn(DelayMade(r.m.made, n), DelayUnit, Horizon)",
-            "Tick ==\n",
+            "\nClocked == INSTANCE Clock\n",
+            "LeftAfter(r) == Clocked!TicksAfter(r.m.delayed, r.m.made)",
+            "Tick == TickReady /\\ Clocked!Ticked /\\ UNCHANGED vars",
         ] {
             assert!(timed.contains(read), "AppendixDTimed lost {read:?}");
+        }
+        let clock = staged("Clock");
+        for read in [
+            "\nEXTENDS Effects\n",
+            "TicksOf(t) == DelayIn(t, DelayUnit, Horizon)",
+            "ELSE TicksOf(MadeDelay(made, n))]",
+        ] {
+            assert!(clock.contains(read), "Clock lost {read:?}");
         }
         let (_, semantics) = SEMANTICS_MODULES[0];
         for told in [
