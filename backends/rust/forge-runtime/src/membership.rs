@@ -386,6 +386,39 @@ impl<L, H, A, const MAX: usize, const MIN: usize> Chain<L, H, A, MAX, MIN> {
     }
 }
 
+/// A chain projects where it stands ([`crate::project`]): its list projected,
+/// and the refinement made again over the owned entries, which keep each
+/// entry's identifier (docs/adr/0065 §6 R6a). A projection that changed a kind
+/// is refused as a decode refuses a chain its gates disagree with.
+impl<K: HeldList, H, A, const MAX: usize, const MIN: usize> crate::project::HoldsDecoded
+    for Chain<K, H, A, MAX, MIN>
+{
+    type Entry = K::Entry;
+}
+
+impl<K, L, H, A, const MAX: usize, const MIN: usize>
+    crate::project::ProjectsInPlace<Chain<L, H, A, MAX, MIN>> for Chain<K, H, A, MAX, MIN>
+where
+    K: HeldList,
+    L: HeldList,
+    H: for<'s> Kinds<&'s [L::Entry]>,
+    A: for<'s> Kinds<&'s [L::Entry]>,
+{
+    type Owned = L::Entry;
+
+    fn try_project_taken<F>(
+        &mut self,
+        _: crate::project::sealed::InPlace,
+        f: F,
+    ) -> Result<Chain<L, H, A, MAX, MIN>, CodecError>
+    where
+        F: FnMut(Self::Entry) -> Result<Self::Owned, CodecError>,
+    {
+        let list: L = crate::storage::try_project_drained(&mut self.list, f)?;
+        Chain::from_list::<L::Entry>(list).ok_or(CodecError::PresentIfMismatch)
+    }
+}
+
 impl<L: Clone, H, A, const MAX: usize, const MIN: usize> Clone for Chain<L, H, A, MAX, MIN> {
     fn clone(&self) -> Self {
         Self {
@@ -533,6 +566,36 @@ impl<L, K, const MAX: usize> Placed<L, K, MAX> {
             place: self.place,
             kind: PhantomData,
         }
+    }
+}
+
+/// A chain with a named entry projects where it stands ([`crate::project`]):
+/// the others projected, and the named entry's place kept, which no owned entry
+/// before it can then claim since each keeps its identifier. A projection that
+/// changed a kind is refused as a decode refuses such a chain.
+impl<K: HeldList, KK, const MAX: usize> crate::project::HoldsDecoded for Placed<K, KK, MAX> {
+    type Entry = K::Entry;
+}
+
+impl<K, L, KK, const MAX: usize> crate::project::ProjectsInPlace<Placed<L, KK, MAX>>
+    for Placed<K, KK, MAX>
+where
+    K: HeldList,
+    L: HeldList,
+    KK: Key<L::Entry>,
+{
+    type Owned = L::Entry;
+
+    fn try_project_taken<F>(
+        &mut self,
+        _: crate::project::sealed::InPlace,
+        f: F,
+    ) -> Result<Placed<L, KK, MAX>, CodecError>
+    where
+        F: FnMut(Self::Entry) -> Result<Self::Owned, CodecError>,
+    {
+        let rest: L = crate::storage::try_project_drained(&mut self.rest, f)?;
+        Placed::from_list::<L::Entry>(rest, self.place).ok_or(CodecError::PresentIfMismatch)
     }
 }
 

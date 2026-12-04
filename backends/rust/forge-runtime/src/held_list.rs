@@ -21,9 +21,12 @@ use core::cell::Cell;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::{mem, ptr};
 
-use crate::bounded::{try_collect_bounded, Bounded};
+use crate::bounded::{try_collect_aligned, try_collect_bounded, Aligned, Bounded};
 use crate::codec::{push_keeping, CodecError, EntryKinds, NoKinds};
+use crate::membership::{Chain, Key, Placed};
+use crate::project::{try_collect_held, try_collect_optional};
 use crate::storage::{try_project_list, BoundedList, SceList};
+use crate::table::Maybe;
 
 /// A list of at most `N` entries held in the value, the inline profile's.
 type List<T, const N: usize> = BoundedList<T, N, sce_portable_bytes::Inline>;
@@ -389,4 +392,204 @@ fn a_projection_that_reaches_the_end_holds_every_entry() {
     whole::<sce_portable_bytes::Inline>();
     #[cfg(feature = "alloc")]
     whole::<sce_portable_bytes::Heap>();
+}
+
+/// An owned list of at most four entries held to its bound, the inline
+/// profile's: what a projection of four entries writes.
+type Projected<T> = Bounded<List<T, 4>, 4>;
+
+/// Four counted entries of the kinds `kinds`, in a list of the storage `S`.
+fn kinded<S: sce_portable_bytes::ListStorage>(
+    drops: &Cell<usize>,
+    kinds: [u8; 4],
+) -> BoundedList<Counted<'_>, 4, S> {
+    let mut list = BoundedList::new();
+    for (id, kind) in (0..).zip(kinds) {
+        assert!(list.push(counted(id, kind, drops)).is_ok(), "four fit four");
+    }
+    list
+}
+
+/// The kind of an entry whose kind is 0, asked of a decoded entry and of the
+/// kind an owned projection keeps of it.
+struct Zero;
+
+impl Key<Counted<'_>> for Zero {
+    fn matches(entry: &Counted<'_>) -> bool {
+        entry.kind == 0
+    }
+}
+
+impl Key<u8> for Zero {
+    fn matches(entry: &u8) -> bool {
+        *entry == 0
+    }
+}
+
+/// A projection that refuses the entry whose place is 1, and keeps the place
+/// of every other.
+fn refusing_the_second(entry: Counted<'_>) -> Result<u8, CodecError> {
+    if entry.id == 1 {
+        Err(CodecError::InvalidUtf8)
+    } else {
+        Ok(entry.id)
+    }
+}
+
+// A list a gate decides is projected where its place holds it and held as the
+// place held it: every entry handed to the projection, which drops it, and on
+// a refusal the ones not reached dropped with the drain, each once. An absent
+// list stays absent.
+#[test]
+fn an_optional_projection_holds_as_its_place_held_and_drops_every_entry_once() {
+    fn each<S: sce_portable_bytes::ListStorage>() {
+        let drops = Cell::new(0);
+        let decoded: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let out: Result<Maybe<Projected<u8>>, _> =
+            try_collect_optional(Maybe::some(decoded), |entry| Ok(entry.id));
+        let out = out.expect("four fit four");
+        assert_eq!(
+            out.as_option().map(|list| SceList::as_slice(list.inner())),
+            Some(&[0u8, 1, 2, 3][..])
+        );
+        assert_eq!(
+            drops.get(),
+            4,
+            "each entry is dropped once, by its projection"
+        );
+
+        let drops = Cell::new(0);
+        let decoded: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let out: Result<Maybe<Projected<u8>>, _> =
+            try_collect_optional(Maybe::some(decoded), refusing_the_second);
+        assert!(matches!(out, Err(CodecError::InvalidUtf8)));
+        assert_eq!(drops.get(), 4, "each entry is dropped once");
+
+        let absent: Maybe<Bounded<BoundedList<Counted<'_>, 4, S>, 4>> = Maybe::none();
+        let out: Result<Maybe<Projected<u8>>, _> =
+            try_collect_optional(absent, |entry| Ok(entry.id));
+        assert!(out.expect("an absent list refuses nothing").is_none());
+    }
+    each::<sce_portable_bytes::Inline>();
+    #[cfg(feature = "alloc")]
+    each::<sce_portable_bytes::Heap>();
+}
+
+// Two lists of one count are projected where their pair holds them: a refusal
+// in the second drops the first's owned list whole and the second's entries
+// not reached with its drain, every entry of both once; a projection to the
+// end keeps both, of the one count.
+#[test]
+fn an_aligned_projection_keeps_the_count_or_drops_every_entry_of_both_once() {
+    fn each<S: sce_portable_bytes::ListStorage>() {
+        let drops = Cell::new(0);
+        let first: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let second: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let pair = Aligned::new(first, second).expect("two lists of one count");
+        let out: Result<Aligned<Projected<Counted<'_>>, Projected<u8>>, _> =
+            try_collect_aligned(pair, Ok, refusing_the_second);
+        assert!(matches!(out, Err(CodecError::InvalidUtf8)));
+        assert_eq!(drops.get(), 8, "each entry of both lists is dropped once");
+
+        let drops = Cell::new(0);
+        let first: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let second: Bounded<_, 4> = Bounded::new(four::<S>(&drops)).expect("four of at most four");
+        let pair = Aligned::new(first, second).expect("two lists of one count");
+        let out: Result<Aligned<Projected<u8>, Projected<u8>>, _> =
+            try_collect_aligned(pair, |entry| Ok(entry.id), |entry| Ok(entry.kind));
+        let owned = out.expect("four fit four");
+        assert_eq!(owned.len(), 4);
+        assert_eq!(SceList::as_slice(owned.first().inner()), &[0u8, 1, 2, 3]);
+        assert_eq!(SceList::as_slice(owned.second().inner()), &[0u8; 4]);
+        assert_eq!(
+            drops.get(),
+            8,
+            "each entry is dropped once, by its projection"
+        );
+    }
+    each::<sce_portable_bytes::Inline>();
+    #[cfg(feature = "alloc")]
+    each::<sce_portable_bytes::Heap>();
+}
+
+// A chain is projected where it stands and refined again over the owned
+// entries: one that keeps each entry's kind is the same chain, held as a value
+// is or as a group's element that may be absent, and one that changes a kind
+// is refused as a decode refuses it, every entry dropped once either way.
+#[test]
+fn a_chain_projected_where_it_stands_keeps_its_kinds_or_is_refused() {
+    fn each<S: sce_portable_bytes::ListStorage>() {
+        let drops = Cell::new(0);
+        let decoded: Chain<_, (Zero,), (), 4> =
+            Chain::from_list(kinded::<S>(&drops, [1, 0, 1, 1])).expect("an entry of the kind");
+        let out: Result<Chain<List<u8, 4>, (Zero,), (), 4>, _> =
+            try_collect_held(decoded, |entry| Ok(entry.kind));
+        let owned = out.expect("each kind is kept");
+        assert_eq!(SceList::as_slice(owned.inner()), &[1u8, 0, 1, 1]);
+        assert_eq!(
+            drops.get(),
+            4,
+            "each entry is dropped once, by its projection"
+        );
+
+        let drops = Cell::new(0);
+        let decoded: Chain<_, (Zero,), (), 4> =
+            Chain::from_list(kinded::<S>(&drops, [1, 0, 1, 1])).expect("an entry of the kind");
+        let out: Result<Chain<List<u8, 4>, (Zero,), (), 4>, _> =
+            try_collect_held(decoded, |entry| Ok(entry.kind + 1));
+        assert!(matches!(out, Err(CodecError::PresentIfMismatch)));
+        assert_eq!(drops.get(), 4, "each entry is dropped once");
+
+        let drops = Cell::new(0);
+        let decoded: Option<Chain<_, (Zero,), (), 4>> =
+            Chain::from_list(kinded::<S>(&drops, [1, 0, 1, 1]));
+        assert!(decoded.is_some(), "an entry of the kind");
+        let out: Result<Option<Chain<List<u8, 4>, (Zero,), (), 4>>, _> =
+            try_collect_optional(decoded, |entry| Ok(entry.kind));
+        let owned = out
+            .expect("each kind is kept")
+            .expect("held as it was held");
+        assert_eq!(SceList::as_slice(owned.inner()), &[1u8, 0, 1, 1]);
+        assert_eq!(
+            drops.get(),
+            4,
+            "each entry is dropped once, by its projection"
+        );
+    }
+    each::<sce_portable_bytes::Inline>();
+    #[cfg(feature = "alloc")]
+    each::<sce_portable_bytes::Heap>();
+}
+
+// A chain with a named entry is projected where it stands and keeps its place:
+// an owned entry before the place that is of the kind is refused as a decode
+// refuses it, every entry dropped once either way.
+#[test]
+fn a_placed_chain_projected_where_it_stands_keeps_its_place_or_is_refused() {
+    fn each<S: sce_portable_bytes::ListStorage>() {
+        let drops = Cell::new(0);
+        let decoded: Placed<_, Zero, 5> = Placed::from_list(kinded::<S>(&drops, [1, 1, 0, 1]), 2)
+            .expect("no entry of the kind before the place");
+        let out: Result<Placed<List<u8, 4>, Zero, 5>, _> =
+            try_collect_held(decoded, |entry| Ok(entry.kind));
+        let owned = out.expect("each kind is kept");
+        assert_eq!(owned.place(), 2);
+        assert_eq!(SceList::as_slice(owned.rest()), &[1u8, 1, 0, 1]);
+        assert_eq!(
+            drops.get(),
+            4,
+            "each entry is dropped once, by its projection"
+        );
+
+        let drops = Cell::new(0);
+        let decoded: Placed<_, Zero, 5> = Placed::from_list(kinded::<S>(&drops, [1, 1, 0, 1]), 2)
+            .expect("no entry of the kind before the place");
+        let out: Result<Placed<List<u8, 4>, Zero, 5>, _> =
+            try_collect_held(decoded, |entry| Ok(entry.kind.saturating_sub(1)));
+        assert!(matches!(out, Err(CodecError::PresentIfMismatch)));
+        assert_eq!(drops.get(), 4, "each entry is dropped once");
+    }
+    each::<sce_portable_bytes::Inline>();
+    #[cfg(feature = "alloc")]
+    each::<sce_portable_bytes::Heap>();
 }

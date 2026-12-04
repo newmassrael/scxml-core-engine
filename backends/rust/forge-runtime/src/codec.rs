@@ -330,8 +330,8 @@ pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};
 // presents it as (docs/adr/0171, decision 7), and two lists of one count
 // (docs/adr/0065 §6 R5), spelled from the same path.
 pub use crate::bounded::{
-    try_collect_bounded, Aligned, Bounded, BoundedIter, ByteRun, Bytes, Counted, Entries, Fewest,
-    FromEntries, RunSlices, Text, Unfilled,
+    try_collect_aligned, try_collect_bounded, Aligned, Bounded, BoundedIter, ByteRun, Bytes,
+    Counted, Entries, Fewest, FromEntries, RunSlices, Text, Unfilled,
 };
 pub use crate::membership::{
     place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,
@@ -345,6 +345,11 @@ pub use crate::membership::{decode_chain_in, decode_placed_in};
 pub use crate::law::{
     try_collect_lawful, AfterKey, Follows, Judge, Judging, Law, LawOver, Lawful, LawfulWalk, Says,
     Uniform,
+};
+// A decoded list held in a value of its own projected where it stands: a
+// chain, a chain with a named entry, and a list a gate decides.
+pub use crate::project::{
+    try_collect_held, try_collect_optional, HoldsDecoded, MayHold, ProjectsInPlace,
 };
 
 /// `result` with a refusal for a container past its capacity set aside in

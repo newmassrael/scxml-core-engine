@@ -614,8 +614,54 @@ where
 {
     // The entries are taken out of the list where it stands in the argument,
     // which is dropped emptied: the list is not moved out of the value first.
+    try_collect_lawful_taken(&mut src, f)
+}
+
+/// [`try_collect_lawful`] over a lawful list where it stands, which it leaves
+/// with its list emptied: what the projection of a lawful list held in a value
+/// of its own ([`crate::project`]) takes the entries out with. An owned list
+/// whose entries no longer follow the law from the start is refused as a
+/// decode refuses one.
+fn try_collect_lawful_taken<K, L, T, U, A, const MAX: usize, const MIN: usize>(
+    src: &mut Lawful<Bounded<K, MAX, MIN>, A>,
+    f: impl FnMut(T) -> Result<U, CodecError>,
+) -> Result<Lawful<Bounded<L, MAX, MIN>, A>, CodecError>
+where
+    K: HeldList<Entry = T>,
+    L: SceList<U> + Follows<A>,
+    A: Law,
+{
     let list: Bounded<L, MAX, MIN> = crate::bounded::try_collect_taken(&mut src.list, f)?;
     Lawful::new(src.start, list).ok_or(CodecError::PresentIfMismatch)
+}
+
+/// A lawful list projects where it stands ([`crate::project`]).
+impl<K: HeldList, A: Law, const MAX: usize, const MIN: usize> crate::project::HoldsDecoded
+    for Lawful<Bounded<K, MAX, MIN>, A>
+{
+    type Entry = K::Entry;
+}
+
+impl<K, L, A, const MAX: usize, const MIN: usize>
+    crate::project::ProjectsInPlace<Lawful<Bounded<L, MAX, MIN>, A>>
+    for Lawful<Bounded<K, MAX, MIN>, A>
+where
+    K: HeldList,
+    L: HeldList + Follows<A>,
+    A: Law,
+{
+    type Owned = L::Entry;
+
+    fn try_project_taken<F>(
+        &mut self,
+        _: crate::project::sealed::InPlace,
+        f: F,
+    ) -> Result<Lawful<Bounded<L, MAX, MIN>, A>, CodecError>
+    where
+        F: FnMut(Self::Entry) -> Result<Self::Owned, CodecError>,
+    {
+        try_collect_lawful_taken(self, f)
+    }
 }
 
 #[cfg(test)]

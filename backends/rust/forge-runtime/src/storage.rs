@@ -880,11 +880,13 @@ where
 /// Project each entry of a decoded list a profile holds into an owned list of
 /// the profile `L`.
 ///
-/// The SSOT for the borrowed→owned list step: every generated
-/// `try_into_owned` calls this, or [`crate::bounded::try_collect_bounded`] and
-/// [`crate::law::try_collect_lawful`] which take the entries out as it does,
-/// rather than open-coding the loop, so the capacity semantics live in one
-/// place. The destination profile is inferred from the field the result is
+/// The SSOT for the borrowed→owned list step: every list a generated
+/// `try_into_owned` projects goes through the one loop this calls, whether by
+/// this, by [`crate::bounded::try_collect_bounded`] and
+/// [`crate::law::try_collect_lawful`], or by the projections of
+/// [`crate::project`] of a list held in a value of its own, rather than
+/// open-coding the loop, so the capacity semantics live in one place. The
+/// destination profile is inferred from the field the result is
 /// being placed in, which is what lets one generated body serve every storage
 /// profile: on [`Inline`] an over-long source raises
 /// [`CodecError::CapacityExceeded`], on `Heap` it cannot fail.

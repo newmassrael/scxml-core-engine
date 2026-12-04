@@ -1316,6 +1316,30 @@ where
     crate::storage::try_project_drained(&mut src.0, f).map(Bounded)
 }
 
+/// A list held to its bound projects where it stands ([`crate::project`]).
+impl<K: HeldList, const MAX: usize, const MIN: usize> crate::project::HoldsDecoded
+    for Bounded<K, MAX, MIN>
+{
+    type Entry = K::Entry;
+}
+
+impl<K: HeldList, L: HeldList, const MAX: usize, const MIN: usize>
+    crate::project::ProjectsInPlace<Bounded<L, MAX, MIN>> for Bounded<K, MAX, MIN>
+{
+    type Owned = L::Entry;
+
+    fn try_project_taken<F>(
+        &mut self,
+        _: crate::project::sealed::InPlace,
+        f: F,
+    ) -> Result<Bounded<L, MAX, MIN>, crate::codec::CodecError>
+    where
+        F: FnMut(Self::Entry) -> Result<Self::Owned, crate::codec::CodecError>,
+    {
+        try_collect_taken(self, f)
+    }
+}
+
 impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     /// `entries` with the count `remaining` that a list already inside the
     /// bounds was checked to hold: a refined list re-expressed as its walk.
@@ -1556,6 +1580,30 @@ impl<A: Counted + Default, B: Counted + Default> Default for Aligned<A, B> {
     fn default() -> Self {
         Self::new(A::default(), B::default()).expect("two lists with no fewest start empty")
     }
+}
+
+/// Project the two lists of one count into two owned lists, each where it
+/// stands in `src` ([`crate::project`]): what a generated
+/// `try_into_owned_in` projects an arm's two lists of one count by, where
+/// reading them out first (`into_parts`) would copy both whole. Each
+/// projection writes as many entries as its list holds or refuses, so the two
+/// owned lists are of the one count `src` was checked to hold; the first
+/// refusal ends it, the entries of both lists not reached dropped each once.
+pub fn try_collect_aligned<A, B, OA, OB, FA, FB>(
+    mut src: Aligned<A, B>,
+    fa: FA,
+    fb: FB,
+) -> Result<Aligned<OA, OB>, crate::codec::CodecError>
+where
+    A: crate::project::ProjectsInPlace<OA>,
+    B: crate::project::ProjectsInPlace<OB>,
+    FA: FnMut(A::Entry) -> Result<A::Owned, crate::codec::CodecError>,
+    FB: FnMut(B::Entry) -> Result<B::Owned, crate::codec::CodecError>,
+{
+    use crate::project::sealed::InPlace;
+    let first = src.first.try_project_taken(InPlace(()), fa)?;
+    let second = src.second.try_project_taken(InPlace(()), fb)?;
+    Ok(Aligned { first, second })
 }
 
 /// The one panic of a list walk, shared by every instance so that each costs a

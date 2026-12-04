@@ -80,6 +80,10 @@ pub mod lookup;
 pub mod membership;
 pub mod observer;
 pub mod optional;
+// A decoded list held in a value of its own projected into the same value over
+// an owned list where it stands, the value handed over once, re-exported from
+// [`codec`].
+pub mod project;
 pub mod queue;
 // The reader a generated decode reads one frame through, every read total and
 // the frame's verdict said once (docs/adr/0128), re-exported from [`codec`].
