@@ -1514,6 +1514,180 @@
       ]
     },
     {
+      "module": "W3CTest388Timed",
+      "decision": "docs/adr/0115",
+      "parts": {
+        "TickSettled": "TRUE",
+        "DueAtZero": "TRUE"
+      },
+      "promise": "TimedRefines",
+      "refines": "AppendixD",
+      "progress": [
+        "Passes"
+      ],
+      "runs": [
+        {
+          "config": "W3CTest388Timed.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "W3CTest388Timed_without_tick_settled.cfg",
+          "expect": "violates",
+          "property": "TimeWaitsForSettling",
+          "without": "TickSettled",
+          "promise": "kept",
+          "why": "time passing within a macrostep changes when the timeout comes due, never what a step does: each step is still Appendix D's, and the session ends before any event from outside is taken"
+        },
+        {
+          "config": "W3CTest388Timed_without_due_at_zero.cfg",
+          "expect": "violates",
+          "property": "DueOnTime",
+          "without": "DueAtZero",
+          "promise": "kept",
+          "why": "a send due before its time is a send due at any moment after it is made, which is all the untimed module says of it"
+        },
+        {
+          "config": "W3CTest388Timed_below_horizon.cfg",
+          "expect": "violates",
+          "invariant": "OnClock",
+          "against": "a horizon of 1 tick, below the delay of 2s the document writes",
+          "promise": "kept",
+          "why": "the step that makes the timeout is withheld while it is enabled, so no behaviour is fair and none breaks the promise"
+        },
+        {
+          "config": "W3CTest388Timed_few_marks.cfg",
+          "expect": "violates",
+          "invariant": "MarksHeld",
+          "against": "no mark for the send the document keeps pending",
+          "promise": "kept",
+          "why": "the promise owes a send its coming due by a mark Marks names, so with none named it owes none, and the interpreter still ends the session"
+        },
+        {
+          "config": "W3CTest388Timed_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Passes",
+          "against": "the fairness of TimedLiveSpec",
+          "promise": "broken"
+        }
+      ]
+    },
+    {
+      "module": "W3CTest570Timed",
+      "decision": "docs/adr/0115",
+      "parts": {
+        "TickSettled": "TRUE",
+        "DueAtZero": "TRUE"
+      },
+      "promise": "TimedRefines",
+      "refines": "AppendixD",
+      "progress": [
+        "Passes"
+      ],
+      "runs": [
+        {
+          "config": "W3CTest570Timed.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "W3CTest570Timed_without_tick_settled.cfg",
+          "expect": "violates",
+          "property": "TimeWaitsForSettling",
+          "without": "TickSettled",
+          "promise": "kept",
+          "why": "time passing within a macrostep changes when the timeout comes due, never what a step does: each step is still Appendix D's, and the session ends before any event from outside is taken"
+        },
+        {
+          "config": "W3CTest570Timed_without_due_at_zero.cfg",
+          "expect": "violates",
+          "property": "DueOnTime",
+          "without": "DueAtZero",
+          "promise": "kept",
+          "why": "a send due before its time is a send due at any moment after it is made, which is all the untimed module says of it"
+        },
+        {
+          "config": "W3CTest570Timed_below_horizon.cfg",
+          "expect": "violates",
+          "invariant": "OnClock",
+          "against": "a horizon of 1 tick, below the delay of 2s the document writes",
+          "promise": "kept",
+          "why": "the step that makes the timeout is withheld while it is enabled, so no behaviour is fair and none breaks the promise"
+        },
+        {
+          "config": "W3CTest570Timed_few_marks.cfg",
+          "expect": "violates",
+          "invariant": "MarksHeld",
+          "against": "no mark for the send the document keeps pending",
+          "promise": "kept",
+          "why": "the promise owes a send its coming due by a mark Marks names, so with none named it owes none, and the interpreter still ends the session"
+        },
+        {
+          "config": "W3CTest570Timed_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Passes",
+          "against": "the fairness of TimedLiveSpec",
+          "promise": "broken"
+        }
+      ]
+    },
+    {
+      "module": "W3CTest403cTimed",
+      "decision": "docs/adr/0115",
+      "parts": {
+        "TickSettled": "TRUE",
+        "DueAtZero": "TRUE"
+      },
+      "promise": "TimedRefines",
+      "refines": "AppendixD",
+      "progress": [
+        "Passes"
+      ],
+      "runs": [
+        {
+          "config": "W3CTest403cTimed.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "W3CTest403cTimed_without_tick_settled.cfg",
+          "expect": "violates",
+          "property": "TimeWaitsForSettling",
+          "without": "TickSettled",
+          "promise": "kept",
+          "why": "time passing within a macrostep changes when the timeout comes due, never what a step does: each step is still Appendix D's, and the session ends before any event from outside is taken"
+        },
+        {
+          "config": "W3CTest403cTimed_without_due_at_zero.cfg",
+          "expect": "violates",
+          "property": "DueOnTime",
+          "without": "DueAtZero",
+          "promise": "kept",
+          "why": "a send due before its time is a send due at any moment after it is made, which is all the untimed module says of it"
+        },
+        {
+          "config": "W3CTest403cTimed_below_horizon.cfg",
+          "expect": "violates",
+          "invariant": "OnClock",
+          "against": "a horizon of no tick, below the delay of 1s the document writes",
+          "promise": "kept",
+          "why": "the step that makes the timeout is withheld while it is enabled, so no behaviour is fair and none breaks the promise"
+        },
+        {
+          "config": "W3CTest403cTimed_few_marks.cfg",
+          "expect": "violates",
+          "invariant": "MarksHeld",
+          "against": "no mark for the send the document keeps pending",
+          "promise": "kept",
+          "why": "the promise owes a send its coming due by a mark Marks names, so with none named it owes none, and the interpreter still ends the session"
+        },
+        {
+          "config": "W3CTest403cTimed_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Passes",
+          "against": "the fairness of TimedLiveSpec",
+          "promise": "broken"
+        }
+      ]
+    },
+    {
       "module": "CheckpointService",
       "decision": "docs/adr/0115",
       "abstract": true,
