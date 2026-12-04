@@ -9,7 +9,7 @@
 //! variant `π_c(D)` alone (ADR 0057 §6). Rather than argue that each template
 //! site was lifted correctly, the generator checks the law on each document it
 //! generates: for each distinct variant it resolves the lifted source
-//! ([`resolve`]) and compares it with the variant's own source
+//! ([`Lifted::resolve`]) and compares it with the variant's own source
 //! ([`first_difference`]). This is translation validation in the sense of
 //! Pnueli, Siegel and Singerman ("Translation Validation", TACAS 1998): the
 //! output of one run is checked against its reference, so a site not yet

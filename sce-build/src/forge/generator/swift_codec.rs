@@ -16,9 +16,9 @@
 use super::*;
 use crate::generator::Language;
 
-/// The Swift printer of a codec's encode plan (docs/adr/0081 step 5).
+// The Swift printer of a codec's encode plan (docs/adr/0081 step 5).
 pub(super) mod source;
-/// A byte case of the Swift conformance harness, its value a printed codec's (docs/adr/0081 §5).
+// A byte case of the Swift conformance harness, its value a printed codec's (docs/adr/0081 §5).
 pub(super) mod source_case;
 
 /// The Swift spelling of a native-width integer type, and its width in bits: the one set of types a

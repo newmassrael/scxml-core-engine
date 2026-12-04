@@ -38,103 +38,108 @@ macro_rules! checkout_file {
     };
 }
 
-/// What a person accepted — a manifest revision, a variant and every file
-/// the design was read from — pinned so its authority can lapse.
-/// Requirement-closure RFC §8.3.
+// A module whose file opens with `//!` documentation is summarized here in a
+// plain `//` comment, not in `///`: rustdoc reads an outer `///` and the
+// module's `//!` as one documentation and resolves the links of both from
+// this file, where the module's own names are not in scope.
+
+// What a person accepted — a manifest revision, a variant and every file
+// the design was read from — pinned so its authority can lapse.
+// Requirement-closure RFC §8.3.
 pub mod acceptance_record;
-/// What a requirement's evidence depends on, as a closure over the IR
-/// rather than the nodes carrying its id — Requirement-closure RFC §7a.
+// What a requirement's evidence depends on, as a closure over the IR
+// rather than the nodes carrying its id — Requirement-closure RFC §7a.
 pub mod acceptance_report;
-/// Generated code as a build output, kept in an action cache under the
-/// digest of its inputs (ADR 0097). Absent from the WASM build, which has no
-/// filesystem to keep a cache in or to materialize a tree into.
+// Generated code as a build output, kept in an action cache under the
+// digest of its inputs (ADR 0097). Absent from the WASM build, which has no
+// filesystem to keep a cache in or to materialize a tree into.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod action;
 pub mod analyzer;
-/// The innermost-enclosing-anchor lookup behind
-/// `SCE_ERROR_CONTRACT.md` §2.1.2 — source location to the
-/// `sce:provenance` of the innermost anchored region enclosing it.
-/// Built by the parser, carried on [`model::SCXMLModel`], read by the
-/// stages that raise diagnostics.
+// The innermost-enclosing-anchor lookup behind
+// `SCE_ERROR_CONTRACT.md` §2.1.2 — source location to the
+// `sce:provenance` of the innermost anchored region enclosing it.
+// Built by the parser, carried on [`model::SCXMLModel`], read by the
+// stages that raise diagnostics.
 pub mod anchor_index;
-/// What a diagram must be told to draw the annotation family, carrying
-/// the acceptance report's own closure rather than a second derivation
-/// of it — NL→IR closure ledger row G2.
+// What a diagram must be told to draw the annotation family, carrying
+// the acceptance report's own closure rather than a second derivation
+// of it — NL→IR closure ledger row G2.
 pub mod annotation_overlay;
-/// An attribute value as the document spells it, beside the decoded value
-/// every check reads — so a refusal naming a piece of an expression
-/// reports it as written, on the row it sits on. See [`attribute_spelling`].
+// An attribute value as the document spells it, beside the decoded value
+// every check reads — so a refusal naming a piece of an expression
+// reports it as written, on the row it sits on. See [`attribute_spelling`].
 pub mod attribute_spelling;
-/// What a specification owner configures about how a design is authored
-/// for them — read from a file beside the specification, enforced the same
-/// way for every entry point, and pinned by an acceptance record.
+// What a specification owner configures about how a design is authored
+// for them — read from a file beside the specification, enforced the same
+// way for every entry point, and pinned by an acceptance record.
 pub mod authoring_profile;
-/// What the proofs of a machine's bounds read of its document alike: which
-/// states can be active together, the places a `<foreach>` walks, and a basis
-/// in lines of a comment (docs/adr/0076, docs/adr/0132).
+// What the proofs of a machine's bounds read of its document alike: which
+// states can be active together, the places a `<foreach>` walks, and a basis
+// in lines of a comment (docs/adr/0076, docs/adr/0132).
 mod bound_reading;
-/// The linearizability checker for broadcast-log histories and the JSON form
-/// a backend's stress run writes one in (RFC §synth-5-S, ADR 0062 §5). Here, and not in a
-/// backend's tests, so `sce-codegen check-broadcast-history` judges the
-/// history of every backend.
+// The linearizability checker for broadcast-log histories and the JSON form
+// a backend's stress run writes one in (RFC §synth-5-S, ADR 0062 §5). Here, and not in a
+// backend's tests, so `sce-codegen check-broadcast-history` judges the
+// history of every backend.
 pub mod broadcast_history;
-/// The `sce-codegen` command line and its commands, so that any program
-/// linking this library can serve as the generator (ADR 0097). Only with the
-/// `cli` feature, which brings the argument parser, and never in the WASM
-/// build, which has no process to run it in.
+// The `sce-codegen` command line and its commands, so that any program
+// linking this library can serve as the generator (ADR 0097). Only with the
+// `cli` feature, which brings the argument parser, and never in the WASM
+// build, which has no process to run it in.
 #[cfg(all(feature = "cli", not(target_arch = "wasm32")))]
 pub mod cli;
 pub mod cli_error;
 pub mod cli_language;
-/// Text placed inside a comment in generated source — the one encoding
-/// that keeps opaque author text (`sce:req`, `sce:provenance`,
-/// `sce:unresolved`) from reaching code in any backend.
+// Text placed inside a comment in generated source — the one encoding
+// that keeps opaque author text (`sce:req`, `sce:provenance`,
+// `sce:unresolved`) from reaching code in any backend.
 pub mod comment_text;
 pub mod computed_route_analyzer;
-/// Which files a document may make the generator open: the one folder a caller names
-/// (`SCE_FILE_ROOT`), and a file outside it answered as a file that is not there.
+// Which files a document may make the generator open: the one folder a caller names
+// (`SCE_FILE_ROOT`), and a file outside it answered as a file that is not there.
 pub mod confine;
 pub mod conformance;
-/// The documents of one design, as the requirement and acceptance commands
-/// read them: the named ones, and with `--with-imports` what they reach.
+// The documents of one design, as the requirement and acceptance commands
+// read them: the named ones, and with `--with-imports` what they reach.
 pub mod design_set;
-/// What a statechart presents to the outside (events it takes, events it sends
-/// out, states, data) and whether that is the interface its owner accepted. The
-/// generate manifest carries it, a driver copies it into the observation trace,
-/// and the scenario judge compares the two.
+// What a statechart presents to the outside (events it takes, events it sends
+// out, states, data) and whether that is the interface its owner accepted. The
+// generate manifest carries it, a driver copies it into the observation trace,
+// and the scenario judge compares the two.
 pub mod design_surface;
-/// The print diagram's figure model: how a statechart splits into figures
-/// by hierarchy and where each transition is described. Renderers draw
-/// from it; the completeness and described-once properties are tested on it.
+// The print diagram's figure model: how a statechart splits into figures
+// by hierarchy and where each transition is described. Renderers draw
+// from it; the completeness and described-once properties are tested on it.
 pub mod diagram;
-/// A document's state tree as the rows the Rust runtime's one Appendix D core
-/// reads: its states, histories and transitions numbered in document order, and
-/// their targets, children and history records as spans of shared pools.
+// A document's state tree as the rows the Rust runtime's one Appendix D core
+// reads: its states, histories and transitions numbered in document order, and
+// their targets, children and history records as spans of shared pools.
 pub mod document_tables;
-/// The W3C SCXML ECMAScript datamodel — parsed, then emitted as Lua. It replaces the
-/// string-rewriting transformer whose entry point could not fail; see the
-/// module docs for what that signature cost.
+// The W3C SCXML ECMAScript datamodel — parsed, then emitted as Lua. It replaces the
+// string-rewriting transformer whose entry point could not fail; see the
+// module docs for what that signature cost.
 pub mod ecmascript;
 pub mod ecmascript_acceptance;
-/// What every pair of an atomic state and an event does to a machine of the
-/// compiled class: the plan its printed transition body is written from
-/// (docs/adr/0159).
+// What every pair of an atomic state and an event does to a machine of the
+// compiled class: the plan its printed transition body is written from
+// (docs/adr/0159).
 pub mod effect_plan;
-/// §scxml-3.12.1 event descriptors — the one definition of which
-/// events a transition's `event` attribute matches.
+// §scxml-3.12.1 event descriptors — the one definition of which
+// events a transition's `event` attribute matches.
 pub mod event_descriptor;
-/// The features of a product line and the configurations Cargo can build of
-/// them (ADR 0057 §1).
+// The features of a product line and the configurations Cargo can build of
+// them (ADR 0057 §1).
 pub mod feature_model;
-/// The predicates a generator writes to select code by a build's features
-/// (ADR 0057 §9).
+// The predicates a generator writes to select code by a build's features
+// (ADR 0057 §9).
 pub mod feature_selector;
-/// The C-callable lowering surface, behind an off-by-default feature.
-/// `sce_scripting` links it beside `lua54` so `LuaEngine` can send an
-/// expression to the frontend's parser instead of to
-/// `EcmaScriptToLuaTransformer`'s text rewrite. See `src/ffi.rs` and
-/// `sce/include/scripting/SceLowering.h`, which is the other half of the
-/// same contract.
+// The C-callable lowering surface, behind an off-by-default feature.
+// `sce_scripting` links it beside `lua54` so `LuaEngine` can send an
+// expression to the frontend's parser instead of to
+// `EcmaScriptToLuaTransformer`'s text rewrite. See `src/ffi.rs` and
+// `sce/include/scripting/SceLowering.h`, which is the other half of the
+// same contract.
 #[cfg(feature = "ffi")]
 pub mod ffi;
 pub mod filters;
@@ -205,73 +210,73 @@ pub mod generator;
 /// apart — which is the failure mode a CMake-side reimplementation of the
 /// hash would carry.
 pub mod generator_witness;
-/// The name of a file the generator writes Go into, kept off the endings Go
-/// reads as a build constraint (`_arm`, `_linux`) or as a test (`_test`). See
-/// [`go_file_name::go_file_name`].
+// The name of a file the generator writes Go into, kept off the endings Go
+// reads as a build constraint (`_arm`, `_linux`) or as a test (`_test`). See
+// [`go_file_name::go_file_name`].
 pub mod go_file_name;
 pub mod gui_structure;
-/// What the history checkers of the concurrent kinds share: the clock model,
-/// the real-time order, the checker's answer and the error of a file that is
-/// not a history (ADR 0062 §7).
+// What the history checkers of the concurrent kinds share: the clock model,
+// the real-time order, the checker's answer and the error of a file that is
+// not a history (ADR 0062 §7).
 pub mod history_common;
-/// Which `<send>` / `<invoke>` `type` values this build has a lowering
-/// path for, and the sites naming one it does not. Single source of
-/// truth for the accepted set — the per-backend send templates read the
-/// decision rather than each re-spelling the list.
+// Which `<send>` / `<invoke>` `type` values this build has a lowering
+// path for, and the sites naming one it does not. Single source of
+// truth for the accepted set — the per-backend send templates read the
+// decision rather than each re-spelling the list.
 pub mod host_processor_analyzer;
-/// The documents a set of documents is generated from — every document an
-/// `<sce:import>` reaches, the standard library's among them — each once, and
-/// the package directory each unit is generated into
-/// (`sce-codegen generate --with-imports`).
+// The documents a set of documents is generated from — every document an
+// `<sce:import>` reaches, the standard library's among them — each once, and
+// the package directory each unit is generated into
+// (`sce-codegen generate --with-imports`).
 pub mod import_closure;
-/// The linearizability checker for inbox histories and the JSON form a
-/// runtime's inbox conformance test writes one in (docs/adr/0147, D3): ADR
-/// 0084's door judged against `docs/formal/InboxService.tla`. Here, and not in
-/// a runtime's tests, so `sce-codegen check-inbox-history` judges the history
-/// of every runtime.
+// The linearizability checker for inbox histories and the JSON form a
+// runtime's inbox conformance test writes one in (docs/adr/0147, D3): ADR
+// 0084's door judged against `docs/formal/InboxService.tla`. Here, and not in
+// a runtime's tests, so `sce-codegen check-inbox-history` judges the history
+// of every runtime.
 pub mod inbox_history;
-/// How deep a Rust machine's internal event queue must be, proven from what its
-/// document can raise for itself, or why no depth is proven (docs/adr/0076).
+// How deep a Rust machine's internal event queue must be, proven from what its
+// document can raise for itself, or why no depth is proven (docs/adr/0076).
 pub mod internal_queue_bound;
 pub mod kotlin;
-/// Translation validation of a lifted Rust machine against each variant's own
-/// (ADR 0057 §9).
+// Translation validation of a lifted Rust machine against each variant's own
+// (ADR 0057 §9).
 pub mod lift_validation;
-/// The bounds a deployment chooses: `sce:limit` names a bound, and the number a
-/// build gives the name replaces the one the document wrote.
+// The bounds a deployment chooses: `sce:limit` names a bound, and the number a
+// build gives the name replaces the one the document wrote.
 pub mod limits;
 pub mod literal_text;
-/// The stdout manifest wire surface — the single JSON line
-/// `sce-codegen` writes on success. Shape, schema-file lockstep, and
-/// instance validation live together here; `SCE_ERROR_CONTRACT.md` §10
-/// carries the prose contract.
+// The stdout manifest wire surface — the single JSON line
+// `sce-codegen` writes on success. Shape, schema-file lockstep, and
+// instance validation live together here; `SCE_ERROR_CONTRACT.md` §10
+// carries the prose contract.
 pub mod manifest;
-/// The one place a statechart's state, history and event names become
-/// members of its generated code, and the refusal of a document in which two
-/// of them would become the same member.
+// The one place a statechart's state, history and event names become
+// members of its generated code, and the refusal of a document in which two
+// of them would become the same member.
 pub mod member_names;
 pub mod mesh;
-/// What a document's state tree bounds in the Rust runtime's microstep: the
-/// most states a configuration holds, the most transitions a selection enables,
-/// the depth of the hierarchy. The generator writes them on the policy it emits,
-/// so the runtime's buffers are the document's size and not a constant's.
+// What a document's state tree bounds in the Rust runtime's microstep: the
+// most states a configuration holds, the most transitions a selection enables,
+// the depth of the hierarchy. The generator writes them on the policy it emits,
+// so the runtime's buffers are the document's size and not a constant's.
 pub mod microstep_bounds;
 pub mod model;
-/// How far a misspelling is from what the author meant — the one edit
-/// distance every "did you mean" in this crate is measured with.
+// How far a misspelling is from what the author meant — the one edit
+// distance every "did you mean" in this crate is measured with.
 pub mod near_miss;
-/// What a design the product accepts still leaves to a person — open
-/// questions, assumed values, a parent it needs, a processor the host must
-/// serve — written once for the acceptance report, the manifest's `open`
-/// and the acceptance record.
+// What a design the product accepts still leaves to a person — open
+// questions, assumed values, a parent it needs, a processor the host must
+// serve — written once for the acceptance report, the manifest's `open`
+// and the acceptance record.
 pub mod open_matters;
-/// The surface a page is written against (docs/adr/0117, D7): a JavaScript
-/// module and its TypeScript declaration of the events a statechart takes and
-/// the snapshot it publishes, written by `sce-codegen surface`.
+// The surface a page is written against (docs/adr/0117, D7): a JavaScript
+// module and its TypeScript declaration of the events a statechart takes and
+// the snapshot it publishes, written by `sce-codegen surface`.
 pub mod page_surface;
-/// The sites that send to the parent session (`<send target="#_parent">`)
-/// — the fact that a machine needs one, which only a deployment can
-/// satisfy. Published on the manifest as `needs_parent`.
+// The sites that send to the parent session (`<send target="#_parent">`)
+// — the fact that a machine needs one, which only a deployment can
+// satisfy. Published on the manifest as `needs_parent`.
 pub mod parent_send_analyzer;
 pub mod parser;
 /// Byte-level mapping from an expanded SCXML document back to its
@@ -280,97 +285,97 @@ pub mod parser;
 /// roxmltree row/col, semantic validation) to author file/row/col.
 /// See [`position_map`] for the shape and lookup semantics.
 pub mod position_map;
-/// The condition under which an element is present, its canonical form and the
-/// exact check of one condition implying another (ADR 0057 §1, §5).
+// The condition under which an element is present, its canonical form and the
+// exact check of one condition implying another (ADR 0057 §1, §5).
 pub mod presence_condition;
-/// A statechart written against a feature model: the conditions on its
-/// elements, the variant each configuration denotes, and the check that no
-/// variant keeps a reference it removed (ADR 0057).
+// A statechart written against a feature model: the conditions on its
+// elements, the variant each configuration denotes, and the check that no
+// variant keeps a reference it removed (ADR 0057).
 pub mod product_line;
-/// Spec-provenance + requirement-traceability + unresolved-placeholder
-/// types — shared by [`model`], [`forge::model`], and
-/// [`forge::diagnostic`]. Shared-type rationale: the requirement
-/// report, unresolved-placeholder report, and provenance emit would
-/// fragment into incompatible representations if each grew its own.
+// Spec-provenance + requirement-traceability + unresolved-placeholder
+// types — shared by [`model`], [`forge::model`], and
+// [`forge::diagnostic`]. Shared-type rationale: the requirement
+// report, unresolved-placeholder report, and provenance emit would
+// fragment into incompatible representations if each grew its own.
 pub mod provenance;
-/// The facts a generation computes about its documents, each kept with the
-/// inputs it read and given again only while they hold (docs/adr/0189).
+// The facts a generation computes about its documents, each kept with the
+// inputs it read and given again only while they hold (docs/adr/0189).
 pub mod query;
-/// The linearizability checker for queue histories and the JSON form a
-/// backend's stress run writes one in (RFC §synth-5-P, verification layer 2).
-/// Here, and not in a backend's tests, so `sce-codegen check-queue-history`
-/// judges the history of every backend.
+// The linearizability checker for queue histories and the JSON form a
+// backend's stress run writes one in (RFC §synth-5-P, verification layer 2).
+// Here, and not in a backend's tests, so `sce-codegen check-queue-history`
+// judges the history of every backend.
 pub mod queue_history;
-/// What a parse read of a document — its SCE elements and its `sce:`
-/// attributes — so what it did not read is refused rather than ignored.
+// What a parse read of a document — its SCE elements and its `sce:`
+// attributes — so what it did not read is refused rather than ignored.
 pub mod read_ledger;
-/// §scxml-5.3: the one place a `<data>` id becomes a target-language reader
-/// name, and the decision of which variables get readers at all.
+// §scxml-5.3: the one place a `<data>` id becomes a target-language reader
+// name, and the decision of which variables get readers at all.
 pub mod reader_names;
-/// The closed requirement set a document is measured against, and the
-/// set comparison it makes possible — Requirement-closure RFC ①.
+// The closed requirement set a document is measured against, and the
+// set comparison it makes possible — Requirement-closure RFC ①.
 pub mod requirement_manifest;
-/// Several manifests at once, so a claim pointing OUT of one document
-/// can be judged — Requirement-closure RFC §5.2e/§5.2f.
+// Several manifests at once, so a claim pointing OUT of one document
+// can be judged — Requirement-closure RFC §5.2e/§5.2f.
 pub mod requirement_set;
-/// The verbatim sentences a manifest deliberately does not carry, read
-/// from a file that is never committed — Requirement-closure RFC §7a.
+// The verbatim sentences a manifest deliberately does not carry, read
+// from a file that is never committed — Requirement-closure RFC §7a.
 pub mod requirement_sidecar;
-/// Per-node `sce:req` requirement-annotation NDJSON emit.
-/// Drives the `sce-codegen requirements` CLI subcommand for
-/// downstream req-coverage tooling.
+// Per-node `sce:req` requirement-annotation NDJSON emit.
+// Drives the `sce-codegen requirements` CLI subcommand for
+// downstream req-coverage tooling.
 pub mod requirements_report;
 /// Single source of truth for `<xi:include>` / `<sce:use>` fragment
 /// path resolution — the search-path precedence shared by
 /// [`xinclude`] and [`template`] and mirrored by the C++ runtime's
 /// `FragmentResolver.h`.
 pub mod resolve;
-/// Where a run reads the generator's run-time files, its templates and its
-/// schemas: the SCE source tree, or the copies compiled into the binary for a
-/// run on a checkout that does not hold the generator's sources. See
-/// [`run_time_files::RunTimeFiles`].
+// Where a run reads the generator's run-time files, its templates and its
+// schemas: the SCE source tree, or the copies compiled into the binary for a
+// run on a checkout that does not hold the generator's sources. See
+// [`run_time_files::RunTimeFiles`].
 pub mod run_time_files;
-/// The run trace: the one JSON form every lane's trace port writes a run of a
-/// machine in, as the steps of Appendix D it took (docs/adr/0115, D4 and D8).
-/// Here, and not in a runtime, so `sce-codegen formal traces` reads the run of
-/// every lane.
+// The run trace: the one JSON form every lane's trace port writes a run of a
+// machine in, as the steps of Appendix D it took (docs/adr/0115, D4 and D8).
+// Here, and not in a runtime, so `sce-codegen formal traces` reads the run of
+// every lane.
 pub mod run_trace;
-/// Single source of truth for `#[derive(...)]` attributes on every
-/// Rust type the codegen emits — shared across both Rust-emitting
-/// engines (statechart codegen in [`generator`] and forge codegen in
-/// [`forge::generator`]). Promoted out of `forge/` so neither engine
-/// reaches into the other's namespace for shared derive policy.
+// Single source of truth for `#[derive(...)]` attributes on every
+// Rust type the codegen emits — shared across both Rust-emitting
+// engines (statechart codegen in [`generator`] and forge codegen in
+// [`forge::generator`]). Promoted out of `forge/` so neither engine
+// reaches into the other's namespace for shared derive policy.
 pub mod rust_derive_policy;
-/// The lints a consumer of generated Rust denies on a panic-free path, which
-/// the generated algorithms and buffer pools are held to.
+// The lints a consumer of generated Rust denies on a panic-free path, which
+// the generated algorithms and buffer pools are held to.
 pub mod rust_lint_policy;
 pub mod sce_attr;
-/// What a played example says about the requirement it names: a `shall_not`
-/// whose every scenario passed leaves `needs-scenario` for `scenario-passed`,
-/// and a failed scenario moves the requirement to `scenario-failed`.
+// What a played example says about the requirement it names: a `shall_not`
+// whose every scenario passed leaves `needs-scenario` for `scenario-passed`,
+// and a failed scenario moves the requirement to `scenario-failed`.
 pub mod scenario_closure;
-/// What an engine driver observed running a scenario set, and the judgement
-/// of it against what the scenarios expect: pass, fail, not judged.
+// What an engine driver observed running a scenario set, and the judgement
+// of it against what the scenarios expect: pass, fail, not judged.
 pub mod scenario_judge;
-/// The engine-neutral scenario every backend's driver replays against a
-/// generated machine: the members it may carry, the rules between them, and the
-/// names it uses held to the machine's document.
+// The engine-neutral scenario every backend's driver replays against a
+// generated machine: the members it may carry, the rules between them, and the
+// names it uses held to the machine's document.
 pub mod scenario_replay;
-/// Examples of what a specification says a machine does, in the owner's
-/// words: the file format, and whether a set of them is usable. The
-/// evidence column `Outcome::NeedsScenario` is waiting for.
+// Examples of what a specification says a machine does, in the owner's
+// words: the file format, and whether a set of them is usable. The
+// evidence column `Outcome::NeedsScenario` is waiting for.
 pub mod scenario_set;
-/// How many delayed events a Rust machine's delayed-send queue can hold at once,
-/// proven from its document, or why no capacity is proven (docs/adr/0132).
+// How many delayed events a Rust machine's delayed-send queue can hold at once,
+// proven from its document, or why no capacity is proven (docs/adr/0132).
 pub mod scheduler_bound;
 pub mod script_engine_analyzer;
-/// The unqualified attributes the SCXML Recommendation defines for each
-/// element, and the refusal of one it does not: `<state type="parallel">`
-/// was read as an ordinary state without a word.
+// The unqualified attributes the SCXML Recommendation defines for each
+// element, and the refusal of one it does not: `<state type="parallel">`
+// was read as an ordinary state without a word.
 pub mod scxml_attributes;
-/// The children the SCXML Recommendation lets each element hold, and the
-/// refusal of one it does not: a `<transition>` written as a child of
-/// `<scxml>` was dropped, with its actions, without a word.
+// The children the SCXML Recommendation lets each element hold, and the
+// refusal of one it does not: a `<transition>` written as a child of
+// `<scxml>` was dropped, with its actions, without a word.
 pub mod scxml_content_model;
 /// Event-set exhaustiveness
 /// validator. Flags compound `<state>` parents whose sibling children
@@ -386,15 +391,15 @@ pub mod scxml_exhaustiveness;
 /// conds (`cpp:`, `kotlin:`, `rust:`) are opaque, token-prefix
 /// superset shadowing is not flagged.
 pub mod scxml_guard_analysis;
-/// The grammar W3C gives an identifier-bearing attribute (`id`,
-/// `target`, `initial`, `event`), checked at parse on the attribute
-/// itself. One sweep over the post-expansion document rather than a
-/// guard at each of the parser's reads, so an attribute a future
-/// reader picks up is already covered. Invoked from
-/// [`parser::SCXMLParser::parse_file`] and its in-memory siblings.
+// The grammar W3C gives an identifier-bearing attribute (`id`,
+// `target`, `initial`, `event`), checked at parse on the attribute
+// itself. One sweep over the post-expansion document rather than a
+// guard at each of the parser's reads, so an attribute a future
+// reader picks up is already covered. Invoked from
+// [`parser::SCXMLParser::parse_file`] and its in-memory siblings.
 pub mod scxml_identifier;
-/// A statechart's closed interface (`sce:interface="closed"`): every event
-/// crossing it is one an imported event-schema declares.
+// A statechart's closed interface (`sce:interface="closed"`): every event
+// crossing it is one an imported event-schema declares.
 pub mod scxml_interface;
 /// Statechart graph reachability
 /// validator. BFS from the document `initial` configuration computes
@@ -409,37 +414,37 @@ pub mod scxml_recording_interception;
 /// Invoked from [`analyzer::can_generate_static`], the one gate the
 /// library entry and the `sce-codegen` CLI both pass through.
 pub mod scxml_references;
-/// A `<send>` a statechart addresses to itself that nothing takes: a lint,
-/// and the reading of "discarded" the closed interface shares.
+// A `<send>` a statechart addresses to itself that nothing takes: a lint,
+// and the reading of "discarded" the closed interface shares.
 pub mod scxml_self_send;
 pub mod scxml_semantic;
 pub mod scxml_send_delay;
-/// What a statechart declaring `sce:transition-function="emit"` is held to:
-/// every construct a pure function of (leaf state, event) cannot represent,
-/// refused where it is written.
+// What a statechart declaring `sce:transition-function="emit"` is held to:
+// every construct a pure function of (leaf state, event) cannot represent,
+// refused where it is written.
 pub mod scxml_transition_function;
-/// How long the id of a `<send>` of a document can be: the capacity the Rust
-/// runtime's scheduler gives the key a `<cancel>` finds a delayed send by.
+// How long the id of a `<send>` of a document can be: the capacity the Rust
+// runtime's scheduler gives the key a `<cancel>` finds a delayed send by.
 pub mod send_id_bound;
-/// A number as the author wrote it, beside the number it denotes —
-/// so the pseudocode review surface can show `0x1a` where the model
-/// holds `26`. See [`source_literal`].
+// A number as the author wrote it, beside the number it denotes —
+// so the pseudocode review surface can show `0x1a` where the model
+// holds `26`. See [`source_literal`].
 pub mod source_literal;
-/// Where the SCE source tree a run works in is, found from where the run
-/// starts and never from where the generator was compiled. See
-/// [`source_tree::find`].
+// Where the SCE source tree a run works in is, found from where the run
+// starts and never from where the generator was compiled. See
+// [`source_tree::find`].
 pub mod source_tree;
-/// Which standard-library units (Go packages, C++ headers) a piece of
-/// generated source reaches for, read off the program text with literals and
-/// comments skipped, so that the import block of a generated file is decided in
-/// one place and not once per template.
+// Which standard-library units (Go packages, C++ headers) a piece of
+// generated source reaches for, read off the program text with literals and
+// comments skipped, so that the import block of a generated file is decided in
+// one place and not once per template.
 pub mod std_imports;
-/// An author's JSON read the way they meant it: an object that writes a key
-/// twice is refused, not resolved to the last. See [`strict_json::from_str`].
+// An author's JSON read the way they meant it: an object that writes a key
+// twice is refused, not resolved to the last. See [`strict_json::from_str`].
 pub mod strict_json;
-/// What a build target has of read-modify-write atomics, from its triple: the width a deploy's
-/// `devices.<d>.target` says, so that a width typed beside it (`platform.atomic_rmw_width`) is a
-/// statement to check and not a second place the fact is kept.
+// What a build target has of read-modify-write atomics, from its triple: the width a deploy's
+// `devices.<d>.target` says, so that a width typed beside it (`platform.atomic_rmw_width`) is a
+// statement to check and not a second place the fact is kept.
 pub mod target_atomics;
 /// `sce:template` / `sce:use` / `sce:param` preprocessing —
 /// parameterised composition adjacent to XInclude. AOT-only;
@@ -447,15 +452,15 @@ pub mod target_atomics;
 /// so templates see a post-XInclude document. See [`template`]
 /// for the expansion semantics and error model.
 pub mod template;
-/// Where a comment ends and code begins in the language a template emits —
-/// the lexical context the generator encodes each template value for.
+// Where a comment ends and code begins in the language a template emits —
+// the lexical context the generator encodes each template value for.
 pub mod template_lexing;
-/// Compile-time registry of the Jinja2 template tree, derived from
-/// `tools/codegen/templates/` by `build.rs`. Serves callers with no
-/// filesystem (WASM) from the same tree the filesystem loader walks.
+// Compile-time registry of the Jinja2 template tree, derived from
+// `tools/codegen/templates/` by `build.rs`. Serves callers with no
+// filesystem (WASM) from the same tree the filesystem loader walks.
 pub mod template_registry;
-/// What a statechart of `sce:kind="test-component"` declares and writes of
-/// the test profile (docs/adr/0091, docs/SCE_TEST_PROFILE.md §11.5).
+// What a statechart of `sce:kind="test-component"` declares and writes of
+// the test profile (docs/adr/0091, docs/SCE_TEST_PROFILE.md §11.5).
 pub mod test_component;
 /// How a unit test installs an executable stand-in it is about to run — the
 /// integration tests' `common::executable`, included here by path so both
@@ -464,45 +469,45 @@ pub mod test_component;
 #[cfg(test)]
 #[path = "../tests/common/executable.rs"]
 mod test_executable;
-/// Where a generation's time goes, by phase and by document
-/// (`sce-codegen generate --timings`).
+// Where a generation's time goes, by phase and by document
+// (`sce-codegen generate --timings`).
 pub mod timings;
-/// Discovery of the external toolchain binaries the generated-code
-/// verification harness compiles with. Searches beyond `PATH` because a
-/// tool it cannot find is a check that silently does not run.
+// Discovery of the external toolchain binaries the generated-code
+// verification harness compiles with. Searches beyond `PATH` because a
+// tool it cannot find is a check that silently does not run.
 pub mod toolchain;
-/// A statechart that declares `sce:transition-function="emit"` as a pure
-/// function of (leaf state, event), computed once for every backend.
+// A statechart that declares `sce:transition-function="emit"` as a pure
+// function of (leaf state, event), computed once for every backend.
 pub mod transition_function;
-/// The transitions of a machine as one list produced once — the record every
-/// transition surface renders.
+// The transitions of a machine as one list produced once — the record every
+// transition surface renders.
 pub mod transition_records;
-/// The transition table, which is also the trace table —
-/// Requirement-closure RFC ②.
+// The transition table, which is also the trace table —
+// Requirement-closure RFC ②.
 pub mod transition_table;
-/// The TTCN-3 export of a test suite (docs/adr/0091, docs/SCE_TEST_PROFILE.md
-/// §9.5): a translation of the documents of the test profile into TTCN-3
-/// modules, which is not a backend.
+// The TTCN-3 export of a test suite (docs/adr/0091, docs/SCE_TEST_PROFILE.md
+// §9.5): a translation of the documents of the test profile into TTCN-3
+// modules, which is not a backend.
 pub mod ttcn3_export;
-/// The statements of a generated source that follow a statement which ended
-/// their list — what a compiler reports as unreachable code — read the same
-/// way for every language SCE emits. The crate compiles it only for its own
-/// tests, which hold every backend's statechart templates to writing none.
+// The statements of a generated source that follow a statement which ended
+// their list — what a compiler reports as unreachable code — read the same
+// way for every language SCE emits. The crate compiles it only for its own
+// tests, which hold every backend's statechart templates to writing none.
 #[cfg(test)]
 mod unreachable_statements;
-/// `<sce:unresolved>` placeholder
-/// detection — strict-mode build gate + NDJSON report. Drives
-/// `--strict-unresolved` on `generate` and `sce-codegen unresolved`.
+// `<sce:unresolved>` placeholder
+// detection — strict-mode build gate + NDJSON report. Drives
+// `--strict-unresolved` on `generate` and `sce-codegen unresolved`.
 pub mod unresolved_check;
-/// What a backend's language decides of the output for every build: its
-/// reader, writer, resolver and guard (ADR 0057 §10).
+// What a backend's language decides of the output for every build: its
+// reader, writer, resolver and guard (ADR 0057 §10).
 pub mod variant_dialect;
-/// The variants of a product line as the output for every build reads them:
-/// the selector of a set of variants, and the check of the output against
-/// each (ADR 0057 §9).
+// The variants of a product line as the output for every build reads them:
+// the selector of a set of variants, and the check of the output against
+// each (ADR 0057 §9).
 pub mod variant_lift;
-/// One source for every build of a product line, merged from the source each
-/// distinct variant generates, in any dialect (ADR 0057 §9 and §10).
+// One source for every build of a product line, merged from the source each
+// distinct variant generates, in any dialect (ADR 0057 §9 and §10).
 pub mod variant_merge;
 pub mod w3c_dist_manifest;
 /// W3C SCXML statechart conformance registry — which upstream tests this

@@ -24,7 +24,7 @@
 //! observer, buffer-pool slot-state, bounded-collection handle), the
 //! link-bus envelope, the validator result, and the consumer-injectable
 //! statechart / procedure lifecycle enums. Each render function injects
-//! [`derives_attr`] for its category into the jinja context under a
+//! [`RustDeriveCategory::derives_attr`] for its category into the jinja context under a
 //! category-named key (e.g. `codec_struct_derives_attr`,
 //! `state_derives_attr`), and the template renders the result verbatim
 //! — templates carry no policy of their own.
