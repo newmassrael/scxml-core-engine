@@ -6,11 +6,12 @@
 //!
 //! A value has one form per kind, so two values of the model are equal
 //! exactly when the lanes' values are ([`Held`]): an integer of any width is
-//! the mathematical integer, never a wrapped one, a `bool` is `TRUE` or `FALSE`, and
-//! a value of an enum is its variant's name; a record is a record of its
-//! schema's fields, a union the variant of its case, and an optional value
-//! `Absent` or `Present` of its value. Each kind has one predicate and one
-//! type in Apalache's type system (Snowcat).
+//! the mathematical integer, never a wrapped one, a `bool` is `TRUE` or `FALSE`,
+//! a value of an enum is its variant's name, and a text its code points, held
+//! within its bound in UTF-8 bytes; a record is a record of its schema's
+//! fields, a union the variant of its case, and an optional value `Absent` or
+//! `Present` of its value. Each kind has one predicate and one type in
+//! Apalache's type system (Snowcat).
 //!
 //! An expression is the tree the data model's judge reads
 //! ([`crate::forge::expr::judged`]), typed against the scope every lane reads
@@ -34,7 +35,7 @@ use crate::forge::expr::{BinOp, CheckedOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{EnumModel, SceType};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::{TypeOf, TypeScope};
+use crate::forge::value_type::{Bound, BoundSlot, TypeOf, TypeScope};
 
 use super::document_model::{
     case_tag, is_tla_identifier, state_field, tla_string, Held, HeldCase, Width,
@@ -58,12 +59,12 @@ pub enum Unheld {
 /// by alias, each record and union with its own document's scope), or why it
 /// has no form here. A record and a union are held where every field of
 /// theirs is, and one that holds a kind with no form is refused by that kind.
-pub fn held<B>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unheld> {
+pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unheld> {
     match ty {
         TypeOf::Scalar(scalar) => held_scalar(scalar, scope),
         TypeOf::Decimal(_) => Err(Unheld::Decimal),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
-        TypeOf::Text { .. } => Err(Unheld::Kind(TEXT)),
+        TypeOf::Text { max } => held_text(max.stated()),
         TypeOf::Bytes { .. } => Err(Unheld::Kind(BYTES)),
         // docs/adr/0055: absent, or present with a value of the element,
         // which is never itself optional.
@@ -88,7 +89,20 @@ pub fn held<B>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unheld> {
     }
 }
 
-const TEXT: &str = "a text, whose form (docs/adr/0156, D17) no translation writes yet";
+/// A text of the bound `max` states (docs/adr/0156, D17): its code points,
+/// at most `max` UTF-8 bytes. A text of no stated bound, or of a generic
+/// document's bound parameter, has no bound the model holds it within.
+fn held_text(max: Option<&Bound>) -> Result<Held, Unheld> {
+    match max {
+        Some(bound) if bound.param.is_none() => Ok(Held::Text { bound: bound.max }),
+        Some(_) => Err(Unheld::Kind(
+            "a text of a bound parameter, which a generic document's instance fixes",
+        )),
+        None => Err(Unheld::Kind(UNBOUNDED_TEXT)),
+    }
+}
+
+const UNBOUNDED_TEXT: &str = "a text of no stated bound, which no place of the model holds";
 const BYTES: &str = "a byte string, whose form (docs/adr/0156, D17) no translation writes yet";
 
 /// The fields of the record `alias` names in `scope`, in the schema's order,
@@ -156,7 +170,7 @@ fn held_scalar(scalar: &SceType, scope: &TypeScope) -> Result<Held, Unheld> {
     match scalar {
         SceType::Bool => Ok(Held::Boolean),
         SceType::Float32 | SceType::Float64 => Err(Unheld::Real),
-        SceType::String => Err(Unheld::Kind(TEXT)),
+        SceType::String => Err(Unheld::Kind(UNBOUNDED_TEXT)),
         SceType::Bytes => Err(Unheld::Kind(BYTES)),
         SceType::Enum(reference) => match scope.enums.get(&reference.alias) {
             Some(scoped) => Ok(Held::Enum {
@@ -318,6 +332,11 @@ pub enum Computation {
         cases: Vec<String>,
         field: String,
     },
+    /// A text literal, as the text it denotes.
+    Text(String),
+    /// A text stored where `string[n]` is declared: it must fit the bound,
+    /// which counts its UTF-8 bytes (Checked.tla's `StoreText`).
+    StoreText(u32, Box<Computation>),
     /// A record built where a `<data>` is declared, each field by its name.
     Record(Vec<(String, Computation)>),
     /// A union built where a `<data>` is declared: the case of the variant,
@@ -339,13 +358,15 @@ impl Computation {
             | Computation::Payload { .. }
             | Computation::PayloadRecord(_)
             | Computation::In(_)
+            | Computation::Text(_)
             | Computation::Absent => Vec::new(),
             Computation::Not(inner)
             | Computation::Present(inner)
             | Computation::IsPresent(inner)
             | Computation::Value(inner)
             | Computation::Field(inner, _)
-            | Computation::Tag(inner, _) => vec![inner],
+            | Computation::Tag(inner, _)
+            | Computation::StoreText(_, inner) => vec![inner],
             Computation::CaseField { union, .. } => vec![union],
             Computation::Compare(_, left, right)
             | Computation::And(left, right)
@@ -416,6 +437,8 @@ impl Computation {
             Computation::Present(value) => value
                 .held(reading)
                 .map(|held| Held::Optional(Box::new(held))),
+            // A text stored is held within the bound of the place it lands in.
+            Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
             // A kind both sides hold: a literal's width is the place's to
             // check, not a kind it holds.
             Computation::Choose(_, yes, no) => {
@@ -441,6 +464,7 @@ impl Computation {
             | Computation::Or(..)
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::Variant { .. } => "Str".to_string(),
+            Computation::Text(_) => TEXT_TYPE.to_string(),
             // `c ? null : v` is of the type of the side that is no `null`.
             Computation::Choose(_, yes, no) if matches!(**yes, Computation::Absent) => {
                 no.snowcat(reading)
@@ -475,6 +499,16 @@ impl Computation {
             part.literals_past_tlc(found);
         }
     }
+}
+
+/// The type of a text, as Snowcat writes it: its code points.
+pub const TEXT_TYPE: &str = "Seq(Int)";
+
+/// A text written as the sequence of its code points (Values.tla's form of
+/// a text): `<<104, 105>>` for `hi`.
+pub fn code_points(text: &str) -> String {
+    let points: Vec<String> = text.chars().map(|c| u32::from(c).to_string()).collect();
+    format!("<<{}>>", points.join(", "))
 }
 
 /// The type of `null` before a place gives it one: absent, of any element.
@@ -645,7 +679,7 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
             }
             Ok(Computation::Checked(operation, width_of(expr)?, operands))
         }
-        ExprKind::StringLit { .. } => Err(why(TEXT)),
+        ExprKind::StringLit { value } => Ok(Computation::Text(value.clone())),
         ExprKind::BytesLit { .. } | ExprKind::BytesView { .. } => Err(why(BYTES)),
         ExprKind::Index { .. } => Err(why(
             "an element of a list or the value at a key of a map, whose forms \
@@ -731,6 +765,9 @@ fn member(
                 "`{alias}.{property}` is no variant of the enum"
             )));
         }
+    }
+    if object.ty == InferredType::Str {
+        return Err(why(format!("`.{property}` of a text, {TEXT_FUNCTION}")));
     }
     let inner = computation(object, reading)?;
     match inner.held(reading) {
@@ -828,10 +865,19 @@ fn call(
             )),
         };
     }
+    if args.iter().any(|arg| arg.ty == InferredType::Str) {
+        return Err(why(format!(
+            "a call of `{name}` on a text, {TEXT_FUNCTION}"
+        )));
+    }
     Err(why(format!(
         "a call of `{name}`, which no translation of the model writes yet"
     )))
 }
+
+/// Why a function of a text has no computation here.
+const TEXT_FUNCTION: &str =
+    "a function of texts, whose form (docs/adr/0156, D17) no translation writes yet";
 
 /// A binary operator: a comparison, a logical operator, or an integer
 /// operation at the node's width.
@@ -853,8 +899,20 @@ fn binary(
     };
     let l = computation(left, reading)?;
     let r = computation(right, reading)?;
+    let texts = left.ty == InferredType::Str || right.ty == InferredType::Str;
     if let Some(relation) = relation {
+        if texts && relation.orders() {
+            return Err(why(
+                "orders texts, an order (docs/adr/0151, D2) no translation of the model writes \
+                 yet",
+            ));
+        }
         return compare(relation, l, r, reading);
+    }
+    if crate::forge::expr::is_string_concatenation(op, left.ty, right.ty) {
+        return Err(why(
+            "a concatenation of texts, whose form (docs/adr/0156, D17) no translation writes yet",
+        ));
     }
     let operation = match op {
         BinOp::And => return Ok(Computation::And(Box::new(l), Box::new(r))),
@@ -1163,6 +1221,13 @@ impl<'n> Printer<'n> {
                 })
             }
             Computation::PayloadRecord(record) => Printed::value(record.clone()),
+            Computation::Text(text) => Printed::value(code_points(text)),
+            Computation::StoreText(bound, inner) => {
+                let printed = self.print(inner, at);
+                self.sequence(vec![printed], |values| {
+                    Printed::answered(format!("StoreText({bound}, {})", values[0]))
+                })
+            }
             Computation::Absent => Printed::value("Absent".to_string()),
             Computation::Present(inner) => {
                 self.wrapped(inner, at, |value| format!("Present({value})"))
