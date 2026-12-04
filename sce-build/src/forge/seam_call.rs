@@ -453,9 +453,10 @@ fn read_imports(
                 .into(),
             ));
         }
-        let source = crate::forge::import_source::ImportSource::read(base_dir, import)
-            .map_err(|error| at_the_import(error.into()))?;
-        let parsed = source.parse()?.ok_or_else(|| {
+        let crate::forge::import_source::Imported { source, parsed } =
+            crate::forge::import_source::imported(base_dir, import)
+                .map_err(|failure| failure.located(|error| at_the_import(error.into())))?;
+        let parsed = parsed.ok_or_else(|| {
             at_the_import(
                 ImportError::NotForge {
                     src: import.src.clone(),

@@ -35,7 +35,7 @@ mod scope;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
-use crate::forge::import_source::{self, ImportSource};
+use crate::forge::import_source;
 use crate::forge::model::{
     ForgeDocument, ForgeImport, ForgeKind, ParsedForge, ViewBody, ViewModel, ViewTableSource,
 };
@@ -121,7 +121,9 @@ impl Planner {
         let mut reads: Vec<Read> = Vec::new();
         for import in imports.iter().filter(|i| i.kind == ForgeKind::View) {
             let at = |error: ForgeError| Located::new(error, document, import.line, None);
-            let source = ImportSource::read(base_dir, import).map_err(|e| at(e.into()))?;
+            let import_source::Imported { source, parsed } =
+                import_source::imported(base_dir, import)
+                    .map_err(|failure| failure.located(|e| at(e.into())))?;
             let identity =
                 crate::confine::canonicalize(&source.path).unwrap_or_else(|_| source.path.clone());
             if let Some(start) = self.stack.iter().position(|(seen, _)| *seen == identity) {
@@ -136,7 +138,7 @@ impl Planner {
                 }
                 .into()));
             }
-            let parsed = source.parse()?.ok_or_else(|| {
+            let parsed = parsed.ok_or_else(|| {
                 at(ImportError::NotForge {
                     src: import.src.clone(),
                 }

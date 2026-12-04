@@ -25,7 +25,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{Located, ValidationError};
-use crate::forge::import_source::ImportSource;
 use crate::forge::model::{ForgeImport, ParsedForge};
 
 /// Walk the `<sce:import>` graph rooted at `entry_label` (the document
@@ -109,8 +108,11 @@ pub(crate) fn check_imports_acyclic(
             // enrichment pass; here we silently treat them as "no
             // child imports" so the cycle detector does not double-
             // emit on a separately-diagnosed failure.
-            let source = ImportSource::read(base_dir, imp).ok();
-            if source.is_some() {
+            let imported = crate::forge::import_source::imported(base_dir, imp);
+            if !matches!(
+                imported,
+                Err(crate::forge::import_source::ImportFailure::Unread(_))
+            ) {
                 // Recorded on the read, not on the edge: a prerequisite
                 // is a file that was opened. An import naming a file
                 // that does not exist is diagnosed by the enrichment
@@ -119,8 +121,9 @@ pub(crate) fn check_imports_acyclic(
                 // dirty.
                 sources.push(canonical.clone());
             }
-            let child_imports: Vec<ForgeImport> = source
-                .and_then(|s| s.parse().ok().flatten())
+            let child_imports: Vec<ForgeImport> = imported
+                .ok()
+                .and_then(|imported| imported.parsed)
                 .map(|p| p.imports)
                 .unwrap_or_default();
             let child_base_dir = child_path

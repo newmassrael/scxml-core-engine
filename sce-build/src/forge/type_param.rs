@@ -905,7 +905,7 @@ pub(crate) fn root_arguments_text() -> String {
 
 /// `arguments` written out field by field, each argument's line and a bound's
 /// limit name included, so two texts are equal exactly when the arguments are.
-fn arguments_text(arguments: &Arguments) -> String {
+pub(crate) fn arguments_text(arguments: &Arguments) -> String {
     format!("{arguments:?}")
 }
 

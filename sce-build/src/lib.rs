@@ -8835,7 +8835,10 @@ fn validate_and_enrich_imports(
         //      • type information (param/return types for stateless kinds,
         //        member field types for stateful kinds) used by the typed
         //        expression transpiler pipeline in `forge::type_ctx`.
-        if let Some(parsed) = source.parse()? {
+        let imported = forge::import_source::imported(base_dir, imp).map_err(|failure| {
+            failure.located(|e| Located::new(e.into(), importing_doc, imp.line, None))
+        })?;
+        if let Some(parsed) = imported.parsed {
             // A union this one imports is held to the rules that read its own
             // imports here, at the import, and refused in its own words
             // (docs/adr/0092, section 1.1). Its imports are written relative
@@ -10880,19 +10883,23 @@ fn collection_element(
     options: &ForgeCompileOptions,
 ) -> Result<Option<forge::generator::CollectionElement>, CompileError> {
     let dir = collection_path.parent().unwrap_or_else(|| Path::new("."));
-    let source = forge::import_source::ImportSource::read_element(dir, &collection.element_type)
-        .map_err(|e| {
-            forge::error::Located::new(
-                forge::error::ForgeError::from(e),
-                collection_path.display().to_string(),
-                None,
-                None,
-            )
-        })?;
-    let Some(source) = source else {
-        return Ok(None);
-    };
-    let Some(parsed) = source.parse()? else {
+    let imported = forge::import_source::imported_element(dir, &collection.element_type).map_err(
+        |failure| {
+            failure.located(|e| {
+                forge::error::Located::new(
+                    forge::error::ForgeError::from(e),
+                    collection_path.display().to_string(),
+                    None,
+                    None,
+                )
+            })
+        },
+    )?;
+    let Some(forge::import_source::Imported {
+        source,
+        parsed: Some(parsed),
+    }) = imported
+    else {
         return Ok(None);
     };
     if parsed.document.name() != collection.element_type.as_str() {
@@ -11312,8 +11319,9 @@ fn algorithm_record_slots(
         let imp = callee_imports
             .iter()
             .find(|i| i.alias == alias && matches!(i.kind, forge::model::ForgeKind::EventSchema))?;
-        let source = forge::import_source::ImportSource::read(callee_base, imp).ok()?;
-        let parsed = source.parse().ok()??;
+        let crate::forge::import_source::Imported { source, parsed } =
+            crate::forge::import_source::imported(callee_base, imp).ok()?;
+        let parsed = parsed?;
         let forge::model::ForgeDocument::EventSchema(sm) = &parsed.document else {
             return None;
         };
@@ -11343,8 +11351,9 @@ fn algorithm_record_slots(
         let imp = callee_imports
             .iter()
             .find(|i| i.alias == alias && matches!(i.kind, forge::model::ForgeKind::Union))?;
-        let source = forge::import_source::ImportSource::read(callee_base, imp).ok()?;
-        let parsed = source.parse().ok()??;
+        let crate::forge::import_source::Imported { source, parsed } =
+            crate::forge::import_source::imported(callee_base, imp).ok()?;
+        let parsed = parsed?;
         let forge::model::ForgeDocument::Union(um) = &parsed.document else {
             return None;
         };

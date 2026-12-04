@@ -202,10 +202,10 @@ fn refuse_unread_schemas(
             line: import.line,
             col: None,
         };
-        let source = crate::forge::import_source::ImportSource::read(base_dir, import)
-            .map_err(|error| model.locate(ForgeError::Import(error), Some(&at), diag_label))?;
-        // The refusal carries the imported document's own file and row.
-        source.parse()?;
+        // A refusal of the document carries its own file and row.
+        crate::forge::import_source::imported(base_dir, import).map_err(|failure| {
+            failure.located(|error| model.locate(ForgeError::Import(error), Some(&at), diag_label))
+        })?;
     }
     Ok(())
 }

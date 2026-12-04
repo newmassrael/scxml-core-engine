@@ -72,8 +72,9 @@ fn enum_document(imports: &[ForgeImport], base_dir: &Path, alias: &str) -> Optio
     let import = imports
         .iter()
         .find(|i| i.alias == alias && i.kind == ForgeKind::Enum)?;
-    let source = crate::forge::import_source::ImportSource::read(base_dir, import).ok()?;
-    let parsed = source.parse().ok()??;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(base_dir, import).ok()?;
+    let parsed = parsed?;
     let ForgeDocument::Enum(model) = &parsed.document else {
         return None;
     };
@@ -113,9 +114,9 @@ pub(crate) fn swift_enum_field_unlowered(
     else {
         return Some("an enum it does not import".to_string());
     };
-    let parsed = crate::forge::import_source::ImportSource::read(base_dir, import)
+    let parsed = crate::forge::import_source::imported(base_dir, import)
         .ok()
-        .and_then(|source| source.parse().ok().flatten());
+        .and_then(|imported| imported.parsed);
     match parsed.as_ref().map(|p| &p.document) {
         Some(ForgeDocument::Enum(model)) => crate::forge::generator::swift_enum_unlowered(model),
         _ => Some("an enum document that cannot be read".to_string()),
@@ -135,8 +136,9 @@ fn record_schema(
     let import = imports
         .iter()
         .find(|i| i.alias == alias && i.kind == ForgeKind::EventSchema)?;
-    let source = crate::forge::import_source::ImportSource::read(base_dir, import).ok()?;
-    let parsed = source.parse().ok()??;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(base_dir, import).ok()?;
+    let parsed = parsed?;
     let ForgeDocument::EventSchema(schema) = &parsed.document else {
         return None;
     };
@@ -239,15 +241,16 @@ fn imported_takes_map_seed(
     base_dir: &Path,
     within: &mut Vec<std::path::PathBuf>,
 ) -> bool {
-    let Ok(source) = crate::forge::import_source::ImportSource::read(base_dir, import) else {
+    let Ok(crate::forge::import_source::Imported {
+        source,
+        parsed: Some(parsed),
+    }) = crate::forge::import_source::imported(base_dir, import)
+    else {
         return false;
     };
     if within.contains(&source.path) {
         return false;
     }
-    let Ok(Some(parsed)) = source.parse() else {
-        return false;
-    };
     let callee_base = source.path.parent().unwrap_or(base_dir);
     within.push(source.path.clone());
     let takes = takes_map_seed_within(&parsed.document, &parsed.imports, callee_base, within);
@@ -374,8 +377,9 @@ fn swift_codec_through_imports_at(
                 return Some(why);
             }
         }
-        let source = crate::forge::import_source::ImportSource::read(base_dir, import).ok()?;
-        let parsed = source.parse().ok()??;
+        let crate::forge::import_source::Imported { source, parsed } =
+            crate::forge::import_source::imported(base_dir, import).ok()?;
+        let parsed = parsed?;
         let ForgeDocument::Codec(entry) = &parsed.document else {
             return None;
         };
@@ -392,8 +396,9 @@ pub(crate) fn swift_imported_algorithm_unlowered(
     base_dir: &Path,
     depth: usize,
 ) -> Option<String> {
-    let source = crate::forge::import_source::ImportSource::read(base_dir, import).ok()?;
-    let parsed = source.parse().ok()??;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(base_dir, import).ok()?;
+    let parsed = parsed?;
     let callee_base = source.path.parent().unwrap_or(base_dir);
     swift_callee_unlowered_at(&parsed.document, &parsed.imports, callee_base, depth)
 }
@@ -516,8 +521,10 @@ fn crossing_union(
     own_unions: &HashMap<String, String>,
 ) -> Result<crate::forge::type_ctx::UnionSlot, String> {
     let unreadable = || format!("its union `{alias}` is a document this call cannot resolve");
-    let source = union_source(imports, base_dir, alias).ok_or_else(unreadable)?;
-    let parsed = source.parse().ok().flatten().ok_or_else(unreadable)?;
+    let import = union_import(imports, alias).ok_or_else(unreadable)?;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(base_dir, import).map_err(|_| unreadable())?;
+    let parsed = parsed.ok_or_else(unreadable)?;
     let ForgeDocument::Union(union) = &parsed.document else {
         return Err(unreadable());
     };
@@ -654,6 +661,14 @@ impl LentNames<'_> {
     }
 }
 
+/// The import of `imports` that names the union document `alias` stands for,
+/// or `None` when no union import carries the alias.
+fn union_import<'a>(imports: &'a [ForgeImport], alias: &str) -> Option<&'a ForgeImport> {
+    imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == ForgeKind::Union)
+}
+
 /// The source of the union document `imports` (written relative to `base_dir`)
 /// names `alias`, or `None` when no union import carries the alias or its file
 /// cannot be read.
@@ -662,9 +677,7 @@ fn union_source(
     base_dir: &Path,
     alias: &str,
 ) -> Option<crate::forge::import_source::ImportSource> {
-    let import = imports
-        .iter()
-        .find(|i| i.alias == alias && i.kind == ForgeKind::Union)?;
+    let import = union_import(imports, alias)?;
     crate::forge::import_source::ImportSource::read(base_dir, import).ok()
 }
 
@@ -1045,8 +1058,10 @@ pub(crate) fn resolve(
                 None,
             ));
         }
-        let source = crate::forge::import_source::ImportSource::read(base_dir, import)
-            .map_err(|e| Located::new(e.into(), diag_label, import.line, None))?;
+        let crate::forge::import_source::Imported { source, parsed } =
+            crate::forge::import_source::imported(base_dir, import).map_err(|failure| {
+                failure.located(|e| Located::new(e.into(), diag_label, import.line, None))
+            })?;
         let not_forge = || {
             Located::new(
                 ForgeError::Import(ImportError::NotForge {
@@ -1057,7 +1072,7 @@ pub(crate) fn resolve(
                 None,
             )
         };
-        let parsed = source.parse()?.ok_or_else(not_forge)?;
+        let parsed = parsed.ok_or_else(not_forge)?;
         if parsed.document.kind() != import.kind {
             return Err(Located::new(
                 ImportError::KindMismatch {

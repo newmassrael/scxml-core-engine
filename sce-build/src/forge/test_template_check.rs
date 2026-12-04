@@ -37,7 +37,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, Located, TestProfileRule, ValidationError};
-use crate::forge::import_source::{type_scope, ImportSource};
+use crate::forge::import_source::type_scope;
 use crate::forge::model::{
     ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType, TestMatcher, TestMatcherForm,
     TestTemplateModel, TestValue,
@@ -210,8 +210,9 @@ fn referenced(imports: &[ForgeImport], base_dir: &Path, alias: &str) -> Option<R
     let import = imports
         .iter()
         .find(|import| import.alias == alias && import.kind == ForgeKind::TestTemplate)?;
-    let source = ImportSource::read(base_dir, import).ok()?;
-    let parsed = source.parse().ok()??;
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported(base_dir, import).ok()?;
+    let parsed = parsed?;
     let ForgeDocument::TestTemplate(model) = parsed.document else {
         return None;
     };

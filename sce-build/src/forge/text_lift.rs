@@ -107,10 +107,11 @@ fn read_text_codec(
     base_dir: &Path,
     diag_label: &str,
 ) -> Result<Option<ImportedTextCodec>, Located<ForgeError>> {
-    use crate::forge::import_source::ImportSource;
+    use crate::forge::import_source::{imported, Imported};
     let refused = |error: ForgeError| Located::new(error, diag_label, import.line, None);
-    let source = ImportSource::read(base_dir, import).map_err(|e| refused(e.into()))?;
-    let parsed = source.parse()?.ok_or_else(|| {
+    let Imported { source, parsed } =
+        imported(base_dir, import).map_err(|failure| failure.located(|e| refused(e.into())))?;
+    let parsed = parsed.ok_or_else(|| {
         refused(
             ImportError::NotForge {
                 src: import.src.clone(),
