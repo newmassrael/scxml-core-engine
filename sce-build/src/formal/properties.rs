@@ -1239,8 +1239,15 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\/ PDueAny\n    \
          \\/ \\E e \\in Outside : PArrive(e)\n\n\
          PSpec == PInit /\\ [][PNext]_pvars\n\n\
-         \\* Time goes on: a delayed send that is due comes.\n\
-         TimeGoesOn == WF_pvars(PDueAny)\n\n"
+         \\* The send pending of the mark n comes due (Effects.tla's Timed): a mark\n\
+         \\* a send holds in two states in a row is that send's alone.\n\
+         PDueMarked(n) ==\n    \
+         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n /\\ PDue(i)\n\n\
+         \\* Time goes on: each send pending comes due, the environment fair to each\n\
+         \\* by its mark, so no send is passed over for ever while others come\n\
+         \\* (docs/adr/0156, D17). A step marks a send with the least mark free of\n\
+         \\* the sends pending as it began and as it runs, at most twice the capacity.\n\
+         TimeGoesOn == \\A n \\in 1..(2 * DelayedCapacity) : WF_pvars(PDueMarked(n))\n\n"
     ));
     let mut fairness = vec![
         "([]<>(~StepEnabled) \\/ []<><<PStep>>_pvars)".to_string(),
@@ -2934,7 +2941,9 @@ mod tests {
             "PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n",
             "PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n",
             "    \\/ PDueAny\n    \\/ \\E e \\in Outside : PArrive(e)\n",
-            "TimeGoesOn == WF_pvars(PDueAny)\n",
+            "TimeGoesOn == \\A n \\in 1..(2 * DelayedCapacity) : WF_pvars(PDueMarked(n))\n",
+            "PDueMarked(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
+             DelayedAt(delayed, i).mark = n /\\ PDue(i)\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }

@@ -42,6 +42,7 @@ use crate::document_tables::{DocumentTables, StateKind, TargetRef, TransitionOri
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
+use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::forge::model::{RecordFieldInit, SceType};
 use crate::forge::narrowing::{self, Writes};
@@ -339,6 +340,8 @@ pub enum Construct {
     Action(String),
     /// A `<send>` with a part the model has no translation for.
     Send(&'static str),
+    /// A `<cancel>` with a part the model has no translation for.
+    Cancel(&'static str),
     /// An `<assign>` whose location names no `<data>` of the document.
     AssignLocation(String),
     /// An expression outside the integers and booleans, or one that reads
@@ -447,6 +450,7 @@ impl fmt::Display for Construct {
             Construct::Data(why) => write!(f, "a <data> with {why}"),
             Construct::Action(element) => write!(f, "<{element}>, which has no translation"),
             Construct::Send(part) => write!(f, "a <send> with {part}"),
+            Construct::Cancel(part) => write!(f, "a <cancel> with {part}"),
             Construct::AssignLocation(location) => write!(
                 f,
                 "<assign location=\"{location}\">, which names no <data> of the document"
@@ -1334,12 +1338,25 @@ pub struct Effect {
     pub raised: Vec<Vec<String>>,
     /// What each `<send>` without a delay puts on the external queue.
     pub sent: Vec<Vec<String>>,
-    /// What each `<send>` with a delay makes, due later.
-    pub later: Vec<Vec<String>>,
+    /// Each `<send>` with a delay and each `<cancel>`, in the order run
+    /// (Effects.tla's timers).
+    pub timers: Vec<Timer>,
     /// Each `<sce:action>` in order: the call it makes. A call changes no
     /// value and puts nothing on a queue, so the second encoding
     /// (`super::document_jani`) writes nothing of it.
     pub calls: Vec<Call>,
+}
+
+/// A timer a block sets (Effects.tla's `$timer`): a send with a delay, its
+/// event the sequence of its name's tokens and the id it is made under where
+/// the document names one, or the cancel of every send pending under an id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Timer {
+    Delay {
+        event: Vec<String>,
+        id: Option<String>,
+    },
+    Cancel(String),
 }
 
 /// The tables and operators a document's module gives Appendix D's constants,
@@ -1780,6 +1797,107 @@ impl Queue {
             Queue::Later => "SentLater",
         }
     }
+
+    /// The effect of putting `event` on it over the datamodel `d`: a send
+    /// with a delay made under `id` (Effects.tla's `SentLater`).
+    fn made(self, d: &str, event: &str, id: &str) -> String {
+        match self {
+            Queue::Later => format!("SentLater({d}, {event}, {id})"),
+            Queue::Internal | Queue::External => format!("{}({d}, {event})", self.operator()),
+        }
+    }
+}
+
+/// What an id the machine generates for a send begins with, before any `_`
+/// that keeps it apart from the texts a document writes ([`id_prefix`]).
+const ID_PREFIX: &str = "_sce_";
+
+/// What every id the machine generates for a send of a document whose
+/// literal texts are `texts` begins with: [`ID_PREFIX`], with one `_` more
+/// for as long as a text of `texts` begins with it, so no generated id is a
+/// text the document writes (docs/adr/0156, D17).
+fn id_prefix(texts: &BTreeSet<String>) -> String {
+    let mut prefix = ID_PREFIX.to_string();
+    while texts.iter().any(|text| text.starts_with(&prefix)) {
+        prefix.push('_');
+    }
+    prefix
+}
+
+/// Each text a value of the kind `held` at `path` holds, as TLA+, with the
+/// condition under which it holds it, none where it always does (`when` the
+/// condition the value itself is held under): a text itself, each field of
+/// a record, an optional value's where it is present, and each field of a
+/// union's case where the union is in that case.
+fn texts_held(
+    held: &Held,
+    path: &str,
+    when: Option<&str>,
+    found: &mut Vec<(Option<String>, String)>,
+) {
+    let within = |condition: String| match when {
+        Some(outer) => format!("{outer} /\\ {condition}"),
+        None => condition,
+    };
+    match held {
+        Held::Text { .. } => found.push((when.map(str::to_string), path.to_string())),
+        Held::Record { fields, .. } => {
+            for (field, inner) in fields {
+                texts_held(inner, &format!("{path}.{field}"), when, found);
+            }
+        }
+        Held::Optional(inner) => {
+            let condition = within(format!("IsPresent({path})"));
+            texts_held(
+                inner,
+                &format!("VariantGetUnsafe(\"Present\", {path})"),
+                Some(&condition),
+                found,
+            );
+        }
+        Held::Union { cases, .. } => {
+            for case in cases {
+                let tag = tla_string(&case_tag(&case.variant));
+                let condition = within(format!("VariantTag({path}) = {tag}"));
+                for (field, inner) in case.fields.iter().flatten() {
+                    texts_held(
+                        inner,
+                        &format!("VariantGetUnsafe({tag}, {path}).{field}"),
+                        Some(&condition),
+                        found,
+                    );
+                }
+            }
+        }
+        Held::Integer(_) | Held::Boolean | Held::Enum { .. } => {}
+    }
+}
+
+/// The texts `found` gives ([`texts_held`]) as one sequence of TLA+: those
+/// always held written together, each held under a condition alone.
+fn texts_sequence(found: &[(Option<String>, String)]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut always: Vec<&str> = Vec::new();
+    for (when, text) in found {
+        match when {
+            None => always.push(text.as_str()),
+            Some(condition) => {
+                if !always.is_empty() {
+                    parts.push(format!("<<{}>>", always.join(", ")));
+                    always.clear();
+                }
+                parts.push(format!("(IF {condition} THEN <<{text}>> ELSE <<>>)"));
+            }
+        }
+    }
+    if !always.is_empty() {
+        parts.push(format!("<<{}>>", always.join(", ")));
+    }
+    if parts.is_empty() {
+        "<<>>".to_string()
+    } else {
+        parts.join(" \\o ")
+    }
 }
 
 /// A condition's key with every character outside printable ASCII written as
@@ -1846,6 +1964,17 @@ struct Writer<'m> {
     /// model's judge types the expression under ([`narrowing::Facts`]). None where a
     /// block starts.
     proven: narrowing::Facts,
+    /// The effect of the statements of each block around the statement being
+    /// written that come before it, by depth, the outermost first: the name
+    /// its composition binds it to where a statement read the timers it set
+    /// ([`Self::timers_before`]), none where none did.
+    before: Vec<Option<String>>,
+    /// Every text the document writes as a literal: the strings of its
+    /// expressions and the ids of its sends and cancels, which no id the
+    /// machine generates may begin as ([`Self::id_prefix`]).
+    texts: BTreeSet<String>,
+    /// Whether a send has the machine generate its id (`idlocation`).
+    generates_ids: bool,
 }
 
 impl<'m> Writer<'m> {
@@ -1869,6 +1998,9 @@ impl<'m> Writer<'m> {
             fresh: 0,
             call_arguments: BTreeMap::new(),
             proven: narrowing::Facts::none(),
+            before: Vec::new(),
+            texts: BTreeSet::new(),
+            generates_ids: false,
         }
     }
 
@@ -2194,7 +2326,7 @@ impl<'m> Writer<'m> {
         let mut current = "data".to_string();
         let mut raised: Vec<String> = Vec::new();
         let mut sent: Vec<String> = Vec::new();
-        let mut later: Vec<String> = Vec::new();
+        let mut timers: Vec<String> = Vec::new();
         let mut calls: Vec<String> = Vec::new();
         let mut made = Effect::default();
         for action in actions {
@@ -2218,13 +2350,28 @@ impl<'m> Writer<'m> {
                 "send" => {
                     if let Some((event, delayed)) = self.send(place, action) {
                         if delayed {
-                            later.push(event);
-                            made.later.push(event_tokens(&action.event));
+                            let id = literal_id(&action.id);
+                            timers.push(delay_timer(&event, &id_value(id)));
+                            made.timers.push(Timer::Delay {
+                                event: event_tokens(&action.event),
+                                id: id.map(str::to_string),
+                            });
                         } else {
                             sent.push(event);
                             made.sent.push(event_tokens(&action.event));
                         }
                     }
+                }
+                // A `<cancel>` of the id its `sendid` names; one computed by
+                // a `sendidexpr` is an expression of a data model the model
+                // has no translation of.
+                "cancel" if !action.sendidexpr.trim().is_empty() => {
+                    self.refuse(place, Construct::Cancel("a sendidexpr"));
+                }
+                "cancel" => {
+                    let id = action.sendid.trim();
+                    timers.push(cancel_timer(&static_terms::code_points(id)));
+                    made.timers.push(Timer::Cancel(id.to_string()));
                 }
                 "native_action" if self.role == Role::Observer => {
                     self.refuse(place, Construct::ObserverCall);
@@ -2247,7 +2394,7 @@ impl<'m> Writer<'m> {
                 "Effect(data, {}, {}, {}, {})",
                 sequence(&raised),
                 sequence(&sent),
-                sequence(&later),
+                sequence(&timers),
                 sequence(&calls)
             ),
             [only] => {
@@ -2258,7 +2405,7 @@ impl<'m> Writer<'m> {
                     "Effect({value}, {}, {}, {}, {})",
                     sequence(&raised),
                     sequence(&sent),
-                    sequence(&later),
+                    sequence(&timers),
                     sequence(&calls)
                 )
             }
@@ -2267,7 +2414,7 @@ impl<'m> Writer<'m> {
                 steps.join("\n                  "),
                 sequence(&raised),
                 sequence(&sent),
-                sequence(&later),
+                sequence(&timers),
                 sequence(&calls)
             ),
         };
@@ -2844,14 +2991,26 @@ impl<'m> Writer<'m> {
                 &case_text(&arms),
             );
         }
-        let effect = "{data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), \
+        let effect = "{data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), \
                       call: Seq($call), ended: Bool, cut: Bool}";
-        let execute_type = format!("(Str, $data, $event, $fconf) => {effect}");
+        let execute_type = format!("(Str, $data, $event, $fconf, Seq($pending)) => {effect}");
+        if self.generates_ids {
+            text.push_str(
+                "\\* What every id the machine generates for a send begins with: no text the\n\
+                 \\* document writes begins with it (docs/adr/0156, D17).\n",
+            );
+            define(
+                &mut text,
+                "IdPrefix",
+                "Seq(Int)",
+                &static_terms::code_points(&id_prefix(&self.texts)),
+            );
+        }
         if self.blocks.is_empty() {
             text.push_str("\\* The document has no executable content.\n");
             define(
                 &mut text,
-                "Execute(block, data, event, conf)",
+                "Execute(block, data, event, conf, pending)",
                 &execute_type,
                 "Unchanged(data)",
             );
@@ -2864,7 +3023,7 @@ impl<'m> Writer<'m> {
             arms.push(("OTHER".to_string(), "Unchanged(data)".to_string()));
             define(
                 &mut text,
-                "Execute(block, data, event, conf)",
+                "Execute(block, data, event, conf, pending)",
                 &execute_type,
                 &case_text(&arms),
             );
@@ -3393,6 +3552,9 @@ impl<'m> Writer<'m> {
     /// `data` (Effects.tla's `Then`): `statement` writes the one at its
     /// index over the datamodel it is named, the one the statements before it
     /// left. A statement refused (none) is left out. None where every one is.
+    /// A statement that reads the timers the ones before it set
+    /// ([`Self::timers_before`]) has their effect bound to a name by a `LET`
+    /// around its composition.
     fn composed(
         &mut self,
         data: &str,
@@ -3406,15 +3568,23 @@ impl<'m> Writer<'m> {
                 None => statement(self, at, data),
                 Some(before) => {
                     let d = self.fresh_name("Then");
-                    match statement(self, at, &d) {
+                    self.before.push(None);
+                    let effect = statement(self, at, &d);
+                    let named = self.before.pop().flatten();
+                    match effect {
                         Some(effect) => {
-                            let before = match composition {
-                                Composition::Block => before,
+                            let earlier = named.clone().unwrap_or_else(|| before.clone());
+                            let earlier = match composition {
+                                Composition::Block => earlier,
                                 Composition::EachAlone => {
-                                    format!("[{before} EXCEPT !.ended = FALSE]")
+                                    format!("[{earlier} EXCEPT !.ended = FALSE]")
                                 }
                             };
-                            Some(format!("Then({before}, LAMBDA {d}: {effect})"))
+                            let then = format!("Then({earlier}, LAMBDA {d}: {effect})");
+                            Some(match named {
+                                Some(name) => format!("(LET {name} == {before}\n IN {then})"),
+                                None => then,
+                            })
                         }
                         None => Some(before),
                     }
@@ -3422,6 +3592,35 @@ impl<'m> Writer<'m> {
             };
         }
         composed
+    }
+
+    /// The timers the statements before the one being written set, in the
+    /// order set, across every block around it (Effects.tla's FreshId reads
+    /// them): each block's effect before the statement bound to a name its
+    /// composition writes, and the sequence of none where the statement is
+    /// the first of every block around it.
+    fn timers_before(&mut self) -> String {
+        let missing = self.before.iter().filter(|slot| slot.is_none()).count();
+        let names: Vec<String> = (0..missing).map(|_| self.fresh_name("Before")).collect();
+        for (slot, name) in self
+            .before
+            .iter_mut()
+            .filter(|slot| slot.is_none())
+            .zip(names)
+        {
+            *slot = Some(name);
+        }
+        let parts: Vec<String> = self
+            .before
+            .iter()
+            .flatten()
+            .map(|name| format!("{name}.timers"))
+            .collect();
+        if parts.is_empty() {
+            "<<>>".to_string()
+        } else {
+            parts.join(" \\o ")
+        }
     }
 
     /// `text`, written at `place`, as what it computes, with the type of its
@@ -3491,6 +3690,7 @@ impl<'m> Writer<'m> {
         match outcome {
             Ok(computed) => {
                 computed.value.literals_past_tlc(&mut self.values.past_tlc);
+                computed.value.text_literals(&mut self.texts);
                 Some(computed)
             }
             Err(untranslated) => {
@@ -3752,6 +3952,7 @@ impl<'m> Writer<'m> {
                 None
             }
             "send" => self.static_send(place, action, trigger, d),
+            "cancel" => self.static_cancel(place, action, trigger, d),
             "log" => self.static_log(place, action, trigger, d),
             "if" => {
                 // The branches as the model defines what lies inside an
@@ -3875,7 +4076,9 @@ impl<'m> Writer<'m> {
     /// A `<send>` to the session's own external queue, at once or after a
     /// delay, or to `#_internal`, its `<param>`s and its `namelist` the
     /// event's data: the record of the fields its schema declares, each the
-    /// value of the pair of its name.
+    /// value of the pair of its name. A delayed send is made under its `id`,
+    /// under the id the machine generates for its `idlocation`, or under none
+    /// (docs/adr/0156, D17).
     fn static_send(
         &mut self,
         place: &str,
@@ -3885,7 +4088,7 @@ impl<'m> Writer<'m> {
     ) -> Option<String> {
         let mut refused = untranslated_send_parts(action, true);
         let internal = action.target.trim() == INTERNAL_TARGET;
-        let delayed = !action.delay.trim().is_empty();
+        let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
         if internal && delayed {
             refused.push("a delay to the internal queue");
         }
@@ -3900,6 +4103,96 @@ impl<'m> Writer<'m> {
             (false, true) => Queue::Later,
             (false, false) => Queue::External,
         };
+        let location = action.idlocation.trim();
+        if location.is_empty() {
+            let id = literal_id(&action.id);
+            if let Some(id) = id {
+                self.texts.insert(id.to_string());
+            }
+            return self.send_made(place, action, trigger, d, queue, &id_value(id));
+        }
+        self.send_under_generated_id(place, action, trigger, d, queue, location)
+    }
+
+    /// A send that has the machine generate its id for `location`, its
+    /// `idlocation`: the least id nothing holds (Effects.tla's FreshId), not
+    /// held by a send pending as the block began, by a send the statements
+    /// before it set or by a text the datamodel holds, is stored first, and
+    /// the send then read over the datamodel that holds it, so a part of the
+    /// send that fails leaves the id stored (docs/adr/0156, D17). The data
+    /// model's judge has refused an `idlocation` that names no string
+    /// variable, or one of a bound the longest id the runtime generates does
+    /// not fit, which the model's ids, shorter, fit too.
+    fn send_under_generated_id(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+        queue: Queue,
+        location: &str,
+    ) -> Option<String> {
+        let held = self
+            .statics
+            .as_ref()
+            .and_then(|statics| statics.held.get(location).cloned());
+        let optional = match held {
+            Some(Held::Text { .. }) => false,
+            Some(Held::Optional(inner)) if matches!(*inner, Held::Text { .. }) => true,
+            // A `<data>` the model holds no form of is refused where it is
+            // declared.
+            None => return None,
+            Some(other) => {
+                self.refuse(
+                    place,
+                    expression_refusal(
+                        location,
+                        format!(
+                            "takes a generated id into a {}, which is no text",
+                            other.word()
+                        ),
+                    ),
+                );
+                return None;
+            }
+        };
+        self.generates_ids = true;
+        let id = self.fresh_name("Id");
+        let stored = self.fresh_name("Stored");
+        let timers = self.timers_before();
+        let places = self.text_places(d);
+        let value = if optional {
+            format!("Present({id})")
+        } else {
+            id.clone()
+        };
+        let made = self.send_made(
+            place,
+            action,
+            trigger,
+            &stored,
+            queue,
+            &format!("Present({id})"),
+        )?;
+        Some(format!(
+            "(LET {id} == FreshId({prefix}IdPrefix, pending, {timers}, {places})\n      \
+             {stored} == [{d} EXCEPT !.{location} = {value}]\n  IN {made})",
+            prefix = self.prefix
+        ))
+    }
+
+    /// The send itself over the datamodel `d`, made under `id` where it is
+    /// delayed: its delay read first ([`Self::delay_checked`]), then its
+    /// event's data.
+    fn send_made(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+        queue: Queue,
+        id: &str,
+    ) -> Option<String> {
         let name = action.event.as_str();
         self.named_event(place, name);
         let tag = tla_string(&event_tag(name));
@@ -3910,7 +4203,8 @@ impl<'m> Writer<'m> {
             .and_then(|statics| statics.payloads.get(name).cloned());
         let fields = match schema {
             None if pairs.is_empty() => {
-                return Some(format!("{}({d}, Variant({tag}, UNIT))", queue.operator()));
+                let sent = queue.made(d, &format!("Variant({tag}, UNIT)"), id);
+                return self.delay_checked(place, action, trigger, d, sent);
             }
             None => {
                 self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
@@ -3982,8 +4276,121 @@ impl<'m> Writer<'m> {
                 .collect();
             Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
         });
-        let operator = queue.operator();
-        Some(self.with_value(record, d, |event| format!("{operator}({d}, {event})")))
+        let sent = self.with_value(record, d, |event| queue.made(d, event, id));
+        self.delay_checked(place, action, trigger, d, sent)
+    }
+
+    /// `sent`, a send over the datamodel `d`, where its `delayexpr` is a
+    /// time (docs/adr/0156, D17): evaluated before the send's data, as the
+    /// attribute it is, a delay that fails, or is no time as every lane reads
+    /// one (Values.tla's IsDuration), raises error.execution and sends
+    /// nothing. An integer joined to the unit it counts is read as the text it
+    /// spells (Values.tla's CountIsTime), and needs no test where every value
+    /// it can take is a time. The model keeps no value of the delay: the send
+    /// is due at any moment after it is made.
+    fn delay_checked(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+        sent: String,
+    ) -> Option<String> {
+        let text = action.delayexpr.trim();
+        if text.is_empty() {
+            return Some(sent);
+        }
+        if let Some(count) = self.delay_count(text, trigger) {
+            let got = self.computed(place, &count.count, trigger, Some(count.slot()))?;
+            let printed = self.print(&got.value, d);
+            let always = count.always_a_time();
+            let unit = static_terms::code_points(match count.unit {
+                DelayUnit::Milliseconds => "ms",
+                DelayUnit::Seconds => "s",
+            });
+            let errors = if always { String::new() } else { self.errors() };
+            return Some(self.with_value(printed, d, |n| {
+                if always {
+                    sent
+                } else {
+                    format!("(IF CountIsTime({n}, {unit}) THEN {sent} ELSE Failed({d}, {errors}))")
+                }
+            }));
+        }
+        let got = self.computed(place, text, trigger, Some(InferredType::Str))?;
+        if got.ty != static_terms::TEXT_TYPE || got.value.may_be_absent() {
+            self.refuse(
+                place,
+                expression_refusal(text, "computes a delay that is no text".to_string()),
+            );
+            return None;
+        }
+        let printed = self.print(&got.value, d);
+        let errors = self.errors();
+        Some(self.with_value(printed, d, |t| {
+            format!("(IF IsDuration({t}) THEN {sent} ELSE Failed({d}, {errors}))")
+        }))
+    }
+
+    /// `text`, a `delayexpr`, read as an integer joined to the unit it
+    /// counts (`wait + 'ms'`) in the scope every lane's judge reads it in,
+    /// none where it is another expression.
+    fn delay_count(&self, text: &str, trigger: Option<&str>) -> Option<DelayCount> {
+        let statics = self.statics.as_ref()?;
+        let schema = trigger.and_then(|event| self.model.imported_event_schemas.get(event));
+        let paths = statics
+            .scope
+            .paths(schema.map(|schema| schema.name.as_str()));
+        let mut ctx = statics.scope.ctx(&paths, &statics.enums);
+        ctx.proven = self.proven.clone();
+        crate::forge::delay_count::delay_count(text, &ctx)
+    }
+
+    /// A `<cancel>`: every send pending under the id its `sendid` names, or
+    /// its `sendidexpr` computes, removed, and none where no send holds it
+    /// (docs/adr/0156, D17). A `sendidexpr` that fails raises
+    /// error.execution and cancels nothing.
+    fn static_cancel(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let text = action.sendidexpr.trim();
+        if text.is_empty() {
+            let id = action.sendid.trim();
+            self.texts.insert(id.to_string());
+            return Some(format!("Cancelled({d}, {})", static_terms::code_points(id)));
+        }
+        let got = self.computed(place, text, trigger, Some(InferredType::Str))?;
+        if got.ty != static_terms::TEXT_TYPE || got.value.may_be_absent() {
+            self.refuse(
+                place,
+                expression_refusal(
+                    text,
+                    "names its send by a value that is no text".to_string(),
+                ),
+            );
+            return None;
+        }
+        let printed = self.print(&got.value, d);
+        Some(self.with_value(printed, d, |id| format!("Cancelled({d}, {id})")))
+    }
+
+    /// Every text the datamodel `d` holds, in the order its `<data>` are
+    /// bound, as the sequence FreshId reads: an id a place holds is not given
+    /// again while the place holds it (docs/adr/0156, D17).
+    fn text_places(&self, d: &str) -> String {
+        let mut found = Vec::new();
+        if let Some(statics) = self.statics.as_ref() {
+            for id in &statics.order {
+                if let Some(held) = statics.held.get(id) {
+                    texts_held(held, &format!("{d}.{id}"), None, &mut found);
+                }
+            }
+        }
+        texts_sequence(&found)
     }
 
     /// A `<log>`: its expression computed for its failure alone, the value
@@ -4467,14 +4874,44 @@ fn descriptor_tokens(attribute: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The id a `<send>` is made under where the document writes one: its `id`,
+/// none where it is empty.
+fn literal_id(id: &str) -> Option<&str> {
+    let id = id.trim();
+    (!id.is_empty()).then_some(id)
+}
+
+/// An id as a send pending holds it (Effects.tla's `$pending`): `Absent`
+/// where the send has none, which no `<cancel>` reaches, and `Present` of
+/// its code points where it has one.
+fn id_value(id: Option<&str>) -> String {
+    id.map_or_else(
+        || "Absent".to_string(),
+        |id| format!("Present({})", static_terms::code_points(id)),
+    )
+}
+
+/// The timer of a send with a delay of the event `event` made under `id`,
+/// each as the model writes it (Effects.tla's `Delay`).
+fn delay_timer(event: &str, id: &str) -> String {
+    format!("Variant(\"Delay\", [event |-> {event}, id |-> {id}])")
+}
+
+/// The timer of a cancel of the id `id`, as the model writes it
+/// (Effects.tla's `Cancel`).
+fn cancel_timer(id: &str) -> String {
+    format!("Variant(\"Cancel\", {id})")
+}
+
 /// Why a state id has no place in the model, if it has none.
 /// The parts of `action`, a `<send>`, the model has no translation for, each
 /// by name ([`Construct::Send`]), in the order they are refused. A
 /// `sce-static` document's `<send>` (`typed`) may also carry data, its
-/// `<param>`s and its `namelist`, and go to the internal queue
-/// (docs/adr/0156, D17).
+/// `<param>`s and its `namelist`, go to the internal queue, compute its
+/// delay (`delayexpr`) and have the machine generate its id
+/// (`idlocation`) (docs/adr/0156, D17).
 fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
-    let parts: [(bool, &'static str); 12] = [
+    let parts: [(bool, &'static str); 11] = [
         (
             action.event.is_empty() && action.eventexpr.is_empty(),
             "no event",
@@ -4491,16 +4928,15 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
                 || !action.typeexpr.is_empty(),
             "a type other than the SCXML Event I/O Processor",
         ),
-        (!action.delayexpr.is_empty(), "a delayexpr"),
+        (!typed && !action.delayexpr.is_empty(), "a delayexpr"),
         (action.delay_invalid, "a delay that is no time"),
-        (!action.idlocation.is_empty(), "an idlocation"),
+        (!typed && !action.idlocation.is_empty(), "an idlocation"),
         (!typed && !action.namelist.is_empty(), "a namelist"),
         (!typed && !action.params.is_empty(), "a <param>"),
         (
             !action.content.trim().is_empty() || !action.contentexpr.is_empty(),
             "a <content>",
         ),
-        (!action.sendidexpr.is_empty(), "a sendidexpr"),
         (
             action.target_unsupported || action.send_type_unsupported,
             "a target or a type no processor serves",
@@ -4748,9 +5184,9 @@ const REFERENCE_OPERATORS: &str = "\\* Appendix D's Guard and Execute, which rea
 RefGuard(cond, data, event, conf) ==
     DocGuard(cond, data, event, ConfRecord(conf))
 
-\\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-RefExecute(block, data, event, conf) ==
-    DocExecute(block, data, event, ConfRecord(conf))
+\\* @type: (Str, $data, $event, Set(Str), Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+RefExecute(block, data, event, conf, pending) ==
+    DocExecute(block, data, event, ConfRecord(conf), pending)
 
 ";
 
@@ -4770,7 +5206,8 @@ LiftMachine(m) ==
               !.hist = HistSets(m.hist),
               !.intq = QueueSeq(m.intq),
               !.extq = QueueSeq(m.extq),
-              !.delayed = DelayedSeq(m.delayed)]
+              !.delayed = DelayedSeq(m.delayed),
+              !.armed = DelayedSeq(m.armed)]
 
 LiftResult(r) == [r EXCEPT !.m = LiftMachine(r.m)]
 
@@ -5317,7 +5754,7 @@ mod tests {
         for expected in [
             "DocData0 == [v \\in {} |-> 0]",
             "DocGuard(cond, data, event, conf) == Holds(FALSE)",
-            "DocExecute(block, data, event, conf) == Unchanged(data)",
+            "DocExecute(block, data, event, conf, pending) == Unchanged(data)",
             "DocHistoryType == [h \\in {} |-> \"shallow\"]",
             "@typeAlias: data = Str -> Int;",
             "@typeAlias: call =\n          Str;",
@@ -5491,7 +5928,7 @@ mod tests {
             "Obs1Kind == [s \\in Obs1States |->\n",
             "Obs1Transitions == <<\n",
             "Obs1Guard(cond, data, event, conf) == Holds(FALSE)\n",
-            "Obs1Execute(block, data, event, conf) == Unchanged(data)\n",
+            "Obs1Execute(block, data, event, conf, pending) == Unchanged(data)\n",
             "Obs1NoEvent == Variant(\"Ev_\", UNIT)\n",
         ] {
             assert!(
@@ -5578,8 +6015,11 @@ mod tests {
             )]
         );
         assert_eq!(
-            tables.blocks["states.s0.transitions[0]"].later,
-            vec![vec!["timeout".to_string()]]
+            tables.blocks["states.s0.transitions[0]"].timers,
+            vec![Timer::Delay {
+                event: vec!["timeout".to_string()],
+                id: None
+            }]
         );
         assert_eq!(
             tables.blocks["onentry s011"].raised,
@@ -6485,7 +6925,8 @@ mod tests {
                  {errors})"
             ),
             "block = \"states.waiting.transitions[2]\" -> Then(Unchanged([data EXCEPT \
-             !.ready = TRUE]), LAMBDA DocThen4: SentLater(DocThen4, Variant(\"Ev_tick\", UNIT)))"
+             !.ready = TRUE]), LAMBDA DocThen4: SentLater(DocThen4, Variant(\"Ev_tick\", UNIT), \
+             Absent))"
                 .to_string(),
             "@typeAlias: data = {level: Int, ready: Bool};".to_string(),
             "DocDataOK(d) == InWidth(\"uint8\", d.level) /\\ d.ready \\in BOOLEAN".to_string(),
@@ -7098,72 +7539,297 @@ mod tests {
         assert_eq!(found, expected);
     }
 
-    /// docs/adr/0156, D17's table, over the fixtures every lane runs: a delay
-    /// to the internal queue is refused as a part of its `<send>`, and a
-    /// `<cancel>` by its element, whether it names its send by `sendid` or by
-    /// `sendidexpr`; an `idlocation` and a `delayexpr` are parts of a send
-    /// the model refuses by name. Every other send of the fixtures, a delayed
-    /// one with an id among them, is translated. Turns red if one is let
-    /// through, refused as another, or a send that translates is refused.
+    /// docs/adr/0156, D17: every delayed send of the fixtures, its id written
+    /// or generated, and every `<cancel>`, by a literal id or by the one a
+    /// `sendidexpr` computes, has its model; the one refusal left is a delay
+    /// to the internal queue. A generated id is the least free one under a
+    /// prefix no text of the document begins with, past the sends pending and
+    /// those the block made before it. Turns red if a `delayexpr`, an
+    /// `idlocation` or a `<cancel>` is refused again, a delay to the internal
+    /// queue is let through, or a generated id is chosen without the sends the
+    /// block made before it.
     #[test]
-    fn a_cancel_and_what_a_send_cannot_say_are_refused_by_name() {
-        let mut timers = refused(&static_file("static_timers.scxml"), Options::default());
-        timers.sort();
+    fn delayed_sends_their_ids_and_their_cancels_have_their_model() {
         assert_eq!(
-            timers,
-            [
-                format!(
-                    "the <onentry> of state `waiting`: {}",
-                    Construct::Send("a delay to the internal queue")
-                ),
-                format!(
-                    "transition 4 of state `waiting`: {}",
-                    Construct::Action("cancel".to_string())
-                ),
-            ]
+            refused(&static_file("static_timers.scxml"), Options::default()),
+            [format!(
+                "the <onentry> of state `waiting`: {}",
+                Construct::Send("a delay to the internal queue")
+            )]
         );
-        let ids = refused(
-            &static_file("static_send_idlocation.scxml"),
-            Options::default(),
-        );
-        let cancel = |index: usize| {
-            format!(
-                "transition {index} of state `idle`: {}",
-                Construct::Action("cancel".to_string())
-            )
-        };
-        assert!(
-            !ids.iter().any(|refusal| refusal.starts_with("the <data>")),
-            "{ids:#?}"
-        );
+        let ids = both(&static_file("static_send_idlocation.scxml"));
         for expected in [
-            format!(
-                "transition 0 of state `idle`: {}",
-                Construct::Send("an idlocation")
-            ),
-            format!(
-                "transition 1 of state `idle`: {}",
-                Construct::Send("a delayexpr")
-            ),
-            format!(
-                "transition 1 of state `idle`: {}",
-                Construct::Send("an idlocation")
-            ),
-            cancel(2),
-            cancel(3),
+            "DocIdPrefix == <<95, 115, 99, 101, 95>>",
+            "FreshId(DocIdPrefix, pending, <<>>, <<data.first, data.second>>)",
+            "FreshId(DocIdPrefix, pending, DocBefore",
+            "[data EXCEPT !.first = DocId",
+            "(IF IsDuration(DocGot",
+            "Cancelled(data, data.first)",
+            "Cancelled(data, data.second)",
         ] {
-            assert!(ids.contains(&expected), "missing {expected:?} in {ids:#?}");
+            assert!(ids.contains(expected), "missing {expected:?} in\n{ids}");
         }
-        let by_expr = refused(&static_file("static_cancel_expr.scxml"), Options::default());
-        for expected in [cancel(1), cancel(2)] {
+        let by_expr = both(&static_file("static_cancel_expr.scxml"));
+        for expected in [
+            "SentLater(data, Variant(\"Ev_a_2edue\", UNIT), Present(<<97>>))",
+            "Variant(\"Ev_b_2edue\", UNIT), Present(<<98>>))",
+            "Cancelled(data, data.which)",
+            ": Cancelled(data, DocGot",
+        ] {
             assert!(
-                by_expr.contains(&expected),
-                "missing {expected:?} in {by_expr:#?}"
+                by_expr.contains(expected),
+                "missing {expected:?} in\n{by_expr}"
             );
         }
+        assert!(!by_expr.contains("IdPrefix"), "{by_expr}");
+    }
+
+    /// A `sce-static` document whose blocks send under an id and cancel it,
+    /// in both orders, and cancel an id no send of it holds.
+    const TIMED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <datamodel>
+            <data id="seen" sce:type="uint32" expr="0"/>
+        </datamodel>
+        <state id="a">
+            <transition event="go" type="internal">
+                <send event="ping" id="t" delay="1s"/>
+                <cancel sendid="t"/>
+            </transition>
+            <transition event="again" type="internal">
+                <cancel sendid="t"/>
+                <send event="ping" id="t" delay="1s"/>
+            </transition>
+            <transition event="drop" type="internal">
+                <cancel sendid="never"/>
+            </transition>
+            <transition event="ping" type="internal"/>
+        </state>
+    </scxml>"#;
+
+    /// docs/adr/0156, D17: a block's delayed sends and cancels are timers in
+    /// the order the block runs them, so a send and then a cancel of its id
+    /// leave nothing pending, and a cancel and then a send leave the send
+    /// (EffectsLaws.tla's `TimerContract` judges `Timed` of each). Turns red
+    /// if a block's timers are composed in another order, a send loses its
+    /// id, or a cancel is refused or dropped.
+    #[test]
+    fn a_send_and_a_cancel_of_its_id_are_timers_in_the_order_run() {
+        let text = written(TIMED, Options::default());
+        for expected in [
+            "block = \"states.a.transitions[0]\" -> Then(SentLater(data, \
+             Variant(\"Ev_ping\", UNIT), Present(<<116>>)), LAMBDA DocThen",
+            ": Cancelled(DocThen",
+            "block = \"states.a.transitions[1]\" -> Then(Cancelled(data, <<116>>), \
+             LAMBDA DocThen",
+            ": SentLater(DocThen",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: a `<cancel>` of an id no send of the document
+    /// holds is a timer of that id like any other, which changes nothing
+    /// pending (EffectsLaws.tla's `TimerContract`). Turns red if such a
+    /// cancel is refused, dropped, or written with another id.
+    #[test]
+    fn a_cancel_of_an_id_never_made_is_a_timer_of_that_id() {
+        let text = written(TIMED, Options::default());
+        let expected =
+            "block = \"states.a.transitions[2]\" -> Cancelled(data, <<110, 101, 118, 101, 114>>)";
+        assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        assert!(!text.contains("IdPrefix"), "{text}");
+    }
+
+    /// A `sce-static` document whose computed delay and computed id can
+    /// each fail, and which takes error.execution.
+    const FAILING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <datamodel>
+            <data id="scale" sce:type="uint32" expr="3"/>
+        </datamodel>
+        <state id="a">
+            <transition event="late" type="internal">
+                <send event="ping" delayexpr="(scale * 2000000000) &gt; 1 ? '200ms' : '300ms'"/>
+            </transition>
+            <transition event="drop" type="internal">
+                <cancel sendidexpr="(scale * 2000000000) &gt; 1 ? 'a' : 'b'"/>
+            </transition>
+            <transition event="error.execution" type="internal"/>
+        </state>
+    </scxml>"#;
+
+    /// docs/adr/0156, D17: a `delayexpr` is evaluated where Appendix D
+    /// evaluates the send's other arguments, and one that fails, or computes
+    /// a text that is no CSS2 time, raises error.execution and sends nothing;
+    /// a `sendidexpr` that fails raises it and cancels nothing. Turns red if
+    /// either is computed as though it cannot fail, a delay is not checked as
+    /// a time, or the failure raises another event or none where the document
+    /// takes error.execution.
+    #[test]
+    fn a_delay_or_an_id_that_fails_raises_error_execution() {
+        let error = "<<Variant(\"Ev_error_2eexecution\", UNIT)>>";
+        let text = written(FAILING, Options::default());
+        for expected in [
+            "block = \"states.a.transitions[0]\" -> Computed(data, ".to_string(),
+            format!(
+                "THEN SentLater(data, Variant(\"Ev_ping\", UNIT), Absent) ELSE Failed(data, \
+                 {error})), {error})"
+            ),
+            "(IF IsDuration(DocGot".to_string(),
+            "block = \"states.a.transitions[1]\" -> Computed(data, ".to_string(),
+            ": Cancelled(data, DocGot".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        let untaken = FAILING.replace(
+            r#"<transition event="error.execution" type="internal"/>"#,
+            "",
+        );
+        let text = written(&untaken, Options::default());
+        assert!(text.contains("ELSE Failed(data, <<>>)), <<>>)"), "{text}");
+        assert!(!text.contains("Ev_error_2eexecution"), "{text}");
+    }
+
+    /// docs/adr/0156, D17: a `delayexpr` that joins a count to its unit is
+    /// checked as a time where the count can be one that is none, a negative
+    /// one, and sent as it is where every value of the count is a time.
+    /// Turns red if a count that may be negative is sent unchecked, or one
+    /// that is always a time is checked.
+    #[test]
+    fn a_count_joined_to_its_unit_is_checked_where_it_may_be_no_time() {
+        let text = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="wait" sce:type="uint16" expr="5"/>
+                    <data id="shift" sce:type="int32" expr="5"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="soon" type="internal">
+                        <send event="ping" delayexpr="wait + 'ms'"/>
+                    </transition>
+                    <transition event="maybe" type="internal">
+                        <send event="ping" delayexpr="shift + 's'"/>
+                    </transition>
+                    <transition event="error.execution" type="internal"/>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        for expected in [
+            "block = \"states.a.transitions[0]\" -> SentLater(data, Variant(\"Ev_ping\", UNIT), \
+             Absent)",
+            "block = \"states.a.transitions[1]\" -> (IF CountIsTime(data.shift, <<115>>) THEN \
+             SentLater(data, Variant(\"Ev_ping\", UNIT), Absent) ELSE Failed(data, \
+             <<Variant(\"Ev_error_2eexecution\", UNIT)>>))",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: the ids the machine generates begin with a prefix
+    /// no text the document writes begins with, the shortest such one of
+    /// `_sce_` and the underscores after it. Turns red if the prefix is one
+    /// a text of the document begins with, or longer than it needs to be.
+    #[test]
+    fn a_generated_id_begins_with_a_prefix_no_text_begins_with() {
+        let texts = |all: &[&str]| {
+            all.iter()
+                .map(|text| text.to_string())
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(id_prefix(&texts(&[])), "_sce_");
+        assert_eq!(id_prefix(&texts(&["_sce", "a_sce_", ""])), "_sce_");
+        assert_eq!(id_prefix(&texts(&["_sce_1"])), "_sce__");
+        assert_eq!(id_prefix(&texts(&["_sce_1", "_sce__"])), "_sce___");
+        let model = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="kept" sce:type="string[32]" expr="'_sce_0'"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="go" type="internal">
+                        <send idlocation="kept" event="ping" delay="1s"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
         assert!(
-            !by_expr.iter().any(|refusal| refusal.contains("<send>")),
-            "{by_expr:#?}"
+            model.contains("DocIdPrefix == <<95, 115, 99, 101, 95, 95>>"),
+            "{model}"
+        );
+    }
+
+    /// docs/adr/0156, D17: the texts a generated id is to differ from, every
+    /// text of the datamodel: those always held in one sequence, and one held
+    /// in an optional or a union's case only where it is. Turns red if a text
+    /// held only some of the time is read where it is not, or the texts are
+    /// read out of order.
+    #[test]
+    fn the_texts_a_generated_id_differs_from_are_read_where_they_are_held() {
+        assert_eq!(texts_sequence(&[]), "<<>>");
+        let found = [
+            (None, "d.a".to_string()),
+            (None, "d.b".to_string()),
+            (Some("IsPresent(d.c)".to_string()), "c".to_string()),
+            (None, "d.e".to_string()),
+        ];
+        assert_eq!(
+            texts_sequence(&found),
+            "<<d.a, d.b>> \\o (IF IsPresent(d.c) THEN <<c>> ELSE <<>>) \\o <<d.e>>"
+        );
+    }
+
+    /// docs/adr/0156, D17: a `<cancel>` of a document of another data model
+    /// is a timer of the id its `sendid` names, after the send of the same
+    /// block, and one whose `sendidexpr` computes the id is refused by name.
+    /// Turns red if the block's timers are dropped, reordered or keyed
+    /// otherwise, or a `sendidexpr` is let through.
+    #[test]
+    fn a_cancel_by_its_sendid_is_a_timer_and_by_a_sendidexpr_is_refused() {
+        let written = write(
+            &model_of(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                        datamodel="ecmascript" initial="a">
+                    <state id="a">
+                        <onentry>
+                            <send event="tick" id="x" delay="1s"/>
+                            <cancel sendid="x"/>
+                        </onentry>
+                    </state>
+                </scxml>"#,
+            ),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        assert_eq!(
+            written.tables.blocks["onentry a"].timers,
+            vec![
+                Timer::Delay {
+                    event: vec!["tick".to_string()],
+                    id: Some("x".to_string())
+                },
+                Timer::Cancel("x".to_string()),
+            ]
+        );
+        assert_eq!(
+            refusals(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                        datamodel="ecmascript" initial="a">
+                    <state id="a">
+                        <onentry><cancel sendidexpr="'x'"/></onentry>
+                    </state>
+                </scxml>"#,
+                Options::default()
+            ),
+            [format!(
+                "the <onentry> of state `a`: {}",
+                Construct::Cancel("a sendidexpr")
+            )]
         );
     }
 
@@ -7222,31 +7888,31 @@ mod tests {
     </scxml>"#;
 
     /// docs/adr/0156, D17: a lease of uint64 data re-armed under its id has its
-    /// model, each uint64 held to its width, and the `<cancel>` of it is the
-    /// one refusal, by its element. Turns red if a uint64 is refused or held
-    /// to another width, a send with an id is refused, the re-armed send loses
-    /// its delay, or the `<cancel>` is dropped in silence.
+    /// model, each uint64 held to its width, each send pending under the id
+    /// `lease`, and the `<cancel>` of it a timer of that id. Turns red if a
+    /// uint64 is refused or held to another width, a send loses its id or its
+    /// delay, or the `<cancel>` is refused or dropped.
     #[test]
-    fn a_lease_rearmed_under_its_id_has_its_model_and_its_cancel_is_refused() {
-        assert_eq!(
-            refusals(LEASE, Options::default()),
-            [format!(
-                "transition 3 of state `open`: {}",
-                Construct::Action("cancel".to_string())
-            )]
-        );
-        let rearmed = LEASE.replace(r#"<cancel sendid="lease"/>"#, "");
-        let text = written(&rearmed, Options::default());
+    fn a_lease_rearmed_under_its_id_and_its_cancel_have_their_model() {
+        let lease = "<<108, 101, 97, 115, 101>>";
+        let text = written(LEASE, Options::default());
         for expected in [
-            "block = \"onentry open\" -> SentLater(data, Variant(\"Ev_lease_2echeck\", UNIT))",
-            "Add(\"uint64\", data.heard, 1)",
-            "cond = \"heard !== armed\" -> Holds((data.heard # data.armed))",
-            "Then(Unchanged([data EXCEPT !.armed = data.heard]), LAMBDA DocThen",
-            ": SentLater(DocThen",
-            "DocDataOK(d) == InWidth(\"uint64\", d.heard) /\\ InWidth(\"uint64\", d.armed)",
+            format!(
+                "block = \"onentry open\" -> SentLater(data, \
+                 Variant(\"Ev_lease_2echeck\", UNIT), Present({lease}))"
+            ),
+            "Add(\"uint64\", data.heard, 1)".to_string(),
+            "cond = \"heard !== armed\" -> Holds((data.heard # data.armed))".to_string(),
+            "Then(Unchanged([data EXCEPT !.armed = data.heard]), LAMBDA DocThen".to_string(),
+            ": SentLater(DocThen".to_string(),
+            format!("Variant(\"Ev_lease_2echeck\", UNIT), Present({lease})))"),
+            format!("block = \"states.open.transitions[3]\" -> Cancelled(data, {lease})"),
+            "DocDataOK(d) == InWidth(\"uint64\", d.heard) /\\ InWidth(\"uint64\", d.armed)"
+                .to_string(),
         ] {
-            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
+        assert!(!text.contains("IdPrefix"), "{text}");
     }
 
     /// docs/adr/0156, D17, over the fixture every lane runs: a map the
