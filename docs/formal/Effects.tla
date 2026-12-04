@@ -127,23 +127,39 @@ FreeMark(armed, now) ==
         Past(n, p) == IF \E i \in DOMAIN held : held[i].mark = n THEN n + 1 ELSE n
     IN ApaFoldSeqLeft(Past, 1, held)
 
+\* The sends pending after the timer t ran on the sends pending now: a Delay
+\* appends its send under FreeMark of armed and of now; a Cancel removes
+\* every send pending of its id, and of an id no send holds removes none.
+\* @type: (Seq($pending), $timer, Seq($pending)) => Seq($pending);
+TimerRan(now, t, armed) ==
+    IF VariantTag(t) = "Delay"
+    THEN LET made == VariantGetUnsafe("Delay", t)
+         IN Append(now, [event |-> made.event, id |-> made.id, mark |-> FreeMark(armed, now)])
+    ELSE LET gone == Variant("Present", VariantGetUnsafe("Cancel", t))
+             \* @type: (Seq($pending), $pending) => Seq($pending);
+             Keep(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
+         IN ApaFoldSeqLeft(Keep, <<>>, now)
+
 \* The sends pending after the timers of a block ran, in the order set, on
-\* the sends pending before it: a Delay appends its send under FreeMark of
-\* armed and of the sends pending at that point; a Cancel removes every
-\* send pending of its id, and of an id no send holds removes none.
+\* the sends pending before it (TimerRan), armed the sends pending when the
+\* step began.
 \* @type: (Seq($pending), Seq($timer), Seq($pending)) => Seq($pending);
 Timed(pending, timers, armed) ==
     LET \* @type: (Seq($pending), $timer) => Seq($pending);
-        RunTimer(now, t) ==
-            IF VariantTag(t) = "Delay"
-            THEN LET made == VariantGetUnsafe("Delay", t)
-                 IN Append(now, [event |-> made.event, id |-> made.id,
-                                 mark |-> FreeMark(armed, now)])
-            ELSE LET gone == Variant("Present", VariantGetUnsafe("Cancel", t))
-                     \* @type: (Seq($pending), $pending) => Seq($pending);
-                     Keep(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
-                 IN ApaFoldSeqLeft(Keep, <<>>, now)
+        RunTimer(now, t) == TimerRan(now, t, armed)
     IN ApaFoldSeqLeft(RunTimer, pending, timers)
+
+\* The most sends pending at any point while the timers ran on pending
+\* (Timed): what a scheduler of fixed capacity must hold. A cancel that
+\* frees a place before a send takes it leaves room a count of the sends
+\* alone would not.
+\* @type: (Seq($pending), Seq($timer), Seq($pending)) => Int;
+TimedPeak(pending, timers, armed) ==
+    LET \* @type: ({now: Seq($pending), peak: Int}, $timer) => {now: Seq($pending), peak: Int};
+        RunTimer(acc, t) ==
+            LET next == TimerRan(acc.now, t, armed)
+            IN [now |-> next, peak |-> IF Len(next) > acc.peak THEN Len(next) ELSE acc.peak]
+    IN ApaFoldSeqLeft(RunTimer, [now |-> pending, peak |-> Len(pending)], timers).peak
 
 \* The id the machine gives a send that names none of its own and has an
 \* idlocation: prefix, which no text the document writes begins with,

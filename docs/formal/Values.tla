@@ -258,16 +258,24 @@ IsDurationRead(t, unitNamed) ==
 \* @type: Seq(Int) => Bool;
 IsDuration(t) == IsDurationRead(t, TRUE)
 
-\* The decimal digits of the natural number n, at most ten of them, as the
-\* code points of a text: what a generated send id ends with
-\* (Effects.tla's FreshId).
+\* The decimal digits of the natural number n, at most twenty of them (every
+\* number below 2^64), as the code points of a text: what a generated send
+\* id ends with (Effects.tla's FreshId), and what a count joined to its unit
+\* spells (CountIsTime).
 \* @type: Int => Seq(Int);
 DecimalText(n) ==
     LET \* @type: ({rest: Int, text: Seq(Int)}, Int) => {rest: Int, text: Seq(Int)};
         Digit(acc, i) ==
             IF acc.rest = 0 /\ i > 1 THEN acc
             ELSE [rest |-> acc.rest \div 10, text |-> <<48 + acc.rest % 10>> \o acc.text]
-    IN Repeat(Digit, 10, [rest |-> n, text |-> <<>>]).text
+    IN Repeat(Digit, 20, [rest |-> n, text |-> <<>>]).text
+
+\* Whether the integer n joined to the unit text unit, a delayexpr written
+\* `n + 'ms'` (docs/adr/0134, decision 1), is a time: the text the join
+\* spells, the decimal digits of n and then the unit, read as every lane
+\* reads it. A negative count spells a minus sign first, which is no time.
+\* @type: (Int, Seq(Int)) => Bool;
+CountIsTime(n, unit) == n >= 0 /\ IsDuration(DecimalText(n) \o unit)
 
 \* The predicate of a byte string bytes[n].
 \* @type: (Seq(Int), Int) => Bool;
