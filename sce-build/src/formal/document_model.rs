@@ -40,7 +40,7 @@ use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::model::{Action, Datamodel, SCXMLModel};
+use crate::model::{Action, Datamodel, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
 use super::document_flat;
@@ -282,9 +282,23 @@ pub enum Construct {
     DoneData,
     /// An `<sce:on-sample>` block.
     OnSample,
-    /// A `<datamodel>` inside a state, whose place in the order the data are
-    /// bound in the model does not know.
-    StateDatamodel,
+    /// An id declared by two `<data>`, of the root's `<datamodel>` and a
+    /// state's or of two states': the model binds every `<data>` of every
+    /// `<datamodel>` in document order, each a field of the one datamodel
+    /// (docs/adr/0156, D17).
+    StateDatamodel(String),
+    /// A `float32` or `float64` value or operation: neither checker holds a
+    /// binary floating number (docs/adr/0156, D17).
+    Real,
+    /// A decimal (docs/adr/0162), which its own step translates.
+    Decimal,
+    /// A variable that holds the value of a view (docs/adr/0151), which its
+    /// own step translates.
+    View(String),
+    /// A host-run `<invoke>` whose completion data the exploration does not
+    /// name (docs/adr/0156, D17): its completion arrives with no value the
+    /// model could give it.
+    HostAnswer(String),
     /// A state id holding a `.`: Appendix D names a done event by the id as
     /// one token, and a descriptor of it would be split into several.
     DottedStateId(String),
@@ -359,7 +373,28 @@ impl fmt::Display for Construct {
             Construct::Invoke => f.write_str("an <invoke>: the model runs one session"),
             Construct::DoneData => f.write_str("a <donedata>: the model's events carry no data"),
             Construct::OnSample => f.write_str("an <sce:on-sample> block"),
-            Construct::StateDatamodel => f.write_str("a <datamodel> inside a state"),
+            Construct::StateDatamodel(id) => write!(
+                f,
+                "the id `{id}` is declared by two <data>, and the model binds every <data> of \
+                 every <datamodel> as a field of one datamodel"
+            ),
+            Construct::Real => f.write_str(
+                "a float32 or float64 value or operation: neither checker holds a binary \
+                 floating number (docs/adr/0156, D17)",
+            ),
+            Construct::Decimal => f.write_str(
+                "a decimal, which no translation writes before docs/adr/0162's own step",
+            ),
+            Construct::View(id) => write!(
+                f,
+                "`{id}` holds the value of a view, which no translation writes before \
+                 docs/adr/0151's own step"
+            ),
+            Construct::HostAnswer(id) => write!(
+                f,
+                "the host-run <invoke> `{id}` completes with data the exploration does not \
+                 name (docs/adr/0156, D17)"
+            ),
             Construct::DottedStateId(id) => write!(
                 f,
                 "the state id `{id}` holds a `.`, and Appendix D names a done event by the id \
@@ -1239,20 +1274,49 @@ impl<'m> Writer<'m> {
                 self.refuse(place.clone(), Construct::DoneData);
             }
             if !state.on_sample_blocks.is_empty() {
-                self.refuse(place.clone(), Construct::OnSample);
-            }
-            if !state.datamodel.is_empty() {
-                self.refuse(place, Construct::StateDatamodel);
+                self.refuse(place, Construct::OnSample);
             }
         }
     }
 
-    /// The document's `<data>`, each with the type of the literal it starts
-    /// as, and `DocData0`.
-    fn data(&mut self) -> String {
+    /// Every `<data>` of the document in document order (docs/adr/0156, D17):
+    /// the root's `<datamodel>`, then each state's, the states in the order
+    /// the tables number them, which is document order. Each is bound when the
+    /// session starts, under early binding, as a field of the one datamodel.
+    fn declared(&self) -> Vec<&'m Variable> {
         let model = self.model;
+        let mut declared: Vec<&'m Variable> = model.variables.iter().collect();
+        for row in &self.tables.states {
+            if let Some(state) = model.states.get(&row.id) {
+                declared.extend(state.datamodel.iter());
+            }
+        }
+        declared
+    }
+
+    /// [`Self::declared`], each id once: an id declared by a second `<data>` is
+    /// refused there by name, since one datamodel holds one field of it.
+    fn bound(&mut self) -> Vec<&'m Variable> {
+        let mut seen = BTreeSet::new();
+        let mut bound = Vec::new();
+        for variable in self.declared() {
+            if seen.insert(variable.id.as_str()) {
+                bound.push(variable);
+            } else {
+                self.refuse(
+                    format!("the <data> `{}`", variable.id),
+                    Construct::StateDatamodel(variable.id.clone()),
+                );
+            }
+        }
+        bound
+    }
+
+    /// The document's `<data>` of every `<datamodel>` ([`Self::bound`]), each
+    /// with the type of the literal it starts as, and `DocData0`.
+    fn data(&mut self) -> String {
         let mut fields = Vec::new();
-        for variable in &model.variables {
+        for variable in self.bound() {
             let place = format!("the <data> `{}`", variable.id);
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
@@ -3286,6 +3350,99 @@ mod tests {
             "transition 1 of state `a`: `true`: assigns a boolean to k, which is an integer",
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
+    const NESTED_DATA: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+            datamodel="ecmascript" initial="s0">
+        <datamodel><data id="a" expr="1"/></datamodel>
+        <state id="s0">
+            <datamodel><data id="c" expr="3"/></datamodel>
+            <transition event="go" cond="b == 2" target="s1"><assign location="c" expr="a + b"/></transition>
+        </state>
+        <state id="s1">
+            <datamodel><data id="b" expr="2"/></datamodel>
+        </state>
+    </scxml>"#;
+
+    /// docs/adr/0156, D17: every `<data>` of every `<datamodel>` is bound when
+    /// the session starts, in document order, the root's first, so a state's
+    /// variable is a field of the one datamodel from the first step and is
+    /// read anywhere. Turns red if a state's `<datamodel>` is refused
+    /// (`Construct::StateDatamodel` as a whole), dropped, or bound out of
+    /// document order (`Writer::declared`).
+    #[test]
+    fn a_states_datamodel_is_bound_with_the_roots_in_document_order() {
+        let text = written(NESTED_DATA, Options::default());
+        for expected in [
+            "@typeAlias: data = {a: Int, c: Int, b: Int};",
+            "DocData0 == [a |-> 1, c |-> 3, b |-> 2]",
+            "CASE cond = \"b == 2\" -> Holds(data.b = 2)",
+            "Effect([data EXCEPT !.c = data.a + data.b], <<>>, <<>>, <<>>, <<>>)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: an id declared by two `<data>` has no one field of
+    /// the datamodel, and is refused by name where it is declared again.
+    /// Turns red if the second declaration is dropped in silence or bound as
+    /// the first's (`Writer::bound`).
+    #[test]
+    fn an_id_declared_by_two_datamodels_is_refused_by_name() {
+        let mut model = model_of(NESTED_DATA);
+        let again = model.variables[0].clone();
+        model
+            .states
+            .get_mut("s1")
+            .expect("the state s1")
+            .datamodel
+            .push(again);
+        let found = match write(&model, "doc.scxml", Options::default()) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the id refused, got {other:?}"),
+        };
+        assert_eq!(
+            found,
+            [format!(
+                "the <data> `a`: {}",
+                Construct::StateDatamodel("a".to_string())
+            )]
+        );
+    }
+
+    /// docs/adr/0156, D17: each refusal of D17's table joins the closed list
+    /// with a message of its own. Turns red if one is written as another's, or
+    /// loses the record that lifts it.
+    #[test]
+    fn each_refusal_of_d17_names_its_construct() {
+        for (construct, expected) in [
+            (
+                Construct::StateDatamodel("n".to_string()),
+                "the id `n` is declared by two <data>, and the model binds every <data> of \
+                 every <datamodel> as a field of one datamodel",
+            ),
+            (
+                Construct::Real,
+                "a float32 or float64 value or operation: neither checker holds a binary \
+                 floating number (docs/adr/0156, D17)",
+            ),
+            (
+                Construct::Decimal,
+                "a decimal, which no translation writes before docs/adr/0162's own step",
+            ),
+            (
+                Construct::View("v".to_string()),
+                "`v` holds the value of a view, which no translation writes before \
+                 docs/adr/0151's own step",
+            ),
+            (
+                Construct::HostAnswer("r".to_string()),
+                "the host-run <invoke> `r` completes with data the exploration does not name \
+                 (docs/adr/0156, D17)",
+            ),
+        ] {
+            assert_eq!(construct.to_string(), expected);
         }
     }
 
