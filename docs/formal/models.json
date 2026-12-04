@@ -1402,6 +1402,12 @@
           "expect": "violates",
           "invariant": "BlockContract",
           "without": "FailureEndsBlock"
+        },
+        {
+          "config": "EffectsLaws_timers_without_failure_ending.cfg",
+          "expect": "violates",
+          "invariant": "TimerContract",
+          "without": "FailureEndsBlock"
         }
       ]
     },

@@ -76,8 +76,9 @@ PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n]
 \* keeps the others in their order; a send cancelled and made again in one
 \* step takes a mark no send pending as the step began holds; the most
 \* sends pending at once counts a place a cancel freed before a send took
-\* it once; a generated id is the least one nothing holds; and a count
-\* joined to its unit is a time where it is not negative.
+\* it once; a generated id is the least one nothing holds; a count joined
+\* to its unit is a time where it is not negative; and a send after a
+\* statement that failed is not made, the failure ending its block.
 TimerContract ==
     LET once == <<PendingOf("e", IdA, 1)>>
         three == <<PendingOf("e", IdA, 1), PendingOf("f", IdB, 2), PendingOf("g", IdA, 3)>>
@@ -108,5 +109,6 @@ TimerContract ==
        /\ CountIsTime(0, <<115>>)
        /\ ~CountIsTime(-1, <<109, 115>>)
        /\ ~CountIsTime(5, <<104>>)
+       /\ Then(Failed(d, <<Error>>), LAMBDA e : SentLater(e, "e", Absent)).timers = <<>>
 
 =============================================================================
