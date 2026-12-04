@@ -13544,11 +13544,6 @@ fn worker_shared_state_layer_tag(
     }
 }
 
-/// Stable `actual`-field synthesis for [`WorkerSharedStateReason`]:
-/// layer 1 surfaces the offending `<sce:import as="X" src="Y" kind="worker"/>`
-/// pair; layer 2 surfaces the `element.attr="value"` triple. Used by
-/// the payload builder so the wire format carries the most specific
-/// fragment the diagnostic could quote.
 /// The token a shared-state refusal is about, as the document writes it: the
 /// alias of the forbidden import, or the value of the foreign attribute. The
 /// record's `actual` (SCE_ERROR_CONTRACT.md §2.1); the element SCE describes
