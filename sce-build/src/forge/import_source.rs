@@ -33,7 +33,7 @@ use crate::DocumentLabel;
 /// reference that names it wrote: its `src`, and the arguments an import
 /// passes a generic document (docs/adr/0166, D3), none for a reference by
 /// `src` alone.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ImportSource {
     pub path: PathBuf,
     pub content: String,
@@ -200,7 +200,7 @@ pub const TYPE_SCOPE: &str = "type_scope";
 
 /// The document a reference names, read and parsed: what [`imported`]
 /// answers.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Imported {
     /// The document as it was read, and the reference that names it.
     pub source: ImportSource,
@@ -509,7 +509,7 @@ pub fn type_scope(imports: &[ForgeImport], base_dir: &Path) -> TypeScope {
 }
 
 /// What one walk of a statechart's imports reads ([`imported_types`]).
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ImportedTypes {
     /// The scope the statechart's types are read in ([`type_scope`]).
     pub scope: TypeScope,

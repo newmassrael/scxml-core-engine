@@ -37,12 +37,27 @@
 //! The facts are kept per thread, as the inputs they are verified against are, for the life of the
 //! thread, one table per kind of fact, and a table is cleared when it holds [`ENTRIES`] values.
 //! `crate::timings` counts each kind's computations and reuses for a run that asks.
+//!
+//! **Verifying.** A fact is a function of its key and its reads, so a value given again is the
+//! value computing it again would give, unless the computation read an input no accessor records.
+//! A process run with [`VERIFY`] set to `1` checks that on every ask it answers from a kept
+//! value: it computes the fact again, apart from the run ([`apart`]), and compares the two by
+//! their structural rendering, refusing the run with the kind and the key named when they differ.
+//! This is the check of a verifying trace (Mokhov, Mitchell and Peyton Jones, "Build systems à la
+//! carte", ICFP 2018): the task run again against the store, its dependencies fetched as any
+//! fetch is, and its result compared with the one recorded. A fact asked by the computation made
+//! again is asked as any fact is, and verified as well where it is given again, so the innermost
+//! fact that read the input is the one named. The run otherwise goes as one that does not verify:
+//! the value given and the reads replayed are the kept ones, and `crate::timings` counts the hit
+//! as a reuse.
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Debug;
 use std::hash::Hash;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use sha2::{Digest as _, Sha256};
@@ -244,15 +259,18 @@ thread_local! {
 /// when it is a value. A refusal is answered as `compute` made it and is not kept.
 ///
 /// `compute` is the fact's whole definition: it reads its inputs only through the accessors
-/// that record them, and it may ask other facts, whose reads it makes its own.
+/// that record them, and it may ask other facts, whose reads it makes its own. A process that
+/// verifies ([`verifying`]) computes a kept value again before it gives it, and refuses the run
+/// when the two differ (docs/adr/0189, D4); the key and the value are rendered (`Debug`) only
+/// then.
 pub fn get<K, V, E>(
     kind: &'static str,
     key: K,
     compute: impl FnOnce() -> Result<V, E>,
 ) -> Result<V, E>
 where
-    K: Hash + Eq + 'static,
-    V: Clone + 'static,
+    K: Hash + Eq + Debug + 'static,
+    V: Clone + Debug + 'static,
 {
     let slot: Slot = (kind, TypeId::of::<Table<K, V>>());
     let kept = TABLES.with(|tables| {
@@ -265,6 +283,9 @@ where
     });
     if let Some((value, reads)) = kept {
         if reads.hold() {
+            if verifying() {
+                verify(kind, &key, &value, compute);
+            }
             reads.replay();
             crate::timings::reused(kind);
             return Ok(value);
@@ -297,6 +318,104 @@ where
     Ok(value)
 }
 
+/// The variable whose value `1` makes a process verify every fact it gives again
+/// (docs/adr/0189, D4): `SCE_QUERY_VERIFY=1`.
+pub const VERIFY: &str = "SCE_QUERY_VERIFY";
+
+thread_local! {
+    /// Whether this thread verifies, where it has been told apart from its process: the tests of
+    /// this module tell one thread both ways. `None` leaves it to [`VERIFY`].
+    static VERIFYING_HERE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Whether this process verifies every fact it gives again (docs/adr/0189, D4): [`VERIFY`] set
+/// to `1` in its environment, read once, as the mode of the whole run. The mode is not an input
+/// of any fact: a fact is the same value either way, which is what the mode checks.
+pub fn verifying() -> bool {
+    VERIFYING_HERE.with(Cell::get).unwrap_or_else(|| {
+        static FROM_ENVIRONMENT: OnceLock<bool> = OnceLock::new();
+        *FROM_ENVIRONMENT.get_or_init(|| std::env::var(VERIFY).is_ok_and(|value| value == "1"))
+    })
+}
+
+/// Refuse the run when computing the fact of kind `kind` for `key` again does not give `kept`,
+/// the value about to be given again (docs/adr/0189, D4): the computation read an input that no
+/// accessor records, so the reads kept with the value held while that input moved. A computation
+/// refused now where it gave a value then is refused for the same reason.
+///
+/// The two values are compared by their structural rendering (`Debug`), which every kept value
+/// has, and which names where they first part. The computation is made [`apart`] from the run.
+fn verify<K, V, E>(kind: &str, key: &K, kept: &V, compute: impl FnOnce() -> Result<V, E>)
+where
+    K: Debug,
+    V: Debug,
+{
+    let parted = match apart(compute) {
+        Ok(again) => parting(&format!("{kept:#?}"), &format!("{again:#?}")),
+        Err(_) => Some("computed again, it is refused".to_string()),
+    };
+    if let Some(parted) = parted {
+        let key = shortened(&format!("{key:?}"));
+        panic!(
+            "the fact `{kind}` for the key `{key}` was about to be given again, and computing it \
+             again does not give it: it reads an input that no accessor records \
+             (docs/adr/0189, D1 and D4; {VERIFY}=1 asked every fact given again to be computed \
+             again); {parted}"
+        );
+    }
+}
+
+/// What `body` returns, made apart from the run: with no recording of the run's open around it,
+/// so the reads it makes are kept by none of them, and with `crate::timings` recording nothing of
+/// it, so a run that verifies counts what a run that does not counts. What it reads is still
+/// read: a named bound it resolves is noted as declared and taken (`crate::limits`), as the
+/// replay of the kept reads notes it too.
+fn apart<T>(body: impl FnOnce() -> T) -> T {
+    /// The recordings the run had open, put back when the body ends, by a return or a panic.
+    struct Reopen(Vec<Recording>);
+    impl Drop for Reopen {
+        fn drop(&mut self) {
+            let open = std::mem::take(&mut self.0);
+            OPEN.with(|stack| *stack.borrow_mut() = open);
+        }
+    }
+    let _reopen = Reopen(OPEN.with(RefCell::take));
+    crate::timings::unrecorded(body)
+}
+
+/// Where two renderings of a value first part, or `None` when they are one.
+fn parting(kept: &str, again: &str) -> Option<String> {
+    if kept == again {
+        return None;
+    }
+    let mut kept_lines = kept.lines();
+    let mut again_lines = again.lines();
+    let mut line = 1usize;
+    loop {
+        match (kept_lines.next(), again_lines.next()) {
+            (Some(was), Some(is)) if was == is => line += 1,
+            (was, is) => {
+                return Some(format!(
+                    "line {line} of its rendering was `{}` and is `{}`",
+                    shortened(was.unwrap_or_default().trim()),
+                    shortened(is.unwrap_or_default().trim()),
+                ))
+            }
+        }
+    }
+}
+
+/// The most characters of a key or of a line of a rendering a refusal shows.
+const SHOWN: usize = 160;
+
+/// `text`, cut after [`SHOWN`] characters.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(SHOWN) {
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+        None => text.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,13 +427,45 @@ mod tests {
     use std::convert::Infallible;
     use std::path::Path;
 
+    /// `body` with this thread verifying or not, as [`VERIFY`] sets a process, and told as it was
+    /// when the body ends.
+    fn verifying_as<T>(on: bool, body: impl FnOnce() -> T) -> T {
+        struct Told(Option<bool>);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                VERIFYING_HERE.with(|here| here.set(self.0));
+            }
+        }
+        let _told = Told(VERIFYING_HERE.with(|here| here.replace(Some(on))));
+        body()
+    }
+
     /// The fact of `kind` for `key`, of a computation that is never refused.
-    fn ask<K, V>(kind: &'static str, key: K, compute: impl FnOnce() -> V) -> V
+    fn fact<K, V>(kind: &'static str, key: K, compute: impl FnOnce() -> V) -> V
     where
-        K: Hash + Eq + 'static,
-        V: Clone + 'static,
+        K: Hash + Eq + Debug + 'static,
+        V: Clone + Debug + 'static,
     {
         get(kind, key, || Ok::<V, Infallible>(compute())).unwrap_or_else(|never| match never {})
+    }
+
+    /// [`fact`], as a run that does not verify asks it: what the counts of computations in the
+    /// tests below are counts of, whatever the environment of the test run sets.
+    fn ask<K, V>(kind: &'static str, key: K, compute: impl FnOnce() -> V) -> V
+    where
+        K: Hash + Eq + Debug + 'static,
+        V: Clone + Debug + 'static,
+    {
+        verifying_as(false, || fact(kind, key, compute))
+    }
+
+    /// [`fact`], as a run with [`VERIFY`] set to `1` asks it.
+    fn verified<K, V>(kind: &'static str, key: K, compute: impl FnOnce() -> V) -> V
+    where
+        K: Hash + Eq + Debug + 'static,
+        V: Clone + Debug + 'static,
+    {
+        verifying_as(true, || fact(kind, key, compute))
     }
 
     /// The text of `path`, as a fact, counting each computation in `computed`.
@@ -582,6 +733,140 @@ mod tests {
             computed.get(),
             2,
             "a full table is cleared when the next value is kept"
+        );
+    }
+
+    /// Turns red if a run that verifies gives a kept fact without computing it again, or makes
+    /// the reads of that computation in the run's recordings: the fact asked around it would
+    /// then keep a read the run did not make (here `hall`, which only the computation made again
+    /// reads), and a run that verifies would keep other facts than a run that does not.
+    #[test]
+    fn a_verified_fact_is_computed_again_apart_and_given_as_kept() {
+        let _scope = limits::scope(&Limits::none());
+        let computed = Cell::new(0);
+        let read = || {
+            verified("test-verify-apart", 0u8, || {
+                computed.set(computed.get() + 1);
+                // Which name is read is chosen by an input no accessor records; both are written
+                // 1, so the value is one value either way.
+                if computed.get() == 1 {
+                    limits::resolve("room", 1)
+                } else {
+                    limits::resolve("hall", 1)
+                }
+            })
+        };
+        assert_eq!(read(), 1);
+        let (value, reads) = reads_of(read);
+        assert_eq!(value, 1);
+        assert_eq!(computed.get(), 2, "computed again to be verified");
+        assert_eq!(
+            reads.as_slice(),
+            [Read::Limit {
+                name: "room".to_string(),
+                written: 1,
+                value: 1,
+            }],
+            "the kept reads are made, not those of the computation made again"
+        );
+    }
+
+    /// Turns red if a run that verifies gives again a fact whose value moved with an input no
+    /// accessor records (docs/adr/0189, D4): the fault would be found later, as a wrong file, or
+    /// not at all.
+    #[test]
+    #[should_panic(expected = "the fact `test-verify-untracked` for the key `7`")]
+    fn a_fact_that_reads_an_untracked_input_refuses_a_run_that_verifies() {
+        let untracked = Cell::new(0u32);
+        let read = || {
+            verified("test-verify-untracked", 7u8, || {
+                untracked.set(untracked.get() + 1);
+                untracked.get()
+            })
+        };
+        assert_eq!(read(), 1);
+        read();
+    }
+
+    /// Turns red if a run that verifies gives again a value whose computation is now refused: the
+    /// refusal would never be reported.
+    #[test]
+    #[should_panic(expected = "computed again, it is refused")]
+    fn a_fact_refused_when_computed_again_refuses_a_run_that_verifies() {
+        let asked = Cell::new(0u32);
+        let read = || {
+            verifying_as(true, || {
+                get("test-verify-refused", 0u8, || {
+                    asked.set(asked.get() + 1);
+                    if asked.get() == 1 {
+                        Ok(1u8)
+                    } else {
+                        Err("refused")
+                    }
+                })
+            })
+        };
+        assert_eq!(read(), Ok(1));
+        let _ = read();
+    }
+
+    /// Turns red if the computation a run that verifies makes of a kept fact is counted as the
+    /// run's work (a fact given again would read as computed, and a fact that computation asks
+    /// as given again), if a kept value whose reads no longer hold stops being counted as a
+    /// computation (docs/adr/0189, D6), or if the report stops saying whether the run verified.
+    #[test]
+    fn a_run_that_verifies_counts_what_a_run_that_does_not_counts() {
+        let counted = |on: bool, outer: &'static str, inner: &'static str| {
+            let folder = tempfile::tempdir().expect("a temporary directory");
+            let file = folder.path().join("timings.jsonl");
+            verifying_as(on, || {
+                let _document =
+                    crate::timings::Document::start(file.to_string_lossy().into_owned(), "m.scxml");
+                let asked = || {
+                    fact(outer, 0u8, || {
+                        fact(inner, 0u8, || 1u32) + limits::resolve("room", 1)
+                    })
+                };
+                let _scope = limits::scope(&Limits::none());
+                assert_eq!(asked(), 2);
+                assert_eq!(asked(), 2);
+                let _moved = limits::scope(&Limits::parse(["room=5"]).unwrap());
+                assert_eq!(asked(), 6);
+            });
+            let written = std::fs::read_to_string(&file).expect("the report is written");
+            let report: serde_json::Value =
+                serde_json::from_str(written.trim_end()).expect("one JSON line");
+            assert_eq!(report["verified"], on);
+            report["queries"]
+                .as_array()
+                .expect("queries")
+                .iter()
+                .map(|query| {
+                    (
+                        query["kind"].as_str().unwrap().to_string(),
+                        query["computed"].as_u64().unwrap(),
+                        query["reused"].as_u64().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = |outer: &str, inner: &str| {
+            vec![
+                (inner.to_string(), 1u64, 1u64),
+                (outer.to_string(), 2u64, 1u64),
+            ]
+        };
+        assert_eq!(
+            counted(false, "test-count-outer", "test-count-inner"),
+            expected("test-count-outer", "test-count-inner")
+        );
+        assert_eq!(
+            counted(
+                true,
+                "test-count-outer-verified",
+                "test-count-inner-verified"
+            ),
+            expected("test-count-outer-verified", "test-count-inner-verified")
         );
     }
 }

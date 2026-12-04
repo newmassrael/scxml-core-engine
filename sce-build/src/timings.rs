@@ -23,7 +23,11 @@
 //! whichever phase asks for it, so its time is part of the phases' and is not
 //! added to the total a second time; and a fact computed inside another's
 //! computation is timed in both kinds. A fact whose kept value no longer held
-//! is counted as computed, as it was.
+//! is counted as computed, as it was. A run that verifies each fact it gives
+//! again (`SCE_QUERY_VERIFY=1`, docs/adr/0189, D4) says so, and counts what a
+//! run that does not counts: the computation made to check a fact is no
+//! computation of the run's ([`unrecorded`]), though its time is in the phase
+//! that asked.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -194,6 +198,23 @@ pub fn is_recording() -> bool {
     recording()
 }
 
+/// What `body` returns, with nothing it does recorded: the computation a run that verifies makes
+/// of a fact it gives again (`crate::query`, docs/adr/0189, D4) is a check, not the run's work, so
+/// a run that verifies counts what a run that does not counts. A phase or a fact timed around it
+/// still takes its time.
+pub(crate) fn unrecorded<T>(body: impl FnOnce() -> T) -> T {
+    /// The recording taken away, put back when the body ends, by a return or a panic.
+    struct Resume(Option<Recording>);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            let recording = self.0.take();
+            RECORDING.with(|r| *r.borrow_mut() = recording);
+        }
+    }
+    let _resume = Resume(RECORDING.with(RefCell::take));
+    body()
+}
+
 /// The most forge documents a report names by their parse time.
 const SLOWEST: usize = 10;
 
@@ -204,6 +225,10 @@ struct Report {
     kind: &'static str,
     document: String,
     total_ms: f64,
+    /// Whether the run verified every fact it gave again (`SCE_QUERY_VERIFY=1`,
+    /// [`crate::query::verifying`]): its times then hold each of those computations too, though
+    /// its counts are those of a run that does not verify.
+    verified: bool,
     phases: Vec<PhaseTime>,
     /// Each kind of fact, in the order first met.
     queries: Vec<QueryTime>,
@@ -249,6 +274,7 @@ impl Report {
             kind: "timings",
             document: document.to_string(),
             total_ms: ms(total),
+            verified: crate::query::verifying(),
             phases: recording
                 .phases
                 .iter()

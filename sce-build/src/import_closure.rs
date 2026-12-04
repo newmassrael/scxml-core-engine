@@ -193,7 +193,7 @@ impl WalkOptions<'_> {
 
 /// [`WalkOptions`], owned: what the fact [`CLOSURE`] is kept by beside the
 /// documents a walk starts from.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 struct OptionsKey {
     include_dirs: Vec<PathBuf>,
     input_root: Option<PathBuf>,
