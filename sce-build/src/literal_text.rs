@@ -74,7 +74,7 @@
 //! alone, correctly — `\{` is not how either is escaped. A value must
 //! therefore not be spliced into a format string at all; it belongs in an
 //! ARGUMENT, where this module's escaping is the whole of what it needs.
-//! [`crate::filters::escape_cpp_format`] exists for the sites that still
+//! `crate::filters::escape_cpp_format` exists for the sites that still
 //! splice, and is the stronger filter this door defers to when a template
 //! applies it.
 

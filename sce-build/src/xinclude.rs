@@ -78,7 +78,7 @@ pub const XINCLUDE_NS: &str = "http://www.w3.org/2001/XInclude";
 /// downstream consumer consuming the NDJSON diagnostic stream) to
 /// either fix the source document or fix the file layout without
 /// reading the crate source. The offending `<xi:include>` node's
-/// row and column are attached by [`expand`] via [`Located`], so
+/// row and column are attached by [`expand`] via [`crate::forge::error::Located`], so
 /// the variants themselves stay orthogonal to position.
 #[derive(Debug, thiserror::Error)]
 pub enum XIncludeError {

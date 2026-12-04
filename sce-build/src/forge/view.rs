@@ -5,7 +5,7 @@
 //! bounded keyed tables, read where its document is read into one typed plan,
 //! or a document of relations, the rewrites a viewer's relations are derived by.
 //!
-//! [`plan`] reads a view document, and every view it imports, into a
+//! [`plan()`] reads a view document, and every view it imports, into a
 //! [`ViewPlan`]: plain data a reference evaluator, the translator of a model and the
 //! lane that prints the maintenance circuit each take whole, none reading the
 //! document again, so none of them depends on code generation. Every refusal of
@@ -16,7 +16,7 @@
 //! expression the build does not prove total, and an aggregate its type may not
 //! hold. The parser holds the document to its shape first ([`crate::forge::parser`]).
 //!
-//! [`reference`] lowers a plan into the form of the reference evaluator,
+//! [`mod@reference`] lowers a plan into the form of the reference evaluator,
 //! `sce-view-reference` (D11), which `sce-codegen view eval` answers a view by,
 //! and whose rule, proved by Verus with T1 (D7), [`plan::ViewPlan::verify`]
 //! holds every plan to.

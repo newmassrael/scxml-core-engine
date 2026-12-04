@@ -132,7 +132,7 @@ fn first_non_ws(s: &str) -> Option<char> {
 /// `needs_script_engine` is not set here — it is derived for the whole
 /// model by [`crate::script_engine_analyzer`] at the end of parse.
 /// Every variable with a non-empty initializer contributes a
-/// [`crate::script_engine_analyzer::NeedsScriptEngineCause::DatamodelVariableInit`]
+/// [`crate::script_engine_analyzer::ScriptEngineCauseKind::DatamodelVariableInit`]
 /// cause, which is a superset of the non-literal case this function used
 /// to flag individually.
 ///
@@ -1132,6 +1132,7 @@ fn compute_scxml_base_path(scxml_path: &str) -> String {
 /// [`ForgeError`]: crate::forge::error::ForgeError
 /// [`ScxmlSemanticError::TopLevelScriptUnloaded`]: crate::scxml_semantic::ScxmlSemanticError::TopLevelScriptUnloaded
 /// [`ScxmlSemanticError::InitialStateUnknown`]: crate::scxml_semantic::ScxmlSemanticError::InitialStateUnknown
+/// [`ScxmlSemanticError::TransitionTargetUnknown`]: crate::scxml_semantic::ScxmlSemanticError::TransitionTargetUnknown
 /// [`ValidationError::DynamicFeatures`]: crate::forge::error::ValidationError::DynamicFeatures
 pub fn can_generate_static(
     model: &SCXMLModel,

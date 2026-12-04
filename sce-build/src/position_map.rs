@@ -284,7 +284,7 @@ impl PositionMap {
     /// Append an entry covering `[expanded_start, expanded_end)`.
     /// Callers must push entries in ascending `expanded_start`
     /// order and must ensure they form a contiguous cover of the
-    /// expanded document before calling [`lookup`].
+    /// expanded document before calling [`Self::lookup`].
     pub(crate) fn push_entry(
         &mut self,
         expanded_start: usize,
@@ -328,7 +328,7 @@ impl PositionMap {
     ///
     /// * Callers must invoke this in ascending `outer_start` order
     ///   and keep the resulting entries contiguous with prior
-    ///   entries — same rules as [`push_entry`].
+    ///   entries — same rules as [`Self::push_entry`].
     /// * `inner_end` must not exceed `inner`'s expanded length; a
     ///   range spilling past the inner document silently produces
     ///   fewer entries than expected (no-overlap entries are

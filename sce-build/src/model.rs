@@ -4863,7 +4863,7 @@ pub struct SCXMLModel {
     /// in-memory `parse_string` path (WASM), which has no sibling files
     /// to resolve — those keep the dynamic `_event.data` String
     /// baseline. Purely an in-memory analysis/codegen aid recomputable
-    /// from [`forge_imports`] + the sibling documents, so it is not
+    /// from [`Self::forge_imports`] + the sibling documents, so it is not
     /// serialized into the manifest.
     ///
     /// Each schema is held whole, every field in the one value type
@@ -5116,10 +5116,10 @@ pub struct SCXMLModel {
     /// kitchen-sink `events` set above, which also carries egress
     /// (`<send>`/`<raise>`) and engine-synthesized events. The
     /// reserved-family filter is SCE-owned (mirrors
-    /// [`crate::analyzer::add_system_events`]) so downstream tooling
+    /// `crate::analyzer::add_system_events`) so downstream tooling
     /// validates against one published set instead of re-deriving the
     /// platform-event taxonomy. Populated in
-    /// [`crate::analyzer::compute_external_ingress_events`].
+    /// `crate::analyzer::compute_external_ingress_events`.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub external_ingress_events: BTreeSet<String>,
     /// Derived per-event typed-inject seam set: the event descriptors for
@@ -5144,7 +5144,7 @@ pub struct SCXMLModel {
     /// are resolved from the published `to_snake_case` / `to_event_variant`
     /// filters, NOT carried in this IR, so backend naming never leaks into
     /// the cross-language contract. Populated in
-    /// [`crate::analyzer::compute_typed_inject_events`] from the same
+    /// `crate::analyzer::compute_typed_inject_events` from the same
     /// [`crate::forge::event_schema_check::select_native_typed_guards`]
     /// selection the codegen payload builders consume.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -5181,7 +5181,7 @@ pub struct SCXMLModel {
     /// like any outside event (§scxml-6.2.4), so it stays a member: the
     /// machine cannot tell its own delivery from another's. A strict
     /// subset of [`Self::external_ingress_events`]. Populated last in
-    /// [`crate::analyzer::compute_externally_drivable_events`] (after
+    /// `crate::analyzer::compute_externally_drivable_events` (after
     /// prefix-matching, so `events` is final). Consumer-agnostic
     /// structural fact; the Rust backend surfaces it as the
     /// `{Machine}Event::EXTERNALLY_DRIVABLE_EVENTS` associated const.
@@ -5214,7 +5214,7 @@ pub struct SCXMLModel {
     /// SCE Protocol-Synthesis RFC §synth-5-E sample-callback codegen wire-up —
     /// sorted set of every `link` name referenced by any state's
     /// `<sce:on-sample link="X" .../>` block. Derived in
-    /// [`crate::analyzer::analyze_model_features`] as the union over
+    /// `crate::analyzer::analyze_model_features` as the union over
     /// `state.on_sample_blocks`. Empty when the machine has no sample
     /// subscriptions (the common case); non-empty drives the Rust
     /// state_machine template's `deliver_link_X_sample` method
@@ -5447,7 +5447,7 @@ pub struct SCXMLModel {
     /// for it. The backends with a heap carry the payload in the entry's
     /// variant and need no flag.
     ///
-    /// Derived in [`crate::analyzer::analyze_action`], beside
+    /// Derived in `crate::analyzer::analyze_action`, beside
     /// [`Self::needs_event_scheduler`], from the same `<send>`.
     #[serde(default)]
     pub has_delayed_send_payload: bool,
@@ -5478,7 +5478,7 @@ pub struct SCXMLModel {
     /// document emits the zero-size `ElidedSendId` (the no_std scheduler ring
     /// sheds its per-entry `send_id` string), a cancelling one emits the
     /// load-bearing `SceString`. Set in
-    /// [`crate::analyzer::analyze_action`] from the same `<cancel>` walk that
+    /// `crate::analyzer::analyze_action` from the same `<cancel>` walk that
     /// flags `needs_event_scheduler`.
     pub uses_cancel: bool,
     pub uses_in_predicate: bool,
@@ -5526,7 +5526,7 @@ pub struct SCXMLModel {
     /// pushed to [`Self::global_scripts`] — its contents are unknown —
     /// so this is the only trace that the document carries executable
     /// script. [`crate::script_engine_analyzer`] reads it as the
-    /// [`crate::script_engine_analyzer::NeedsScriptEngineCause::UnresolvedExternalScript`]
+    /// [`crate::script_engine_analyzer::ScriptEngineCauseKind::UnresolvedExternalScript`]
     /// cause. Not serialised: template consumers read `global_scripts`
     /// (which is empty in this case) and `needs_script_engine`.
     #[serde(skip)]
@@ -5818,7 +5818,7 @@ pub struct SCXMLModel {
     /// [`crate::analyzer::analyze`] to compute
     /// [`Self::needs_parent_template`] and by `actions/send.jinja2` to
     /// route `<send target="#_parent">` through
-    /// [`StaticExecutionEngine::performMeshSend`] instead of the
+    /// `StaticExecutionEngine::performMeshSend` instead of the
     /// local `parent_` pointer path. `ChildSessionAdapter<Engine>`
     /// (§9.6 child session lifecycle) default-constructs the engine,
     /// which requires the non-templated shape whenever a machine is
@@ -5847,7 +5847,7 @@ pub struct SCXMLModel {
     /// [`crate::inject_partition_context_for`] from `deploy.yaml`.
     ///
     /// The flag drives only the codegen-side observability gate
-    /// [`crate::generator::reject_liveliness_without_handler`]
+    /// `crate::generator::reject_liveliness_without_handler`
     /// (`feedback_silently_broken_hooks`): a machine declaring
     /// `liveliness:` without an `error.communication` handler in its
     /// SCXML is rejected at codegen because the row 8 `PEER_PARTITIONED`

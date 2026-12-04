@@ -578,7 +578,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
     write_meeting(documents, &[])
 }
 
-/// The module of `documents`' properties as [`write`] writes it, with the
+/// The module of `documents`' properties as [`write()`] writes it, with the
 /// history variable `met` keeping each kind of goal of `met` where it names
 /// any (docs/adr/0156, D16): the module paths are chosen over.
 pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesModule, FormalError> {

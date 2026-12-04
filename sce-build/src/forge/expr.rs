@@ -3111,7 +3111,7 @@ pub(crate) fn slot_admits(slot: InferredType, got: InferredType) -> bool {
 }
 
 /// The refusal of a call to an imported algorithm whose signature has a
-/// slot the caller cannot fill (`slot` names it: "returns list<int64>",
+/// slot the caller cannot fill (`slot` names it: "returns `list<int64>`",
 /// "takes record:Hlc `a`", "returns union:Shape"), under either form — an
 /// expression's `days(n)` or a `<sce:call target="days">`, from where no such
 /// call is admitted. A list crosses only the host boundary; a record the host
@@ -4379,7 +4379,7 @@ fn reject_policy_violating_tokens(
 /// what failed.
 ///
 /// It is the lexical shadow of the AST-level
-/// [`crate::forge::event_schema_check::cond_references_event_data`], and
+/// `crate::forge::event_schema_check::cond_references_event_data`, and
 /// the two cannot disagree on any expression that parses: a
 /// `_event.data` member access in the AST implies these tokens, and these
 /// tokens in a parseable expression imply that access. Matching on tokens
@@ -4680,8 +4680,9 @@ pub(crate) enum ExprKind {
         /// which Rust and C11 spell. Written by [`infer_types`] with `fails`.
         into_destination: bool,
         /// The storage the caller holds for the call and hands it after the
-        /// arguments it is written with ([`FuncSig::storage`], docs/adr/0082), as
-        /// the backend spells a pointer to it. Written by [`infer_types`] with
+        /// arguments it is written with
+        /// ([`crate::forge::types::FuncSig::storage`], docs/adr/0082), as the
+        /// backend spells a pointer to it. Written by [`infer_types`] with
         /// `fails`.
         storage: Option<String>,
     },

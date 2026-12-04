@@ -224,7 +224,7 @@ fn limits_of(entry: &BTreeMap<String, Value>) -> Result<Limits, Vec<String>> {
 /// The file of the module `module` of the library of the crate at `krate`, a
 /// path from the crate's root with `crate` left out, from the work tree's root:
 /// `<krate>/src/a/b.rs` or `<krate>/src/a/b/mod.rs`, the files
-/// [`module_path`] reads as `a::b`; or why there is none.
+/// [`module_path()`] reads as `a::b`; or why there is none.
 pub fn interface_file(root: &Path, krate: &str, module: &[String]) -> Result<String, String> {
     let base = format!("{krate}/src/{}", module.join("/"));
     let candidates = [format!("{base}.rs"), format!("{base}/mod.rs")];

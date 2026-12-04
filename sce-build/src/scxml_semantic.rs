@@ -335,7 +335,7 @@ fn alternative_note(alternative: &Option<Alternative>) -> String {
 /// SCXML post-parse semantic failures.
 ///
 /// Each variant maps to a stable wire `DiagnosticCode` via
-/// [`crate::forge::diagnostic::scxml_semantic_fields`]. The mapping
+/// `crate::forge::diagnostic::scxml_semantic_fields`. The mapping
 /// is intentional — of the five variants that pair with a C++
 /// `Semantic<Variant>` leaf, four reuse forge `validation/*` codes per
 /// the §wire-W4 D4 fold precedent (concept identity over namespace

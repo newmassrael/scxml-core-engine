@@ -196,6 +196,9 @@
 //! the host answered to the input's type and fails for an input it answered no
 //! value of. An input is no variable of the data model, so its `<data>` is taken
 //! out of the lowered document ([`JsTarget::input_element`]).
+//!
+//! [`StaticLowering::sites`]: crate::forge::static_lowering::StaticLowering::sites
+//! [`StaticLowering::elements`]: crate::forge::static_lowering::StaticLowering::elements
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -472,6 +475,8 @@ pub(crate) struct LoweredAlgorithm {
 /// It is built with the algorithms the document calls, already lowered: a call
 /// of one it has none for is refused by the walk, where the document is read,
 /// and never left as a name the script engine does not define.
+///
+/// [`StaticLowering::sites`]: crate::forge::static_lowering::StaticLowering::sites
 pub struct JsTarget {
     /// Each imported algorithm's document name, and the symbol it is installed
     /// under.
@@ -2060,6 +2065,8 @@ fn element_edits(text: &str, elements: &[LoweredElement]) -> Result<Vec<Edit>, G
 /// out of the entry the item is bound to ([`JsTarget::map_entry`]), so the
 /// attribute says nothing there, and the document it would be left in is an
 /// `ecmascript` one, where no `<foreach>` names a key.
+///
+/// [`StaticLowering::keyed_loops`]: crate::forge::static_lowering::StaticLowering::keyed_loops
 fn map_loop_edits(text: &str, loops: &[AttributeSpelling]) -> Result<Vec<Edit>, GenerateError> {
     if loops.is_empty() {
         return Ok(Vec::new());

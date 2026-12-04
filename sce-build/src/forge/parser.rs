@@ -414,7 +414,7 @@ fn forge_source_location_of(node: &roxmltree::Node, source_name: &str) -> Option
     })
 }
 
-/// Detect the `sce:kind` attribute on the <scxml> root element.
+/// Detect the `sce:kind` attribute on the `<scxml>` root element.
 /// Returns `None` if no `sce:kind` is present (defaults to statechart).
 ///
 /// Errors carry a file name but not always a line — an XML parse
@@ -12045,9 +12045,9 @@ fn parse_procedure_helper(
     })
 }
 
-/// Parse <transition> children of a procedure state.
+/// Parse `<transition>` children of a procedure state.
 /// Level 1: target + cond only.
-/// Level 2: + event + <assign> children.
+/// Level 2: + event + `<assign>` children.
 fn parse_procedure_transitions(
     state: &roxmltree::Node,
     doc_name: &str,
@@ -12097,7 +12097,7 @@ fn parse_procedure_transitions(
     Ok(transitions)
 }
 
-/// Parse <assign> children within a <transition> element.
+/// Parse `<assign>` children within a `<transition>` element.
 fn parse_procedure_assigns(
     transition: &roxmltree::Node,
     doc_name: &str,
@@ -12143,7 +12143,7 @@ fn parse_procedure_assigns(
     Ok(assigns)
 }
 
-/// Parse <onentry> → <send> actions within a procedure state.
+/// Parse `<onentry>` → `<send>` actions within a procedure state.
 fn parse_procedure_onentry(
     state: &roxmltree::Node,
     doc_name: &str,
@@ -12213,7 +12213,7 @@ fn parse_procedure_onentry(
     Ok(sends)
 }
 
-/// Parse <donedata> → <param> children within a <final> element.
+/// Parse `<donedata>` → `<param>` children within a `<final>` element.
 fn parse_procedure_donedata(
     final_elem: &roxmltree::Node,
     doc_name: &str,
@@ -19464,7 +19464,7 @@ fn parse_sce_entries(
     Ok(entries)
 }
 
-/// Parse a typed forge field from a <data> element.
+/// Parse a typed forge field from a `<data>` element.
 ///
 /// `doc_name` is threaded through so the helper can raise
 /// `Located<ForgeError>` itself — keeps the call-site wrap-plumbing
@@ -20040,7 +20040,7 @@ fn find_child<'a>(node: &'a roxmltree::Node, name: &str) -> Option<roxmltree::No
     found
 }
 
-/// Iterate over <data> children of a <datamodel> element, each put on the
+/// Iterate over `<data>` children of a `<datamodel>` element, each put on the
 /// parse's read ledger as it is handed out.
 fn data_children<'a>(
     datamodel: &'a roxmltree::Node,

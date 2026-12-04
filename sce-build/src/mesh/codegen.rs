@@ -419,7 +419,7 @@ fn https_authenticator_enumerator(a: crate::mesh::topology::HttpsAuthenticator) 
 }
 
 impl TargetStateView {
-    /// Translate the topology-level [`TransportState`] into a template-ready
+    /// Translate the topology-level [`crate::mesh::topology::TransportState`] into a template-ready
     /// view. The `Unimplemented` variant is unreachable here because
     /// codegen rejects unsupported transports at the registry-lookup stage
     /// before any target reaches this function.
@@ -791,7 +791,7 @@ fn event_to_const_suffix(event: &str) -> String {
 /// and codegen path cannot drift.
 use crate::mesh::someip_format::hex_id as fmt_someip_id;
 
-/// Fan a [`SomeipEventIds`] variant into the per-event template fields:
+/// Fan a [`crate::mesh::topology::SomeipEventIds`] variant into the per-event template fields:
 /// `(field_kind, method_id, event_group_id, event_id, getter_id,
 /// setter_id)` with only the fields matching the variant populated.
 /// Centralizes the single "variant → template fields" translation so
@@ -1502,7 +1502,7 @@ fn compute_needs_dedup(
 ///
 /// Composes three facts:
 ///   1. The per-binding `ordering:` declaration from deploy.yaml
-///      ([`OrderingRequirement`]). `None` short-circuits to `false`;
+///      ([`crate::mesh::deploy::OrderingRequirement`]). `None` short-circuits to `false`;
 ///      no runtime buffer is emitted regardless of transport.
 ///   2. The transport-level `supplies_ordering` from the registry.
 ///      When the transport guarantees FIFO natively, the runtime

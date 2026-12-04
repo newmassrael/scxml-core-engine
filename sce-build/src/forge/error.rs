@@ -789,7 +789,7 @@ fn trace_refusal_message(pointer: &str, detail: &str) -> String {
 #[derive(Debug, thiserror::Error)]
 pub enum ValidationError {
     /// A required child element is missing.
-    /// e.g. "Transform kind requires a <datamodel> element"
+    /// e.g. "Transform kind requires a `<datamodel>` element"
     #[error("{kind} kind requires a <{element}> element")]
     MissingElement { kind: ForgeKind, element: String },
 
@@ -1267,8 +1267,8 @@ pub enum ValidationError {
     /// Native-code blocks (`<cpp>`, `<kt>`, `cpp:`/`kt:` conditions)
     /// reference external objects but the document carries no
     /// matching `<sce:context>` declaration. `site` names the offending
-    /// surface ("cpp: condition", "kt: condition", "<cpp> action",
-    /// "<kt> action") so consumers can route the repair at the generator
+    /// surface ("cpp: condition", "kt: condition", "`<cpp>` action",
+    /// "`<kt>` action") so consumers can route the repair at the generator
     /// that owns that site; `detail` carries the offending expression.
     #[error("{site}: {detail}")]
     MissingContext { site: String, detail: String },
@@ -1317,7 +1317,7 @@ pub enum ValidationError {
     SingletonViolation { kind: ForgeKind, attr: String },
 
     /// At least one of the listed attributes must be present.
-    /// e.g. "<cancel> must have at least one of: sendid, sendidexpr"
+    /// e.g. "`<cancel>` must have at least one of: sendid, sendidexpr"
     #[error("{element} must have at least one of: {}", alternatives.join(", "))]
     RequireEither {
         element: String,
@@ -3421,7 +3421,7 @@ pub enum ValidationError {
     /// RFC §synth-5-C OS-axis negative coverage: the declared
     /// `<sce:link-class>` cannot run on the deploy-resolved
     /// `platform.os`. RFC §synth-5-C lines 838 names this code; the
-    /// admissibility matrix lives in [`LinkClass::admits_os`] mirroring
+    /// admissibility matrix lives in [`crate::forge::model::LinkClass::admits_os`] mirroring
     /// the table at RFC §synth-5-C lines 765-771 strict-literal:
     /// `udp` / `tcp` admit `bare_metal | linux | qnx`; `serial` /
     /// `websocket` / `raw_eth` admit `bare_metal` only. Anything off
@@ -3592,7 +3592,7 @@ pub enum ValidationError {
     /// RFC §synth-5-E buffer-pool placement validation: the declared
     /// `<sce:section>` is not in the resolved machine's
     /// `memory.sram_regions` map. Fires only via
-    /// [`compile_forge_with_deploy`] when both `deploy` and
+    /// [`crate::compile_forge_with_deploy`] when both `deploy` and
     /// `target_machine` are present (skip silently
     /// when deploy.yaml is unavailable). The `candidates` axis is the
     /// list of region names the resolved machine declares — drives
@@ -3616,7 +3616,7 @@ pub enum ValidationError {
     /// RFC §synth-5-E buffer-pool size validation: the pool's storage
     /// footprint (`slot_count × slot_size`) does not fit inside the
     /// resolved SRAM region's `size` field. Fires only via
-    /// [`compile_forge_with_deploy`] when section validation already
+    /// [`crate::compile_forge_with_deploy`] when section validation already
     /// passed (skip silently when deploy.yaml is
     /// unavailable; `mem/pool-section-conflict` is the prerequisite
     /// gate). No `candidates` axis — the repair is to raise the
@@ -3669,7 +3669,7 @@ pub enum ValidationError {
     /// corrupt adjacent data on the start side — the unaligned head
     /// crosses into the previous slot's last cache line, which the
     /// invalidate then evicts together with the slot's own bytes.
-    /// Fires only via [`compile_forge_with_deploy`] after section
+    /// Fires only via [`crate::compile_forge_with_deploy`] after section
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Author resolution: raise `<sce:alignment>` to at
     /// least the platform's `dcache_line_size`. RFC §synth-5-E line 1544 +
@@ -3788,7 +3788,7 @@ pub enum ValidationError {
     /// platform has `has_dcache: false`. The maintenance call sites
     /// would be no-ops at best, MPU configuration request at worst —
     /// neither is meaningful on a core without a data cache. Fires
-    /// only via [`compile_forge_with_deploy`] after section
+    /// only via [`crate::compile_forge_with_deploy`] after section
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Author resolution: switch the pool to
     /// `cache-policy: none`. RFC §synth-5-E line 1543 spec anchor.
@@ -3836,7 +3836,7 @@ pub enum ValidationError {
     /// invalidate edge — silently emitting it on M0/M3/M4 wastes
     /// cycles, silently omitting it on M7+/A-class cores leads to
     /// documented packet corruption (RFC §synth-5-E lines 1199-1212).
-    /// Fires only via [`compile_forge_with_deploy`] when at least
+    /// Fires only via [`crate::compile_forge_with_deploy`] when at least
     /// one buffer-pool with `cache-policy: maintain` exists in the
     /// build (silent skip when no maintain-policy pool is reachable
     /// — the field has no consumer to require it). Author
@@ -4982,8 +4982,8 @@ pub enum ValidationError {
     /// spoofable wire ID.
     ///
     /// Wired as a post-render substring check inside
-    /// [`render_buffer_pool_rust`] / [`render_buffer_pool_c`] when the
-    /// resolved variant is [`BufferPoolVariant::Reassembly`]: the
+    /// `render_buffer_pool_rust` / `render_buffer_pool_c` when the
+    /// resolved variant is [`crate::forge::model::BufferPoolVariant::Reassembly`]: the
     /// emitted output must contain the 16-byte ZID peer-id signature.
     /// In normal use the template always emits the ZID shape (the
     /// reassembly variant only resolves for `established_session`
@@ -5013,8 +5013,8 @@ pub enum ValidationError {
     /// per-peer dispatch identity contradiction).
     ///
     /// Wired as a post-render substring check inside
-    /// [`super::generator::render_link_rust`] +
-    /// [`super::generator::render_link_c`] when
+    /// `super::generator::render_link_rust` +
+    /// `super::generator::render_link_c` when
     /// [`crate::ForgeCompileOptions::listener_links`] contains the
     /// rendered link's name: the emitted output must carry the
     /// durable Sibling type-name suffix (`EstablishedSession` for

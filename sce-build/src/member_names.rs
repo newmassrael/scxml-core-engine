@@ -206,7 +206,7 @@ fn c11_lower(name: &str) -> Option<String> {
 
 /// Every family, grouped by backend in [`Language::ALL`] order. Kotlin's
 /// events are not here: they are a tree of nested types rather than one
-/// enumeration, and [`kotlin_event_collision`] walks it.
+/// enumeration, and [`kotlin_event_collisions`] walks it.
 const FAMILIES: &[Family] = &[
     // Rust: `<M>State`, `<M>History`, `<M>Event` enums.
     Family {

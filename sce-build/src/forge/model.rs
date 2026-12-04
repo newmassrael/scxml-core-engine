@@ -1132,7 +1132,7 @@ pub fn parse_int_literal(text: &str) -> Option<i128> {
 ///
 /// ⚠ The shape of the disagreement is the measurement and it stays; the
 /// variant names are the surveyed document's identity and do not, the
-/// same split [`requirement_manifest`] already draws when it keeps its
+/// same split [`crate::requirement_manifest`] already draws when it keeps its
 /// marker counts and withholds the standard they were counted over.
 ///
 /// The two are different facts. A value space says WHICH values exist; a
@@ -2443,7 +2443,7 @@ pub struct ProcedureHelper {
 
 /// Procedure: sequential branching logic with states and guarded transitions.
 /// Level 1 (guard-only): CRTP base + switch/case, stateless `execute()`.
-/// Level 2 (event-driven): StaticExecutionEngine<Policy> + `runToCompletion()`.
+/// Level 2 (event-driven): `StaticExecutionEngine<Policy>` + `runToCompletion()`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ProcedureModel {
@@ -4835,7 +4835,7 @@ impl CodecModel {
     /// fallible if it embeds / variant-dispatches a body codec whose own
     /// projection is fallible.
     ///
-    /// Mirrors [`is_borrowed_with`]: the body-codec query is the caller's
+    /// Mirrors [`Self::is_borrowed_with`]: the body-codec query is the caller's
     /// responsibility via `body_fallible(alias)` because the enrichment-
     /// time recursion (`lib.rs::codec_as_borrowed_fallible_recursive`) and
     /// the codegen-time check
@@ -5041,7 +5041,7 @@ pub struct DecodedField {
     /// text; neither is a number, and giving one field two jobs is how
     /// the next reader learns the wrong rule. The companion sits on the
     /// containing struct rather than inside
-    /// [`DecodedFieldValue`](crate::forge::model::DecodedFieldValue)
+    /// [`DecodedFieldValue`]
     /// because that enum is a wire shape — `SCE_WIRE_CONTRACTS.md`
     /// §8.1 governs its form, and a spelling is not a thing a consumer
     /// computes with.
@@ -6746,7 +6746,7 @@ impl LinkClass {
     /// namespace placeholder. Anything off the table fires
     /// `link/class-unsupported-on-target` at validate-time.
     ///
-    /// Single source of truth for [`forge::validate`]'s link-class × OS
+    /// Single source of truth for [`crate::forge::validate`]'s link-class × OS
     /// admissibility check.
     /// Future OS-specific classes (e.g. `unix_socket`, `qnx_msg`) land
     /// additively as new enum rows when the corresponding OS support
@@ -7239,7 +7239,7 @@ pub struct BufferPoolModel {
     /// `<sce:slot-size>` — bytes per slot. Parser rejects 0.
     pub slot_size: u32,
     /// `<sce:section>` — SRAM region name. Validated against deploy.yaml
-    /// `memory.sram_regions` via [`compile_forge_with_deploy`].
+    /// `memory.sram_regions` via [`crate::compile_forge_with_deploy`].
     pub section: String,
     /// `<sce:alignment>` — DMA alignment. Parser rejects 0; the
     /// power-of-2 check happens at linker-fragment emission.
@@ -7332,7 +7332,8 @@ pub enum OverflowPolicy {
     Reject,
     /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` — drop the
     /// oldest entry to make room. Requires `<sce:ordering>insertion`
-    /// (validated by [`DiagnosticCode::CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion`]).
+    /// (validated by
+    /// [`crate::forge::diagnostic::DiagnosticCode::CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion`]).
     OldestWins,
 }
 
@@ -7347,7 +7348,7 @@ pub enum CollectionOrdering {
     /// `<sce:ordering>sorted-by(index-by)</sce:ordering>` — iterator
     /// yields entries sorted by the `<sce:index-by field="...">` field.
     /// Requires `<sce:index-by>` to be present (validated by
-    /// [`DiagnosticCode::CollectionOrderingSortedRequiresIndexBy`]).
+    /// [`crate::forge::diagnostic::DiagnosticCode::CollectionOrderingSortedRequiresIndexBy`]).
     SortedByIndex,
 }
 

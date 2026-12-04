@@ -10,7 +10,7 @@
 //! own furniture: what a figure is called, where a folded box opens, where
 //! a brief arrow is described. Those are keyed by the page lexicon's NAME,
 //! so the page's registry stays the one list of languages, and
-//! [`tests::every_page_lexicon_has_diagram_phrases`] reds the day a lexicon
+//! `tests::every_page_lexicon_has_diagram_phrases` reds the day a lexicon
 //! is registered there and not here.
 
 use super::FigureName;
@@ -21,13 +21,13 @@ use crate::forge::page::Lexicon;
 pub enum Phrase {
     /// The document's own figure.
     WholeDocument,
-    /// "inside <state>" — a figure named by the container it opens.
+    /// "inside `<state>`" — a figure named by the container it opens.
     Inside,
-    /// "shown in: <figure>" — on a folded box.
+    /// "shown in: `<figure>`" — on a folded box.
     OpensIn,
-    /// "described in: <figure>" — on a brief arrow.
+    /// "described in: `<figure>`" — on a brief arrow.
     DescribedIn,
-    /// "from <state>" — the real source of an arrow leaving a folded box.
+    /// "from `<state>`" — the real source of an arrow leaving a folded box.
     From,
     /// The requirement checklist's title.
     Checklist,
@@ -37,7 +37,7 @@ pub enum Phrase {
     Section,
     Outcome,
     InFigures,
-    /// "row <n>" — a transition, by its row in a figure's table.
+    /// "row `<n>`" — a transition, by its row in a figure's table.
     Row,
     /// A requirement no figure shows.
     NotShown,
@@ -85,7 +85,7 @@ pub enum Phrase {
     PresentIf,
     Arms,
     Unstated,
-    /// "after <field>" — the rows that follow a field of variable width.
+    /// "after `<field>`" — the rows that follow a field of variable width.
     After,
     /// What a flow of inputs to outputs is called, and the words on the
     /// rules of a validator.
@@ -251,7 +251,7 @@ pub fn figure_title(lexicon: &Lexicon, name: &FigureName) -> Option<String> {
     })
 }
 
-/// "after <field>" in the lexicon's word order: the head of the rows that
+/// "after `<field>`" in the lexicon's word order: the head of the rows that
 /// follow a field of variable width. The arms of a variant, which follow no
 /// named field, are headed by the bare word.
 pub fn after_field(lexicon: &Lexicon, field: &str) -> Option<String> {
@@ -263,7 +263,7 @@ pub fn after_field(lexicon: &Lexicon, field: &str) -> Option<String> {
     })
 }
 
-/// "from <state>" in the lexicon's word order.
+/// "from `<state>`" in the lexicon's word order.
 pub fn from_state(lexicon: &Lexicon, state: &str) -> Option<String> {
     let from = phrase(lexicon, Phrase::From)?;
     Some(match lexicon.language {

@@ -108,7 +108,7 @@ struct PluginSymbolEntry {
 /// (read / parse) and semantic errors (unknown ABI / baseline conflict).
 /// The semantic [`TargetPluginLoadError::BaselineConflict`] arm carries
 /// the `extern/target-plugin-symbol-conflict` (spec line 1869 verbatim)
-/// diagnostic when surfaced by [`crate::lib`]'s `compile_forge_with_deploy`.
+/// diagnostic when surfaced by [`crate::compile_forge_with_deploy`].
 #[derive(Debug, thiserror::Error)]
 pub enum TargetPluginLoadError {
     /// Plugin path could not be opened (typo in deploy.yaml,

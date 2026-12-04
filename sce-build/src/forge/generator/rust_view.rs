@@ -7,7 +7,7 @@
 //! A decoded `{Codec}<'a>` holds each bounded list inline, as a
 //! `BoundedList<E, N, Inline>`,
 //! so the record is as large as its lists can be and every move of it copies
-//! that. A view holds a list as a [`ListView`](sce_forge_runtime::view::ListView):
+//! that. A view holds a list as a `sce_forge_runtime::view::ListView`:
 //! the frame from the list's first entry on, how many entries there are, and
 //! what a walk needs to read them again. The decode of a view is one scan that
 //! decodes every entry once, as the eager decode does, and keeps none of them;
@@ -39,7 +39,7 @@ pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
     }
 }
 
-/// The type of a list field of a view: a [`ListView`](sce_forge_runtime::view::ListView) read by
+/// The type of a list field of a view: a `sce_forge_runtime::view::ListView` read by
 /// the marker type `walk` ([`list_walk`]), `K` being how many flag inputs an entry's decode
 /// takes, held as a list inside the bounds of list field `field` of the codec
 /// whose fields are `fields` (`rust_list_bound_args`; docs/adr/0065
@@ -135,7 +135,7 @@ fn push_once(bounds: &mut Vec<String>, bound: String) {
 
 /// The hook trait of the view of codec `m` (docs/adr/0171): `{Codec}Hook<'f>`, what a read
 /// of the view from a frame of the lifetime `'f` asks of the hook it shows each chain entry
-/// to. It is a [`ChainHook`](sce_forge_runtime::records::ChainHook) of the entry of each chain
+/// to. It is a `sce_forge_runtime::records::ChainHook` of the entry of each chain
 /// of `m`, as the chain's walk decodes it, and the hook trait of each codec the read hands its
 /// hook to: an embedded body, an arm of the variant, the entry of a list or of a chain. Each
 /// bound is asked once. It is implemented for every type that is all of them, `()` among
@@ -734,7 +734,7 @@ struct EntryWalk<'a> {
 }
 
 /// The marker type of one list and how it reads an entry
-/// ([`ListWalk`](sce_forge_runtime::view::ListWalk)): the item a view's list names by type, in
+/// (`sce_forge_runtime::view::ListWalk`): the item a view's list names by type, in
 /// place of the two function pointers it used to hold.
 ///
 /// Function pointers over the lifetime of the bytes (`fn(&mut SceCursor<'a>, ..)`) made the list
@@ -744,7 +744,7 @@ struct EntryWalk<'a> {
 /// inlined into the walk, so a walk tests no refusal field by field. A walk of the list reads
 /// each entry with `()`, so it shows no entry again; the scan of a chain reads its entries
 /// through the walk with the view's hook (`walk_chain`, docs/adr/0136), by
-/// [`ListWalkWith`](sce_forge_runtime::view::ListWalkWith), implemented for every hook that is
+/// `sce_forge_runtime::view::ListWalkWith`, implemented for every hook that is
 /// the entry's hook trait (docs/adr/0171), which it hands the entry's read (docs/adr/0130). The
 /// walk calls the entry's entry point, whatever the body that holds the list (docs/adr/0140).
 fn walk_item(of: &EntryWalk<'_>) -> String {
@@ -1001,7 +1001,7 @@ impl ViewList<'_> {
 }
 
 /// The most entries a list of a view holds: a
-/// [`ListView`](sce_forge_runtime::view::ListView) counts them in a
+/// `sce_forge_runtime::view::ListView` counts them in a
 /// `u32`. A list the protocol bounds past it, or by nothing, is refused past
 /// it with `TooManyElements`, by the printed scan as by the table's walker,
 /// so the two forms of a view refuse one set of frames (docs/adr/0180, D2).
@@ -1820,7 +1820,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
 }
 
 /// What a walk of a `<sce:tlv-chain>` carries from one entry to the next, as the statements
-/// of [`ListWalk::advance`](sce_forge_runtime::view::ListWalk::advance): each
+/// of `sce_forge_runtime::view::ListWalk::advance`: each
 /// `entry-flag-bind` rewrites its input from the entry just read (`_e`) with the same test the
 /// scan's loop makes. Empty for a chain that carries nothing.
 pub(super) fn chain_advance(list: &ViewList, entry_binds: &ChainEntryBinds) -> Vec<String> {

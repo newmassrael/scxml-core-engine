@@ -2704,7 +2704,7 @@ pub trait StaticTarget {
     /// emitter answers ([`ExprTarget::lowers_optional_record`]), so the walk and
     /// the emitter cannot disagree; a target that answers `false` refuses the
     /// document that holds one by name, as `generate/unsupported-feature` ("an
-    /// optional record has no <language> lowering yet"). One that answers `true`
+    /// optional record has no `<language>` lowering yet"). One that answers `true`
     /// spells the hooks below beside the ones every optional value is lowered by
     /// ([`Self::optional_type`], [`Self::optional_none`],
     /// [`Self::optional_some`]), all handed the record's own type
@@ -2864,11 +2864,12 @@ pub trait StaticTarget {
     fn has_state_adapters(&self) -> bool {
         true
     }
-    /// The name the call named `coded` ([`state_call_name`]) of `callee` is called
-    /// by in `machine`: its adapter's, declared with it, or the algorithm's own where
-    /// the target has no adapters. A target whose adapters share a scope with another
-    /// machine's names them by `machine`: a parent and the child it invokes may call
-    /// one algorithm the same way, each through an adapter in its own types.
+    /// The name the call named `coded` ([`crate::forge::type_ctx::state_call_name`])
+    /// of `callee` is called by in `machine`: its adapter's, declared with it, or the
+    /// algorithm's own where the target has no adapters. A target whose adapters
+    /// share a scope with another machine's names them by `machine`: a parent and
+    /// the child it invokes may call one algorithm the same way, each through an
+    /// adapter in its own types.
     fn state_adapter_name(&self, _machine: &str, _callee: &StaticCallee, coded: &str) -> String {
         coded.to_string()
     }
@@ -3196,8 +3197,8 @@ pub trait StaticTarget {
     }
     /// Whether the `srcexpr` and the `<content expr>` of an `<invoke>` a host
     /// runs are lowered to the string each computes
-    /// ([`UnsupportedInvokeInfo::native_src`],
-    /// [`UnsupportedInvokeInfo::native_content`]) that the backend hands the
+    /// ([`crate::model::UnsupportedInvokeInfo::native_src`],
+    /// [`crate::model::UnsupportedInvokeInfo::native_content`]) that the backend hands the
     /// host as the request's `src` and `content` when the invocation starts. A
     /// target that does not is refused where the `<invoke>` is walked, by name,
     /// rather than left to start it with no `src` or `content`.
@@ -32470,7 +32471,7 @@ fn lower_wire_value(
 /// fits the field of `sent_as`'s schema but for that field's lower count,
 /// which no variable proves (section 15.6,
 /// [`crate::forge::value_type::fits_but_for_count`]). Its write is then held
-/// to the count when it runs ([`composed::ComposedSpelling::send_counted`])
+/// to the count when it runs ([`crate::forge::composed_lowering::ComposedSpelling::send_counted`])
 /// and can fail, which [`ComposedWire::fails`] says, and a list short of it
 /// refuses the event whole ([`ComposedWire::least`]). A place read through an
 /// index, whose read can fail where the write cannot say so, a target that

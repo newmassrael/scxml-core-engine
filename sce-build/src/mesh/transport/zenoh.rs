@@ -28,7 +28,7 @@
 //!
 //! Today the codegen template emits `SCE::Mesh::Zenoh::keyExprP2C("...",
 //! "...")` / `keyExprC2P` calls directly, so the C++ header
-//! [`sce/include/mesh/transports/ZenohScxmlInvokeEndpoint.h`] is the
+//! `sce/include/mesh/transports/ZenohScxmlInvokeEndpoint.h` is the
 //! authoritative source for runtime values. This module mirrors the
 //! key-expression prefix and the direction-oriented layout so:
 //!

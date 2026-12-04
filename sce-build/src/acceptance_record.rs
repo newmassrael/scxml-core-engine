@@ -1677,7 +1677,7 @@ impl DesignReading {
 
 /// One row of the review table as a record sees it: its digest, and where it
 /// is in the design that was read (a statechart's `node_path`, a forge node's
-/// path). The record keeps the digest; the place is for [`evidence_delta`],
+/// path). The record keeps the digest; the place is for [`AcceptanceRecord::evidence_delta`],
 /// which has the design in hand and the record's digests only.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct EvidenceRow {

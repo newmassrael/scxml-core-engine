@@ -578,10 +578,10 @@ fn is_sequential(m: &CodecModel) -> bool {
 /// negated clause), and any clause of a disjunction holds. `holder` names the value whose carriers
 /// are read, `self` when it is encoded; `None` reads the local a decode has read each carrier into
 /// ([`decoded`]). An input is a parameter of both, and a chain's answer is the boolean the codec
-/// binds beside the chain ([`chain_has_lines`]). The mask is the one every backend tests, from the
-/// shared resolution of the predicate. The carrier a local clause names, and its flag, exist and
-/// are unsigned integers, and an input a clause names is one the codec declares: validation has
-/// refused a codec where they do not.
+/// binds beside the chain ([`chain_has_decl_lines`]). The mask is the one every backend tests,
+/// from the shared resolution of the predicate. The carrier a local clause names, and its flag,
+/// exist and are unsigned integers, and an input a clause names is one the codec declares:
+/// validation has refused a codec where they do not.
 fn present_if_condition(
     m: &CodecModel,
     predicate: &PresentIfPredicate,

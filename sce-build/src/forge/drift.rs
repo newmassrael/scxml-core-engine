@@ -149,7 +149,7 @@ pub enum DriftHashError {
     /// Separated from [`Self::Io`] because the remedy is different in kind.
     /// An `Io` failure says the root is wrong; this one says the root is
     /// right but is somebody else's output directory. Reporting the latter
-    /// as "failed to read <some file>" sent readers looking for a missing
+    /// as "failed to read `<some file>`" sent readers looking for a missing
     /// file that is, by then, present again.
     #[error(
         "{root}: §6.2.6 source set changed while it was being read ({attempts} \

@@ -437,7 +437,7 @@ pub struct ImportContext {
 
     /// For an imported algorithm whose signature takes or returns a
     /// `list<T>`: why a caller that is handed no list slot cannot call it (e.g.
-    /// "returns list<int64>"). `None` for every other import. Where the backend
+    /// "returns `list<int64>`"). `None` for every other import. Where the backend
     /// hands a list from one algorithm to another, the slots ride in
     /// [`Self::record_slots`], which another algorithm's body calls it through
     /// (SCE_FORGE.md §4.12, "Where a list crosses").
@@ -1318,7 +1318,7 @@ impl RecordImport {
 /// spells them all but a byte string; each generated backend spells the elements
 /// its step of the ADR has written, and refuses one that is not yet by name,
 /// where it renders it, as `generate/unsupported-feature` ("an optional value has
-/// no <language> lowering yet"). A backend's step adds the elements it spells to
+/// no `<language>` lowering yet"). A backend's step adds the elements it spells to
 /// its own arm, and no other backend's.
 pub(crate) fn algorithm_optional_spelled(
     lang: crate::generator::Language,
@@ -2580,7 +2580,7 @@ fn inject_runtime_dep_global(env: &mut minijinja::Environment, doc: &ForgeDocume
 /// `state.source_location` / `transition.source_location` and the
 /// templates pick those values up directly. Forge per-kind models
 /// gained the `source_location` field in the §synth-5-O provenance parser
-/// retrofit ([`crate::forge::parser::forge_source_location_of`]).
+/// retrofit (`crate::forge::parser::forge_source_location_of`).
 ///
 /// When the document carries `source_location: None` the global is
 /// inserted as JSON null so the macro's truthiness guard
@@ -12684,10 +12684,10 @@ const RUNTIME_COLD: &str = "::sce_forge_runtime::cold";
 /// Borrowed→owned projection at an explicit storage profile. Named after the
 /// standard library's allocator parameterisation (`Box::new_in`,
 /// `Vec::with_capacity_in`): the plain `try_into_owned` is the same
-/// projection at [`DefaultStorage`], and delegates here.
+/// projection at `DefaultStorage`, and delegates here.
 const OWNED_IN_FN: &str = "try_into_owned_in";
 
-/// The same projection built through a profile's [`OriginStorage`]: the byte
+/// The same projection built through a profile's `OriginStorage`: the byte
 /// and text containers are made from the slice AND the origin it was decoded
 /// from, so a profile can share that origin instead of copying out of it.
 /// Generated only when the document asks (`--owned-origin`), so the default
@@ -28247,7 +28247,7 @@ fn byte_read(byte: &str, signed: bool, lang: crate::generator::Language) -> Stri
 /// width of `n` bytes (n >= 2), returns the `n` per-byte narrowing
 /// expressions in wire order for `endian`. Both the positional encode path
 /// ([`encode_single_field_unified`]) and every streaming encode wrapper
-/// ([`streaming_fixed_field_encode_rust`] et al.) call this, so the
+/// ([`streaming_fixed_field_encode_kotlin`] et al.) call this, so the
 /// per-language shift / mask / narrow rules live in exactly one place rather
 /// than being re-implemented at each call site.
 ///
@@ -29800,7 +29800,7 @@ fn vle_decode_stmt(
 /// `write_vle_u<N>` writer, the write-side counterpart of the
 /// `read_vle_u<N>` reader. The canonical Zenoh ZInt cap (RFC §synth-5-B
 /// App. B: final byte = 8 data bits, u64 ≤ 9 bytes) lives once per
-/// language in the runtime [`write_vle_inner`], so encode and decode
+/// language in the runtime `write_vle_inner`, so encode and decode
 /// share one definition per backend instead of inlining the byte loop
 /// into every generated codec.
 ///
@@ -40149,7 +40149,7 @@ fn stateful_import_method_renames(
 /// [`stateful_import_method_renames`] which handles method calls.
 ///
 /// For each `(alias, field)` pair discovered via enrichment in
-/// [`validate_and_enrich_imports`], the helper produces a
+/// [`crate::validate_and_enrich_imports`], the helper produces a
 /// `"{alias}.{field}"` → `"<target-specific member access>"` entry so the
 /// rename pass collapses `Member{Ident(alias), field}` into a `Raw` node
 /// with the correct target-language spelling (snake_case for Rust/Python,
@@ -41474,7 +41474,7 @@ fn swift_procedure_refusal(m: &ProcedureModel, construct: &str) -> String {
 /// the codec refuses the value: what `<alias>.encode()` is in an expression of the procedure.
 ///
 /// A Swift codec's `encode(into:)` writes into a sink and throws, which an expression cannot do,
-/// so the procedure wraps it once ([`SceForgeRuntime.encodeToBytes`]); the answer is an optional
+/// so the procedure wraps it once (`SceForgeRuntime.encodeToBytes`); the answer is an optional
 /// payload, which the service request already takes, so a refusal sends no payload.
 fn swift_encode_helper(member: &str) -> String {
     format!("sceEncode{}", filters::to_pascal_case(member.to_string()))
@@ -42412,7 +42412,7 @@ fn render_procedure_python(
 /// read it.
 ///
 /// So the table is carried rather than remembered: [`LangCtx::new`] takes
-/// it, and [`type_name`](Self::type_name) resolves an alias itself. A
+/// it, and [`type_name`](LangCtx::type_name) resolves an alias itself. A
 /// render that builds its context from a document's imports cannot ask
 /// for an unresolved field type, because there is no longer a method
 /// that returns one.
@@ -47127,7 +47127,7 @@ struct AlgorithmLowerCtx<'a> {
     reads: Option<&'a std::collections::HashSet<String>>,
     return_ty: crate::forge::types::InferredType,
     /// The declared return as written — needed for a `list<T>` return, which
-    /// `return_ty` (an [`InferredType`]) has no case for.
+    /// `return_ty` (an [`crate::forge::types::InferredType`]) has no case for.
     return_value: Option<&'a crate::forge::model::AlgorithmValueType>,
     imports: &'a [ImportContext],
     /// SCE byte-buffer-build (§4.12): every `bytes` / `list<T>` buffer local
@@ -50757,7 +50757,7 @@ const COLLECTION_MUTATING_METHODS: &[&str] = &["insert", "remove"];
 /// What `target` names, or its refusal placed at the part that names
 /// nothing: the whole of a bare target, the alias or the method of
 /// `alias.method`. `receives_failures` is whether the calling body may call
-/// a `may-fail` algorithm ([`TypeCtx::receives_failures`]).
+/// a `may-fail` algorithm ([`crate::forge::types::TypeCtx::receives_failures`]).
 fn resolve_call_target<'a>(
     target: &'a str,
     site: &ExpressionSite<'_>,
@@ -51151,7 +51151,7 @@ pub(crate) fn forge_algorithm_symbol(name: &str, language: crate::generator::Lan
 /// namespaces, so a cross-doc symbol is flattened to `<snake(ns)>_<base>`
 /// (flat-scope naming rule). This is the single source for that composition — the
 /// definition sites ([`forge_stateless_def_symbol`]) and
-/// [`build_qualified_call`] flatten the same way. `ns` is snake-cased here so
+/// [`crate::build_qualified_call`] flatten the same way. `ns` is snake-cased here so
 /// callers may pass a document name or an already-snake namespace (the
 /// operation is idempotent on snake input).
 pub(crate) fn forge_c11_flat(ns: &str, base: &str) -> String {

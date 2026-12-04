@@ -207,7 +207,7 @@ const TLA_WORDS: [&str; 52] = [
 /// where each is written in the document (row and column), and its id.
 type HistoriesByState = BTreeMap<u16, Vec<((u32, u32), String)>>;
 
-/// What [`write`] is asked for beside the document.
+/// What [`write()`] is asked for beside the document.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options<'a> {
     /// The module's name; the machine's name when none is given.
@@ -490,7 +490,7 @@ impl fmt::Display for Refusal {
 /// the variant of the document they select (ADR 0057 §6), read through the
 /// projection `generate --features` reads, which holds the selection to the
 /// document's feature model; where it is not, the document as written, whose
-/// feature conditions [`write`] refuses by name. Every judge that writes a
+/// feature conditions [`write()`] refuses by name. Every judge that writes a
 /// document's model reads the document here, and `sce-codegen model` too.
 pub fn read_document(
     path: &str,
@@ -558,7 +558,7 @@ impl Facts {
     }
 }
 
-/// [`write`], and the [`Facts`] of the document a module beside the model
+/// [`write()`], and the [`Facts`] of the document a module beside the model
 /// reads it by.
 pub(super) fn write_with_facts(
     model: &SCXMLModel,

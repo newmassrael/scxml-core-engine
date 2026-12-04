@@ -605,7 +605,7 @@ pub fn read_marker(line: &str) -> Option<Result<SourceMarker, UnreadableMarker>>
 /// traceability ownership.
 ///
 /// The walker fires
-/// [`ValidationError::TraceabilityMetaGeneratedSourceLineMarkerMissing`]
+/// [`crate::forge::error::ValidationError::TraceabilityMetaGeneratedSourceLineMarkerMissing`]
 /// when a drift-headered file lacks the marker — that combination
 /// indicates a codegen-internal invariant violation (a template
 /// regressed, lost its `SCE-MAP:` macro call) rather than an author

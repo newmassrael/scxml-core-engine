@@ -1394,7 +1394,7 @@ pub struct FuncSig {
     /// Why no expression may call this function whatever its arguments —
     /// `None` for every callable one. Set for an imported algorithm whose
     /// signature takes or returns a `list<T>` (the text names the slot,
-    /// e.g. "returns list<int64>") where the caller is handed no such slot
+    /// e.g. "returns `list<int64>`") where the caller is handed no such slot
     /// (SCE_FORGE.md §4.12, "Where a list crosses"). Built by
     /// [`FuncSig::host_only`].
     ///
@@ -1693,7 +1693,7 @@ pub struct TypeCtx<'a> {
     /// not in a value of the language's own string type, so only the two reads
     /// a backend lowers alike are admitted: the whole value copied into
     /// another record's string field, and an operand of `==` / `!=`
-    /// ([`crate::forge::expr::reject_record_text_misuse`]).
+    /// (`crate::forge::expr::reject_record_text_misuse`).
     ///
     /// ⚠ Empty everywhere but an algorithm whose records hold text, which is
     /// what keeps every other context's string exactly what it was.

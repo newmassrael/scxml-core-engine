@@ -299,7 +299,7 @@ impl GeneratedProvenance {
 
 /// Record `tree`, made by `generator`, in the provenance file at `path`:
 /// beside the trees the file records already, or in a new file when there is
-/// none ([`write`]). Refused when the file records trees of another
+/// none ([`write()`]). Refused when the file records trees of another
 /// generator.
 pub fn record(
     path: &Path,

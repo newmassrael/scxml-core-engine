@@ -40,14 +40,14 @@
 //!   `mesh::codegen` and emits as named constants in the generated
 //!   `<machine>_transport.h` (`SCE_SOMEIP_SERVICE_SELF` and
 //!   `SCE_SOMEIP_SERVICE_PEER_<peer_name>`). The deploy-time validator
-//!   ([`crate::mesh::deploy::validate_someip_scxml_invoke_service_ids`])
+//!   (`crate::mesh::deploy::validate_someip_scxml_invoke_service_ids`)
 //!   shares this assignment to reject overflow / pin-out-of-range /
 //!   pin-vs-pin-collision configurations at parse time.
 //! - [`assign_liveness_service_ids`] (RFC F.X-3) — `[0x8180, 0x81FF]`.
 //!   Source of truth for §mesh-16.4 region-partition liveness service IDs.
 //!   Same hybrid pattern, disjoint range, partition-keyed participants
 //!   (`<machine>__P__<partition>`). The deploy-time validator
-//!   ([`crate::mesh::deploy::validate_someip_liveness_service_ids`])
+//!   (`crate::mesh::deploy::validate_someip_liveness_service_ids`)
 //!   surfaces overflow / pin-out-of-range / pin-vs-pin-collision with
 //!   the same three-shape diagnostic family as F.X-1.
 //!
@@ -246,7 +246,7 @@ fn range_alloc<E>(
 /// ([`assign_invoke_service_ids`]). Each variant carries the operator-facing
 /// payload needed to reach a clear deploy.yaml fix; the deploy-layer
 /// validator
-/// ([`crate::mesh::deploy::validate_someip_scxml_invoke_service_ids`])
+/// (`crate::mesh::deploy::validate_someip_scxml_invoke_service_ids`)
 /// converts these into [`crate::mesh::error::DeployError`] variants of the
 /// same shape so the diagnostic chain stays typed end-to-end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,7 +331,7 @@ pub fn assign_invoke_service_ids(
 /// assigner ([`assign_liveness_service_ids`]). Each variant carries the
 /// operator-facing payload needed to reach a clear deploy.yaml fix; the
 /// deploy-layer validator
-/// ([`crate::mesh::deploy::validate_someip_liveness_service_ids`])
+/// (`crate::mesh::deploy::validate_someip_liveness_service_ids`)
 /// converts these into [`crate::mesh::error::DeployError`] variants of the
 /// same shape so the diagnostic chain stays typed end-to-end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,7 +422,7 @@ pub fn assign_liveness_service_ids(
 /// assigner ([`assign_machine_liveness_service_ids`]). Each variant carries
 /// the operator-facing payload needed to reach a clear deploy.yaml fix; the
 /// deploy-layer validator
-/// ([`crate::mesh::deploy::validate_someip_machine_liveness_service_ids`])
+/// (`crate::mesh::deploy::validate_someip_machine_liveness_service_ids`)
 /// converts these into [`crate::mesh::error::DeployError`] variants of the
 /// same shape so the diagnostic chain stays typed end-to-end.
 #[derive(Debug, Clone, PartialEq, Eq)]

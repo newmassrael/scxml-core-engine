@@ -423,7 +423,7 @@ pub struct PartitionDecl {
     /// when `None`, the F.X-3 assigner
     /// ([`crate::mesh::transport::someip::assign_liveness_service_ids`])
     /// auto-assigns the lowest unreserved slot in lex order from
-    /// [`SCXML_LIVENESS_SERVICE_BASE`]
+    /// [`SCXML_LIVENESS_SERVICE_BASE`](crate::mesh::transport::someip::SCXML_LIVENESS_SERVICE_BASE)
     /// (`crate::mesh::transport::someip::SCXML_LIVENESS_SERVICE_BASE`).
     /// Pinned values are validated to fall inside the F.X-3 sub-range
     /// `[0x8180, 0x81FF]` and to be unique across partitions; pin-vs-auto
@@ -2415,7 +2415,7 @@ pub const MIN_OUTBOUND_BUFFER_MAX_PENDING: u32 = 1;
 /// Opt-in: absent section ⇒ no buffer emitted; every outbound send
 /// goes straight to the transport and any pre-readiness send is
 /// silently lost per the pre-§mesh-10.10 behaviour. Section present ⇒ the
-/// generated router declares an [`OutboundBuffer`] per opt-in target
+/// generated router declares an `OutboundBuffer` per opt-in target
 /// (SOME/IP targets and Zenoh PUT-pattern targets), wires the
 /// transport's readiness callback, and drains buffered envelopes on
 /// the 0→1 ready transition.
@@ -3389,7 +3389,7 @@ pub struct MachineConfig {
     /// §synth-5-J-5).
     ///
     /// Absent ⇒ machine declares no limits;
-    /// [`validate_bounded_collection_capacity_resolution`] silent-
+    /// the capacity resolution of [`crate::compile_forge_with_deploy`] silent-
     /// skips for any BC doc whose `<sce:capacity>` keys this machine.
     /// Present ⇒ each BC doc with a `deploy` capacity source resolves
     /// its limit name against this map; missing entries fire
@@ -4064,7 +4064,7 @@ pub struct BindingConfig {
     /// SCE Protocol-Synthesis RFC §synth-5-E — name reference into the forge
     /// pool registry naming the buffer-pool kind artifact whose slots
     /// the link's RX-side `Sample::take()` copies into. Resolved
-    /// against [`forge::pool_registry::ForgePoolRegistry`] (built by
+    /// against [`crate::forge::pool_registry::ForgePoolRegistry`] (built by
     /// walking every parsed `.forge` file in the build) and validated
     /// at parse time:
     ///
@@ -4945,7 +4945,7 @@ pub fn validate_link_driver_class_consistency(
 /// must be declared, and that pool name must resolve to a
 /// [`crate::forge::model::BufferPoolModel`] entry in the supplied
 /// registry map. When all three resolve, returns the pool name + its
-/// declared `slot_count` + the [`BufferPoolVariant`] discriminant so
+/// declared `slot_count` + the [`crate::forge::model::BufferPoolVariant`] discriminant so
 /// consumers can distinguish reassembly bindings (§synth-5-M) from regular
 /// RX (§synth-5-K burst-rate) cases without re-joining.
 ///
@@ -6692,7 +6692,7 @@ fn validate_ordering_timings(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// The transport-compat check closes the silent-broken window where a
 /// `liveliness:`-declared machine carried the `error.communication`
 /// handler required by
-/// [`sce-build/src/generator.rs::reject_liveliness_without_handler`]
+/// `crate::generator::reject_liveliness_without_handler`
 /// but the codegen template emitted zero observer code, leaving the
 /// handler unreachable (`feedback_silently_broken_hooks`).
 ///
@@ -6911,7 +6911,8 @@ fn validate_server_pool_rejection(cfg: &DeployConfig) -> Result<(), DeployError>
 
 /// SCE_MESH.md §mesh-14.4 — a binding requesting a runtime pool may only
 /// target a transport whose
-/// [`crate::mesh::transport::TransportDescriptor::supports_pool`] is
+/// [`crate::mesh::transport::TransportDescriptor::pool_shape`] answers
+/// [`crate::mesh::transport::PoolShape::supports_pool`] with
 /// `true`. A pool request is expressed via one of two transport-specific
 /// mechanisms:
 ///   - **Zenoh**: `{name}` placeholder embedded in `key:`.
@@ -7314,7 +7315,7 @@ const TRANSPORTS_SUPPORTING_STAGE_POOL: &[&str] = &[];
 /// [`parse_deploy_str`] so the diagnostic fires at parse time —
 /// independent of forge-side cross-reference resolution, which lives
 /// in [`validate_stage_pool_references`] (a separate post-parse pass
-/// gated on the build's [`ForgePoolRegistry`] being available).
+/// gated on the build's [`crate::forge::pool_registry::ForgePoolRegistry`] being available).
 fn validate_stage_pool_transport(cfg: &DeployConfig) -> Result<(), DeployError> {
     use std::collections::BTreeMap;
     let mut by_machine: BTreeMap<&str, &MachineConfig> = BTreeMap::new();
@@ -8431,11 +8432,12 @@ fn validate_child_entries(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// **Participant projection.** A machine is a participant iff it (a)
 /// declares `bindings["#X"].transport: someip` for a declared peer `X`
 /// (excluding internal targets and dangling references) or (b) is named as
-/// the peer `X` in such a binding from another machine. Mirrors the legacy
-/// [`validate_someip_scxml_invoke_service_id_collisions`] projection so the
-/// two validators see the same set during the F.X-1 → F.X-3 coexistence
-/// window. Same conservative single-domain assumption — multi-OEM
-/// `vsomeip.json` `network:` boundaries are a separate landing.
+/// the peer `X` in such a binding from another machine. Mirrors the
+/// projection of the legacy `validate_someip_scxml_invoke_service_id_collisions`
+/// (deleted since), so the two validators saw the same set during the
+/// F.X-1 → F.X-3 coexistence window. Same conservative single-domain
+/// assumption — multi-OEM `vsomeip.json` `network:` boundaries are a
+/// separate landing.
 ///
 /// **Rejection shapes** (each maps to a typed [`DeployError`] variant):
 /// 1. **Overflow** — participant count > 128 (the invoke sub-range ceiling

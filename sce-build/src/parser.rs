@@ -210,7 +210,7 @@ impl InheritedNames {
 
 /// Run the XInclude + `sce:template` preprocessors on raw SCXML
 /// content and return the post-expansion text together with a
-/// [`PositionMap`] that remaps expanded-byte coordinates back to
+/// [`crate::position_map::PositionMap`] that remaps expanded-byte coordinates back to
 /// author source coordinates.
 ///
 /// Shared by [`SCXMLParser::parse_file`] (which then feeds the
@@ -389,7 +389,7 @@ pub fn reject_unexpanded_directives(
 
 /// SCE Protocol-Synthesis RFC §synth-5-O: capture the post-preprocessor
 /// source position of an XML element for the SCE-MAP traceability
-/// chain. Templates lower the returned [`SourceLocation`] to a
+/// chain. Templates lower the returned [`crate::forge::error::SourceLocation`] to a
 /// per-backend marker (`#line` / `//line` / `// SCE-MAP:` / `#[doc]`)
 /// above the function header the IR node lowers to.
 ///
@@ -1562,7 +1562,7 @@ fn attribute_as_written_ns<'input>(
 /// children produce multiple markers; the attribute form contributes
 /// at most one. The parser silently
 /// collects; `--strict-unresolved` lifts to a build-failing error
-/// via [`crate::provenance::check_strict_unresolved`].
+/// via [`crate::unresolved_check::check_strict_unresolved`].
 /// ⚠ `pub(crate)` so the forge pipeline reads markers with THIS reader
 /// rather than a second one. Measured 2026-09-18: a forge document could
 /// carry `sce:unresolved` and `--strict-unresolved` generated it with
@@ -6765,7 +6765,7 @@ impl SCXMLParser {
     /// (missing required, duplicate, unknown prefix, invalid deadline)
     /// and strips the reserved names from the payload passed to the
     /// envelope. All four rule variants surface as the same
-    /// [`ValidationError::MeshRpcReservedParam`] variant — the repair
+    /// [`crate::forge::error::ValidationError::MeshRpcReservedParam`] variant — the repair
     /// surface is uniform ("rename or retype your `<param>`"), and a
     /// single `DiagnosticCode` keeps the wire catalog tight.
     fn parse_mesh_rpc_invoke(
@@ -7628,10 +7628,10 @@ impl SCXMLParser {
     ///   MissingAttribute`]).
     /// - `kind` value is in the v1 closed set
     ///   ([`SessionRoleKind::all_wire_names`]); anything else fires
-    ///   [`ValidationError::ScxmlUnknownSessionRoleKind`] with the
+    ///   [`crate::forge::error::ValidationError::ScxmlUnknownSessionRoleKind`] with the
     ///   vocabulary list as `expected`.
     /// - The same kind declared twice on one document fires
-    ///   [`ValidationError::ScxmlDuplicateSessionRoleDeclaration`].
+    ///   [`crate::forge::error::ValidationError::ScxmlDuplicateSessionRoleDeclaration`].
     ///   Set semantics — multiple distinct kinds are permitted
     ///   (forward-compat for an initiator-side v2 entry alongside
     ///   accept-side; v1 has only one variant so the parse path is
@@ -8716,7 +8716,7 @@ fn is_rust_path_segment(seg: &str) -> bool {
 
 /// SCE Protocol-Synthesis RFC §synth-5-E `<sce:on-sample>` cross-ref
 /// validator. Walks every state's `on_sample_blocks` and looks each
-/// `link=` reference up in the supplied [`SceCrossDocRegistry`]
+/// `link=` reference up in the supplied [`crate::forge::cross_doc_registry::SceCrossDocRegistry`]
 /// (built once per build by walking every parsed `.forge` file).
 /// Two diagnostics emerge:
 ///
@@ -8737,8 +8737,9 @@ fn is_rust_path_segment(seg: &str) -> bool {
 ///
 /// Runs as a post-parse pass — `parse_string` produces the
 /// `SCXMLModel` first, the build pipeline assembles the
-/// [`SceCrossDocRegistry`] from every parsed `.forge` file, then this
-/// validator checks each declared reference against the registry.
+/// [`crate::forge::cross_doc_registry::SceCrossDocRegistry`] from every
+/// parsed `.forge` file, then this validator checks each declared
+/// reference against the registry.
 /// Structural validators
 /// (`validate_on_sample_placement` / `_uniqueness` / `_event_names`)
 /// already gated the reference set; any block that reaches this
@@ -8857,13 +8858,13 @@ fn serialize_node(node: &roxmltree::Node) -> String {
 ///   `error.execution` (§scxml-5.4). The W3C suite relies on that —
 ///   test286 and its siblings write exactly `location=""` — so only an
 ///   absent attribute is refused here.
-/// - `expr` "must not occur in an <assign> element that has children".
+/// - `expr` "must not occur in an `<assign>` element that has children".
 ///   Children are what [`inline_data_value`] would read: an element child,
 ///   or character data that is not whitespace.
 /// - One of the two is there. The table marks `expr` optional only because
 ///   children may stand for it; the paragraph after the table says a
 ///   conformant document "MUST specify either "expr" or children of
-///   <assign>, but not both". An `<assign>` with neither specifies no value,
+///   `<assign>`, but not both". An `<assign>` with neither specifies no value,
 ///   so it is not a document to run and raise at run time; it is refused as
 ///   the missing `expr`. That is the repair the wire can carry
 ///   (`add_attribute`; there is no fix variant that adds content), and
@@ -9661,7 +9662,7 @@ fn static_string_literal(expr: &str) -> Option<String> {
     }
 }
 
-/// Scan actions for <send target="#_parent" event="xxx"> and collect event names.
+/// Scan actions for `<send target="#_parent" event="xxx">` and collect event names.
 fn collect_parent_send_events(actions: &[Action], events: &mut std::collections::BTreeSet<String>) {
     for action in actions {
         if action.action_type == "send" && action.target == "#_parent" && !action.event.is_empty() {

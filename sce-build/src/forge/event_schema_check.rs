@@ -1291,7 +1291,7 @@ pub fn schema_is_native_payload_eligible(schema: &EntrySchema) -> bool {
 ///     identifier (e.g. `retry_count` instead of `self.retry_count`).
 ///     Such mixed conds are legal — they keep the script-engine path, and
 ///     the engine-need analyzer records the fallback as a
-///     [`crate::script_engine_analyzer::NeedsScriptEngineCause::TransitionGuard`]
+///     [`crate::script_engine_analyzer::ScriptEngineCauseKind::TransitionGuard`]
 ///     that the stdout manifest carries, so the machine never loses its
 ///     native lowering without saying so;
 /// (d) the expression lowers on *every* backend SCE generates —

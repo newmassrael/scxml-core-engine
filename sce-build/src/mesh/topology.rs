@@ -71,7 +71,7 @@ impl EventPatternInfo {
 ///   1. Per-event `events:` block in deploy.yaml (spec canonical) — one
 ///      variant per entry, chosen by which `EventBinding` field is set.
 ///   2. Flat per-binding sugar projected through
-///      [`CommunicationPattern::someip_field`] — see
+///      [`crate::mesh::pattern::CommunicationPattern::someip_field`] — see
 ///      [`BindingDefaultIds::project_to`].
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "field_kind", rename_all = "snake_case")]
@@ -119,7 +119,7 @@ impl SomeipEventIds {
 ///
 /// `project_to(pattern)` fans a default entry out into a per-event
 /// [`SomeipEventIds`]; callers consult
-/// [`CommunicationPattern::someip_field`] to decide which fields are
+/// [`crate::mesh::pattern::CommunicationPattern::someip_field`] to decide which fields are
 /// relevant to each event's pattern.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct BindingDefaultIds {
@@ -162,7 +162,7 @@ impl BindingDefaultIds {
     }
 
     /// Project the default into a per-event value for a specific pattern,
-    /// using [`CommunicationPattern::someip_field`] as SSOT for which
+    /// using [`crate::mesh::pattern::CommunicationPattern::someip_field`] as SSOT for which
     /// family the pattern needs. Returns `None` if the pattern's required
     /// family is not populated on this default — caller treats that as
     /// "no defaults to attach for this event".
@@ -587,7 +587,7 @@ impl HttpsRates {
 /// room for any reading a server makes.
 pub const HTTPS_RATE_MAX_SPAN_MS: u64 = (i64::MAX as u64) / 4;
 
-/// A resolved send target: SCXML <send> target matched to a deploy.yaml binding.
+/// A resolved send target: SCXML `<send>` target matched to a deploy.yaml binding.
 ///
 /// Transport-specific data lives on `state` ([`TransportState`]). The
 /// runtime tag that used to live on a separate `transport: String` field
@@ -631,7 +631,7 @@ pub struct ResolvedTarget {
     pub invoke_sites: Vec<MeshRpcInvokeSite>,
     /// SCE_MESH.md §mesh-10.6 per-binding ordering declaration. Copied
     /// verbatim from the binding's `ordering:` key; default is
-    /// [`OrderingRequirement::None`]. Codegen consumes this alongside
+    /// [`crate::mesh::deploy::OrderingRequirement::None`]. Codegen consumes this alongside
     /// the registry-level `supplies_ordering` to decide whether the
     /// generated mesh-send-callback must stamp `env.sequence_no` and
     /// whether the receiver path must route through `admitOrdered`.
@@ -3687,7 +3687,7 @@ fn validate_shm_extras_partial(
 /// `service_id` / `instance_id` are binding-level and guaranteed present
 /// by `resolve_someip_ids`. The per-event resource ID is pattern-dependent;
 /// [`super::pattern::CommunicationPattern::someip_field`] is the SSOT. This
-/// validator checks that the expected [`SomeipFieldKind`] appears as a
+/// validator checks that the expected [`crate::mesh::pattern::SomeipFieldKind`] appears as a
 /// matching [`SomeipEventIds`] variant in the SOME/IP variant's
 /// `event_bindings` map (passed in by the caller after destructuring
 /// the variant).

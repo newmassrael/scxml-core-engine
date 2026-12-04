@@ -112,7 +112,7 @@ pub fn validate_emission_provenance(
     Ok(())
 }
 
-/// Build the Located<ForgeError> wrapping
+/// Build the `Located<ForgeError>` wrapping
 /// [`ValidationError::TraceabilityScxmlLineRangeMissing`] with the
 /// node kind / id pinned at `scxml_path`. Centralised so every fire
 /// site emits the same wire shape.

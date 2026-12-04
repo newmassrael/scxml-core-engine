@@ -53,7 +53,7 @@ pub struct Variants {
 pub struct LiftingMismatch {
     /// The features the build turns on, of those the conditions mention.
     pub features: Vec<String>,
-    /// Where the two differ ([`first_difference`]).
+    /// Where the two differ ([`crate::lift_validation::first_difference`]).
     pub difference: String,
 }
 

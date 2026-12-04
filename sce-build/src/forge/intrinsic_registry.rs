@@ -56,7 +56,7 @@ impl Abi {
 /// Memory-ordering tag attached to atomic-family symbols. Names the
 /// suffix the symbol's `name` ends in; a registry entry whose
 /// `memory_ordering` is `Some(_)` always carries that suffix in its
-/// `name` (verified at compile time by [`registry_atomic_suffixes_match`]
+/// `name` (verified at compile time by `registry_atomic_suffixes_match`
 /// drift guard below).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryOrdering {

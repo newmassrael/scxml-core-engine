@@ -3146,7 +3146,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Hold the input a held codec says to the value the parent hands it from
-    /// elsewhere ([`codec_roles::InputCheck`]), in the prologue, so a refusal
+    /// elsewhere ([`crate::forge::codec_roles::InputCheck`]), in the prologue, so a refusal
     /// leaves the sink untouched.
     fn input_check(
         &self,
@@ -5547,7 +5547,7 @@ impl<'a> Plan<'a> {
     /// `{Codec}Source` (and `{Codec}EnvelopeSource` for a codec with a variant):
     /// what a consumer's type implements to say a value, each field in the
     /// type its parts hold it in, so a value is read into the parts by one
-    /// call of each accessor ([`{Codec}Parts::of`]) and is written by no other
+    /// call of each accessor (`{Codec}Parts::of`) and is written by no other
     /// way (docs/adr/0180, D5).
     fn source_definition(&self) -> String {
         let mut items = String::new();

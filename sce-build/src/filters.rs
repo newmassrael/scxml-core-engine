@@ -494,7 +494,7 @@ fn normalize_ws(text: String) -> String {
 /// canonical SCXML parent when the strip fails). cmake's c11 fixture path
 /// copies the `.txt` sidecar alongside the SCXML so this resolves at the
 /// build location; manual sce-codegen invocation reads from the original
-/// resources/<n>/ directory because the SCXML path is absolute and
+/// `resources/<n>/` directory because the SCXML path is absolute and
 /// compute_scxml_base_path returns the absolute parent when cwd-strip fails.
 fn read_data_src(src: String, base_path: String) -> Result<String, minijinja::Error> {
     let path = src.strip_prefix("file:").unwrap_or(&src);
@@ -1226,7 +1226,7 @@ pub fn register_event_wire_filters(env: &mut minijinja::Environment) {
 
 /// The name an entry of the document's event set goes by in a generated name
 /// table: its own, except the wildcard entry, which is the descriptor that asks
-/// for it ([`WILDCARD_EVENT_WIRE_NAME`]). The table that maps `*` to the member
+/// for it ([`crate::analyzer::WILDCARD_EVENT_WIRE_NAME`]). The table that maps `*` to the member
 /// is what a name that no event of the document matches is delivered through.
 /// It is also the name a Rust machine's `get_event_name` answers for the
 /// member, which the selection rows match descriptors against (ADR 0127).

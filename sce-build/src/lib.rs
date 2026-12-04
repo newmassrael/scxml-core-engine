@@ -660,7 +660,7 @@ impl<'a> DocumentLabel<'a> {
     /// the extension-free synth name (flows into [`SCXMLModel::name`]
     /// → template PascalCase symbols), `diagnostic_label` is the
     /// "as if on disk" filename including `.scxml` (becomes
-    /// [`source_location.file`] → SCE-MAP markers + NDJSON
+    /// `source_location.file` → SCE-MAP markers + NDJSON
     /// `location.file`) so generated artefacts stay byte-stable
     /// against the pre-refactor disk-write era.
     pub fn asymmetric(identifier: &'a str, diagnostic_label: &'a str) -> Self {
@@ -4271,10 +4271,11 @@ fn read_codec_file_as<R>(
 ///
 /// Uses single-parse path: detects kind and parses model in one XML parse.
 ///
-/// The error type is [`Located<ForgeError>`]: location is part of the
-/// error contract — every failure ties back to the `label` the caller
-/// supplied, so downstream consumers (CLI diagnostics, build scripts,
-/// consumers) never have to attach file context after the fact.
+/// The error type is
+/// [`Located<ForgeError>`](crate::forge::error::Located): location is
+/// part of the error contract — every failure ties back to the `label`
+/// the caller supplied, so downstream consumers (CLI diagnostics, build
+/// scripts, consumers) never have to attach file context after the fact.
 pub fn compile_forge_from_string(
     content: &str,
     label: DocumentLabel<'_>,
@@ -11401,7 +11402,7 @@ fn validate_worker_inbox_queue(
 /// to another"). `Ok(None)` for an algorithm of scalar slots alone, which its
 /// scalar signature carries. `Err` names the first slot another algorithm
 /// cannot fill, in the words of [`discover_stateless_signature`]'s host-only
-/// reason ("takes list<int64> `xs`", "returns union:Shape"), which then
+/// reason ("takes `list<int64>` `xs`", "returns union:Shape"), which then
 /// refuses its call: a list slot on a backend that hands no list from one
 /// algorithm to another ([`forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`]),
 /// where only a host fills it; a union return,
@@ -12275,7 +12276,7 @@ impl MeshResult {
 ///          references into numeric IDs before topology runs. Reserved
 ///          SOME/IP ID key names in deploy.yaml are hard errors here.
 ///
-/// Step 2. Collect <send> targets from the model (single pass).
+/// Step 2. Collect `<send>` targets from the model (single pass).
 ///
 /// Step 2a. Record every `<send targetexpr>` and what the build settles for it
 ///          (a route to every declared binding, or a warning for what is lost).
@@ -12288,7 +12289,7 @@ impl MeshResult {
 ///          transport mismatch is a deploy.yaml design error.
 ///
 /// Step 2d. Event coverage validation — implementation: does the receiver have
-///          a matching <transition> for every sent event?
+///          a matching `<transition>` for every sent event?
 ///
 /// Step 3. Transport codegen (template rendering). Device-shared session config
 ///         is read directly from `DeployConfig` (no extraction/merging step —

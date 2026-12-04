@@ -81,7 +81,7 @@ pub const PROFILE_VERSION: u32 = 1;
 /// Stability status of the profile wire surface. Pinned to the
 /// `x-sce-schema-status` header of
 /// `schemas/sce-authoring-profile.v1.schema.json` by
-/// [`tests::schema_file_declares_status`].
+/// `tests::schema_file_declares_status`.
 pub const PROFILE_SCHEMA_STATUS: &str = "pre-release";
 
 /// What the product does with a setting.

@@ -237,7 +237,7 @@ pub struct ScxmlInvokeCrossDeviceTransportPayload {
 /// Payload for [`DeployError::LinkDriverClassMismatch`]. Extracted
 /// for the same reason as
 /// [`ScxmlInvokeCrossDeviceTransportPayload`]: the inline form was
-/// 168 B (6×String + Vec<String>) and dominated DeployError's enum
+/// 168 B (6×String + `Vec<String>`) and dominated DeployError's enum
 /// size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkDriverClassMismatchPayload {
@@ -2306,7 +2306,7 @@ pub enum DeployError {
     /// scheduler hosts each worker for at most this many microseconds
     /// per tick slot; without an authored ceiling, the §synth-5-B aggregate
     /// WCET check has no budget to compare against and the slot-count
-    /// derivation (per [`super::deploy::validate_machine_scheduler_worker_capacity`])
+    /// derivation (per `super::deploy::validate_machine_scheduler_worker_capacity`)
     /// cannot run. Rejected at parse time.
     #[error(
         "machine '{machine}': scheduler.kind 'cooperative' requires \
@@ -3597,10 +3597,10 @@ impl std::fmt::Display for UnresolvedName {
 
 // ── Stage 2: Topology resolution ─────────────────────────────
 
-/// Errors from <send> target collection and deploy.yaml binding matching.
+/// Errors from `<send>` target collection and deploy.yaml binding matching.
 #[derive(Debug, thiserror::Error)]
 pub enum TopologyError {
-    /// SCXML <send> targets that have no matching deploy.yaml binding.
+    /// SCXML `<send>` targets that have no matching deploy.yaml binding.
     #[error("unresolved send targets for machine '{machine}': {targets}. \
              Each <send target=\"...\"> in SCXML must have a corresponding \
              binding in deploy.yaml",
@@ -3610,7 +3610,7 @@ pub enum TopologyError {
         targets: Vec<super::target::TargetId>,
     },
 
-    /// Machine name (from SCXML <scxml name="...">) not found in deploy.yaml.
+    /// Machine name (from SCXML `<scxml name="...">`) not found in deploy.yaml.
     #[error("machine '{machine}' not found in deploy.yaml topology. \
              Available: {available}", available = if .available.is_empty() { "(none)".to_string() } else { .available.join(", ") })]
     MachineNotFound {
@@ -3618,9 +3618,9 @@ pub enum TopologyError {
         available: Vec<String>,
     },
 
-    /// A <send target="#X"/> references a receiver machine not declared in
+    /// A `<send target="#X"/>` references a receiver machine not declared in
     /// deploy.yaml. Required so the event coverage analyzer can locate the
-    /// receiver's SCXML source and read its <transition event="..."> set.
+    /// receiver's SCXML source and read its `<transition event="...">` set.
     #[error(
         "machine '{sender}' sends to '{target}' but no machine '{receiver}' \
              is declared in deploy.yaml. Add the receiver under topology.*.machines \
@@ -3659,7 +3659,7 @@ pub enum TopologyError {
         reason: String,
     },
 
-    /// Send events that have no matching <transition event="..."> in the
+    /// Send events that have no matching `<transition event="...">` in the
     /// receiver machine. Detected at build time; otherwise these events
     /// would be silently dropped at runtime by the transport layer.
     #[error("event coverage violations in machine '{sender}':\n{}\nEach <send event=\"X\"> must have a matching <transition event=\"X\"> in the receiver. \
@@ -6767,7 +6767,7 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
 /// diagnostic's `key_fragments` so `fnv1a:...` identity differs
 /// between the two rejection shapes. Tags stay ASCII-only and are
 /// never rendered to users — the human message reads `kind` via
-/// its [`Display`] impl.
+/// its [`Display`](std::fmt::Display) impl.
 fn rpc_client_kind_tag(kind: &RpcClientKind) -> &'static str {
     match kind {
         RpcClientKind::MeshRpc => "mesh_rpc",

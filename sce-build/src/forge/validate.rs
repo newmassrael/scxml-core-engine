@@ -5,7 +5,7 @@
 //! contract (`sce:max-size` / `sce:response-max-size` /
 //! `sce:returns-max-size` caps on bytes-typed slots).
 //!
-//! Runs after [`crate::forge::parser::parse_procedure`] has built a
+//! Runs after `crate::forge::parser::parse_procedure` has built a
 //! [`ProcedureModel`]; catches inconsistencies between two declared
 //! caps before any backend codegen runs. The runtime enforcement path
 //! (`error.execution` raised on actual cap violations) is the safety
@@ -184,7 +184,7 @@ pub fn validate_payload_is_bytes(
 /// is the comparison target.
 ///
 /// Returns the first violation encountered, mirroring the existing
-/// [`crate::forge::parser::parse_procedure`] convention of emitting one
+/// `crate::forge::parser::parse_procedure` convention of emitting one
 /// validation error at a time. Multi-violation aggregation is
 /// out-of-scope for this pass (consistent with how `parse_procedure`
 /// itself short-circuits on the first failure).

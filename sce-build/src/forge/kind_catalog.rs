@@ -41,7 +41,7 @@ pub const KIND_CATALOG_SCHEMA_VERSION: u32 = 1;
 
 /// Stability status of the kind-catalog wire surface. Pinned to the
 /// `x-sce-schema-status` header of `schemas/sce-kind-catalog.v1.schema.json`
-/// by [`tests::schema_file_declares_status`].
+/// by `tests::schema_file_declares_status`.
 pub const KIND_CATALOG_SCHEMA_STATUS: &str = "pre-release";
 
 /// What a document of a kind describes, at the coarsest cut an author can

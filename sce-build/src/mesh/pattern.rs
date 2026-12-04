@@ -191,7 +191,7 @@ impl CommunicationPattern {
         }
     }
 
-    /// Inverse of [`wire_value`]. Returns `None` for wire values that are
+    /// Inverse of [`Self::wire_value`]. Returns `None` for wire values that are
     /// not recognized.
     ///
     /// Consumers that need to recover the symbolic pattern from a cached

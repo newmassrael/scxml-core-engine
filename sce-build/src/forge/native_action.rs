@@ -2908,7 +2908,7 @@ fn input_members(
 ///
 /// Generated from the same signatures as the interface, so a new `<sce:action>` is a
 /// new recorded call and a changed argument a changed payload. A call is a case of
-/// [`Call`] and compares by value; a call with no argument is a case with none.
+/// `Call` and compares by value; a call with no argument is a case with none.
 ///
 /// A host that answers a child's host cannot invent one, so the recorder of such a parent
 /// takes one source per child, a function the test gives, and records each question beside

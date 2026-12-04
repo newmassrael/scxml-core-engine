@@ -9831,7 +9831,7 @@ fn peer_documents(model: &SCXMLModel, output_dir: &Path) -> Vec<PathBuf> {
 /// there and changes nothing.
 ///
 /// Inline (`<invoke><content><scxml>…</scxml></content></invoke>`) children
-/// are kept in-memory on [`ScxmlInvokeInfo::inline_child`] and never
+/// are kept in-memory on [`crate::model::ScxmlInvokeInfo::inline_child`] and never
 /// materialise as parent-adjacent files (Mesh §9.6.6 naming is enforced by
 /// codegen emit, not by a parser write). They are skipped here — there is
 /// no source-side file to copy and downstream codegen reads them from the

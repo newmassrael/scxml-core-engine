@@ -87,7 +87,7 @@ pub const SCRIPT_ENGINE_LANGUAGES: &[&str] = &[
 ///
 /// Pinned to the `x-sce-schema-status` header of
 /// `schemas/sce-manifest.v1.schema.json` by
-/// [`tests::schema_file_declares_status`], so the registry row in
+/// `tests::schema_file_declares_status`, so the registry row in
 /// `SCE_WIRE_CONTRACTS.md` cannot go stale against the schema file.
 pub const MANIFEST_SCHEMA_STATUS: &str = "pre-release";
 
@@ -95,7 +95,7 @@ pub const MANIFEST_SCHEMA_STATUS: &str = "pre-release";
 ///
 /// Consumers branch on this before reading subcommand-specific fields,
 /// so the set is part of the wire contract rather than an internal
-/// label. [`tests::json_schema_kind_enum_matches_rust_source_of_truth`]
+/// label. `tests::json_schema_kind_enum_matches_rust_source_of_truth`
 /// pins it to the schema file's `kind.enum`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManifestKind {
