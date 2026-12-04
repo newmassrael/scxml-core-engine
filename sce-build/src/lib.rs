@@ -16,6 +16,13 @@
 //   // main.rs
 //   include!(concat!(env!("OUT_DIR"), "/traffic_light_sm.rs"));
 
+// This is the generator's internal crate, and its documentation is built with
+// `--document-private-items`: a link to a private item is navigation its
+// readers follow, not a broken link. The package takes its lints from the
+// workspace (`[lints] workspace = true`), so this attribute is the one place
+// the crate can say so.
+#![allow(rustdoc::private_intra_doc_links)]
+
 /// The contents of `$path`, a file of the checkout outside this package
 /// named by its path from the workspace root, compiled in from the copy the
 /// build script puts in `$OUT_DIR` (`generator_witness::OUT_DIR_TREE`).
