@@ -32327,7 +32327,8 @@ pub(crate) fn render_rust_deployment(
 /// The Kani harness of `target`, an implementation of the seam `m`
 /// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
 /// rendered from `forge/rust/seam_harness.rs.jinja2` with the seam's imports
-/// resolved for Rust and its enumerations read.
+/// resolved for Rust, its enumerations read, and the seams `below` it read
+/// with their imports resolved alike.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn render_rust_seam_harness(
     template_dir: &Path,
@@ -32336,6 +32337,7 @@ pub(crate) fn render_rust_seam_harness(
     imports: &[ImportContext],
     enums: &std::collections::BTreeMap<String, crate::forge::seam::Enumeration>,
     target: &HarnessTarget,
+    below: &[crate::forge::seam::Below],
 ) -> Result<String, ForgeError> {
     let mut env = generator::new_env();
     load_forge_templates(
@@ -32344,7 +32346,7 @@ pub(crate) fn render_rust_seam_harness(
         crate::generator::Language::Rust,
         options,
     )?;
-    seam_harness::render_seam_harness_rust(&env, m, imports, enums, target)
+    seam_harness::render_seam_harness_rust(&env, m, imports, enums, target, below)
 }
 
 /// Generate Rust code with cross-file import support.

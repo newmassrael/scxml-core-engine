@@ -90,6 +90,146 @@ impl Any for {{ e.ty }} {
     }
 }
 {% endfor %}
+{% for s in stubs %}
+
+/// The state of the seam `{{ s.seam }}` below, at `world.{{ s.path }}` (docs/adr/0170,
+/// the amendment for the first seam written above another, item 2): its abstract
+/// state, and its world state beside it.
+#[derive(Clone)]
+pub struct {{ s.data }} {
+{% for f in s.data_fields %}
+    pub {{ f.ident }}: {{ f.ty }},
+{% endfor %}
+    pub world: {{ s.world }},
+}
+
+/// The world state of the seam `{{ s.seam }}` below, at `world.{{ s.path }}.world`:
+/// its fields, and the state of each seam below it.
+#[derive(Clone)]
+pub struct {{ s.world }} {
+{% for f in s.world_fields %}
+    pub {{ f.ident }}: {{ f.ty }},
+{% endfor %}
+}
+
+impl {{ s.world }} {
+    /// The world state before the first call, each field's `initial`.
+    pub fn initial() -> Self {
+        Self {
+{% for f in s.world_fields %}
+            {{ f.ident }}: {{ f.initial }},
+{% endfor %}
+        }
+    }
+}
+
+impl Any for {{ s.world }} {
+    fn any() -> Self {
+        Self {
+{% for f in s.world_fields %}
+            {{ f.ident }}: Any::any(),
+{% endfor %}
+        }
+    }
+}
+
+impl {{ s.data }} {
+    /// The state the seam starts in: each field's `initial`, and the world
+    /// state its init's success leaves, chosen within the init's contract.
+    pub fn initial() -> Self {
+        let mut below = Self {
+{% for f in s.data_fields %}
+            {{ f.ident }}: {{ f.initial }},
+{% endfor %}
+            world: {{ s.world }}::initial(),
+        };
+{% if s.init %}
+        let world_before = below.world.clone();
+{% for p in s.init.params %}
+        let {{ p.ident }}: {{ p.ty }} = Any::any();
+{% endfor %}
+{% for r in s.init.requires %}
+        kani::assume({{ r }});
+{% endfor %}
+{% for f in s.init.chosen %}
+        below.world.{{ f }} = Any::any();
+{% endfor %}
+        let result: {{ s.init.result }} = {{ s.init.success }};
+{% for e in s.init.ensures %}
+        kani::assume({{ e }});
+{% endfor %}
+{% endif %}
+        below
+    }
+}
+
+impl Any for {{ s.data }} {
+    fn any() -> Self {
+        Self {
+{% for f in s.data_fields %}
+            {{ f.ident }}: Any::any(),
+{% endfor %}
+            world: Any::any(),
+        }
+    }
+}
+{% endfor %}
+{% for c in callers %}
+
+/// The world of the checked caller of the seam `{{ c.seam }}` below: the stub
+/// that answers each of its operations by its contract calls none of it.
+pub struct {{ c.unused }};
+
+impl {{ c.world_trait }} for {{ c.unused }} {
+{% for h in c.handles %}
+    type {{ h }} = ();
+{% endfor %}
+{% for w in c.world_calls %}
+
+    fn {{ w.ident }}(&mut self{{ w.params }}){% if w.result %} -> {{ w.result }}{% endif %} {
+        unreachable!("the stub of the seam `{{ c.seam }}` below calls no world")
+    }
+{% endfor %}
+{% for a in c.accessors %}
+
+    fn {{ a.ident }}(&mut self) -> &mut dyn {{ a.calls }} {
+        unreachable!("the stub of the seam `{{ c.seam }}` below calls no seam below it")
+    }
+{% endfor %}
+}
+
+/// The seam `{{ c.seam }}` below as its contract describes it and no more: each
+/// operation asserts its precondition, chooses its result and the fields its
+/// postcondition names, and assumes its postcondition.
+impl {{ c.operations_trait }}<{{ c.unused }}> for {{ c.data }} {
+{% if c.init %}
+    fn init(world: &mut {{ c.unused }}{{ c.init.params }}) -> Result<Self, {{ c.init.outcome }}> {
+        unreachable!("the harness starts the seam `{{ c.seam }}` below from its init's success")
+    }
+{% endif %}
+{% for op in c.operations %}
+
+    fn {{ op.ident }}(&mut self, world: &mut {{ c.unused }}{{ op.params }}){% if op.result %} -> {{ op.result }}{% endif %} {
+{% for r in op.requires %}
+        assert!({{ r.rust }}, {{ r.message }});
+{% endfor %}
+        let old = self.clone();
+{% for f in op.chosen %}
+        self.{{ f }} = Any::any();
+{% endfor %}
+{% if op.result %}
+        let result: {{ op.result }} = Any::any();
+{% endif %}
+{% for e in op.ensures %}
+        kani::assume({{ e }});
+{% endfor %}
+{% if op.result %}
+        result
+{% endif %}
+    }
+{% endfor %}
+}
+{% endfor %}
 {% for h in handles %}
 
 /// The handle `{{ h.name }}` as the harness's world gives it: any value.
@@ -137,6 +277,9 @@ impl Any for HarnessWorldState {
 /// and assumes its postcondition (the amendment of order step 3, item 4).
 pub struct HarnessWorld {
     pub state: HarnessWorldState,
+{% for c in callers %}
+    pub {{ c.accessor }}: {{ c.caller }}<{{ c.data }}, {{ c.unused }}, fn() -> u64>,
+{% endfor %}
 }
 
 impl {{ world_trait }} for HarnessWorld {
@@ -164,7 +307,41 @@ impl {{ world_trait }} for HarnessWorld {
 {% endif %}
     }
 {% endfor %}
+{% for c in callers %}
+
+    fn {{ c.accessor }}(&mut self) -> &mut dyn {{ c.calls }} {
+        &mut self.{{ c.accessor }}
+    }
+{% endfor %}
 }
+{% if callers %}
+
+/// The clock each checked caller below times its calls by: any time, so a
+/// call below may outlast its `<sce:returns within>`.
+fn any_clock() -> u64 {
+    kani::any()
+}
+
+/// The state of each seam below, which a contract above reads as
+/// `world.<alias>`.
+#[derive(Clone)]
+pub struct HarnessBelow {
+{% for c in callers %}
+    pub {{ c.accessor }}: {{ c.data }},
+{% endfor %}
+}
+
+impl HarnessWorld {
+    /// The state of each seam below, as its checked caller holds it now.
+    pub fn below(&self) -> HarnessBelow {
+        HarnessBelow {
+{% for c in callers %}
+            {{ c.accessor }}: self.{{ c.accessor }}.body().clone(),
+{% endfor %}
+        }
+    }
+}
+{% endif %}
 
 type W = HarnessWorld;
 
@@ -184,8 +361,14 @@ fn any_body() -> Body {
 fn init() {
     let mut world = HarnessWorld {
         state: HarnessWorldState::initial(),
+{% for c in callers %}
+        {{ c.accessor }}: {{ c.caller }}::new({{ c.data }}::initial(), {{ c.unused }}, any_clock as fn() -> u64),
+{% endfor %}
     };
     let world_before = world.state.clone();
+{% if callers %}
+    let below_before = world.below();
+{% endif %}
 {% for p in init.params %}
     let {{ p.ident }}: {{ p.ty }} = Any::any();
 {% endfor %}
@@ -200,6 +383,9 @@ fn init() {
             (None, result)
         }
     };
+{% if callers %}
+    let below_after = world.below();
+{% endif %}
 {% for e in init.ensures %}
     assert!({{ e.rust }}, {{ e.message }});
 {% endfor %}
@@ -228,13 +414,25 @@ fn init() {
 #[kani::proof]
 #[kani::unwind({{ unwind }})]
 fn {{ op.harness }}() {
+{% if callers %}
+    let mut world = HarnessWorld {
+        state: Any::any(),
+{% for c in callers %}
+        {{ c.accessor }}: {{ c.caller }}::new({{ c.data }}::any(), {{ c.unused }}, any_clock as fn() -> u64),
+{% endfor %}
+    };
+{% else %}
     let mut world = HarnessWorld { state: Any::any() };
+{% endif %}
     let mut body = any_body();
     kani::assume(<Body as {{ abstraction_trait }}>::invariant(&body));
 {% if has_state %}
     let before = <Body as {{ abstraction_trait }}>::abstract_state(&body);
 {% endif %}
     let world_before = world.state.clone();
+{% if callers %}
+    let below_before = world.below();
+{% endif %}
 {% for p in op.params %}
     let {{ p.ident }}: {{ p.ty }} = Any::any();
 {% endfor %}
@@ -246,6 +444,9 @@ fn {{ op.harness }}() {
     let result = <Body as {{ operations_trait }}<W>>::{{ op.ident }}(&mut body, &mut world{{ op.arguments }});
 {% else %}
     <Body as {{ operations_trait }}<W>>::{{ op.ident }}(&mut body, &mut world{{ op.arguments }});
+{% endif %}
+{% if callers %}
+    let below_after = world.below();
 {% endif %}
     assert!(<Body as {{ abstraction_trait }}>::invariant(&body), {{ op.invariant }});
 {% if has_state %}

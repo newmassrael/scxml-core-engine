@@ -3780,6 +3780,7 @@ pub fn seam_harness_file(
             seam.imports,
             &enums,
             target,
+            seam.below,
         )
         .map_err(|err| Located::in_file(err, seam.label))
     })

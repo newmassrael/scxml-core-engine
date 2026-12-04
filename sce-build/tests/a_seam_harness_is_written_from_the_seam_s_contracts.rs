@@ -23,6 +23,10 @@
 //!   length of a value of the seam.
 //! - A name of the harness that a name of the seam's unit or a parameter would
 //!   take is refused by name.
+//! - Above a seam (the fixture `transport`, over `link_tx`), the world holds
+//!   the checked caller of the seam below over a stub that answers each of its
+//!   operations within its contract, starts it as its init leaves it, and the
+//!   proof holds the state below to the contracts above and to the frame.
 
 use std::path::{Path, PathBuf};
 
@@ -310,5 +314,102 @@ fn a_parameter_a_harness_local_takes_is_refused() {
              the operation `tx` are both `before` in Rust"
         ),
         "{why}"
+    );
+}
+
+/// The fixture of a seam written above another: the standard library's
+/// `link_tx` below it, imported as `link`.
+fn transport() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/transport.scxml")
+}
+
+/// The harness of a body above a seam holds the seam below as the world of
+/// the body holds it, its checked caller, over a stub that answers each
+/// operation below within its contract: it asserts the precondition, chooses
+/// the result and the fields the postcondition names, and assumes the
+/// postcondition (docs/adr/0170, the amendment for the first seam written
+/// above another, item 2).
+#[test]
+fn the_world_above_a_seam_answers_each_operation_below_by_its_contract() {
+    let written = harness(
+        &transport(),
+        &target("transport", "Sender", BodyFields::Unit, 0),
+    )
+    .expect("transport has a harness");
+    holds(
+        &written,
+        &[
+            "use crate::generated::transport::*;",
+            "use crate::generated::link_tx;",
+            "pub struct BelowLink {",
+            "    pub open: bool,",
+            "    pub world: BelowLinkWorld,",
+            "pub struct BelowLinkWorld {",
+            "    pub sent: link_tx::LinkTxBytes64,",
+            "            sent: link_tx::LinkTxBytes64::new(),",
+            "            open: true,",
+            "        let result: init_outcome::InitOutcome = init_outcome::InitOutcome::Ready;",
+            "pub struct BelowLinkUnused;",
+            "impl link_tx::LinkTxWorld for BelowLinkUnused {",
+            "    type FrameBuffer = ();",
+            "    fn transmit(&mut self, bytes: &link_tx::LinkTxBytes64) -> tx_result::TxResult {",
+            "impl link_tx::LinkTx<BelowLinkUnused> for BelowLink {",
+            "    fn init(world: &mut BelowLinkUnused) -> Result<Self, init_outcome::InitOutcome> {",
+            "    fn tx(&mut self, world: &mut BelowLinkUnused, frame: &link_tx::LinkTxBytes64) \
+             -> tx_result::TxResult {",
+            "        assert!(self.open, \"the operation `tx` of the seam below `link` requires `open`\");",
+            "        let old = self.clone();",
+            "        self.world.sent = Any::any();",
+            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
+             (self.world.sent.as_slice() == frame.as_slice()) } else { \
+             (self.world.sent.as_slice() == old.world.sent.as_slice()) }));",
+        ],
+    );
+}
+
+/// The world above holds the checked caller of the seam below and answers it
+/// by the accessor of its trait; a proof reads the state below before and
+/// after the call, holds a contract above to it, and holds each field below
+/// that no postcondition above names to the frame.
+#[test]
+fn the_harness_of_a_body_above_calls_the_seam_below_through_its_contract() {
+    let written = harness(
+        &transport(),
+        &target("transport", "Sender", BodyFields::Unit, 0),
+    )
+    .expect("transport has a harness");
+    holds(
+        &written,
+        &[
+            "    pub link: link_tx::LinkTxCaller<BelowLink, BelowLinkUnused, fn() -> u64>,",
+            "    fn link(&mut self) -> &mut dyn link_tx::LinkTxCalls {",
+            "        &mut self.link",
+            "fn any_clock() -> u64 {",
+            "pub struct HarnessBelow {",
+            "    pub link: BelowLink,",
+            "            link: self.link.body().clone(),",
+            "        link: link_tx::LinkTxCaller::new(BelowLink::initial(), BelowLinkUnused, \
+             any_clock as fn() -> u64),",
+            "        link: link_tx::LinkTxCaller::new(BelowLink::any(), BelowLinkUnused, \
+             any_clock as fn() -> u64),",
+            "    let below_before = world.below();",
+            "    let below_after = world.below();",
+            "    kani::assume((before.ready && below_before.link.open));",
+            "    assert!((if (result == tx_result::TxResult::Sent) { \
+             (below_after.link.world.sent.as_slice() == frame.as_slice()) } else { \
+             (below_after.link.world.sent.as_slice() == \
+             below_before.link.world.sent.as_slice()) }), ",
+            "    assert!(below_after.link.open == below_before.link.open, \
+             \"the operation `send` leaves `world.link.open` as it was\");",
+            "    assert!(below_after.link.world.sent == below_before.link.world.sent, \
+             \"the operation `start` leaves `world.link.world.sent` as it was\");",
+            "    assert!(below_after.link.open == below_before.link.open, \
+             \"the init leaves `world.link.open` as it was\");",
+            "#[kani::unwind(65)]",
+        ],
+    );
+    assert!(
+        !written.contains("\"the operation `send` leaves `world.link.world.sent` as it was\""),
+        "send names world.link.world.sent, so its frame leaves it out:\n{written}"
     );
 }

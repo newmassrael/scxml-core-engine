@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::seam_interface::{refused, snake, variant, Scope};
 use super::*;
 use crate::forge::contract::{fields_named, OLD, RESULT};
-use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::seam::{SLICE, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 
@@ -83,11 +83,20 @@ impl Named {
     pub(super) fn new(ident: String, shape: Shape) -> Self {
         Self { ident, shape }
     }
+
+    /// The value it names in the generated code.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ident(&self) -> &str {
+        &self.ident
+    }
 }
 
 /// Where the names of one contract are read: the fields it reads bare, after
 /// the call (`now`) and inside `old` (`then`); the world state's fields as
-/// `world.<field>` likewise; its parameters; and its result.
+/// `world.<path>` likewise, each by its path below `world`; the state of the
+/// seams below, `world.<alias>.<field>` and `world.<alias>.world.<field>`,
+/// likewise, where it is held apart from the world state; its parameters; and
+/// its result.
 pub(super) struct Reading<'r> {
     pub(super) bare: &'r BTreeMap<String, Named>,
     pub(super) bare_now: &'r str,
@@ -95,6 +104,9 @@ pub(super) struct Reading<'r> {
     pub(super) world: &'r BTreeMap<String, Named>,
     pub(super) world_now: &'r str,
     pub(super) world_then: &'r str,
+    pub(super) below: &'r BTreeMap<String, Named>,
+    pub(super) below_now: &'r str,
+    pub(super) below_then: &'r str,
     pub(super) params: BTreeMap<String, Named>,
     pub(super) result: Option<Shape>,
 }
@@ -116,6 +128,9 @@ impl<'r> Reading<'r> {
             world: none,
             world_now: "",
             world_then: "",
+            below: none,
+            below_now: "",
+            below_then: "",
             params,
             result,
         }
@@ -226,24 +241,43 @@ impl<'t> Translator<'t> {
                     None => Err(self.untranslated(node, cond, &format!("the name `{name}`"))),
                 }
             }
-            ExprKind::Member { object, property } => match &object.kind {
-                ExprKind::Ident(name) if name == WORLD => match reading.world.get(property) {
-                    Some(field) => Ok(named(
-                        if now {
-                            reading.world_now
-                        } else {
-                            reading.world_then
-                        },
-                        field,
-                    )),
-                    None => Err(self.untranslated(node, cond, &format!("`world.{property}`"))),
-                },
-                ExprKind::Ident(alias) if self.enums.contains(alias) => Ok(Term {
-                    code: variant(self.l, alias, property),
-                    shape: Shape::Enum,
-                }),
-                _ => Err(self.untranslated(node, cond, "a member")),
-            },
+            ExprKind::Member { object, property } => {
+                let world_path = dotted_path(node).and_then(|path| {
+                    path.strip_prefix(WORLD)
+                        .and_then(|rest| rest.strip_prefix('.'))
+                        .map(str::to_string)
+                });
+                if let Some(path) = world_path {
+                    if let Some(field) = reading.world.get(&path) {
+                        return Ok(named(
+                            if now {
+                                reading.world_now
+                            } else {
+                                reading.world_then
+                            },
+                            field,
+                        ));
+                    }
+                    return match reading.below.get(&path) {
+                        Some(field) => Ok(named(
+                            if now {
+                                reading.below_now
+                            } else {
+                                reading.below_then
+                            },
+                            field,
+                        )),
+                        None => Err(self.untranslated(node, cond, &format!("`world.{path}`"))),
+                    };
+                }
+                match &object.kind {
+                    ExprKind::Ident(alias) if self.enums.contains(alias) => Ok(Term {
+                        code: variant(self.l, alias, property),
+                        shape: Shape::Enum,
+                    }),
+                    _ => Err(self.untranslated(node, cond, "a member")),
+                }
+            }
             ExprKind::Index { object, index } => {
                 let list = self.term(object, reading, now, cond)?;
                 let Shape::List(element) = list.shape else {
