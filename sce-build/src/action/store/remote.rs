@@ -105,24 +105,29 @@ impl RemoteStore {
         Some(RemoteStore::connect(&endpoint, &instance, false))
     }
 
-    fn call<Q, R>(&self, path: &'static str, request: Q) -> Result<R, Status>
+    /// One unary call, its failure already the store's `io::Error` (a
+    /// status the fleet answers with keeps its meaning in the error's
+    /// kind: `NotFound` stays `NotFound`).
+    fn call<Q, R>(&self, path: &'static str, request: Q) -> io::Result<R>
     where
         Q: Message + Send + Sync + 'static,
         R: Message + Default + Send + Sync + 'static,
     {
         let mut grpc = Grpc::new(self.channel.clone());
-        self.runtime.block_on(async move {
-            grpc.ready()
+        self.runtime
+            .block_on(async move {
+                grpc.ready()
+                    .await
+                    .map_err(|e| Status::unavailable(e.to_string()))?;
+                grpc.unary(
+                    Request::new(request),
+                    PathAndQuery::from_static(path),
+                    ProstCodec::<Q, R>::default(),
+                )
                 .await
-                .map_err(|e| Status::unavailable(e.to_string()))?;
-            grpc.unary(
-                Request::new(request),
-                PathAndQuery::from_static(path),
-                ProstCodec::<Q, R>::default(),
-            )
-            .await
-            .map(tonic::Response::into_inner)
-        })
+                .map(tonic::Response::into_inner)
+            })
+            .map_err(from_status)
     }
 
     fn refuse_write(&self) -> io::Result<()> {
@@ -213,16 +218,14 @@ impl ContentStore for RemoteStore {
         if digests.is_empty() {
             return Ok(Vec::new());
         }
-        let response: FindMissingBlobsResponse = self
-            .call(
-                FIND_MISSING,
-                FindMissingBlobsRequest {
-                    instance_name: self.instance.clone(),
-                    blob_digests: digests.to_vec(),
-                    digest_function: DIGEST_FUNCTION_SHA256,
-                },
-            )
-            .map_err(from_status)?;
+        let response: FindMissingBlobsResponse = self.call(
+            FIND_MISSING,
+            FindMissingBlobsRequest {
+                instance_name: self.instance.clone(),
+                blob_digests: digests.to_vec(),
+                digest_function: DIGEST_FUNCTION_SHA256,
+            },
+        )?;
         Ok(response.missing_blob_digests)
     }
 
@@ -230,16 +233,14 @@ impl ContentStore for RemoteStore {
         let bytes = if digest.size_bytes > BATCH_BYTES {
             self.read_streamed(digest)?
         } else {
-            let response: BatchReadBlobsResponse = self
-                .call(
-                    BATCH_READ,
-                    BatchReadBlobsRequest {
-                        instance_name: self.instance.clone(),
-                        digests: vec![digest.clone()],
-                        digest_function: DIGEST_FUNCTION_SHA256,
-                    },
-                )
-                .map_err(from_status)?;
+            let response: BatchReadBlobsResponse = self.call(
+                BATCH_READ,
+                BatchReadBlobsRequest {
+                    instance_name: self.instance.clone(),
+                    digests: vec![digest.clone()],
+                    digest_function: DIGEST_FUNCTION_SHA256,
+                },
+            )?;
             let Some(entry) = response.responses.into_iter().next() else {
                 return Err(failed(format!("the fleet answered nothing for {digest}")));
             };
@@ -274,19 +275,17 @@ impl ContentStore for RemoteStore {
             self.write_streamed(&digest, bytes)?;
             return Ok(digest);
         }
-        let response: BatchUpdateBlobsResponse = self
-            .call(
-                BATCH_UPDATE,
-                BatchUpdateBlobsRequest {
-                    instance_name: self.instance.clone(),
-                    requests: vec![UpdateBlob {
-                        digest: Some(digest.clone()),
-                        data: bytes.to_vec(),
-                    }],
-                    digest_function: DIGEST_FUNCTION_SHA256,
-                },
-            )
-            .map_err(from_status)?;
+        let response: BatchUpdateBlobsResponse = self.call(
+            BATCH_UPDATE,
+            BatchUpdateBlobsRequest {
+                instance_name: self.instance.clone(),
+                requests: vec![UpdateBlob {
+                    digest: Some(digest.clone()),
+                    data: bytes.to_vec(),
+                }],
+                digest_function: DIGEST_FUNCTION_SHA256,
+            },
+        )?;
         match response
             .responses
             .first()
@@ -310,8 +309,8 @@ impl ContentStore for RemoteStore {
             },
         ) {
             Ok(result) => Ok(Some(result)),
-            Err(status) if status.code() == Code::NotFound => Ok(None),
-            Err(status) => Err(from_status(status)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -343,8 +342,7 @@ impl ContentStore for RemoteStore {
                 action_result: Some(result.clone()),
                 digest_function: DIGEST_FUNCTION_SHA256,
             },
-        )
-        .map_err(from_status)?;
+        )?;
         Ok(())
     }
 }
