@@ -98,6 +98,7 @@ pub mod schedules;
 pub mod seam_model;
 pub mod seam_rule;
 pub mod seams;
+mod static_terms;
 pub mod storm;
 pub mod symbolic;
 pub mod theorems;
