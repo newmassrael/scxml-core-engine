@@ -78,6 +78,7 @@ pub use map::{
     MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
 };
 
+pub use list_storage::Drain;
 use list_storage::ElementStore;
 
 /// Returned by `from_slice` / `push` / `extend_from_slice` when a copy would
@@ -155,9 +156,10 @@ impl ListStorage for Heap {
 /// reader that knows the element only by its layout writes through.
 mod list_storage {
     use core::alloc::Layout;
-    #[cfg(feature = "alloc")]
     use core::marker::PhantomData;
-    use core::mem::{ManuallyDrop, MaybeUninit};
+    #[cfg(feature = "alloc")]
+    use core::mem::ManuallyDrop;
+    use core::mem::MaybeUninit;
     use core::ptr::NonNull;
 
     use super::{raw, CapacityExceeded};
@@ -205,6 +207,17 @@ mod list_storage {
         /// slot; `None`, the storage as it was, where `at` is not below the
         /// count.
         fn remove_at(&mut self, at: usize) -> Option<T>;
+        /// Count no element from here on and lend the ones the storage held,
+        /// in order: each stays in its slot, which the storage counts no more,
+        /// until whoever holds the slice reads it out or drops it. One it does
+        /// neither with is leaked, never dropped twice, and an append after
+        /// writes over its slot. What a drain and a walk by value start with.
+        fn uncount_all(&mut self) -> &mut [T];
+        /// The elements taken out, in order, through a borrow of the storage,
+        /// which counts none of them from the start ([`Drain`]).
+        fn drain(&mut self) -> Drain<'_, T> {
+            Drain::over(self.uncount_all())
+        }
         /// Room for `additional` more elements, never past `bound`, exactly.
         fn reserve_within(&mut self, additional: usize, bound: usize);
         /// Room for `additional` more elements before an append the bound has
@@ -352,6 +365,14 @@ mod list_storage {
             }
         }
 
+        fn uncount_all(&mut self) -> &mut [T] {
+            let held = core::mem::replace(&mut self.len, 0);
+            // SAFETY: the first `held` slots are initialised, and `held <= N`;
+            // the slice borrows the storage uniquely, so no slot is written
+            // while it lives.
+            unsafe { core::slice::from_raw_parts_mut(self.slots.as_mut_ptr().cast::<T>(), held) }
+        }
+
         // The `N` slots are in the value from the start.
         fn reserve_within(&mut self, _additional: usize, _bound: usize) {}
         fn grow_for(&mut self, _additional: usize, _bound: usize) {}
@@ -377,24 +398,33 @@ mod list_storage {
         }
     }
 
-    /// The elements of an inline storage, taken by value, in order.
+    /// Which elements of a run of slots are still to be taken out: the slots
+    /// from `next` up to `end`, the ones before and after them taken. The
+    /// storage of the run counts none of them from the start, so it drops none;
+    /// an element taken out is its taker's, and the ones left are dropped here,
+    /// each once ([`Self::drop_rest`]). The one body every list's drain and an
+    /// inline list's walk by value move their elements by.
     ///
-    /// The slots move into the iterator, and the iterator moves wherever its
-    /// caller puts it, so it holds positions and not pointers: a pointer into
-    /// its own slots would point at where the iterator stood before a move.
-    /// Each access adds a position to the slots' address where the iterator
-    /// stands; none is an index of a slice, so the walk and its drop hold no
-    /// bounds check, and the count of what is left is a subtraction that
-    /// cannot fail (its `left`), so no build of them holds a panic.
-    pub struct InlineIntoIter<T, const N: usize> {
-        slots: MaybeUninit<[T; N]>,
+    /// It holds positions and not the run's address, which its holder hands it
+    /// at each step: a walk by value carries its slots with it, and a pointer
+    /// into them would point at where the walk stood before a move. Each access
+    /// adds a position to that address; none is an index of a slice, so a step
+    /// and the drop hold no bounds check, and the count of what is left is a
+    /// subtraction that cannot fail ([`Self::left`]), so no build of them holds
+    /// a panic.
+    struct Untaken {
         /// The first element not taken.
         next: usize,
         /// One past the last element not taken.
         end: usize,
     }
 
-    impl<T, const N: usize> InlineIntoIter<T, N> {
+    impl Untaken {
+        /// The first `len` slots, none of them taken.
+        fn first(len: usize) -> Self {
+            Self { next: 0, end: len }
+        }
+
         /// How many elements are not taken. `next` never passes `end`: each
         /// step moves one of them only where `next` is below `end`. So this
         /// is `end - next`, written as a subtraction that cannot overflow,
@@ -404,15 +434,144 @@ mod list_storage {
             self.end.saturating_sub(self.next)
         }
 
-        /// The element at `index`, moved out.
+        /// The first element not taken, moved out of its slot.
         ///
         /// # Safety
         ///
-        /// The slot at `index` holds an element not taken, which is not read
-        /// again.
-        unsafe fn take(&mut self, index: usize) -> T {
-            // SAFETY: the caller's contract.
-            unsafe { self.slots.as_ptr().cast::<T>().add(index).read() }
+        /// `slots` addresses the run, whose slots from `next` to `end` hold
+        /// the elements not taken.
+        unsafe fn take_first<T>(&mut self, slots: *mut T) -> Option<T> {
+            if self.next >= self.end {
+                return None;
+            }
+            let at = self.next;
+            self.next += 1;
+            // SAFETY: the slot is below `end` and was not taken before; it is
+            // counted taken, so it is not read again.
+            Some(unsafe { slots.add(at).read() })
+        }
+
+        /// The last element not taken, moved out of its slot.
+        ///
+        /// # Safety
+        ///
+        /// As [`Self::take_first`].
+        unsafe fn take_last<T>(&mut self, slots: *mut T) -> Option<T> {
+            if self.next >= self.end {
+                return None;
+            }
+            self.end -= 1;
+            // SAFETY: the slot is at or past `next` and was not taken before;
+            // it is counted taken, so it is not read again.
+            Some(unsafe { slots.add(self.end).read() })
+        }
+
+        /// Drop each element not taken, once; none is left after.
+        ///
+        /// # Safety
+        ///
+        /// As [`Self::take_first`].
+        unsafe fn drop_rest<T>(&mut self, slots: *mut T) {
+            let (from, left) = (self.next, self.left());
+            self.next = self.end;
+            // SAFETY: the `left` slots from `from` hold the elements not
+            // taken, each dropped here once; they are counted taken before the
+            // drop, so a drop that unwinds leaves none of them to drop again.
+            unsafe {
+                core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
+                    slots.add(from),
+                    left,
+                ));
+            }
+        }
+    }
+
+    /// The elements of a list taken out in order through a borrow of it, as
+    /// `Vec::drain(..)` takes them ([`super::BoundedList::drain`]): the list
+    /// counts none of them from the moment the drain is made, and keeps its
+    /// storage.
+    ///
+    /// The list is walked where it stands, so nothing of it is moved but one
+    /// element at a time, where a walk by value of a list held in the value
+    /// carries the whole of its slots. Because the list counts none of its
+    /// elements while the drain lives, a drain leaked (`core::mem::forget`)
+    /// leaves the list empty and the elements it did not hand out leaked, never
+    /// dropped twice; a drain dropped before its end drops each of them once.
+    pub struct Drain<'a, T> {
+        /// The first slot of the run the list held.
+        slots: NonNull<T>,
+        untaken: Untaken,
+        /// The list, borrowed uniquely for as long as the drain lives.
+        lent: PhantomData<&'a mut [T]>,
+    }
+
+    // SAFETY: the drain holds the elements it has not handed out and a unique
+    // borrow of their slots, as a `&mut [T]` does.
+    unsafe impl<T: Send> Send for Drain<'_, T> {}
+    // SAFETY: a shared drain lends nothing of its elements.
+    unsafe impl<T: Sync> Sync for Drain<'_, T> {}
+
+    impl<'a, T> Drain<'a, T> {
+        /// The elements of `held`, which their storage counts no more
+        /// ([`ElementStore::uncount_all`]).
+        fn over(held: &'a mut [T]) -> Self {
+            let len = held.len();
+            Self {
+                slots: NonNull::from(held).cast::<T>(),
+                untaken: Untaken::first(len),
+                lent: PhantomData,
+            }
+        }
+    }
+
+    impl<T> Iterator for Drain<'_, T> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            // SAFETY: `slots` addresses the run the list held, borrowed for as
+            // long as the drain lives, whose slots from `next` to `end` hold
+            // the elements not taken.
+            unsafe { self.untaken.take_first(self.slots.as_ptr()) }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            let left = self.untaken.left();
+            (left, Some(left))
+        }
+    }
+
+    impl<T> DoubleEndedIterator for Drain<'_, T> {
+        fn next_back(&mut self) -> Option<T> {
+            // SAFETY: as `next`'s.
+            unsafe { self.untaken.take_last(self.slots.as_ptr()) }
+        }
+    }
+
+    impl<T> ExactSizeIterator for Drain<'_, T> {}
+
+    impl<T> core::iter::FusedIterator for Drain<'_, T> {}
+
+    impl<T> Drop for Drain<'_, T> {
+        fn drop(&mut self) {
+            // SAFETY: as `next`'s.
+            unsafe { self.untaken.drop_rest(self.slots.as_ptr()) }
+        }
+    }
+
+    /// The elements of an inline storage, taken by value, in order: the
+    /// storage, moved in once and counting none of its elements from then on,
+    /// and the positions of the ones not taken, which a drain takes its
+    /// elements by too (`Untaken`).
+    pub struct InlineIntoIter<T, const N: usize> {
+        /// The slots. Their count is 0, so they drop nothing themselves.
+        held: InlineElements<T, N>,
+        untaken: Untaken,
+    }
+
+    impl<T, const N: usize> InlineIntoIter<T, N> {
+        /// The first slot, where the walk stands now.
+        fn slots(&mut self) -> *mut T {
+            self.held.slots.as_mut_ptr().cast::<T>()
         }
     }
 
@@ -420,14 +579,13 @@ mod list_storage {
         type Item = T;
         type IntoIter = InlineIntoIter<T, N>;
 
-        fn into_iter(self) -> Self::IntoIter {
-            let held = ManuallyDrop::new(self);
+        /// The storage moves into the walk once, its elements counted no more
+        /// as a drain starts, so no copy of its slots is made beside it.
+        fn into_iter(mut self) -> Self::IntoIter {
+            let len = self.uncount_all().len();
             InlineIntoIter {
-                // SAFETY: the storage is not dropped, so its elements move into
-                // the iterator once.
-                slots: unsafe { core::ptr::read(&held.slots) },
-                next: 0,
-                end: held.len,
+                held: self,
+                untaken: Untaken::first(len),
             }
         }
     }
@@ -436,30 +594,23 @@ mod list_storage {
         type Item = T;
 
         fn next(&mut self) -> Option<T> {
-            if self.next >= self.end {
-                return None;
-            }
-            let at = self.next;
-            self.next += 1;
-            // SAFETY: the slot is below `end` and not taken before.
-            Some(unsafe { self.take(at) })
+            let slots = self.slots();
+            // SAFETY: `slots` addresses the storage the walk holds, whose slots
+            // from `next` to `end` hold the elements not taken.
+            unsafe { self.untaken.take_first(slots) }
         }
 
         fn size_hint(&self) -> (usize, Option<usize>) {
-            let left = self.left();
+            let left = self.untaken.left();
             (left, Some(left))
         }
     }
 
     impl<T, const N: usize> DoubleEndedIterator for InlineIntoIter<T, N> {
         fn next_back(&mut self) -> Option<T> {
-            if self.next >= self.end {
-                return None;
-            }
-            self.end -= 1;
-            let at = self.end;
-            // SAFETY: the slot is at or past `next` and not taken before.
-            Some(unsafe { self.take(at) })
+            let slots = self.slots();
+            // SAFETY: as `next`'s.
+            unsafe { self.untaken.take_last(slots) }
         }
     }
 
@@ -467,15 +618,9 @@ mod list_storage {
 
     impl<T, const N: usize> Drop for InlineIntoIter<T, N> {
         fn drop(&mut self) {
-            let left = self.left();
-            // SAFETY: the slots from `next` to `end` hold the elements not
-            // taken, each dropped once.
-            unsafe {
-                core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(
-                    self.slots.as_mut_ptr().cast::<T>().add(self.next),
-                    left,
-                ));
-            }
+            let slots = self.slots();
+            // SAFETY: as `next`'s.
+            unsafe { self.untaken.drop_rest(slots) }
         }
     }
 
@@ -635,6 +780,14 @@ mod list_storage {
                 self.len = len - 1;
                 Some(taken)
             }
+        }
+
+        fn uncount_all(&mut self) -> &mut [T] {
+            let held = core::mem::replace(&mut self.len, 0);
+            // SAFETY: as `held_mut`'s, over the `held` elements the storage
+            // counted; the slice borrows the storage uniquely, so no slot is
+            // written while it lives.
+            unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), held) }
         }
 
         fn reserve_within(&mut self, additional: usize, bound: usize) {
@@ -869,6 +1022,18 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
         self.0.remove_at(index)
     }
 
+    /// Take every element out, in order, through a borrow of the list, which
+    /// counts none of them from the start of the walk and keeps its storage,
+    /// as `Vec::drain(..)` does ([`Drain`]). The list is walked where it
+    /// stands, so nothing of it is moved but one element at a time: what a list
+    /// is moved into another storage or another list with, where a walk by
+    /// value of a list in [`Inline`] storage carries the whole of its bound.
+    /// The drain dropped before its end drops each element it did not hand
+    /// out, once; leaked, it leaves the list empty and those elements leaked.
+    pub fn drain(&mut self) -> Drain<'_, T> {
+        self.0.drain()
+    }
+
     /// Whether the list holds `N` elements, so an append is refused.
     pub fn is_full(&self) -> bool {
         self.as_slice().len() >= N
@@ -917,10 +1082,15 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// The list of `f` of each element, taken by value, at the same bound, in
     /// the storage `R`: what a record that holds a list of records is
     /// converted to another storage by (docs/adr/0086, section 16.3, item 3).
-    /// Both hold at most `N`, so nothing is refused.
-    pub fn map_each<U, R: ListStorage>(self, mut f: impl FnMut(T) -> U) -> BoundedList<U, N, R> {
+    /// Both hold at most `N`, so nothing is refused. The elements are taken out
+    /// of the list where it stands ([`Self::drain`]), so the list is not moved
+    /// again past the call.
+    pub fn map_each<U, R: ListStorage>(
+        mut self,
+        mut f: impl FnMut(T) -> U,
+    ) -> BoundedList<U, N, R> {
         let mut list = BoundedList::<U, N, R>::with_capacity(self.as_slice().len());
-        for item in self {
+        for item in self.drain() {
             // At most `N` elements, so no element is refused.
             if list.push(f(item)).is_err() {
                 break;
@@ -1600,12 +1770,13 @@ mod tests {
         owned::<Heap>();
     }
 
-    // A list taken by value hands out each element once and drops each one it
-    // did not hand out once, wherever its walk stops: what a caller that stops
-    // at the first error relies on when it drops the walk with elements left
-    // (the codec runtime's `try_collect_list`). Run under Miri by the
-    // `forge-rust` gate, which sees a slot read twice, read uninitialised, or
-    // dropped twice where a count of drops does not.
+    // A list taken by value, or drained through a borrow, hands out each
+    // element once and drops each one it did not hand out once, wherever its
+    // walk stops: what a caller that stops at the first error relies on when it
+    // drops the walk with elements left (the codec runtime's
+    // `try_collect_list`, which drains). Run under Miri by the `forge-rust`
+    // gate, which sees a slot read twice, read uninitialised, or dropped twice
+    // where a count of drops does not.
     mod taken_by_value {
         use super::*;
         use core::cell::Cell;
@@ -1734,6 +1905,110 @@ mod tests {
             assert_eq!(counts(&drops), [1; 2]);
         }
 
+        // A drain run to its end hands out each element once, in order, and
+        // leaves the list empty with its storage kept, taking elements again.
+        #[test]
+        fn a_drain_to_its_end_hands_out_each_element_once_and_leaves_the_list_empty() {
+            fn to_the_end<S: ListStorage>() {
+                let drops: [Cell<u8>; 4] = Default::default();
+                let mut list = marked::<4, 5, S>(&drops);
+                let room = list.capacity();
+                let mut drain = list.drain();
+                assert_eq!(drain.size_hint(), (4, Some(4)));
+                let mut handed = 0;
+                for (at, element) in drain.by_ref().enumerate() {
+                    assert_eq!(element.at, at);
+                    assert_eq!(
+                        drops.get(at).map(Cell::get),
+                        Some(0),
+                        "an element handed out is its taker's to drop"
+                    );
+                    handed += 1;
+                }
+                assert_eq!(handed, 4);
+                assert!(drain.next().is_none());
+                assert!(drain.next_back().is_none());
+                drop(drain);
+                assert_eq!(counts(&drops), [1; 4]);
+                assert!(list.is_empty());
+                assert_eq!(list.capacity(), room, "the storage is kept");
+                assert!(list
+                    .push(Marked {
+                        at: 0,
+                        drops: &drops
+                    })
+                    .is_ok());
+                drop(list);
+                assert_eq!(counts(&drops), [2, 1, 1, 1]);
+            }
+            to_the_end::<Inline>();
+            #[cfg(feature = "alloc")]
+            to_the_end::<Heap>();
+        }
+
+        // A drain stopped part way, from either end, drops each element it
+        // did not hand out once, and the list holds none of them after.
+        #[test]
+        fn a_drain_dropped_part_way_drops_each_element_it_did_not_hand_out_once() {
+            fn part_way<S: ListStorage>() {
+                let drops: [Cell<u8>; 5] = Default::default();
+                let mut list = marked::<5, 6, S>(&drops);
+                let mut drain = list.drain();
+                assert_eq!(drain.next().map(|m| m.at), Some(0));
+                assert_eq!(drain.next_back().map(|m| m.at), Some(4));
+                assert_eq!(drain.len(), 3);
+                assert_eq!(counts(&drops), [1, 0, 0, 0, 1]);
+                drop(drain);
+                assert_eq!(counts(&drops), [1; 5]);
+                assert!(list.is_empty(), "the list holds none of them");
+                drop(list);
+                assert_eq!(counts(&drops), [1; 5]);
+            }
+            part_way::<Inline>();
+            #[cfg(feature = "alloc")]
+            part_way::<Heap>();
+        }
+
+        // The list counts none of its elements from the moment a drain is
+        // made, so a drain leaked leaves the list empty, and the elements it
+        // did not hand out are leaked and never dropped, by the list or again.
+        #[test]
+        fn a_drain_leaked_leaves_the_list_empty_and_drops_nothing_twice() {
+            fn leaked<S: ListStorage>() {
+                let drops: [Cell<u8>; 3] = Default::default();
+                let mut list = marked::<3, 3, S>(&drops);
+                let mut drain = list.drain();
+                assert_eq!(drain.next().map(|m| m.at), Some(0));
+                core::mem::forget(drain);
+                assert!(list.is_empty());
+                drop(list);
+                assert_eq!(counts(&drops), [1, 0, 0]);
+            }
+            leaked::<Inline>();
+            #[cfg(feature = "alloc")]
+            leaked::<Heap>();
+        }
+
+        // A list moved into another storage is drained, not walked by value:
+        // each element is handed over once and none is dropped on the way.
+        #[test]
+        fn a_list_moved_into_another_storage_hands_over_each_element_once() {
+            fn moved<S: ListStorage, R: ListStorage>() {
+                let drops: [Cell<u8>; 3] = Default::default();
+                let held: BoundedList<Marked<'_>, 4, R> = marked::<3, 4, S>(&drops).into_storage();
+                assert!(held.iter().map(|m| m.at).eq(0..3));
+                assert_eq!(counts(&drops), [0; 3]);
+                drop(held);
+                assert_eq!(counts(&drops), [1; 3]);
+            }
+            moved::<Inline, Inline>();
+            #[cfg(feature = "alloc")]
+            {
+                moved::<Inline, Heap>();
+                moved::<Heap, Inline>();
+            }
+        }
+
         // An element of no size is counted as any other, and its slots are
         // addresses that never move.
         #[test]
@@ -1745,6 +2020,14 @@ mod tests {
             assert_eq!(walk.len(), 2);
             assert_eq!(walk.next_back(), Some(()));
             assert_eq!(walk.count(), 1);
+
+            let mut units =
+                BoundedList::<(), 3, Inline>::from_slice(&[(), ()]).expect("two of three");
+            let mut drain = units.drain();
+            assert_eq!(drain.next_back(), Some(()));
+            assert_eq!(drain.len(), 1);
+            assert_eq!(drain.count(), 1);
+            assert!(units.is_empty());
         }
     }
 

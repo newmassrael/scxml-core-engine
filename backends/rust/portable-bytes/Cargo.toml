@@ -37,5 +37,12 @@ sce-decimal = { path = "../decimal" }
 name = "an_inline_collection_never_allocates"
 required-features = ["alloc"]
 
+[[test]]
+# A list held in the value moved onto the heap on a thread of a stack twice the
+# list's size: a binary of its own, since a thread that overflows its stack ends
+# the process.
+name = "an_inline_list_moves_onto_the_heap_in_a_stack_of_twice_its_size"
+required-features = ["alloc"]
+
 [lints]
 workspace = true
