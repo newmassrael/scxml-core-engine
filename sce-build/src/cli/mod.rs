@@ -4326,10 +4326,18 @@ enum Commands {
     /// (docs/adr/0115, D7).
     ///
     /// A document's model is three modules, and each run writes one: the
-    /// module, with `--flat` its flat module, or with `--timed` its timed
-    /// module. A module is the text of the file TLC and Apalache read it from,
-    /// named after it (`<module>.tla`, `<module>Flat.tla`,
-    /// `<module>Timed.tla`), so stdout holds one module, never two.
+    /// module, with `--flat` its flat module, with `--timed` its timed
+    /// module, or with `--assumptions` the module of its assumptions. A
+    /// module is the text of the file TLC and Apalache read it from, named
+    /// after it (`<module>.tla`, `<module>Flat.tla`, `<module>Timed.tla`,
+    /// `<module>Assumptions.tla`), so stdout holds one module, never two.
+    ///
+    /// The assumptions module (`<module>Assumptions`, which `--assumptions`
+    /// writes) declares the constants a run gives the flat module but the
+    /// `<scxml>` element and the events from outside, and assumes the type of
+    /// each and the capacities' range; the flat module extends it, and a
+    /// theorem of the flat module rests on it alone (docs/adr/0156, D4;
+    /// docs/adr/0179).
     ///
     /// The flat module (`<module>Flat`, which `--flat` writes) extends
     /// `docs/formal/DocumentTables.tla` and `docs/formal/Effects.tla`, writes
@@ -4372,8 +4380,13 @@ enum Commands {
         /// Write the document's timed module instead, the module with the
         /// digital clock of `docs/formal/Clock.tla` beside the flat module's
         /// steps, which extends the module (docs/adr/0115, D15).
-        #[arg(long, conflicts_with_all = ["jani", "flat"])]
+        #[arg(long, conflicts_with_all = ["jani", "flat", "assumptions"])]
         timed: bool,
+        /// Write the document's assumptions module instead, the module the
+        /// flat module extends: the type of each constant a run gives it and
+        /// the range of the capacities (docs/adr/0156, D4).
+        #[arg(long, conflicts_with_all = ["jani", "flat", "timed"])]
+        assumptions: bool,
         /// An event that may come from outside, one flag per event: the
         /// module's table of names holds it, so a manifest's `outside` may
         /// name it (docs/adr/0156, D17), and with `--jani` the configuration's
@@ -5271,6 +5284,7 @@ pub fn main() {
             jani,
             flat,
             timed,
+            assumptions,
             outside,
             max_outside,
             features,
@@ -5288,6 +5302,7 @@ pub fn main() {
                 Some(environment) => ModelText::Jani(environment),
                 None if flat => ModelText::Flat,
                 None if timed => ModelText::Timed,
+                None if assumptions => ModelText::Assumptions,
                 None => ModelText::Module,
             };
             cmd_model(
@@ -17825,12 +17840,16 @@ enum ModelText<'a> {
     Flat,
     /// The timed module, which extends the module (`--timed`).
     Timed,
+    /// The module of the assumptions the flat module extends
+    /// (`--assumptions`).
+    Assumptions,
     /// The second encoding, in the environment given (`--jani`).
     Jani(&'a crate::formal::document_jani::Environment),
 }
 
 /// Write a document's model over Appendix D, its flat module, its timed
-/// module, or its second encoding, as `text` asks. See `Commands::Model`.
+/// module, its assumptions module, or its second encoding, as `text` asks.
+/// See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
     features: Option<&[String]>,
@@ -17852,6 +17871,8 @@ fn cmd_model(
                 .map(|written| written.flat),
             ModelText::Timed => crate::formal::document_model::write(&model, scxml, options)
                 .map(|written| written.timed),
+            ModelText::Assumptions => crate::formal::document_model::write(&model, scxml, options)
+                .map(|written| written.assumptions),
             ModelText::Module => crate::formal::document_model::write(&model, scxml, options)
                 .map(|written| written.text),
         };

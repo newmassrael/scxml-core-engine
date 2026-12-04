@@ -63,6 +63,7 @@ use super::document_model::SEMANTICS_MODULES;
 use super::inductive::{self, Inductive};
 use super::symbolic;
 use super::theorems::{self, Theorem};
+use super::tla_lex;
 use super::tlc;
 use super::toolchain;
 use super::FormalError;
@@ -879,8 +880,23 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
     // run: the manifest may declare it (as what a model refines), and need
     // not (`document_model::SEMANTICS_MODULES`).
     let semantics: BTreeSet<&str> = SEMANTICS_MODULES.iter().map(|(name, _)| *name).collect();
+    // A module a declared module reads, by EXTENDS or INSTANCE, is declared
+    // by it, since every run of that module reads it: the assumptions module
+    // a generated flat module extends among them (docs/adr/0156, D4).
+    let on_disk_texts: BTreeMap<String, tla_lex::Module> = on_disk_modules
+        .iter()
+        .filter_map(|path| {
+            let stem = path.file_stem()?.to_string_lossy().into_owned();
+            Some((stem, tla_lex::read(&read(path))))
+        })
+        .collect();
+    let read_by_declared: BTreeSet<String> = declared_modules
+        .iter()
+        .flat_map(|module| tla_lex::closure(module, &on_disk_texts))
+        .collect();
     for stem in &on_disk_stems {
         if !declared_modules.contains(stem.as_str())
+            && !read_by_declared.contains(stem)
             && !semantics.contains(stem.as_str())
             && !proof_modules.contains(stem)
         {
@@ -2020,6 +2036,30 @@ mod tests {
         // The run a symbolic run names records the depth that bounds it.
         manifest["models"][0]["runs"][0]["depth"] = json!(4);
         assert_eq!(f.declared(&manifest), Vec::<String>::new());
+    }
+
+    /// A module a declared module reads, by EXTENDS or INSTANCE, is declared
+    /// by it: the assumptions module a generated flat module extends needs
+    /// no entry of its own (docs/adr/0156, D4), and a module nothing declared
+    /// reads still does. Turns red if a module read by a declared one is
+    /// found undeclared, or a module no declared one reads passes.
+    #[test]
+    fn a_module_a_declared_module_reads_is_declared() {
+        let f = Fixture::new();
+        f.put("M.tla", "---- MODULE M ----\nEXTENDS MAssumptions\n====\n");
+        f.put(
+            "MAssumptions.tla",
+            "---- MODULE MAssumptions ----\nEXTENDS Naturals\nCONSTANT Part\nASSUME Part \\in BOOLEAN\n====\n",
+        );
+        assert_eq!(f.declared(&f.manifest()), Vec::<String>::new());
+        f.put(
+            "Stray.tla",
+            "---- MODULE Stray ----\nEXTENDS MAssumptions\n====\n",
+        );
+        assert_eq!(
+            f.declared(&f.manifest()),
+            ["Stray.tla: a module the manifest does not declare"]
+        );
     }
 
     #[test]

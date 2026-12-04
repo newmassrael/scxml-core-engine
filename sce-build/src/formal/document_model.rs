@@ -274,6 +274,10 @@ pub struct DocumentModel {
     /// and checks that with the clock it still refines Appendix D
     /// (`TimedRefines`).
     pub timed: String,
+    /// What the models of the document assume of the constants a run gives
+    /// them (docs/adr/0156, D4): the module the flat module extends, and the
+    /// only one a theorem of the flat module rests on (docs/adr/0179, D4).
+    pub assumptions: String,
     pub tables: ModelTables,
 }
 
@@ -282,6 +286,10 @@ pub const FLAT_SUFFIX: &str = "Flat";
 
 /// What the name of a document's timed module adds to its module's name.
 pub const TIMED_SUFFIX: &str = "Timed";
+
+/// What the name of a document's assumptions module adds to its module's
+/// name.
+pub const ASSUMPTIONS_SUFFIX: &str = "Assumptions";
 
 impl DocumentModel {
     /// The name of the flat module, which the module extends.
@@ -292,6 +300,11 @@ impl DocumentModel {
     /// The name of the timed module, which extends the module.
     pub fn timed_module(&self) -> String {
         format!("{}{TIMED_SUFFIX}", self.module)
+    }
+
+    /// The name of the assumptions module, which the flat module extends.
+    pub fn assumptions_module(&self) -> String {
+        format!("{}{ASSUMPTIONS_SUFFIX}", self.module)
     }
 }
 
@@ -631,8 +644,9 @@ pub(super) fn write_with_facts(
             DocumentModel {
                 module: module.to_string(),
                 text,
-                flat,
+                flat: flat.flat,
                 timed: timed_text(module, document),
+                assumptions: flat.assumptions,
                 tables: std::mem::take(&mut writer.values),
             },
             facts,
@@ -2654,14 +2668,16 @@ impl<'m> Writer<'m> {
     /// module extends the flat module, derives what Appendix D reads beside
     /// the tables, instantiates Appendix D over them by substitution as the
     /// reference and as the promise, and checks that each step of the flat
-    /// module is the reference's (`Refines`).
+    /// module is the reference's (`Refines`). The flat module extends the
+    /// module of the document's assumptions of the constants a run gives
+    /// (docs/adr/0156, D4), written beside it.
     fn module(
         &mut self,
         module: &str,
         document: &str,
         w3c_verdict: bool,
         slots: Slots,
-    ) -> (String, String) {
+    ) -> (String, document_flat::FlatModules) {
         self.whole_document();
         self.state_ids();
         let data0 = self.data();
@@ -2683,6 +2699,11 @@ impl<'m> Writer<'m> {
         self.values.past_tlc.sort_unstable();
         self.values.past_tlc.dedup();
         let flat_module = format!("{module}{FLAT_SUFFIX}");
+        let assumptions_module = format!("{module}{ASSUMPTIONS_SUFFIX}");
+        let unwritten = || document_flat::FlatModules {
+            flat: String::new(),
+            assumptions: String::new(),
+        };
         let flat = if self.refusals.is_empty() {
             self.values.capacities = Capacities::of(self.model).held_in(slots);
             let aliases = self.aliases();
@@ -2690,6 +2711,7 @@ impl<'m> Writer<'m> {
                 module: &flat_module,
                 machine: module,
                 document,
+                assumptions: &assumptions_module,
                 aliases: &aliases,
                 tables: &tables.written,
                 w3c_verdict,
@@ -2698,11 +2720,11 @@ impl<'m> Writer<'m> {
                 Ok(flat) => flat,
                 Err(why) => {
                     self.refuse("the document", Construct::Tables(why));
-                    String::new()
+                    unwritten()
                 }
             }
         } else {
-            String::new()
+            unwritten()
         };
 
         let mut text = String::new();
@@ -3037,6 +3059,68 @@ impl<'m> Writer<'m> {
             "Str -> $event",
             &function("s", &states, &done, &no_event),
         );
+        if typed {
+            // The document's part of the type invariant of its flat module
+            // (docs/adr/0156, D4): an event is one of its table of names,
+            // carrying what its schema declares; a datamodel outside
+            // sce-static holds each <data> at its type, a sce-static one's
+            // kinds being its DataOK above; and a call is one the document
+            // makes.
+            let tag = |value: &str| format!("VariantTag({value})");
+            let mut event_ok = vec![format!("{} \\in {prefix}EventTags", tag("e"))];
+            if let Some(statics) = &self.statics {
+                for (name, fields) in statics
+                    .payloads
+                    .iter()
+                    .filter(|(name, _)| self.events.contains(name.as_str()))
+                {
+                    if let Some(fields) = fields.as_ref().filter(|fields| !fields.is_empty()) {
+                        let event = tla_string(&event_tag(name));
+                        let carried = Held::Record {
+                            alias: name.clone(),
+                            fields: fields.clone(),
+                        }
+                        .predicate(&format!("VariantGetUnsafe({event}, e)"));
+                        event_ok.push(format!("({} = {event} => {carried})", tag("e")));
+                    }
+                }
+            }
+            define(
+                &mut text,
+                "EventOK(e)",
+                "$event => Bool",
+                &event_ok.join(" /\\ "),
+            );
+            if self.statics.is_none() {
+                let held: Vec<String> = self
+                    .variables
+                    .iter()
+                    .map(|(id, ty)| match ty {
+                        Ty::Int => format!("d.{id} \\in Int"),
+                        Ty::Bool => format!("d.{id} \\in BOOLEAN"),
+                        Ty::Name => format!("{prefix}EventOK(d.{id})"),
+                    })
+                    .collect();
+                let holds = if held.is_empty() {
+                    "TRUE".to_string()
+                } else {
+                    held.join(" /\\ ")
+                };
+                define(&mut text, "DataOK(d)", "$data => Bool", &holds);
+            }
+            let calls: Vec<String> = self
+                .calls
+                .iter()
+                .map(|name| tla_string(&call_tag(name)))
+                .collect();
+            let call_ok = if calls.is_empty() {
+                text.push_str("\\* The document makes no call of the host.\n");
+                "FALSE".to_string()
+            } else {
+                format!("{} \\in {{{}}}", tag("c"), calls.join(", "))
+            };
+            define(&mut text, "CallOK(c)", "$call => Bool", &call_ok);
+        }
         let condition = "{holds: Bool, raise: Seq($event), cut: Bool}";
         let guard_type = format!("(Str, $data, $event, $fconf) => {condition}");
         if self.guards.is_empty() {
@@ -5701,7 +5785,7 @@ mod tests {
         format!("{}{}", model.text, model.flat)
     }
 
-    /// The document's model, its two modules apart.
+    /// The document's model, its modules apart.
     fn modelled(text: &str) -> DocumentModel {
         write(&model_of(text), "doc.scxml", Options::default()).expect("a model")
     }
@@ -5810,7 +5894,7 @@ mod tests {
             "DocOnEntry == [s \\in DocStates |->\n    CASE s = \"s0\" -> <<\"onentry s0\">>\n",
             "DocOnExit == [s \\in DocStates |-> <<>>]",
             "DocBindData == NoContent\n",
-            "EXTENDS DocumentTables, Effects\n",
+            "EXTENDS DocumentTables, Effects, docAssumptions\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -5842,7 +5926,7 @@ mod tests {
     fn assignments_are_threaded_and_internal_transitions_kept() {
         let text = written(PARALLEL, Options::default());
         for expected in [
-            "EXTENDS DocumentTables, Effects\n",
+            "EXTENDS DocumentTables, Effects, docAssumptions\n",
             "@typeAlias: data = {n: Int, ok: Bool};",
             "DocData0 == [n |-> 0, ok |-> TRUE]",
             r#"    InternalTransition("a", {<<"go">>}, NoCond, <<"a2">>, "states.a.transitions[0]"),"#,
@@ -6688,14 +6772,15 @@ mod tests {
 
     /// Every constant of Appendix D is given by an operator of the reference
     /// or a table of the document, each substituted, or by name by a constant
-    /// the flat module declares (the document's module declares none) or a
-    /// value module does; and the flat module declares Appendix D's variables
-    /// but the configuration and the history values, which it defines from
-    /// its own.
+    /// the flat module declares (the document's module declares none), one
+    /// its assumptions module declares and types (docs/adr/0156, D4), or one
+    /// a value module declares; and the flat module declares Appendix D's
+    /// variables but the configuration and the history values, which it
+    /// defines from its own.
     /// Turns red if a constant is added to the semantics and no module of a
     /// document gives it (`ExitOneByOne` out of `PARTS`), a table is dropped
-    /// from `TABLES`, or a variable of the semantics is neither declared nor
-    /// defined.
+    /// from `TABLES`, a constant a run gives leaves the assumptions module,
+    /// or a variable of the semantics is neither declared nor defined.
     #[test]
     fn every_constant_of_appendix_d_is_given_by_a_table_or_by_name() {
         let (_, semantics) = SEMANTICS_MODULES[0];
@@ -6715,12 +6800,26 @@ mod tests {
         assert_eq!(constants, given);
         let model = modelled(BARE);
         assert_eq!(declared_in(&model.text, "CONSTANTS"), BTreeSet::new());
-        let mut by_name: BTreeSet<String> = ["Root", "Outside", "MaxOutside", "ArriveSettled"]
+        let in_flat: BTreeSet<String> = ["Root", "Outside"]
             .into_iter()
             .map(str::to_string)
             .collect();
-        by_name.extend(PARTS.iter().map(|part| part.to_string()));
-        assert_eq!(declared_in(&model.flat, "CONSTANTS"), by_name);
+        assert_eq!(declared_in(&model.flat, "CONSTANTS"), in_flat);
+        let mut assumed: BTreeSet<String> = ["MaxOutside", "ArriveSettled"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assumed.extend(PARTS.iter().map(|part| part.to_string()));
+        assert_eq!(declared_in(&model.assumptions, "CONSTANTS"), assumed);
+        assert!(
+            model.assumptions.contains(
+                "CONSTANTS\n    \\* @type: Int;\n    QueueCapacity,\n    \\* @type: Int;\n    \
+                 DelayedCapacity\n"
+            ),
+            "{}",
+            model.assumptions
+        );
+        assert_eq!(model.assumptions_module(), "docAssumptions");
         let mut variables = declared_in(semantics, "VARIABLES");
         for (mapped, held) in [
             ("configuration", document_flat::ACTIVE),
@@ -6773,7 +6872,7 @@ mod tests {
             "the flat module holds the tables as the document writes them:\n{flat}"
         );
         assert!(
-            flat.contains("\nEXTENDS DocumentTables, Effects\n"),
+            flat.contains("\nEXTENDS DocumentTables, Effects, docAssumptions\n"),
             "{flat}"
         );
         assert!(
@@ -7527,6 +7626,52 @@ mod tests {
         ] {
             assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
+    }
+
+    /// The document's part of the type invariant of its flat module
+    /// (docs/adr/0156, D4): an event is one of its table of names, an event
+    /// that carries a record carries its schema's fields at their kinds, a
+    /// datamodel outside sce-static holds each <data> at its type, and a call
+    /// is one the document makes. Turns red if an event is typed by another
+    /// table than its names, a payload's fields go unchecked, a <data> goes
+    /// untyped, or a call is typed as one the document does not make.
+    #[test]
+    fn the_tables_type_each_event_datum_and_call() {
+        let parallel = modelled(PARALLEL).flat;
+        for expected in [
+            "\\* @type: $event => Bool;\nDocEventOK(e) == VariantTag(e) \\in DocEventTags\n",
+            "\\* @type: $data => Bool;\nDocDataOK(d) == d.n \\in Int /\\ d.ok \\in BOOLEAN\n",
+            "\\* The document makes no call of the host.\n\\* @type: $call => Bool;\n\
+             DocCallOK(c) == FALSE\n",
+        ] {
+            assert!(
+                parallel.contains(expected),
+                "missing {expected:?} in\n{parallel}"
+            );
+        }
+        assert!(
+            modelled(BARE).flat.contains("\nDocDataOK(d) == TRUE\n"),
+            "a document of no <data>"
+        );
+        let calls = modelled(HOST_CALLS).flat;
+        assert!(
+            calls.contains(
+                "\nDocCallOK(c) == VariantTag(c) \\in {\"Call_arrive\", \"Call_close\", \
+                 \"Call_mark\", \"Call_note\", \"Call_open\"}\n"
+            ),
+            "{calls}"
+        );
+        let member = both(&static_fixture(MEMBER));
+        assert!(
+            member.contains(
+                "DocEventOK(e) == VariantTag(e) \\in DocEventTags /\\ (VariantTag(e) = \
+                 \"Ev_calendar_2emember\" => (InWidth(\"uint64\", \
+                 VariantGetUnsafe(\"Ev_calendar_2emember\", e).node) /\\ InWidth(\"uint8\", \
+                 VariantGetUnsafe(\"Ev_calendar_2emember\", e).role)))\n"
+            ),
+            "{member}"
+        );
+        assert_eq!(member.matches("\nDocDataOK(d) ==").count(), 1, "{member}");
     }
 
     /// docs/adr/0156, D17's table: an event made with no value for a field its

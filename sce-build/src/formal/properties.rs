@@ -822,11 +822,13 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
     let module = format!("{}Properties", machine.module);
     let possible = format!("{module}Possible");
     let flat = machine.flat_module();
+    let assumptions = machine.assumptions_module();
     let taken: Vec<&str> = document_model::TAKEN_MODULE_NAMES
         .into_iter()
         .chain([
             machine.module.as_str(),
             flat.as_str(),
+            assumptions.as_str(),
             module.as_str(),
             possible.as_str(),
         ])

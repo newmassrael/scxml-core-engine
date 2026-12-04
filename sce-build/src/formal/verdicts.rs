@@ -754,12 +754,14 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// Write the machine's model, the flat module it extends, the properties
-/// module and the modules of the promise the properties declare the machine
-/// refines (docs/adr/0156, D6) into `dir`, where every run reads them beside
-/// the semantics each run is staged with (`super::stage_modules`).
+/// Write the machine's model, the flat module it extends and the module of
+/// assumptions that one extends, the properties module and the modules of
+/// the promise the properties declare the machine refines (docs/adr/0156,
+/// D6) into `dir`, where every run reads them beside the semantics each run
+/// is staged with (`super::stage_modules`).
 pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
     let flat = written.machine.flat_module();
+    let assumptions = written.machine.assumptions_module();
     let promise = written
         .refinement
         .iter()
@@ -771,6 +773,7 @@ pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<()
             written.machine.text.as_str(),
         ),
         (flat.as_str(), written.machine.flat.as_str()),
+        (assumptions.as_str(), written.machine.assumptions.as_str()),
         (written.module.as_str(), written.text.as_str()),
     ]
     .into_iter()
@@ -1777,6 +1780,7 @@ mod tests {
             text: String::new(),
             flat: String::new(),
             timed: String::new(),
+            assumptions: String::new(),
             tables: super::super::document_model::ModelTables {
                 past_tlc,
                 ..Default::default()

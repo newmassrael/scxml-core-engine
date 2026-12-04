@@ -109,6 +109,9 @@ pub(super) struct Head<'a> {
     pub(super) machine: &'a str,
     /// The document's path, as the module names its source.
     pub(super) document: &'a str,
+    /// The module of the document's assumptions of the constants a run
+    /// gives, which this one extends (docs/adr/0156, D4).
+    pub(super) assumptions: &'a str,
     /// The type aliases of the document's datamodel, events and calls, with
     /// the definition they annotate.
     pub(super) aliases: &'a str,
@@ -122,12 +125,20 @@ pub(super) struct Head<'a> {
     pub(super) w3c_verdict: bool,
 }
 
-/// The flat module of the document whose tables are `tables`, or why the
-/// tables are not ones Appendix D takes (`TablesHold`), name a queue of no
-/// capacity, which no record of slots holds, or hold a queue in no slot or
-/// in more slots than its capacity, where a run would hold events the
-/// runtime refuses.
-pub(super) fn write(tables: &ModelTables, head: &Head<'_>) -> Result<String, String> {
+/// A document's flat module and the module of its assumptions, which the
+/// flat module extends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FlatModules {
+    pub(super) flat: String,
+    pub(super) assumptions: String,
+}
+
+/// The flat module of the document whose tables are `tables` and the module
+/// of its assumptions, or why the tables are not ones Appendix D takes
+/// (`TablesHold`), name a queue of no capacity, which no record of slots
+/// holds, or hold a queue in no slot or in more slots than its capacity,
+/// where a run would hold events the runtime refuses.
+pub(super) fn write(tables: &ModelTables, head: &Head<'_>) -> Result<FlatModules, String> {
     for (queue, (has, is, its), bound) in [
         (
             "the external queue",
@@ -176,7 +187,11 @@ pub(super) fn write(tables: &ModelTables, head: &Head<'_>) -> Result<String, Str
         .filter(|name| !name.is_empty())
         .map(|name| (name.clone(), event_tokens(name)))
         .collect();
-    Ok(Flat::new(&doc, events).module(head))
+    let flat = Flat::new(&doc, events);
+    Ok(FlatModules {
+        flat: flat.module(head),
+        assumptions: flat.assumptions(head),
+    })
 }
 
 /// A condition over what a step reads, with what the tables decide folded
@@ -1576,10 +1591,15 @@ impl<'a> Flat<'a> {
         )
     }
 
-    /// The capacities of the queues, the constants a run chooses them by,
-    /// each queue's operators over its record of slots, and the invariant
-    /// that none was given more than its capacity.
-    fn queues(&self) -> String {
+    /// The module of what the document's models assume of the constants a
+    /// run gives them (docs/adr/0156, D4): each constant whose type it
+    /// states, declared here, and the assumption of it. The flat module
+    /// extends it, so every run of either module of the document checks each
+    /// assumption at the constants it is given, and a theorem of the flat
+    /// module rests on these and on no other (docs/adr/0179, D4). `Root` and
+    /// `Outside` stay with the flat module, whose states and events their
+    /// types name.
+    fn assumptions(&self, head: &Head<'_>) -> String {
         let capacities = self.doc.tables.capacities;
         let source = |bound: QueueBound, declared_by: &str, runtime: &str| {
             let capacity = if bound.declared {
@@ -1592,8 +1612,48 @@ impl<'a> Flat<'a> {
             };
             format!("{capacity}; held in the slots s1..s{}", bound.slots)
         };
-        let mut text = format!(
-            "\\* The capacity of the external queue, which the internal queue takes too\n\
+        let mut text = format!("---- MODULE {} ----\n", head.assumptions);
+        for comment in [
+            format!(
+                "\\* What the models of the document {} assume of the constants a run",
+                head.document
+            ),
+            "\\* gives them (docs/adr/0156, D4), written by `sce-codegen model".to_string(),
+            "\\* --assumptions`: regenerate it, never edit it. The flat module".to_string(),
+            format!(
+                "\\* {} extends it, so every run of either module of the document",
+                head.module
+            ),
+            "\\* checks each assumption at the constants it is given, and a theorem of".to_string(),
+            "\\* the flat module rests on these and on no other (docs/adr/0179, D4).".to_string(),
+        ] {
+            text.push_str(&comment);
+            text.push('\n');
+        }
+        text.push_str(
+            "EXTENDS Naturals\n\n\
+             CONSTANTS\n    \
+             \\* the most events that come from outside\n    \
+             \\* @type: Int;\n    \
+             MaxOutside,\n    \
+             \\* each comes only when the machine is settled\n    \
+             \\* @type: Bool;\n    \
+             ArriveSettled,\n",
+        );
+        let last = PARTS.len() - 1;
+        for (at, part) in PARTS.iter().enumerate() {
+            let comma = if at == last { "" } else { "," };
+            text.push_str(&format!("    \\* @type: Bool;\n    {part}{comma}\n"));
+        }
+        text.push_str(
+            "\n\\* Arrivals are counted from none, and each part of Appendix D is in or\n\
+             \\* out.\nASSUME\n    /\\ MaxOutside \\in Nat\n    /\\ ArriveSettled \\in BOOLEAN\n",
+        );
+        for part in PARTS {
+            text.push_str(&format!("    /\\ {part} \\in BOOLEAN\n"));
+        }
+        text.push_str(&format!(
+            "\n\\* The capacity of the external queue, which the internal queue takes too\n\
              \\* (docs/adr/0076): {}.\n\
              \\* The capacity of the delayed sends waiting: {}.\n\
              \\* A run chooses each capacity, at most the slots its queue is held in. A\n\
@@ -1605,7 +1665,7 @@ impl<'a> Flat<'a> {
              {QUEUE_CAPACITY},\n    \
              \\* @type: Int;\n    \
              {DELAYED_CAPACITY}\n\n\
-             ASSUME {QUEUE_CAPACITY} \\in 0..{} /\\ {DELAYED_CAPACITY} \\in 0..{}\n\n",
+             ASSUME {QUEUE_CAPACITY} \\in 0..{} /\\ {DELAYED_CAPACITY} \\in 0..{}\n====\n",
             source(capacities.events, "sce:capacity", "MAX_EVENT_QUEUE_DEPTH"),
             source(
                 capacities.delayed,
@@ -1614,7 +1674,15 @@ impl<'a> Flat<'a> {
             ),
             capacities.events.slots,
             capacities.delayed.slots,
-        );
+        ));
+        text
+    }
+
+    /// Each queue's operators over its record of slots, and the invariant
+    /// that none was given more than its capacity, the constant of the
+    /// assumptions module ([`Self::assumptions`]) a run chooses it by.
+    fn queues(&self) -> String {
+        let mut text = String::new();
         let [events, delayed] = self.queue_kinds();
         text.push_str(&events.empty());
         text.push_str(&events.cat());
@@ -1635,6 +1703,99 @@ impl<'a> Flat<'a> {
              \\* never an event dropped.\n\
              \\* @type: Bool;\n{NO_OVERFLOW} == {}\n\n",
             over.join(" /\\ ")
+        ));
+        text
+    }
+
+    /// The type invariant of the flat module (docs/adr/0156, D4): every
+    /// variable holds a value of its type, as the tables give the values of
+    /// each (the document's DataOK, EventOK and CallOK), and each bounded
+    /// structure no more than its bound: the queues of events their capacity,
+    /// and the delayed sends theirs. finals are the top-level final states,
+    /// the outcomes a session may end in.
+    fn types(&self, finals: &[usize]) -> String {
+        let doc = self.doc;
+        let flags: Vec<String> = self
+            .states
+            .iter()
+            .map(|&s| format!("{}: BOOLEAN", self.field(s)))
+            .collect();
+        let histories = if doc.histories.is_empty() {
+            // No history: the history values are the function of no
+            // history, as the alias fhist is.
+            "FlatHistoryValues == [FlatHistories -> FlatConfigurations]".to_string()
+        } else {
+            let values: Vec<String> = doc
+                .histories
+                .iter()
+                .map(|&h| format!("{}: FlatConfigurations", self.field(h)))
+                .collect();
+            wrapped("FlatHistoryValues == [", &values, "]")
+        };
+        let [events, delayed] = self.queue_kinds();
+        let slots = |queue: &QueueKind, typed: &str| -> String {
+            (1..=queue.slots)
+                .map(|k| format!("\n    /\\ {typed}(q.s{k})"))
+                .collect()
+        };
+        let mut outcomes = vec!["None".to_string()];
+        outcomes.extend(finals.iter().map(|&s| self.quoted(s)));
+        let mut text = format!(
+            "\\* The type invariant of the flat module (docs/adr/0156, D4): each variable\n\
+             \\* holds a value of its type, as the tables give the values of each, and\n\
+             \\* each bounded structure holds no more than its bound.\n\
+             \\* @type: Set($fconf);\n{}\n\n\
+             \\* @type: Set($fhist);\n{histories}\n\n",
+            wrapped("FlatConfigurations == [", &flags, "]")
+        );
+        text.push_str(&format!(
+            "\\* A send pending: an event of the document, the id it was made under or\n\
+             \\* none, and its mark.\n\
+             \\* @type: $pending => Bool;\n\
+             PendingTyped(p) ==\n    \
+             /\\ {DOCUMENT_PREFIX}EventOK(p.event)\n    \
+             /\\ VariantTag(p.id) \\in {{\"Absent\", \"Present\"}}\n    \
+             /\\ p.mark \\in Nat\n\n\
+             \\* A queue of events: the count it holds, whether it was ever given more\n\
+             \\* than its capacity, and an event of the document in each slot.\n\
+             \\* @type: ${} => Bool;\nQueueTyped(q) ==\n    \
+             /\\ q.len \\in Nat\n    /\\ q.over \\in BOOLEAN{}\n\n\
+             \\* The delayed sends, held as a queue holds its events.\n\
+             \\* @type: ${} => Bool;\nDelayedTyped(q) ==\n    \
+             /\\ q.len \\in Nat\n    /\\ q.over \\in BOOLEAN{}\n\n",
+            events.alias,
+            slots(&events, &format!("{DOCUMENT_PREFIX}EventOK")),
+            delayed.alias,
+            slots(&delayed, "PendingTyped"),
+        ));
+        text.push_str(&format!(
+            "\\* Every variable holds a value of its type.\n\
+             \\* @type: Bool;\n\
+             VariablesTyped ==\n    \
+             /\\ active \\in FlatConfigurations\n    \
+             /\\ recorded \\in FlatHistoryValues\n    \
+             /\\ {DOCUMENT_PREFIX}DataOK(datamodel)\n    \
+             /\\ QueueTyped(internalQueue)\n    \
+             /\\ QueueTyped(externalQueue)\n    \
+             /\\ DelayedTyped(delayed)\n    \
+             /\\ {DOCUMENT_PREFIX}EventOK(currentEvent)\n    \
+             /\\ phase \\in {{\"start\", \"loop\", \"exit\", \"end\"}}\n    \
+             /\\ \\A i \\in DOMAIN told.exited : told.exited[i] \\in FlatStates\n    \
+             /\\ \\A i \\in DOMAIN told.fired : told.fired[i] \\in 1..Len({DOCUMENT_PREFIX}Transitions)\n    \
+             /\\ \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates\n    \
+             /\\ \\A i \\in DOMAIN told.called : {DOCUMENT_PREFIX}CallOK(told.called[i])\n    \
+             /\\ arrived \\in 0..MaxOutside\n    \
+             /\\ outcome \\in {{{}}}\n\n\
+             \\* No queue of events holds more than its capacity.\n\
+             \\* @type: Bool;\n\
+             QueueBound == internalQueue.len <= {QUEUE_CAPACITY} /\\ externalQueue.len <= {QUEUE_CAPACITY}\n\n\
+             \\* The delayed sends are no more than their capacity.\n\
+             \\* @type: Bool;\n\
+             DelayedBound == delayed.len <= {DELAYED_CAPACITY}\n\n\
+             \\* The type invariant: every variable typed, and every bound held.\n\
+             \\* @type: Bool;\n\
+             TypeOK == VariablesTyped /\\ QueueBound /\\ DelayedBound\n\n",
+            outcomes.join(", ")
         ));
         text
     }
@@ -1720,7 +1881,11 @@ impl<'a> Flat<'a> {
         ] {
             line(&comment);
         }
-        line(&format!("EXTENDS {}", EXTENDED.join(", ")));
+        line(&format!(
+            "EXTENDS {}, {}",
+            EXTENDED.join(", "),
+            head.assumptions
+        ));
         line("");
         text.push_str(head.aliases);
         text.push_str(&self.flat_types());
@@ -1884,6 +2049,7 @@ impl<'a> Flat<'a> {
             bullets(closed),
         ));
         text.push_str(ORDERS);
+        text.push_str(&self.types(&finals));
         if head.w3c_verdict {
             text.push_str(
                 "\\* The test's verdict: the session never ends in fail, and it ends in pass.\n\
@@ -2100,10 +2266,11 @@ FlatTypes == TRUE
 
 "##;
 
-/// The constants a configuration gives a flat module, each with its type
-/// (the parts of the value modules are declared by them), and its variables:
-/// Appendix D's, but for the configuration and the history values, each a
-/// record of flags, and with each queue a record of slots.
+/// The constants a configuration gives a flat module that its assumptions
+/// module does not declare, each with its type: the `<scxml>` element and the
+/// events from outside, whose types name the module's states and events; and
+/// its variables: Appendix D's, but for the configuration and the history
+/// values, each a record of flags, and with each queue a record of slots.
 fn flat_parameters() -> String {
     let mut text = String::from(
         "CONSTANTS\n    \
@@ -2112,19 +2279,8 @@ fn flat_parameters() -> String {
          Root,\n    \
          \\* the events that may come from outside\n    \
          \\* @type: Set($event);\n    \
-         Outside,\n    \
-         \\* the most of them that come\n    \
-         \\* @type: Int;\n    \
-         MaxOutside,\n    \
-         \\* each comes only when the machine is settled\n    \
-         \\* @type: Bool;\n    \
-         ArriveSettled,\n",
+         Outside\n",
     );
-    let last = PARTS.len() - 1;
-    for (at, part) in PARTS.iter().enumerate() {
-        let comma = if at == last { "" } else { "," };
-        text.push_str(&format!("    \\* @type: Bool;\n    {part}{comma}\n"));
-    }
     text.push_str(FLAT_VARIABLES);
     text
 }
@@ -2382,12 +2538,19 @@ Arrive(e) ==
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
                    currentEvent, phase, outcome>>
 
+\* The machine's own steps, which LiveSpec's fairness is of.
 \* @type: Bool;
 Step == Start \/ Macrostep \/ External \/ Stop
 
+\* One disjunct a named action, Step's written out beside the environment's,
+\* so each action is an obligation of its own: of an inductive invariant,
+\* that the action keeps it (docs/adr/0156, D4).
 \* @type: Bool;
 Next ==
-    \/ Step
+    \/ Start
+    \/ Macrostep
+    \/ External
+    \/ Stop
     \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
@@ -2757,7 +2920,7 @@ mod tests {
         }
         assert!(flat.starts_with("---- MODULE docFlat ----\n"), "{flat}");
         assert!(
-            flat.contains("\nEXTENDS DocumentTables, Effects\n"),
+            flat.contains("\nEXTENDS DocumentTables, Effects, docAssumptions\n"),
             "{flat}"
         );
         assert!(flat.ends_with("====\n"), "{flat}");
@@ -2820,6 +2983,7 @@ mod tests {
         let head = Head {
             module: "docFlat",
             machine: "doc",
+            assumptions: "docAssumptions",
             document: "doc.scxml",
             aliases: "",
             tables: "",
@@ -2853,7 +3017,9 @@ mod tests {
     /// document declares, or `NoOverflow` stops reading a queue.
     #[test]
     fn a_push_past_capacity_sets_over_and_no_overflow_forbids_it() {
-        let flat = written(DECLARED).flat;
+        let declared = written(DECLARED);
+        let flat = declared.flat;
+        let assumptions = declared.assumptions;
         assert_eq!(
             definition(&flat, "QueueCat(q, s)"),
             "QueueCat(q, s) ==\n    \
@@ -2875,19 +3041,19 @@ mod tests {
             "{flat}"
         );
         assert!(
-            flat.contains(
+            assumptions.contains(
                 "\\* (docs/adr/0076): 2, declared by sce:capacity; held in the slots s1..s2.\n\
                  \\* The capacity of the delayed sends waiting: 1, declared by \
                  sce:scheduler-capacity; held in the slots s1..s1.\n"
             ),
-            "{flat}"
+            "{assumptions}"
         );
         assert!(
-            flat.contains(
+            assumptions.contains(
                 "CONSTANTS\n    \\* @type: Int;\n    QueueCapacity,\n    \\* @type: Int;\n    \
                  DelayedCapacity\n\nASSUME QueueCapacity \\in 0..2 /\\ DelayedCapacity \\in 0..1\n"
             ),
-            "{flat}"
+            "{assumptions}"
         );
         assert!(
             flat.contains(
@@ -2935,7 +3101,7 @@ mod tests {
         ] {
             assert!(definition(&flat, step).contains(put), "{put} in\n{flat}");
         }
-        let bare = written(BARE).flat;
+        let bare = written(BARE).assumptions;
         assert!(
             bare.contains(
                 "\\* (docs/adr/0076): 64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document \
@@ -2974,6 +3140,7 @@ mod tests {
         };
         let cut = asked(Some(3), Some(1)).expect("a model");
         let flat = &cut.flat;
+        let assumptions = &cut.assumptions;
         assert!(
             flat.contains(
                 "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event,\n                        \
@@ -2982,15 +3149,16 @@ mod tests {
             "{flat}"
         );
         assert!(
-            flat.contains(
+            assumptions.contains(
                 "64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no \
                  sce:capacity; held in the slots s1..s3."
             ),
-            "{flat}"
+            "{assumptions}"
         );
         assert!(
-            flat.contains("\nASSUME QueueCapacity \\in 0..3 /\\ DelayedCapacity \\in 0..1\n"),
-            "{flat}"
+            assumptions
+                .contains("\nASSUME QueueCapacity \\in 0..3 /\\ DelayedCapacity \\in 0..1\n"),
+            "{assumptions}"
         );
         assert!(!flat.contains("s4: $event"), "{flat}");
         assert_eq!(
@@ -3085,6 +3253,7 @@ mod tests {
         let head = Head {
             module: "docFlat",
             machine: "doc",
+            assumptions: "docAssumptions",
             document: "doc.scxml",
             aliases: "",
             tables: "",
@@ -3101,6 +3270,156 @@ mod tests {
         assert_eq!(
             write(&tables, &head),
             Err("the delayed sends have a capacity of 0, so no event is held".to_string())
+        );
+    }
+
+    /// Next is one disjunct a named action, so each action is an obligation
+    /// of its own of an inductive invariant (docs/adr/0156, D4), and Step
+    /// stays the machine's steps, which LiveSpec's fairness reads. Turns red
+    /// if Next takes Step as one disjunct again, or drops an action.
+    #[test]
+    fn next_is_one_disjunct_a_named_action() {
+        let flat = written(PARALLEL).flat;
+        assert_eq!(
+            definition(&flat, "Next"),
+            "Next ==\n    \\/ Start\n    \\/ Macrostep\n    \\/ External\n    \\/ Stop\n    \
+             \\/ \\E i \\in 1..DelayedCapacity : Due(i)\n    \\/ \\E e \\in Outside : Arrive(e)"
+        );
+        assert!(
+            definition(&flat, "LiveSpec").contains("[]<><<Step>>_vars"),
+            "{flat}"
+        );
+    }
+
+    /// The type invariant types every variable of the flat module and bounds
+    /// each structure that has a bound (docs/adr/0156, D4): the
+    /// configuration and each history's value are records of a flag a state,
+    /// each slot of a queue holds an event of the document, and the queues of
+    /// events and the delayed sends hold no more than their capacities. Turns
+    /// red if a variable of vars drops out of VariablesTyped, a slot goes
+    /// untyped, a bound reads another constant, or TypeOK stops taking the
+    /// bounds.
+    #[test]
+    fn the_type_invariant_types_every_variable_and_bounds_each_structure() {
+        let flat = written(DECLARED).flat;
+        let typed = definition(&flat, "VariablesTyped");
+        assert_eq!(
+            typed,
+            "VariablesTyped ==\n    \
+             /\\ active \\in FlatConfigurations\n    \
+             /\\ recorded \\in FlatHistoryValues\n    \
+             /\\ DocDataOK(datamodel)\n    \
+             /\\ QueueTyped(internalQueue)\n    \
+             /\\ QueueTyped(externalQueue)\n    \
+             /\\ DelayedTyped(delayed)\n    \
+             /\\ DocEventOK(currentEvent)\n    \
+             /\\ phase \\in {\"start\", \"loop\", \"exit\", \"end\"}\n    \
+             /\\ \\A i \\in DOMAIN told.exited : told.exited[i] \\in FlatStates\n    \
+             /\\ \\A i \\in DOMAIN told.fired : told.fired[i] \\in 1..Len(DocTransitions)\n    \
+             /\\ \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates\n    \
+             /\\ \\A i \\in DOMAIN told.called : DocCallOK(told.called[i])\n    \
+             /\\ arrived \\in 0..MaxOutside\n    \
+             /\\ outcome \\in {None, \"pass\", \"fail\"}"
+        );
+        let vars = definition(&flat, "vars");
+        let listed =
+            &vars[vars.find("<<").expect("a tuple") + 2..vars.find(">>").expect("a tuple")];
+        for variable in listed.split(',').map(str::trim) {
+            assert!(
+                typed.contains(&format!(" {variable} \\in"))
+                    || typed.contains(&format!("({variable})"))
+                    || typed.contains(&format!(" {variable}.")),
+                "{variable} untyped in\n{typed}"
+            );
+        }
+        assert_eq!(
+            definition(&flat, "QueueTyped(q)"),
+            "QueueTyped(q) ==\n    /\\ q.len \\in Nat\n    /\\ q.over \\in BOOLEAN\n    \
+             /\\ DocEventOK(q.s1)\n    /\\ DocEventOK(q.s2)"
+        );
+        assert_eq!(
+            definition(&flat, "DelayedTyped(q)"),
+            "DelayedTyped(q) ==\n    /\\ q.len \\in Nat\n    /\\ q.over \\in BOOLEAN\n    \
+             /\\ PendingTyped(q.s1)"
+        );
+        assert!(
+            definition(&flat, "PendingTyped(p)").contains("/\\ DocEventOK(p.event)\n"),
+            "{flat}"
+        );
+        assert_eq!(
+            definition(&flat, "QueueBound"),
+            "QueueBound == internalQueue.len <= QueueCapacity /\\ externalQueue.len <= QueueCapacity"
+        );
+        assert_eq!(
+            definition(&flat, "DelayedBound"),
+            "DelayedBound == delayed.len <= DelayedCapacity"
+        );
+        assert_eq!(
+            definition(&flat, "TypeOK"),
+            "TypeOK == VariablesTyped /\\ QueueBound /\\ DelayedBound"
+        );
+        for flag in ["s_a: BOOLEAN", "s_pass: BOOLEAN", "s_fail: BOOLEAN"] {
+            assert!(
+                definition(&flat, "FlatConfigurations").contains(flag),
+                "{flag} in\n{flat}"
+            );
+        }
+        assert_eq!(
+            definition(&flat, "FlatHistoryValues"),
+            "FlatHistoryValues == [FlatHistories -> FlatConfigurations]"
+        );
+        assert_eq!(
+            definition(&written(HISTORY).flat, "FlatHistoryValues"),
+            "FlatHistoryValues == [s_h: FlatConfigurations]"
+        );
+    }
+
+    /// The constants a run gives the flat module are typed in its
+    /// assumptions module, which it extends, and it assumes nothing itself,
+    /// so a theorem of the flat module rests on the assumptions module alone
+    /// (docs/adr/0179, D4). Turns red if an ASSUME is written in the flat
+    /// module, the flat module stops extending the assumptions module, or a
+    /// constant a run gives goes untyped.
+    #[test]
+    fn the_assumptions_module_types_every_constant_a_run_gives() {
+        let model = written(BARE);
+        let assumptions = &model.assumptions;
+        assert!(
+            assumptions.starts_with("---- MODULE docAssumptions ----\n"),
+            "{assumptions}"
+        );
+        assert!(
+            assumptions.contains("\nEXTENDS Naturals\n"),
+            "{assumptions}"
+        );
+        assert!(assumptions.ends_with("====\n"), "{assumptions}");
+        let mut typed = vec![
+            "MaxOutside \\in Nat".to_string(),
+            "ArriveSettled \\in BOOLEAN".to_string(),
+        ];
+        typed.extend(PARTS.iter().map(|part| format!("{part} \\in BOOLEAN")));
+        for each in &typed {
+            assert!(
+                assumptions.contains(&format!("\n    /\\ {each}\n")),
+                "{each} in\n{assumptions}"
+            );
+        }
+        assert!(
+            assumptions
+                .contains("\nASSUME QueueCapacity \\in 0..64 /\\ DelayedCapacity \\in 0..32\n"),
+            "{assumptions}"
+        );
+        let flat = &model.flat;
+        let code: String = flat
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("\\*"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!code.contains("ASSUME"), "{flat}");
+        assert_eq!(code.matches("CONSTANTS").count(), 1, "{flat}");
+        assert!(
+            code.contains("CONSTANTS\n    Root,\n    Outside\n\nVARIABLES\n"),
+            "{flat}"
         );
     }
 }
