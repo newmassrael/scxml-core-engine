@@ -2392,6 +2392,13 @@ name = "a_timed_generation_reports_where_its_time_went"
 path = "tests/a_timed_generation_reports_where_its_time_went.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate --timings`, plain and under SCE_QUERY_VERIFY=1,
+# and counts the parses each generation made.
+[[test]]
+name = "one_generation_parses_each_document_once"
+path = "tests/one_generation_parses_each_document_once.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` to give a generic document's parameters their arguments
 # on the command line, so it carries the `cli` gate.
 [[test]]
