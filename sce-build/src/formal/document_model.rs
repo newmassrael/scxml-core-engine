@@ -4599,21 +4599,30 @@ mod tests {
     }
 
     /// docs/adr/0185, D9: a print is refused as the text codec it is, beside
-    /// the text it prints, a kind the model holds no form of yet. Turns red if
-    /// it is refused as an element with no translation, or dropped in silence.
+    /// the text it prints, a kind the model holds no form of yet. The print
+    /// names a schema the document imports, as the parser requires, and writes
+    /// into a text every value of it fits, so it is total and the parse takes
+    /// it. Turns red if it is refused as an element with no translation, or
+    /// dropped in silence.
     #[test]
     fn a_print_is_refused_by_name_by_the_model_generator() {
-        let found = refusals(
-            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                    version="1.0" datamodel="sce-static" initial="a">
-                <datamodel><data id="out" sce:type="string[64]" expr="''"/></datamodel>
-                <state id="a">
-                    <onentry><sce:print expr="out" schema="Answer" location="out"/></onentry>
-                </state>
-            </scxml>"#,
+        let found = refused(
+            &static_fixture(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="event-schema" src="print_order.scxml" as="Order"/>
+                    <sce:import kind="enum" src="enum_lift_kind.scxml" as="LiftKind"/>
+                    <datamodel><data id="out" sce:type="string[256]" expr="''"/></datamodel>
+                    <state id="a">
+                        <transition event="print.order" type="internal">
+                            <sce:print schema="Order" expr="_event.data" location="out"/>
+                        </transition>
+                    </state>
+                </scxml>"#,
+            ),
             Options::default(),
         );
-        let expected = format!("the <onentry> of state `a`: {}", Construct::TextCodec);
+        let expected = format!("transition 0 of state `a`: {}", Construct::TextCodec);
         assert!(
             found.contains(&expected),
             "missing {expected:?} in {found:#?}"
@@ -5807,15 +5816,29 @@ mod tests {
     }
 
     /// A statement or a condition that fails raises error.execution only where
-    /// the document declares it (Effects.tla's `Failed`), and nothing where it
-    /// does not. Turns red if the event is raised by a document that never
-    /// names it (`Writer::errors`).
+    /// the document's events hold it (Effects.tla's `Failed`), as every lane
+    /// raises it only then (`internal_queue_bound`'s `raises_execution`), and
+    /// nothing where they do not. A transition on the event puts it among
+    /// them, and so does a `<send>`, whose failure every lane raises it for
+    /// whether or not a transition takes it. Turns red if the event is raised
+    /// by a document whose events never hold it, or not raised by one whose
+    /// `<send>` puts it among them (`Writer::errors`).
     #[test]
     fn a_failure_raises_error_execution_only_where_the_document_declares_it() {
-        let undeclared = STATIC_LEVEL.replace(
+        let untaken = STATIC_LEVEL.replace(
             r#"<transition event="error.execution" type="internal"/>"#,
             "",
         );
+        let raised = written(&untaken, Options::default());
+        assert!(
+            raised.contains(
+                "Computed(data, Add(\"uint8\", data.level, 3), LAMBDA DocGot2: \
+                 Unchanged([data EXCEPT !.level = DocGot2]), \
+                 <<Variant(\"Ev_error_2eexecution\", UNIT)>>)"
+            ),
+            "{raised}"
+        );
+        let undeclared = untaken.replace(r#"<send event="tick" delay="1s"/>"#, "");
         let text = written(&undeclared, Options::default());
         assert!(
             text.contains(
@@ -5886,11 +5909,13 @@ mod tests {
     /// `namelist` carries the record of its event's schema, each field the
     /// value of the pair of its name in the schema's order, and a condition
     /// and a block on that event read the record it carries, a field held at
-    /// its width stored with no check. Turns red if a `<param>`, a `namelist`
-    /// or `#_internal` is refused, a field leaves the schema's order or loses
-    /// its checked computation, an event's type drops its data, `_event.data`
-    /// is read as another event's, or a field of the place's width is stored
-    /// as if it could fail (`Writer::of_width`).
+    /// its width stored with no check. A `<param>` that fails raises
+    /// error.execution, as every lane raises it for a `<send>` whose argument
+    /// fails. Turns red if a `<param>`, a `namelist` or `#_internal` is
+    /// refused, a field leaves the schema's order or loses its checked
+    /// computation, a failure of it raises nothing, an event's type drops its
+    /// data, `_event.data` is read as another event's, or a field of the
+    /// place's width is stored as if it could fail (`Writer::of_width`).
     #[test]
     fn a_send_carries_its_data_and_a_transition_reads_it() {
         let text = both(&static_fixture(MEMBER));
@@ -5907,7 +5932,8 @@ mod tests {
              Add(\"uint64\", data.last, 1) IN IF IsOk(DocAnswer2) THEN \
              Ok(Variant(\"Ev_calendar_2emember\", [node |-> ValueOf(DocAnswer2), role |-> \
              data.role])) ELSE IF IsFail(DocAnswer2) THEN Fail(FailureOf(DocAnswer2)) ELSE \
-             Beyond), LAMBDA DocGot3: Raised(data, DocGot3), <<>>)"
+             Beyond), LAMBDA DocGot3: Raised(data, DocGot3), \
+             <<Variant(\"Ev_error_2eexecution\", UNIT)>>)"
                 .to_string(),
             "Ev_calendar_2emember({node: Int, role: Int})".to_string(),
         ] {
