@@ -69,6 +69,11 @@ pub const SAFETY: i32 = 12;
 /// TLC's exit status for a violated temporal property. Any status but these
 /// three is a run that did not judge.
 pub const LIVENESS: i32 = 13;
+/// TLC's exit status where SANY, the parser TLC reads its modules with,
+/// refused one: a parse error or a semantic error. TLC checked nothing, and
+/// what it printed last is SANY's abort (`Could not parse module`), which
+/// does not say what SANY refused: [`sany_report`] reads that.
+pub const SANY_REFUSED: i32 = 150;
 
 /// The directory inside a run's own that is its virtual machine's
 /// `java.io.tmpdir`, where TLC's parser copies the standard modules it reads.
@@ -156,14 +161,18 @@ pub fn violated_invariants(output: &str) -> Vec<String> {
 /// The most lines of one block TLC opens with `Error:` that a report shows.
 const ERROR_BLOCK_LINES: usize = 60;
 
-/// What a report shows of TLC's `output`: its last `count` lines, and before
+/// What a report shows of TLC's `output`: SANY's report where SANY refused a
+/// module ([`sany_report`]); otherwise its last `count` lines, and before
 /// them each block above those lines that TLC opened with a line `Error:`.
 /// TLC names an error there (what it could not evaluate, and the expressions
 /// it was evaluating when it could not) and prints the behaviour that reached
 /// it after, so the last lines of a run that ended in an error of its own (an
-/// evaluation error, 75; a parse or semantic error, 150 to 153; a failure of
-/// the tool, 255) are that behaviour, and say nothing of the error.
+/// evaluation error, 75; a failure of the tool, 255) are that behaviour, and
+/// say nothing of the error.
 pub fn reported(output: &str, count: usize) -> String {
+    if let Some(refused) = sany_report(output) {
+        return refused;
+    }
     let lines: Vec<&str> = output.lines().collect();
     let tail = lines.len().saturating_sub(count);
     let mut shown: Vec<&str> = Vec::new();
@@ -195,6 +204,87 @@ fn ends_error_block(line: &str) -> bool {
         || line.starts_with("State ")
         || line.contains(" states generated")
         || line.starts_with("Finished in")
+}
+
+/// The line SANY opens its report of a parse error with.
+const SANY_PARSE_ERROR: &str = "***Parse Error***";
+/// The line SANY opens its report of semantic errors with.
+const SANY_SEMANTIC_ERRORS: &str = "Semantic errors:";
+/// The line inside a report of semantic errors that counts the errors; a
+/// report of warnings alone has none, and refused nothing.
+const SANY_ERROR_COUNT: &str = "*** Errors:";
+/// What SANY prints before it parses a module file, then its path.
+const SANY_PARSING: &str = "Parsing file ";
+/// What SANY prints before it checks a module's semantics, then its name.
+const SANY_SEMANTIC_PROCESSING: &str = "Semantic processing of module ";
+
+/// SANY's report in TLC's `output` of the module it refused ([`SANY_REFUSED`]),
+/// or none where SANY refused none. A parse error is the module file SANY was
+/// parsing (its `Parsing file` line) and the error (`***Parse Error***`,
+/// then what SANY encountered where), without the residual stack trace SANY
+/// prints after it. A semantic error is the module SANY was processing (its
+/// `Semantic processing of module` line) and its errors (`Semantic errors:`,
+/// `*** Errors: N`, then each error's place and message), without the
+/// warnings after them. Either way TLC's own lines after it (the abort,
+/// `Could not parse module`, and `Error: Parsing or semantic analysis
+/// failed.`) are left out: they say only that SANY refused a module.
+pub fn sany_report(output: &str) -> Option<String> {
+    let lines: Vec<&str> = output.lines().collect();
+    let (at, semantic) = lines.iter().enumerate().find_map(|(at, line)| {
+        if line.contains(SANY_PARSE_ERROR) {
+            Some((at, false))
+        } else if line.starts_with(SANY_SEMANTIC_ERRORS) {
+            Some((at, true))
+        } else {
+            None
+        }
+    })?;
+    let end = (at + 1..lines.len())
+        .find(|&next| ends_sany_report(lines[next]))
+        .unwrap_or(lines.len())
+        .min(at + ERROR_BLOCK_LINES);
+    let block = &lines[at..end];
+    if semantic && !block.iter().any(|line| line.starts_with(SANY_ERROR_COUNT)) {
+        return None;
+    }
+    // The block's first line is never blank, so a last line that is not is
+    // always found.
+    let kept = block
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(1, |last| last + 1);
+    let opened_by = if semantic {
+        SANY_SEMANTIC_PROCESSING
+    } else {
+        SANY_PARSING
+    };
+    let module = lines[..at]
+        .iter()
+        .rev()
+        .find(|line| line.starts_with(opened_by));
+    let shown: Vec<&str> = module.into_iter().chain(&block[..kept]).copied().collect();
+    Some(shown.join("\n"))
+}
+
+/// Whether `line` begins what follows SANY's report of a parse or semantic
+/// error: the residual stack trace of a parse error, the warnings after the
+/// errors, SANY's abort and TLC's lines after it, or the next module SANY
+/// reads.
+fn ends_sany_report(line: &str) -> bool {
+    [
+        "Residual stack trace follows",
+        "*** Warnings:",
+        "*** Abort messages:",
+        "Fatal errors while parsing",
+        "Could not parse module",
+        SANY_PARSING,
+        SANY_SEMANTIC_PROCESSING,
+        "Starting...",
+        "Error:",
+        "Finished in",
+    ]
+    .iter()
+    .any(|opening| line.starts_with(opening))
 }
 
 /// Read the workers a judge is given: a count of at least one, or `auto`,
@@ -577,6 +667,117 @@ Finished in 01s at (2026-12-02 18:27:22)";
         );
         let long = format!("Error: x\n{}\nend", "a\n".repeat(100));
         assert_eq!(reported(&long, 1).lines().count(), ERROR_BLOCK_LINES + 2);
+    }
+
+    /// A run whose module SANY could not parse: the file SANY was parsing,
+    /// its error, the residual stack trace, then SANY's abort and TLC's.
+    const PARSE_ERROR: &str = "TLC2 Version 2.18 of 20 March 2023 (rev: 3ea3222)
+Running breadth-first search Model-Checking with fp 0 and seed 0 with 1 worker on 1 cores with 170MB heap and 86MB offheap memory [pid: 4242] (Linux 6.8.0 amd64, Eclipse Adoptium 21.0.5 x86_64, OffHeapDiskFPSet, DiskStateQueue).
+Parsing file /tmp/tlc-1/XChecked.tla
+Parsing file /tmp/tlc-1/X.tla
+***Parse Error***
+Encountered \"NoEvent\" at line 32, column 45 and token \"}\"
+
+Residual stack trace follows:
+Set enumeration starting at line 32, column 44.
+IF THEN ELSE starting at line 32, column 12.
+Definition starting at line 32, column 1.
+Module body starting at line 3, column 1.
+
+
+Fatal errors while parsing TLA+ spec in file X
+
+tla2sany.semantic.AbortException
+*** Abort messages: 1
+
+In module X
+
+Could not parse module X from file /tmp/tlc-1/X.tla
+
+
+Error: Parsing or semantic analysis failed.
+Finished in 00s at (2026-12-05 02:30:00)";
+
+    /// A run whose module SANY parsed and refused in its semantics: the module
+    /// SANY was processing, its errors, a warning, then TLC's lines.
+    const SEMANTIC_ERROR: &str = "TLC2 Version 2.18 of 20 March 2023 (rev: 3ea3222)
+Parsing file /tmp/tlc-2/X.tla
+Parsing file /tmp/tlc-2/tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module X
+Semantic errors:
+
+*** Errors: 1
+
+line 32, col 45 to line 32, col 51 of module X
+
+Unknown operator: `NoEvent'.
+
+
+
+*** Warnings: 1
+
+line 3, col 1 to line 3, col 9 of module X
+
+Multiply-defined symbol 'Init'.
+
+
+
+Error: Parsing or semantic analysis failed.
+Finished in 00s at (2026-12-05 02:30:00)";
+
+    /// Turns red if SANY's report of a parse error loses the file it was
+    /// parsing or the error, keeps the residual stack trace or the abort
+    /// after it, or is not what a report of the run shows.
+    #[test]
+    fn sanys_report_of_a_parse_error_is_its_file_and_its_error() {
+        let expected = "Parsing file /tmp/tlc-1/X.tla\n\
+                        ***Parse Error***\n\
+                        Encountered \"NoEvent\" at line 32, column 45 and token \"}\"";
+        assert_eq!(sany_report(PARSE_ERROR).as_deref(), Some(expected));
+        assert_eq!(reported(PARSE_ERROR, 25), expected);
+    }
+
+    /// Turns red if SANY's report of a semantic error loses the module it was
+    /// processing, the count of its errors or an error's place or message,
+    /// keeps the warnings after them or TLC's lines, or is not what a report
+    /// of the run shows.
+    #[test]
+    fn sanys_report_of_a_semantic_error_is_its_module_and_its_errors() {
+        let expected = "Semantic processing of module X\n\
+                        Semantic errors:\n\
+                        \n\
+                        *** Errors: 1\n\
+                        \n\
+                        line 32, col 45 to line 32, col 51 of module X\n\
+                        \n\
+                        Unknown operator: `NoEvent'.";
+        assert_eq!(sany_report(SEMANTIC_ERROR).as_deref(), Some(expected));
+        assert_eq!(reported(SEMANTIC_ERROR, 25), expected);
+    }
+
+    /// Turns red if a report of a run SANY refused nothing in is taken for
+    /// SANY's (an evaluation error, a run that held, a report of warnings
+    /// alone), so a report of it would lose TLC's own error and its last
+    /// lines.
+    #[test]
+    fn a_run_sany_refused_nothing_in_has_no_report_of_sany() {
+        assert_eq!(sany_report(EVALUATION_ERROR), None);
+        let held = "Model checking completed. No error has been found.\n\
+                    Finished in 00s";
+        assert_eq!(sany_report(held), None);
+        let warned = "Semantic processing of module X\n\
+                      Semantic errors:\n\
+                      \n\
+                      *** Warnings: 1\n\
+                      \n\
+                      line 3, col 1 to line 3, col 9 of module X\n";
+        assert_eq!(sany_report(warned), None);
+        let shown = reported(EVALUATION_ERROR, 4);
+        assert!(
+            shown.contains("Error: TLC threw an unexpected exception."),
+            "{shown}"
+        );
     }
 
     #[test]

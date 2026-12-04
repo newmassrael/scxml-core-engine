@@ -1213,12 +1213,15 @@ fn overflowed(module: &str, answer: &tlc::Answer) -> Option<FormalError> {
         })
 }
 
-/// Why a run judged nothing: what it was to decide, TLC's status, and the end
-/// of what it printed.
+/// Why a run judged nothing: what it was to decide, TLC's status, and SANY's
+/// report of the module it refused ([`tlc::sany_report`]), or else the end
+/// of what TLC printed.
 pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    let tail = lines[lines.len().saturating_sub(12)..].join("\n");
-    format!("TLC answered {status} where it was to decide {what}:\n{tail}")
+    let shown = tlc::sany_report(output).unwrap_or_else(|| {
+        let lines: Vec<&str> = output.lines().collect();
+        lines[lines.len().saturating_sub(12)..].join("\n")
+    });
+    format!("TLC answered {status} where it was to decide {what}:\n{shown}")
 }
 
 #[cfg(test)]
@@ -1681,6 +1684,42 @@ mod tests {
             classify(&answer(tlc::SAFETY, "Error"), tlc::LIVENESS, &holding),
             Verdict::NotJudged { why } if why.starts_with("TLC answered 12 where it was to decide")
         ));
+    }
+
+    /// Turns red if a run whose module SANY refused is told by the last lines
+    /// TLC printed (SANY's abort, `Could not parse module`) in place of
+    /// SANY's report of what it refused, or a run SANY refused nothing in
+    /// loses those last lines.
+    #[test]
+    fn a_run_sany_refused_is_told_by_sanys_report() {
+        let refused = "Parsing file /tmp/tlc-1/X.tla\n\
+                       ***Parse Error***\n\
+                       Encountered \"NoEvent\" at line 32, column 45 and token \"}\"\n\
+                       \n\
+                       Residual stack trace follows:\n\
+                       Definition starting at line 32, column 1.\n\
+                       \n\
+                       Could not parse module X from file /tmp/tlc-1/X.tla\n\
+                       Error: Parsing or semantic analysis failed.\n";
+        assert_eq!(
+            not_answered("the property", tlc::SANY_REFUSED, refused),
+            "TLC answered 150 where it was to decide the property:\n\
+             Parsing file /tmp/tlc-1/X.tla\n\
+             ***Parse Error***\n\
+             Encountered \"NoEvent\" at line 32, column 45 and token \"}\""
+        );
+        let ended = (1..=14)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let last: Vec<String> = (3..=14).map(|line| format!("line {line}")).collect();
+        assert_eq!(
+            not_answered("the property", 75, &ended),
+            format!(
+                "TLC answered 75 where it was to decide the property:\n{}",
+                last.join("\n")
+            )
+        );
     }
 
     /// Turns red if a possibility that fails where a bound was reached is told

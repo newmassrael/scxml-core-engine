@@ -1280,9 +1280,14 @@ pub struct Options<'a> {
     pub record: bool,
 }
 
-fn tail_lines(output: &str, count: usize) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    lines[lines.len().saturating_sub(count)..].join("\n")
+/// What a report shows of what Apalache printed for a run that is not as
+/// declared: the report of the SANY Apalache parses its modules with, where
+/// SANY refused one ([`tlc::sany_report`]), or else its last `count` lines.
+fn apalache_reported(output: &str, count: usize) -> String {
+    tlc::sany_report(output).unwrap_or_else(|| {
+        let lines: Vec<&str> = output.lines().collect();
+        lines[lines.len().saturating_sub(count)..].join("\n")
+    })
 }
 
 /// Whether `AG EF predicate` holds of `module` in `config`, the modules
@@ -1334,15 +1339,17 @@ pub(crate) fn possible_over(
         write_graph: true,
     })?;
     if answer.status != tlc::HOLDS {
-        let shown: String = answer
-            .output
-            .chars()
-            .rev()
-            .take(1500)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
+        let shown = tlc::sany_report(&answer.output).unwrap_or_else(|| {
+            answer
+                .output
+                .chars()
+                .rev()
+                .take(1500)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect()
+        });
         return Ok(Err(format!(
             "TLC answered {} where it was to write the graph:\n{shown}",
             answer.status
@@ -1530,7 +1537,7 @@ pub fn check(
                     None => (report.out)(&format!("ok   {unit}: {}", run.expect)),
                     Some((why, output)) => {
                         (report.out)(&format!("FAIL {unit}: {why}"));
-                        (report.detail)(&tail_lines(&output, 25));
+                        (report.detail)(&apalache_reported(&output, 25));
                         failures.push(format!("{unit}: {why}"));
                     }
                 }
@@ -1575,7 +1582,7 @@ pub fn check(
                 )),
                 Some((why, output)) => {
                     (report.out)(&format!("FAIL {unit}: {why}"));
-                    (report.detail)(&tail_lines(&output, 25));
+                    (report.detail)(&apalache_reported(&output, 25));
                     failures.push(format!("{unit}: {why}"));
                 }
             }
@@ -2602,7 +2609,27 @@ mod tests {
         assert_eq!(judged(&violating, 12, "Invariant Safe is violated."), None);
         assert!(judged(&violating, 12, "Invariant Other is violated.").is_some());
         assert!(judged(&violating, 0, "7 distinct states found").is_some());
-        assert!(judged(&violating, 150, "parse error").is_some());
+        assert!(judged(&violating, tlc::SANY_REFUSED, "parse error").is_some());
+    }
+
+    /// Turns red if what Apalache printed where the SANY it parses with
+    /// refused a module is shown by its last lines in place of SANY's report,
+    /// or what it printed otherwise loses its last lines.
+    #[test]
+    fn apalaches_output_is_shown_by_sanys_report_where_sany_refused() {
+        let refused = "Parsing file /tmp/apalache-1/X.tla\n\
+                       ***Parse Error***\n\
+                       Encountered \"NoEvent\" at line 32, column 45 and token \"}\"\n\
+                       \n\
+                       Residual stack trace follows:\n\
+                       Definition starting at line 32, column 1.\n";
+        assert_eq!(
+            apalache_reported(refused, 2),
+            "Parsing file /tmp/apalache-1/X.tla\n\
+             ***Parse Error***\n\
+             Encountered \"NoEvent\" at line 32, column 45 and token \"}\""
+        );
+        assert_eq!(apalache_reported("one\ntwo\nthree\nfour", 2), "three\nfour");
     }
 
     #[test]
