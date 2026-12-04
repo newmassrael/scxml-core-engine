@@ -158,6 +158,8 @@ struct Active {
     declared: BTreeSet<String>,
     /// Names the deployment gave a number that an element took.
     applied: BTreeSet<String>,
+    /// The reads of each open [`reads_of`], innermost last.
+    reading: Vec<Vec<Read>>,
 }
 
 thread_local! {
@@ -199,14 +201,97 @@ pub fn resolve(name: &str, written: u32) -> u32 {
     ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
         active.declared.insert(name.to_string());
-        match active.limits.values.get(name).copied() {
+        let value = match active.limits.values.get(name).copied() {
             Some(value) => {
                 active.applied.insert(name.to_string());
                 value
             }
             None => written,
+        };
+        for reads in &mut active.reading {
+            reads.push(Read {
+                name: name.to_string(),
+                written,
+                value,
+            });
         }
+        value
     })
+}
+
+/// One [`resolve`]: the name asked about, the number its element wrote, and
+/// the number it got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Read {
+    name: String,
+    written: u32,
+    value: u32,
+}
+
+/// What `body` read of this thread's limits, beside what it returned: each
+/// [`resolve`] it made, in order, including those of a `reads_of` inside it.
+///
+/// A computation that reads the limits is a function of the numbers it got as
+/// well as of its arguments. A caller that keeps its answer to give it again
+/// keeps these reads with it, and gives it again only while [`Reads::hold`]:
+/// while every name it read resolves to the number it got then. It then makes
+/// the same reads ([`Reads::replay`]), so what the thread reports of the
+/// names ([`unused`], [`declared`]) is what it would be had the answer been
+/// computed again.
+pub fn reads_of<T>(body: impl FnOnce() -> T) -> (T, Reads) {
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            ACTIVE.with(|active| {
+                active.borrow_mut().reading.pop();
+            });
+        }
+    }
+    ACTIVE.with(|active| active.borrow_mut().reading.push(Vec::new()));
+    let open = Open;
+    let value = body();
+    let reads = ACTIVE.with(|active| {
+        active
+            .borrow_mut()
+            .reading
+            .last_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    });
+    drop(open);
+    (value, Reads(reads))
+}
+
+/// The reads of this thread's limits one computation made ([`reads_of`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reads(Vec<Read>);
+
+impl Reads {
+    /// Whether every name read resolves now to the number it got then: an
+    /// answer computed under those reads is the answer under the limits now.
+    /// Asks without reading, so nothing is recorded.
+    pub fn hold(&self) -> bool {
+        ACTIVE.with(|active| {
+            let active = active.borrow();
+            self.0.iter().all(|read| {
+                active
+                    .limits
+                    .values
+                    .get(&read.name)
+                    .copied()
+                    .unwrap_or(read.written)
+                    == read.value
+            })
+        })
+    }
+
+    /// Make the same reads again: what a caller does when it gives an answer
+    /// it kept instead of computing it.
+    pub fn replay(&self) {
+        for read in &self.0 {
+            resolve(&read.name, read.written);
+        }
+    }
 }
 
 /// What this thread's limits are now: for the `source-hash`, which folds them in.
@@ -303,6 +388,52 @@ mod tests {
             Limits::parse(["room=1", "room=2"]),
             Err(LimitError::Twice("room".into()))
         );
+    }
+
+    /// A body's reads are the resolves it made, nested ones included, and they
+    /// hold while every name resolves to the number it got.
+    #[test]
+    fn the_reads_of_a_body_hold_while_each_name_resolves_the_same() {
+        let room = Limits::parse(["room=9"]).unwrap();
+        let _scope = scope(&room);
+        let (value, reads) = reads_of(|| {
+            let (inner, _) = reads_of(|| resolve("room", 1));
+            inner + resolve("hall", 2)
+        });
+        assert_eq!(value, 11);
+        assert!(reads.hold());
+        {
+            let _same = scope(&Limits::parse(["room=9", "other=3"]).unwrap());
+            assert!(reads.hold(), "a name it did not read does not matter");
+        }
+        {
+            let _larger = scope(&Limits::parse(["room=10"]).unwrap());
+            assert!(!reads.hold(), "room now resolves to another number");
+        }
+        {
+            let _hall = scope(&Limits::parse(["room=9", "hall=4"]).unwrap());
+            assert!(
+                !reads.hold(),
+                "hall now resolves to the deployment's number"
+            );
+        }
+    }
+
+    /// Replaying a body's reads leaves the thread reporting what computing it
+    /// again would have: the names declared and the names taken.
+    #[test]
+    fn a_replay_reports_the_names_as_reading_them_again_would() {
+        let limits = Limits::parse(["room=9"]).unwrap();
+        let reads = {
+            let _first = scope(&limits);
+            reads_of(|| resolve("room", 1)).1
+        };
+        let _again = scope(&limits);
+        assert_eq!(unused(), ["room"]);
+        assert!(declared().is_empty());
+        reads.replay();
+        assert!(unused().is_empty());
+        assert_eq!(declared(), ["room"]);
     }
 
     #[test]

@@ -458,27 +458,33 @@ pub fn parse_forge_with_imports(
     })
 }
 
-/// What `parse` returns for `content` under `label`, parsed once per thread.
+/// What `parse` returns for `content` under `label`, parsed once per thread
+/// for as long as the limits it read are unchanged.
 ///
-/// A parse is a function of the text and its label alone: the schema it is
-/// validated against and the registry it reads are fixed for a process. So
-/// a document read again, by any of the walks that read a statechart's
-/// imports, is answered by its first parse. Each of those walks reads every
-/// document it reaches, and one generation runs many of them, so without
-/// this a document was parsed hundreds of times in one run (sce-licensing
-/// claim 20). The text is part of the key, so an answer is never stale. A
-/// refusal is not kept: it ends the run that meets it, and its diagnostics
-/// are made by the parse that reports them. The memo is cleared when it
-/// holds [`PARSE_MEMO_ENTRIES`] documents, which bounds it for a process
-/// that reads many texts.
+/// A parse is a function of the text, its label and the numbers it resolved
+/// of the deployment's limits (`crate::limits`): the schema it is validated
+/// against and the registry it reads are fixed for a process, and it opens no
+/// file. Each of the walks that read a statechart's imports reads every
+/// document it reaches, and one generation runs many of them, so without this
+/// a document was parsed hundreds of times in one run (sce-licensing claim
+/// 20). The text and label are the key; the limits are not, as a parse reads
+/// only the names its document carries, so the parse keeps what it read
+/// (`crate::limits::reads_of`) and is given again only while those reads
+/// hold, replaying them so the run reports the names as a parse would. A
+/// parse whose reads no longer hold is made again and replaces it. A refusal
+/// is not kept: it ends the run that meets it, and its diagnostics are made by
+/// the parse that reports them. The memo is cleared when it holds
+/// [`PARSE_MEMO_ENTRIES`] documents, which bounds it for a process that reads
+/// many texts.
 fn parsed_once(
     content: &str,
     label: DocumentLabel<'_>,
     parse: impl FnOnce() -> Result<Option<ParsedForge>, Located<ForgeError>>,
 ) -> Result<Option<ParsedForge>, Located<ForgeError>> {
     type Key = (String, String, String);
+    type Kept = (Option<ParsedForge>, crate::limits::Reads);
     thread_local! {
-        static PARSED: std::cell::RefCell<std::collections::HashMap<Key, Option<ParsedForge>>> =
+        static PARSED: std::cell::RefCell<std::collections::HashMap<Key, Kept>> =
             std::cell::RefCell::new(std::collections::HashMap::new());
     }
     let key: Key = (
@@ -486,12 +492,20 @@ fn parsed_once(
         label.diagnostic_label.to_string(),
         content.to_string(),
     );
-    if let Some(parsed) = PARSED.with(|memo| memo.borrow().get(&key).cloned()) {
+    let kept = PARSED.with(|memo| {
+        memo.borrow()
+            .get(&key)
+            .filter(|(_, reads)| reads.hold())
+            .cloned()
+    });
+    if let Some((parsed, reads)) = kept {
+        reads.replay();
         crate::timings::reused();
         return Ok(parsed);
     }
     let started = crate::timings::is_recording().then(std::time::Instant::now);
-    let parsed = parse()?;
+    let (parsed, reads) = crate::limits::reads_of(parse);
+    let parsed = parsed?;
     if let Some(started) = started {
         crate::timings::parsed(label.diagnostic_label, started.elapsed());
     }
@@ -500,7 +514,7 @@ fn parsed_once(
         if memo.len() >= PARSE_MEMO_ENTRIES {
             memo.clear();
         }
-        memo.insert(key, parsed.clone());
+        memo.insert(key, (parsed.clone(), reads));
     });
     Ok(parsed)
 }
@@ -508,6 +522,63 @@ fn parsed_once(
 /// The most documents [`parsed_once`] keeps per thread: far more than the
 /// closure of any statechart's imports, so one generation never clears it.
 const PARSE_MEMO_ENTRIES: usize = 16_384;
+
+/// A document parsed again is the parse made under the limits it read, and
+/// the run reports those limits as read either way.
+#[cfg(test)]
+mod parsed_once_tests {
+    use super::*;
+    use crate::limits::{self, Limits};
+
+    const SEALED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="sealed" sce:event-name="service.request.seal">
+  <datamodel>
+    <data id="cose" sce:type="bytes[cose_sealed=4480]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+    fn parsed() -> String {
+        let parsed = parse_forge_with_imports(SEALED, DocumentLabel::symmetric("sealed.scxml"))
+            .expect("the schema parses")
+            .expect("a forge document");
+        format!("{parsed:?}")
+    }
+
+    /// Turns red if a parse is given again under limits that resolve its
+    /// bound to another number (sce-licensing claim 20: a build script that
+    /// builds one document as written and the next larger was given the
+    /// first parse and refused the second document).
+    #[test]
+    fn a_parse_under_other_limits_is_made_again() {
+        let as_written = {
+            let _scope = limits::scope(&Limits::none());
+            parsed()
+        };
+        let larger = {
+            let _scope = limits::scope(&Limits::parse(["cose_sealed=9000"]).unwrap());
+            parsed()
+        };
+        assert!(as_written.contains("4480"), "{as_written}");
+        assert!(larger.contains("9000"), "{larger}");
+    }
+
+    /// Turns red if a parse given again stops reporting the limits it read:
+    /// a deployment's name would then read as one no element takes.
+    #[test]
+    fn a_parse_given_again_reports_the_limits_it_read() {
+        let limits = Limits::parse(["cose_sealed=9000"]).unwrap();
+        let first = {
+            let _scope = limits::scope(&limits);
+            parsed()
+        };
+        let _scope = limits::scope(&limits);
+        assert_eq!(limits::unused(), ["cose_sealed"]);
+        let again = parsed();
+        assert_eq!(again, first);
+        assert!(limits::unused().is_empty());
+        assert_eq!(limits::declared(), ["cose_sealed"]);
+    }
+}
 
 /// Plugin-aware variant of [`parse_forge_with_imports`] (deploy-yaml
 /// plugin consumer). Validates `<sce:extern>` declarations against the
