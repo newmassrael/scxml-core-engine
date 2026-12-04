@@ -1528,7 +1528,8 @@
       "runs": [
         {
           "config": "W3CTest388Timed.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 8
         },
         {
           "config": "W3CTest388Timed_without_tick_settled.cfg",
@@ -1586,7 +1587,8 @@
       "runs": [
         {
           "config": "W3CTest570Timed.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 8
         },
         {
           "config": "W3CTest570Timed_without_tick_settled.cfg",
@@ -1644,7 +1646,8 @@
       "runs": [
         {
           "config": "W3CTest403cTimed.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 6
         },
         {
           "config": "W3CTest403cTimed_without_tick_settled.cfg",
