@@ -64,6 +64,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/runtime/src/policy.rs",
     "backends/rust/tests/src/harness.rs",
     "docs/formal/AppendixD.tla",
+    "docs/formal/AppendixDTimed.tla",
     "docs/formal/Checked.tla",
     "docs/formal/DocumentTables.tla",
     "docs/formal/Effects.tla",

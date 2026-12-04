@@ -71,8 +71,10 @@ pub const EXTENDED: [&str; 2] = ["DocumentTables", "Effects"];
 /// the semantics the models this module writes extend is the generator's, so
 /// a judge that runs one stages the modules it was written against, wherever
 /// it runs. Appendix D first, then the words of the tables and the value
-/// modules in the order each extends the one before (docs/adr/0156, D17).
-pub const SEMANTICS_MODULES: [(&str, &str); 6] = [
+/// modules in the order each extends the one before (docs/adr/0156, D17),
+/// and last Appendix D with a clock, which extends Appendix D (docs/adr/0115,
+/// D15).
+pub const SEMANTICS_MODULES: [(&str, &str); 7] = [
     (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
     (
         "DocumentTables",
@@ -82,6 +84,10 @@ pub const SEMANTICS_MODULES: [(&str, &str); 6] = [
     ("Checked", checkout_file!("docs/formal/Checked.tla")),
     ("Map", checkout_file!("docs/formal/Map.tla")),
     ("Effects", checkout_file!("docs/formal/Effects.tla")),
+    (
+        "AppendixDTimed",
+        checkout_file!("docs/formal/AppendixDTimed.tla"),
+    ),
 ];
 
 /// The parts of Appendix D, each a constant a model of the semantics takes
@@ -138,13 +144,14 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC and Apalache find before any module beside it.
-pub(super) const TAKEN_MODULE_NAMES: [&str; 13] = [
+pub(super) const TAKEN_MODULE_NAMES: [&str; 14] = [
     SEMANTICS,
     "DocumentTables",
     "Values",
     "Checked",
     "Map",
     "Effects",
+    "AppendixDTimed",
     "Apalache",
     "Variants",
     "Naturals",
@@ -6200,6 +6207,35 @@ mod tests {
             "!.called = stopped.calls",
         ] {
             assert!(semantics.contains(threaded), "AppendixD lost {threaded:?}");
+        }
+    }
+
+    /// docs/adr/0115, D15: Appendix D with a clock is staged with the
+    /// semantics, extends Appendix D, and reads of each step the sends it
+    /// made with their delays, which Appendix D's RunBlock tells and its Kept
+    /// forgets. Turns red if the timed module is not compiled in, stops
+    /// reading what a step made, or Appendix D stops telling it or keeps it
+    /// in the variables.
+    #[test]
+    fn the_timed_module_reads_what_a_step_of_appendix_d_made() {
+        let (_, timed) = SEMANTICS_MODULES
+            .iter()
+            .find(|(module, _)| *module == "AppendixDTimed")
+            .expect("the timed module is staged");
+        for read in [
+            "\nEXTENDS AppendixD\n",
+            "DelayIn(DelayMade(r.m.made, n), DelayUnit, Horizon)",
+            "Tick ==\n",
+        ] {
+            assert!(timed.contains(read), "AppendixDTimed lost {read:?}");
+        }
+        let (_, semantics) = SEMANTICS_MODULES[0];
+        for told in [
+            "cut: Bool, made: Seq($made)};",
+            "!.made = @ \\o TimedMade(m.delayed, blockEffect.timers, m.armed)]",
+            "Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]",
+        ] {
+            assert!(semantics.contains(told), "AppendixD lost {told:?}");
         }
     }
 

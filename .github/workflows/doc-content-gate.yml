@@ -56,6 +56,7 @@ on:
       # The semantics a document's model extends, which the generator compiles
       # in for the judges that stage it (docs/adr/0115, D15).
       - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
       - 'docs/formal/Checked.tla'
       - 'docs/formal/DocumentTables.tla'
       - 'docs/formal/Effects.tla'
@@ -100,6 +101,7 @@ on:
       # The semantics a document's model extends, which the generator compiles
       # in for the judges that stage it (docs/adr/0115, D15).
       - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
       - 'docs/formal/Checked.tla'
       - 'docs/formal/DocumentTables.tla'
       - 'docs/formal/Effects.tla'
