@@ -46,7 +46,7 @@ use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::forge::model::SceType;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::InferredType;
-use crate::model::{Action, SCXMLModel, Variable};
+use crate::model::{Action, BlockRole, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
 use super::document_flat;
@@ -3179,12 +3179,24 @@ impl<'m> Writer<'m> {
             "send" => self.static_send(place, action, trigger, d),
             "log" => self.static_log(place, action, trigger, d),
             "if" => {
-                let mut branches: Vec<(&str, Vec<&Action>)> =
-                    vec![(action.cond.as_str(), action.then_actions.iter().collect())];
-                for branch in &action.elseif_branches {
-                    branches.push((branch.cond.as_str(), branch.actions.iter().collect()));
+                // The branches as the model defines what lies inside an
+                // action (`Action::nested_blocks`), in document order: the
+                // `<if>`'s own condition guards its then-block.
+                let mut branches: Vec<(&str, Vec<&Action>)> = Vec::new();
+                let mut otherwise: Vec<&Action> = Vec::new();
+                for block in action.nested_blocks() {
+                    match block.role {
+                        BlockRole::Then => {
+                            branches.push((action.cond.as_str(), block.actions.iter().collect()))
+                        }
+                        BlockRole::ElseIf => branches.push((
+                            block.cond.unwrap_or_default(),
+                            block.actions.iter().collect(),
+                        )),
+                        BlockRole::Else => otherwise = block.actions.iter().collect(),
+                        BlockRole::Body => {}
+                    }
                 }
-                let otherwise: Vec<&Action> = action.else_actions.iter().collect();
                 self.branched(place, &branches, &otherwise, trigger, d)
             }
             "native_action" if self.role == Role::Observer => {
