@@ -454,6 +454,9 @@ pub mod test_component;
 #[cfg(test)]
 #[path = "../tests/common/executable.rs"]
 mod test_executable;
+/// Where a generation's time goes, by phase and by document
+/// (`sce-codegen generate --timings`).
+pub mod timings;
 /// Discovery of the external toolchain binaries the generated-code
 /// verification harness compiles with. Searches beyond `PATH` because a
 /// tool it cannot find is a check that silently does not run.

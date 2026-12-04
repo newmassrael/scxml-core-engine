@@ -2148,6 +2148,12 @@ struct GenerateArgs {
     /// Write CMake DEPFILE for incremental builds
     #[arg(long)]
     write_deps: Option<String>,
+    /// Append where each generation's time went to FILE: one JSON line per
+    /// document generated, with the time of each phase and the forge documents
+    /// parsed and reused (`sce_build::timings`). Written only there, so the
+    /// generated files and the manifest are the same with it or without it.
+    #[arg(long, value_name = "FILE")]
+    timings: Option<String>,
     /// Go module path hosting the generated forge packages, e.g.
     /// `github.com/acme/proj/generated`. When set, each Go
     /// `<sce:import>` emits `import "{prefix}/{snake}"` instead of
@@ -8454,6 +8460,7 @@ fn cmd_generate(
         profile: profile_path,
         include_dir,
         externs,
+        timings,
         // Decided by `run_generate`, which calls this once per document.
         with_imports: _,
         children: _,
@@ -8477,6 +8484,9 @@ fn cmd_generate(
     // One document: `run_generate` refuses more without `--with-imports`, and
     // that run hands this function one at a time.
     let scxml_path: &str = scxml.first().map(String::as_str).unwrap_or_default();
+    // Timed from here to the end of this document's generation, and reported
+    // when this function returns.
+    let _timed = timings.map(|file| crate::timings::Document::start(file, scxml_path));
     let language: &str = &language;
     let output_dir: &str = &output_dir;
     let parent_stem = parent_stem.as_deref();
@@ -8522,6 +8532,7 @@ fn cmd_generate(
     // Read the file once; the same content is reused for both detection and compilation.
     // A standard document (`sce:std/...`) is read from the library this
     // generator embeds (`read_named_document`).
+    let reading = crate::timings::phase("read");
     let scxml_content = read_named_document(scxml_path).unwrap_or_else(|e| {
         error_format.emit_and_exit(
             &CliError::ReadInput {
@@ -8531,6 +8542,7 @@ fn cmd_generate(
             "",
         )
     });
+    drop(reading);
     report.document_kind = crate::manifest::DocumentKind::of(&scxml_content);
 
     // Where the document's children are staged from: the `--input-root`
@@ -8545,7 +8557,9 @@ fn cmd_generate(
     // document, which every file this invocation writes is generated from —
     // its machine or unit, and the in-line children it carries. A staged copy
     // hashes as the document under `--input-root` it stands for.
+    let closure = crate::timings::phase("input-closure");
     let drift_ctx = run_drift_context(&run);
+    drop(closure);
 
     match crate::classify_document(&scxml_content) {
         crate::Pipeline::Forge => {
@@ -8568,6 +8582,7 @@ fn cmd_generate(
             // this cannot be left to the caller. The expanded text keeps
             // its map back to the authored rows, which every refusal of it
             // below passes through.
+            let expanding = crate::timings::phase("expand");
             let (positions, preprocessor_deps) = match crate::parser::expand_preprocessors(
                 &scxml_content,
                 scxml_path,
@@ -8580,6 +8595,7 @@ fn cmd_generate(
                 ),
                 Err(e) => error_format.emit_forge_and_exit(&e),
             };
+            drop(expanding);
 
             // Single-parse path: parse once, emit AST if requested,
             // then run codegen against the same `ParsedForge` value via
@@ -8587,6 +8603,7 @@ fn cmd_generate(
             // architectural mismatch where the CLI parsed for emit and
             // `compile_forge_with_imports` parsed again internally —
             // `ParsedForge` is a cacheable artefact, not throwaway work.
+            let parsing = crate::timings::phase("parse");
             let parsed = match crate::forge::parser::parse_forge_with_imports(
                 &positions.expanded,
                 doc_label,
@@ -8609,6 +8626,7 @@ fn cmd_generate(
                 }
                 Err(e) => error_format.emit_forge_and_exit(&positions.authored(e)),
             };
+            drop(parsing);
 
             // `--strict-unresolved` on the GENERATE route. The check also
             // sits in `cmd_check`'s forge arm; both are needed and neither
@@ -8675,8 +8693,11 @@ fn cmd_generate(
                 }
             }
 
-            match crate::compile_forge_from_parsed(&parsed, doc_label, lang, base_dir, &forge_opts)
-            {
+            let compiling = crate::timings::phase("emit");
+            let compiled =
+                crate::compile_forge_from_parsed(&parsed, doc_label, lang, base_dir, &forge_opts);
+            drop(compiling);
+            match compiled {
                 Ok(output) => {
                     // Whether the host drives this document through a holder
                     // is decided by the call the generator made while
@@ -8693,13 +8714,17 @@ fn cmd_generate(
                     let mut import_deps = preprocessor_deps;
                     import_deps.extend(output.deps);
                     report.runtime_requires.extend(output.requires);
+                    let formatting = crate::timings::phase("format");
                     let files = maybe_format_files(output.files, &cpp_formatter);
+                    drop(formatting);
+                    let writing = crate::timings::phase("write");
                     let out = Path::new(output_dir);
                     for (filename, code) in &files {
                         let path = out.join(filename);
                         write_drift_aware(&path, code, &drift_ctx);
                         report.artifacts.push(path.clone());
                     }
+                    drop(writing);
                     if records_reads(depfile_path) {
                         // Through `depfile_entry`, not a local
                         // `format!`. The inline version this replaced
@@ -8791,10 +8816,12 @@ fn cmd_generate(
     // unified diagnostic emitter — the old CliError::ScxmlParse
     // wrapper collapsed forge codes into cli/scxml-parse, losing the
     // xml/* / validation/* signal consumers dispatch on.
+    let parsing = crate::timings::phase("parse");
     let mut model = match parser.parse_file(scxml_path) {
         Ok(m) => m,
         Err(e) => error_format.emit_and_exit(&e, ""),
     };
+    drop(parsing);
 
     // `--strict-unresolved` lifts the
     // model's `<sce:unresolved>` markers from silent metadata to a
@@ -8864,9 +8891,11 @@ fn cmd_generate(
         for_partition,
         reading: peer_reading,
     };
+    let analyzing = crate::timings::phase("analyze");
     if let Err(refused) = preparation.analyzed(&mut model) {
         cli_exit(refused.into());
     }
+    drop(analyzing);
 
     // AST export — emit the analyzed model BEFORE any deploy-time
     // mutations (resolve_source_path, inject_server_model_mutations,
@@ -9432,6 +9461,7 @@ fn cmd_generate(
         // The machine's files are named by the machine name the parse gave
         // it: the file stem written as an identifier (SCE_ACCEPTED_SUBSET.md
         // §2.1), never the stem a second time.
+        let emitting = crate::timings::phase("emit");
         let mut output = crate::emit_model_artifacts(
             &model,
             &template_dir,
@@ -9441,6 +9471,7 @@ fn cmd_generate(
             &emit_options,
         )
         .unwrap_or_else(|e| error_format.emit_forge_and_exit(&e));
+        drop(emitting);
         if let Some(adopter) = adopter.as_deref() {
             crate::place_in_package(
                 &mut output,
@@ -9458,13 +9489,17 @@ fn cmd_generate(
         // The name its files were written under, for a plan to state.
         report.machine = Some(model.name.clone());
 
+        let formatting = crate::timings::phase("format");
         let files = maybe_format_files(output.files, &cpp_formatter);
+        drop(formatting);
+        let writing = crate::timings::phase("write");
         for (filename, code) in &files {
             let file_path = out_path.join(filename);
             write_drift_aware(&file_path, code, &drift_ctx);
             report.artifacts.push(file_path.clone());
             output_paths.push(file_path);
         }
+        drop(writing);
 
         // SCE Protocol-Synthesis RFC §synth-5-O — sourcemap JSON sidecar
         // alongside the per-language SM output. Cross-backend

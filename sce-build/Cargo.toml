@@ -2371,6 +2371,13 @@ name = "formal_judge"
 path = "tests/formal_judge.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate --timings` and compares its files with a run's
+# that did not ask.
+[[test]]
+name = "a_timed_generation_reports_where_its_time_went"
+path = "tests/a_timed_generation_reports_where_its_time_went.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` to give a generic document's parameters their arguments
 # on the command line, so it carries the `cli` gate.
 [[test]]

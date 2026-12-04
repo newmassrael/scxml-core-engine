@@ -487,9 +487,14 @@ fn parsed_once(
         content.to_string(),
     );
     if let Some(parsed) = PARSED.with(|memo| memo.borrow().get(&key).cloned()) {
+        crate::timings::reused();
         return Ok(parsed);
     }
+    let started = crate::timings::is_recording().then(std::time::Instant::now);
     let parsed = parse()?;
+    if let Some(started) = started {
+        crate::timings::parsed(label.diagnostic_label, started.elapsed());
+    }
     PARSED.with(|memo| {
         let mut memo = memo.borrow_mut();
         if memo.len() >= PARSE_MEMO_ENTRIES {
