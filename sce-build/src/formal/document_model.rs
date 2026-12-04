@@ -258,8 +258,9 @@ pub struct Slots {
 }
 
 /// A document's model: the module's name, its text, the text of its flat
-/// module, which the module extends, and the tables and operators the text
-/// gives Appendix D, as values.
+/// module, which the module extends, the text of its timed module, which
+/// extends the module, and the tables and operators the text gives Appendix
+/// D, as values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentModel {
     pub module: String,
@@ -268,16 +269,29 @@ pub struct DocumentModel {
     /// (docs/adr/0156, D17): the module Apalache reads, whose every step the
     /// document's module checks is AppendixD.tla's (`Refines`).
     pub flat: String,
+    /// The module with the digital clock of `docs/formal/Clock.tla` beside
+    /// the flat module's steps (docs/adr/0115, D15), which extends the module
+    /// and checks that with the clock it still refines Appendix D
+    /// (`TimedRefines`).
+    pub timed: String,
     pub tables: ModelTables,
 }
 
 /// What the name of a document's flat module adds to its module's name.
 pub const FLAT_SUFFIX: &str = "Flat";
 
+/// What the name of a document's timed module adds to its module's name.
+pub const TIMED_SUFFIX: &str = "Timed";
+
 impl DocumentModel {
     /// The name of the flat module, which the module extends.
     pub fn flat_module(&self) -> String {
         format!("{}{FLAT_SUFFIX}", self.module)
+    }
+
+    /// The name of the timed module, which extends the module.
+    pub fn timed_module(&self) -> String {
+        format!("{}{TIMED_SUFFIX}", self.module)
     }
 }
 
@@ -618,6 +632,7 @@ pub(super) fn write_with_facts(
                 module: module.to_string(),
                 text,
                 flat,
+                timed: timed_text(module, document),
                 tables: std::mem::take(&mut writer.values),
             },
             facts,
@@ -5341,6 +5356,199 @@ Agrees ==
 Refines == Promise!Spec /\\ []Agrees
 ";
 
+/// What a document's timed module writes after its head (docs/adr/0115,
+/// D15): the clock of Clock.tla beside the steps of the flat module, the
+/// fairness the interpreter, the clock and each send are owed, and what the
+/// module checks of it. It reads only what every flat module defines, so it
+/// is the same text for every document.
+const TIMED_OPERATORS: &str = "CONSTANTS
+    \\* the milliseconds of one tick
+    \\* @type: Int;
+    DelayUnit,
+    \\* the most ticks a send may wait
+    \\* @type: Int;
+    Horizon,
+    \\* the marks a send pending may hold, each owed its coming due
+    \\* @type: Set(Int);
+    Marks,
+    \\* time passes only when the machine is settled
+    \\* @type: Bool;
+    TickSettled,
+    \\* a send comes due only when no tick is left to it
+    \\* @type: Bool;
+    DueAtZero,
+    \\* no tick passes a send that is due
+    \\* @type: Bool;
+    TickBounded
+
+VARIABLES
+    \\* [the mark of each send pending -> the ticks left before it is due]
+    \\* @type: Int -> Int;
+    left
+
+timedVars == <<vars, left>>
+
+\\* The clock (Clock.tla) over the sends the flat module holds.
+DocClock == INSTANCE Clock
+
+\\* The ticks left to each send pending after the step of result r.
+\\* @type: $fresult => (Int -> Int);
+LeftAfter(r) == DocClock!TicksAfter(DelayedSeq(r.m.delayed), r.m.made)
+
+\\* The step of result r makes a send the clock cannot count.
+\\* @type: $fresult => Bool;
+OffClock(r) == DocClock!Uncountable(DelayedSeq(r.m.delayed), r.m.made)
+
+\\* The step the flat module would take next makes a send the clock cannot
+\\* count, so no step of the interpreter is taken.
+\\* @type: Bool;
+OffClockHere ==
+    \\/ CanStart /\\ OffClock(StartResult)
+    \\/ (CanEventless \\/ CanInternal) /\\ OffClock(EventlessResult)
+    \\/ CanExternal /\\ OffClock(ExternalResult)
+    \\/ CanStop /\\ OffClock(StopResult)
+
+\\* No run reaches a step that makes a send the clock cannot count.
+\\* @type: Bool;
+OnClock == ~OffClockHere
+
+\\* Every send pending holds a mark the fairness of each send names.
+\\* @type: Bool;
+MarksHeld == DocClock!HeldByMarks
+
+\\* The flat module's steps, each giving the sends pending after it their
+\\* ticks.
+\\* @type: Bool;
+TimedStart == Start /\\ ~OffClockHere /\\ left' = LeftAfter(StartResult)
+\\* @type: Bool;
+TimedMacrostep == Macrostep /\\ ~OffClockHere /\\ left' = LeftAfter(EventlessResult)
+\\* @type: Bool;
+TimedExternal == External /\\ ~OffClockHere /\\ left' = LeftAfter(ExternalResult)
+\\* @type: Bool;
+TimedStop == Stop /\\ ~OffClockHere /\\ left' = LeftAfter(StopResult)
+
+\\* What the interpreter does, as against its environment and the clock.
+\\* @type: Bool;
+TimedStep == TimedStart \\/ TimedMacrostep \\/ TimedExternal \\/ TimedStop
+
+\\* The mark of the send at the place i of the sends pending.
+\\* @type: Int => Int;
+MarkAt(i) == DelayedAt(delayed, i).mark
+
+\\* The send at the place i comes due (the flat module's Due), only once the
+\\* clock allows it, and leaves the clock.
+\\* @type: Int => Bool;
+TimedDue(i) ==
+    /\\ Due(i)
+    /\\ DocClock!DueNow(MarkAt(i))
+    /\\ left' = DocClock!LeftWithout(MarkAt(i))
+
+\\* An event comes from outside (the flat module's Arrive), which takes no
+\\* time.
+\\* @type: $event => Bool;
+TimedArrive(e) == Arrive(e) /\\ UNCHANGED left
+
+\\* The clock may tick on the running machine, settled as the flat module
+\\* settles.
+\\* @type: Bool;
+TickReady == DocClock!TickAllowed(phase = \"loop\", Settled)
+
+\\* One tick passes: every send that waits has one tick less, and nothing of
+\\* the flat module's state changes.
+\\* @type: Bool;
+Tick == TickReady /\\ DocClock!Ticked /\\ UNCHANGED vars
+
+\\* @type: Bool;
+TimedInit == Init /\\ left = DocClock!NoTicks
+
+\\* @type: Bool;
+TimedNext ==
+    \\/ TimedStep
+    \\/ \\E i \\in 1..DelayedCapacity : TimedDue(i)
+    \\/ \\E e \\in Outside : TimedArrive(e)
+    \\/ Tick
+
+\\* @type: Bool;
+TimedSpec == TimedInit /\\ [][TimedNext]_timedVars
+
+\\* The send pending of the mark n comes due, in the flat module and here.
+\\* @type: Int => Bool;
+CameDue(n) == \\E i \\in 1..DelayedCapacity : Due(i) /\\ MarkAt(i) = n
+\\* @type: Int => Bool;
+TimedCameDue(n) == \\E i \\in 1..DelayedCapacity : TimedDue(i) /\\ MarkAt(i) = n
+
+\\* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
+\\* mark n is pending, and the environment may give it; and ENABLED
+\\* <<TimedCameDue(n)>>_timedVars: the clock allows it too.
+\\* @type: Int => Bool;
+DueEnabled(n) ==
+    /\\ phase = \"loop\"
+    /\\ ArriveSettled => Settled
+    /\\ n \\in DocClock!PendingMarks(DelayedSeq(delayed))
+\\* @type: Int => Bool;
+DueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n)
+
+\\* The interpreter is not starved: WF of TimedStep, with StepEnabled for its
+\\* enabledness, so a step withheld by OffClockHere, as one withheld by a
+\\* cut, leaves the behaviour unfair.
+\\* @type: Bool;
+InterpreterFair == []<>(~StepEnabled) \\/ []<><<TimedStep>>_timedVars
+
+\\* The clock is not stopped: WF of Tick.
+\\* @type: Bool;
+TickFair == []<>(~TickReady) \\/ []<><<Tick>>_timedVars
+
+\\* Each send that is due comes due: WF of TimedCameDue(n), each mark apart.
+\\* @type: Bool;
+DueFair == \\A n \\in Marks : []<>(~DueNowEnabled(n)) \\/ []<><<TimedCameDue(n)>>_timedVars
+
+\\* @type: Bool;
+TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ TickFair /\\ DueFair
+
+\\* What the module with the clock earns of the module's fairness: each send
+\\* pending comes due, WF of CameDue(n) for each mark, and the interpreter is
+\\* not starved.
+\\* @type: Bool;
+SendsComeDue == \\A n \\in Marks : []<>(~DueEnabled(n)) \\/ []<><<CameDue(n)>>_vars
+\\* @type: Bool;
+UntimedFair == ([]<>(~StepEnabled) \\/ []<><<Step>>_vars) /\\ SendsComeDue
+
+\\* With the clock beside its steps, the module still refines Appendix D
+\\* (Refines), with the fairness the interpreter and each send are owed,
+\\* earned from the clock's and not assumed.
+TimedRefines == Refines /\\ UntimedFair
+
+\\* No time passes within a macrostep: a step that moves the clock alone is
+\\* taken on a settled machine.
+TimeWaitsForSettling == [][DocClock!Ticking => Settled]_timedVars
+
+\\* A send comes due only when no tick is left to it.
+DueOnTime ==
+    [][\\A i \\in 1..DelayedCapacity : Due(i) => DocClock!ZeroLeft(MarkAt(i))]_timedVars
+";
+
+/// The text of the timed module of the document `document`, whose module is
+/// `module` (docs/adr/0115, D15): the module with the digital clock of
+/// `docs/formal/Clock.tla` beside the steps of its flat module, composed over
+/// the module rather than written again from the tables, as
+/// `docs/formal/AppendixDTimed.tla` puts the same clock beside Appendix D's
+/// steps.
+fn timed_text(module: &str, document: &str) -> String {
+    let head = [
+        format!("---- MODULE {module}{TIMED_SUFFIX} ----"),
+        format!("\\* The document {document} with a clock (docs/adr/0115, D15), written by"),
+        "\\* `sce-codegen model --timed`: regenerate it, never edit it. The module".to_string(),
+        format!("\\* {module} checks that each step of its flat module is Appendix D's"),
+        "\\* (Refines); this one puts the digital clock of Clock.tla beside those".to_string(),
+        "\\* steps, as AppendixDTimed.tla puts it beside Appendix D's, and checks that".to_string(),
+        "\\* with the clock the module still refines Appendix D, its fairness to the".to_string(),
+        "\\* interpreter and to each send earned from the clock's (TimedRefines).".to_string(),
+        format!("EXTENDS {module}"),
+        String::new(),
+    ];
+    format!("{}\n{TIMED_OPERATORS}====\n", head.join("\n"))
+}
+
 /// `name` as the rest of a variant's tag: each ASCII letter and digit as
 /// itself, `_` as `__`, and every other byte as `_` and its two lowercase
 /// hexadecimal digits. No two names are written alike, and what is written is
@@ -6952,6 +7160,107 @@ mod tests {
             .collect();
         let shadowed: Vec<&String> = own.iter().filter(|name| appendix.contains(*name)).collect();
         assert!(shadowed.is_empty(), "{shadowed:?} in\n{}", model.text);
+    }
+
+    /// docs/adr/0115, D15: a document's timed module extends its module and
+    /// puts beside the flat module's steps the clock the semantics stages, by
+    /// an instance. Turns red if the timed module stops extending the module,
+    /// stops reading the clock by an instance, composes over an operator the
+    /// flat module or the module does not define for every document, or reads
+    /// of the clock an operator Clock.tla does not define.
+    #[test]
+    fn a_timed_module_puts_the_clock_beside_the_flat_modules_steps() {
+        let model = modelled(BARE);
+        let timed = &model.timed;
+        assert_eq!(model.timed_module(), "docTimed");
+        assert!(timed.starts_with("---- MODULE docTimed ----\n"), "{timed}");
+        assert!(timed.contains("\nEXTENDS doc\n"), "{timed}");
+        assert!(timed.contains("\nDocClock == INSTANCE Clock\n"), "{timed}");
+        assert!(timed.ends_with("\n====\n"), "{timed}");
+        let flat = definitions_of(&code_of_module(&model.flat));
+        for composed in [
+            "vars",
+            "Init",
+            "Start",
+            "Macrostep",
+            "External",
+            "Stop",
+            "Step",
+            "Due",
+            "Arrive",
+            "Settled",
+            "StepEnabled",
+            "CanStart",
+            "CanEventless",
+            "CanInternal",
+            "CanExternal",
+            "CanStop",
+            "StartResult",
+            "EventlessResult",
+            "ExternalResult",
+            "StopResult",
+            "DelayedAt",
+            "DelayedSeq",
+        ] {
+            assert!(
+                flat.iter().any(|name| name == composed),
+                "{composed} is no definition of\n{}",
+                model.flat
+            );
+        }
+        let own = definitions_of(&code_of_module(&model.text));
+        assert!(own.iter().any(|name| name == "Refines"), "{}", model.text);
+        assert!(
+            timed.contains("\nTimedRefines == Refines /\\ UntimedFair\n"),
+            "{timed}"
+        );
+        let (_, clock) = SEMANTICS_MODULES
+            .iter()
+            .find(|(module, _)| *module == "Clock")
+            .expect("the clock is staged");
+        let defined = definitions_of(&code_of_module(clock));
+        let read = regex::Regex::new(r"DocClock!([A-Za-z_][A-Za-z0-9_]*)").expect("a pattern");
+        let reads: Vec<String> = read
+            .captures_iter(timed)
+            .map(|found| found[1].to_string())
+            .collect();
+        assert!(reads.len() > 10, "{timed}");
+        for name in &reads {
+            assert!(
+                defined.contains(name),
+                "the timed module reads DocClock!{name}, which Clock.tla does not define"
+            );
+        }
+    }
+
+    /// A document's timed module extends its module, so a name it defines
+    /// that the module, the flat module or a module they extend defines too
+    /// is refused by TLC, and by Apalache once it flattens them. It reads the
+    /// clock and never Appendix D with a clock, so it takes that module's
+    /// names for the same steps. Turns red if a definition of the timed
+    /// module takes a name of the flat module, of the module, or of the
+    /// modules of the semantics the flat module extends, or two of its own
+    /// share one.
+    #[test]
+    fn every_definition_of_a_timed_module_has_a_name_of_its_own() {
+        let model = modelled(BARE);
+        let timed = definitions_of(&code_of_module(&model.timed));
+        let mut seen = BTreeSet::new();
+        let twice: Vec<&String> = timed.iter().filter(|name| !seen.insert(*name)).collect();
+        assert!(twice.is_empty(), "{twice:?} in\n{}", model.timed);
+        let extended = ["DocumentTables", "Values", "Checked", "Map", "Effects"];
+        let taken: BTreeSet<String> = definitions_of(&code_of_module(&model.flat))
+            .into_iter()
+            .chain(definitions_of(&code_of_module(&model.text)))
+            .chain(
+                SEMANTICS_MODULES
+                    .iter()
+                    .filter(|(module, _)| extended.contains(module))
+                    .flat_map(|(_, module)| definitions_of(&code_of_module(module))),
+            )
+            .collect();
+        let shared: Vec<&String> = timed.iter().filter(|name| taken.contains(*name)).collect();
+        assert!(shared.is_empty(), "{shared:?} in\n{}", model.timed);
     }
 
     /// `text` parsed as a file of the directory `dir` (of the test fixtures)

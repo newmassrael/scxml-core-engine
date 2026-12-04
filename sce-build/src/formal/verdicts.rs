@@ -1776,6 +1776,7 @@ mod tests {
             module: "Counter".to_string(),
             text: String::new(),
             flat: String::new(),
+            timed: String::new(),
             tables: super::super::document_model::ModelTables {
                 past_tlc,
                 ..Default::default()

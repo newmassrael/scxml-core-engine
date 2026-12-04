@@ -4325,10 +4325,11 @@ enum Commands {
     /// Write a document's model over Appendix D as a TLA+ module on stdout
     /// (docs/adr/0115, D7).
     ///
-    /// A document's model is two modules, and each run writes one: the
-    /// module, or with `--flat` its flat module. A module is the text of the
-    /// file TLC and Apalache read it from, named after it (`<module>.tla`,
-    /// `<module>Flat.tla`), so stdout holds one module, never two.
+    /// A document's model is three modules, and each run writes one: the
+    /// module, with `--flat` its flat module, or with `--timed` its timed
+    /// module. A module is the text of the file TLC and Apalache read it from,
+    /// named after it (`<module>.tla`, `<module>Flat.tla`,
+    /// `<module>Timed.tla`), so stdout holds one module, never two.
     ///
     /// The flat module (`<module>Flat`, which `--flat` writes) extends
     /// `docs/formal/DocumentTables.tla` and `docs/formal/Effects.tla`, writes
@@ -4338,7 +4339,11 @@ enum Commands {
     /// is Appendix D evaluated over them ahead of the checker (docs/adr/0156,
     /// D17). The module extends it, instantiates `docs/formal/AppendixD.tla`
     /// with the tables, and checks each of the flat module's steps against
-    /// Appendix D's (`Refines`). A construct
+    /// Appendix D's (`Refines`). The timed module (`<module>Timed`, which
+    /// `--timed` writes) extends the module, puts the digital clock of
+    /// `docs/formal/Clock.tla` beside the flat module's steps, and checks that
+    /// with the clock the module still refines Appendix D (`TimedRefines`,
+    /// docs/adr/0115, D15). A construct
     /// with no translation into that domain is refused by name, every one of
     /// the document at once, with `formal/no-translation` (exit 7), and no
     /// module is written: never a model of part of the document.
@@ -4364,6 +4369,11 @@ enum Commands {
         /// document's tables (docs/adr/0156, D17).
         #[arg(long, conflicts_with = "jani")]
         flat: bool,
+        /// Write the document's timed module instead, the module with the
+        /// digital clock of `docs/formal/Clock.tla` beside the flat module's
+        /// steps, which extends the module (docs/adr/0115, D15).
+        #[arg(long, conflicts_with_all = ["jani", "flat"])]
+        timed: bool,
         /// An event that may come from outside, one flag per event: the
         /// module's table of names holds it, so a manifest's `outside` may
         /// name it (docs/adr/0156, D17), and with `--jani` the configuration's
@@ -5260,6 +5270,7 @@ pub fn main() {
             w3c_verdict,
             jani,
             flat,
+            timed,
             outside,
             max_outside,
             features,
@@ -5276,6 +5287,7 @@ pub fn main() {
             let text = match &environment {
                 Some(environment) => ModelText::Jani(environment),
                 None if flat => ModelText::Flat,
+                None if timed => ModelText::Timed,
                 None => ModelText::Module,
             };
             cmd_model(
@@ -17811,12 +17823,14 @@ enum ModelText<'a> {
     Module,
     /// The flat module the module extends (`--flat`).
     Flat,
+    /// The timed module, which extends the module (`--timed`).
+    Timed,
     /// The second encoding, in the environment given (`--jani`).
     Jani(&'a crate::formal::document_jani::Environment),
 }
 
-/// Write a document's model over Appendix D, its flat module, or its second
-/// encoding, as `text` asks. See `Commands::Model`.
+/// Write a document's model over Appendix D, its flat module, its timed
+/// module, or its second encoding, as `text` asks. See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
     features: Option<&[String]>,
@@ -17836,6 +17850,8 @@ fn cmd_model(
             }
             ModelText::Flat => crate::formal::document_model::write(&model, scxml, options)
                 .map(|written| written.flat),
+            ModelText::Timed => crate::formal::document_model::write(&model, scxml, options)
+                .map(|written| written.timed),
             ModelText::Module => crate::formal::document_model::write(&model, scxml, options)
                 .map(|written| written.text),
         };

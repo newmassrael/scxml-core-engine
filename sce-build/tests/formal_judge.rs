@@ -373,6 +373,35 @@ fn the_model_of_a_variant_is_written_with_the_features_that_select_it() {
     );
 }
 
+/// `sce-codegen model --timed` writes the document's timed module, which
+/// extends the module written without a flag and puts the digital clock
+/// beside its flat module's steps (docs/adr/0115, D15). It is one text of the
+/// model, so it is refused beside `--flat`. Turns red if `--timed` writes
+/// another module, or is taken beside `--flat`.
+#[test]
+fn the_timed_module_of_a_document_is_written_with_timed() {
+    let door = properties_fixture("door.scxml");
+    let (status, timed, record) = model(&[shown(&door), "--features=alarm", "--timed"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert!(
+        timed
+            .lines()
+            .next()
+            .is_some_and(|head| head.starts_with("---- MODULE ") && head.ends_with("Timed ----")),
+        "{timed}"
+    );
+    assert!(
+        timed
+            .lines()
+            .any(|line| line.starts_with("EXTENDS ") && !line.ends_with("Flat")),
+        "{timed}"
+    );
+    assert!(timed.contains("\nDocClock == INSTANCE Clock\n"), "{timed}");
+    let (status, both, _) = model(&[shown(&door), "--features=alarm", "--timed", "--flat"]);
+    assert_ne!(status, Some(0), "{both}");
+    assert!(both.is_empty(), "{both}");
+}
+
 /// The properties judge refuses an exploration that names no variant of a
 /// machine written against a feature model before it admits any tool
 /// (docs/adr/0115, D15), naming the features the machine's conditions name.

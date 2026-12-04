@@ -403,10 +403,12 @@ step_embed_manifest() {
 # ── formal-models: the models of three W3C documents over Appendix D ───
 #
 # Each a module of docs/formal that instantiates AppendixD.tla, written by
-# `sce-codegen model` from its document of the W3C corpus, and the flat module
+# `sce-codegen model` from its document of the W3C corpus, the flat module
 # it extends, Appendix D evaluated over its tables, written by
 # `sce-codegen model --flat` with the corpus's verdict as two properties
-# (docs/adr/0115, D7; docs/adr/0156, D17). The configurations that run them
+# (docs/adr/0115, D7; docs/adr/0156, D17), and the timed module that extends
+# it, the clock of docs/formal/Clock.tla beside its steps, written by
+# `sce-codegen model --timed` (docs/adr/0115, D15). The configurations that run them
 # and their entries in docs/formal/models.json are written by hand. The step
 # owns no tree, as the forge goldens own none: docs/formal holds the modules
 # written by hand beside these files, so the step writes the files it names
@@ -465,6 +467,15 @@ step_formal_models() {
             return 1
         fi
         cp "$written" "docs/formal/${module}Flat.tla"
+        rm -f "$written"
+        written="$(mktemp)"
+        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --timed \
+            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
+            rm -f "$written"
+            echo "regen_all_committed_trees.sh: sce-codegen model --timed refused $document" >&2
+            return 1
+        fi
+        cp "$written" "docs/formal/${module}Timed.tla"
         rm -f "$written"
     done
 
