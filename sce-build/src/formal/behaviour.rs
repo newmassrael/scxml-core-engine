@@ -62,6 +62,10 @@ pub(super) const ACTIONS: [(&str, Taken); 7] = [
     ("PDue", Taken::Due),
 ];
 
+/// The variables of the two queues, as the machine's flat module names them.
+const EXTERNAL_QUEUE: &str = "externalQueue";
+const INTERNAL_QUEUE: &str = "internalQueue";
+
 /// What `currentEvent` and `outcome` hold before there is one: AppendixD's
 /// `None`, which is no XML name.
 const NO_OUTCOME: &str = "<none>";
@@ -256,14 +260,19 @@ pub fn scenario(behaviour: &Behaviour, rows: &[Option<Fired>]) -> Result<RunTrac
                         "state {place}: an event came before the interpreter started"
                     ));
                 }
+                let before = Reading {
+                    state: &behaviour.states[at - 1],
+                    place: at,
+                };
+                let (kind, queue) = if taken == Taken::Arrive {
+                    (InputKind::Arrive, EXTERNAL_QUEUE)
+                } else {
+                    (InputKind::Due, read.queue_grown(&before)?)
+                };
                 inputs.push(Input {
-                    kind: if taken == Taken::Arrive {
-                        InputKind::Arrive
-                    } else {
-                        InputKind::Due
-                    },
+                    kind,
                     after: steps.len(),
-                    event: read.last_queued()?,
+                    event: read.last_queued(queue)?,
                 });
             }
         }
@@ -393,20 +402,43 @@ impl Reading<'_> {
     /// The event the environment put last on the external queue: the one in
     /// the slot its count names, of the record of slots the flat module
     /// holds it as. A queue given more than its capacity holds no last event.
-    fn last_queued(&self) -> Result<String, String> {
-        let queue = self.value("externalQueue")?;
-        if field_of(&queue, "over") != Some(&Value::Bool(false)) {
+    /// The count of the events `queue` holds, a record of slots within its
+    /// capacity.
+    fn queued_count(&self, queue: &str) -> Result<i64, String> {
+        let value = self.value(queue)?;
+        if field_of(&value, "over") != Some(&Value::Bool(false)) {
             return Err(self.refuse(
-                "`externalQueue` is no record of slots within its capacity",
-                &queue,
+                &format!("`{queue}` is no record of slots within its capacity"),
+                &value,
             ));
         }
-        let Some(Value::Int(count)) = field_of(&queue, "len") else {
-            return Err(self.refuse("`externalQueue` holds no count", &queue));
-        };
-        field_of(&queue, &format!("s{count}"))
+        match field_of(&value, "len") {
+            Some(Value::Int(count)) => Ok(*count),
+            _ => Err(self.refuse(&format!("`{queue}` holds no count"), &value)),
+        }
+    }
+
+    /// The queue a delayed send that came due put its event on, from the
+    /// state `before` the step: the internal queue for a send to
+    /// `#_internal`, which a step that comes due grows (docs/adr/0156, D17),
+    /// and the external queue for any other.
+    fn queue_grown(&self, before: &Reading) -> Result<&'static str, String> {
+        let grown = self.queued_count(INTERNAL_QUEUE)? > before.queued_count(INTERNAL_QUEUE)?;
+        Ok(if grown {
+            INTERNAL_QUEUE
+        } else {
+            EXTERNAL_QUEUE
+        })
+    }
+
+    /// The event `queue` ends in: the one a step that put an event on it
+    /// put there.
+    fn last_queued(&self, queue: &str) -> Result<String, String> {
+        let count = self.queued_count(queue)?;
+        let value = self.value(queue)?;
+        field_of(&value, &format!("s{count}"))
             .and_then(event_name)
-            .ok_or_else(|| self.refuse("the external queue ends in no event", &queue))
+            .ok_or_else(|| self.refuse(&format!("`{queue}` ends in no event"), &value))
     }
 }
 
@@ -672,13 +704,20 @@ mod tests {
     }
 
     /// One state as TLC prints it, with the variables a scenario reads.
-    fn state(header: &str, told: &str, held: &[&str], event: &str, queue: &str) -> String {
+    fn state(
+        header: &str,
+        told: &str,
+        held: &[&str],
+        event: &str,
+        [external, internal]: [&str; 2],
+    ) -> String {
         format!(
             "State {header}\n\
              /\\ active = {}\n\
              /\\ arrived = 0\n\
              /\\ currentEvent = {event}\n\
-             /\\ externalQueue = {queue}\n\
+             /\\ externalQueue = {external}\n\
+             /\\ internalQueue = {internal}\n\
              /\\ outcome = \"<none>\"\n\
              /\\ told = {told}\n\n",
             active(held)
@@ -732,21 +771,21 @@ mod tests {
             NO_TOLD,
             &[],
             NO_EVENT,
-            &queue(&[]),
+            [&queue(&[]), &queue(&[])],
         ));
         text.push_str(&state(
             "2: <PStart line 40, col 1 to line 40, col 48 of module turnstileProperties>",
             "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>]",
             &["locked"],
             NO_EVENT,
-            &queue(&[]),
+            [&queue(&[]), &queue(&[])],
         ));
         text.push_str(&state(
             "3: <PArrive line 50, col 1 to line 50, col 80 of module turnstileProperties>",
             NO_TOLD,
             &["locked"],
             NO_EVENT,
-            &queue(&["[Ev_coin |-> \"U_OF_UNIT\"]"]),
+            [&queue(&["[Ev_coin |-> \"U_OF_UNIT\"]"]), &queue(&[])],
         ));
         // A value TLC breaks over lines, as it does a long one.
         text.push_str(&state(
@@ -754,14 +793,14 @@ mod tests {
             "[ exited |-> <<\"locked\">>,\n  fired |-> <<1>>,\n  entered |-> <<\"unlocked\">> ]",
             &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
-            &queue(&[]),
+            [&queue(&[]), &queue(&[])],
         ));
         text.push_str(&state(
             "5: <PDue line 52, col 1 to line 52, col 40 of module turnstileProperties>",
             "[exited |-> <<\"locked\">>, fired |-> <<1>>, entered |-> <<\"unlocked\">>]",
             &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
-            &queue(&["[Ev_relock |-> \"U_OF_UNIT\"]"]),
+            [&queue(&["[Ev_relock |-> \"U_OF_UNIT\"]"]), &queue(&[])],
         ));
         text.push_str("6 states generated, 5 distinct states found, 0 states left on queue.\n");
         text
@@ -989,6 +1028,49 @@ mod tests {
         assert!(configuration("[s_locked |-> 1]").is_err());
     }
 
+    /// A delayed send to `#_internal` that came due is read from the internal
+    /// queue it joined, and one to the session from the external queue.
+    /// Turns red if a send that came due is read from the external queue
+    /// whatever queue it joined: the event the external queue ends in, an
+    /// event from outside still waiting there, then stands for it.
+    #[test]
+    fn a_send_that_came_due_is_read_from_the_queue_it_joined() {
+        let tick = "[Ev_tick |-> \"U_OF_UNIT\"]";
+        let tock = "[Ev_tock |-> \"U_OF_UNIT\"]";
+        let came_due = |queues: [&str; 2]| {
+            let mut text = "Error: Invariant G is violated.\n\
+                            Error: The behavior up to this point is:\n"
+                .to_string();
+            text.push_str(&state(
+                "1: <Initial predicate>",
+                NO_TOLD,
+                &[],
+                NO_EVENT,
+                [&queue(&[]), &queue(&[])],
+            ));
+            text.push_str(&state(
+                "2: <PStart line 40, col 1 to line 40, col 48 of module M>",
+                "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>]",
+                &["locked"],
+                NO_EVENT,
+                [&queue(&[tick]), &queue(&[])],
+            ));
+            text.push_str(&state(
+                "3: <PDue line 52, col 1 to line 52, col 40 of module M>",
+                NO_TOLD,
+                &["locked"],
+                NO_EVENT,
+                queues,
+            ));
+            let run = scenario(&read(&text).expect("a behaviour"), &rows()).expect("a scenario");
+            assert_eq!(run.inputs.len(), 1, "{run:?}");
+            assert_eq!(run.inputs[0].kind, InputKind::Due, "{run:?}");
+            run.inputs[0].event.clone()
+        };
+        assert_eq!(came_due([&queue(&[tick]), &queue(&[tock])]), "tock");
+        assert_eq!(came_due([&queue(&[tick, tock]), &queue(&[])]), "tock");
+    }
+
     /// The event the environment put last on the external queue is read from
     /// the slot the queue's count names. Turns red if another slot is read
     /// (the first, or the last of the record), or a queue given more than
@@ -1005,7 +1087,7 @@ mod tests {
                 state: &behaviour.states[0],
                 place: 1,
             };
-            reading.last_queued()
+            reading.last_queued(EXTERNAL_QUEUE)
         };
         let coin = "[Ev_coin |-> \"U_OF_UNIT\"]";
         let push = "[Ev_push |-> \"U_OF_UNIT\"]";
