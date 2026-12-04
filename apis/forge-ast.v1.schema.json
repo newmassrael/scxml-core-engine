@@ -1737,7 +1737,7 @@
           "type": "string"
         },
         {
-          "description": "`<sce:ordering>sorted-by(index-by)</sce:ordering>` — iterator yields entries sorted by the `<sce:index-by field=\"...\">` field. Requires `<sce:index-by>` to be present (validated by [`DiagnosticCode::CollectionOrderingSortedRequiresIndexBy`]).",
+          "description": "`<sce:ordering>sorted-by(index-by)</sce:ordering>` — iterator yields entries sorted by the `<sce:index-by field=\"...\">` field. Requires `<sce:index-by>` to be present (validated by [`crate::forge::diagnostic::DiagnosticCode::CollectionOrderingSortedRequiresIndexBy`]).",
           "enum": [
             "sorted-by-index"
           ],
@@ -1933,7 +1933,7 @@
       ]
     },
     "Cycle": {
-      "description": "An ORDERED sequence of named alternatives, each present only when its condition holds — `<sce:cycle id=\"…\" of=\"<enum alias>\">` with a `<sce:step name=\"…\" when=\"…\"/>` per alternative.\n\n⚠ WHY THE ORDER LIVES HERE AND NOT IN THE ENUM. The obvious design was to walk the imported enum's declaration order and skip the unavailable variants — no new element, one intrinsic. It is wrong, and measurably so. In surveyed material a prose specification and the platform value space it draws on listed the SAME seven alternatives in two different orders: they agreed on the first three, and one variant that the specification put FOURTH the value space declared LAST. So \"the next alternative\" would have been silently wrong in a way a shallow fixture cannot see — the two orders share a prefix, which is exactly the shape a small example fails to distinguish.\n\n⚠ The shape of the disagreement is the measurement and it stays; the variant names are the surveyed document's identity and do not, the same split [`requirement_manifest`] already draws when it keeps its marker counts and withholds the standard they were counted over.\n\nThe two are different facts. A value space says WHICH values exist; a cycle says IN WHAT ORDER a user walks them, and that order is the specification's to state. Reading one off the other is a layer confusion that happens to be invisible until the two disagree.\n\n⚠⚠ THE STEPS ARE A SUBSET, deliberately. A value space usually holds values that are not stops on the cycle at all — an `OFF`, an `INVALID`, a `MAX` sentinel. Requiring every variant to appear would force an author to invent conditions for values that are not alternatives.\n\n⚠⚠⚠ THE CONDITION SITS ON THE STEP because that is how the source notation writes it: one table whose rows are the alternatives in order, each row carrying the condition under which it is present. An earlier design passed availability in as a bitmask built by the caller, which made the author write bit positions by hand — positions that only mean anything relative to this list, declared in another file. Putting the condition on the step removes the mask, the positions, and the chance for them to drift apart.",
+      "description": "An ORDERED sequence of named alternatives, each present only when its condition holds — `<sce:cycle id=\"…\" of=\"<enum alias>\">` with a `<sce:step name=\"…\" when=\"…\"/>` per alternative.\n\n⚠ WHY THE ORDER LIVES HERE AND NOT IN THE ENUM. The obvious design was to walk the imported enum's declaration order and skip the unavailable variants — no new element, one intrinsic. It is wrong, and measurably so. In surveyed material a prose specification and the platform value space it draws on listed the SAME seven alternatives in two different orders: they agreed on the first three, and one variant that the specification put FOURTH the value space declared LAST. So \"the next alternative\" would have been silently wrong in a way a shallow fixture cannot see — the two orders share a prefix, which is exactly the shape a small example fails to distinguish.\n\n⚠ The shape of the disagreement is the measurement and it stays; the variant names are the surveyed document's identity and do not, the same split [`crate::requirement_manifest`] already draws when it keeps its marker counts and withholds the standard they were counted over.\n\nThe two are different facts. A value space says WHICH values exist; a cycle says IN WHAT ORDER a user walks them, and that order is the specification's to state. Reading one off the other is a layer confusion that happens to be invisible until the two disagree.\n\n⚠⚠ THE STEPS ARE A SUBSET, deliberately. A value space usually holds values that are not stops on the cycle at all — an `OFF`, an `INVALID`, a `MAX` sentinel. Requiring every variant to appear would force an author to invent conditions for values that are not alternatives.\n\n⚠⚠⚠ THE CONDITION SITS ON THE STEP because that is how the source notation writes it: one table whose rows are the alternatives in order, each row carrying the condition under which it is present. An earlier design passed availability in as a bitmask built by the caller, which made the author write bit positions by hand — positions that only mean anything relative to this list, declared in another file. Putting the condition on the step removes the mask, the positions, and the chance for them to drift apart.",
       "properties": {
         "id": {
           "description": "Document-unique name. Expressions reach the cycle by this id, and one value space may carry SEVERAL cycles — the surveyed material has two lists over overlapping alternatives, with one name appearing on both.",
@@ -2798,7 +2798,7 @@
               "type": "boolean"
             },
             "external_ingress_events": {
-              "description": "Derived external-ingress event set: the event descriptors that appear as `<transition event=\"...\">` triggers, with engine- reserved families excluded (`error.*`, `done.invoke*`, `done.state*`, the wildcard sentinels `*`/`.*`/`_*`, and the eventless empty token).\n\nThis is the contract a transport switchboard (e.g. a pub/sub key -> domain-event router) validates its injection targets against: an event raised via `Engine::raise_external_by_name` is accepted by this machine iff it matches a member per W3C SCXML 3.12.1 event-descriptor matching. Distinct from the kitchen-sink `events` set above, which also carries egress (`<send>`/`<raise>`) and engine-synthesized events. The reserved-family filter is SCE-owned (mirrors [`crate::analyzer::add_system_events`]) so downstream tooling validates against one published set instead of re-deriving the platform-event taxonomy. Populated in [`crate::analyzer::compute_external_ingress_events`].",
+              "description": "Derived external-ingress event set: the event descriptors that appear as `<transition event=\"...\">` triggers, with engine- reserved families excluded (`error.*`, `done.invoke*`, `done.state*`, the wildcard sentinels `*`/`.*`/`_*`, and the eventless empty token).\n\nThis is the contract a transport switchboard (e.g. a pub/sub key -> domain-event router) validates its injection targets against: an event raised via `Engine::raise_external_by_name` is accepted by this machine iff it matches a member per W3C SCXML 3.12.1 event-descriptor matching. Distinct from the kitchen-sink `events` set above, which also carries egress (`<send>`/`<raise>`) and engine-synthesized events. The reserved-family filter is SCE-owned (mirrors `crate::analyzer::add_system_events`) so downstream tooling validates against one published set instead of re-deriving the platform-event taxonomy. Populated in `crate::analyzer::compute_external_ingress_events`.",
               "items": {
                 "type": "string"
               },
@@ -2806,7 +2806,7 @@
               "uniqueItems": true
             },
             "externally_drivable_events": {
-              "description": "Derived external-forgeability surface: the event descriptors an untrusted external party can legitimately drive this machine with — [`Self::external_ingress_events`] (non-reserved `<transition event>` triggers) minus [`Self::internal_queue_events`] (what the machine puts on its internal queue), intersected with the concrete event-variant domain [`Self::events`] (so a prefix/wildcard descriptor like `foo.*`, which has no single variant, is not a member). This is the machine's trust boundary: an event on the internal queue is an owned internal signal, so forging it from outside is spoofing; a wildcard is a runtime-matching trigger, not a concrete forgeable event. An event the machine sends itself without a `target` (a delayed timer, say) travels the external queue like any outside event (§scxml-6.2.4), so it stays a member: the machine cannot tell its own delivery from another's. A strict subset of [`Self::external_ingress_events`]. Populated last in [`crate::analyzer::compute_externally_drivable_events`] (after prefix-matching, so `events` is final). Consumer-agnostic structural fact; the Rust backend surfaces it as the `{Machine}Event::EXTERNALLY_DRIVABLE_EVENTS` associated const.",
+              "description": "Derived external-forgeability surface: the event descriptors an untrusted external party can legitimately drive this machine with — [`Self::external_ingress_events`] (non-reserved `<transition event>` triggers) minus [`Self::internal_queue_events`] (what the machine puts on its internal queue), intersected with the concrete event-variant domain [`Self::events`] (so a prefix/wildcard descriptor like `foo.*`, which has no single variant, is not a member). This is the machine's trust boundary: an event on the internal queue is an owned internal signal, so forging it from outside is spoofing; a wildcard is a runtime-matching trigger, not a concrete forgeable event. An event the machine sends itself without a `target` (a delayed timer, say) travels the external queue like any outside event (§scxml-6.2.4), so it stays a member: the machine cannot tell its own delivery from another's. A strict subset of [`Self::external_ingress_events`]. Populated last in `crate::analyzer::compute_externally_drivable_events` (after prefix-matching, so `events` is final). Consumer-agnostic structural fact; the Rust backend surfaces it as the `{Machine}Event::EXTERNALLY_DRIVABLE_EVENTS` associated const.",
               "items": {
                 "type": "string"
               },
@@ -2840,7 +2840,7 @@
             },
             "has_delayed_send_payload": {
               "default": false,
-              "description": "Whether any `<send>` in this document carries a delay together with a payload — a `<param>`, a `namelist` or `<content>` (§scxml-6.2.4, §scxml-5.10).\n\nThe payload is evaluated when the `<send>` runs and rides on the delayed entry until it comes due (§scxml-6.2 evaluates a `<param>` at SEND time, tests 176 and 186). The C11 backend's queue entry is a fixed-size struct, so it needs this answer at generation time to decide whether to emit the storage for the payload: a machine with a script engine always has it, and one without owes it only when a document sends a delayed payload, so a delay-free or payload-free machine pays nothing for it. The backends with a heap carry the payload in the entry's variant and need no flag.\n\nDerived in [`crate::analyzer::analyze_action`], beside [`Self::needs_event_scheduler`], from the same `<send>`.",
+              "description": "Whether any `<send>` in this document carries a delay together with a payload — a `<param>`, a `namelist` or `<content>` (§scxml-6.2.4, §scxml-5.10).\n\nThe payload is evaluated when the `<send>` runs and rides on the delayed entry until it comes due (§scxml-6.2 evaluates a `<param>` at SEND time, tests 176 and 186). The C11 backend's queue entry is a fixed-size struct, so it needs this answer at generation time to decide whether to emit the storage for the payload: a machine with a script engine always has it, and one without owes it only when a document sends a delayed payload, so a delay-free or payload-free machine pays nothing for it. The backends with a heap carry the payload in the entry's variant and need no flag.\n\nDerived in `crate::analyzer::analyze_action`, beside [`Self::needs_event_scheduler`], from the same `<send>`.",
               "type": "boolean"
             },
             "has_dynamic_expressions": {
@@ -2934,7 +2934,7 @@
               "type": "array"
             },
             "is_remote_invoke_target": {
-              "description": "SCE_MESH.md §9.6 — `true` when this machine serves as a remote `<invoke type=\"scxml\" src=\"#<this>\">` target for at least one sibling machine in the deploy.yaml topology (equivalently, when [`Self::scxml_remote_inbound_peers`] is non-empty). Derived in [`crate::collect_scxml_remote_peers`] and consumed by [`crate::analyzer::analyze`] to compute [`Self::needs_parent_template`] and by `actions/send.jinja2` to route `<send target=\"#_parent\">` through [`StaticExecutionEngine::performMeshSend`] instead of the local `parent_` pointer path. `ChildSessionAdapter<Engine>` (§9.6 child session lifecycle) default-constructs the engine, which requires the non-templated shape whenever a machine is used as an `<invoke>` worker.",
+              "description": "SCE_MESH.md §9.6 — `true` when this machine serves as a remote `<invoke type=\"scxml\" src=\"#<this>\">` target for at least one sibling machine in the deploy.yaml topology (equivalently, when [`Self::scxml_remote_inbound_peers`] is non-empty). Derived in [`crate::collect_scxml_remote_peers`] and consumed by [`crate::analyzer::analyze`] to compute [`Self::needs_parent_template`] and by `actions/send.jinja2` to route `<send target=\"#_parent\">` through `StaticExecutionEngine::performMeshSend` instead of the local `parent_` pointer path. `ChildSessionAdapter<Engine>` (§9.6 child session lifecycle) default-constructs the engine, which requires the non-templated shape whenever a machine is used as an `<invoke>` worker.",
               "type": "boolean"
             },
             "kind": {
@@ -2955,7 +2955,7 @@
               "description": "`<sce:kind-basis>` on the root — why the document is a statechart ([`crate::forge::kind_basis`]). `None` when it states none. Moved to [`crate::forge::model::ParsedForge::kind_basis`] on the AST export, where every kind carries it."
             },
             "machine_liveliness_opt_in": {
-              "description": "SCE_MESH.md §16.4 / §16.7 liveness opt-in. `true` when the deploy declares a `liveliness:` block on the machine being codegen'd, regardless of whether this is a partition binary. Populated by [`crate::inject_partition_context_for`] from `deploy.yaml`.\n\nThe flag drives only the codegen-side observability gate [`crate::generator::reject_liveliness_without_handler`] (`feedback_silently_broken_hooks`): a machine declaring `liveliness:` without an `error.communication` handler in its SCXML is rejected at codegen because the row 8 `PEER_PARTITIONED` raise (on any machine with `liveliness:`) and the row 13 `REGION_PARTITIONED` raise (on a partitioned machine) both flow through `error.communication` and would be silently discarded. Transport emission is a different signal: per-partition row-13 token wiring is keyed on [`Self::partition_self_name`], and machine-level row-8 token wiring lives in the mesh transport codegen that reads `deploy.yaml`'s `liveliness:` directly.\n\n`false` when the machine declares no `liveliness:` section.",
+              "description": "SCE_MESH.md §16.4 / §16.7 liveness opt-in. `true` when the deploy declares a `liveliness:` block on the machine being codegen'd, regardless of whether this is a partition binary. Populated by [`crate::inject_partition_context_for`] from `deploy.yaml`.\n\nThe flag drives only the codegen-side observability gate `crate::generator::reject_liveliness_without_handler` (`feedback_silently_broken_hooks`): a machine declaring `liveliness:` without an `error.communication` handler in its SCXML is rejected at codegen because the row 8 `PEER_PARTITIONED` raise (on any machine with `liveliness:`) and the row 13 `REGION_PARTITIONED` raise (on a partitioned machine) both flow through `error.communication` and would be silently discarded. Transport emission is a different signal: per-partition row-13 token wiring is keyed on [`Self::partition_self_name`], and machine-level row-8 token wiring lives in the mesh transport codegen that reads `deploy.yaml`'s `liveliness:` directly.\n\n`false` when the machine declares no `liveliness:` section.",
               "type": "boolean"
             },
             "may_address_parent": {
@@ -3093,7 +3093,7 @@
               ]
             },
             "on_sample_links": {
-              "description": "SCE Protocol-Synthesis RFC §synth-5-E sample-callback codegen wire-up — sorted set of every `link` name referenced by any state's `<sce:on-sample link=\"X\" .../>` block. Derived in [`crate::analyzer::analyze_model_features`] as the union over `state.on_sample_blocks`. Empty when the machine has no sample subscriptions (the common case); non-empty drives the Rust state_machine template's `deliver_link_X_sample` method emission (host-driven delivery, generic over `M: SampleMeta` so the codegen does not need to know the link's concrete metadata type at template-render time).",
+              "description": "SCE Protocol-Synthesis RFC §synth-5-E sample-callback codegen wire-up — sorted set of every `link` name referenced by any state's `<sce:on-sample link=\"X\" .../>` block. Derived in `crate::analyzer::analyze_model_features` as the union over `state.on_sample_blocks`. Empty when the machine has no sample subscriptions (the common case); non-empty drives the Rust state_machine template's `deliver_link_X_sample` method emission (host-driven delivery, generic over `M: SampleMeta` so the codegen does not need to know the link's concrete metadata type at template-render time).",
               "items": {
                 "type": "string"
               },
@@ -3234,7 +3234,7 @@
               "type": "boolean"
             },
             "typed_inject_events": {
-              "description": "Derived per-event typed-inject seam set: the event descriptors for which a `<Machine>Inject::raise_<event>(payload)` method is generated — i.e. events whose transition guard lowers to a native typed `_event.data.<field>` comparison (no script engine; the no_std MCU value path). A *subset* of [`Self::external_ingress_events`]: every member is an external-ingress event, but ingress events whose guards stay on the dynamic `_event.data` baseline are absent — an enum-typed schema field, a mixed datamodel/`In()`/function cond, or an event whose payload is read only by an `<assign>`/action rather than a transition guard.\n\nThis is the contract a transport switchboard keys off to decide, per value binding, whether an event has a typed value path (call the generated `raise_<event>` inject seam) or only the schemaless signal path (`Engine::raise_external_by_name`) — so the switchboard never re-derives the native-lowering eligibility rule. Deliberately language-neutral: the Rust codegen identifiers (`raise_<event>` / `<Machine><Variant>Payload` / `<Machine>Inject`) are resolved from the published `to_snake_case` / `to_event_variant` filters, NOT carried in this IR, so backend naming never leaks into the cross-language contract. Populated in [`crate::analyzer::compute_typed_inject_events`] from the same [`crate::forge::event_schema_check::select_native_typed_guards`] selection the codegen payload builders consume.",
+              "description": "Derived per-event typed-inject seam set: the event descriptors for which a `<Machine>Inject::raise_<event>(payload)` method is generated — i.e. events whose transition guard lowers to a native typed `_event.data.<field>` comparison (no script engine; the no_std MCU value path). A *subset* of [`Self::external_ingress_events`]: every member is an external-ingress event, but ingress events whose guards stay on the dynamic `_event.data` baseline are absent — an enum-typed schema field, a mixed datamodel/`In()`/function cond, or an event whose payload is read only by an `<assign>`/action rather than a transition guard.\n\nThis is the contract a transport switchboard keys off to decide, per value binding, whether an event has a typed value path (call the generated `raise_<event>` inject seam) or only the schemaless signal path (`Engine::raise_external_by_name`) — so the switchboard never re-derives the native-lowering eligibility rule. Deliberately language-neutral: the Rust codegen identifiers (`raise_<event>` / `<Machine><Variant>Payload` / `<Machine>Inject`) are resolved from the published `to_snake_case` / `to_event_variant` filters, NOT carried in this IR, so backend naming never leaks into the cross-language contract. Populated in `crate::analyzer::compute_typed_inject_events` from the same [`crate::forge::event_schema_check::select_native_typed_guards`] selection the codegen payload builders consume.",
               "items": {
                 "type": "string"
               },
@@ -3242,7 +3242,7 @@
               "uniqueItems": true
             },
             "uses_cancel": {
-              "description": "Whether the document contains any `<cancel>` action (§scxml-6.3).\n\nDrives the Rust `StatePolicy::ScheduledSendId` selection: a cancel-free document emits the zero-size `ElidedSendId` (the no_std scheduler ring sheds its per-entry `send_id` string), a cancelling one emits the load-bearing `SceString`. Set in [`crate::analyzer::analyze_action`] from the same `<cancel>` walk that flags `needs_event_scheduler`.",
+              "description": "Whether the document contains any `<cancel>` action (§scxml-6.3).\n\nDrives the Rust `StatePolicy::ScheduledSendId` selection: a cancel-free document emits the zero-size `ElidedSendId` (the no_std scheduler ring sheds its per-entry `send_id` string), a cancelling one emits the load-bearing `SceString`. Set in `crate::analyzer::analyze_action` from the same `<cancel>` walk that flags `needs_event_scheduler`.",
               "type": "boolean"
             },
             "uses_in_predicate": {
@@ -3602,7 +3602,7 @@
           "type": "object"
         },
         {
-          "description": "Procedure: sequential branching logic with states and guarded transitions. Level 1 (guard-only): CRTP base + switch/case, stateless `execute()`. Level 2 (event-driven): StaticExecutionEngine<Policy> + `runToCompletion()`.",
+          "description": "Procedure: sequential branching logic with states and guarded transitions. Level 1 (guard-only): CRTP base + switch/case, stateless `execute()`. Level 2 (event-driven): `StaticExecutionEngine<Policy>` + `runToCompletion()`.",
           "properties": {
             "helpers": {
               "description": "User-declared helper function DI points (see [`ProcedureHelper`]).",
@@ -4079,7 +4079,7 @@
               "type": "string"
             },
             "section": {
-              "description": "`<sce:section>` — SRAM region name. Validated against deploy.yaml `memory.sram_regions` via [`compile_forge_with_deploy`].",
+              "description": "`<sce:section>` — SRAM region name. Validated against deploy.yaml `memory.sram_regions` via [`crate::compile_forge_with_deploy`].",
               "type": "string"
             },
             "sharing": {
@@ -5150,6 +5150,13 @@
         {
           "description": "The boundary below which code is neither generated nor written in a document, and its contracts. See [`SeamModel`].",
           "properties": {
+            "below": {
+              "description": "The seams below this one, each an `<sce:import kind=\"seam\">` of the document, in document order (docs/adr/0170, the amendment for the first seam written above another, item 2): each operation of one is a world call of this seam, and its abstract state and its world state are world state of this seam, read as `world.<alias>.<field>` and `world.<alias>.world.<field>`.",
+              "items": {
+                "$ref": "#/definitions/SeamBelow"
+              },
+              "type": "array"
+            },
             "init": {
               "anyOf": [
                 {
@@ -7489,7 +7496,7 @@
           "type": "string"
         },
         {
-          "description": "`<sce:on-overflow>oldest-wins</sce:on-overflow>` — drop the oldest entry to make room. Requires `<sce:ordering>insertion` (validated by [`DiagnosticCode::CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion`]).",
+          "description": "`<sce:on-overflow>oldest-wins</sce:on-overflow>` — drop the oldest entry to make room. Requires `<sce:ordering>insertion` (validated by [`crate::forge::diagnostic::DiagnosticCode::CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion`]).",
           "enum": [
             "oldest-wins"
           ],
@@ -8838,6 +8845,18 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "SeamBelow": {
+      "description": "A seam below a seam: the alias its `<sce:import kind=\"seam\">` names it by (docs/adr/0170, the amendment for the first seam written above another, item 2). The seam itself is read where the imports are read ([`crate::forge::seam::belows`]).",
+      "properties": {
+        "alias": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alias"
       ],
       "type": "object"
     },
