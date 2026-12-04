@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What the dialects that select with conditional directives share: C's and
-//! C++'s `#if` ([`super::preprocessor`]) and Swift's ([`super::swift`]).
+//! C++'s `#if` ([`super::preprocessor`]) and Swift's (`super::swift`, which only
+//! a build with the `swift-reader` feature compiles).
 //!
 //! Their resolvers read the condition of a directive in the grammar of the
 //! selectors (`!`, `&&`, `||`, parentheses and the language's own atoms), keep
