@@ -7,6 +7,9 @@
   as "Decided while building" says). Until step 4 makes an instance, a generic and every import of one are refused by
   name (`generate/unsupported-feature`) where they would be generated.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
+- Amended by: ADR 0190 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
+  bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
+  algorithm's parameter may state the bound of the value it takes.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by
   default; its contract is general; what is special to one application stays in the application. The request came from

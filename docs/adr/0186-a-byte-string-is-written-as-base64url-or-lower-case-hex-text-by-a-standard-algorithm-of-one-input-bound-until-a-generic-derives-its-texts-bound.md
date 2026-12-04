@@ -7,6 +7,8 @@
   - ADR 0184 (an algorithm writes the text it returns into storage its caller holds), whose text buffer (D3) builds
     both texts and whose destination (D1) holds them to the return's bound;
   - ADR 0109 D6, which keeps an unkeyed, pure function of bytes in the standard library and not in a host feature.
+- Extended by: ADR 0190 (2026-12-05), which decides the derived bound of D3: an expression of bound parameters, and
+  the generics `base64url`, `hex` and `base64url_bytes` that replace the documents of 32.
 - Amends: `SCE_FORGE.md` §4.12, "text-buffer-build", which gains the two standard documents as the algorithms it is
   executed by in the numerical conformance harness.
 - Scope: `stdlib/text/base64url_32.scxml`, `stdlib/text/hex_32.scxml`; their cases

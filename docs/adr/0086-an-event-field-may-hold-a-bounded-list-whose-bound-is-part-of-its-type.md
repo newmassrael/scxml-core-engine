@@ -37,6 +37,8 @@
   itself within one such document is admitted with that bound, and through the imports of several stays refused; its
   sizes are computed by dynamic programming over the node count; a reader counts nodes and refuses the one past the
   bound (`tooManyNodes`); and every lane holds it in an arena.
+- Amended by: ADR 0190 D1 (2026-12-05, accepted, not yet built): section 1's bound, in a document with bound
+  parameters, may be an expression of them (`+`, `*`, `/` by a positive natural), evaluated at each instance.
 - Amends:
   - ADR 0087 section 1.1: the JSON Schema of a list that states a lower count carries `minItems`, and its GBNF
     grammar leaves the shorter lists out (section 15.9, 15.10); section 2.3: a fourteenth refusal code, `tooFew`
