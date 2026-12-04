@@ -17,6 +17,13 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+# The fewest features this crate builds with: `alloc`, which src/lib.rs
+# refuses to go without (the reason is above `default` below). The rustdoc
+# gate (scripts/gates/rustdoc-links.sh) documents a library with the fewest
+# features it builds with, which is none unless the library says otherwise.
+[package.metadata.sce]
+fewest-features = ["alloc"]
+
 # A server machine on the WebSocket binding for another language's client to
 # talk to (backends/kotlin/mesh's cross-language loopback test runs it).
 [[example]]

@@ -403,7 +403,7 @@ COST_MEASURED: dict[str, str] = {
     # "putting the number in `cost_s`". A cold reading is not evidence about
     # a warm figure. Recorded because the argument was persuasive and wrong.
     "nostd-mcu": "2026-09-02",
-    "rustdoc-links": "2026-09-02",
+    "rustdoc-links": "2026-12-04",
     # `w3c-go` left `PACE_NORMALISED` on 2026-09-02, the third and cleanest.
     # Six runs read 9 10 9 10 10 10 with no cache-filling ramp and no lock
     # contention, against a declared 52 — stale by five times. The lock check
@@ -4281,9 +4281,10 @@ def self_test(repo_root: Path) -> int:
     # numbered table this gate was mapped to the no_std workflow, so an edit
     # to doc-check.yml alone did not select it.
     cases += 1
-    keys, _ = select(repo_root, [".github/workflows/doc-check.yml"])
-    if "rustdoc-links" not in keys:
-        failures.append("doc-check-self: rustdoc-links missing from " + str(keys))
+    # It is `ci_only`, so the reach is read before a push drops it.
+    reached, _ = matched(repo_root, [".github/workflows/doc-check.yml"])
+    if "rustdoc-links" not in reached:
+        failures.append("doc-check-self: rustdoc-links missing from " + str(sorted(reached)))
 
     # ── The judgment of an update to main ───────────────────────────
     #

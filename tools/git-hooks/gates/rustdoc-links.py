@@ -12,12 +12,16 @@
 {
     "workflows": ["doc-check.yml"],
     "runner_workflow": True,
-    # 4s where the landing queue judges it: the median of its last ten
-    # landing runs in the integrator's timings.tsv (2026-11-28), the seat the
-    # budget bounds ("The push budget" in gate_registry.py). It read
-    # 4s warm on a developer's tree.
-    "cost_s": 4,
-    "summary": "cargo doc broken intra-doc links, both profiles",
+    # It documented sce-rust-runtime alone in 4s. Over every library and
+    # feature profile it read 755s on a build machine (hkl001, 2026-12-04,
+    # the landing queue's own selection of this change), each profile
+    # checking the dependencies under its own features. That is past the
+    # push budget alone, so by the rule that derives the set it leaves the
+    # push and doc-check.yml judges it after landing.
+    "ci_only": "755s over every library and feature profile. doc-check.yml "
+               "runs it on any Rust source or manifest.",
+    "cost_s": 755,
+    "summary": "cargo doc, rustdoc warnings denied, every library and feature profile",
     "cache": True,
     "inputs": None,
     "commits": [],

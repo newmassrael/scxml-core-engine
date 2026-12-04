@@ -1,34 +1,33 @@
 name: Rust doc check
 
-# CI gate enforcing `cargo doc -p sce-rust-runtime --no-deps` with rustdoc
-# broken-intra-doc-links denied. The runtime crate opts into the workspace
-# `[lints]` policy (broken_intra_doc_links = "deny"), but that policy only bites
-# when something actually RUNS `cargo doc` — nothing did, so broken intra-doc
-# links rotted in undetected. This gate is that missing enforcement point: a
-# clean `cargo doc` keeps the public-API docs link-correct, the doc analog of
-# clippy-check.yml / fmt-check.yml.
-#
-# Scope: sce-rust-runtime only — the crate whose docs were repaired. Both
-# feature profiles are validated: DEFAULT features (the docs.rs / superset
-# config that includes every `std`-only module + http-send + invoke + scripting)
-# AND the no_std subset (--no-default-features, the runtime with no features). A doc link
-# that crosses a `#[cfg]` boundary resolves in the superset docs yet breaks in
-# the subset docs, so a default-only run cannot see that breakage class; all
-# runtime doc links are kept profile-stable (cfg-gated targets are plain code
-# spans).
+# CI gate enforcing `cargo doc` with every rustdoc warning denied, over every
+# library of the workspace in each feature profile a consumer builds it in
+# (scripts/gates/rustdoc-links.sh lists the profiles and the one library it
+# leaves out). The workspace `[lints]` deny broken intra-doc links, but that
+# policy only bites when something actually RUNS `cargo doc`; when this gate
+# documented sce-rust-runtime alone, eight other libraries rotted unseen.
+# A clean `cargo doc` keeps the public-API docs link-correct, the doc analog
+# of clippy-check.yml / fmt-check.yml, and like them it starts on any Rust
+# source or manifest.
 
 on:
   push:
     branches: [ main ]
     paths:
-      - 'backends/rust/runtime/**'
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/gates/rustdoc-links.sh'
       - '.github/workflows/doc-check.yml'
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
   pull_request:
     branches: [ main ]
     paths:
-      - 'backends/rust/runtime/**'
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/gates/rustdoc-links.sh'
       - '.github/workflows/doc-check.yml'
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
@@ -43,9 +42,9 @@ env:
 
 jobs:
   doc-check:
-    name: cargo doc -p sce-rust-runtime
+    name: cargo doc, every workspace library
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
 
     steps:
     - name: Checkout Repository
@@ -58,11 +57,11 @@ jobs:
       id: compile-cache
       uses: ./.github/actions/compile-cache
 
-    # Both profiles, delegated to the gate runner. The gate sets
+    # Every profile, delegated to the gate runner. The gate sets
     # `RUSTDOCFLAGS=-D warnings` per command; this workflow set it as a
     # job-level `env:` instead, so the two spellings agreed only as long
     # as nobody moved the `env:` block.
-    - name: Broken intra-doc links (std + no_std profiles)
+    - name: Rustdoc warnings in every library and feature profile
       run: scripts/gate rustdoc-links
 
     # What the compile cache answered of this job, and what it could not
