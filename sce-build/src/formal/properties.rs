@@ -402,6 +402,17 @@ pub const WITHIN_MOST: &str = "WithinMost";
 /// so there is always a next observation, or the session has ended.
 pub const MACROSTEPS_END: &str = "MacrostepsEnd";
 
+/// The name of the invariant that holds while no step of the machine is
+/// withheld because what it would compute leaves TLC's integers (`CutHere`,
+/// docs/adr/0156, D17): a run of it that fails shows the search reached
+/// [`INTEGER_RANGE`]. Written where a step can be withheld so
+/// ([`PropertiesModule::cuts`]).
+pub const WITHIN_INTEGER_RANGE: &str = "WithinIntegerRange";
+
+/// The bound a search names where it withheld a step of the machine because
+/// what the step would compute leaves TLC's integers (docs/adr/0156, D17).
+pub const INTEGER_RANGE: &str = "integer-range";
+
 /// The name of the property every machine judged under
 /// `<sce:arrival when="settled"/>` is held to besides: it settles again, or
 /// the session has ended. Without it the machine could keep every event from
@@ -493,6 +504,15 @@ impl Capacity {
 }
 
 impl PropertiesModule {
+    /// Whether a step of the machine can be withheld because what it would
+    /// compute leaves TLC's integers (`CutHere`, docs/adr/0156, D17): a
+    /// `sce-static` document's, whose computations are checked. The module
+    /// then states [`WITHIN_INTEGER_RANGE`], and every escape of a bound
+    /// takes the cut besides.
+    pub fn cuts(&self) -> bool {
+        self.machine.tables.typed.is_some()
+    }
+
     /// The configuration of a run of `spec` checking `check`.
     pub fn config(&self, spec: Spec, check: Check<'_>) -> String {
         // The machine's flat module writes Appendix D's tables, and its module
@@ -700,6 +720,9 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         }
     }
 
+    // docs/adr/0156, D17: a `sce-static` document's step is withheld where
+    // what it would compute leaves TLC's integers (`CutHere`).
+    let cuts = machine.tables.typed.is_some();
     let mut guarantees = Vec::new();
     let mut statements = String::new();
     for (at, property) in properties.guarantees.iter().enumerate() {
@@ -726,8 +749,12 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         // cannot break it (`BoundReached`), whatever the assumptions say, and
         // one that holds so holds within the bound, which the run of
         // `WithinMost` names; a lasso in which no bound refuses a step still
-        // breaks it. With no event from outside no bound cuts anything.
-        let escape = exploration.most.is_some_and(|most| most > 0) && judged == Judged::Temporal;
+        // breaks it. With no event from outside no bound cuts anything. A
+        // behaviour that ends where a step is withheld, since what it would
+        // compute leaves TLC's integers, judges nothing either
+        // (docs/adr/0156, D17).
+        let bounded = exploration.most.is_some_and(|most| most > 0) || cuts;
+        let escape = bounded && judged == Judged::Temporal;
         let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
         statements.push_str(&format!(
             "\\* {}\n{operator} ==\n    {}\n\n",
@@ -853,6 +880,7 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         statements: &statements,
         refinement: refined.as_ref(),
         met,
+        cuts,
     });
     Ok(PropertiesModule {
         machine,
@@ -959,6 +987,9 @@ struct ModuleParts<'a> {
     /// The kinds of goal the steps are kept by, where paths are chosen
     /// (docs/adr/0156, D16); none where the properties are judged.
     met: &'a [Met],
+    /// Whether a step of the machine can be withheld because what it would
+    /// compute leaves TLC's integers ([`PropertiesModule::cuts`]).
+    cuts: bool,
 }
 
 /// A kind of goal a path of the machine is chosen to meet (docs/adr/0156,
@@ -1217,11 +1248,22 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
             .collect::<Vec<_>>()
             .join("\n")
     ));
+    // docs/adr/0156, D17: a behaviour that ends where a step is withheld,
+    // since what it would compute leaves TLC's integers, judges nothing.
+    let cut = if parts.cuts { " \\/ <>[]CutHere" } else { "" };
     text.push_str(&format!(
         "\\* Every macrostep ends: there is always a next observation, or the session\n\
          \\* has ended.\n\
-         {MACROSTEPS_END} == []<>(AtRest \\/ phase = \"end\")\n\n"
+         {MACROSTEPS_END} == []<>(AtRest \\/ phase = \"end\"){cut}\n\n"
     ));
+    if parts.cuts {
+        text.push_str(&format!(
+            "\\* No step of the interpreter is withheld because what it would compute\n\
+             \\* leaves TLC's integers: a run that finds one that is shows the search\n\
+             \\* reached the bound {INTEGER_RANGE} (docs/adr/0156, D17).\n\
+             {WITHIN_INTEGER_RANGE} == ~CutHere\n\n"
+        ));
+    }
     if parts.settled {
         text.push_str(&format!(
             "\\* The machine settles again: running, its macrostep done and nothing\n\
@@ -1230,7 +1272,22 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              \\* away (docs/adr/0115, D15).\n\
              {SETTLES_AGAIN} == []<>(Settled \\/ phase = \"end\")\n\n"
         ));
+        if parts.cuts {
+            text.push_str(
+                "\\* The behaviour ends at the cut: from some step on, a step of the\n\
+                 \\* interpreter is withheld because what it would compute leaves TLC's\n\
+                 \\* integers (docs/adr/0156, D17).\n\
+                 BoundReached == <>[]CutHere\n\n",
+            );
+        }
     } else {
+        let at_the_cut = if parts.cuts {
+            "\\* Or it ends at the cut: from some step on, a step of the interpreter\n\
+             \\* is withheld because what it would compute leaves TLC's integers\n\
+             \\* (docs/adr/0156, D17).\n"
+        } else {
+            ""
+        };
         text.push_str(&format!(
             "{WITHIN_MOST} == arrived < MaxOutside\n\n\
              \\* The bound refuses a step: the most events have come while the\n\
@@ -1238,7 +1295,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              BoundRefuses == arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n\n\
              \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
              \\* every arrival (docs/adr/0115, D15).\n\
-             BoundReached == <>[]BoundRefuses\n\n"
+             {at_the_cut}\
+             BoundReached == <>[]BoundRefuses{cut}\n\n"
         ));
     }
     text.push_str(parts.statements);
@@ -2413,6 +2471,110 @@ mod tests {
         assert_ne!(
             digest("door_alarm_exploration.scxml"),
             digest("door_exploration.scxml")
+        );
+    }
+
+    /// The turnstile of the static data model: its count a `uint32`, whose
+    /// increment is checked at its width (docs/adr/0156, D17).
+    const STATIC_TURNSTILE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" name="turnstile" initial="locked">
+        <datamodel><data id="coins" sce:type="uint32" expr="0"/></datamodel>
+        <state id="locked">
+            <transition event="coin" target="unlocked">
+                <assign location="coins" expr="coins + 1"/>
+            </transition>
+        </state>
+        <state id="unlocked">
+            <transition event="push" target="locked"/>
+        </state>
+    </scxml>"#;
+
+    /// The documents [`documents`] gives, unobserved, of the turnstile of the
+    /// static data model.
+    fn static_documents(body: &str, exploration: &str) -> Documents {
+        Documents {
+            machine: statechart(STATIC_TURNSTILE, "turnstile"),
+            ..documents(body, false, exploration)
+        }
+    }
+
+    /// A guarantee of safety and one of progress, over the configuration
+    /// alone.
+    const SAFE_AND_LIVE: &str = r#"<sce:guarantee>
+            <sce:always req="TURN-1" cond="!(In('locked') &amp;&amp; In('unlocked'))"/>
+            <sce:leads-to req="TURN-2" from="In('unlocked')" to="In('locked')"/>
+        </sce:guarantee>"#;
+
+    /// docs/adr/0156, D17: where a step of the machine is withheld because
+    /// what it would compute leaves TLC's integers, the module states
+    /// `WithinIntegerRange`, and a behaviour that ends at the cut breaks
+    /// neither a progress guarantee nor `MacrostepsEnd`, whether arrivals are
+    /// counted or the environment waits; a machine of another data model,
+    /// whose steps are never cut, is written as before. Turns red if the
+    /// invariant is not written, or not as `~CutHere`, if `BoundReached` or
+    /// `MacrostepsEnd` lacks the cut's escape, if a progress guarantee of
+    /// the environment that waits is written without `BoundReached`, if a
+    /// guarantee of safety takes the escape, or if a machine of another data
+    /// model is given any of it (`PropertiesModule::cuts`).
+    #[test]
+    fn a_step_cut_at_tlcs_integers_is_a_bound_of_its_own() {
+        let progress = "Guarantee2 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf)))\n";
+        let safety = "Guarantee1 ==\n    obs.made => (";
+        let counted = write(&static_documents(SAFE_AND_LIVE, EXPLORATION)).expect("a module");
+        assert!(counted.cuts());
+        for expected in [
+            "MacrostepsEnd == []<>(AtRest \\/ phase = \"end\") \\/ <>[]CutHere\n",
+            "WithinIntegerRange == ~CutHere\n",
+            "BoundReached == <>[]BoundRefuses \\/ <>[]CutHere\n",
+            progress,
+            safety,
+        ] {
+            assert!(
+                counted.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                counted.text
+            );
+        }
+
+        let open = EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>");
+        let waits =
+            format!(r#"<sce:assume><sce:arrival when="settled"/></sce:assume>{SAFE_AND_LIVE}"#);
+        let settled = write(&static_documents(&waits, &open)).expect("a module");
+        assert!(settled.cuts() && settled.arrives_settled);
+        for expected in [
+            "MacrostepsEnd == []<>(AtRest \\/ phase = \"end\") \\/ <>[]CutHere\n",
+            "WithinIntegerRange == ~CutHere\n",
+            "BoundReached == <>[]CutHere\n",
+            progress,
+            safety,
+        ] {
+            assert!(
+                settled.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                settled.text
+            );
+        }
+        assert!(!settled.text.contains("BoundRefuses"), "{}", settled.text);
+
+        let uncut = write(&documents(SAFE_AND_LIVE, false, EXPLORATION)).expect("a module");
+        assert!(!uncut.cuts());
+        assert!(
+            !uncut.text.contains("CutHere") && !uncut.text.contains(WITHIN_INTEGER_RANGE),
+            "{}",
+            uncut.text
+        );
+        assert!(
+            uncut
+                .text
+                .contains("MacrostepsEnd == []<>(AtRest \\/ phase = \"end\")\n"),
+            "{}",
+            uncut.text
+        );
+        let uncut_waits = write(&documents(&waits, false, &open)).expect("a module");
+        assert!(
+            !uncut_waits.text.contains("BoundReached"),
+            "{}",
+            uncut_waits.text
         );
     }
 

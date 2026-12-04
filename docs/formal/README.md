@@ -130,8 +130,11 @@ observer calls no host: an `<sce:action>` of one is refused.
 - Each guarantee that holds is judged again with each part of it made stronger, false under an even count of negations
   and true elsewhere; one that still holds is vacuous, and refused.
 - A verdict says no more than was judged: *holds of the whole space*, *holds within* the bounds the search reached (the
-  most events from outside), *violated*, *vacuous* or *not judged*. A `<sce:possible>` that fails where a bound was
-  reached is not judged, since the bound may be what cut the way. Every macrostep must end, under every document.
+  most events from outside, and `integer-range` where a step of a `sce-static` machine was withheld because what it
+  would compute leaves TLC's integers), *violated*, *vacuous* or *not judged*. A `<sce:possible>` that fails where a
+  bound was reached is not judged, since the bound may be what cut the way. Every macrostep must end, under every
+  document. A machine whose model writes a literal past TLC's integers is run by no TLC, each such literal named
+  (`formal/tool-unavailable`): Apalache is the route to a verdict on it (docs/adr/0156, D17).
 - **A machine written against a feature model** (ADR 0057) is judged as one variant: the exploration names the
   features the machine is built with as the `features` of its `<sce:machine>` (empty for the variant with no feature
   on), and the judge reads the machine through the projection `generate --features` reads. An exploration that names
