@@ -5321,3 +5321,24 @@ an imported text codec on Rust; every other lane and the Interpreter refuse it b
   record by its fields reads it as optional; one that builds the record itself leaves it absent.
 - **Rust: `sce_forge_runtime::grammar::json::Step` is `sce_forge_runtime::grammar::Step`**, re-exported at its old path, so
   a host that names either compiles unchanged. A print's pointer is written as before.
+
+## A held list is moved into another storage where it stands, through a drain
+
+Landing: the commits that add this section (`3632ffcb9f`, `96e85e2d7d`, `5d2ab85ce5`), trees `ca6d8f3cae`. Moving a
+lent value to its owned form (`try_into_owned_in`) used to copy a whole inline list several times in its frames, so a
+list of large entries could overflow a thread's stack in a debug build. Its entries now move one at a time out of the
+list where it stands.
+
+- **`SceList` has two new required items, `type Drain<'a>` and `fn drain(&mut self)`.** A consumer that implements
+  `SceList` for its own storage adds them. The drain sets the list's count to 0 before anything moves, hands the entries
+  out in order, and drops on its own drop the ones it did not hand out, as `Vec::drain(..)` does; a `Vec` returns
+  `Vec::drain(..)`.
+- **`sce_portable_bytes::BoundedList::drain(&mut self)` and `sce_portable_bytes::Drain` are new.** `into_iter` and
+  every other existing method behave as before.
+- **`storage::try_project_list(src, f)` is new**, the projection of a held list into another storage. Generated code
+  calls it for a chain's and a placed list's entries.
+- **`storage::try_collect_bounded` and `storage::try_collect_lawful` take a held list** (`HeldList`), not any
+  `IntoIterator`. Generated code passes a held list already. A consumer that passed an array, a range or an iterator
+  calls `storage::try_collect_list`, which still collects any sequence, and then builds the `Bounded` from the result.
+- Regenerate: the generated `try_into_owned_in` of a chain calls `try_project_list` where it called
+  `try_collect_list`. Code that compiled against the old tree compiles against the new one.
