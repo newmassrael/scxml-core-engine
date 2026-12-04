@@ -771,6 +771,20 @@ const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 2] = [
     ),
 ];
 
+/// The actions bx.toml declares that write what the steps read, each with
+/// its command: a source the steps compile, which nothing a regen action
+/// writes feeds. The forge conformance cases the Python models write
+/// (`tests/forge/conformance/gen_cases.py`) are read by the generator
+/// (`sce-build/src/conformance.rs`) into the goldens, the CBOR pin and the
+/// Swift tests, so those steps run after it wherever both run, as bx orders an
+/// action that reads what another writes (bx RFC 0029, section 4.8), with no
+/// `deps` of a step's own; a run of the cases takes more than an hour, which is
+/// why it is an action at all, kept apart from every step.
+const SOURCES_OF_THE_STEPS: [(&str, &str); 1] = [(
+    "conformance-cases",
+    "python3 tests/forge/conformance/gen_cases.py",
+)];
+
 /// Every step of the regeneration is the bx action `regen-<step>`, whose
 /// command is the script given that step, and bx.toml declares no other
 /// action but those of [`ACTIONS_BESIDE_THE_STEPS`], each with its command.
@@ -788,6 +802,7 @@ fn every_step_is_the_bx_action_that_runs_it() {
     expected.extend(
         ACTIONS_BESIDE_THE_STEPS
             .iter()
+            .chain(SOURCES_OF_THE_STEPS.iter())
             .map(|(name, _)| (*name).to_string()),
     );
     let declared: BTreeSet<String> = actions.keys().cloned().collect();
@@ -797,7 +812,10 @@ fn every_step_is_the_bx_action_that_runs_it() {
          scripts/regen_all_committed_trees.sh, one `regen-<step>` each, and \
          the actions beside them"
     );
-    for (name, run) in ACTIONS_BESIDE_THE_STEPS {
+    for (name, run) in ACTIONS_BESIDE_THE_STEPS
+        .into_iter()
+        .chain(SOURCES_OF_THE_STEPS)
+    {
         let action = &actions[name];
         assert_eq!(action.run, run, "[actions.{name}] does not run {run}");
         assert!(
@@ -882,7 +900,8 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
 
 /// No regen action reads or writes a path another regen action writes, but an
 /// action beside the steps that reads what a step writes and declares it runs
-/// after that step.
+/// after that step, and an action that reads what a source of the steps
+/// ([`SOURCES_OF_THE_STEPS`]) writes.
 ///
 /// bx refuses two actions that write the same path, and runs an action that
 /// reads what another writes after it, in one chain: on one machine, with no
@@ -893,10 +912,11 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
 /// compiles what a step writes reads it in fact; it names that step in its
 /// `deps`, and the order is the declaration's and not a pattern's accident. A
 /// step declares no `deps`, and every action a `deps` names is one whose
-/// outputs the reader's inputs meet, so an order no read asks for is refused. Turns red if an input over a whole directory reaches into
-/// another step's outputs (`tests/forge/**` would reach the goldens), or if a
-/// language step's output is widened over the hand-written files the generator
-/// compiles in.
+/// outputs the reader's inputs meet, so an order no read asks for is refused.
+/// Turns red if a source reads what any action writes, or if an input over
+/// a whole directory reaches into another step's outputs (`tests/forge/**`
+/// would reach the goldens), or if a language step's output is widened over
+/// the hand-written files the generator compiles in.
 #[test]
 fn no_regen_action_reads_or_writes_what_another_writes() {
     let actions = bx_actions();
@@ -904,6 +924,7 @@ fn no_regen_action_reads_or_writes_what_another_writes() {
         .iter()
         .map(|(name, _)| *name)
         .collect();
+    let sources: BTreeSet<&str> = SOURCES_OF_THE_STEPS.iter().map(|(name, _)| *name).collect();
     let mut meetings = Vec::new();
     for (name, action) in &actions {
         if !beside.contains(name.as_str()) && !action.deps.is_empty() {
@@ -930,7 +951,11 @@ fn no_regen_action_reads_or_writes_what_another_writes() {
             if writer == other {
                 continue;
             }
-            let ordered = beside.contains(other.as_str()) && o.deps.contains(writer);
+            // A source is read where it is written: bx runs its readers after
+            // it. What a source reads is no other action's, which the loop
+            // holds it to as a reader like any other.
+            let ordered = (beside.contains(other.as_str()) && o.deps.contains(writer))
+                || sources.contains(writer.as_str());
             for out in &w.outputs {
                 for input in o.inputs.iter().filter(|i| !ordered && may_overlap(i, out)) {
                     meetings.push(format!(
