@@ -6,7 +6,7 @@
 \* the fields its postcondition names and leaves every other field unchanged.
 EXTENDS Integers, Sequences
 
-CONSTANTS ByteValues, MaxBytesLength
+CONSTANTS ByteValues, MaxBytesLength, IntValues
 
 VARIABLES state, world
 
@@ -19,11 +19,13 @@ BytesUpTo(n) ==
 
 TxResultValues == {"sent", "dropped"}
 
+Uint64Values == {v \in IntValues : 0 =< v}
+
 Bytes64 == BytesUpTo(64)
 
 StateInitial == [open |-> TRUE]
 
-WorldInitial == [sent |-> <<>>]
+WorldInitial == [sent |-> <<>>, frames |-> 0]
 
 \* The declared initial values, and the init's contract on its success.
 Init ==
@@ -36,8 +38,9 @@ Tx ==
         /\ state.open
         /\ \E result \in TxResultValues :
                /\ UNCHANGED state
-               /\ world' \in [sent : Bytes64]
+               /\ world' \in [sent : Bytes64, frames : Uint64Values]
                /\ IF (result = "sent") THEN (world'.sent = frame) ELSE (world'.sent = world.sent)
+               /\ IF (result = "sent") THEN (world'.frames = (world.frames + 1)) ELSE (world'.frames = world.frames)
 
 Next == Tx
 

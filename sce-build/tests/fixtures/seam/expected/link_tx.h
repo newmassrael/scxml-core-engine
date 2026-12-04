@@ -1,4 +1,4 @@
-// SCE-MAP: link_tx:17 :: _forge_body
+// SCE-MAP: link_tx:22 :: _forge_body
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="seam") */
 /* Runtime: none */
@@ -42,7 +42,8 @@ static inline sce_static_bytes_64_t sce_static_bytes_64_of(sce_forge_bytes_view_
  * adapter to its stack below the seam.
  *
  * The world state its contracts read:
- * - `sent`, `bytes[64]`, initially empty.
+ * - `sent`, `bytes[frame_max=64]`, initially empty.
+ * - `frames`, `uint64`, initially `0`.
  */
 typedef struct link_tx_world link_tx_world_t;
 
@@ -54,6 +55,7 @@ typedef struct link_tx_frame_buffer *link_tx_frame_buffer_t;
 /* The world call `transmit`.
  *
  * Ensures `result === tx_result.sent ? sent === bytes : sent === old(sent)`.
+ * Ensures `result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)`.
  */
 TxResult_t link_tx_world_transmit(link_tx_world_t *world, const sce_static_bytes_64_t *bytes);
 
@@ -73,6 +75,7 @@ InitOutcome_t link_tx_init(link_tx_t *self, link_tx_world_t *world);
  * Requires `open`.
  *
  * Ensures `result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)`.
+ * Ensures `result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)`.
  */
 TxResult_t link_tx_tx(link_tx_t *self, link_tx_world_t *world, const sce_static_bytes_64_t *frame);
 

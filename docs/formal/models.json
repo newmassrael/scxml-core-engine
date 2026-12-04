@@ -2485,7 +2485,7 @@
         {
           "config": "LinkTx.cfg",
           "expect": "holds",
-          "states": 7
+          "states": 8
         }
       ]
     },
