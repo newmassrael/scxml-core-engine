@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module W3CTest388 instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-EXTENDS DocumentTables, Effects
+EXTENDS DocumentTables, Effects, W3CTest388Assumptions
 
 (*
   @typeAlias: data = {Var1: Int};
@@ -67,35 +67,7 @@ CONSTANTS
     Root,
     \* the events that may come from outside
     \* @type: Set($event);
-    Outside,
-    \* the most of them that come
-    \* @type: Int;
-    MaxOutside,
-    \* each comes only when the machine is settled
-    \* @type: Bool;
-    ArriveSettled,
-    \* @type: Bool;
-    ExitOrder,
-    \* @type: Bool;
-    EntryOrder,
-    \* @type: Bool;
-    RemoveConflicts,
-    \* @type: Bool;
-    EnterAncestors,
-    \* @type: Bool;
-    FillParallel,
-    \* @type: Bool;
-    RecordHistory,
-    \* @type: Bool;
-    DeepHistory,
-    \* @type: Bool;
-    DoneCompound,
-    \* @type: Bool;
-    DoneParallel,
-    \* @type: Bool;
-    RunToCompletion,
-    \* @type: Bool;
-    ExitOneByOne
+    Outside
 
 VARIABLES
     \* the active states, a flag of each state of FlatStates
@@ -302,6 +274,16 @@ DocDone == [s \in DocStates |->
       [] s = "fail" -> Variant("Ev_done_2estate_2efail", UNIT)
       [] OTHER -> DocNoEvent]
 
+\* @type: $event => Bool;
+DocEventOK(e) == VariantTag(e) \in DocEventTags
+
+\* @type: $data => Bool;
+DocDataOK(d) == d.Var1 \in Int
+
+\* The document makes no call of the host.
+\* @type: $call => Bool;
+DocCallOK(c) == FALSE
+
 \* @type: (Str, $data, $event, $fconf) => {holds: Bool, raise: Seq($event), cut: Bool};
 DocGuard(cond, data, event, conf) ==
     CASE cond = "Var1 == 1" -> Holds(data.Var1 = 1)
@@ -318,21 +300,6 @@ DocExecute(block, data, event, conf, pending) ==
       [] block = "onentry s021" -> Effect(data, <<Variant("Ev_entering_2es021", UNIT)>>, <<>>, <<>>, <<>>)
       [] block = "onentry s022" -> Effect(data, <<Variant("Ev_entering_2es022", UNIT)>>, <<>>, <<>>, <<>>)
       [] OTHER -> Unchanged(data)
-
-\* The capacity of the external queue, which the internal queue takes too
-\* (docs/adr/0076): 64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no sce:capacity; held in the slots s1..s1.
-\* The capacity of the delayed sends waiting: 32, the runtime's MAX_SCHEDULED_EVENTS: the document declares no sce:scheduler-capacity; held in the slots s1..s1.
-\* A run chooses each capacity, at most the slots its queue is held in. A
-\* run that reaches every state at a capacity with NoOverflow holding
-\* has the behaviours of every larger capacity, the document's among them,
-\* since no step it takes passes the smaller (docs/adr/0156, D17).
-CONSTANTS
-    \* @type: Int;
-    QueueCapacity,
-    \* @type: Int;
-    DelayedCapacity
-
-ASSUME QueueCapacity \in 0..1 /\ DelayedCapacity \in 0..1
 
 \* The queue of no event.
 \* @type: $fqueue;
@@ -882,12 +849,19 @@ Arrive(e) ==
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
                    currentEvent, phase, outcome>>
 
+\* The machine's own steps, which LiveSpec's fairness is of.
 \* @type: Bool;
 Step == Start \/ Macrostep \/ External \/ Stop
 
+\* One disjunct a named action, Step's written out beside the environment's,
+\* so each action is an obligation of its own: of an inductive invariant,
+\* that the action keeps it (docs/adr/0156, D4).
 \* @type: Bool;
 Next ==
-    \/ Step
+    \/ Start
+    \/ Macrostep
+    \/ External
+    \/ Stop
     \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
@@ -953,6 +927,72 @@ ChildrenExitFirst ==
 ParentsEnterFirst ==
     \A i, j \in DOMAIN told.entered :
         i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+\* The type invariant of the flat module (docs/adr/0156, D4): each variable
+\* holds a value of its type, as the tables give the values of each, and
+\* each bounded structure holds no more than its bound.
+\* @type: Set($fconf);
+FlatConfigurations == [s_s0: BOOLEAN, s_s01: BOOLEAN, s_s011: BOOLEAN,
+                       s_s012: BOOLEAN, s_s02: BOOLEAN, s_s021: BOOLEAN,
+                       s_s022: BOOLEAN, s_s1: BOOLEAN, s_s2: BOOLEAN,
+                       s_pass: BOOLEAN, s_fail: BOOLEAN]
+
+\* @type: Set($fhist);
+FlatHistoryValues == [s_s0HistShallow: FlatConfigurations,
+                      s_s0HistDeep: FlatConfigurations]
+
+\* A send pending: an event of the document, the id it was made under or
+\* none, and its mark.
+\* @type: $pending => Bool;
+PendingTyped(p) ==
+    /\ DocEventOK(p.event)
+    /\ VariantTag(p.id) \in {"Absent", "Present"}
+    /\ p.mark \in Nat
+
+\* A queue of events: the count it holds, whether it was ever given more
+\* than its capacity, and an event of the document in each slot.
+\* @type: $fqueue => Bool;
+QueueTyped(q) ==
+    /\ q.len \in Nat
+    /\ q.over \in BOOLEAN
+    /\ DocEventOK(q.s1)
+
+\* The delayed sends, held as a queue holds its events.
+\* @type: $fdelayed => Bool;
+DelayedTyped(q) ==
+    /\ q.len \in Nat
+    /\ q.over \in BOOLEAN
+    /\ PendingTyped(q.s1)
+
+\* Every variable holds a value of its type.
+\* @type: Bool;
+VariablesTyped ==
+    /\ active \in FlatConfigurations
+    /\ recorded \in FlatHistoryValues
+    /\ DocDataOK(datamodel)
+    /\ QueueTyped(internalQueue)
+    /\ QueueTyped(externalQueue)
+    /\ DelayedTyped(delayed)
+    /\ DocEventOK(currentEvent)
+    /\ phase \in {"start", "loop", "exit", "end"}
+    /\ \A i \in DOMAIN told.exited : told.exited[i] \in FlatStates
+    /\ \A i \in DOMAIN told.fired : told.fired[i] \in 1..Len(DocTransitions)
+    /\ \A i \in DOMAIN told.entered : told.entered[i] \in FlatStates
+    /\ \A i \in DOMAIN told.called : DocCallOK(told.called[i])
+    /\ arrived \in 0..MaxOutside
+    /\ outcome \in {None, "pass", "fail"}
+
+\* No queue of events holds more than its capacity.
+\* @type: Bool;
+QueueBound == internalQueue.len <= QueueCapacity /\ externalQueue.len <= QueueCapacity
+
+\* The delayed sends are no more than their capacity.
+\* @type: Bool;
+DelayedBound == delayed.len <= DelayedCapacity
+
+\* The type invariant: every variable typed, and every bound held.
+\* @type: Bool;
+TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
 
 \* The test's verdict: the session never ends in fail, and it ends in pass.
 NeverFails == outcome # "fail"
