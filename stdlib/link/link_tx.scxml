@@ -7,13 +7,17 @@
   step 2, item 1, writes it).
 
   Below the seam is the world: the stack the driver hands frames to, of which
-  the contract knows the frame buffers it lends (a handle) and the bytes it
-  last sent. The operation tx sends one frame of at most frame_max bytes, 64
-  unless the deployment gives the bound another number, while the link is
-  open; when it answers `sent` the world has sent exactly the frame, and when
-  it answers `dropped` the world has sent nothing new. A body that sends other
-  bytes, or reports a frame sent the world dropped, breaks the postcondition
-  and is refused by its proof (docs/adr/0170, D4).
+  the contract knows the frame buffers it lends (a handle), the bytes it last
+  sent, and how many frames it has sent: a count that only grows, a history
+  variable (Abadi and Lamport, "The existence of refinement mappings", 1991)
+  no deployment keeps. The operation tx sends one frame of at most frame_max
+  bytes, 64 unless the deployment gives the bound another number, while the
+  link is open; when it answers `sent` the world has sent exactly the frame
+  and the count is one more, and when it answers `dropped` the world has sent
+  nothing new and the count is as it was, so a seam above can promise how many
+  frames a call of it hands the link. A body that sends other bytes, sends a
+  frame twice, or reports a frame sent the world dropped, breaks the
+  postcondition and is refused by its proof (docs/adr/0170, D4).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="seam" name="link_tx">
@@ -23,10 +27,12 @@
     <sce:handle name="frame_buffer"/>
     <sce:world-state>
       <sce:field name="sent" type="bytes[frame_max=64]" initial=""/>
+      <sce:field name="frames" type="uint64" initial="0"/>
     </sce:world-state>
     <sce:call name="transmit" result="enum:tx_result">
       <sce:param name="bytes" type="bytes[frame_max=64]"/>
       <sce:ensure cond="result === tx_result.sent ? sent === bytes : sent === old(sent)"/>
+      <sce:ensure cond="result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)"/>
     </sce:call>
   </sce:world>
   <sce:state>
@@ -39,5 +45,6 @@
     <sce:param name="frame" type="bytes[frame_max=64]"/>
     <sce:require cond="open"/>
     <sce:ensure cond="result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)"/>
+    <sce:ensure cond="result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)"/>
   </sce:operation>
 </scxml>
