@@ -146,7 +146,15 @@ class PackFreeScxmlMcp(unittest.TestCase):
             encoding="utf-8")
         implicit = call("validate_scxml", document=str(self.document))
         self.assertTrue(implicit.get("isError"))
-        self.assertIn("No state nodes found", implicit["content"][0]["text"])
+        # Without the kind the root is read as a statechart's, and a
+        # statechart's root holds at least one state: the product refuses the
+        # breach of that content model before it builds a model.
+        refusal = json.loads(implicit["content"][0]["text"])
+        self.assertEqual("refused", refusal["verdict"])
+        (diagnostic,) = refusal["diagnostics"]
+        self.assertEqual("validation/empty-collection", diagnostic["code"])
+        self.assertIn("a statechart's <scxml> holds at least one of them",
+                      diagnostic["message"])
 
     @unittest.skipUnless(_default_codegen().exists(),
                          "the product's code generator is not built")
