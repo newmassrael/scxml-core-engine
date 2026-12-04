@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sender.scxml - a seam written above the standard library's link_tx, and a
+  body of it proved against both (docs/adr/0170, the amendment for the first
+  seam written above another, item 2).
+
+  Below it is link_tx, imported as `link`, whose world counts the frames it
+  has handed the link. The operation send hands the link the one frame it is
+  given: when it answers sent, the bytes the link last sent are that frame and
+  the count is one more than it was; when it answers dropped, both are as they
+  were. A body that hands the link the frame twice leaves the bytes right and
+  moves the count by two, which the second postcondition alone refuses. Its
+  frame is bounded by frame_max, the name the frame below is bounded by.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="sender">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="send" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[frame_max=64]"/>
+    <sce:require cond="world.link.open"/>
+    <sce:ensure cond="result === tx_result.sent ? world.link.world.sent === frame : world.link.world.sent === old(world.link.world.sent)"/>
+    <sce:ensure cond="result === tx_result.sent ? world.link.world.frames === old(world.link.world.frames) + 1 : world.link.world.frames === old(world.link.world.frames)"/>
+  </sce:operation>
+</scxml>

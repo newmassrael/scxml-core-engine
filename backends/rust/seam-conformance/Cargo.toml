@@ -9,15 +9,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "A seam a statechart calls and a body of it, proved (docs/adr/0170, the amendment of order step 6): the seam documents/stock.scxml generated into src/generated, the body that implements it, which docs/formal/seams.json declares and `sce-codegen formal seams` proves, and the statechart documents/shop.scxml that calls it, which sce-rust-tests runs over it."
+description = "A seam a statechart calls and a body of it, proved (docs/adr/0170, the amendment of order step 6): the seam documents/stock.scxml generated into src/generated, the body that implements it, which docs/formal/seams.json declares and `sce-codegen formal seams` proves, and the statechart documents/shop.scxml that calls it, which sce-rust-tests runs over it; and the seam documents/sender.scxml above the standard library's link_tx, with the body of it proved over the seam below."
 publish = false
 
 [lib]
 name = "sce_seam_conformance"
 path = "src/lib.rs"
 
-# No dependencies: the seam's types are integers, so its generated unit names no
-# crate, and `formal seams` compiles the crate under Kani with nothing else.
+[dependencies]
+# The byte strings of the seams `sender` and `link_tx` (`SenderBytes64`,
+# `LinkTxBytes64`, an Inline `SceBytes`), which their generated units and the
+# harness `formal seams` writes name by this crate's own name. No allocator:
+# an Inline collection holds its bound in the value.
+sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 
 [lints]
 workspace = true

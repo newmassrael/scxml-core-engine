@@ -17,9 +17,19 @@
 //! generates its machine beside this crate's unit of the seam
 //! (tools/codegen/trees/rust-integration.toml) and runs it over the proved
 //! body, through the checked caller the unit generates.
+//!
+//! The seam `documents/sender.scxml` is written above the standard library's
+//! `link_tx` (docs/adr/0170, the amendment for the first seam written above
+//! another): its operation `send` hands the link one frame and promises that
+//! the link's count of the frames it has sent moves by exactly that one. Its
+//! unit is generated into [`generated`] beside the units of `link_tx` and of
+//! the enumerations both import, and the body this crate gives,
+//! [`sender_bodies::RelaySender`], is declared and proved as `ShelfStock` is,
+//! over a stub of the seam below that answers within its contract.
 
 #![no_std]
 
 pub mod generated;
 
+pub mod sender_bodies;
 pub mod stock_bodies;
