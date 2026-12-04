@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9c3e9e2c19cc1bced42cc903fc23c0bf9bfe0c76748601f91dfd6d1307f88155
+// source-hash: 8696fd319569605d5d5c0ad6f6807f2df38e5a90a1d12f66104e584f8118375f
 // source: link_tx.scxml
-#![doc = "SCE-MAP: link_tx.scxml:17 :: _forge_body"]
-// SCE-MAP: link_tx.scxml:17 :: _forge_body
+#![doc = "SCE-MAP: link_tx.scxml:22 :: _forge_body"]
+// SCE-MAP: link_tx.scxml:22 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="seam")
 // Runtime: none
@@ -19,7 +19,8 @@ pub type LinkTxBytes64 = ::sce_portable_bytes::SceBytes<64, ::sce_portable_bytes
 /// assume. A deployment implements it by an adapter to its stack, below the seam.
 ///
 /// The world state its contracts read:
-/// - `sent`, `bytes[64]`, initially empty.
+/// - `sent`, `bytes[frame_max=64]`, initially empty.
+/// - `frames`, `uint64`, initially `0`.
 pub trait LinkTxWorld {
     /// The handle `frame_buffer`: a value the world gives and takes back.
     /// An implementation, generic over its world, knows it by its name alone, so it neither copies, nor makes, nor computes with one.
@@ -28,6 +29,7 @@ pub trait LinkTxWorld {
     /// The world call `transmit`.
     ///
     /// Ensures `result === tx_result.sent ? sent === bytes : sent === old(sent)`.
+    /// Ensures `result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)`.
     fn transmit(&mut self, bytes: &LinkTxBytes64) -> tx_result::TxResult;
 }
 
@@ -46,6 +48,7 @@ pub trait LinkTx<W: LinkTxWorld>: Sized {
     /// Requires `open`.
     ///
     /// Ensures `result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)`.
+    /// Ensures `result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)`.
     fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> tx_result::TxResult;
 }
 
