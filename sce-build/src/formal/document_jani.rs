@@ -54,7 +54,7 @@ use serde_json::{json, Map, Value as Json};
 use super::document_flat::{ACTIVE, RECORDED};
 use super::document_index::Doc;
 use super::document_model::{
-    self, state_field, Arithmetic, Capacities, Comparison, ModelTables, Term, Ty,
+    self, state_field, Arithmetic, Capacities, Comparison, Held, ModelTables, Term, Ty,
 };
 use super::tla_value::{State, Value};
 use super::FormalError;
@@ -1086,6 +1086,39 @@ fn ascii(text: &str) -> String {
     out
 }
 
+/// Why a `sce-static` document, whose `<data>` hold the kinds `typed` names,
+/// has no second encoding (docs/adr/0156, D17). The encoding holds a bounded
+/// integer of its width's range, a boolean and an enum as the position of its
+/// variant; a `uint64`, whose range passes a signed 64-bit integer, is
+/// refused by the name of its kind until an amendment of ADR 0119 writes it.
+/// A document whose data it would hold is refused for its computations, each
+/// checked at its width (`docs/formal/Checked.tla`), which the encoding
+/// writes at a step of its own.
+fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
+    let unheld: Vec<String> = typed
+        .iter()
+        .filter_map(|(data, held)| match held {
+            Held::Integer(width) if width.bits == 64 && !width.signed => Some(format!(
+                "the <data> `{data}`: a uint64, whose range passes a signed 64-bit integer, \
+                 which no variable of the second encoding holds until an amendment of ADR 0119 \
+                 (docs/adr/0156, D17)"
+            )),
+            Held::Integer(_) | Held::Boolean | Held::Enum { .. } => None,
+        })
+        .collect();
+    if unheld.is_empty() {
+        vec![CHECKED_COMPUTATIONS.to_string()]
+    } else {
+        unheld
+    }
+}
+
+/// Why a `sce-static` document whose data the second encoding would hold has
+/// none yet: its computations, each checked at its width.
+const CHECKED_COMPUTATIONS: &str = "the document: the computations of a sce-static document, \
+     each checked at its width (docs/formal/Checked.tla), which the second encoding writes at \
+     a step of its own (docs/adr/0156, D17)";
+
 /// The JANI model of `model`, read from `document`, in `environment`: the
 /// tables are the TLA+ module's, written by `super::document_model::write`
 /// with `options`, and a document it refuses is refused here with the same
@@ -1110,6 +1143,12 @@ pub fn write(
     }
     let written = document_model::write(model, document, options)?;
     let tables = &written.tables;
+    if let Some(typed) = &tables.typed {
+        return Err(FormalError::NoTranslation {
+            document: document.to_string(),
+            refusals: typed_refusals(typed),
+        });
+    }
     let mut variables = Vec::with_capacity(tables.data.len());
     for (data, ty, initial) in &tables.data {
         let Some(type_name) = jani_type(*ty) else {
@@ -1613,5 +1652,67 @@ mod tests {
         assert_eq!(jani_type(Ty::Int), Some("int"));
         assert_eq!(jani_type(Ty::Bool), Some("bool"));
         assert_eq!(jani_type(Ty::Name), None);
+    }
+
+    /// A `sce-static` document of two uint64 data and a uint32 counter.
+    const STATIC_COUNTER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <datamodel>
+            <data id="heard" sce:type="uint64" expr="0"/>
+            <data id="armed" sce:type="uint64" expr="0"/>
+            <data id="count" sce:type="uint32" expr="0"/>
+        </datamodel>
+        <state id="a">
+            <transition event="hear" type="internal">
+                <assign location="heard" expr="heard + 1"/>
+                <assign location="count" expr="count + 1"/>
+            </transition>
+            <transition event="arm" cond="heard !== armed" type="internal">
+                <assign location="armed" expr="heard"/>
+            </transition>
+        </state>
+    </scxml>"#;
+
+    /// The refusals of the document `text`, which the second encoding refuses.
+    fn jani_refusals(text: &str) -> Vec<String> {
+        match write(
+            &model_of(text),
+            "doc.scxml",
+            document_model::Options::default(),
+            &Environment::default(),
+        ) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the document refused, got {other:?}"),
+        }
+    }
+
+    /// docs/adr/0156, D17: no variable of the second encoding holds a uint64,
+    /// so a `sce-static` document that declares one is refused naming each,
+    /// in the order they are bound. Turns red if a uint64 is given a variable
+    /// whose range it passes, or one is left unnamed.
+    #[test]
+    fn a_uint64_is_refused_by_name_by_the_second_encoding() {
+        let uint64 = |data: &str| {
+            format!(
+                "the <data> `{data}`: a uint64, whose range passes a signed 64-bit integer, \
+                 which no variable of the second encoding holds until an amendment of ADR 0119 \
+                 (docs/adr/0156, D17)"
+            )
+        };
+        assert_eq!(
+            jani_refusals(STATIC_COUNTER),
+            [uint64("heard"), uint64("armed")]
+        );
+    }
+
+    /// docs/adr/0156, D17: a `sce-static` document whose every datum a
+    /// variable of the second encoding would hold is refused for its
+    /// computations, each checked at its width, which the second encoding
+    /// writes at a step of its own. Turns red if such a document is written
+    /// with its computations unchecked.
+    #[test]
+    fn a_sce_static_document_waits_for_its_checked_computations_in_the_second_encoding() {
+        let narrow = STATIC_COUNTER.replace("sce:type=\"uint64\"", "sce:type=\"uint32\"");
+        assert_eq!(jani_refusals(&narrow), [CHECKED_COMPUTATIONS]);
     }
 }

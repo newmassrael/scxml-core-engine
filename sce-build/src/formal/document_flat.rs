@@ -1373,13 +1373,22 @@ impl<'a> Flat<'a> {
         ))
     }
 
-    /// The body of `StartFrom(m)`: running, then the document's initial
-    /// transition entered. Every `<data>` is bound early from the value
-    /// written, so no block binds one (`BindData` is `NoContent`).
+    /// The body of `StartFrom(m)`: running, every `<data>` bound early, then
+    /// the document's initial transition entered. A datamodel that starts as
+    /// each value written has no block that binds it (`BindData` is
+    /// `NoContent`); a `sce-static` document's block computes each value
+    /// (`ModelTables::bind`), and runs as AppendixD.tla's `RunBlock` runs it.
     fn start(&self) -> String {
         let doc = self.doc;
         let mut lets = Lets::new("st_");
-        let begun = lets.define("b", "[m EXCEPT !.phase = \"loop\"]".to_string());
+        let running = lets.define("b", "[m EXCEPT !.phase = \"loop\"]".to_string());
+        let begun = match &doc.tables.bind {
+            Some(block) => lets.define(
+                "bound",
+                format!("RunBlock({}, {running})", tla_string(block)),
+            ),
+            None => running,
+        };
         let first = doc.initial_of.get(&doc.root).copied().unwrap_or(0);
         let entry = self.entry(&[(TRUE, first)], "m.hist", &mut lets);
         let (entered, sequence) = self.enter_chain(&mut lets, &begun, &entry);

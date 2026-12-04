@@ -13,10 +13,11 @@
 //! Appendix D's.
 //!
 //! An event is a variant of Variants.tla: its tag is its name written as an
-//! identifier (`event_tag`) and its value the data it carries, `UNIT` where
-//! it carries none, as every event of the documents translated here does. The
-//! module's table of names (`DocEventName`) gives the tokens of each event's
-//! name, which Appendix D's `NameMatch` reads.
+//! identifier (`event_tag`) and its value the data it carries: the record of
+//! the fields its schema declares for a `sce-static` document's event, and
+//! `UNIT` for an event that carries none. The module's table of names
+//! (`DocEventName`) gives the tokens of each event's name, which Appendix D's
+//! `NameMatch` reads.
 //!
 //! The tables are the ones the generated code is printed from
 //! ([`DocumentTables::of`]), in the code's numbering: row `r` of
@@ -25,7 +26,9 @@
 //! between them (D8). Each condition and each block of executable content is
 //! written as the operator Appendix D takes it as (`Guard`, `Execute`), over
 //! a finite domain: the integers and the booleans a document's `<data>` start
-//! as.
+//! as, and for a `sce-static` document the values of the kinds its `<data>`
+//! declare, each expression the computation every lane's judge types, which
+//! answers its value, its failure or `Beyond` (`super::static_terms`).
 //!
 //! What has no translation into that domain is refused by name, every such
 //! construct of the document at once, and the document then has no model:
@@ -40,10 +43,16 @@ use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::model::{Action, Datamodel, SCXMLModel, Variable};
+use crate::forge::model::SceType;
+use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
+use crate::forge::types::InferredType;
+use crate::model::{Action, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
 use super::document_flat;
+use super::static_terms::{
+    self, At, Computation, Operation, Payload, Printed, Printer, Reading, Unheld, Untranslated,
+};
 use super::FormalError;
 
 /// The module every document's model instantiates: Appendix D, once.
@@ -262,7 +271,8 @@ impl DocumentModel {
 /// action or an expression it has no translation for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Construct {
-    /// A data model whose expressions have no translation here (`sce-static`).
+    /// A data model other than `null`, `ecmascript` and `sce-static`, whose
+    /// expressions have no translation here.
     Datamodel(&'static str),
     /// `binding="late"`: the model binds every `<data>` when it starts.
     LateBinding,
@@ -299,6 +309,14 @@ pub enum Construct {
     /// name (docs/adr/0156, D17): its completion arrives with no value the
     /// model could give it.
     HostAnswer(String),
+    /// An event made with no value for a field its schema declares, by its
+    /// name: a `<raise>`, which carries no data, or a `<send>` that names no
+    /// pair of the field (docs/adr/0156, D17).
+    UnsetField(String),
+    /// An event the environment gives that carries the data its schema
+    /// declares, by its name: the exploration names the values of its fields
+    /// (docs/adr/0115, D15), which no translation reads yet.
+    OutsideData(String),
     /// A state id holding a `.`: Appendix D names a done event by the id as
     /// one token, and a descriptor of it would be split into several.
     DottedStateId(String),
@@ -394,6 +412,17 @@ impl fmt::Display for Construct {
                 f,
                 "the host-run <invoke> `{id}` completes with data the exploration does not \
                  name (docs/adr/0156, D17)"
+            ),
+            Construct::UnsetField(event) => write!(
+                f,
+                "the event `{event}` is made with no value for a field its schema declares, \
+                 and the model gives that field none (docs/adr/0156, D17)"
+            ),
+            Construct::OutsideData(event) => write!(
+                f,
+                "the event `{event}` comes from outside carrying the data its schema declares, \
+                 whose values the exploration names (docs/adr/0115, D15) and no translation \
+                 reads yet"
             ),
             Construct::DottedStateId(id) => write!(
                 f,
@@ -551,6 +580,16 @@ pub(super) fn write_with_facts(
     writer.module_name(module);
     for name in options.events {
         writer.named_event("the events the environment gives", name);
+        if writer
+            .statics
+            .as_ref()
+            .is_some_and(|statics| statics.payloads.contains_key(name.as_str()))
+        {
+            writer.refuse(
+                "the events the environment gives",
+                Construct::OutsideData(name.to_string()),
+            );
+        }
     }
     let (text, flat) = writer.module(module, document, options.w3c_verdict, options.slots);
     if writer.refusals.is_empty() {
@@ -649,6 +688,135 @@ impl Ty {
             Ty::Int => "an integer",
             Ty::Bool => "a boolean",
             Ty::Name => "an event name",
+        }
+    }
+}
+
+/// The width of an integer type, as `docs/formal/Values.tla` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Width {
+    pub signed: bool,
+    pub bits: u8,
+}
+
+impl Width {
+    /// The width of a scalar type, or none for a type that is no integer.
+    pub fn of_scalar(ty: &SceType) -> Option<Self> {
+        let (signed, bits) = match ty {
+            SceType::Uint8 => (false, 8),
+            SceType::Uint16 => (false, 16),
+            SceType::Uint32 => (false, 32),
+            SceType::Uint64 => (false, 64),
+            SceType::Int8 => (true, 8),
+            SceType::Int16 => (true, 16),
+            SceType::Int32 => (true, 32),
+            SceType::Int64 => (true, 64),
+            _ => return None,
+        };
+        Some(Self { signed, bits })
+    }
+
+    /// The width an expression's node is typed at, or none for a node of no
+    /// integer type.
+    pub fn of_inferred(ty: InferredType) -> Option<Self> {
+        match ty {
+            InferredType::Int { signed, bits } => Some(Self { signed, bits }),
+            _ => None,
+        }
+    }
+
+    /// The width as `Values.tla` names it: `"uint8"` to `"int64"`.
+    pub fn name(self) -> &'static str {
+        match (self.signed, self.bits) {
+            (true, 8) => "int8",
+            (true, 16) => "int16",
+            (true, 32) => "int32",
+            (true, _) => "int64",
+            (false, 8) => "uint8",
+            (false, 16) => "uint16",
+            (false, 32) => "uint32",
+            (false, _) => "uint64",
+        }
+    }
+
+    /// The type an expression reads a value of this width as.
+    pub fn inferred(self) -> InferredType {
+        InferredType::Int {
+            signed: self.signed,
+            bits: self.bits,
+        }
+    }
+}
+
+/// What a value of the model holds, by kind (docs/adr/0156, D17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Held {
+    /// An integer of the width, as the mathematical integer it is.
+    Integer(Width),
+    Boolean,
+    /// A value of the enum the import `alias` names, as its variant's name:
+    /// each variant by its name and the integer it is carried as, in the
+    /// declared order.
+    Enum {
+        alias: String,
+        variants: Vec<(String, i128)>,
+    },
+}
+
+impl Held {
+    /// The type of a value of this kind, as Snowcat writes it.
+    pub fn snowcat(&self) -> &'static str {
+        match self {
+            Held::Integer(_) => "Int",
+            Held::Boolean => "Bool",
+            Held::Enum { .. } => "Str",
+        }
+    }
+
+    /// The kind in words, as a refusal names it.
+    pub fn word(&self) -> String {
+        match self {
+            Held::Integer(width) => width.name().to_string(),
+            Held::Boolean => "bool".to_string(),
+            Held::Enum { alias, .. } => format!("value of the enum `{alias}`"),
+        }
+    }
+
+    /// The predicate of a value of this kind, of the value `value` writes: the
+    /// kind's part of the document's type invariant.
+    pub fn predicate(&self, value: &str) -> String {
+        match self {
+            Held::Integer(width) => format!("InWidth({}, {value})", tla_string(width.name())),
+            Held::Boolean => format!("{value} \\in BOOLEAN"),
+            Held::Enum { variants, .. } => {
+                let names: Vec<String> =
+                    variants.iter().map(|(name, _)| tla_string(name)).collect();
+                format!("{value} \\in {{{}}}", names.join(", "))
+            }
+        }
+    }
+
+    /// A value of this kind, which a datamodel holds before its `<data>` are
+    /// bound and an event's data where it is read under another event's name:
+    /// read by no step, since binding writes every field first.
+    pub fn start(&self) -> String {
+        match self {
+            Held::Integer(_) => "0".to_string(),
+            Held::Boolean => "FALSE".to_string(),
+            Held::Enum { variants, .. } => variants
+                .first()
+                .map_or_else(|| tla_string(""), |(name, _)| tla_string(name)),
+        }
+    }
+
+    /// The type a value stored in a place of this kind is judged against, or
+    /// none for an enum, which the expression language types through its
+    /// import.
+    pub fn inferred(&self) -> Option<InferredType> {
+        match self {
+            Held::Integer(width) => Some(width.inferred()),
+            Held::Boolean => Some(InferredType::Bool),
+            Held::Enum { .. } => None,
         }
     }
 }
@@ -903,27 +1071,63 @@ pub struct Call {
     pub name: String,
 }
 
-/// Why an argument of a host call that would translate is refused: its
-/// translation is ADR 0156 D17's `sce-static` step, the one data model whose
-/// documents may write such an argument.
-const HOST_ARGUMENT: &str =
-    "an argument of a host call, translated with ADR 0156 D17's sce-static step";
+/// Why an argument of a host call that would translate is refused outside the
+/// `sce-static` data model: only a document of that data model writes one, and
+/// its model translates it (docs/adr/0156, D17).
+const HOST_ARGUMENT: &str = "an argument of a host call, which only a document of the \
+     sce-static data model writes and its model translates (docs/adr/0156, D17)";
 
 /// Why an input (`sce:direction="in"`, docs/adr/0172, D1) is refused, at its
-/// `<data>` and at every read of it: the model chooses its value anew as each
-/// turn opens (D6), and an input is declared only in a `sce-static` document,
-/// whose values ADR 0156 D17's step translates. The model refuses that
-/// document whole and names the input beside it, so no refusal of its own (no
-/// `Construct` variant) is needed.
-const INPUT: &str = "a value of the host's, which the model chooses anew as each turn opens \
-     (docs/adr/0172, D6) after ADR 0156 D17's sce-static step";
+/// `<data>` and at every read of it: a model chooses its value anew as each
+/// turn opens (D6), a choice no translation writes yet.
+const INPUT: &str = "a value of the host's, which a model chooses anew as each turn opens \
+     (docs/adr/0172, D6), a choice no translation writes yet";
 
 /// Why a read of the turn's instant, `_x.now_ms` (docs/adr/0172, D3), is
 /// refused in a `sce-static` document, the one data model that declares it:
-/// as [`INPUT`], the model chooses it as each turn opens, never below the
+/// as [`INPUT`], a model chooses it as each turn opens, never below the
 /// last (D6).
-const INSTANT: &str = "the turn's instant, which the model chooses as each turn opens, never \
-     below the last (docs/adr/0172, D6), after ADR 0156 D17's sce-static step";
+const INSTANT: &str = "the turn's instant, which a model chooses as each turn opens, never \
+     below the last (docs/adr/0172, D6), a choice no translation writes yet";
+
+/// Why a `<data>` the deployment supplies (`sce:from="deployment"`,
+/// docs/adr/0109, D12) is refused: it holds a value of its type from the
+/// start that no document writes, which a model would choose, a choice no
+/// translation writes yet.
+const DEPLOYED: &str = "a value the deployment supplies (docs/adr/0109, D12), which a model \
+     would choose when the session starts, a choice no translation writes yet";
+
+/// The name of the block that binds every `<data>` of a `sce-static`
+/// document when the session starts (`DocBindData`): no state's id, and no
+/// name a handler's or a transition's block is written by.
+const BIND_BLOCK: &str = "datamodel";
+
+/// The event a statement or a condition that fails raises, on the internal
+/// queue, where the document declares it (Effects.tla's `Failed`).
+const ERROR_EXECUTION: &str = "error.execution";
+
+/// The target that names the session's internal queue.
+const INTERNAL_TARGET: &str = "#_internal";
+
+/// Why a pair of a `<send>`'s data is refused where its event's schema
+/// declares no field of its name, or the event has no schema of fields.
+const NO_SCHEMA_FIELD: &str =
+    "a <param> or a name of its namelist its event's schema declares no field for";
+
+/// Why a `<send>` is refused whose event's schema declares a field of a
+/// kind no translation writes.
+const UNHELD_DATA: &str =
+    "data of a kind whose form (docs/adr/0156, D17) no translation writes yet";
+
+/// How [`Writer::composed`] composes a statement onto the ones before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Composition {
+    /// The statements of one block: one that fails ends the block
+    /// (Effects.tla's `FailureEndsBlock`).
+    Block,
+    /// Each runs whatever the ones before it did, as each `<data>` is bound.
+    EachAlone,
+}
 
 /// What a block of executable content does, as Appendix D's `Effect` holds
 /// it: the datamodel after it, the events it makes, each event the sequence
@@ -975,6 +1179,21 @@ pub struct ModelTables {
     pub events: Vec<String>,
     /// The most events each queue of the flat module holds.
     pub capacities: Capacities,
+    /// `DocBindData`: the block that binds every `<data>` when the session
+    /// starts, where one computes a value (a `sce-static` document's), and
+    /// none where the datamodel starts as `DocData0` writes it.
+    pub bind: Option<String>,
+    /// The kind of each `<data>` of a `sce-static` document, in the order they
+    /// are bound, whose blocks and conditions are written as the computations
+    /// of `docs/formal/Checked.tla` (docs/adr/0156, D17) and not as the terms
+    /// of `data`, `guards` and `blocks`, which it leaves empty; none for a
+    /// document of another data model.
+    pub typed: Option<Vec<(String, Held)>>,
+    /// Each integer literal the module writes that TLC cannot hold, past a
+    /// signed 32-bit integer's range: TLC refuses such a numeral where it reads
+    /// the module, so a run of TLC is refused by its name, and Apalache reads
+    /// it whole (docs/adr/0156, D17).
+    pub past_tlc: Vec<i128>,
 }
 
 /// The most events a queue of a document holds (docs/adr/0156, D17),
@@ -1101,6 +1320,134 @@ struct TableText {
 /// The largest integer TLC holds, which a literal of the model may not pass.
 const LARGEST_INTEGER: u64 = i32::MAX as u64;
 
+/// A `sce-static` document as its model reads it (docs/adr/0156, D17): the
+/// scope every lane types its expressions in and its enums, the kind each
+/// `<data>` holds, and the kinds of the data of each event whose schema
+/// declares fields.
+struct StaticData {
+    scope: StaticScope,
+    enums: Vec<StaticEnum>,
+    /// Each `<data>` the model holds, by id, with its kind.
+    held: BTreeMap<String, Held>,
+    /// The ids of `held` in the order they are bound.
+    order: Vec<String>,
+    /// Each `<data>` declared with no form the model holds, refused where it
+    /// is declared.
+    unheld: BTreeSet<String>,
+    /// The id of every state.
+    states: BTreeSet<String>,
+    /// Each event whose schema declares fields, by its name: the kind of each
+    /// field in the schema's order, or none where a field has no form the
+    /// model holds or a name no record of TLA+ holds.
+    payloads: BTreeMap<String, Option<Vec<(String, Held)>>>,
+}
+
+impl StaticData {
+    /// `model` as its model reads it, or none for a document of another data
+    /// model.
+    fn of(model: &SCXMLModel) -> Option<Self> {
+        let scope = StaticScope::of(model)?;
+        let enums = StaticEnum::from_imports(&model.imported_enums, |alias, _| {
+            StaticEnumSpelling::unlowered(alias)
+        });
+        let payloads = model
+            .imported_event_schemas
+            .iter()
+            .filter(|(_, schema)| !schema.fields.is_empty())
+            .map(|(event, schema)| {
+                let fields: Option<Vec<(String, Held)>> = schema
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let held = static_terms::held(&field.sce_type, &model.imported_enums).ok();
+                        held.filter(|_| is_tla_identifier(&field.id))
+                            .map(|held| (field.id.clone(), held))
+                    })
+                    .collect();
+                (event.clone(), fields)
+            })
+            .collect();
+        Some(Self {
+            scope,
+            enums,
+            held: BTreeMap::new(),
+            order: Vec::new(),
+            unheld: BTreeSet::new(),
+            states: model.states.keys().cloned().collect(),
+            payloads,
+        })
+    }
+
+    /// The type of the data of the event `name`, as Snowcat writes it: the
+    /// record of its schema's fields, or `UNIT` for an event that carries
+    /// none.
+    fn event_data(&self, name: &str) -> String {
+        match self.payloads.get(name) {
+            Some(Some(fields)) => {
+                let typed: Vec<String> = fields
+                    .iter()
+                    .map(|(field, held)| format!("{field}: {}", held.snowcat()))
+                    .collect();
+                format!("{{{}}}", typed.join(", "))
+            }
+            _ => "UNIT".to_string(),
+        }
+    }
+}
+
+/// How a block reads the data of the event `name`, whose schema's fields are
+/// `fields`: the record the event carries where it is of that name, and a
+/// record of the same fields, read by no step, where it is not (Variants.tla's
+/// `VariantGetOrElse`), so a condition evaluated under another event is
+/// typed and total.
+fn payload_record(name: &str, fields: &[(String, Held)]) -> String {
+    let otherwise: Vec<String> = fields
+        .iter()
+        .map(|(field, held)| format!("{field} |-> {}", held.start()))
+        .collect();
+    format!(
+        "VariantGetOrElse({}, event, [{}])",
+        tla_string(&event_tag(name)),
+        otherwise.join(", ")
+    )
+}
+
+/// The queue a `<send>` puts its event on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Queue {
+    /// `#_internal`, the internal queue.
+    Internal,
+    /// The session's own external queue, at once.
+    External,
+    /// The session's own external queue, after a delay.
+    Later,
+}
+
+impl Queue {
+    /// The operator of `Effects.tla` that puts an event on it.
+    fn operator(self) -> &'static str {
+        match self {
+            Queue::Internal => "Raised",
+            Queue::External => "Sent",
+            Queue::Later => "SentLater",
+        }
+    }
+}
+
+/// A condition's key with every character outside printable ASCII written as
+/// its code point, so the TLA+ string the rows name it by holds it.
+fn spelled_key(text: &str) -> String {
+    let mut spelled = String::with_capacity(text.len());
+    for c in text.chars() {
+        if (' '..='~').contains(&c) {
+            spelled.push(c);
+        } else {
+            spelled.push_str(&format!("<U+{:04X}>", u32::from(c)));
+        }
+    }
+    spelled
+}
+
 /// Collects the operators of the module and every refusal met on the way.
 struct Writer<'m> {
     model: &'m SCXMLModel,
@@ -1111,8 +1458,8 @@ struct Writer<'m> {
     /// Each input's id (`sce:direction="in"`), which the model holds no
     /// value of: its `<data>` and every read of it are refused ([`INPUT`]).
     inputs: Vec<String>,
-    /// Each condition's key and its translation, in the order the rows name
-    /// them.
+    /// Each condition's key and the arm of `DocGuard` that answers it
+    /// (Effects.tla's `Holds` or `Tested`), in the order the rows name them.
     guards: Vec<(String, String)>,
     /// Each block's name and its `Effect`, in the order the module names them.
     blocks: Vec<(String, String)>,
@@ -1135,6 +1482,16 @@ struct Writer<'m> {
     assigned: usize,
     /// The tables and operators as values, gathered as the text is written.
     values: ModelTables,
+    /// A `sce-static` document as its model reads it; none for a document of
+    /// another data model.
+    statics: Option<StaticData>,
+    /// The names a `sce-static` condition or block defines (an answer bound
+    /// by a `LET`, a datamodel or a value bound by a `LAMBDA`), numbered
+    /// across the module as `assigned` is.
+    fresh: usize,
+    /// The arguments of each call of the host a `sce-static` block makes with
+    /// arguments, each by its name with its type as Snowcat writes it.
+    call_arguments: BTreeMap<String, Vec<(String, &'static str)>>,
 }
 
 impl<'m> Writer<'m> {
@@ -1154,6 +1511,9 @@ impl<'m> Writer<'m> {
             prefix: prefix.to_string(),
             assigned: 0,
             values: ModelTables::default(),
+            statics: StaticData::of(model),
+            fresh: 0,
+            call_arguments: BTreeMap::new(),
         }
     }
 
@@ -1234,12 +1594,6 @@ impl<'m> Writer<'m> {
     /// does not run.
     fn whole_document(&mut self) {
         let model = self.model;
-        if model.datamodel == Datamodel::SceStatic {
-            self.refuse(
-                "the document",
-                Construct::Datamodel(Datamodel::SceStatic.as_str()),
-            );
-        }
         if model.binding == "late" {
             self.refuse("the document", Construct::LateBinding);
         }
@@ -1313,8 +1667,12 @@ impl<'m> Writer<'m> {
     }
 
     /// The document's `<data>` of every `<datamodel>` ([`Self::bound`]), each
-    /// with the type of the literal it starts as, and `DocData0`.
+    /// with the type of the literal it starts as, and `DocData0`; a
+    /// `sce-static` document's by [`Self::static_data`].
     fn data(&mut self) -> String {
+        if self.statics.is_some() {
+            return self.static_data();
+        }
         let mut fields = Vec::new();
         for variable in self.bound() {
             let place = format!("the <data> `{}`", variable.id);
@@ -1401,7 +1759,6 @@ impl<'m> Writer<'m> {
         let mut scope = DataScope {
             variables: &self.variables,
             inputs: &self.inputs,
-            instant: self.model.datamodel == Datamodel::SceStatic,
             reads_data,
             integers: false,
         };
@@ -1411,8 +1768,13 @@ impl<'m> Writer<'m> {
     }
 
     /// The key of `cond` in `DocGuard`, its translation recorded once, or
-    /// none for a transition with none (`NoCond`).
-    fn condition(&mut self, place: &str, cond: &str) -> Option<String> {
+    /// none for a transition with none (`NoCond`). `trigger` is the event of
+    /// the transition it stands on, whose data a `sce-static` condition may
+    /// read ([`Self::static_condition`]).
+    fn condition(&mut self, place: &str, cond: &str, trigger: Option<&str>) -> Option<String> {
+        if self.statics.is_some() {
+            return self.static_condition(place, cond, trigger);
+        }
         let key = cond.split_whitespace().collect::<Vec<_>>().join(" ");
         if key.is_empty() {
             return None;
@@ -1424,7 +1786,10 @@ impl<'m> Writer<'m> {
         if let Some(expr) = self.parsed(place, cond) {
             match self.expression(&expr, true) {
                 Ok(guard) if guard.ty == Ty::Bool => {
-                    self.guards.push((key.clone(), guard.term.tla("data").text));
+                    self.guards.push((
+                        key.clone(),
+                        format!("Holds({})", guard.term.tla("data").text),
+                    ));
                     self.values.guards.insert(key.clone(), guard.term);
                 }
                 Ok(guard) => self.refuse(
@@ -1438,12 +1803,26 @@ impl<'m> Writer<'m> {
     }
 
     /// The name of the block `actions`, its `Effect` recorded, or none for
-    /// no actions (`NoContent`).
-    fn block(&mut self, place: &str, name: String, actions: &[&Action]) -> Option<String> {
+    /// no actions (`NoContent`). `trigger` is the event of the transition
+    /// it stands on, whose data a `sce-static` block may read; a
+    /// `sce-static` block is written by [`Self::static_block`], and its
+    /// value is no [`Effect`] of terms (`ModelTables::typed`).
+    fn block(
+        &mut self,
+        place: &str,
+        name: String,
+        actions: &[&Action],
+        trigger: Option<&str>,
+    ) -> Option<String> {
         if actions.is_empty() {
             return None;
         }
         self.string(place, &name);
+        if self.statics.is_some() {
+            let effect = self.static_block(place, actions, trigger, "data");
+            self.blocks.push((name.clone(), effect));
+            return Some(name);
+        }
         let (effect, value) = self.effect(place, actions);
         self.blocks.push((name.clone(), effect));
         self.values.blocks.entry(name.clone()).or_insert(value);
@@ -1625,46 +2004,11 @@ impl<'m> Writer<'m> {
     /// session's own external queue, by the SCXML Event I/O Processor, its
     /// event and delay written as literals and carrying no data.
     fn send(&mut self, place: &str, action: &Action) -> Option<(String, bool)> {
-        let parts: [(bool, &'static str); 12] = [
-            (
-                action.event.is_empty() && action.eventexpr.is_empty(),
-                "no event",
-            ),
-            (!action.eventexpr.is_empty(), "an eventexpr"),
-            (
-                !action.target.is_empty() || !action.targetexpr.is_empty(),
-                "a target",
-            ),
-            (
-                !(action.send_type.is_empty()
-                    || action.send_type
-                        == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE)
-                    || !action.typeexpr.is_empty(),
-                "a type other than the SCXML Event I/O Processor",
-            ),
-            (!action.delayexpr.is_empty(), "a delayexpr"),
-            (action.delay_invalid, "a delay that is no time"),
-            (!action.idlocation.is_empty(), "an idlocation"),
-            (!action.namelist.is_empty(), "a namelist"),
-            (!action.params.is_empty(), "a <param>"),
-            (
-                !action.content.trim().is_empty() || !action.contentexpr.is_empty(),
-                "a <content>",
-            ),
-            (!action.sendidexpr.is_empty(), "a sendidexpr"),
-            (
-                action.target_unsupported || action.send_type_unsupported,
-                "a target or a type no processor serves",
-            ),
-        ];
-        let mut refused = false;
-        for (present, part) in parts {
-            if present {
+        let refused = untranslated_send_parts(action, false);
+        if !refused.is_empty() {
+            for part in refused {
                 self.refuse(place, Construct::Send(part));
-                refused = true;
             }
-        }
-        if refused {
             return None;
         }
         Some((
@@ -1764,6 +2108,8 @@ impl<'m> Writer<'m> {
         // Before the head: the events and the calls the aliases name are
         // found while the tables are written.
         let tables = self.tables(DOCUMENT_PREFIX, &data0);
+        self.values.past_tlc.sort_unstable();
+        self.values.past_tlc.dedup();
         let flat_module = format!("{module}{FLAT_SUFFIX}");
         let flat = if self.refusals.is_empty() {
             self.values.capacities = Capacities::of(self.model).held_in(slots);
@@ -1852,7 +2198,23 @@ impl<'m> Writer<'m> {
     /// `$call`, a variant of every call of the host it makes (a string where
     /// it makes none, so the empty sequences of calls have a type).
     fn aliases(&self) -> String {
-        let data = if self.variables.is_empty() {
+        let data = if let Some(statics) = &self.statics {
+            let fields: Vec<String> = statics
+                .order
+                .iter()
+                .filter_map(|id| {
+                    statics
+                        .held
+                        .get(id)
+                        .map(|held| format!("{id}: {}", held.snowcat()))
+                })
+                .collect();
+            if fields.is_empty() {
+                "Str -> Int".to_string()
+            } else {
+                format!("{{{}}}", fields.join(", "))
+            }
+        } else if self.variables.is_empty() {
             "Str -> Int".to_string()
         } else {
             let fields: Vec<String> = self
@@ -1862,15 +2224,35 @@ impl<'m> Writer<'m> {
                 .collect();
             format!("{{{}}}", fields.join(", "))
         };
+        // A `sce-static` event carries the record of its schema's fields
+        // (docs/adr/0156, D17), and a call the record of its arguments.
         let events: Vec<String> = self
             .events
             .iter()
-            .map(|name| format!("{}(UNIT)", event_tag(name)))
+            .map(|name| {
+                let data = self
+                    .statics
+                    .as_ref()
+                    .map_or_else(|| "UNIT".to_string(), |statics| statics.event_data(name));
+                format!("{}({data})", event_tag(name))
+            })
             .collect();
         let calls: Vec<String> = self
             .calls
             .iter()
-            .map(|name| format!("{}(UNIT)", call_tag(name)))
+            .map(|name| {
+                let data = self.call_arguments.get(name).map_or_else(
+                    || "UNIT".to_string(),
+                    |arguments| {
+                        let typed: Vec<String> = arguments
+                            .iter()
+                            .map(|(argument, ty)| format!("{argument}: {ty}"))
+                            .collect();
+                        format!("{{{}}}", typed.join(", "))
+                    },
+                );
+                format!("{}({data})", call_tag(name))
+            })
             .collect();
         let variant = |alternatives: &[String], none: &str| {
             if alternatives.is_empty() {
@@ -2033,9 +2415,36 @@ impl<'m> Writer<'m> {
             &function("s", &states, &on_exit, "<<>>"),
         );
         define(&mut text, "Data0", "$data", data0);
-        // Early binding: every <data> is bound when the document starts. The model starts with each value written (`data0`), so no
-        // block binds one.
-        define(&mut text, "BindData", "Str", "NoContent");
+        // Early binding: every <data> is bound when the document starts. A
+        // model whose datamodel starts as each value written (`data0`) has no
+        // block that binds one; a `sce-static` document's computes each value
+        // in the block it names (`Writer::static_data`).
+        let bind = self
+            .values
+            .bind
+            .as_deref()
+            .map_or_else(|| "NoContent".to_string(), tla_string);
+        define(&mut text, "BindData", "Str", &bind);
+        if let Some(statics) = &self.statics {
+            // The kind of each <data>, as a predicate of the datamodel: the
+            // document's part of the type invariant (docs/adr/0156, D17).
+            let predicates: Vec<String> = statics
+                .order
+                .iter()
+                .filter_map(|id| {
+                    statics
+                        .held
+                        .get(id)
+                        .map(|held| held.predicate(&format!("d.{id}")))
+                })
+                .collect();
+            let holds = if predicates.is_empty() {
+                "TRUE".to_string()
+            } else {
+                predicates.join(" /\\ ")
+            };
+            define(&mut text, "DataOK(d)", "$data => Bool", &holds);
+        }
         define(
             &mut text,
             "EventTags",
@@ -2070,12 +2479,7 @@ impl<'m> Writer<'m> {
             let mut arms: Vec<(String, String)> = self
                 .guards
                 .iter()
-                .map(|(key, guard)| {
-                    (
-                        format!("cond = {}", tla_string(key)),
-                        format!("Holds({guard})"),
-                    )
-                })
+                .map(|(key, guard)| (format!("cond = {}", tla_string(key)), guard.clone()))
                 .collect();
             arms.push(("OTHER".to_string(), "Holds(FALSE)".to_string()));
             define(
@@ -2221,7 +2625,7 @@ impl<'m> Writer<'m> {
                 continue;
             }
             let place = format!("the <{kind}> of state `{id}`");
-            if let Some(name) = self.block(&place, format!("{kind} {id}"), &actions) {
+            if let Some(name) = self.block(&place, format!("{kind} {id}"), &actions, None) {
                 found.push((id.clone(), format!("<<{}>>", tla_string(&name))));
                 let handled = match handler {
                     Handler::Entry => &mut self.values.on_entry,
@@ -2289,9 +2693,12 @@ impl<'m> Writer<'m> {
                         .unwrap_or_else(|| format!("states.{id}.transitions[{index}]"));
                     let place = format!("transition {index} of state `{id}`");
                     let events = self.descriptors(&place, &transition.event);
-                    let cond = self.condition(&place, &transition.cond);
+                    // The event whose data `_event.data` is, as every lane
+                    // reads it: the one the transition names.
+                    let trigger = Some(transition.event.as_str()).filter(|event| !event.is_empty());
+                    let cond = self.condition(&place, &transition.cond, trigger);
                     let actions: Vec<&Action> = transition.actions.iter().collect();
-                    let content = self.block(&place, path, &actions);
+                    let content = self.block(&place, path, &actions, trigger);
                     let constructor = if row.internal {
                         "InternalTransition"
                     } else {
@@ -2318,7 +2725,7 @@ impl<'m> Writer<'m> {
                         .get(&id)
                         .map(|state| state.initial_transition_actions.iter().collect())
                         .unwrap_or_default();
-                    let content = self.block(&place, format!("initial {id}"), &actions);
+                    let content = self.block(&place, format!("initial {id}"), &actions, None);
                     rows.push(format!(
                         "Initial({}, {targets}, {})",
                         tla_string(&id),
@@ -2336,7 +2743,7 @@ impl<'m> Writer<'m> {
                         .get(&id)
                         .map(|info| info.default_actions.iter().collect())
                         .unwrap_or_default();
-                    let content = self.block(&place, format!("default {id}"), &actions);
+                    let content = self.block(&place, format!("default {id}"), &actions, None);
                     rows.push(format!(
                         "HistoryDefault({}, {targets}, {})",
                         tla_string(&id),
@@ -2354,6 +2761,709 @@ impl<'m> Writer<'m> {
             }
         }
         rows
+    }
+}
+
+/// The translation of a `sce-static` document's data, conditions and blocks
+/// (docs/adr/0156, D17): each expression the computation the data model's
+/// judge types ([`static_terms::computation`]), written as the answers of
+/// `docs/formal/Checked.tla`, and each block the composition of its
+/// statements' effects by `docs/formal/Effects.tla`.
+impl<'m> Writer<'m> {
+    /// The document's `<data>` of every `<datamodel>` ([`Self::bound`]) under
+    /// `sce-static`: `DocData0`, each field its kind's start value, and the
+    /// block that binds them when the session starts ([`BIND_BLOCK`]), which
+    /// computes each value written in document order. Each `<data>` is bound
+    /// whatever the one before it did: a `<data>` whose value fails is bound
+    /// empty, raising error.execution, and the next one is bound, so a failure
+    /// here leaves the field its start value and ends nothing.
+    fn static_data(&mut self) -> String {
+        let model = self.model;
+        self.integers = true;
+        let mut bindings: Vec<(&'m Variable, Held)> = Vec::new();
+        for variable in self.bound() {
+            let place = format!("the <data> `{}`", variable.id);
+            if !is_tla_identifier(&variable.id) {
+                self.refuse(place.clone(), Construct::Name(variable.id.clone()));
+            }
+            let refused = if variable.is_input() {
+                // docs/adr/0172, D1: an input has no value of the document's.
+                self.inputs.push(variable.id.clone());
+                Some(Construct::Data(INPUT))
+            } else if variable.from_deployment {
+                Some(Construct::Data(DEPLOYED))
+            } else if variable
+                .value_type
+                .as_ref()
+                .is_some_and(|ty| !ty.member_uses().is_empty())
+            {
+                // docs/adr/0164, D11: a tree, whatever it starts as.
+                Some(Construct::Inductive(variable.id.clone()))
+            } else {
+                match variable
+                    .value_type
+                    .as_ref()
+                    .map(|ty| static_terms::held(ty, &model.imported_enums))
+                {
+                    None => Some(Construct::Data(
+                        "no sce:type, which a sce-static document declares on every <data>",
+                    )),
+                    Some(Ok(held)) => {
+                        bindings.push((variable, held));
+                        None
+                    }
+                    Some(Err(Unheld::Real)) => Some(Construct::Real),
+                    Some(Err(Unheld::Decimal)) => Some(Construct::Decimal),
+                    Some(Err(Unheld::Inductive)) => Some(Construct::Inductive(variable.id.clone())),
+                    Some(Err(Unheld::Kind(why))) => Some(Construct::Data(why)),
+                }
+            };
+            if let Some(construct) = refused {
+                if let Some(statics) = self.statics.as_mut() {
+                    statics.unheld.insert(variable.id.clone());
+                }
+                self.refuse(place, construct);
+            }
+        }
+        if let Some(statics) = self.statics.as_mut() {
+            for (variable, held) in &bindings {
+                statics.held.insert(variable.id.clone(), held.clone());
+                statics.order.push(variable.id.clone());
+            }
+        }
+        for (variable, held) in &bindings {
+            // What a property reads of the data (`Facts`): its integers and
+            // its booleans.
+            match held {
+                Held::Integer(_) => self.variables.push((variable.id.clone(), Ty::Int)),
+                Held::Boolean => self.variables.push((variable.id.clone(), Ty::Bool)),
+                Held::Enum { .. } => {}
+            }
+        }
+        self.values.typed = Some(
+            bindings
+                .iter()
+                .map(|(variable, held)| (variable.id.clone(), held.clone()))
+                .collect(),
+        );
+        let bound = self.composed(
+            "data",
+            bindings.len(),
+            Composition::EachAlone,
+            |writer, at, d| {
+                let (variable, held) = &bindings[at];
+                let place = format!("the <data> `{}`", variable.id);
+                if !variable.src.is_empty() || !variable.content.trim().is_empty() {
+                    writer.refuse(
+                        place,
+                        Construct::Data("a value read from src or written as content"),
+                    );
+                    return None;
+                }
+                if variable.expr.trim().is_empty() {
+                    writer.refuse(
+                        place,
+                        Construct::Data("no value, which the model's data do not hold"),
+                    );
+                    return None;
+                }
+                let (value, _) = writer.computed(&place, &variable.expr, None, held.inferred())?;
+                Some(writer.stored(&variable.id, held, &value, None, d))
+            },
+        );
+        if let Some(effect) = bound {
+            self.blocks.push((BIND_BLOCK.to_string(), effect));
+            self.values.bind = Some(BIND_BLOCK.to_string());
+        }
+        let fields: Vec<String> = bindings
+            .iter()
+            .map(|(variable, held)| format!("{} |-> {}", variable.id, held.start()))
+            .collect();
+        if fields.is_empty() {
+            "[v \\in {} |-> 0]".to_string()
+        } else {
+            format!("[{}]", fields.join(", "))
+        }
+    }
+
+    /// The effects of `count` statements composed in order onto the datamodel
+    /// `data` (Effects.tla's `Then`): `statement` writes the one at its
+    /// index over the datamodel it is named, the one the statements before it
+    /// left. A statement refused (none) is left out. None where every one is.
+    fn composed(
+        &mut self,
+        data: &str,
+        count: usize,
+        composition: Composition,
+        mut statement: impl FnMut(&mut Self, usize, &str) -> Option<String>,
+    ) -> Option<String> {
+        let mut composed: Option<String> = None;
+        for at in 0..count {
+            composed = match composed.take() {
+                None => statement(self, at, data),
+                Some(before) => {
+                    let d = self.fresh_name("Then");
+                    match statement(self, at, &d) {
+                        Some(effect) => {
+                            let before = match composition {
+                                Composition::Block => before,
+                                Composition::EachAlone => {
+                                    format!("[{before} EXCEPT !.ended = FALSE]")
+                                }
+                            };
+                            Some(format!("Then({before}, LAMBDA {d}: {effect})"))
+                        }
+                        None => Some(before),
+                    }
+                }
+            };
+        }
+        composed
+    }
+
+    /// `text`, written at `place`, as what it computes, with the type of its
+    /// value as Snowcat writes it: typed in the scope every lane types it in
+    /// ([`StaticScope`]), with `_event.data` the record of the schema of the
+    /// event `trigger` where the expression stands on a transition of that
+    /// event, and judged against `expected` where the place its value lands in
+    /// declares a type. None, its refusal recorded, where it has no
+    /// computation.
+    fn computed(
+        &mut self,
+        place: &str,
+        text: &str,
+        trigger: Option<&str>,
+        expected: Option<InferredType>,
+    ) -> Option<(Computation, &'static str)> {
+        let model = self.model;
+        // What the computation reads is borrowed from the document's scope
+        // until the computation is made, and no longer.
+        let outcome = {
+            let statics = self.statics.as_ref()?;
+            let schema = trigger.and_then(|event| model.imported_event_schemas.get(event));
+            let paths = statics
+                .scope
+                .paths(schema.map(|schema| schema.name.as_str()));
+            let ctx = statics.scope.ctx(&paths, &statics.enums);
+            let typed = match expected {
+                Some(ty) => {
+                    crate::forge::expr::judged(text, &ctx, crate::forge::expr::Expected::Slot(ty))
+                }
+                None => crate::forge::expr::resolve(text, &ctx),
+            };
+            let fields: Option<(BTreeMap<String, Held>, String)> =
+                trigger.and_then(|event| match statics.payloads.get(event) {
+                    Some(Some(fields)) => Some((
+                        fields.iter().cloned().collect(),
+                        payload_record(event, fields),
+                    )),
+                    _ => None,
+                });
+            typed
+                .map_err(|refusal| Untranslated::Why(refusal.to_string()))
+                .and_then(|tree| {
+                    let reading = Reading {
+                        variables: &statics.held,
+                        unheld: &statics.unheld,
+                        inputs: &self.inputs,
+                        payload: fields.as_ref().map(|(fields, record)| Payload {
+                            fields,
+                            record: record.as_str(),
+                        }),
+                        states: &statics.states,
+                        enums: &model.imported_enums,
+                    };
+                    static_terms::computation(&tree, &reading).map(|computation| {
+                        let ty = computation.snowcat(&reading);
+                        (computation, ty)
+                    })
+                })
+        };
+        match outcome {
+            Ok((computation, ty)) => {
+                computation.literals_past_tlc(&mut self.values.past_tlc);
+                Some((computation, ty))
+            }
+            Err(untranslated) => {
+                let construct = match untranslated {
+                    Untranslated::Real => Construct::Real,
+                    Untranslated::Input(id) => {
+                        expression_refusal(text, format!("`{id}` is an input, {INPUT}"))
+                    }
+                    Untranslated::Instant => expression_refusal(
+                        text,
+                        format!("`{}` is {INSTANT}", crate::forge::expr::TURN_INSTANT),
+                    ),
+                    Untranslated::Why(why) => expression_refusal(text, why),
+                };
+                self.refuse(place, construct);
+                None
+            }
+        }
+    }
+
+    /// `computation` written over the datamodel `d` and the configuration
+    /// `conf`, each name it defines a fresh one.
+    fn print(&mut self, computation: &Computation, d: &str) -> Printed {
+        Printer::new(&self.prefix, &mut self.fresh).print(
+            computation,
+            At {
+                data: d,
+                conf: "conf",
+            },
+        )
+    }
+
+    /// A name no other definition of the module takes.
+    fn fresh_name(&mut self, what: &str) -> String {
+        Printer::new(&self.prefix, &mut self.fresh).fresh(what)
+    }
+
+    /// What a statement that fails raises (Effects.tla's `Failed`): the
+    /// event error.execution on the internal queue where the document
+    /// declares it, none where it does not.
+    fn errors(&mut self) -> String {
+        if self.model.events.contains(ERROR_EXECUTION) {
+            self.events.insert(ERROR_EXECUTION.to_string());
+            format!("<<{}>>", event_value(ERROR_EXECUTION))
+        } else {
+            "<<>>".to_string()
+        }
+    }
+
+    /// The effect of a statement that computes `value` over the datamodel `d`
+    /// and then does `then` with what it computed: `then` of the value where
+    /// it cannot fail, and `Computed` of its answer where it can.
+    fn with_value(&mut self, value: Printed, d: &str, then: impl FnOnce(&str) -> String) -> String {
+        if value.answer {
+            let got = self.fresh_name("Got");
+            let effect = then(&got);
+            let errors = self.errors();
+            format!(
+                "Computed({d}, {}, LAMBDA {got}: {effect}, {errors})",
+                value.text
+            )
+        } else {
+            then(&value.text)
+        }
+    }
+
+    /// The effect of storing what `value` computes, read on a transition of
+    /// the event `trigger`, in the `<data>` `id` of kind `held`, over the
+    /// datamodel `d`.
+    fn stored(
+        &mut self,
+        id: &str,
+        held: &Held,
+        value: &Computation,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> String {
+        let value = self.held_at(held, value, trigger);
+        let printed = self.print(&value, d);
+        self.with_value(printed, d, |v| {
+            format!("Unchanged([{d} EXCEPT !.{id} = {v}])")
+        })
+    }
+
+    /// What `value`, read on a transition of the event `trigger`, computes
+    /// as a value of the place of kind `held` it lands in: an integer held to
+    /// the place's width (Checked.tla's `Store`) where it is of another, and
+    /// the value itself where it is of that width or of no integer kind.
+    fn held_at(&self, held: &Held, value: &Computation, trigger: Option<&str>) -> Computation {
+        match held {
+            Held::Integer(width) if !self.of_width(value, *width, trigger) => {
+                Computation::Checked(Operation::Store, *width, vec![value.clone()])
+            }
+            _ => value.clone(),
+        }
+    }
+
+    /// Whether `value`, read on a transition of the event `trigger`, is an
+    /// integer of `width` as it is computed: a literal the judge held to the
+    /// place it lands in, a `<data>` or a field of the event's data of that
+    /// width (every field a send makes is held to its own), or an operation
+    /// computed at it.
+    fn of_width(&self, value: &Computation, width: Width, trigger: Option<&str>) -> bool {
+        let Some(statics) = self.statics.as_ref() else {
+            return false;
+        };
+        let integer = Held::Integer(width);
+        match value {
+            Computation::Integer(_) => true,
+            Computation::Data(id) => statics.held.get(id) == Some(&integer),
+            Computation::Payload { field, .. } => trigger
+                .and_then(|event| statics.payloads.get(event))
+                .and_then(Option::as_ref)
+                .is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|(name, held)| name == field && *held == integer)
+                }),
+            Computation::Checked(_, at, _) => *at == width,
+            _ => false,
+        }
+    }
+
+    /// The key of the condition `cond` in `DocGuard` under `sce-static`, its
+    /// translation recorded once: the condition as written, its whitespace
+    /// normalized, and, where it reads the event's data, the event whose
+    /// schema that data is a record of, since one text on two events reads
+    /// two records. A condition that cannot fail `Holds`; one that can is
+    /// `Tested`: false where it fails, raising as a statement does.
+    fn static_condition(
+        &mut self,
+        place: &str,
+        cond: &str,
+        trigger: Option<&str>,
+    ) -> Option<String> {
+        let written = cond.split_whitespace().collect::<Vec<_>>().join(" ");
+        if written.is_empty() {
+            return None;
+        }
+        let computed = self.computed(place, cond, trigger, Some(InferredType::Bool));
+        let key = match (&computed, trigger) {
+            (Some((computation, _)), Some(event)) if computation.reads_payload() => {
+                spelled_key(&format!("{written} on {event}"))
+            }
+            _ => spelled_key(&written),
+        };
+        if self.guards.iter().any(|(known, _)| *known == key) {
+            return Some(key);
+        }
+        if let Some((computation, _)) = computed {
+            let printed = self.print(&computation, "data");
+            let arm = if printed.answer {
+                let errors = self.errors();
+                format!("Tested({}, {errors})", printed.text)
+            } else {
+                format!("Holds({})", printed.text)
+            };
+            self.guards.push((key.clone(), arm));
+        }
+        Some(key)
+    }
+
+    /// The effect of `actions` over the datamodel `data` under `sce-static`,
+    /// each statement composed onto the ones before it; `Unchanged` where none
+    /// translates.
+    fn static_block(
+        &mut self,
+        place: &str,
+        actions: &[&Action],
+        trigger: Option<&str>,
+        data: &str,
+    ) -> String {
+        self.composed(data, actions.len(), Composition::Block, |writer, at, d| {
+            writer.static_statement(place, actions[at], trigger, d)
+        })
+        .unwrap_or_else(|| format!("Unchanged({data})"))
+    }
+
+    /// One statement of a `sce-static` block as its effect over the
+    /// datamodel `d`, or none, its refusal recorded.
+    fn static_statement(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        match action.action_type.as_str() {
+            "assign" => self.static_assign(place, action, trigger, d),
+            "raise" => self.static_raise(place, action, d),
+            "send" if self.role == Role::Observer => {
+                self.refuse(place, Construct::ObserverSend);
+                None
+            }
+            "send" => self.static_send(place, action, trigger, d),
+            "log" => self.static_log(place, action, trigger, d),
+            "if" => {
+                let mut branches: Vec<(&str, Vec<&Action>)> =
+                    vec![(action.cond.as_str(), action.then_actions.iter().collect())];
+                for branch in &action.elseif_branches {
+                    branches.push((branch.cond.as_str(), branch.actions.iter().collect()));
+                }
+                let otherwise: Vec<&Action> = action.else_actions.iter().collect();
+                self.branched(place, &branches, &otherwise, trigger, d)
+            }
+            "native_action" if self.role == Role::Observer => {
+                self.refuse(place, Construct::ObserverCall);
+                None
+            }
+            "native_action" if !action.native_action_name.is_empty() => {
+                self.static_call(place, action, trigger, d)
+            }
+            // docs/adr/0185, D9: a print is refused as the text codec it is.
+            "sce_print" => {
+                self.refuse(place, Construct::TextCodec);
+                None
+            }
+            other => {
+                self.refuse(place, Construct::Action(other.to_string()));
+                None
+            }
+        }
+    }
+
+    /// An `<assign>` to a whole `<data>`, its value held to the place's kind.
+    fn static_assign(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let location = action.location.trim();
+        let statics = self.statics.as_ref()?;
+        let root = location.split(['.', '[']).next().unwrap_or(location);
+        if statics.unheld.contains(root) {
+            // Refused where it is declared, with the kind it holds.
+            return None;
+        }
+        let Some(held) = statics.held.get(location).cloned() else {
+            self.refuse(place, Construct::AssignLocation(location.to_string()));
+            return None;
+        };
+        if !action.content.trim().is_empty() || action.expr.trim().is_empty() {
+            self.refuse(
+                place,
+                Construct::Action("assign with content and no expr".to_string()),
+            );
+            return None;
+        }
+        let (value, ty) = self.computed(place, &action.expr, trigger, held.inferred())?;
+        if ty != held.snowcat() {
+            self.refuse(
+                place,
+                expression_refusal(
+                    &action.expr,
+                    format!("assigns a value that is no {} to `{location}`", held.word()),
+                ),
+            );
+            return None;
+        }
+        Some(self.stored(location, &held, &value, trigger, d))
+    }
+
+    /// A `<raise>`: the event on the internal queue, carrying no data. An
+    /// event whose schema declares fields carries them, and a `<raise>` gives
+    /// them no value (`Construct::UnsetField`).
+    fn static_raise(&mut self, place: &str, action: &Action, d: &str) -> Option<String> {
+        let name = action.event.as_str();
+        if self
+            .statics
+            .as_ref()
+            .is_some_and(|statics| statics.payloads.contains_key(name))
+        {
+            self.refuse(place, Construct::UnsetField(name.to_string()));
+            return None;
+        }
+        let event = self.event(place, name);
+        Some(format!("Raised({d}, {event})"))
+    }
+
+    /// A `<send>` to the session's own external queue, at once or after a
+    /// delay, or to `#_internal`, its `<param>`s and its `namelist` the
+    /// event's data: the record of the fields its schema declares, each the
+    /// value of the pair of its name.
+    fn static_send(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let mut refused = untranslated_send_parts(action, true);
+        let internal = action.target.trim() == INTERNAL_TARGET;
+        let delayed = !action.delay.trim().is_empty();
+        if internal && delayed {
+            refused.push("a delay to the internal queue");
+        }
+        if !refused.is_empty() {
+            for part in refused {
+                self.refuse(place, Construct::Send(part));
+            }
+            return None;
+        }
+        let queue = match (internal, delayed) {
+            (true, _) => Queue::Internal,
+            (false, true) => Queue::Later,
+            (false, false) => Queue::External,
+        };
+        let name = action.event.as_str();
+        self.named_event(place, name);
+        let tag = tla_string(&event_tag(name));
+        let pairs = action.payload_pairs(None);
+        let schema = self
+            .statics
+            .as_ref()
+            .and_then(|statics| statics.payloads.get(name).cloned());
+        let fields = match schema {
+            None if pairs.is_empty() => {
+                return Some(format!("{}({d}, Variant({tag}, UNIT))", queue.operator()));
+            }
+            None => {
+                self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
+                return None;
+            }
+            Some(None) => {
+                self.refuse(place, Construct::Send(UNHELD_DATA));
+                return None;
+            }
+            Some(Some(fields)) => fields,
+        };
+        let mut values: Vec<(String, Computation)> = Vec::with_capacity(fields.len());
+        let mut whole = true;
+        for pair in &pairs {
+            if !fields.iter().any(|(field, _)| *field == pair.name) {
+                self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
+                whole = false;
+            }
+        }
+        if fields
+            .iter()
+            .any(|(field, _)| !pairs.iter().any(|pair| pair.name == *field))
+        {
+            self.refuse(place, Construct::UnsetField(name.to_string()));
+            whole = false;
+        }
+        for (field, held) in &fields {
+            let Some(pair) = pairs.iter().find(|pair| pair.name == *field) else {
+                continue;
+            };
+            let text = if pair.expr.trim().is_empty() {
+                pair.location.as_str()
+            } else {
+                pair.expr.as_str()
+            };
+            match self.computed(place, text, trigger, held.inferred()) {
+                Some((value, _)) => {
+                    let value = self.held_at(held, &value, trigger);
+                    values.push((field.clone(), value));
+                }
+                None => whole = false,
+            }
+        }
+        if !whole {
+            return None;
+        }
+        let printed: Vec<Printed> = values
+            .iter()
+            .map(|(_, value)| self.print(value, d))
+            .collect();
+        let record = Printer::new(&self.prefix, &mut self.fresh).sequence(printed, |written| {
+            let fields: Vec<String> = values
+                .iter()
+                .zip(written)
+                .map(|((field, _), value)| format!("{field} |-> {value}"))
+                .collect();
+            Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
+        });
+        let operator = queue.operator();
+        Some(self.with_value(record, d, |event| format!("{operator}({d}, {event})")))
+    }
+
+    /// A `<log>`: its expression computed for its failure alone, the value
+    /// shown to no one.
+    fn static_log(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        if action.expr.trim().is_empty() {
+            return Some(format!("Unchanged({d})"));
+        }
+        let (value, _) = self.computed(place, &action.expr, trigger, None)?;
+        let printed = self.print(&value, d);
+        if printed.answer {
+            Some(self.with_value(printed, d, |_| format!("Unchanged({d})")))
+        } else {
+            Some(format!("Unchanged({d})"))
+        }
+    }
+
+    /// `<if>`, its `<elseif>`s and its `<else>` as a chain of conditions in
+    /// document order (Effects.tla's `Branched`): the first branch whose
+    /// condition holds runs, and a condition that fails ends the block.
+    fn branched(
+        &mut self,
+        place: &str,
+        branches: &[(&str, Vec<&Action>)],
+        otherwise: &[&Action],
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let Some(((cond, then), rest)) = branches.split_first() else {
+            return Some(self.static_block(place, otherwise, trigger, d));
+        };
+        let condition = self.computed(place, cond, trigger, Some(InferredType::Bool));
+        let yes_data = self.fresh_name("Then");
+        let yes = self.static_block(place, then, trigger, &yes_data);
+        let no_data = self.fresh_name("Then");
+        let no = self.branched(place, rest, otherwise, trigger, &no_data)?;
+        let (condition, _) = condition?;
+        let tested = self.print(&condition, d).as_answer();
+        let errors = self.errors();
+        Some(format!(
+            "Branched({d}, {tested}, LAMBDA {yes_data}: {yes}, LAMBDA {no_data}: {no}, {errors})"
+        ))
+    }
+
+    /// One `<sce:action>` as the call of the host it makes, an output with no
+    /// answer (docs/adr/0156, D17): the variant of its operation's name,
+    /// carrying the record of its arguments, each by its name.
+    fn static_call(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let name = &action.native_action_name;
+        self.string(place, name);
+        self.calls.insert(name.clone());
+        if action.params.is_empty() {
+            return Some(format!("Called({d}, {})", call_value(name)));
+        }
+        let mut arguments: Vec<(String, Computation, &'static str)> = Vec::new();
+        let mut whole = true;
+        for param in &action.params {
+            if !is_tla_identifier(&param.name) {
+                self.refuse(place, Construct::Name(param.name.clone()));
+                whole = false;
+                continue;
+            }
+            match self.computed(place, &param.expr, trigger, None) {
+                Some((value, ty)) => arguments.push((param.name.clone(), value, ty)),
+                None => whole = false,
+            }
+        }
+        if !whole {
+            return None;
+        }
+        self.call_arguments.entry(name.clone()).or_insert_with(|| {
+            arguments
+                .iter()
+                .map(|(argument, _, ty)| (argument.clone(), *ty))
+                .collect()
+        });
+        let tag = tla_string(&call_tag(name));
+        let printed: Vec<Printed> = arguments
+            .iter()
+            .map(|(_, value, _)| self.print(value, d))
+            .collect();
+        let call = Printer::new(&self.prefix, &mut self.fresh).sequence(printed, |written| {
+            let fields: Vec<String> = arguments
+                .iter()
+                .zip(written)
+                .map(|((argument, _, _), value)| format!("{argument} |-> {value}"))
+                .collect();
+            Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
+        });
+        Some(self.with_value(call, d, |call| format!("Called({d}, {call})")))
     }
 }
 
@@ -2536,9 +3646,6 @@ struct DataScope<'v> {
     variables: &'v [(String, Ty)],
     /// Each input's id, whose read is refused by name ([`INPUT`]).
     inputs: &'v [String],
-    /// Whether `_x.now_ms` is the turn's instant, as it is in a `sce-static`
-    /// document, whose read is refused by name ([`INSTANT`]).
-    instant: bool,
     /// Whether a name is read; a `<data>` value reads none.
     reads_data: bool,
     integers: bool,
@@ -2566,17 +3673,7 @@ impl Scope for DataScope<'_> {
         Err("a call, In() among them, which has no translation".to_string())
     }
 
-    fn member(&mut self, object: &Expr, property: Option<&str>) -> Result<Typed, String> {
-        let (system, now) = crate::forge::expr::TURN_INSTANT_PARTS;
-        if self.instant
-            && property == Some(now)
-            && matches!(&object.kind, ExprKind::Ident(name) if name == system)
-        {
-            return Err(format!(
-                "`{}` is {INSTANT}",
-                crate::forge::expr::TURN_INSTANT
-            ));
-        }
+    fn member(&mut self, _object: &Expr, _property: Option<&str>) -> Result<Typed, String> {
         Err("a member of an object, _event among them, which the model does not hold".to_string())
     }
 
@@ -2726,6 +3823,51 @@ fn descriptor_tokens(attribute: &str) -> Vec<Vec<String>> {
 }
 
 /// Why a state id has no place in the model, if it has none.
+/// The parts of `action`, a `<send>`, the model has no translation for, each
+/// by name ([`Construct::Send`]), in the order they are refused. A
+/// `sce-static` document's `<send>` (`typed`) may also carry data, its
+/// `<param>`s and its `namelist`, and go to the internal queue
+/// (docs/adr/0156, D17).
+fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
+    let parts: [(bool, &'static str); 12] = [
+        (
+            action.event.is_empty() && action.eventexpr.is_empty(),
+            "no event",
+        ),
+        (!action.eventexpr.is_empty(), "an eventexpr"),
+        (
+            !action.targetexpr.is_empty()
+                || !(action.target.is_empty() || (typed && action.target == INTERNAL_TARGET)),
+            "a target",
+        ),
+        (
+            !(action.send_type.is_empty()
+                || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE)
+                || !action.typeexpr.is_empty(),
+            "a type other than the SCXML Event I/O Processor",
+        ),
+        (!action.delayexpr.is_empty(), "a delayexpr"),
+        (action.delay_invalid, "a delay that is no time"),
+        (!action.idlocation.is_empty(), "an idlocation"),
+        (!typed && !action.namelist.is_empty(), "a namelist"),
+        (!typed && !action.params.is_empty(), "a <param>"),
+        (
+            !action.content.trim().is_empty() || !action.contentexpr.is_empty(),
+            "a <content>",
+        ),
+        (!action.sendidexpr.is_empty(), "a sendidexpr"),
+        (
+            action.target_unsupported || action.send_type_unsupported,
+            "a target or a type no processor serves",
+        ),
+    ];
+    parts
+        .into_iter()
+        .filter(|(present, _)| *present)
+        .map(|(_, part)| part)
+        .collect()
+}
+
 fn state_id_refusal(id: &str) -> Option<Construct> {
     if id.contains('.') {
         Some(Construct::DottedStateId(id.to_string()))
@@ -3441,14 +4583,24 @@ mod tests {
                 "the host-run <invoke> `r` completes with data the exploration does not name \
                  (docs/adr/0156, D17)",
             ),
+            (
+                Construct::UnsetField("e".to_string()),
+                "the event `e` is made with no value for a field its schema declares, and the \
+                 model gives that field none (docs/adr/0156, D17)",
+            ),
+            (
+                Construct::OutsideData("e".to_string()),
+                "the event `e` comes from outside carrying the data its schema declares, whose \
+                 values the exploration names (docs/adr/0115, D15) and no translation reads yet",
+            ),
         ] {
             assert_eq!(construct.to_string(), expected);
         }
     }
 
     /// docs/adr/0185, D9: a print is refused as the text codec it is, beside
-    /// the data model the model refuses whole. Turns red if it is refused as an
-    /// element with no translation, or dropped in silence.
+    /// the text it prints, a kind the model holds no form of yet. Turns red if
+    /// it is refused as an element with no translation, or dropped in silence.
     #[test]
     fn a_print_is_refused_by_name_by_the_model_generator() {
         let found = refusals(
@@ -3896,86 +5048,76 @@ mod tests {
         );
     }
 
-    /// An argument that would translate is one only a `sce-static` document
-    /// writes (a value of its scope), and its translation is ADR 0156 D17's
-    /// `sce-static` step: it is refused by name beside the data model itself,
-    /// never written as a call. The document is valid as a file is. Turns red
-    /// if such an argument is translated, dropped in silence, or refused as
-    /// an element with no translation.
+    /// docs/adr/0156, D17: an argument of a host call is translated as an
+    /// `<assign>`'s value is, so one that reads a `<data>` of a kind the model
+    /// holds no form of yet is refused by that read, every one at once, beside
+    /// the `<data>` refused where it is declared, and one that reads what the
+    /// model holds is no refusal. The document is valid as a file is. Turns
+    /// red if an argument the model holds is refused, one it does not hold is
+    /// dropped in silence, or the call is refused as an element with no
+    /// translation.
     #[test]
-    fn an_argument_that_would_translate_waits_for_the_sce_static_step() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/static_datamodel/static_host_call.scxml"
-        );
-        let mut model = SCXMLParser::new()
-            .parse_file(path)
-            .expect("the fixture is valid as a file is");
-        crate::analyzer::analyze(&mut model, path);
-        let found = match write(&model, "static_host_call.scxml", Options::default()) {
-            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
-            other => panic!("expected the document refused, got {other:?}"),
+    fn an_argument_is_refused_by_what_it_reads() {
+        let found = refused(&static_file("static_host_call.scxml"), Options::default());
+        let unheld = |index: usize, name: &str| {
+            format!(
+                "transition {index} of state `idle`: `{name}`: `{name}` holds a value the model \
+                 refuses where it is declared"
+            )
         };
         for expected in [
-            "the document: the data model `sce-static`, whose expressions have no translation",
-            "the <onentry> of state `idle`: `attempts`: an argument of a host call, translated \
-             with ADR 0156 D17's sce-static step",
-            "the <onentry> of state `idle`: `attempts >= 3`: an argument of a host call, \
-             translated with ADR 0156 D17's sce-static step",
+            format!("the <data> `due`: {}", no_form("an optional value")),
+            format!("the <data> `urgent`: {}", no_form("an optional value")),
+            unheld(1, "due"),
+            unheld(1, "urgent"),
+            unheld(2, "due"),
+            unheld(3, "urgent"),
         ] {
             assert!(
-                found.iter().any(|refusal| refusal == expected),
+                found.contains(&expected),
                 "missing {expected:?} in {found:#?}"
             );
         }
-        assert!(
-            !found
-                .iter()
-                .any(|refusal| refusal.contains("<native_action>")),
-            "{found:#?}"
-        );
+        for misread in ["attempts", "<native_action>"] {
+            assert!(
+                !found.iter().any(|refusal| refusal.contains(misread)),
+                "{misread:?} in {found:#?}"
+            );
+        }
     }
 
     /// An input (docs/adr/0172, D1) and the turn's instant (D3) are declared
-    /// only in a `sce-static` document, which the model refuses whole until
-    /// ADR 0156 D17's step translates it; each is named beside the data model,
-    /// at the input's `<data>` and at every read of either, as what the model
-    /// chooses as each turn opens (D6). The document is valid as a file is.
-    /// Turns red if an input is refused as a `<data>` with no value, its read
-    /// as a name the document does not declare, or `_x.now_ms` as a member of
-    /// an object, and if `_x.now_ms` is read as the turn's instant in a
-    /// document whose data model has no such instant.
+    /// only in a `sce-static` document, and each is what a model chooses as
+    /// each turn opens (D6), a choice no translation writes yet: each is named
+    /// at the input's `<data>` and at every read of either, and the
+    /// `delayexpr` of the lease is refused as a part of its `<send>`. The
+    /// document is valid as a file is. Turns red if an input is refused as a
+    /// `<data>` with no value, its read as a name the document does not
+    /// declare, or `_x.now_ms` as a member of an object, and if `_x.now_ms` is
+    /// read as the turn's instant in a document whose data model has no such
+    /// instant.
     #[test]
     fn an_input_and_the_turns_instant_are_named_where_the_model_refuses_them() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/static_datamodel/static_lease.scxml"
-        );
-        let mut model = SCXMLParser::new()
-            .parse_file(path)
-            .expect("the fixture is valid as a file is");
-        crate::analyzer::analyze(&mut model, path);
-        let found = match write(&model, "static_lease.scxml", Options::default()) {
-            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
-            other => panic!("expected the document refused, got {other:?}"),
-        };
+        let found = refused(&static_file("static_lease.scxml"), Options::default());
         for expected in [
-            "the document: the data model `sce-static`, whose expressions have no translation",
-            "the <data> `heard_ms`: a <data> with a value of the host's, which the model \
-             chooses anew as each turn opens (docs/adr/0172, D6) after ADR 0156 D17's \
-             sce-static step",
-            "transition 0 of state `open`: `_x.now_ms < heard_ms + lease_ms`: `_x.now_ms` \
-             is the turn's instant, which the model chooses as each turn opens, never below \
-             the last (docs/adr/0172, D6), after ADR 0156 D17's sce-static step",
-            "transition 1 of state `open`: `_x.now_ms`: `_x.now_ms` is the turn's instant, \
-             which the model chooses as each turn opens, never below the last \
-             (docs/adr/0172, D6), after ADR 0156 D17's sce-static step",
-            "transition 2 of state `open`: `heard_ms`: `heard_ms` is an input, a value of \
-             the host's, which the model chooses anew as each turn opens (docs/adr/0172, D6) \
-             after ADR 0156 D17's sce-static step",
+            format!("the <data> `heard_ms`: a <data> with {INPUT}"),
+            format!(
+                "transition 0 of state `open`: `_x.now_ms < heard_ms + lease_ms`: `_x.now_ms` \
+                 is {INSTANT}"
+            ),
+            format!("transition 1 of state `open`: `_x.now_ms`: `_x.now_ms` is {INSTANT}"),
+            format!("transition 2 of state `open`: `heard_ms`: `heard_ms` is an input, {INPUT}"),
+            format!(
+                "the <onentry> of state `open`: {}",
+                Construct::Send("a delayexpr")
+            ),
+            format!(
+                "transition 0 of state `open`: {}",
+                Construct::Send("a delayexpr")
+            ),
         ] {
             assert!(
-                found.iter().any(|refusal| refusal == expected),
+                found.contains(&expected),
                 "missing {expected:?} in {found:#?}"
             );
         }
@@ -4531,5 +5673,642 @@ mod tests {
             .collect();
         let shadowed: Vec<&String> = own.iter().filter(|name| appendix.contains(*name)).collect();
         assert!(shadowed.is_empty(), "{shadowed:?} in\n{}", model.text);
+    }
+
+    /// `text` parsed as a file of the directory `dir` (of the test fixtures)
+    /// would be, its imports read from there, and analysed.
+    fn fixture_text(dir: &str, text: &str) -> SCXMLModel {
+        let path = format!(
+            "{}/tests/fixtures/{dir}/formal_model.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file_text(text, &path)
+            .expect("the document is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        model
+    }
+
+    /// `text` among the fixtures of the static data model.
+    fn static_fixture(text: &str) -> SCXMLModel {
+        fixture_text("static_datamodel", text)
+    }
+
+    /// The fixture `name` of the static data model, read whole.
+    fn static_file(name: &str) -> SCXMLModel {
+        let path = format!(
+            "{}/tests/fixtures/static_datamodel/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        model
+    }
+
+    /// The refusals of `model`, which has no model.
+    fn refused(model: &SCXMLModel, options: Options<'_>) -> Vec<String> {
+        match write(model, "doc.scxml", options) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the document refused, got {other:?}"),
+        }
+    }
+
+    /// The text of both modules of `model`'s model, the document's first.
+    fn both(model: &SCXMLModel) -> String {
+        let written = write(model, "doc.scxml", Options::default()).expect("a model");
+        format!("{}{}", written.text, written.flat)
+    }
+
+    /// What D17 says of a kind the model holds no form of yet.
+    fn no_form(kind: &str) -> String {
+        format!("a <data> with {kind}, whose form (docs/adr/0156, D17) no translation writes yet")
+    }
+
+    const STATIC_LEVEL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="waiting">
+        <datamodel>
+            <data id="level" sce:type="uint8" expr="250"/>
+            <data id="ready" sce:type="bool" expr="false"/>
+        </datamodel>
+        <state id="waiting">
+            <transition event="up" type="internal">
+                <assign location="level" expr="level + 3"/>
+            </transition>
+            <transition event="probe" cond="level + 10 &gt; 0" target="probed"/>
+            <transition event="arm" type="internal">
+                <assign location="ready" expr="true"/>
+                <send event="tick" delay="1s"/>
+            </transition>
+            <transition event="error.execution" type="internal"/>
+        </state>
+        <final id="probed"/>
+    </scxml>"#;
+
+    /// docs/adr/0156, D17: a `sce-static` document has its model. Each
+    /// `<data>` holds its kind's start value in `DocData0` and is bound by the
+    /// block `DocBindData` names, which the flat module runs as the session
+    /// starts, each `<data>` alone; an integer operation is checked at the
+    /// width it is typed at, a statement that fails ends its block raising
+    /// error.execution, a condition that fails is `Tested` false, and a
+    /// delayed send is a `SentLater` composed after the statement before it.
+    /// Turns red if the data model is refused whole, an addition is written
+    /// unchecked or at another width, a statement or a condition that can
+    /// fail is written as one that cannot, the bind block is not run at the
+    /// start (`document_flat::Flat::start`), or a kind's type or predicate
+    /// changes.
+    #[test]
+    fn a_sce_static_document_has_its_model() {
+        let model = modelled(STATIC_LEVEL);
+        let text = format!("{}{}", model.text, model.flat);
+        let errors = r#"<<Variant("Ev_error_2eexecution", UNIT)>>"#;
+        for expected in [
+            "DocData0 == [level |-> 0, ready |-> FALSE]".to_string(),
+            "DocBindData == \"datamodel\"".to_string(),
+            "block = \"datamodel\" -> Then([Unchanged([data EXCEPT !.level = 250]) EXCEPT \
+             !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.ready = FALSE]))"
+                .to_string(),
+            format!(
+                "block = \"states.waiting.transitions[0]\" -> Computed(data, Add(\"uint8\", \
+                 data.level, 3), LAMBDA DocGot2: Unchanged([data EXCEPT !.level = DocGot2]), \
+                 {errors})"
+            ),
+            format!(
+                "cond = \"level + 10 > 0\" -> Tested((LET DocAnswer3 == Add(\"uint8\", \
+                 data.level, 10) IN IF IsOk(DocAnswer3) THEN Ok((ValueOf(DocAnswer3) > 0)) \
+                 ELSE IF IsFail(DocAnswer3) THEN Fail(FailureOf(DocAnswer3)) ELSE Beyond), \
+                 {errors})"
+            ),
+            "block = \"states.waiting.transitions[2]\" -> Then(Unchanged([data EXCEPT \
+             !.ready = TRUE]), LAMBDA DocThen4: SentLater(DocThen4, Variant(\"Ev_tick\", UNIT)))"
+                .to_string(),
+            "@typeAlias: data = {level: Int, ready: Bool};".to_string(),
+            "DocDataOK(d) == InWidth(\"uint8\", d.level) /\\ d.ready \\in BOOLEAN".to_string(),
+            "st_bound == RunBlock(\"datamodel\", st_b)".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(
+            model.tables.typed,
+            Some(vec![
+                (
+                    "level".to_string(),
+                    Held::Integer(Width {
+                        signed: false,
+                        bits: 8
+                    })
+                ),
+                ("ready".to_string(), Held::Boolean),
+            ])
+        );
+        assert_eq!(model.tables.bind.as_deref(), Some(BIND_BLOCK));
+        assert!(model.tables.blocks.is_empty() && model.tables.guards.is_empty());
+    }
+
+    /// A statement or a condition that fails raises error.execution only where
+    /// the document declares it (Effects.tla's `Failed`), and nothing where it
+    /// does not. Turns red if the event is raised by a document that never
+    /// names it (`Writer::errors`).
+    #[test]
+    fn a_failure_raises_error_execution_only_where_the_document_declares_it() {
+        let undeclared = STATIC_LEVEL.replace(
+            r#"<transition event="error.execution" type="internal"/>"#,
+            "",
+        );
+        let text = written(&undeclared, Options::default());
+        assert!(
+            text.contains(
+                "Computed(data, Add(\"uint8\", data.level, 3), LAMBDA DocGot2: \
+                 Unchanged([data EXCEPT !.level = DocGot2]), <<>>)"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("Ev_error_2eexecution"), "{text}");
+    }
+
+    /// docs/adr/0156, D17: `In()` reads the configuration at the moment it is
+    /// read, in a condition and in executable content alike, and `<if>` with
+    /// its `<else>` is one `Branched`. Turns red if `In()` in executable
+    /// content is refused, or read as another state's flag.
+    #[test]
+    fn in_reads_the_configuration_in_a_condition_and_in_executable_content() {
+        let text = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="run">
+                <datamodel><data id="n" sce:type="uint8" expr="0"/></datamodel>
+                <parallel id="run">
+                    <state id="a">
+                        <transition event="go" cond="In('b')" type="internal">
+                            <if cond="In('b')">
+                                <assign location="n" expr="1"/>
+                            <else/>
+                                <assign location="n" expr="2"/>
+                            </if>
+                        </transition>
+                    </state>
+                    <state id="b"/>
+                </parallel>
+            </scxml>"#,
+            Options::default(),
+        );
+        for expected in [
+            "cond = \"In('b')\" -> Holds(conf.s_b)",
+            "Branched(data, Ok(conf.s_b), LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.n = 1]), \
+             LAMBDA DocThen2: Unchanged([DocThen2 EXCEPT !.n = 2]), <<>>)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// A document whose event `calendar.member` carries the record its
+    /// imported schema declares (`node`, a uint64, then `role`, a uint8).
+    const MEMBER: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <sce:import kind="event-schema" src="event_member.scxml" as="Member"/>
+        <datamodel>
+            <data id="last" sce:type="uint64" expr="0"/>
+            <data id="role" sce:type="uint8" expr="0"/>
+        </datamodel>
+        <state id="a">
+            <transition event="calendar.member" cond="_event.data.role &gt; 1" type="internal">
+                <assign location="last" expr="_event.data.node"/>
+            </transition>
+            <transition event="give" type="internal">
+                <send event="calendar.member" target="#_internal" namelist="role">
+                    <param name="node" expr="last + 1"/>
+                </send>
+            </transition>
+        </state>
+    </scxml>"##;
+
+    /// docs/adr/0156, D17: a `<send>` to `#_internal` with a `<param>` and a
+    /// `namelist` carries the record of its event's schema, each field the
+    /// value of the pair of its name in the schema's order, and a condition
+    /// and a block on that event read the record it carries, a field held at
+    /// its width stored with no check. Turns red if a `<param>`, a `namelist`
+    /// or `#_internal` is refused, a field leaves the schema's order or loses
+    /// its checked computation, an event's type drops its data, `_event.data`
+    /// is read as another event's, or a field of the place's width is stored
+    /// as if it could fail (`Writer::of_width`).
+    #[test]
+    fn a_send_carries_its_data_and_a_transition_reads_it() {
+        let text = both(&static_fixture(MEMBER));
+        let record = r#"VariantGetOrElse("Ev_calendar_2emember", event, [node |-> 0, role |-> 0])"#;
+        for expected in [
+            format!(
+                "cond = \"_event.data.role > 1 on calendar.member\" -> Holds(({record}.role > 1))"
+            ),
+            format!(
+                "block = \"states.a.transitions[0]\" -> Unchanged([data EXCEPT !.last = \
+                 {record}.node])"
+            ),
+            "block = \"states.a.transitions[1]\" -> Computed(data, (LET DocAnswer2 == \
+             Add(\"uint64\", data.last, 1) IN IF IsOk(DocAnswer2) THEN \
+             Ok(Variant(\"Ev_calendar_2emember\", [node |-> ValueOf(DocAnswer2), role |-> \
+             data.role])) ELSE IF IsFail(DocAnswer2) THEN Fail(FailureOf(DocAnswer2)) ELSE \
+             Beyond), LAMBDA DocGot3: Raised(data, DocGot3), <<>>)"
+                .to_string(),
+            "Ev_calendar_2emember({node: Int, role: Int})".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17's table: an event made with no value for a field its
+    /// schema declares (a `<raise>`, which carries none, or a `<send>` that
+    /// names no pair of the field) is `Construct::UnsetField`, and a pair no
+    /// field of a schema takes, or any pair of an event of no schema, is
+    /// refused as a part of the `<send>`. The parser refuses some of these
+    /// shapes first, so they are made here on a parsed document. Turns red if
+    /// one is written as an event that carries less or more than its schema.
+    #[test]
+    fn an_event_made_without_its_schemas_fields_is_refused_by_name() {
+        let mut model = static_fixture(MEMBER);
+        let pair = |name: &str, expr: &str| crate::model::Param {
+            name: name.to_string(),
+            expr: expr.to_string(),
+            ..crate::model::Param::default()
+        };
+        let send = |event: &str, namelist: &str, params: Vec<crate::model::Param>| Action {
+            action_type: "send".to_string(),
+            event: event.to_string(),
+            target: INTERNAL_TARGET.to_string(),
+            namelist: namelist.to_string(),
+            params,
+            ..Action::default()
+        };
+        let made = vec![
+            Action {
+                action_type: "raise".to_string(),
+                event: "calendar.member".to_string(),
+                ..Action::default()
+            },
+            send("calendar.member", "role", Vec::new()),
+            send(
+                "calendar.member",
+                "role",
+                vec![pair("node", "last"), pair("x", "1")],
+            ),
+            send("plain", "", vec![pair("y", "1")]),
+        ];
+        model.states.get_mut("a").expect("the state a").transitions[1]
+            .actions
+            .extend(made);
+        let found = refused(&model, Options::default());
+        let unset = format!(
+            "transition 1 of state `a`: {}",
+            Construct::UnsetField("calendar.member".to_string())
+        );
+        let unnamed = format!(
+            "transition 1 of state `a`: {}",
+            Construct::Send(NO_SCHEMA_FIELD)
+        );
+        let count = |expected: &str| found.iter().filter(|refusal| *refusal == expected).count();
+        assert_eq!((count(&unset), count(&unnamed)), (2, 2), "{found:#?}");
+        assert_eq!(found.len(), 4, "{found:#?}");
+    }
+
+    /// An event the environment gives that carries data is refused until the
+    /// exploration's values of its fields are read (docs/adr/0115, D15).
+    /// Turns red if it is let in as an event that carries none.
+    #[test]
+    fn an_event_from_outside_with_data_is_refused_by_name() {
+        let outside = ["calendar.member".to_string()];
+        let found = refused(
+            &static_fixture(MEMBER),
+            Options {
+                events: &outside,
+                ..Options::default()
+            },
+        );
+        assert_eq!(
+            found,
+            [format!(
+                "the events the environment gives: {}",
+                Construct::OutsideData("calendar.member".to_string())
+            )]
+        );
+    }
+
+    /// docs/adr/0156, D17: a value of an enum is its variant's name, compared
+    /// by equality alone, and the enum's variants in their declared order are
+    /// the predicate of its `<data>`. Turns red if a variant is written as the
+    /// integer it is carried as, or the predicate loses a variant.
+    #[test]
+    fn a_value_of_an_enum_is_its_variants_name() {
+        let text = both(&static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="enum" src="enum_take_kind.scxml" as="TakeKind"/>
+                <datamodel>
+                    <data id="kind" sce:type="enum:TakeKind" expr="TakeKind.taken"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="go" cond="kind === TakeKind.duplicate" type="internal">
+                        <assign location="kind" expr="TakeKind.no_room"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        ));
+        for expected in [
+            "DocData0 == [kind |-> \"taken\"]",
+            "block = \"datamodel\" -> Unchanged([data EXCEPT !.kind = \"taken\"])",
+            "cond = \"kind === TakeKind.duplicate\" -> Holds((data.kind = \"duplicate\"))",
+            "Unchanged([data EXCEPT !.kind = \"no_room\"])",
+            "@typeAlias: data = {kind: Str};",
+            "DocDataOK(d) == d.kind \\in {\"taken\", \"duplicate\", \"no_room\"}",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// SCE_FORGE.md section 3.4.2: a wrapping and a saturating operation are
+    /// written as `Checked.tla`'s, each at its operands' width, and never as a
+    /// checked operation; the fixture is the one every lane runs. Turns red if
+    /// a total operation is refused as a call, or written as another.
+    #[test]
+    fn a_wrapping_and_a_saturating_operation_are_checked_tlas_own() {
+        let text = both(&static_file("static_wrapping_counter.scxml"));
+        // Each answers `Beyond` where a run of TLC cuts its integers
+        // (Checked.tla's `CutToTLC`), so its statement is `Computed`.
+        for expected in [
+            "Computed(data, WrappingAdd(\"uint8\", data.ticks, 1), LAMBDA DocGot",
+            "Computed(data, SaturatingSub(\"uint8\", data.fuel, 1), LAMBDA DocGot",
+            "WrappingSub(\"uint8\", data.ticks, 250)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: a host call with arguments is the variant of its
+    /// operation carrying the record of its arguments, each by its name, and
+    /// the call's type names their types. Turns red if an argument is dropped
+    /// or the call is refused.
+    #[test]
+    fn a_call_of_the_host_carries_its_arguments() {
+        let text = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel><data id="n" sce:type="uint32" expr="0"/></datamodel>
+                <state id="a">
+                    <onentry>
+                        <sce:action name="show" effect="notice">
+                            <sce:arg name="count" expr="n"/>
+                            <sce:arg name="big" expr="n &gt;= 3"/>
+                        </sce:action>
+                    </onentry>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        for expected in [
+            "block = \"onentry a\" -> Called(data, Variant(\"Call_show\", [count |-> data.n, \
+             big |-> (data.n >= 3)]))",
+            "Call_show({count: Int, big: Bool})",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: a value of a kind the model holds no form of yet,
+    /// and a binary floating number, are refused where they are declared, by
+    /// name. Turns red if one is let through, or refused as another kind.
+    #[test]
+    fn a_kind_without_a_form_is_refused_by_its_name() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="r" sce:type="float64" expr="1.5"/>
+                    <data id="t" sce:type="string[8]" expr="''"/>
+                    <data id="o" sce:type="optional&lt;uint8&gt;" expr="null"/>
+                    <data id="l" sce:type="list&lt;uint8&gt;[2]"/>
+                    <data id="m" sce:type="map&lt;uint32, int32&gt;[2]"/>
+                </datamodel>
+                <state id="a"/>
+            </scxml>"#,
+            Options::default(),
+        );
+        assert_eq!(
+            found,
+            [
+                format!("the <data> `r`: {}", Construct::Real),
+                format!("the <data> `t`: {}", no_form("a text")),
+                format!("the <data> `o`: {}", no_form("an optional value")),
+                format!("the <data> `l`: {}", no_form("a list")),
+                format!("the <data> `m`: {}", no_form("a map")),
+            ]
+        );
+    }
+
+    /// docs/adr/0156, D17's table, over the fixtures every lane runs: a delay
+    /// to the internal queue is refused as a part of its `<send>`, and a
+    /// `<cancel>` by its element, whether it names its send by `sendid` or by
+    /// `sendidexpr`; an `idlocation` and a `delayexpr` are parts of a send
+    /// the model refuses by name. Every other send of the fixtures, a delayed
+    /// one with an id among them, is translated. Turns red if one is let
+    /// through, refused as another, or a send that translates is refused.
+    #[test]
+    fn a_cancel_and_what_a_send_cannot_say_are_refused_by_name() {
+        let mut timers = refused(&static_file("static_timers.scxml"), Options::default());
+        timers.sort();
+        assert_eq!(
+            timers,
+            [
+                format!(
+                    "the <onentry> of state `waiting`: {}",
+                    Construct::Send("a delay to the internal queue")
+                ),
+                format!(
+                    "transition 4 of state `waiting`: {}",
+                    Construct::Action("cancel".to_string())
+                ),
+            ]
+        );
+        let ids = refused(
+            &static_file("static_send_idlocation.scxml"),
+            Options::default(),
+        );
+        let cancel = |index: usize| {
+            format!(
+                "transition {index} of state `idle`: {}",
+                Construct::Action("cancel".to_string())
+            )
+        };
+        for expected in [
+            format!("the <data> `first`: {}", no_form("a text")),
+            format!(
+                "transition 0 of state `idle`: {}",
+                Construct::Send("an idlocation")
+            ),
+            format!(
+                "transition 1 of state `idle`: {}",
+                Construct::Send("a delayexpr")
+            ),
+            format!(
+                "transition 1 of state `idle`: {}",
+                Construct::Send("an idlocation")
+            ),
+            cancel(2),
+            cancel(3),
+        ] {
+            assert!(ids.contains(&expected), "missing {expected:?} in {ids:#?}");
+        }
+        let by_expr = refused(&static_file("static_cancel_expr.scxml"), Options::default());
+        for expected in [cancel(1), cancel(2)] {
+            assert!(
+                by_expr.contains(&expected),
+                "missing {expected:?} in {by_expr:#?}"
+            );
+        }
+        assert!(
+            !by_expr.iter().any(|refusal| refusal.contains("<send>")),
+            "{by_expr:#?}"
+        );
+    }
+
+    /// TLC reads no numeral past a signed 32-bit integer, so each literal the
+    /// model writes past that range is recorded, by its value, for a run of
+    /// TLC to be refused by (docs/adr/0156, D17); Apalache reads it whole.
+    /// Turns red if such a literal is not recorded, recorded twice, or one
+    /// within the range is.
+    #[test]
+    fn a_literal_past_tlcs_range_is_recorded() {
+        let model = modelled(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="big" sce:type="uint64" expr="3000000000"/>
+                    <data id="small" sce:type="uint32" expr="7"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="go" cond="big &gt; 3000000000" type="internal"/>
+                </state>
+            </scxml>"#,
+        );
+        assert_eq!(model.tables.past_tlc, vec![3_000_000_000]);
+        assert!(
+            model
+                .flat
+                .contains("Unchanged([data EXCEPT !.big = 3000000000])"),
+            "{}",
+            model.flat
+        );
+    }
+
+    /// The shapes of a session's lease that holds its peer: uint64 data, a delayed send re-armed under the same id while a
+    /// condition over the data holds, and a `<cancel>` of it by that id.
+    const LEASE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="open">
+        <datamodel>
+            <data id="heard" sce:type="uint64" expr="0"/>
+            <data id="armed" sce:type="uint64" expr="0"/>
+        </datamodel>
+        <state id="open">
+            <onentry><send event="lease.check" id="lease" delay="10s"/></onentry>
+            <transition event="hear" type="internal">
+                <assign location="heard" expr="heard + 1"/>
+            </transition>
+            <transition event="lease.check" cond="heard !== armed" type="internal">
+                <assign location="armed" expr="heard"/>
+                <send event="lease.check" id="lease" delay="10s"/>
+            </transition>
+            <transition event="lease.check" target="closed"/>
+            <transition event="close" target="closed">
+                <cancel sendid="lease"/>
+            </transition>
+        </state>
+        <final id="closed"/>
+    </scxml>"#;
+
+    /// docs/adr/0156, D17: a lease of uint64 data re-armed under its id has its
+    /// model, each uint64 held to its width, and the `<cancel>` of it is the
+    /// one refusal, by its element. Turns red if a uint64 is refused or held
+    /// to another width, a send with an id is refused, the re-armed send loses
+    /// its delay, or the `<cancel>` is dropped in silence.
+    #[test]
+    fn a_lease_rearmed_under_its_id_has_its_model_and_its_cancel_is_refused() {
+        assert_eq!(
+            refusals(LEASE, Options::default()),
+            [format!(
+                "transition 3 of state `open`: {}",
+                Construct::Action("cancel".to_string())
+            )]
+        );
+        let rearmed = LEASE.replace(r#"<cancel sendid="lease"/>"#, "");
+        let text = written(&rearmed, Options::default());
+        for expected in [
+            "block = \"onentry open\" -> SentLater(data, Variant(\"Ev_lease_2echeck\", UNIT))",
+            "Add(\"uint64\", data.heard, 1)",
+            "cond = \"heard !== armed\" -> Holds((data.heard # data.armed))",
+            "Then(Unchanged([data EXCEPT !.armed = data.heard]), LAMBDA DocThen",
+            ": SentLater(DocThen",
+            "DocDataOK(d) == InWidth(\"uint64\", d.heard) /\\ InWidth(\"uint64\", d.armed)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17, over the fixture every lane runs: a map the
+    /// statechart hands an algorithm, the union it answers and the call of
+    /// the algorithm are refused by name, the map and the union where they
+    /// are declared, while the uint64 data beside them are held. Turns red if
+    /// the map or the union is let through or refused as another kind, the
+    /// call is dropped in silence, or a uint64 is refused.
+    #[test]
+    fn a_map_an_algorithm_takes_and_its_call_are_refused_by_name() {
+        let found = refused(&static_file("static_map_take.scxml"), Options::default());
+        for expected in [
+            format!("the <data> `resets`: {}", no_form("a map")),
+            format!("the <data> `took`: {}", no_form("a union")),
+            format!(
+                "transition 2 of state `watching`: {}",
+                Construct::Action("sce_call".to_string())
+            ),
+        ] {
+            assert!(
+                found.contains(&expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+        for held in ["`generation`", "`last_duplicate`", "`taken`"] {
+            assert!(
+                !found
+                    .iter()
+                    .any(|refusal| refusal.starts_with(&format!("the <data> {held}"))),
+                "{held} refused in {found:#?}"
+            );
+        }
+    }
+
+    /// ADR 0057: a `sce-static` document with feature conditions has no model
+    /// without a selection of its features, refused naming the features its
+    /// conditions name. Turns red if the conditions are read as present in
+    /// every variant.
+    #[test]
+    fn a_sce_static_document_with_feature_conditions_names_them() {
+        let found = refused(
+            &fixture_text(
+                "formal_properties",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="closed">
+                    <sce:import kind="feature-model" src="door_features.scxml" as="features"/>
+                    <datamodel><data id="alarms" sce:type="uint64" expr="0"/></datamodel>
+                    <state id="closed">
+                        <transition event="tamper" sce:requires="alarm" type="internal">
+                            <assign location="alarms" expr="alarms + 1"/>
+                        </transition>
+                    </state>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        assert!(
+            found.iter().any(|refusal| refusal
+                .starts_with("the document: feature conditions over the feature model")
+                && refusal.contains("naming `alarm`")),
+            "{found:#?}"
+        );
     }
 }
