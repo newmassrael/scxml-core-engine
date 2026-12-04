@@ -31,6 +31,12 @@
 //! to settling again, with the run to the cycle where it does not, and the
 //! assumption is listed with every verdict as not discharged.
 //!
+//! A step of a `sce-static` document's machine whose computation leaves
+//! TLC's integers is withheld (docs/adr/0156, D17): the search names the
+//! bound `integer-range` where it withheld one, and a document that writes a
+//! literal TLC cannot hold is run by no TLC at all, the literal named, since
+//! TLC refuses such a numeral where it reads the module.
+//!
 //! A violation TLC finds is a run, and the judgement holds it as a scenario
 //! every lane replays (D8's converse; [`super::behaviour`]): the run is read
 //! from the behaviour TLC reports, and a violation whose behaviour cannot be
@@ -56,10 +62,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::document_flat::NO_OVERFLOW;
-use super::document_model::SEMANTICS_MODULES;
+use super::document_model::{DocumentModel, SEMANTICS_MODULES};
 use super::models::Report;
 use super::properties::{
-    Check, Documents, Judged, PropertiesModule, Spec, MACROSTEPS_END, SETTLES_AGAIN, WITHIN_MOST,
+    Check, Documents, Judged, PropertiesModule, Spec, INTEGER_RANGE, MACROSTEPS_END, SETTLES_AGAIN,
+    WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
@@ -794,10 +801,12 @@ impl Runner<'_> {
     /// declares is a violation where a step would pass it, since the runtime
     /// refuses that step, and is a bound the search reached besides, since
     /// the model does not take the step; one it does not declare is a bound
-    /// reached alone.
+    /// reached alone. Either way TLC's integer range is a bound of its own
+    /// where a step can be withheld at it ([`Runner::integer_range`]).
     pub(super) fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
+        let range = self.integer_range()?;
         if !self.written.arrives_settled {
-            return Ok((self.holding()?, None));
+            return Ok((within_integer_range(self.holding()?, range), None));
         }
         let mut reached = Vec::new();
         let mut unanswered = None;
@@ -836,6 +845,7 @@ impl Runner<'_> {
             None if reached.is_empty() => Verdict::HoldsOfTheWholeSpace,
             None => Verdict::HoldsWithin { bounds: reached },
         };
+        let holding = within_integer_range(holding, range);
         let declared = self
             .written
             .capacities
@@ -868,6 +878,28 @@ impl Runner<'_> {
                     &answer.output,
                 ),
             },
+        })
+    }
+
+    /// Whether the search withheld a step of the machine because what it
+    /// would compute leaves TLC's integers (docs/adr/0156, D17): `Ok(true)`
+    /// where a run of [`WITHIN_INTEGER_RANGE`] found one, `Ok(false)` where it
+    /// found none or no step of the machine can be withheld so
+    /// ([`PropertiesModule::cuts`]), and why not where the run did not
+    /// answer.
+    fn integer_range(&self) -> Result<Result<bool, String>, FormalError> {
+        if !self.written.cuts() {
+            return Ok(Ok(false));
+        }
+        let answer = self.run(Spec::Safe, Check::Invariant(WITHIN_INTEGER_RANGE))?;
+        Ok(match answer.status {
+            tlc::HOLDS => Ok(false),
+            tlc::SAFETY => Ok(true),
+            status => Err(not_answered(
+                "whether a step was withheld at TLC's integers",
+                status,
+                &answer.output,
+            )),
         })
     }
 
@@ -910,13 +942,17 @@ impl Runner<'_> {
 
     /// One run of `spec` checking `check` over `module`, a module staged
     /// beside the properties module that extends it, refused where it passed
-    /// a queue's capacity ([`overflowed`]).
+    /// a queue's capacity ([`overflowed`]), and never made where the
+    /// machine's model writes a literal TLC cannot hold ([`beyond_tlc`]).
     pub(super) fn run_module(
         &self,
         module: &str,
         spec: Spec,
         check: Check<'_>,
     ) -> Result<tlc::Answer, FormalError> {
+        if let Some(refused) = beyond_tlc(module, &self.written.machine) {
+            return Err(refused);
+        }
         let config_name = format!("{module}.cfg");
         let answer = tlc::run(&tlc::Run {
             tools: self.tools,
@@ -1013,6 +1049,61 @@ impl Runner<'_> {
             }
         })
     }
+}
+
+/// What a run that holds is said to show, `holding`, once the search's reach
+/// of TLC's integers is read (`range`, [`Runner::integer_range`];
+/// docs/adr/0156, D17): [`INTEGER_RANGE`] is named beside the bounds already
+/// reached where a step was withheld there, and nothing is judged where
+/// whether one was is not known, unless nothing was judged already.
+fn within_integer_range(holding: Verdict, range: Result<bool, String>) -> Verdict {
+    match range {
+        Ok(false) => holding,
+        Ok(true) => match holding {
+            Verdict::HoldsOfTheWholeSpace => Verdict::HoldsWithin {
+                bounds: vec![INTEGER_RANGE.to_string()],
+            },
+            Verdict::HoldsWithin { mut bounds } => {
+                bounds.push(INTEGER_RANGE.to_string());
+                Verdict::HoldsWithin { bounds }
+            }
+            other => other,
+        },
+        Err(why) => {
+            if matches!(holding, Verdict::NotJudged { .. }) {
+                holding
+            } else {
+                Verdict::NotJudged { why }
+            }
+        }
+    }
+}
+
+/// Why no run of TLC is made over `module`, which extends `machine`'s model:
+/// the model writes integer literals past a signed 32-bit integer's range,
+/// which TLC refuses where it reads a module, each named; Apalache, whose
+/// integers have no bound, is the route to a verdict on them
+/// (docs/adr/0156, D17). The model itself is not refused. None where it
+/// writes no such literal.
+fn beyond_tlc(module: &str, machine: &DocumentModel) -> Option<FormalError> {
+    let literals = &machine.tables.past_tlc;
+    (!literals.is_empty()).then(|| FormalError::ToolUnavailable {
+        tool: "TLC".to_string(),
+        detail: format!(
+            "{module} extends the model {}, which writes {}, past the integers TLC holds \
+             ({} to {}): TLC refuses such a numeral where it reads a module, so no run of \
+             TLC judges it, and Apalache, whose integers have no bound, is the route to a \
+             verdict on it",
+            machine.module,
+            literals
+                .iter()
+                .map(|literal| format!("the literal {literal}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            i32::MIN,
+            i32::MAX
+        ),
+    })
 }
 
 /// `verdict` with the scenario of the run TLC gave in `output`, where it is
@@ -1611,6 +1702,99 @@ mod tests {
                 why: "no graph".to_string()
             }
         );
+    }
+
+    /// docs/adr/0156, D17: a search that withheld a step at TLC's integers
+    /// names `integer-range` beside the bounds it reached, and a
+    /// `<sce:possible>` that fails there is not judged; one that could not
+    /// say whether it withheld one judges nothing. Turns red if the bound is
+    /// dropped, named in place of another, or named where no step was
+    /// withheld, if an unanswered run is read as one that held, or if an
+    /// earlier reason nothing was judged is replaced.
+    #[test]
+    fn a_search_that_withheld_a_step_at_tlcs_integers_holds_within_them() {
+        let most = || "the most events from outside (2)".to_string();
+        assert_eq!(
+            within_integer_range(Verdict::HoldsOfTheWholeSpace, Ok(false)),
+            Verdict::HoldsOfTheWholeSpace
+        );
+        let reached = within_integer_range(Verdict::HoldsOfTheWholeSpace, Ok(true));
+        assert_eq!(
+            reached,
+            Verdict::HoldsWithin {
+                bounds: vec![INTEGER_RANGE.to_string()]
+            }
+        );
+        assert_eq!(
+            within_integer_range(
+                Verdict::HoldsWithin {
+                    bounds: vec![most()]
+                },
+                Ok(true)
+            ),
+            Verdict::HoldsWithin {
+                bounds: vec![most(), INTEGER_RANGE.to_string()]
+            }
+        );
+        assert_eq!(
+            within_integer_range(
+                Verdict::HoldsWithin {
+                    bounds: vec![most()]
+                },
+                Ok(false)
+            ),
+            Verdict::HoldsWithin {
+                bounds: vec![most()]
+            }
+        );
+        assert_eq!(
+            within_integer_range(Verdict::HoldsOfTheWholeSpace, Err("no answer".to_string())),
+            Verdict::NotJudged {
+                why: "no answer".to_string()
+            }
+        );
+        let earlier = Verdict::NotJudged {
+            why: "earlier".to_string(),
+        };
+        assert_eq!(
+            within_integer_range(earlier.clone(), Err("later".to_string())),
+            earlier
+        );
+        assert!(matches!(
+            possible_verdict(Ok(false), &reached),
+            Verdict::NotJudged { why } if why.contains(INTEGER_RANGE)
+        ));
+    }
+
+    /// docs/adr/0156, D17: a model that writes a literal TLC cannot hold is
+    /// run by no TLC, each such literal named, and one that writes none is
+    /// run. Turns red if the run is made, if a literal goes unnamed, or if a
+    /// model of no such literal is refused.
+    #[test]
+    fn a_literal_past_tlcs_integers_refuses_tlcs_run_by_name() {
+        let model = |past_tlc: Vec<i128>| DocumentModel {
+            module: "Counter".to_string(),
+            text: String::new(),
+            flat: String::new(),
+            tables: super::super::document_model::ModelTables {
+                past_tlc,
+                ..Default::default()
+            },
+        };
+        match beyond_tlc(
+            "CounterProperties",
+            &model(vec![3_000_000_000, -3_000_000_000]),
+        ) {
+            Some(FormalError::ToolUnavailable { tool, detail }) => {
+                assert_eq!(tool, "TLC");
+                assert!(
+                    detail.starts_with("CounterProperties extends the model Counter, which writes the literal 3000000000, the literal -3000000000, past the integers TLC holds (-2147483648 to 2147483647)"),
+                    "{detail}"
+                );
+            }
+            other => panic!("expected TLC's run refused, got {other:?}"),
+        }
+        assert!(beyond_tlc("CounterProperties", &model(Vec::new())).is_none());
     }
 
     /// What the wire schema finds wrong with the record `text`.

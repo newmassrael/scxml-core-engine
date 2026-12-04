@@ -39,8 +39,9 @@ pub enum FormalError {
     },
 
     /// The judge could not run (`formal/tool-unavailable`): a pinned tool or
-    /// its runtime is missing, or is not the one pinned. No verdict about the
-    /// manifest.
+    /// its runtime is missing, or is not the one pinned, or TLC cannot read
+    /// the model it is to run, which writes a literal past TLC's integers
+    /// (docs/adr/0156, D17). No verdict about the manifest.
     #[error("{tool} is not available: {detail}")]
     ToolUnavailable { tool: String, detail: String },
 
