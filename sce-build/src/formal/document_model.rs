@@ -49,7 +49,7 @@ use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::{InferredType, OptionalElem};
-use crate::model::{Action, BlockRole, SCXMLModel, Variable};
+use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
 use super::document_flat;
@@ -57,6 +57,10 @@ use super::static_terms::{
     self, At, Computation, Operation, Payload, Printed, Printer, Reading, Unheld, Untranslated,
 };
 use super::FormalError;
+
+mod seam_calls;
+
+pub(super) use seam_calls::SEAMS_KEEP_CONTRACTS;
 
 /// The module every document's model instantiates: Appendix D, once.
 pub const SEMANTICS: &str = "AppendixD";
@@ -329,8 +333,18 @@ pub enum Construct {
     /// A test component (docs/SCE_TEST_PROFILE.md), whose profile the model
     /// does not run.
     TestComponent,
-    /// An `<invoke>`: the model runs one session.
+    /// An `<invoke>` of another type than `sce:seam`: the model runs one
+    /// session, and calls a seam as its contract allows (docs/adr/0170, the
+    /// amendment in order step 8).
     Invoke,
+    /// An `<sce:action>` of a statechart that imports a seam: a breach of the
+    /// call ends its block, a choice of the environment's that the block's one
+    /// effect does not hold (docs/adr/0170, the amendment in order step 8,
+    /// item 6).
+    SeamAction,
+    /// A call of a seam whose contract the model cannot read, and why
+    /// (docs/adr/0170, the amendment in order step 8, item 6).
+    SeamCall(String),
     /// A `<donedata>`: the model's events carry names and no data.
     DoneData,
     /// An `<sce:on-sample>` block.
@@ -434,6 +448,16 @@ impl fmt::Display for Construct {
                 f.write_str("a test component, whose profile the model does not run")
             }
             Construct::Invoke => f.write_str("an <invoke>: the model runs one session"),
+            Construct::SeamAction => f.write_str(
+                "an <sce:action> of a statechart that imports a seam: a breach of the call ends \
+                 its block, which the block's one effect does not hold (docs/adr/0170, the \
+                 amendment in order step 8, item 6)",
+            ),
+            Construct::SeamCall(why) => write!(
+                f,
+                "a call of a seam whose contract the model cannot read: {why} (docs/adr/0170, the \
+                 amendment in order step 8, item 6)"
+            ),
             Construct::DoneData => f.write_str("a <donedata>: the model's events carry no data"),
             Construct::OnSample => f.write_str("an <sce:on-sample> block"),
             Construct::StateDatamodel(id) => write!(
@@ -1444,6 +1468,12 @@ pub struct ModelTables {
     /// the module, so a run of TLC is refused by its name, and Apalache reads
     /// it whole (docs/adr/0156, D17).
     pub past_tlc: Vec<i128>,
+    /// `DocInvokers`: each state that calls a seam, in document order
+    /// (docs/adr/0170, the amendment in order step 8).
+    pub invokers: Vec<String>,
+    /// A seam the document calls explores integers: its calls read the
+    /// constant `IntValues`, which the assumptions module declares.
+    pub seam_integers: bool,
 }
 
 /// The most events a queue of a document holds (docs/adr/0156, D17),
@@ -2053,6 +2083,9 @@ struct Writer<'m> {
     texts: BTreeSet<String>,
     /// Whether a send has the machine generate its id (`idlocation`).
     generates_ids: bool,
+    /// The type of the state of the seams the document calls, `$services`
+    /// ([`seam_calls::NO_SERVICES`] where none holds one).
+    services: String,
 }
 
 impl<'m> Writer<'m> {
@@ -2079,6 +2112,7 @@ impl<'m> Writer<'m> {
             before: Vec::new(),
             texts: BTreeSet::new(),
             generates_ids: false,
+            services: seam_calls::NO_SERVICES.to_string(),
         }
     }
 
@@ -2186,7 +2220,14 @@ impl<'m> Writer<'m> {
         }
         for (id, state) in &model.states {
             let place = format!("state `{id}`");
-            if !state.invokes.is_empty() {
+            // A call of a seam is a step of the semantics (docs/adr/0170, the
+            // amendment in order step 8); an observer calls none, and no
+            // other invocation runs in the one session the model runs.
+            let session = state.invokes.iter().any(|invoke| {
+                self.role == Role::Observer
+                    || !matches!(invoke, Invoke::Unsupported(info) if info.seam_call.is_some())
+            });
+            if session {
                 self.refuse(place.clone(), Construct::Invoke);
             }
             if state.donedata.is_some() {
@@ -2790,7 +2831,9 @@ impl<'m> Writer<'m> {
     /// document's `<data>` (a function of no field where it has none);
     /// `$event`, a variant of every event of its table of names; and
     /// `$call`, a variant of every call of the host it makes (a string where
-    /// it makes none, so the empty sequences of calls have a type).
+    /// it makes none, so the empty sequences of calls have a type); and
+    /// `$services`, the record of the state of each seam it calls that holds
+    /// one (the function of no field where none does).
     fn aliases(&self) -> String {
         let data = if let Some(statics) = &self.statics {
             let fields: Vec<String> = statics
@@ -2857,9 +2900,11 @@ impl<'m> Writer<'m> {
         };
         format!(
             "(*\n  @typeAlias: data = {data};\n  @typeAlias: event =\n          {};\n  \
-             @typeAlias: call =\n          {};\n*)\n{DOCUMENT_PREFIX}Types == TRUE\n\n",
+             @typeAlias: call =\n          {};\n  @typeAlias: services = {};\n*)\n\
+             {DOCUMENT_PREFIX}Types == TRUE\n\n",
             variant(&events, "Str"),
             variant(&calls, "Str"),
+            self.services,
         )
     }
 
@@ -2897,6 +2942,9 @@ impl<'m> Writer<'m> {
         let rows = self.rows();
         let on_entry = self.handlers(&order, Handler::Entry);
         let on_exit = self.handlers(&order, Handler::Exit);
+        // Before the table of names: the events a call answers are among
+        // its names.
+        let seams = self.seam_calls(prefix);
         let states = format!("{prefix}States");
         let no_event = format!("{prefix}NoEvent");
         // Appendix D's enterStates raises the done event of every state that
@@ -3182,6 +3230,7 @@ impl<'m> Writer<'m> {
                 &case_text(&arms),
             );
         }
+        text.push_str(&seams);
         TableText {
             written: text,
             derived,
@@ -4163,6 +4212,10 @@ impl<'m> Writer<'m> {
             }
             "native_action" if self.role == Role::Observer => {
                 self.refuse(place, Construct::ObserverCall);
+                None
+            }
+            "native_action" if !self.model.imported_seams.is_empty() => {
+                self.refuse(place, Construct::SeamAction);
                 None
             }
             "native_action" if !action.native_action_name.is_empty() => {
@@ -5296,7 +5349,7 @@ fn case_text(arms: &[(String, String)]) -> String {
 /// argument and no variable once, where a definition a configuration gives a
 /// constant by (`Kind <- DocKind` in a `.cfg`) is evaluated again wherever
 /// it is read. Apalache reads the flat module, which reads no table.
-pub(super) const TABLES: [(&str, &str, &str); 14] = [
+pub(super) const TABLES: [(&str, &str, &str); 16] = [
     ("States", "States", "Set(Str)"),
     ("Kind", "Kind", "Str -> Str"),
     ("Parent", "Parent", "Str -> Str"),
@@ -5311,13 +5364,19 @@ pub(super) const TABLES: [(&str, &str, &str); 14] = [
     ("NoEvent", "NoEvent", "$event"),
     ("Done", "Done", "Str -> $event"),
     ("Structure", "Structure", "$structure"),
+    ("Invokers", "Invokers", "Set(Str)"),
+    ("ServicesStart", "ServicesStart", "Set($services)"),
 ];
 
 /// The operators of Appendix D a document's module gives by its own, each
 /// with the name of the definition that gives it, after the prefix: an
 /// operator is no constant a configuration gives, so each instance
 /// substitutes it.
-pub(super) const OPERATORS: [(&str, &str); 2] = [("Guard", "Guard"), ("Execute", "Execute")];
+pub(super) const OPERATORS: [(&str, &str); 3] = [
+    ("Guard", "Guard"),
+    ("Execute", "Execute"),
+    ("Invoke", "Invoke"),
+];
 
 /// Each operator of Appendix D, as a substitution of an instance of it:
 /// `Guard <- DocGuard` under the prefix `Doc`.
@@ -5379,9 +5438,9 @@ fn reference_substitutions() -> Vec<String> {
     substitutions
 }
 
-/// Appendix D's `Guard` and `Execute` over the document's, which read the
-/// configuration as the flat module holds it.
-const REFERENCE_OPERATORS: &str = "\\* Appendix D's Guard and Execute, which read the configuration as a set,
+/// Appendix D's `Guard`, `Execute` and `Invoke` over the document's, which
+/// read the configuration as the flat module holds it.
+const REFERENCE_OPERATORS: &str = "\\* Appendix D's Guard, Execute and Invoke, which read the configuration as a set,
 \\* over the document's, which read it as the record the flat module holds.
 \\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
@@ -5390,6 +5449,10 @@ RefGuard(cond, data, event, conf) ==
 \\* @type: (Str, $data, $event, Set(Str), Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 RefExecute(block, data, event, conf, pending) ==
     DocExecute(block, data, event, ConfRecord(conf), pending)
+
+\\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+RefInvoke(state, data, event, conf, sv) ==
+    DocInvoke(state, data, event, ConfRecord(conf), sv)
 
 ";
 
@@ -5430,6 +5493,9 @@ Agrees ==
     /\\ CanExternal => LiftResult(ExternalResult) = Ref!ExternalResult
     /\\ CanStop => LiftResult(StopResult) = Ref!StopResult
     /\\ CanStop => StopOutcome = Ref!StopOutcome
+    /\\ CanInvoke = Ref!CanInvoke
+    /\\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
+    /\\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
     /\\ Settled = Ref!Settled
     /\\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\\ StepEnabled = Ref!StepEnabled
@@ -5535,6 +5601,11 @@ TimedDue(i) ==
     /\\ DocClock!DueNow(MarkAt(i))
     /\\ left' = DocClock!LeftWithout(MarkAt(i))
 
+\\* The calls a macrostep left to make are made (the flat module's Call),
+\\* which takes no time and makes no send.
+\\* @type: Bool;
+TimedCall == Call /\\ UNCHANGED left
+
 \\* An event comes from outside (the flat module's Arrive), which takes no
 \\* time.
 \\* @type: $event => Bool;
@@ -5556,6 +5627,7 @@ TimedInit == Init /\\ left = DocClock!NoTicks
 \\* @type: Bool;
 TimedNext ==
     \\/ TimedStep
+    \\/ TimedCall
     \\/ \\E i \\in 1..DelayedCapacity : TimedDue(i)
     \\/ \\E e \\in Outside : TimedArrive(e)
     \\/ Tick
@@ -5570,13 +5642,12 @@ CameDue(n) == \\E i \\in 1..DelayedCapacity : Due(i) /\\ MarkAt(i) = n
 TimedCameDue(n) == \\E i \\in 1..DelayedCapacity : TimedDue(i) /\\ MarkAt(i) = n
 
 \\* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
-\\* mark n is pending, and the environment may give it; and ENABLED
+\\* mark n is pending, and the environment may give it (the flat module's
+\\* DueReady, which holds a send to the internal queue to the end of a
+\\* macrostep and the calls it left to make); and ENABLED
 \\* <<TimedCameDue(n)>>_timedVars: the clock allows it too.
 \\* @type: Int => Bool;
-DueEnabled(n) ==
-    /\\ phase = \"loop\"
-    /\\ ArriveSettled => Settled
-    /\\ n \\in DocClock!PendingMarks(DelayedSeq(delayed))
+DueEnabled(n) == \\E i \\in 1..DelayedCapacity : DueReady(i) /\\ MarkAt(i) = n
 \\* @type: Int => Bool;
 DueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n)
 
@@ -5585,6 +5656,11 @@ DueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n)
 \\* cut, leaves the behaviour unfair.
 \\* @type: Bool;
 InterpreterFair == []<>(~StepEnabled) \\/ []<><<TimedStep>>_timedVars
+
+\\* The calls a macrostep left to make are made: WF of TimedCall, as the
+\\* flat module's LiveSpec owes Call.
+\\* @type: Bool;
+CallFair == []<>(~CanInvoke) \\/ []<><<TimedCall>>_timedVars
 
 \\* The clock is not stopped: WF of Tick.
 \\* @type: Bool;
@@ -5595,15 +5671,18 @@ TickFair == []<>(~TickReady) \\/ []<><<Tick>>_timedVars
 DueFair == \\A n \\in Marks : []<>(~DueNowEnabled(n)) \\/ []<><<TimedCameDue(n)>>_timedVars
 
 \\* @type: Bool;
-TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ TickFair /\\ DueFair
+TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ DueFair
 
 \\* What the module with the clock earns of the module's fairness: each send
-\\* pending comes due, WF of CameDue(n) for each mark, and the interpreter is
-\\* not starved.
+\\* pending comes due, WF of CameDue(n) for each mark, the interpreter is not
+\\* starved, and the calls a macrostep left to make are made.
 \\* @type: Bool;
 SendsComeDue == \\A n \\in Marks : []<>(~DueEnabled(n)) \\/ []<><<CameDue(n)>>_vars
 \\* @type: Bool;
-UntimedFair == ([]<>(~StepEnabled) \\/ []<><<Step>>_vars) /\\ SendsComeDue
+UntimedFair ==
+    /\\ []<>(~StepEnabled) \\/ []<><<Step>>_vars
+    /\\ []<>(~CanInvoke) \\/ []<><<Call>>_vars
+    /\\ SendsComeDue
 
 \\* With the clock beside its steps, the module still refines Appendix D
 \\* (Refines), with the fairness the interpreter and each send are owed,
@@ -6118,6 +6197,203 @@ mod tests {
         );
     }
 
+    /// The chart of the fixture formal_seam_call, which calls the seam `gate`
+    /// beside it twice, read as `sce-codegen model` reads a document.
+    fn seam_caller() -> SCXMLModel {
+        let path = format!(
+            "{}/tests/fixtures/formal_seam_call/door.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        model
+    }
+
+    /// docs/adr/0170, the amendment in order step 8, items 2 to 5: a call of a
+    /// seam is a step of the contract it calls. The states that call are the
+    /// table `Invokers`, in document order; the seam starts in its declared
+    /// state; each call computes its arguments over the datamodel and answers
+    /// every outcome of the operation, its unchecked preconditions the chart's
+    /// obligation (`kept`), its postconditions held under the part
+    /// `SeamsKeepContracts`, its result delivered as the completion's event,
+    /// and the refusal of a precondition the call checks answered as the
+    /// breach. Turns red if a call of a seam is refused as an `<invoke>`
+    /// (`Writer::whole_document`), or a part of a call's operators is lost.
+    #[test]
+    fn a_call_of_a_seam_is_a_step_of_the_contract_it_calls() {
+        let written = write(
+            &seam_caller(),
+            "door.scxml",
+            Options {
+                w3c_verdict: true,
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert_eq!(written.tables.invokers, ["asking", "again"]);
+        // The seams' guarantee is a constant the assumptions module declares
+        // and assumes of, as every constant a run gives (docs/adr/0156, D4);
+        // the gate reads no integer, so no integers are explored.
+        assert!(!written.tables.seam_integers);
+        for expected in [
+            "\nEXTENDS Naturals\n",
+            "CONSTANTS\n    \\* @type: Bool;\n    SeamsKeepContracts\n",
+            "ASSUME\n    /\\ SeamsKeepContracts \\in BOOLEAN\n",
+        ] {
+            assert!(
+                written.assumptions.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.assumptions
+            );
+        }
+        assert!(
+            !written.assumptions.contains("IntValues"),
+            "{}",
+            written.assumptions
+        );
+        assert!(!written
+            .flat
+            .contains("CONSTANTS\n    \\* @type: Bool;\n    SeamsKeepContracts"));
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "@typeAlias: services = {gate: {state: {open: Bool}}};",
+            "DocInvokers == {\"asking\", \"again\"}",
+            "DocServicesStart == [gate: DocSeamGateStarts]",
+            "DocServices == [gate: DocSeamGateStates]",
+            "/\\ invoking \\subseteq DocInvokers\n    /\\ services \\in DocServices\n",
+            "DocInvoke(state, data, event, conf, sv) == \
+             DocInvokeAfter(state, {NoAnswer(sv)}, data, event, conf)",
+            "DocInvoke1After(acc, data, event, conf) == DocInvoke1Called(acc, [first |-> ",
+            "DocInvoke2After(acc, data, event, conf) == DocInvoke2Called(acc, [first |-> ",
+            "DocInvoke1Kept(sv, p) ==",
+            "DocInvoke1Checked(sv, p) ==",
+            "(SeamsKeepContracts /\\ DocInvoke1Kept(sv, p)) => ",
+            "services |-> [sv EXCEPT !.gate = o.after]",
+            "[result |-> o.result]",
+            "a \\in {b \\in acc : ~DocInvoke1Checked(b.services, p)}",
+            "RefInvoke(state, data, event, conf, sv) ==",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The precondition on the seam's state is the chart's obligation, and
+        // the one on the argument alone is checked by the call.
+        let kept = text
+            .split("DocInvoke1Kept(sv, p) ==")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_default();
+        assert!(kept.contains("sv.gate.state.open"), "{kept}");
+        assert!(!kept.contains("p.first"), "{kept}");
+        let checked = text
+            .split("DocInvoke1Checked(sv, p) ==")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_default();
+        assert!(checked.contains("p.first"), "{checked}");
+        assert!(!checked.contains("sv.gate"), "{checked}");
+    }
+
+    /// docs/adr/0170, the amendment in order step 8: an `<invoke>` of another
+    /// type than `sce:seam` runs another session, which the model does not.
+    /// Turns red if the refusal is dropped for every `<invoke>` along with
+    /// the seam's.
+    #[test]
+    fn an_invoke_of_another_type_than_a_seam_is_refused_by_name() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                    datamodel="ecmascript" initial="a">
+                <state id="a"><invoke id="kid" type="scxml" src="child.scxml"/></state>
+            </scxml>"#,
+            Options::default(),
+        );
+        let expected = format!("state `a`: {}", Construct::Invoke);
+        assert!(
+            found.contains(&expected),
+            "missing {expected:?} in {found:#?}"
+        );
+    }
+
+    /// docs/adr/0170, the amendment in order step 8, item 6: an
+    /// `<sce:action>` of a chart that imports a seam is refused by name, since
+    /// a breach of the call ends its block. Turns red if it is written as the
+    /// call of the host it is in a chart that imports no seam.
+    #[test]
+    fn an_action_of_a_chart_that_imports_a_seam_is_refused_by_name() {
+        let found = refused(
+            &fixture_text(
+                "formal_seam_call",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="seam" src="gate.scxml" as="gate"/>
+                    <state id="a">
+                        <onentry><sce:action name="gate.shut" effect="notice"/></onentry>
+                    </state>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        let expected = Construct::SeamAction.to_string();
+        assert!(
+            found.iter().any(|refusal| refusal.ends_with(&expected)),
+            "missing {expected:?} in {found:#?}"
+        );
+    }
+
+    /// docs/adr/0170, the amendment in order step 8, item 6: a call of a seam
+    /// whose contract the model cannot read is refused by the seam's name and
+    /// why, here a state of a byte string, which a call does not carry. Turns
+    /// red if the reader's refusal is dropped and the call written without the
+    /// seam's operators.
+    #[test]
+    fn a_call_of_a_seam_whose_contract_is_not_read_is_refused_by_the_seam() {
+        let found = refused(
+            &fixture_text(
+                "formal_seam_call",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="seam" src="tape.scxml" as="tape"/>
+                    <state id="a">
+                        <invoke type="sce:seam" id="look" sce:operation="tape.empty"/>
+                        <transition event="done.invoke.look" target="b"/>
+                    </state>
+                    <final id="b"/>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        let prefix = "the seam `tape`: a call of a seam whose contract the model cannot read: ";
+        assert!(
+            found
+                .iter()
+                .any(|refusal| refusal.starts_with(prefix) && refusal.contains("`data`")),
+            "missing {prefix:?} in {found:#?}"
+        );
+    }
+
+    /// docs/adr/0170, the amendment in order step 8, item 6: each refusal of a
+    /// call of a seam says what it refuses and why. Turns red if one is
+    /// written as another's, or loses its why.
+    #[test]
+    fn each_refusal_of_a_call_of_a_seam_names_its_construct() {
+        assert_eq!(
+            Construct::SeamAction.to_string(),
+            "an <sce:action> of a statechart that imports a seam: a breach of the call ends \
+             its block, which the block's one effect does not hold (docs/adr/0170, the \
+             amendment in order step 8, item 6)"
+        );
+        assert_eq!(
+            Construct::SeamCall("w".to_string()).to_string(),
+            "a call of a seam whose contract the model cannot read: w (docs/adr/0170, the \
+             amendment in order step 8, item 6)"
+        );
+        assert_eq!(
+            Construct::Invoke.to_string(),
+            "an <invoke>: the model runs one session"
+        );
+    }
+
     /// Turns red if late binding is modelled as the early binding the model
     /// runs.
     #[test]
@@ -6547,7 +6823,7 @@ mod tests {
         }
         let (_, semantics) = SEMANTICS_MODULES[0];
         for told in [
-            "cut: Bool, made: Seq($made)};",
+            "cut: Bool, made: Seq($made), inv: Set(Str)};",
             "!.made = @ \\o TimedMade(m.delayed, blockEffect.timers, m.armed)]",
             "Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]",
         ] {
@@ -7273,8 +7549,10 @@ mod tests {
     /// puts beside the flat module's steps the clock the semantics stages, by
     /// an instance. Turns red if the timed module stops extending the module,
     /// stops reading the clock by an instance, composes over an operator the
-    /// flat module or the module does not define for every document, or reads
-    /// of the clock an operator Clock.tla does not define.
+    /// flat module or the module does not define for every document, reads
+    /// of the clock an operator Clock.tla does not define, leaves the calls a
+    /// macrostep left to make out of its steps or its fairness, or enables a
+    /// send to the internal queue other than as the flat module's DueReady.
     #[test]
     fn a_timed_module_puts_the_clock_beside_the_flat_modules_steps() {
         let model = modelled(BARE);
@@ -7294,6 +7572,9 @@ mod tests {
             "Stop",
             "Step",
             "Due",
+            "DueReady",
+            "Call",
+            "CanInvoke",
             "Arrive",
             "Settled",
             "StepEnabled",
@@ -7321,6 +7602,19 @@ mod tests {
             timed.contains("\nTimedRefines == Refines /\\ UntimedFair\n"),
             "{timed}"
         );
+        // The calls a macrostep left to make are made with the clock beside
+        // them, owed their fairness in both specifications, and a send to the
+        // internal queue is enabled only as the flat module's DueReady says.
+        for owed in [
+            "\nTimedCall == Call /\\ UNCHANGED left\n",
+            "\n    \\/ TimedStep\n    \\/ TimedCall\n",
+            "\nCallFair == []<>(~CanInvoke) \\/ []<><<TimedCall>>_timedVars\n",
+            "\nTimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ DueFair\n",
+            "\n    /\\ []<>(~CanInvoke) \\/ []<><<Call>>_vars\n    /\\ SendsComeDue\n",
+            "\nDueEnabled(n) == \\E i \\in 1..DelayedCapacity : DueReady(i) /\\ MarkAt(i) = n\n",
+        ] {
+            assert!(timed.contains(owed), "missing {owed:?} in\n{timed}");
+        }
         let (_, clock) = SEMANTICS_MODULES
             .iter()
             .find(|(module, _)| *module == "Clock")

@@ -31,6 +31,7 @@ EXTENDS DocumentTables, Effects
         | Ev_go({n: Int});
   @typeAlias: call =
           Str;
+  @typeAlias: services = Str -> Int;
 *)
 DocTypes == TRUE
 
@@ -38,7 +39,9 @@ DocTypes == TRUE
   @typeAlias: fmachine = {conf: Str -> Bool, hist: Str -> (Str -> Bool), data: $data,
                           intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
                           armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
-                          cut: Bool, made: Seq($made)};
+                          cut: Bool, made: Seq($made), inv: Set(Str)};
+  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), services: $services,
+                         kept: Bool, cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -105,10 +108,16 @@ VARIABLES
     \* @type: Int;
     arrived,
     \* @type: Str;
-    outcome
+    outcome,
+    \* the states left to invoke once the macrostep is done
+    \* @type: Set(Str);
+    invoking,
+    \* the state of the seams the document calls
+    \* @type: $services;
+    services
 
 vars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,
-          currentEvent, phase, told, arrived, outcome>>
+          currentEvent, phase, told, arrived, outcome, invoking, services>>
 
 \* The states a configuration may hold, and the histories.
 \* @type: Set(Str);
@@ -208,6 +217,16 @@ DocExecute(block, data, event, conf, pending) ==
                                     !.n = VariantGetOrElse("Ev_go", event, [n |-> 0]).n])
       [] OTHER -> Unchanged(data)
 
+\* The document invokes no seam.
+\* @type: Set(Str);
+DocInvokers == {}
+
+\* @type: Set($services);
+DocServicesStart == {[v \in {} |-> 0]}
+
+\* @type: (Str, $data, $event, Str -> Bool, $services) => Set($fanswer);
+DocInvoke(state, data, event, conf, sv) == {}
+
 \* The rows written in each state, in document order (AppendixD.tla's
 \* TransitionsOf), which a trace names a row by.
 \* @type: Str => Seq(Int);
@@ -224,7 +243,7 @@ DescendantPairs == {<<"c", "p">>}
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE, made |-> <<>>]
+            cut |-> FALSE, made |-> <<>>, inv |-> invoking]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -235,7 +254,7 @@ Unstarted == [conf |-> [s \in FlatStates |-> FALSE],
               hist |-> [h \in FlatHistories |-> [s \in FlatStates |-> FALSE]],
               data |-> DocData0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
               armed |-> <<>>, event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
-              made |-> <<>>]
+              made |-> <<>>, inv |-> {}]
 
 \* @type: $fmachine => $fmachine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
@@ -330,7 +349,7 @@ MacrostepDone(m) ==
 
 \* AppendixD.tla's Settled.
 \* @type: Bool;
-Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue = <<>>
 
 \* @type: $fresult => Bool;
 Becomes(r) ==
@@ -343,6 +362,8 @@ Becomes(r) ==
     /\ currentEvent' = r.m.event
     /\ phase' = r.m.phase
     /\ told' = r.told
+    /\ invoking' = r.m.inv
+    /\ services' = services
 
 \* AppendixD.tla's Init.
 \* @type: Bool;
@@ -358,6 +379,8 @@ Init ==
     /\ told = NoTold
     /\ arrived = 0
     /\ outcome = None
+    /\ invoking = Unstarted.inv
+    /\ services \in DocServicesStart
 
 \* AppendixD.tla's StartFrom.
 \* @type: $fmachine => $fresult;
@@ -404,7 +427,7 @@ InternalResult == NextInMacrostep(Machine)
 CanExternal ==
     /\ phase = "loop"
     /\ externalQueue # <<>>
-    /\ RunToCompletion => MacrostepDone(Machine)
+    /\ RunToCompletion => (MacrostepDone(Machine) /\ invoking = {})
 \* @type: $fresult;
 ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(externalQueue)])
 
@@ -422,12 +445,29 @@ StopResult ==
         sp_xo3 == IF active["q"] THEN [sp_xo2 EXCEPT !.conf["q"] = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
         sp_stopped == IF ExitOrder THEN sp_xr3 ELSE sp_xo3
         sp_seq == IF ExitOrder THEN (IF active["q"] THEN <<"q">> ELSE <<>>) \o (IF active["c"] THEN <<"c">> ELSE <<>>) \o (IF active["p"] THEN <<"p">> ELSE <<>>) ELSE (IF active["p"] THEN <<"p">> ELSE <<>>) \o (IF active["c"] THEN <<"c">> ELSE <<>>) \o (IF active["q"] THEN <<"q">> ELSE <<>>)
-    IN  [m |-> [sp_stopped EXCEPT !.conf = [s \in FlatStates |-> FALSE], !.phase = "end"],
+    IN  [m |-> [sp_stopped EXCEPT !.conf = [s \in FlatStates |-> FALSE], !.phase = "end", !.inv = {}],
         told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]
 
 \* AppendixD.tla's StopOutcome: the first top-level final state active.
 \* @type: Str;
 StopOutcome == None
+
+\* AppendixD.tla's NoAnswer.
+\* @type: $services => $fanswer;
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+
+\* AppendixD.tla's CanInvoke.
+\* @type: Bool;
+CanInvoke == phase = "loop" /\ invoking # {} /\ MacrostepDone(Machine)
+
+\* AppendixD.tla's InvokeAnswers: no state of the document invokes, so the
+\* calls answer nothing.
+\* @type: Set($fanswer);
+InvokeAnswers == {NoAnswer(services)}
+
+\* A computation of the calls is Beyond.
+\* @type: Bool;
+InvokeCut == \E a \in InvokeAnswers : a.cut
 
 \* AppendixD.tla's CutHere.
 \* @type: Bool;
@@ -438,6 +478,7 @@ CutHere ==
     \/ CanInternal /\ InternalResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
     \/ CanStop /\ StopResult.m.cut
+    \/ CanInvoke /\ InvokeCut
 
 \* The cut a step of the loop can reach. The start, the loop and the exit
 \* are distinct phases, so CutHere under a step's guard is its own phase's
@@ -450,6 +491,7 @@ CutInLoop ==
     \/ EventlessSelection.cut
     \/ (CanEventless \/ CanInternal) /\ EventlessResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanInvoke /\ InvokeCut
 
 \* @type: Bool;
 Start == CanStart /\ ~StartResult.m.cut /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
@@ -478,19 +520,34 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
+\* AppendixD.tla's Call.
+\* @type: Bool;
+Call ==
+    /\ CanInvoke
+    /\ ~CutInLoop
+    /\ \E a \in InvokeAnswers :
+           /\ internalQueue' = internalQueue \o a.intq
+           /\ externalQueue' = externalQueue \o a.extq
+           /\ services' = a.services
+    /\ invoking' = {}
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, delayed, currentEvent, phase, arrived,
+                   outcome>>
+
 \* AppendixD.tla's Due.
 \* @type: Int => Bool;
 Due(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
-    /\ delayed[i].internal => MacrostepDone(Machine)
+    /\ delayed[i].internal => (MacrostepDone(Machine) /\ invoking = {})
     /\ internalQueue' = IF delayed[i].internal THEN Append(internalQueue, delayed[i].event)
                         ELSE internalQueue
     /\ externalQueue' = IF delayed[i].internal THEN externalQueue
                         ELSE Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
+    /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome,
+                   invoking, services>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -501,7 +558,7 @@ Arrive(e) ==
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
-                   currentEvent, phase, outcome>>
+                   currentEvent, phase, outcome, invoking, services>>
 
 \* @type: Bool;
 Step == Start \/ Macrostep \/ External \/ Stop
@@ -509,6 +566,7 @@ Step == Start \/ Macrostep \/ External \/ Stop
 \* @type: Bool;
 Next ==
     \/ Step
+    \/ Call
     \/ \E i \in DOMAIN delayed : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
@@ -530,7 +588,14 @@ StepEnabled ==
 
 \* AppendixD.tla's LiveSpec.
 \* @type: Bool;
-LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
+LiveSpec ==
+    /\ Spec
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+
+\* AppendixD.tla's CallsKeepPreconditions.
+\* @type: Bool;
+CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
 \* AppendixD.tla's LegalConfiguration, of the configuration active holds.
 \* @type: Bool;

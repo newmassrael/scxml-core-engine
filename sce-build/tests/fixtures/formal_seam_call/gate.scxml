@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  gate.scxml - the seam door.scxml beside it calls (docs/adr/0170, the
+  amendment in order step 8). It holds whether the gate is open, open as it
+  starts. Its operation pass answers whether the gate is open and leaves it as
+  it was; a caller passes first, which the checked caller checks as the call
+  starts, and calls it only where the gate is open, which reads the seam's
+  state and is the caller's obligation. Its operation shut closes the gate.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="gate">
+  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>
+  <sce:operation name="pass" result="bool">
+    <sce:param name="first" type="bool"/>
+    <sce:require cond="first"/>
+    <sce:require cond="open"/>
+    <sce:ensure cond="result === open &amp;&amp; open === old(open)"/>
+  </sce:operation>
+  <sce:operation name="shut">
+    <sce:ensure cond="open === false"/>
+  </sce:operation>
+</scxml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  tape.scxml - a seam whose abstract state holds a byte string, which a call of
+  a statechart does not carry (docs/adr/0170, the amendment of order step 6,
+  item 3): the model of a chart that calls it refuses the call by the seam's
+  name (the amendment in order step 8, item 6).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tape">
+  <sce:state>
+    <sce:field name="data" type="bytes[4]" initial=""/>
+  </sce:state>
+  <sce:operation name="empty" result="bool"/>
+</scxml>

@@ -54,8 +54,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::document_index::Doc;
 use super::document_model::{
     done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped, Capacities,
-    ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS,
+    ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS, SEAMS_KEEP_CONTRACTS,
 };
+use super::seam_model::INT_VALUES;
 
 /// The flat module's variable that holds the configuration, as the record of
 /// one flag a state a configuration may hold: what a state of a document's
@@ -530,6 +531,11 @@ impl<'a> Flat<'a> {
     /// The history `h` holds `s` in the history values `hist`.
     fn hist(&self, hist: &str, h: usize, s: usize) -> Cond {
         Cond::atom(format!("{hist}.{}.{}", self.field(h), self.field(s)))
+    }
+
+    /// Whether `s` invokes a seam (the table `Invokers`).
+    fn invokes(&self, s: usize) -> bool {
+        self.doc.tables.invokers.contains(&self.doc.ids[s])
     }
 
     /// The done event of `s` (the table `Done`).
@@ -1197,9 +1203,16 @@ impl<'a> Flat<'a> {
                 continue;
             }
             let step = format!("{tag}{}", k + 1);
+            // AppendixD.tla's EnterOne: the state joins the configuration,
+            // and the states to invoke where it invokes.
+            let invoked = if self.invokes(x) {
+                format!(", !.inv = @ \\cup {{{}}}", self.quoted(x))
+            } else {
+                String::new()
+            };
             let mut current = lets.define(
                 &format!("{step}a"),
-                format!("[{prev} EXCEPT !.conf.{} = TRUE]", self.field(x)),
+                format!("[{prev} EXCEPT !.conf.{} = TRUE{invoked}]", self.field(x)),
             );
             if let Some(block) = &doc.on_entry[x] {
                 current = lets.define(
@@ -1364,13 +1377,22 @@ impl<'a> Flat<'a> {
         let left = if exits.is_empty() {
             exited
         } else {
-            let removed: Vec<String> = exits
+            let mut removed: Vec<String> = exits
                 .iter()
                 .map(|(y, cond)| match cond {
                     Cond::Const(true) => format!("!.conf.{} = FALSE", self.field(*y)),
                     _ => format!("!.conf.{} = @ /\\ ~{}", self.field(*y), cond.tla()),
                 })
                 .collect();
+            // AppendixD.tla's ExitStates: a state exited is invoked no more.
+            let uninvoked: Vec<String> = exits
+                .iter()
+                .filter(|(y, _)| self.invokes(*y))
+                .map(|(y, cond)| grouped(&choice(cond, &format!("{{{}}}", self.quoted(*y)), "{}")))
+                .collect();
+            if !uninvoked.is_empty() {
+                removed.push(format!("!.inv = @ \\ ({})", uninvoked.join(" \\cup ")));
+            }
             lets.define("left", format!("[{exited} EXCEPT {}]", removed.join(", ")))
         };
         let exit_sequence = lets.define_typed("exitSeq", STATE_SEQUENCE, exit_sequence);
@@ -1453,9 +1475,30 @@ impl<'a> Flat<'a> {
         let sequence = lets.define_typed("seq", STATE_SEQUENCE, sequence);
         lets.block(&format!(
             "[m |-> [{stopped} EXCEPT !.conf = Inactive, \
-             !.phase = \"end\"],\n        told |-> [NoTold EXCEPT !.exited = {sequence}, \
+             !.phase = \"end\", !.inv = {{}}],\n        told |-> [NoTold EXCEPT !.exited = {sequence}, \
              !.called = {stopped}.calls]]"
         ))
+    }
+
+    /// The body of `InvokeAnswers`: AppendixD.tla's `Invoked(Machine,
+    /// services)`, each state of `Invokers` that is left to invoke making its
+    /// calls in document order, each from the state of the seams the calls
+    /// before it leave (the operator `DocInvokeAfter` the tables write).
+    fn invoke_answers(&self) -> String {
+        let mut lets = Lets::new("ia_");
+        let mut answers = "{NoAnswer(services)}".to_string();
+        for (k, state) in self.doc.tables.invokers.iter().enumerate() {
+            let state = tla_string(state);
+            answers = lets.define(
+                &(k + 1).to_string(),
+                format!(
+                    "IF {state} \\in invoking\n                 \
+                     THEN DocInvokeAfter({state}, {answers}, datamodel, currentEvent, {ACTIVE})\n                 \
+                     ELSE {answers}"
+                ),
+            );
+        }
+        lets.block(&answers)
     }
 
     /// The aliases of the flat module's records: the configuration, one flag
@@ -1650,9 +1693,16 @@ impl<'a> Flat<'a> {
             text.push_str(&comment);
             text.push('\n');
         }
+        // The integers a call of a seam explores are a set of integers, which
+        // Naturals cannot name.
+        let numbers = if self.doc.tables.seam_integers {
+            "Integers"
+        } else {
+            "Naturals"
+        };
+        text.push_str(&format!("EXTENDS {numbers}\n\n"));
         text.push_str(
-            "EXTENDS Naturals\n\n\
-             CONSTANTS\n    \
+            "CONSTANTS\n    \
              \\* the most events that come from outside\n    \
              \\* @type: Int;\n    \
              MaxOutside,\n    \
@@ -1672,6 +1722,7 @@ impl<'a> Flat<'a> {
         for part in PARTS {
             text.push_str(&format!("    /\\ {part} \\in BOOLEAN\n"));
         }
+        text.push_str(&self.seam_assumptions());
         text.push_str(&format!(
             "\n\\* The capacity of the external queue, which the internal queue takes too\n\
              \\* (docs/adr/0076): {}.\n\
@@ -1695,6 +1746,39 @@ impl<'a> Flat<'a> {
             capacities.events.slots,
             capacities.delayed.slots,
         ));
+        text
+    }
+
+    /// The constants the calls of seams the document makes read, and what is
+    /// assumed of each (docs/adr/0170, the amendment in order step 8): the
+    /// part `SeamsKeepContracts`, the seams' guarantee, which a run takes out
+    /// to show what the chart's properties rest on, and the integers a call
+    /// explores where a seam it calls reads integers. Nothing where the
+    /// document calls no seam.
+    fn seam_assumptions(&self) -> String {
+        let tables = &self.doc.tables;
+        if tables.invokers.is_empty() {
+            return String::new();
+        }
+        let mut text = String::from(
+            "\n\\* The seams the document calls keep their contracts: an outcome of a call\n\
+             \\* keeps the operation's postconditions where the chart kept its\n\
+             \\* preconditions (docs/adr/0170, the amendment in order step 8, item 3).\n\
+             CONSTANTS\n    \\* @type: Bool;\n    ",
+        );
+        text.push_str(SEAMS_KEEP_CONTRACTS);
+        if tables.seam_integers {
+            text.push_str(&format!(
+                ",\n    \\* the integers a call explores (docs/adr/0170, D4)\n    \
+                 \\* @type: Set(Int);\n    {INT_VALUES}"
+            ));
+        }
+        text.push_str(&format!(
+            "\n\nASSUME\n    /\\ {SEAMS_KEEP_CONTRACTS} \\in BOOLEAN\n"
+        ));
+        if tables.seam_integers {
+            text.push_str(&format!("    /\\ {INT_VALUES} \\subseteq Int\n"));
+        }
         text
     }
 
@@ -1805,7 +1889,9 @@ impl<'a> Flat<'a> {
              /\\ \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates\n    \
              /\\ \\A i \\in DOMAIN told.called : {DOCUMENT_PREFIX}CallOK(told.called[i])\n    \
              /\\ arrived \\in 0..MaxOutside\n    \
-             /\\ outcome \\in {{{}}}\n\n\
+             /\\ outcome \\in {{{}}}\n    \
+             /\\ invoking \\subseteq {DOCUMENT_PREFIX}Invokers\n    \
+             /\\ services \\in {DOCUMENT_PREFIX}Services\n\n\
              \\* No queue of events holds more than its capacity.\n\
              \\* @type: Bool;\n\
              QueueBound == internalQueue.len <= {QUEUE_CAPACITY} /\\ externalQueue.len <= {QUEUE_CAPACITY}\n\n\
@@ -1912,7 +1998,7 @@ impl<'a> Flat<'a> {
         text.push_str(&flat_parameters());
         text.push_str(
             "\nvars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,\n          \
-             currentEvent, phase, told, arrived, outcome>>\n\n",
+             currentEvent, phase, told, arrived, outcome, invoking, services>>\n\n",
         );
         let states = quoted(&self.states);
         let histories = quoted(&doc.histories);
@@ -1924,6 +2010,7 @@ impl<'a> Flat<'a> {
             histories.join(", ")
         ));
         text.push_str(&self.refinement_mapping());
+        text.push_str(ANSWERS);
         text.push_str(head.tables);
         text.push_str(&self.queues());
 
@@ -2025,6 +2112,15 @@ impl<'a> Flat<'a> {
              \\* AppendixD.tla's StopOutcome: the first top-level final state active.\n\
              \\* @type: Str;\nStopOutcome == {outcome}\n\n",
             self.stop()
+        ));
+        text.push_str(&format!(
+            "\\* AppendixD.tla's CanInvoke.\n\\* @type: Bool;\n\
+             CanInvoke == phase = \"loop\" /\\ invoking # {{}} /\\ MacrostepDone(Machine)\n\n\
+             \\* AppendixD.tla's InvokeAnswers.\n\\* @type: Set($fanswer);\n\
+             InvokeAnswers ==\n{}\n\n\
+             \\* A computation of the calls is Beyond.\n\\* @type: Bool;\n\
+             InvokeCut == \\E a \\in InvokeAnswers : a.cut\n\n",
+            self.invoke_answers()
         ));
         text.push_str(STEPS);
 
@@ -2277,7 +2373,9 @@ impl QueueKind {
 const FLAT_TYPES: &str = r##"  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
                           intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool,
-                          made: Seq($made)};
+                          made: Seq($made), inv: Set(Str)};
+  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), services: $services,
+                         kept: Bool, cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -2330,7 +2428,13 @@ VARIABLES
     \* @type: Int;
     arrived,
     \* @type: Str;
-    outcome
+    outcome,
+    \* the states left to invoke once the macrostep is done
+    \* @type: Set(Str);
+    invoking,
+    \* the state of the seams the document calls
+    \* @type: $services;
+    services
 "##;
 
 /// AppendixD.tla's Machine, NoTold, Unstarted, Kept and RunBlock, over the
@@ -2340,7 +2444,7 @@ const MACHINE: &str = r##"\* AppendixD.tla's Machine.
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE, made |-> <<>>]
+            cut |-> FALSE, made |-> <<>>, inv |-> invoking]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -2351,7 +2455,7 @@ Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
               data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
               delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
               event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
-              made |-> <<>>]
+              made |-> <<>>, inv |-> {}]
 
 \* @type: $fmachine => $fmachine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
@@ -2412,7 +2516,7 @@ MacrostepDone(m) ==
 
 \* AppendixD.tla's Settled.
 \* @type: Bool;
-Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue.len = 0
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue.len = 0
 
 \* @type: $fresult => Bool;
 Becomes(r) ==
@@ -2425,6 +2529,8 @@ Becomes(r) ==
     /\ currentEvent' = r.m.event
     /\ phase' = r.m.phase
     /\ told' = r.told
+    /\ invoking' = r.m.inv
+    /\ services' = services
 
 \* AppendixD.tla's Init.
 \* @type: Bool;
@@ -2440,6 +2546,8 @@ Init ==
     /\ told = NoTold
     /\ arrived = 0
     /\ outcome = None
+    /\ invoking = Unstarted.inv
+    /\ services \in DocServicesStart
 
 "##;
 
@@ -2469,12 +2577,26 @@ InternalResult == NextInMacrostep(Machine)
 CanExternal ==
     /\ phase = "loop"
     /\ externalQueue.len # 0
-    /\ RunToCompletion => MacrostepDone(Machine)
+    /\ RunToCompletion => (MacrostepDone(Machine) /\ invoking = {})
 \* @type: $fresult;
 ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = externalQueue.s1])
 
 \* @type: Bool;
 CanStop == phase = "exit"
+
+"##;
+
+/// AppendixD.tla's NoAnswer and AnswerAfter, which the operator `DocInvoke`
+/// of the tables reads.
+const ANSWERS: &str = r##"\* AppendixD.tla's NoAnswer.
+\* @type: $services => $fanswer;
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+
+\* AppendixD.tla's AnswerAfter.
+\* @type: ($fanswer, $fanswer) => $fanswer;
+AnswerAfter(a, b) ==
+    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, services |-> b.services,
+     kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
 
 "##;
 
@@ -2489,6 +2611,7 @@ CutHere ==
     \/ CanInternal /\ InternalResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
     \/ CanStop /\ StopResult.m.cut
+    \/ CanInvoke /\ InvokeCut
 
 \* The cut a step of the loop can reach. The start, the loop and the exit
 \* are distinct phases, so CutHere under a step's guard is its own phase's
@@ -2501,6 +2624,7 @@ CutInLoop ==
     \/ EventlessSelection.cut
     \/ (CanEventless \/ CanInternal) /\ EventlessResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanInvoke /\ InvokeCut
 
 \* @type: Bool;
 Start == CanStart /\ ~StartResult.m.cut /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
@@ -2529,23 +2653,46 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
+\* AppendixD.tla's Call: the queues are records of slots.
+\* @type: Bool;
+Call ==
+    /\ CanInvoke
+    /\ ~CutInLoop
+    /\ \E a \in InvokeAnswers :
+           /\ internalQueue' = QueueCat(internalQueue, a.intq)
+           /\ externalQueue' = QueueCat(externalQueue, a.extq)
+           /\ services' = a.services
+    /\ invoking' = {}
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, delayed, currentEvent, phase, arrived,
+                   outcome>>
+
+\* AppendixD.tla's DueReady, of a place i the delayed sends hold: the
+\* machine is running, settled where ArriveSettled holds, and, for a send to
+\* the internal queue, between macrosteps, once the calls the macrostep left
+\* to make are made.
+\* @type: Int => Bool;
+DueReady(i) ==
+    /\ phase = "loop"
+    /\ i <= delayed.len
+    /\ ArriveSettled => Settled
+    /\ DelayedAt(delayed, i).internal => (MacrostepDone(Machine) /\ invoking = {})
+
 \* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
-\* the internal queue, between macrosteps, where the send was made to it,
-\* else onto the external queue.
+\* the internal queue where the send was made to it, else onto the external
+\* queue.
 \* @type: Int => Bool;
 Due(i) ==
     LET du_send == DelayedAt(delayed, i)
-    IN  /\ phase = "loop"
-        /\ i <= delayed.len
-        /\ ArriveSettled => Settled
-        /\ du_send.internal => MacrostepDone(Machine)
+    IN  /\ DueReady(i)
         /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
                             ELSE internalQueue
         /\ externalQueue' = IF du_send.internal THEN externalQueue
                             ELSE QueueCat(externalQueue, <<du_send.event>>)
         /\ delayed' = DelayedRemove(delayed, i)
         /\ told' = NoTold
-        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
+        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome,
+                       invoking, services>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -2556,7 +2703,7 @@ Arrive(e) ==
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
-                   currentEvent, phase, outcome>>
+                   currentEvent, phase, outcome, invoking, services>>
 
 \* The machine's own steps, which LiveSpec's fairness is of.
 \* @type: Bool;
@@ -2571,6 +2718,7 @@ Next ==
     \/ Macrostep
     \/ External
     \/ Stop
+    \/ Call
     \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
@@ -2592,7 +2740,14 @@ StepEnabled ==
 
 \* AppendixD.tla's LiveSpec.
 \* @type: Bool;
-LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
+LiveSpec ==
+    /\ Spec
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+
+\* AppendixD.tla's CallsKeepPreconditions.
+\* @type: Bool;
+CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
 "##;
 
@@ -2875,6 +3030,61 @@ mod tests {
         assert!(definition(&parallel, "StartFrom(m)").contains("FillParallel"));
     }
 
+    /// docs/adr/0170, the amendment in order step 8: a state that calls a seam
+    /// joins the states to invoke as it is entered and leaves them as it is
+    /// exited, and once the macrostep is done `Call` takes one answer of the
+    /// calls of every state left to invoke, each state's in document order
+    /// from the seams' state the calls before it leave (AppendixD.tla's
+    /// `Invoked`), with no fold for Apalache to read. Turns red if an entry or
+    /// an exit forgets the states to invoke, a state that calls is left out of
+    /// `InvokeAnswers`, or `Call` is no step of `Next`.
+    #[test]
+    fn a_state_that_calls_a_seam_is_called_once_its_macrostep_is_done() {
+        let path = format!(
+            "{}/tests/fixtures/formal_seam_call/door.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        let flat = document_model::write(&model, "door.scxml", Options::default())
+            .expect("a model")
+            .flat;
+        let answers = definition(&flat, "InvokeAnswers");
+        for part in [
+            "IF \"asking\" \\in invoking",
+            "THEN DocInvokeAfter(\"asking\", {NoAnswer(services)}, datamodel, currentEvent, ",
+            "IF \"again\" \\in invoking",
+            "THEN DocInvokeAfter(\"again\", ia_1, datamodel, currentEvent, ",
+        ] {
+            assert!(answers.contains(part), "{part} in\n{answers}");
+        }
+        let microstep = definition(&flat, "Microstep(sel, m)");
+        for part in ["!.inv = @ \\cup {\"again\"}", "!.inv = @ \\ ("] {
+            assert!(microstep.contains(part), "{part} in\n{microstep}");
+        }
+        assert!(
+            definition(&flat, "Call").contains("\\E a \\in InvokeAnswers :"),
+            "{flat}"
+        );
+        assert!(definition(&flat, "Next").contains("\\/ Call"), "{flat}");
+        let code: String = flat
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("\\*"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for word in [
+            "ApaFoldSeqLeft",
+            "ApaFoldSet",
+            "CHOOSE",
+            "RECURSIVE",
+            "INSTANCE",
+        ] {
+            assert!(!code.contains(word), "{word} in\n{flat}");
+        }
+    }
+
     /// The module Apalache reads holds no fold of AppendixD.tla, no sequence a
     /// filter derives, no choice and no instance of the semantics. Turns red
     /// if one is written in place of its residual.
@@ -2947,6 +3157,7 @@ mod tests {
             "Macrostep",
             "External",
             "Stop",
+            "DueReady(i)",
             "Due(i)",
             "Arrive(e)",
             "Step",
@@ -2961,6 +3172,17 @@ mod tests {
             "DocNoEvent",
             "DocGuard(cond, data, event, conf)",
             "DocExecute(block, data, event, conf, pending)",
+            "DocInvokers",
+            "DocServicesStart",
+            "DocServices",
+            "DocInvoke(state, data, event, conf, sv)",
+            "NoAnswer(sv)",
+            "AnswerAfter(a, b)",
+            "CanInvoke",
+            "InvokeAnswers",
+            "InvokeCut",
+            "Call",
+            "CallsKeepPreconditions",
         ] {
             assert!(flat.contains(&format!("\n{name} ==")), "{name} in\n{flat}");
         }
@@ -2983,9 +3205,9 @@ mod tests {
         for expected in [
             "!.made = @ \\o TimedMade(blockPending, blockEffect.timers, blockArmed)]",
             "Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]",
-            "phase |-> phase, calls |-> <<>>,\n            cut |-> FALSE, made |-> <<>>]",
-            "calls |-> <<>>, cut |-> FALSE,\n              made |-> <<>>]",
-            "cut: Bool,\n                          made: Seq($made)};",
+            "phase |-> phase, calls |-> <<>>,\n            cut |-> FALSE, made |-> <<>>, inv |-> invoking]",
+            "calls |-> <<>>, cut |-> FALSE,\n              made |-> <<>>, inv |-> {}]",
+            "cut: Bool,\n                          made: Seq($made), inv: Set(Str)};",
         ] {
             assert!(flat.contains(expected), "missing {expected:?} in\n{flat}");
         }
@@ -3112,9 +3334,12 @@ mod tests {
             definition(&flat, NO_OVERFLOW),
             "NoOverflow == ~internalQueue.over /\\ ~externalQueue.over /\\ ~delayed.over"
         );
+        // An invoke's answer is the events it puts on each queue, two
+        // sequences QueueCat appends (NoAnswer), and no queue of the machine.
         let code: String = flat
             .lines()
             .filter(|line| !line.trim_start().starts_with("\\*"))
+            .filter(|line| !line.starts_with("NoAnswer("))
             .collect::<Vec<_>>()
             .join("\n");
         for bypass in [
@@ -3137,7 +3362,11 @@ mod tests {
                 "Arrive(e)",
                 "externalQueue' = QueueCat(externalQueue, <<e>>)",
             ),
-            ("Due(i)", "du_send.internal => MacrostepDone(Machine)"),
+            (
+                "DueReady(i)",
+                "DelayedAt(delayed, i).internal => (MacrostepDone(Machine) /\\ invoking = {})",
+            ),
+            ("Due(i)", "/\\ DueReady(i)\n"),
             (
                 "Due(i)",
                 "internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, \
@@ -3329,7 +3558,7 @@ mod tests {
         assert_eq!(
             definition(&flat, "Next"),
             "Next ==\n    \\/ Start\n    \\/ Macrostep\n    \\/ External\n    \\/ Stop\n    \
-             \\/ \\E i \\in 1..DelayedCapacity : Due(i)\n    \\/ \\E e \\in Outside : Arrive(e)"
+             \\/ Call\n    \\/ \\E i \\in 1..DelayedCapacity : Due(i)\n    \\/ \\E e \\in Outside : Arrive(e)"
         );
         assert!(
             definition(&flat, "LiveSpec").contains("[]<><<Step>>_vars"),
@@ -3365,7 +3594,9 @@ mod tests {
              /\\ \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates\n    \
              /\\ \\A i \\in DOMAIN told.called : DocCallOK(told.called[i])\n    \
              /\\ arrived \\in 0..MaxOutside\n    \
-             /\\ outcome \\in {None, \"pass\", \"fail\"}"
+             /\\ outcome \\in {None, \"pass\", \"fail\"}\n    \
+             /\\ invoking \\subseteq DocInvokers\n    \
+             /\\ services \\in DocServices"
         );
         let vars = definition(&flat, "vars");
         let listed =
@@ -3373,6 +3604,7 @@ mod tests {
         for variable in listed.split(',').map(str::trim) {
             assert!(
                 typed.contains(&format!(" {variable} \\in"))
+                    || typed.contains(&format!(" {variable} \\subseteq"))
                     || typed.contains(&format!("({variable})"))
                     || typed.contains(&format!(" {variable}.")),
                 "{variable} untyped in\n{typed}"

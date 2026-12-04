@@ -599,6 +599,15 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         refused: Vec::new(),
         integers: false,
     };
+    // docs/adr/0170, the amendment in order step 8, item 6: a scenario of the
+    // properties replays the inputs it gives, and no answer of a seam.
+    for state in &machine.tables.invokers {
+        writer.refusals.push(format!(
+            "{machine_label}: the state `{state}` calls a seam, and the scenarios of a \
+             properties document replay the inputs they give, which no seam answers \
+             (docs/adr/0170, the amendment in order step 8, item 6)"
+        ));
+    }
 
     let properties = &documents.properties.model;
     let mut problems = Vec::new();

@@ -514,13 +514,16 @@ TraceStep(s) ==
        /\ told'.exited = s.exited
        /\ outcome' = s.outcome
 
-\* A step of the run, or a step of the environment, which no run says.
+\* A step of the run, or a step of the environment, which no run says: a
+\* delayed send come due, an event from outside, or the calls of seams a
+\* macrostep left to make, which the run trace format states no step of.
 TraceNext ==
     \/ /\ traceCursor <= Len(TraceSteps)
        /\ TraceStep(TraceSteps[traceCursor])
        /\ traceCursor' = traceCursor + 1
     \/ /\ \/ \E i \in 1..DelayedCapacity : Due(i)
           \/ \E e \in Outside : Arrive(e)
+          \/ Call
        /\ UNCHANGED traceCursor
 
 \* Violated by a behaviour that is the whole run: the run accepted.

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  door.scxml - a statechart that calls the seam gate.scxml beside it twice
+  (docs/adr/0170, the amendment in order step 8), the fixture of the model of
+  a chart that calls a seam. As it starts it asks the gate whether it may
+  pass, and then asks again with what the first call answered; it ends in pass
+  when the gate answered true both times, and in fail otherwise or where a
+  call refused its precondition.
+
+  Its model, docs/formal/Door.tla and its flat module DoorFlat.tla, is written
+  by scripts/regen_all_committed_trees.sh (the step formal-models), and judged
+  as docs/formal/models.json declares it: under the seam's guarantee the
+  session passes and every call keeps the gate's preconditions, and without it
+  TLC finds a session that fails and a call made while the gate is shut.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="door">
+  <sce:import kind="seam" src="gate.scxml" as="gate"/>
+  <datamodel>
+    <data id="got" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="asking">
+    <invoke type="sce:seam" id="ask" sce:operation="gate.pass">
+      <param name="first" expr="true"/>
+    </invoke>
+    <transition event="done.invoke.ask" target="again">
+      <assign location="got" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="fail"/>
+  </state>
+  <state id="again">
+    <invoke type="sce:seam" id="check" sce:operation="gate.pass">
+      <param name="first" expr="got"/>
+    </invoke>
+    <transition event="done.invoke.check" cond="_event.data.result" target="pass"/>
+    <transition event="done.invoke.check" target="fail"/>
+    <transition event="error.seam.contract" target="fail"/>
+  </state>
+  <final id="pass"/>
+  <final id="fail"/>
+</scxml>

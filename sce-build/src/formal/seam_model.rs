@@ -226,12 +226,21 @@ impl Formula {
 struct Reading<'r> {
     /// The parameters it reads by name.
     params: BTreeSet<&'r str>,
+    /// What a parameter's name is written behind: nothing where a quantifier
+    /// binds it, the record of the arguments where a statechart's call gives
+    /// them (`args.`).
+    args: &'r str,
     /// The abstract state's fields it reads by name: an operation's contract
     /// reads them, the init's none.
     state: BTreeSet<&'r str>,
+    /// The abstract state before the call and after it.
+    state_before: &'r str,
+    state_after: &'r str,
     /// The world state before the call and after it.
-    world_before: &'static str,
-    world_after: &'static str,
+    world_before: &'r str,
+    world_after: &'r str,
+    /// What `result` is written as.
+    result: &'r str,
 }
 
 /// The writer of one seam's module: the domains, constants and operators its
@@ -264,6 +273,10 @@ struct Writer<'m> {
     /// A contract divides, or takes a remainder.
     quotient: bool,
     remainder: bool,
+    /// What the name of each operator the translation defines begins with:
+    /// nothing in a seam's contract module, a prefix of the seam's own in a
+    /// statechart's model that calls it ([`CallReader`]).
+    prefix: String,
 }
 
 impl<'m> Writer<'m> {
@@ -286,6 +299,7 @@ impl<'m> Writer<'m> {
             initial_ints: BTreeSet::new(),
             quotient: false,
             remainder: false,
+            prefix: String::new(),
         }
     }
 
@@ -326,7 +340,7 @@ impl<'m> Writer<'m> {
                 };
                 let values: Vec<String> =
                     enumeration.variants.iter().map(|v| tla_string(v)).collect();
-                let name = format!("{}Values", self.stem(ty)?);
+                let name = format!("{}{}Values", self.prefix, self.stem(ty)?);
                 self.scalars
                     .insert(name.clone(), format!("{{{}}}", values.join(", ")));
                 Ok(name)
@@ -350,7 +364,7 @@ impl<'m> Writer<'m> {
                 } else {
                     format!("{{v \\in {INT_VALUES} : {}}}", sides.join(" /\\ "))
                 };
-                let name = format!("{}Values", self.stem(ty)?);
+                let name = format!("{}{}Values", self.prefix, self.stem(ty)?);
                 self.scalars.insert(name.clone(), definition);
                 Ok(name)
             }
@@ -761,9 +775,13 @@ impl<'m> Writer<'m> {
     ) -> Result<Formula, ForgeError> {
         let reading = Reading {
             params: init.params.iter().map(|p| p.name.as_str()).collect(),
+            args: "",
             state: BTreeSet::new(),
+            state_before: "state",
+            state_after: "state'",
             world_before: "WorldBefore",
             world_after: "Below.world",
+            result: RESULT,
         };
         let mut body = Vec::new();
         for clause in &init.requires {
@@ -889,11 +907,18 @@ impl<'m> Writer<'m> {
                 Some(value) => self.number(value),
                 None => Err(untranslated(self, "a number that is no integer")),
             },
-            ExprKind::Ident(name) if name == RESULT => Ok(RESULT.to_string()),
-            ExprKind::Ident(name) if reading.params.contains(name.as_str()) => Ok(name.clone()),
-            ExprKind::Ident(name) if reading.state.contains(name.as_str()) => {
-                Ok(format!("{}.{name}", if after { "state'" } else { "state" }))
+            ExprKind::Ident(name) if name == RESULT => Ok(reading.result.to_string()),
+            ExprKind::Ident(name) if reading.params.contains(name.as_str()) => {
+                Ok(format!("{}{name}", reading.args))
             }
+            ExprKind::Ident(name) if reading.state.contains(name.as_str()) => Ok(format!(
+                "{}.{name}",
+                if after {
+                    reading.state_after
+                } else {
+                    reading.state_before
+                }
+            )),
             ExprKind::Member { object, property } => {
                 // A field of the world, or of a seam below it, by its path:
                 // `world.<field>`, `world.<alias>.world.<field>`.
@@ -961,11 +986,9 @@ impl<'m> Writer<'m> {
                         } else {
                             "Quot"
                         };
-                        return Ok(format!(
-                            "{function}({}, {})",
-                            self.term(left, reading, after, cond)?,
-                            self.term(right, reading, after, cond)?
-                        ));
+                        let left = self.term(left, reading, after, cond)?;
+                        let right = self.term(right, reading, after, cond)?;
+                        return Ok(format!("{}{function}({left}, {right})", self.prefix));
                     }
                     BinOp::Add => "+",
                     BinOp::Sub => "-",
@@ -1056,9 +1079,13 @@ impl<'m> Writer<'m> {
         };
         let reading = Reading {
             params: init.params.iter().map(|p| p.name.as_str()).collect(),
+            args: "",
             state: BTreeSet::new(),
+            state_before: "state",
+            state_after: "state'",
             world_before: before,
             world_after: "world",
+            result: RESULT,
         };
         let mut body = Vec::new();
         for clause in &init.requires {
@@ -1115,9 +1142,13 @@ impl<'m> Writer<'m> {
         let op = &seam.operations[index];
         let reading = Reading {
             params: op.params.iter().map(|p| p.name.as_str()).collect(),
+            args: "",
             state: seam.state.iter().map(|f| f.name.as_str()).collect(),
+            state_before: "state",
+            state_after: "state'",
             world_before: "world",
             world_after: "world'",
+            result: RESULT,
         };
         let mut body = Vec::new();
         for clause in &op.requires {
@@ -1402,6 +1433,434 @@ impl<'m> Writer<'m> {
             text,
             config: format!("{}\n", config.join("\n")),
         })
+    }
+}
+
+/// A clause of an operation's contract as a statechart's model reads a call
+/// of it ([`CallReader::call`]): its translation, and whether the checked
+/// caller checks it at the call, which it does of a clause that reads no
+/// field of the abstract state and no path of the world (docs/adr/0170, the
+/// amendment of order step 6, item 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CallClause {
+    pub(crate) text: String,
+    pub(crate) checked: bool,
+}
+
+/// An operation's contract as a statechart's model reads a call of it
+/// ([`CallReader::call`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CallContract {
+    /// Each `<sce:require>`, over the arguments and the seam's state before
+    /// the call.
+    pub(crate) requires: Vec<CallClause>,
+    /// Each `<sce:ensure>`, over the arguments, the result and the seam's
+    /// state before the call and after it.
+    pub(crate) ensures: Vec<CallClause>,
+    /// Each field of the abstract state and of the world state that no
+    /// postcondition names outside `old`, held as it was: the frame (D1).
+    pub(crate) frame: Vec<String>,
+    /// The set the result is a value of.
+    pub(crate) results: String,
+}
+
+/// Where a call's contract is read ([`CallReader::call`]): the record of the
+/// arguments, by the parameters' names; the records of the seam's state before
+/// the call and after it, each of the field `state` where the seam has an
+/// abstract state and `world` where it has a world state; and the result.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CallPlaces<'p> {
+    pub(crate) args: &'p str,
+    pub(crate) before: &'p str,
+    pub(crate) after: &'p str,
+    pub(crate) result: &'p str,
+}
+
+/// A seam a statechart calls, as the statechart's model reads it
+/// (docs/adr/0170, the amendment in order step 8, items 3 and 4): its states,
+/// the states it starts in and each operation's contract, translated by this
+/// module's one translation of a contract, each operator the translation
+/// defines named after a prefix of the seam's own. A seam whose state or world
+/// holds a seam below, a byte string or a fixed array is refused: a call of a
+/// statechart carries none (item 3 of the amendment of order step 6).
+pub(crate) struct CallReader<'m> {
+    writer: Writer<'m>,
+    /// The definitions of the initial values, `<prefix>StateInitial` and
+    /// `<prefix>WorldInitial`, each with its type ([`CallReader::definitions`]).
+    initial: Vec<(String, String)>,
+}
+
+impl<'m> CallReader<'m> {
+    /// The reader of `seam`, whose enumerations `enums` holds by the aliases
+    /// the seam imports them under, each operator it defines named after
+    /// `prefix`.
+    pub(crate) fn new(
+        seam: &'m SeamModel,
+        enums: &'m BTreeMap<String, Enumeration>,
+        prefix: &str,
+    ) -> Result<Self, ForgeError> {
+        let mut writer = Writer::new(seam, enums, &[]);
+        writer.prefix = prefix.to_string();
+        if let Some(below) = seam.below.first() {
+            return Err(writer.refused(format!(
+                "holds the seam `{}` below it, whose state a call of the seam does not carry",
+                below.alias
+            )));
+        }
+        for field in seam.state.iter().chain(&seam.world.state) {
+            writer.hold_field(&field.name)?;
+            if !matches!(field.sce_type, TypeOf::Scalar(_)) {
+                return Err(writer.refused(format!(
+                    "holds the field `{}` of the type `{}`, which a call of the seam does not \
+                     carry",
+                    field.name, field.sce_type
+                )));
+            }
+        }
+        Ok(Self {
+            writer,
+            initial: Vec::new(),
+        })
+    }
+
+    /// The seam's name.
+    pub(crate) fn name(&self) -> &str {
+        &self.writer.seam.name
+    }
+
+    /// Whether the seam has an abstract state.
+    pub(crate) fn has_state(&self) -> bool {
+        !self.writer.seam.state.is_empty()
+    }
+
+    /// Whether the seam has a world state.
+    pub(crate) fn has_world(&self) -> bool {
+        !self.writer.seam.world.state.is_empty()
+    }
+
+    /// The type of the record of the seam's state, as Apalache's type system
+    /// writes it: `{state: {..}, world: {..}}`, each where the seam has one.
+    pub(crate) fn record_type(&self) -> Result<String, ForgeError> {
+        let seam = self.writer.seam;
+        let mut parts = Vec::with_capacity(2);
+        for (name, fields) in [("state", &seam.state), (WORLD, &seam.world.state)] {
+            if !fields.is_empty() {
+                parts.push(format!("{name}: {}", self.fields_type(fields)?));
+            }
+        }
+        Ok(format!("{{{}}}", parts.join(", ")))
+    }
+
+    /// The type of the record of `fields`, as Apalache's type system writes it.
+    fn fields_type(&self, fields: &[SeamField]) -> Result<String, ForgeError> {
+        let mut typed = Vec::with_capacity(fields.len());
+        for field in fields {
+            typed.push(format!(
+                "{}: {}",
+                field.name,
+                self.snowcat(&field.sce_type)?
+            ));
+        }
+        Ok(format!("{{{}}}", typed.join(", ")))
+    }
+
+    /// The type of a value of `ty`, as Apalache's type system writes it.
+    fn snowcat(&self, ty: &ValueType) -> Result<String, ForgeError> {
+        match ty {
+            TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
+            TypeOf::Scalar(SceType::Enum(_)) => Ok("Str".to_string()),
+            TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Ok("Int".to_string()),
+            other => Err(self.writer.refused(format!(
+                "has no domain of the type `{other}` a call of the seam carries"
+            ))),
+        }
+    }
+
+    /// The set of the records of every state of the seam: each field any
+    /// value of its type.
+    pub(crate) fn states(&mut self) -> Result<String, ForgeError> {
+        let seam = self.writer.seam;
+        let mut parts = Vec::with_capacity(2);
+        for (name, fields) in [("state", &seam.state), (WORLD, &seam.world.state)] {
+            if fields.is_empty() {
+                continue;
+            }
+            let mut written = Vec::with_capacity(fields.len());
+            for field in fields {
+                written.push(format!(
+                    "{}: {}",
+                    field.name,
+                    self.writer.domain(&field.sce_type)?
+                ));
+            }
+            parts.push(format!("{name}: [{}]", written.join(", ")));
+        }
+        Ok(format!("[{}]", parts.join(", ")))
+    }
+
+    /// The set of the records of the states the seam starts in: its abstract
+    /// state its declared initial values, and its world state its declared
+    /// ones or, where it has an init, one the init's contract admits on its
+    /// success from them, as the contract module's `Init` states.
+    pub(crate) fn starts(&mut self) -> Result<String, ForgeError> {
+        let seam = self.writer.seam;
+        let prefix = self.writer.prefix.clone();
+        let mut parts = Vec::with_capacity(2);
+        if !seam.state.is_empty() {
+            let name = format!("{prefix}StateInitial");
+            let record = self.writer.initial(&seam.state)?;
+            self.initial.push((
+                self.fields_type(&seam.state)?,
+                format!("{name} == {record}"),
+            ));
+            parts.push(format!("state: {{{name}}}"));
+        }
+        let world_initial = format!("{prefix}WorldInitial");
+        if !seam.world.state.is_empty() {
+            let record = self.writer.initial(&seam.world.state)?;
+            self.initial.push((
+                self.fields_type(&seam.world.state)?,
+                format!("{world_initial} == {record}"),
+            ));
+        }
+        let begun = format!("{prefix}Begun");
+        let condition = match &seam.init {
+            Some(init) => {
+                let world_after = format!("{begun}.{WORLD}");
+                let args = format!("{prefix}Init_");
+                // The init's postconditions hold of the result on its success,
+                // as the contract module's `Init` reads them.
+                let result = if init.ensures.is_empty() {
+                    RESULT.to_string()
+                } else {
+                    let success = init
+                        .result
+                        .enum_alias()
+                        .and_then(|alias| self.writer.enums.get(alias))
+                        .map(|enumeration| successes(init, enumeration))
+                        .unwrap_or_default();
+                    let [success] = success.as_slice() else {
+                        return Err(self.writer.refused("cannot name the success of the init"));
+                    };
+                    tla_string(success)
+                };
+                let reading = Reading {
+                    params: init.params.iter().map(|p| p.name.as_str()).collect(),
+                    args: &args,
+                    state: BTreeSet::new(),
+                    state_before: "",
+                    state_after: "",
+                    world_before: &world_initial,
+                    world_after: &world_after,
+                    result: &result,
+                };
+                let (_, named_world) = self.writer.named(&init.ensures, &reading)?;
+                if !seam.world.state.is_empty() {
+                    let over = if named_world.is_empty() {
+                        format!("{{{world_initial}}}")
+                    } else {
+                        self.writer
+                            .record_set(&world_initial, "", "", None, &named_world)?
+                    };
+                    parts.push(format!("{WORLD}: {over}"));
+                }
+                let mut conjuncts = Vec::new();
+                for clause in &init.requires {
+                    conjuncts.push(format!("({})", self.clause(clause, &reading, false)?));
+                }
+                for clause in &init.ensures {
+                    conjuncts.push(format!("({})", self.clause(clause, &reading, true)?));
+                }
+                let mut bound = Vec::with_capacity(init.params.len());
+                for param in &init.params {
+                    if !matches!(param.sce_type.value(), Some(TypeOf::Scalar(_))) {
+                        return Err(self.writer.refused(format!(
+                            "has an init whose parameter `{}` is of the type `{}`, which a \
+                             call of the seam does not carry",
+                            param.name, param.sce_type
+                        )));
+                    }
+                    bound.push(format!(
+                        "{args}{} \\in {}",
+                        param.name,
+                        self.writer.value_domain(&param.sce_type)?
+                    ));
+                }
+                match (conjuncts.is_empty(), bound.is_empty()) {
+                    (true, _) => None,
+                    (false, true) => Some(conjuncts.join(" /\\ ")),
+                    (false, false) => Some(format!(
+                        "\\E {} : {}",
+                        bound.join(", "),
+                        conjuncts.join(" /\\ ")
+                    )),
+                }
+            }
+            None => {
+                if !seam.world.state.is_empty() {
+                    parts.push(format!("{WORLD}: {{{world_initial}}}"));
+                }
+                None
+            }
+        };
+        let records = format!("[{}]", parts.join(", "));
+        Ok(match condition {
+            Some(condition) => format!("{{{begun} \\in {records} : {condition}}}"),
+            None => records,
+        })
+    }
+
+    /// `clause` translated as `reading` reads it, read after the call where
+    /// `after` says so and before it inside `old`.
+    fn clause(
+        &mut self,
+        clause: &ContractClause,
+        reading: &Reading<'_>,
+        after: bool,
+    ) -> Result<String, ForgeError> {
+        let tree = parse_to_ast(&clause.cond).map_err(|_| {
+            self.writer
+                .refused(format!("cannot read the condition `{}`", clause.cond))
+        })?;
+        self.writer.term(&tree, reading, after, &clause.cond)
+    }
+
+    /// The contract of the operation `operation`, read at `places`.
+    pub(crate) fn call(
+        &mut self,
+        operation: &str,
+        places: CallPlaces<'_>,
+    ) -> Result<CallContract, ForgeError> {
+        let seam = self.writer.seam;
+        let Some(op) = seam.operations.iter().find(|op| op.name == operation) else {
+            return Err(self
+                .writer
+                .refused(format!("declares no operation `{operation}`")));
+        };
+        let Some(result) = &op.result else {
+            return Err(self.writer.refused(format!(
+                "has no result of the operation `{operation}`, which a call answers"
+            )));
+        };
+        for ty in op.params.iter().map(|p| &p.sce_type).chain([result]) {
+            if !matches!(ty.value(), Some(TypeOf::Scalar(_))) {
+                return Err(self.writer.refused(format!(
+                    "has the operation `{operation}` over the type `{ty}`, which a call of the \
+                     seam does not carry"
+                )));
+            }
+        }
+        let args = format!("{}.", places.args);
+        let state_before = format!("{}.state", places.before);
+        let state_after = format!("{}.state", places.after);
+        let world_before = format!("{}.{WORLD}", places.before);
+        let world_after = format!("{}.{WORLD}", places.after);
+        let reading = Reading {
+            params: op.params.iter().map(|p| p.name.as_str()).collect(),
+            args: &args,
+            state: seam.state.iter().map(|f| f.name.as_str()).collect(),
+            state_before: &state_before,
+            state_after: &state_after,
+            world_before: &world_before,
+            world_after: &world_after,
+            result: places.result,
+        };
+        let mut requires = Vec::with_capacity(op.requires.len());
+        for clause in &op.requires {
+            requires.push(self.read_clause(clause, &reading, false)?);
+        }
+        let mut ensures = Vec::with_capacity(op.ensures.len());
+        for clause in &op.ensures {
+            ensures.push(self.read_clause(clause, &reading, true)?);
+        }
+        let (named_state, named_world) = self.writer.named(&op.ensures, &reading)?;
+        let mut frame = Vec::new();
+        for field in seam.state.iter().filter(|f| !named_state.contains(&f.name)) {
+            frame.push(format!(
+                "{state_after}.{0} = {state_before}.{0}",
+                field.name
+            ));
+        }
+        for field in seam
+            .world
+            .state
+            .iter()
+            .filter(|f| !path_named(&named_world, &f.name))
+        {
+            frame.push(format!(
+                "{world_after}.{0} = {world_before}.{0}",
+                field.name
+            ));
+        }
+        Ok(CallContract {
+            requires,
+            ensures,
+            frame,
+            results: self.writer.value_domain(result)?,
+        })
+    }
+
+    /// `clause` as a call reads it: its translation, and whether the checked
+    /// caller checks it at the call.
+    fn read_clause(
+        &mut self,
+        clause: &ContractClause,
+        reading: &Reading<'_>,
+        after: bool,
+    ) -> Result<CallClause, ForgeError> {
+        let (state, world) = self.writer.named(std::slice::from_ref(clause), reading)?;
+        Ok(CallClause {
+            text: self.clause(clause, reading, after)?,
+            checked: state.is_empty() && world.is_empty(),
+        })
+    }
+
+    /// Whether a translation explored an integer, over the constant
+    /// [`INT_VALUES`].
+    pub(crate) fn explores_integers(&self) -> bool {
+        self.writer.ints
+    }
+
+    /// The definitions the translations read, each before what reads it,
+    /// each with its type as Apalache's type system writes it and as
+    /// `name == value`: the domains of the types, the quotient and the
+    /// remainder of the expression language, and the initial values.
+    pub(crate) fn definitions(&self) -> Vec<(String, String)> {
+        let prefix = &self.writer.prefix;
+        let mut written: Vec<(String, String)> = self
+            .writer
+            .scalars
+            .iter()
+            .map(|(name, definition)| {
+                // A domain of integers is a part of the constant of the
+                // integers explored, and one of an enumeration the set of its
+                // variants' names (`Writer::domain`).
+                let ty = if definition.contains(INT_VALUES) {
+                    "Set(Int)"
+                } else {
+                    "Set(Str)"
+                };
+                (ty.to_string(), format!("{name} == {definition}"))
+            })
+            .collect();
+        if self.writer.quotient {
+            written.push((
+                "(Int, Int) => Int".to_string(),
+                format!(
+                    "{prefix}Quot(a, b) ==\n    \
+                     LET {prefix}QuotOfSizes == (IF a < 0 THEN -a ELSE a) \\div (IF b < 0 THEN -b ELSE b)\n    \
+                     IN IF (a < 0) = (b < 0) THEN {prefix}QuotOfSizes ELSE -{prefix}QuotOfSizes"
+                ),
+            ));
+        }
+        if self.writer.remainder {
+            written.push((
+                "(Int, Int) => Int".to_string(),
+                format!("{prefix}Rem(a, b) == a - b * {prefix}Quot(a, b)"),
+            ));
+        }
+        written.extend(self.initial.iter().cloned());
+        written
     }
 }
 

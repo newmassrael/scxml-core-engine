@@ -148,6 +148,16 @@ pub(crate) struct Enumeration {
     pub(crate) variants: Vec<String>,
 }
 
+impl Enumeration {
+    /// The enumeration `model` declares, its variants in declaration order:
+    /// read from a seam's import here, and from a statechart's reading of the
+    /// seam it calls (`crate::forge::seam_call::CallEnum`).
+    pub(crate) fn of(model: EnumModel) -> Self {
+        let variants = model.variants.iter().map(|v| v.name.clone()).collect();
+        Self { model, variants }
+    }
+}
+
 /// The enumerations `parsed` imports, by alias, each with its variants in
 /// declaration order: what every reader of a seam's types and contracts reads
 /// its enumerations from. An import whose enumeration cannot be read is left
@@ -163,8 +173,7 @@ pub(crate) fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<St
                 base_dir,
                 &import.alias,
             )?;
-            let variants = model.variants.iter().map(|v| v.name.clone()).collect();
-            Some((import.alias.clone(), Enumeration { model, variants }))
+            Some((import.alias.clone(), Enumeration::of(model)))
         })
         .collect()
 }
