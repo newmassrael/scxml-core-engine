@@ -63,9 +63,10 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// One JSON line for the document, naming the phases a statechart's
-/// generation runs and the parses of the forge documents it made and gave
-/// again, and the same files as a run that did not ask. Turns red if the report
-/// stops being written, a phase stops being named, the parse fact stops being
+/// generation runs and the facts about the forge documents it made and gave
+/// again (each parse, each import resolved, the scope of types its imports
+/// give), and the same files as a run that did not ask. Turns red if the report
+/// stops being written, a phase stops being named, a kind of fact stops being
 /// counted, or a timed run writes other bytes.
 #[test]
 fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
@@ -101,17 +102,18 @@ fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
     for phase in ["read", "input-closure", "parse", "analyze", "emit", "write"] {
         assert!(phases.contains(&phase), "{phase} in {phases:?}");
     }
-    let parses = line["queries"]
-        .as_array()
-        .expect("queries")
-        .iter()
-        .find(|query| query["kind"] == "parse")
-        .unwrap_or_else(|| panic!("the parse fact is reported: {line}"));
-    assert!(
-        parses["computed"].as_u64().is_some_and(|n| n >= 1),
-        "{parses}"
-    );
-    assert!(parses["reused"].as_u64().is_some(), "{parses}");
+    let queries = line["queries"].as_array().expect("queries");
+    for kind in ["parse", "imports", "type_scope"] {
+        let query = queries
+            .iter()
+            .find(|query| query["kind"] == kind)
+            .unwrap_or_else(|| panic!("the fact {kind} is reported: {line}"));
+        assert!(
+            query["computed"].as_u64().is_some_and(|n| n >= 1),
+            "{query}"
+        );
+        assert!(query["reused"].as_u64().is_some(), "{query}");
+    }
     assert!(
         line["slowest_parses"]
             .as_array()

@@ -195,6 +195,9 @@ pub fn element_src(element_type: &str) -> String {
 /// `crate::query` keeps it and `--timings` counts it.
 pub const IMPORTS: &str = "imports";
 
+/// The kind of the fact [`imported_types`] is (docs/adr/0189, D3).
+pub const TYPE_SCOPE: &str = "type_scope";
+
 /// The document a reference names, read and parsed: what [`imported`]
 /// answers.
 #[derive(Clone)]
@@ -499,11 +502,14 @@ pub fn added_fields(
 /// document at every depth: the scope a document's types are read in
 /// (docs/adr/0086, sections 2 and 6.2; docs/adr/0092, section 1.1). Silent as
 /// [`parse_quietly`] is, for the same reason.
+///
+/// The scope of the fact [`imported_types`]: a lookup, never a walk of its own.
 pub fn type_scope(imports: &[ForgeImport], base_dir: &Path) -> TypeScope {
-    type_scope_at(imports, base_dir, &mut ScopeWalk::default())
+    imported_types(imports, base_dir).scope
 }
 
 /// What one walk of a statechart's imports reads ([`imported_types`]).
+#[derive(Clone)]
 pub struct ImportedTypes {
     /// The scope the statechart's types are read in ([`type_scope`]).
     pub scope: TypeScope,
@@ -521,14 +527,24 @@ pub struct ImportedTypes {
 
 /// [`type_scope`], with the marks of every record it reaches and every event
 /// schema it reads, each read in the same walk ([`ImportedTypes`]).
+///
+/// The fact `type_scope` of docs/adr/0189 (D3): keyed by the imports and the
+/// directory they are written relative to, computed once by one walk and given
+/// again while what the walk read holds. The walk reads each document through
+/// the fact [`imported`], so the files and limits of every document it reached
+/// are its reads, and an edit of any of them makes it walk again.
 pub fn imported_types(imports: &[ForgeImport], base_dir: &Path) -> ImportedTypes {
-    let mut walk = ScopeWalk::default();
-    let scope = type_scope_at(imports, base_dir, &mut walk);
-    ImportedTypes {
-        scope,
-        marks: walk.marks,
-        schemas: walk.schemas,
-    }
+    let key = (base_dir.to_path_buf(), format!("{imports:?}"));
+    let walked = crate::query::get(TYPE_SCOPE, key, || {
+        let mut walk = ScopeWalk::default();
+        let scope = type_scope_at(imports, base_dir, &mut walk);
+        Ok::<_, std::convert::Infallible>(ImportedTypes {
+            scope,
+            marks: walk.marks,
+            schemas: walk.schemas,
+        })
+    });
+    walked.unwrap_or_else(|never| match never {})
 }
 
 /// Each enum and event schema `imports` names (written relative to
@@ -793,6 +809,20 @@ mod tests {
         )
     }
 
+    /// The imports of a document that names the enum `phase.scxml` as `Phase`
+    /// and the event schema `sealed.scxml` as `Sealed`.
+    fn holder_imports() -> Vec<ForgeImport> {
+        crate::forge::parser::parse_imports_only(
+            &format!(
+                "{SCXML_HEAD} version=\"1.0\"><sce:import kind=\"enum\" src=\"phase.scxml\" \
+                 as=\"Phase\"/><sce:import kind=\"event-schema\" src=\"sealed.scxml\" \
+                 as=\"Sealed\"/></scxml>"
+            ),
+            "holder.scxml",
+        )
+        .unwrap_or_else(|e| panic!("the imports read: {e:?}"))
+    }
+
     /// The variant names of the enum `phase.scxml` in `dir`, read by the fact
     /// `imports`.
     fn phase_variants(dir: &Path) -> Vec<String> {
@@ -875,5 +905,85 @@ mod tests {
             Read::Limit { name, value: 9000, .. } if name == "cose_sealed"
         )));
         assert!(limits::unused().is_empty(), "the replay took the limit");
+    }
+
+    /// Turns red if the fact `type_scope` is given again after a document its
+    /// walk read was edited: a record or an enum would be sized as it was.
+    #[test]
+    fn a_type_scope_walks_again_when_a_document_it_read_changed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let phase = dir.path().join("phase.scxml");
+        std::fs::write(&phase, enum_document("phase", &["todo"])).expect("write the enum");
+        std::fs::write(dir.path().join("sealed.scxml"), sealed_document()).expect("write it");
+        let imports = holder_imports();
+        let variants = |scope: &TypeScope| -> Vec<String> {
+            scope.enums["Phase"]
+                .variants
+                .iter()
+                .map(|v| v.name.clone())
+                .collect()
+        };
+        assert_eq!(variants(&type_scope(&imports, dir.path())), ["todo"]);
+        assert_eq!(variants(&type_scope(&imports, dir.path())), ["todo"]);
+        std::fs::write(&phase, enum_document("phase", &["todo", "done"])).expect("rewrite it");
+        assert_eq!(
+            variants(&type_scope(&imports, dir.path())),
+            ["todo", "done"]
+        );
+    }
+
+    /// Turns red if the fact `type_scope` is given again under a deployment
+    /// that moves a bound of a record it holds.
+    #[test]
+    fn a_type_scope_walks_again_under_another_limit() {
+        use crate::limits::{self, Limits};
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            dir.path().join("phase.scxml"),
+            enum_document("phase", &["todo"]),
+        )
+        .expect("write the enum");
+        std::fs::write(dir.path().join("sealed.scxml"), sealed_document()).expect("write it");
+        let imports = holder_imports();
+        let sealed = || format!("{:?}", type_scope(&imports, dir.path()).records["Sealed"]);
+        let as_written = {
+            let _scope = limits::scope(&Limits::none());
+            sealed()
+        };
+        let larger = {
+            let _scope = limits::scope(&Limits::parse(["cose_sealed=9000"]).unwrap());
+            sealed()
+        };
+        assert!(as_written.contains("4480"), "{as_written}");
+        assert!(larger.contains("9000"), "{larger}");
+    }
+
+    /// Turns red if the fact `type_scope`, given again, stops making the reads
+    /// of the facts it asked: a fact that asks it would not be verified by the
+    /// documents the walk read.
+    #[test]
+    fn a_type_scope_given_again_makes_the_reads_of_its_walk() {
+        use crate::query::{reads_of, Read};
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            dir.path().join("phase.scxml"),
+            enum_document("phase", &["todo"]),
+        )
+        .expect("write the enum");
+        std::fs::write(dir.path().join("sealed.scxml"), sealed_document()).expect("write it");
+        let imports = holder_imports();
+        let _scope = crate::limits::scope(&crate::limits::Limits::none());
+        let (_, computed) = reads_of(|| type_scope(&imports, dir.path()));
+        let (_, given) = reads_of(|| type_scope(&imports, dir.path()));
+        assert_eq!(given, computed, "given again, the same reads");
+        for file in ["phase.scxml", "sealed.scxml"] {
+            assert!(
+                given.as_slice().iter().any(|read| matches!(
+                    read,
+                    Read::File { path, .. } if path.ends_with(file)
+                )),
+                "{file} is a read of the walk: {given:?}"
+            );
+        }
     }
 }
