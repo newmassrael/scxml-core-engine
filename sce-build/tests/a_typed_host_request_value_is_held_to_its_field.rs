@@ -71,7 +71,7 @@ const PENDING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
     <data id="over" sce:type="string[17]" sce:direction="in"/>
     <data id="key" sce:type="bytes[32]" sce:direction="in"/>
     <data id="wider" sce:type="bytes[33]" sce:direction="in"/>
-    <data id="long" sce:type="string[40]" sce:direction="in"/>
+    <data id="lengthy" sce:type="string[40]" sce:direction="in"/>
   </datamodel>
 </scxml>"#;
 
@@ -169,7 +169,7 @@ fn held_doc(text: &str, key: &str) -> String {
       <sce:set name="over" expr="''"/>
       <sce:set name="key" expr="''"/>
       <sce:set name="wider" expr="''"/>
-      <sce:set name="long" expr="''"/>
+      <sce:set name="lengthy" expr="''"/>
     </data>
     <data id="label" sce:type="string[24]" expr="''"/>
     <data id="finished" sce:type="bool" expr="false" sce:direction="out"/>
@@ -344,9 +344,9 @@ fn a_string_past_the_bytes_of_its_field_is_refused_naming_both_bounds() {
     let seventeen = format!("'{}'", "\u{e9}".repeat(17));
     for (key, code, said) in [
         (
-            "pending.long",
+            "pending.lengthy",
             "scxml/static-datamodel-rule",
-            "`pending.long` holds up to 40 bytes, past the 32 the field holds",
+            "`pending.lengthy` holds up to 40 bytes, past the 32 the field holds",
         ),
         (
             "label + pending.whole",
