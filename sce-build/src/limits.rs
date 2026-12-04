@@ -148,6 +148,15 @@ impl Limits {
             .map(|(name, value)| format!("{name}={value}\n"))
             .collect()
     }
+
+    /// The limits as the command line gives them, one `name=N` each, in the
+    /// order of their names: what a report names a build's limits by.
+    pub fn words(&self) -> Vec<String> {
+        self.values
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect()
+    }
 }
 
 /// What this thread's generator has been given and has read.
@@ -442,5 +451,6 @@ mod tests {
         let two = Limits::parse(["a=1", "b=2"]).unwrap();
         assert_eq!(one.canonical(), two.canonical());
         assert_eq!(one.canonical(), "a=1\nb=2\n");
+        assert_eq!(one.words(), ["a=1", "b=2"]);
     }
 }

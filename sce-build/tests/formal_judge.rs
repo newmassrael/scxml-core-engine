@@ -1115,3 +1115,117 @@ fn a_schedule_of_a_deployment_not_listed_is_refused_as_a_declaration_with_exit_1
         "{record}"
     );
 }
+
+/// A seam whose byte string's bound is named, `frame_max`, and written 64.
+const FRAMED_SEAM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="framed">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[frame_max=64]"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// The seams manifest of one body of [`FRAMED_SEAM`], naming `limits` where
+/// it is given.
+fn framed_manifest(limits: Option<serde_json::Value>) -> serde_json::Value {
+    let mut implementation = serde_json::json!({
+        "seam": "seams/framed.scxml",
+        "lane": "rust",
+        "crate": "bodies",
+        "type": "Framed",
+        "file": "bodies/src/framed_bodies.rs",
+        "interface": "crate::generated::framed",
+        "mutants": [{
+            "breaks": "the body is another type",
+            "from": "pub struct Framed;",
+            "to": "pub struct Unframed;"
+        }]
+    });
+    if let Some(limits) = limits {
+        implementation["limits"] = limits;
+    }
+    serde_json::json!({"v": 1, "implementations": [implementation]})
+}
+
+/// The interface a body compiles against is its seam generated at the limits
+/// its implementation names (docs/adr/0170, the amendment for the first seam
+/// written above another, item 4): `generate --limit frame_max=2048` writes
+/// it, a manifest that names those limits is declared whole, and one that
+/// names none is `formal/declaration`, exit 1, before any tool is admitted.
+/// Turns red if the digest the judge holds an interface to is not the one
+/// `generate` heads the unit with at the same limits, or if the judge reads an
+/// implementation without its limits.
+#[test]
+fn a_manifest_whose_limits_are_not_its_interface_s_is_refused_with_exit_1() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    let put = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("made");
+        std::fs::write(path, text).expect("written");
+    };
+    put("seams/framed.scxml", FRAMED_SEAM);
+    put("bodies/Cargo.toml", "[package]\nname = \"bodies\"\n");
+    put("bodies/src/framed_bodies.rs", "pub struct Framed;\n");
+    let generated = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "rust", "--limit", "frame_max=2048", "-o"])
+        .arg(root.join("bodies/src/generated"))
+        .arg(root.join("seams/framed.scxml"))
+        .output()
+        .expect("sce-codegen runs");
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    assert!(
+        root.join("bodies/src/generated/framed.rs").is_file(),
+        "the seam's Rust unit is named for its document"
+    );
+
+    let declared = |manifest: &serde_json::Value| {
+        let parsed = sce_build::formal::seams::parse(&manifest.to_string()).expect("a manifest");
+        sce_build::formal::seams::declared(&parsed, root)
+    };
+    assert_eq!(
+        declared(&framed_manifest(Some(
+            serde_json::json!({"frame_max": 2048})
+        ))),
+        Vec::<String>::new(),
+        "the interface generated at frame_max=2048 is the one a manifest of those limits declares"
+    );
+    let not_as_the_tree = "seams/framed.scxml generated with no limit";
+    let refused = declared(&framed_manifest(None));
+    assert!(
+        refused.len() == 1 && refused[0].contains(not_as_the_tree),
+        "{refused:?}"
+    );
+
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .arg(root)
+        .status()
+        .expect("git runs");
+    assert!(git.success(), "the fixture is a Git work tree");
+    let manifest = root.join("seams.json");
+    std::fs::write(&manifest, framed_manifest(None).to_string()).expect("written");
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let (status, stdout, record) = formal(&["seams", "--manifest", shown(&manifest)], &missing);
+    assert_eq!(
+        status,
+        Some(1),
+        "the declaration is judged before any tool is admitted: {stdout}"
+    );
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(not_as_the_tree)),
+        "{record}"
+    );
+}

@@ -29,6 +29,19 @@
 //! refutation, which the store never keeps, so every mutant is judged on every
 //! run.
 //!
+//! An implementation names the limits its deployment builds it with (the
+//! amendment for the first seam written above another, item 4): its seam is
+//! read under them, they are among the inputs its verdict is kept under, so a
+//! verdict reached at one number is never read for another, and the interface
+//! its body compiles against must be the seam generated under them. That is
+//! asked of the interface's `source-hash` (`forge::drift`), the digest of
+//! the seam's input closure with the limits folded in that `generate` heads
+//! the unit with: the unit is formatted where it is committed, so its text is
+//! not the generator's, and whether a generated tree holds what the generator
+//! writes of the inputs its header names is its tree's gate to judge. An
+//! interface of another digest is the manifest not as the tree, a problem of
+//! the declaration.
+//!
 //! `--list` writes every seam document the work tree holds and each
 //! implementation the manifest names of it (item 11).
 //!
@@ -54,7 +67,9 @@ use super::models::Report;
 use super::seam_rule;
 use super::toolchain::{self, KaniPin};
 use super::{FormalError, WorkDir};
+use crate::forge::drift;
 use crate::forge::generator::{HarnessTarget, HARNESS_MODULE};
+use crate::limits::{LimitError, Limits};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
 /// header of `schemas/sce-formal-seams.v1.schema.json` repeats.
@@ -69,6 +84,9 @@ const IMPLEMENTATION_KEYS: &[&str] = &[
     "interface",
     "mutants",
 ];
+/// The keys an implementation may leave out: `limits`, whose absence is the
+/// seam as written.
+const OPTIONAL_KEYS: &[&str] = &["limits"];
 /// The keys of an implementation that each name one thing by a text.
 const NAMING_KEYS: &[&str] = &["seam", "lane", "crate", "type", "file", "interface"];
 /// The keys a list line is written of, which hold no space.
@@ -119,12 +137,26 @@ pub struct Implementation {
     /// The path of the module the seam's Rust unit is.
     pub interface: String,
     pub mutants: Vec<Mutant>,
+    /// The numbers its deployment builds the seam's units with, by the name of
+    /// each bound they move (the amendment for the first seam written above
+    /// another, item 4); none for the seam as written.
+    pub limits: Limits,
 }
 
 impl Implementation {
-    /// What a report names it by.
+    /// What a report names it by: the limits beside the seam where it is built
+    /// with any, so a verdict is never reported for another number.
     pub fn label(&self) -> String {
-        format!("{} of {}", self.ty, self.seam)
+        if self.limits.is_empty() {
+            format!("{} of {}", self.ty, self.seam)
+        } else {
+            format!(
+                "{} of {} at {}",
+                self.ty,
+                self.seam,
+                self.limits.words().join(" ")
+            )
+        }
     }
 }
 
@@ -150,6 +182,120 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 
 fn text_of(entry: &BTreeMap<String, Value>, key: &str) -> Option<String> {
     entry.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// The limits of an implementation's entry (the amendment for the first seam
+/// written above another, item 4): its `limits`, a positive whole number that
+/// fits 32 bits by each name, as `sce-codegen --limit name=N` takes one, and
+/// none where it names none; or every reason it is no such object.
+fn limits_of(entry: &BTreeMap<String, Value>) -> Result<Limits, Vec<String>> {
+    let Some(given) = entry.get("limits") else {
+        return Ok(Limits::none());
+    };
+    let Some(given) = given.as_object() else {
+        return Err(vec![format!(
+            "limits is {given}, and what it holds is the number of each bound it moves, by its name"
+        )]);
+    };
+    let mut limits = Limits::none();
+    let mut problems = Vec::new();
+    for (name, value) in given {
+        let taken = value
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .filter(|number| *number > 0)
+            .ok_or_else(|| LimitError::BadNumber {
+                name: name.clone(),
+                value: value.to_string(),
+            })
+            .and_then(|number| std::mem::take(&mut limits).with(name, number));
+        match taken {
+            Ok(more) => limits = more,
+            Err(refused) => problems.push(refused.to_string()),
+        }
+    }
+    if problems.is_empty() {
+        Ok(limits)
+    } else {
+        Err(problems)
+    }
+}
+
+/// The file of the module `module` of the library of the crate at `krate`, a
+/// path from the crate's root with `crate` left out, from the work tree's root:
+/// `<krate>/src/a/b.rs` or `<krate>/src/a/b/mod.rs`, the files
+/// [`module_path`] reads as `a::b`; or why there is none.
+pub fn interface_file(root: &Path, krate: &str, module: &[String]) -> Result<String, String> {
+    let base = format!("{krate}/src/{}", module.join("/"));
+    let candidates = [format!("{base}.rs"), format!("{base}/mod.rs")];
+    candidates
+        .iter()
+        .find(|file| root.join(file).is_file())
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "crate::{}: neither {} nor {} is there, so no interface is found for the body to compile against",
+                module.join("::"),
+                candidates[0],
+                candidates[1]
+            )
+        })
+}
+
+/// The `source-hash` `generate` heads the units of the seam at `seam` with
+/// under `limits`: the digest of its input closure, with the limits folded in
+/// ([`drift::InputClosure`]).
+fn generated_digest(root: &Path, seam: &str, limits: &Limits) -> Result<String, String> {
+    let _limits = crate::limits::scope(limits);
+    let path = root.join(seam);
+    drift::InputClosure::of(&[path.as_path()], drift::ClosureOptions::default())
+        .map(|closure| drift::DriftHeader::of(&closure).source_hex())
+        .map_err(|e| format!("{seam}: its input closure cannot be read: {e}"))
+}
+
+/// How the limits an implementation names are spelled in a refusal.
+fn spelled(limits: &Limits) -> String {
+    if limits.is_empty() {
+        "with no limit".to_string()
+    } else {
+        format!("at {}", limits.words().join(" "))
+    }
+}
+
+/// Why the interface at `module` of the crate at `krate` is not the seam at
+/// `seam` generated under `limits`, or None where it is: its header states
+/// the digest `generate` heads the seam's unit with under them (the amendment
+/// for the first seam written above another, item 4).
+fn interface_problem(
+    root: &Path,
+    seam: &str,
+    krate: &str,
+    module: &[String],
+    limits: &Limits,
+) -> Option<String> {
+    let file = match interface_file(root, krate, module) {
+        Ok(file) => file,
+        Err(problem) => return Some(problem),
+    };
+    let Ok(text) = std::fs::read_to_string(root.join(&file)) else {
+        return Some(format!("{file}: cannot be read"));
+    };
+    let Some(header) = drift::parse_embedded_header(&text) else {
+        return Some(format!(
+            "{file} carries no SCE-GENERATED header, so nothing says the interface the body compiles against was generated from {seam}"
+        ));
+    };
+    let expected = match generated_digest(root, seam, limits) {
+        Ok(expected) => expected,
+        Err(problem) => return Some(problem),
+    };
+    let at = spelled(limits);
+    (header.source_hash_hex != expected).then(|| {
+        format!(
+            "{file} is not {seam} generated {at}: its source-hash is {}, and {seam} generated {at} is headed {expected}, so the manifest is not as the tree; declare the limits the interface was generated at, or generate it {at}",
+            header.source_hash_hex
+        )
+    })
 }
 
 /// The path of the module `file` is of the library of the crate at `krate`,
@@ -242,10 +388,23 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
             }
         }
         for key in entry.keys() {
-            if !IMPLEMENTATION_KEYS.contains(&key.as_str()) {
+            if !IMPLEMENTATION_KEYS.contains(&key.as_str())
+                && !OPTIONAL_KEYS.contains(&key.as_str())
+            {
                 problems.push(format!("{name}: unknown key {key}"));
             }
         }
+        let limits = match limits_of(entry) {
+            Ok(limits) => Some(limits),
+            Err(found) => {
+                problems.extend(
+                    found
+                        .into_iter()
+                        .map(|problem| format!("{name}: {problem}")),
+                );
+                None
+            }
+        };
         for key in NAMING_KEYS {
             if entry
                 .get(*key)
@@ -271,17 +430,19 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
                 "{name}: {lane:?} is no lane an implementation of a seam is judged in"
             ));
         }
+        let mut seam_held = false;
         if !seam.is_empty() {
             match std::fs::read_to_string(root.join(&seam)) {
                 Err(_) => problems.push(format!("{name}: {seam}: no such file")),
                 Ok(text) if !SEAM_KIND.is_match(&text) => problems.push(format!(
                     "{name}: {seam} is no seam document (sce:kind=\"seam\")"
                 )),
-                Ok(_) => {}
+                Ok(_) => seam_held = true,
             }
         }
         let krate = text_of(entry, "crate").unwrap_or_default();
-        if !krate.is_empty() && !root.join(&krate).join("Cargo.toml").is_file() {
+        let crate_held = !krate.is_empty() && root.join(&krate).join("Cargo.toml").is_file();
+        if !krate.is_empty() && !crate_held {
             problems.push(format!("{name}: {krate} holds no Cargo.toml"));
         }
         let file = text_of(entry, "file").unwrap_or_default();
@@ -299,13 +460,32 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
             }
         }
         let interface = text_of(entry, "interface").unwrap_or_default();
+        let mut module = None;
         if !interface.is_empty() {
             let segments: Vec<&str> = interface.split("::").collect();
             if segments.len() < 2 || !segments.iter().all(|segment| IDENT.is_match(segment)) {
                 problems.push(format!(
                     "{name}: {interface} is no path of a module: two segments or more, each a name"
                 ));
+            } else if segments[0] != "crate" {
+                problems.push(format!(
+                    "{name}: {interface} does not start at the root of the body's crate, crate::, so the file of the interface the body compiles against is not found"
+                ));
+            } else {
+                module = Some(
+                    segments[1..]
+                        .iter()
+                        .map(|segment| segment.to_string())
+                        .collect::<Vec<String>>(),
+                );
             }
+        }
+        if let (true, true, Some(module), Some(limits)) = (seam_held, crate_held, &module, &limits)
+        {
+            problems.extend(
+                interface_problem(root, &seam, &krate, module, limits)
+                    .map(|problem| format!("{name}: {problem}")),
+            );
         }
         if !file.is_empty() && !ty.is_empty() && !seen.insert((file.clone(), ty.clone())) {
             problems.push(format!("{name}: {file} is declared twice of it"));
@@ -374,6 +554,7 @@ fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
             ty: text_of(entry, "type").unwrap_or_default(),
             file: text_of(entry, "file").unwrap_or_default(),
             interface: text_of(entry, "interface").unwrap_or_default(),
+            limits: limits_of(entry).unwrap_or_default(),
             mutants: entry
                 .get("mutants")
                 .and_then(Value::as_array)
@@ -950,6 +1131,9 @@ impl Judge<'_> {
         report: &mut Report<'_>,
     ) -> Result<(), FormalError> {
         let label = implementation.label();
+        // The seam, its harness and every mutant's are read under the limits
+        // the deployment builds it with, for the whole of its judgement.
+        let _limits = crate::limits::scope(&implementation.limits);
         let reading = match crate::seam_reading_file(
             &self.root.join(&implementation.seam),
             &[],
@@ -1239,8 +1423,11 @@ pub fn local_packages(
 
 /// The key of a discharge of `implementation` (the amendment of order step 3,
 /// item 10): the pinned Kani and the Rust release it runs on, this reader and
-/// the rule, the implementation as declared, the seam's documents, its
-/// harness, and the files of the work tree it is built from.
+/// the rule, the implementation as declared, the limits it is built with
+/// where it names any (the amendment for the first seam written above another,
+/// item 4), the seam's documents, its harness, and the files of the work tree
+/// it is built from. An implementation of no limits has the key it had before
+/// an implementation could name them.
 fn key_of(
     pin: &KaniPin,
     implementation: &Implementation,
@@ -1261,6 +1448,9 @@ fn key_of(
         .field("interface", implementation.interface.as_bytes())
         .field("harness", harness.as_bytes())
         .field("lock", &built.lock);
+    if !implementation.limits.is_empty() {
+        inputs = inputs.field("limits", implementation.limits.canonical().as_bytes());
+    }
     for (name, text) in &reading.documents {
         inputs = inputs.field(&format!("document {name}"), text.as_bytes());
     }
@@ -1412,6 +1602,9 @@ mod tests {
                         sce:kind=\"seam\" name=\"link_tx\">\n</scxml>\n";
     const BODY: &str = "pub struct CopyingLinkTx;\n\nfn tx() {\n    send(staged.as_slice());\n}\n";
     const NAME: &str = "CopyingLinkTx of seams/link_tx.scxml";
+    /// The file of `crate::generated::link_tx`, the interface [`example`]'s
+    /// body compiles against.
+    const INTERFACE: &str = "bodies/src/generated/link_tx.rs";
 
     /// A statechart that imports no seam: an act of its host's own, and a
     /// host-run invocation of a type of its own.
@@ -1502,7 +1695,25 @@ mod tests {
             fixture.put("seams/link_tx.scxml", SEAM);
             fixture.put("bodies/Cargo.toml", "[package]\nname = \"bodies\"\n");
             fixture.put("bodies/src/link_tx_bodies.rs", BODY);
+            fixture.generate_interface(&Limits::none());
             fixture
+        }
+
+        /// Write the interface the body compiles against as `generate` heads
+        /// the unit of the seam under `limits`: the digest of the seam's input
+        /// closure with them folded in.
+        fn generate_interface(&self, limits: &Limits) {
+            let _limits = crate::limits::scope(limits);
+            let seam = self.root().join("seams/link_tx.scxml");
+            let closure =
+                drift::InputClosure::of(&[seam.as_path()], drift::ClosureOptions::default())
+                    .expect("the seam's input closure");
+            let unit = drift::prepend_or_replace_header(
+                "pub trait LinkTx {}\n",
+                &drift::DriftHeader::of(&closure),
+                "//",
+            );
+            self.put(INTERFACE, &unit);
         }
 
         fn root(&self) -> &Path {
@@ -1565,6 +1776,18 @@ mod tests {
             validator.validate(&naming).is_ok(),
             "the schema admits a manifest that names a statechart"
         );
+        let mut limited = example();
+        limited["implementations"][0]["limits"] = json!({"frame_max": 2048});
+        fixture.generate_interface(&Limits::parse(["frame_max=2048"]).expect("a limit"));
+        assert_eq!(
+            fixture.declared(&limited),
+            Vec::<String>::new(),
+            "the declaration admits a manifest that names the limits its interface was generated at"
+        );
+        assert!(
+            validator.validate(&limited).is_ok(),
+            "the schema admits a manifest that names limits"
+        );
     }
 
     /// Turns red if the schema accepts a manifest the judge refuses: each
@@ -1578,7 +1801,7 @@ mod tests {
             validator.validate(&whole).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 13] = [
+        let cases: [Mutation; 18] = [
             ("statecharts that are no list", |v| {
                 v["statecharts"] = json!("charts/acting.scxml")
             }),
@@ -1618,6 +1841,21 @@ mod tests {
                     .as_object_mut()
                     .expect("an object")
                     .remove("interface");
+            }),
+            ("an interface outside the body's crate", |v| {
+                v["implementations"][0]["interface"] = json!("link_runtime::generated::link_tx")
+            }),
+            ("limits that are no object", |v| {
+                v["implementations"][0]["limits"] = json!(["frame_max=64"])
+            }),
+            ("a limit of zero", |v| {
+                v["implementations"][0]["limits"] = json!({"frame_max": 0})
+            }),
+            ("a limit past 32 bits", |v| {
+                v["implementations"][0]["limits"] = json!({"frame_max": 4_294_967_296_u64})
+            }),
+            ("a limit of a name no bound is written with", |v| {
+                v["implementations"][0]["limits"] = json!({"Frame": 64})
             }),
         ];
         for (case, change) in cases {
@@ -1676,6 +1914,44 @@ mod tests {
         assert_eq!(
             refused(|v| v["implementations"][0]["note"] = json!("x")),
             [format!("{NAME}: unknown key note")]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["interface"] =
+                json!("link_runtime::generated::link_tx")),
+            [format!(
+                "{NAME}: link_runtime::generated::link_tx does not start at the root of the \
+                 body's crate, crate::, so the file of the interface the body compiles against \
+                 is not found"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["interface"] = json!("crate::generated::link_rx")),
+            [format!(
+                "{NAME}: crate::generated::link_rx: neither bodies/src/generated/link_rx.rs nor \
+                 bodies/src/generated/link_rx/mod.rs is there, so no interface is found for the \
+                 body to compile against"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["limits"] = json!({"frame_max": 0})),
+            [format!(
+                "{NAME}: limit `frame_max` is `0`, which is not a positive whole number that \
+                 fits 32 bits"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["limits"] = json!({"Frame": 64})),
+            [format!(
+                "{NAME}: `Frame` is not a limit name: a lower-case letter, then lower-case \
+                 letters, digits and underscores"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["limits"] = json!(["frame_max=64"])),
+            [format!(
+                "{NAME}: limits is [\"frame_max=64\"], and what it holds is the number of each \
+                 bound it moves, by its name"
+            )]
         );
         assert_eq!(
             refused(|v| v["kani"] = json!("0.68.0")),
@@ -1746,6 +2022,7 @@ mod tests {
             file: "bodies/src/stock.rs".to_string(),
             interface: "crate::generated::stock".to_string(),
             mutants: Vec::new(),
+            limits: Limits::none(),
         };
         assert_eq!(
             unjudged_premises(
@@ -1762,6 +2039,127 @@ mod tests {
                 .map_err(|problems| problems.len()),
             Err(1),
             "a statechart that cannot be read is a problem of the declaration"
+        );
+    }
+
+    /// An implementation's limits are the ones the interface its body compiles
+    /// against was generated at (docs/adr/0170, the amendment for the first seam
+    /// written above another, item 4). Turns red if the declaration admits an
+    /// interface generated at other limits than the implementation names (the
+    /// `interface_problem` call of [`declared`] dropped, or the digest taken
+    /// outside the implementation's limits in `generated_digest`), or refuses
+    /// the one generated at them, or reads an interface of no header as one
+    /// generated from the seam.
+    #[test]
+    fn an_interface_generated_at_other_limits_is_the_manifest_not_as_the_tree() {
+        let fixture = Fixture::new();
+        let at = |limits: Value| {
+            let mut manifest = example();
+            manifest["implementations"][0]["limits"] = limits;
+            manifest
+        };
+        let not_as_the_tree = |problems: Vec<String>, limits: &str| {
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            let prefix = format!(
+                "{NAME}: {INTERFACE} is not seams/link_tx.scxml generated {limits}: its source-hash is "
+            );
+            assert!(
+                problems[0].starts_with(&prefix)
+                    && problems[0].contains("the manifest is not as the tree"),
+                "{problems:?}"
+            );
+        };
+        assert_eq!(
+            fixture.declared(&example()),
+            Vec::<String>::new(),
+            "the control: the interface is generated with no limit, and the manifest names none"
+        );
+        not_as_the_tree(
+            fixture.declared(&at(json!({"frame_max": 2048}))),
+            "at frame_max=2048",
+        );
+
+        fixture.generate_interface(&Limits::parse(["frame_max=2048"]).expect("a limit"));
+        assert_eq!(
+            fixture.declared(&at(json!({"frame_max": 2048}))),
+            Vec::<String>::new(),
+            "the interface generated at the limits the manifest names is the one declared"
+        );
+        not_as_the_tree(fixture.declared(&example()), "with no limit");
+        not_as_the_tree(
+            fixture.declared(&at(json!({"frame_max": 64}))),
+            "at frame_max=64",
+        );
+
+        fixture.put(INTERFACE, "pub trait LinkTx {}\n");
+        assert_eq!(
+            fixture.declared(&example()),
+            [format!(
+                "{NAME}: {INTERFACE} carries no SCE-GENERATED header, so nothing says the \
+                 interface the body compiles against was generated from seams/link_tx.scxml"
+            )]
+        );
+    }
+
+    /// A verdict is kept under the limits it was reached at (docs/adr/0170, the
+    /// amendment for the first seam written above another, item 4), so a
+    /// verdict reached at 64 is never read for 2048. Turns red if the limits
+    /// leave the key (the `limits` field of [`key_of`] dropped), or the
+    /// report's name of an implementation drops them.
+    #[test]
+    fn a_verdict_is_kept_under_the_limits_it_was_reached_at() {
+        let pin = KaniPin {
+            version: "0.68.0".to_string(),
+            toolchain: "nightly-2025-11-21".to_string(),
+            url: "https://example.invalid/kani.tar.gz".to_string(),
+            sha256: "0".repeat(64),
+        };
+        let reading = crate::SeamReading {
+            names: crate::forge::generator::SeamRustNames {
+                operations_trait: "LinkTx".to_string(),
+                world_trait: "LinkTxWorld".to_string(),
+                abstraction_trait: "LinkTxAbstraction".to_string(),
+                operations: vec!["tx".to_string()],
+                world_calls: Vec::new(),
+                handles: Vec::new(),
+                byte_strings: Vec::new(),
+                enumerations: Vec::new(),
+            },
+            documents: vec![("seams/link_tx.scxml".to_string(), SEAM.to_string())],
+        };
+        let declared = implementations_of(&parse(&example().to_string()).expect("a manifest"));
+        let at = |words: &[&str]| Implementation {
+            limits: Limits::parse(words).expect("limits"),
+            ..declared[0].clone()
+        };
+        let key = |implementation: &Implementation| {
+            key_of(
+                &pin,
+                implementation,
+                &reading,
+                "the harness",
+                &BuiltFrom::default(),
+            )
+        };
+        assert_ne!(
+            key(&at(&["frame_max=64"])),
+            key(&at(&["frame_max=2048"])),
+            "a verdict at 64 is kept apart from one at 2048"
+        );
+        assert_ne!(
+            key(&at(&[])),
+            key(&at(&["frame_max=64"])),
+            "a verdict at a named number is kept apart from one as written"
+        );
+        assert_eq!(
+            key(&at(&["frame_max=2048"])),
+            key(&at(&["frame_max=2048"])),
+            "one set of limits is one key"
+        );
+        assert_eq!(at(&[]).label(), NAME);
+        assert_eq!(
+            at(&["frame_max=2048", "burst=4"]).label(),
+            format!("{NAME} at burst=4 frame_max=2048")
         );
     }
 
