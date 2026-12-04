@@ -4701,8 +4701,7 @@ fn read_view_table(node: &roxmltree::Node, doc: &str) -> Result<ViewTable, Locat
     let source = match (node.attribute("type"), node.attribute("view")) {
         (Some(text), None) => {
             let written =
-                read_written_type(node, doc, ELEMENT, "type", text, OptionalElems::OrRecord)?
-                    .resolve_limits(&mut crate::limits::resolve);
+                read_resolved_type(node, doc, ELEMENT, "type", text, OptionalElems::OrRecord)?;
             let ty = written
                 .bounded()
                 .map_err(|refusal| type_rule_refusal(node, doc, ELEMENT, "type", text, &refusal))?;
@@ -18671,6 +18670,26 @@ fn read_written_type(
         return Err(unknown_type_refusal(node, doc_name, element, attr, text));
     }
     Ok(written)
+}
+
+/// [`read_written_type`], with every named bound at the number the build gives
+/// its name ([`WrittenType::resolve_limits`], `crate::limits`): the type a
+/// position that takes no legacy bound attribute holds, so a bound the
+/// deployment moves moves it wherever it is read (docs/adr/0086; a seam's
+/// types, docs/adr/0170, the amendment for the first seam written above
+/// another, item 4).
+fn read_resolved_type(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    attr: &str,
+    text: &str,
+    admitted: OptionalElems,
+) -> Result<WrittenType, Located<ForgeError>> {
+    Ok(
+        read_written_type(node, doc_name, element, attr, text, admitted)?
+            .resolve_limits(&mut crate::limits::resolve),
+    )
 }
 
 /// Refuse the bracket of a record or a union that is no use of a member of an

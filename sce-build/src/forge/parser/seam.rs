@@ -22,7 +22,7 @@ use crate::DocumentLabel;
 
 use super::{
     forge_source_location_of, located, parse_duration_to_us, read_contract_clause,
-    read_written_type, required_text, row_of, sce_children, sce_children_among, OptionalElems,
+    read_resolved_type, required_text, row_of, sce_children, sce_children_among, OptionalElems,
 };
 
 type Refused = Located<ForgeError>;
@@ -409,7 +409,10 @@ fn read_value_type(
 
 /// The type the `attr` of `node` writes, held to what `slot` takes: one of
 /// the bounded types of a seam, or at a world call's slot a handle the world
-/// declares (docs/adr/0170, the amendment of order step 2, item 2).
+/// declares (docs/adr/0170, the amendment of order step 2, item 2). A named
+/// bound (`bytes[frame_max=64]`) is read at the number the deployment gives
+/// its name, as every document's is (the amendment for the first seam written
+/// above another, item 4).
 fn read_type(
     node: &roxmltree::Node,
     doc: &str,
@@ -475,7 +478,7 @@ fn read_type(
             }
         });
     }
-    let written = read_written_type(node, doc, element, attr, &text, OptionalElems::Scalar)?;
+    let written = read_resolved_type(node, doc, element, attr, &text, OptionalElems::Scalar)?;
     let ty = written.bounded().map_err(|_| refused())?;
     if !admits(&ty) {
         return Err(refused());

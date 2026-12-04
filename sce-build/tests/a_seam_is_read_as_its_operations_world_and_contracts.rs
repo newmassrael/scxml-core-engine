@@ -37,9 +37,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use sce_build::forge::model::ForgeDocument;
+use sce_build::forge::model::{ForgeDocument, SeamType};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::unpseudo;
+use sce_build::forge::value_type::{Bound, TypeOf};
+use sce_build::limits::Limits;
 use sce_build::DocumentLabel;
 
 fn codegen_bin() -> PathBuf {
@@ -566,6 +568,70 @@ fn a_seam_of_one_operation_alone_is_accepted() {
     let operations: Vec<&str> = m.operations.iter().map(|op| op.name.as_str()).collect();
     assert_eq!(operations, ["tx"]);
     assert_eq!(m.enum_aliases(), ["tx_result"]);
+}
+
+/// One operation whose byte string's bound is named, `frame_max`, and written
+/// 64.
+const NAMED_BOUND: &str = r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[frame_max=64]"/>
+  </sce:operation>"#;
+
+/// A seam's byte string may carry a named bound, read at the number the
+/// deployment gives the name and at the written number when it gives none,
+/// as every document's bound is (docs/adr/0170, the amendment for the first
+/// seam written above another, item 4). Turns red if the seam's reader reads a
+/// type without the deployment's limits (`read_type` in
+/// `forge/parser/seam.rs` calling `read_written_type` again in place of
+/// `read_resolved_type`), or if a named bound is refused as no bounded type
+/// (`admits` in `forge/seam.rs` holding a byte string to `written` again).
+#[test]
+fn a_named_bound_of_a_seam_is_read_at_the_number_the_deployment_gives() {
+    let text = seam("framed", NAMED_BOUND);
+    let label = DocumentLabel {
+        identifier: "framed",
+        diagnostic_label: "framed.scxml",
+    };
+    let frame_bound = |limits: &Limits| -> Bound {
+        let _scope = sce_build::limits::scope(limits);
+        let parsed = parse_forge_with_imports(&text, label)
+            .expect("the document parses")
+            .expect("the forge entry point claims a seam");
+        let ForgeDocument::Seam(m) = &parsed.document else {
+            panic!("read as {:?}", parsed.document.kind());
+        };
+        match &m.operations[0].params[0].sce_type {
+            SeamType::Value(TypeOf::Bytes { max }) => max.clone(),
+            other => panic!("the frame is read as {other}"),
+        }
+    };
+    let written = frame_bound(&Limits::none());
+    assert_eq!(
+        (written.max, written.limit.as_deref()),
+        (64, Some("frame_max")),
+        "with no limit the bound is the number written"
+    );
+    let moved = frame_bound(&Limits::parse(["frame_max=2048"]).expect("a limit"));
+    assert_eq!(
+        (moved.max, moved.limit.as_deref()),
+        (2048, Some("frame_max")),
+        "the deployment's number replaces the written one"
+    );
+    let other = frame_bound(&Limits::parse(["room=9"]).expect("a limit"));
+    assert_eq!(
+        other.max, 64,
+        "a limit of another name leaves the bound as written"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("framed.scxml"), &text).expect("write document");
+    for extra in [&[][..], &["--limit", "frame_max=2048"][..]] {
+        let output = check(dir.path(), "framed.scxml", extra);
+        assert!(
+            output.status.success(),
+            "a seam of a named bound is accepted with {extra:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// What the reader makes of the document of every form: each declaration in
