@@ -239,9 +239,10 @@ fn a_new_run_starts_with_nothing_waiting() {
 }
 
 /// A `<send target="#_internal">` with a delay waits in the one queue under
-/// its id, so a `<cancel>` of that id removes it, and comes due as the act routed to the internal queue, never as an event raised
-/// on the external one. Turns red if `schedule_internal_as` arms a plain
-/// `Raise`, or keeps no id a cancel can match.
+/// its id, so a `<cancel>` of that id removes it, and comes due as the act
+/// routed to the internal queue, never as an event raised on the external
+/// one. Turns red if `schedule_internal_as` arms a plain `Raise`, or keeps
+/// no id a cancel can match.
 #[test]
 fn a_delayed_send_to_the_internal_queue_waits_under_its_id_and_comes_due_there() {
     let mut queue = PullScheduler::<SceString, 2>::new();
