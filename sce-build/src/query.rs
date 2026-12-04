@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(value, 2);
         assert_eq!(
             computed.as_slice(),
-            [room.clone()],
+            std::slice::from_ref(&room),
             "a read made twice is kept once"
         );
 
