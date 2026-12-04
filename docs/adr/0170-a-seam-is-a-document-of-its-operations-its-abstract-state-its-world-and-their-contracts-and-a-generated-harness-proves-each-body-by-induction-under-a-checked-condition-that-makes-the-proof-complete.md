@@ -741,3 +741,67 @@ makes D8's second bullet concrete. The callers of the C11 and C++ lanes wait for
 12. **The model.** The document model refuses every `<invoke>` and the `sce-static` data model today
     (`formal::document_model`), so a call meets no exploration yet. The result as havoc within its contract, ADR 0169
     D10, is order step 8's (ADR 0156 D8).
+
+## Amended for the first seam written above another (2026-12-04)
+
+The first seam a consumer wrote above another (a transport's transmit, over `sce:std/link/link_tx`) met
+four questions this record leaves open: a call that answers an enumeration, a seam whose world is another seam, two
+seams that change one state, and a bound the deployment chooses. Each is decided here by the same standing rule as the
+amendments of order steps 2, 3 and 6, with the source it rests on. Item 1 amends item 3 of the amendment of order step
+6; items 2 and 3 amend D1 and D2; item 4 amends D1's bounded types and D6.
+
+1. **A call carries an enumeration.** An enumeration joins `bool` and the fixed-width integers among the types a
+   statechart's call carries, as a parameter and as the result. The statechart imports the enumeration as any
+   document does (`<sce:import kind="enum" src="..." as="<alias>"/>`), from the document the seam imports it from,
+   judged by the resolved source (another document of the same name is `validation/seam-call`), and reads
+   `_event.data.result` against `<alias>.<variant>` as it reads a typed completion (SCE Accepted Subset §2.12). A
+   declared failure arrives as its variant (item 4 of the amendment of order step 6), so the caller meets every
+   outcome the contract declares and handles each where it is written. On Rust the completion record's field is the
+   enumeration's generated type; C11 and C++ follow order step 4, as item 11 of that amendment says.
+2. **A seam's world may hold the seams below it.** A seam document imports a seam as a statechart does
+   (`<sce:import kind="seam" src="..." as="<alias>"/>`), and every seam it imports is below it. Each operation of a
+   seam below is a world call of the seam above, named `<alias>.<operation>`, whose precondition is that operation's
+   `<sce:require>` (an obligation of the body above) and whose postcondition is its `<sce:ensure>` (what the body
+   above may assume). The abstract state of a seam below, and its world state, are world state of the seam above,
+   which its contracts read as `world.<alias>.<field>` and `world.<alias>.world.<field>` and which only the
+   operations below change (the frame condition of D1). So a contract is stated once, at the seam that keeps it, and the
+   seam above names it rather than writing it again.
+   - **The proof composes.** The body below is proved against its contract by D3 and D4. The body above is proved by D4
+     against a generated world in which each operation below asserts its precondition and answers within its
+     postcondition, which is what the contract module below admits. The guarantee of the seam below is then the
+     assumption of the seam above, so the stack refines the contract at its top (Abadi and Lamport, "Conjoining
+     specifications", TOPLAS 1995; the certified abstraction layers of Gu et al., POPL 2015). D5 reads the body above
+     as it reads any body: a call of an operation below is a world call.
+   - **The interface.** `<Seam>World` gains, for each seam below, an accessor `fn <alias>(&mut self) -> &mut dyn
+     <Below>Calls`, the checked caller of the amendment of order step 6, item 7. A deployment gives the seam above a
+     world that holds each caller below by value, so a deployment writes no adapter for a seam below, and a run checks
+     at each boundary what item 5 of that amendment checks.
+   - **What is refused.** An import that makes the seams a cycle (a seam below itself, through any chain) is refused
+     at the import as `validation/seam-below-cycle`, since a layer is defined by what lies under it and a cycle has no
+     bottom. The import is of a seam's document, so a seam outside SCE stacks on `sce:std` seams as on its own.
+3. **One abstract state is one seam's.** Operations that read or change one abstract state are operations of one seam:
+   the abstraction function is a module's (Hoare 1972), and D3's induction is over the runs of that one module, every
+   change of the state an operation of it. Two seams that change one state would each have to prove its operations
+   against the other's changes as interference (rely-guarantee, Jones 1983), which D3 does not do. So `open` and `tx`
+   of one transport are two operations of one seam, and a statechart that calls only `tx` imports that seam and calls
+   `tx`. A seam below is held by one seam above: the world of item 2 holds its caller by value, so the type checker
+   refuses a seam below two seams in one deployment, and a deployment that needs one seam below several callers at
+   once has a shared seam, judged by D5 clause 5's record.
+4. **A deployment chooses a seam's bounds.** A seam writes a bound as every document writes one, a number or a named
+   bound (`bytes[frame_max=64]`, ADR 0086), and the build resolves a named bound to the number the deployment gives
+   its name (`sce-codegen --limit frame_max=2048`) or to the written number when it gives none (`crate::limits`). One
+   name moves together every bound that has to move with it: the frame of the seam above, the frame of the seam below,
+   and the variable of the machine that holds a frame, since a bound smaller than the value it receives is refused
+   wherever the two meet. The seam's interface, contract module and harness are generated at the resolved numbers,
+   and the generated unit's `source-hash` folds the limits, as every generated file's does.
+   - **The judge.** An implementation in the seams manifest gains `limits`, the numbers its deployment builds it with.
+     `sce-codegen formal seams` reads the seam under them, records them among the digests of the verdict (D6), so a
+     verdict reached at 64 is never reported for 2048, and generates the interface again under them to compare with
+     the one the body compiles against: a difference is `formal/declaration`, the manifest not as the tree.
+   - **The cost.** The contract module explores `bytes[N]` to `min(N, MaxBytesLength)` (the amendment of order step
+     2, item 10, by data independence, Wolper 1986), so a larger `N` adds no state to TLC's run. The harness holds
+     `N` bytes, a fixed array Kani and CBMC model as one.
+
+These join order step 6, in the order a consumer needs them: item 1, which the first seam's caller needs to handle a
+declared failure; item 4, which its frame needs; then item 2, whose ownership rule item 3 rests on. Item 3 is a rule of
+how a seam is written and adds no code beyond item 2's.
