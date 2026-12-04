@@ -121,7 +121,7 @@
   @typeAlias: machine = {conf: Set(Str), hist: Str -> Set(Str), data: $data,
                          intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
                          armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
-                         cut: Bool};
+                         cut: Bool, made: Seq($made)};
   @typeAlias: told = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: result = {m: $machine, told: $told};
   @typeAlias: selection = {ts: Seq(Int), raise: Seq($event), cut: Bool};
@@ -393,12 +393,15 @@ TablesHold ==
 \* the order made, which each step starts without and tells; cut, whether it
 \* computed Beyond, is no variable either; nor is armed, the delayed sends
 \* pending as the step began, whose marks no send the step makes takes
-\* (Effects.tla's FreeMark).
+\* (Effects.tla's FreeMark); nor is made, the sends the step made, each by
+\* its mark and its delay (Effects.tla's TimedMade), which no step here
+\* reads and a timed module reads to give each its time (docs/adr/0115,
+\* D15).
 \* @type: $machine;
 Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE]
+            cut |-> FALSE, made |-> <<>>]
 
 \* @type: $told;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -410,17 +413,19 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 \* @type: $machine;
 Unstarted == [conf |-> {}, hist |-> [h \in Histories |-> {}], data |-> Data0,
               intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>, armed |-> <<>>,
-              event |-> NoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
+              event |-> NoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
+              made |-> <<>>]
 
-\* m as the variables keep it: the calls a step made are told, never kept.
+\* m as the variables keep it: the calls a step made are told, never kept,
+\* and the sends it made are kept only as they are pending.
 \* @type: $machine => $machine;
-Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
 
 \* executeContent of one block: it reads the datamodel, the event, the
 \* configuration and the delayed sends pending at this moment; the queues
 \* take what it raises and sends, the delayed sends its timers in the order
-\* set (Effects.tla's Timed), and the step's calls the calls it makes, in
-\* the order it makes them.
+\* set (Effects.tla's Timed), the step's calls the calls it makes, in the
+\* order it makes them, and the sends it made those its timers made.
 \* @type: (Str, $machine) => $machine;
 RunBlock(b, m) ==
     IF b = NoContent THEN m
@@ -428,7 +433,8 @@ RunBlock(b, m) ==
          IN [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
                       !.extq = @ \o blockEffect.send,
                       !.delayed = Timed(@, blockEffect.timers, m.armed),
-                      !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
+                      !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut,
+                      !.made = @ \o TimedMade(m.delayed, blockEffect.timers, m.armed)]
 
 \* Each block of bs in turn, each a separate executeContent.
 \* @type: (Seq(Str), $machine) => $machine;
