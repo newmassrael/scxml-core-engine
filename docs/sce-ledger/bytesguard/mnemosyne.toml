@@ -225,6 +225,10 @@ scan_exclusions = [
     # 0115 D11), nothing that runs. Measured 2026-12-02 over its 5 Rust sources: no
     # citation of any ledger.
     "backends/rust/formal-spec/",
+    # The seam a statechart calls and its proved body (`sce-seam-conformance`, ADR 0170
+    # order step 6). Measured 2026-12-04 over its 4 Rust sources: no citation of any
+    # ledger.
+    "backends/rust/seam-conformance/",
     # The fixture that confirms Kani and CBMC for a seam's harness (ADR 0170), a crate
     # outside the workspace that no gate builds. Measured 2026-12-03 over its 1 Rust
     # source: no citation of any ledger.

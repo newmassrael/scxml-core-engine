@@ -250,6 +250,10 @@ scan_exclusions = [
     # 0115 D11), nothing that runs. Measured 2026-12-02 over its 5 Rust sources: no
     # citation of any ledger.
     "backends/rust/formal-spec/",
+    # The seam a statechart calls and its proved body (`sce-seam-conformance`, ADR 0170
+    # order step 6). Measured 2026-12-04 over its 4 Rust sources: no citation of any
+    # ledger.
+    "backends/rust/seam-conformance/",
 ]
 severity_missing = "reject"
 # Path B curated: all 2590 §synth- citations are bound to a

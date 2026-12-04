@@ -230,6 +230,13 @@ scan_exclusions = [
     # 2026-12-02 over its 5 Rust sources: not one carries a `§` citation, so excluding
     # them swallows no section from this gate.
     "backends/rust/formal-spec/",
+    # The seam a statechart calls and its proved body (`sce-seam-conformance`, ADR 0170
+    # order step 6): the seam `documents/stock.scxml` generated into `src/generated`, the
+    # stock body Kani proves against its contracts, and the statechart that calls it, which
+    # sce-rust-tests runs. It implements no clause of the Recommendation. Measured
+    # 2026-12-04 over its 4 Rust sources: not one carries a `§` citation, so excluding
+    # them swallows no section from this gate.
+    "backends/rust/seam-conformance/",
     "backends/rust/lua/",
     "backends/rust/portable-bytes/",
     "backends/rust/probes/",
