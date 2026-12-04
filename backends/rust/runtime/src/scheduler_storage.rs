@@ -134,6 +134,18 @@ pub(crate) mod sealed {
             name: &str,
         );
 
+        /// Arm a send to `#_internal` under the id the caller names: its event
+        /// joins the internal queue when it comes due, on both profiles.
+        fn schedule_internal_as(
+            &mut self,
+            event: EventId,
+            ready_at: SchedTimePoint,
+            send_id: &str,
+            event_data: &str,
+            sender: &str,
+            name: &str,
+        );
+
         /// Arm a send whose target is not this session's own external queue;
         /// returns the id used.
         #[cfg(feature = "std")]
@@ -212,10 +224,11 @@ pub(crate) mod sealed {
         #[cfg(feature = "std")]
         fn pop_ready_act_at(&mut self, now: SchedTimePoint) -> Option<ScheduledAct>;
 
-        /// Take the event that came due first: the bare-metal drain, where an
-        /// entry is only ever an event.
+        /// Take the event that came due first, and whether it joins the
+        /// internal queue: the bare-metal drain, where an entry is only ever an
+        /// event.
         #[cfg(not(feature = "std"))]
-        fn pop_ready_event_at(&mut self, now: SchedTimePoint) -> Option<EventId>;
+        fn pop_ready_event_at(&mut self, now: SchedTimePoint) -> Option<(EventId, bool)>;
 
         /// The most entries the queue has held at once since it was built
         /// empty, which a build with debug assertions holds to a proven
@@ -260,6 +273,21 @@ pub(crate) mod sealed {
             name: &str,
         ) {
             PullScheduler::schedule_event_as(
+                self, event, ready_at, send_id, event_data, sender, name,
+            )
+        }
+
+        #[inline]
+        fn schedule_internal_as(
+            &mut self,
+            event: EventId,
+            ready_at: SchedTimePoint,
+            send_id: &str,
+            event_data: &str,
+            sender: &str,
+            name: &str,
+        ) {
+            PullScheduler::schedule_internal_as(
                 self, event, ready_at, send_id, event_data, sender, name,
             )
         }
@@ -354,7 +382,7 @@ pub(crate) mod sealed {
 
         #[cfg(not(feature = "std"))]
         #[inline]
-        fn pop_ready_event_at(&mut self, now: SchedTimePoint) -> Option<EventId> {
+        fn pop_ready_event_at(&mut self, now: SchedTimePoint) -> Option<(EventId, bool)> {
             PullScheduler::pop_ready_event_at(self, now)
         }
     }
@@ -383,6 +411,18 @@ pub(crate) mod sealed {
         }
 
         fn schedule_event_as(
+            &mut self,
+            _event: EventId,
+            _ready_at: SchedTimePoint,
+            _send_id: &str,
+            _event_data: &str,
+            _sender: &str,
+            _name: &str,
+        ) {
+            no_delayed_sends()
+        }
+
+        fn schedule_internal_as(
             &mut self,
             _event: EventId,
             _ready_at: SchedTimePoint,
@@ -475,7 +515,7 @@ pub(crate) mod sealed {
 
         #[cfg(not(feature = "std"))]
         #[inline]
-        fn pop_ready_event_at(&mut self, _now: SchedTimePoint) -> Option<EventId> {
+        fn pop_ready_event_at(&mut self, _now: SchedTimePoint) -> Option<(EventId, bool)> {
             None
         }
     }

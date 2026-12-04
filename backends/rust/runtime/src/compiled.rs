@@ -640,7 +640,15 @@ impl<P: StatePolicy> CompiledClock<P> {
             ),
         };
         #[cfg(not(feature = "std"))]
-        let popped = self.scheduler.pop_ready_event_at(now)?;
+        let popped = {
+            let (popped, internal) = self.scheduler.pop_ready_event_at(now)?;
+            debug_assert!(
+                !internal,
+                "a machine printed as its own transition body arms only its own external events \
+                 (CompiledClock::schedule_event_as)"
+            );
+            popped
+        };
         Some(P::event_of(popped))
     }
 

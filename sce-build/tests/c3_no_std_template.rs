@@ -1240,6 +1240,48 @@ fn rust_template_builds_no_string_for_a_send_id_or_an_origin() {
     }
 }
 
+/// A delay postpones a send and does not change where it goes. A
+/// `<send target="#_internal">` with a delay is armed on the delayed-send queue
+/// under its id, so a `<cancel>` reaches it, and joins the internal queue when
+/// it comes due, under both profiles alike. Turns red if the bare-metal
+/// emission raises it at once, which drops the delay and the id.
+#[test]
+fn rust_template_arms_a_delayed_send_to_the_internal_queue_on_both_profiles() {
+    const INTERNAL_TIMER_FSM: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="waiting">
+  <state id="waiting">
+    <onentry>
+      <send event="tock" target="#_internal" id="t" delay="1s"/>
+    </onentry>
+    <transition event="tock" target="done"/>
+    <transition event="stop" target="done">
+      <cancel sendid="t"/>
+    </transition>
+  </state>
+  <state id="done"/>
+</scxml>
+"##;
+    for no_std in [true, false] {
+        let mut model = parse(INTERNAL_TIMER_FSM, "internal_timer");
+        sce_build::analyzer::analyze(&mut model, "internal_timer");
+        let code = generate(&model, &template_dir(), no_std).expect("render");
+        assert!(
+            code.contains("engine.schedule_internal_as("),
+            "a delayed send to #_internal is armed under its id (no_std: {no_std})"
+        );
+        for line in code.lines() {
+            assert!(
+                !(line.contains("raise_with(") && line.contains("Event::Tock")),
+                "a delayed send to #_internal must not be raised at once (no_std: {no_std}): {line}"
+            );
+        }
+        assert!(
+            !code.contains("ScheduledRoute::InternalQueue"),
+            "one call arms it on both profiles, and the route is the runtime's (no_std: {no_std})"
+        );
+    }
+}
+
 /// The engine's delayed-send queue and donedata slot are the policy's, chosen by
 /// what the document uses: a machine that can arm no delayed send keeps no
 /// queue (`NoDelayedSends`), one with no `<donedata>` on a top-level `<final>`

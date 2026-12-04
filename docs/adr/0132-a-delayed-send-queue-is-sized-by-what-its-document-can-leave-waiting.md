@@ -36,8 +36,9 @@ An entry is armed by:
 
 - each run of a `<send>` that waits (`Action::delays`: a `delay` other than none, or a `delayexpr`, written or
   lowered; §scxml-6.2.4). One entry per run, whatever its target: the hosted profile keeps a routed send, a
-  host-served send and a send to `#_internal` in the same queue, and counting them alike is an overcount only for the
-  bare-metal `#_internal` case, which raises at once;
+  host-served send and a send to `#_internal` in the same queue, and the bare-metal profile keeps a send to
+  `#_internal` there too (`PullScheduler::schedule_internal_as`; amended 2026-12-04: it raised one at once before,
+  dropping its delay and its id), so counting them alike is no overcount;
 - each start of a host-run `<invoke>` that names a deadline (`_sce_deadline_ms`), one at a time per element; the
   engine drops the deadline when the start ends, completed or cancelled (§scxml-6.4).
 

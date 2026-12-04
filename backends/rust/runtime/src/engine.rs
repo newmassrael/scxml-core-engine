@@ -434,7 +434,8 @@ struct ScheduledEntry<S> {
     /// What to do when this entry comes due.
     ///
     /// SCE Protocol-Synthesis RFC §synth-5-J-2: under `--no-default-features` there
-    /// is only one thing it can be, and the `_event.data` string it would carry
+    /// is only one thing it can be, an event of this machine's own (the queue it
+    /// joins is the field `internal`), and the `_event.data` string it would carry
     /// is elided too — the no_std build has no script engine, and the scheduler
     /// drain ([`Engine::tick`] → [`EngineState::raise_external`]) discards the data
     /// string there anyway (`let _ = (event_data, sender)`), so storing it per
@@ -445,6 +446,13 @@ struct ScheduledEntry<S> {
     act: ScheduledAct,
     #[cfg(not(feature = "std"))]
     event: EventId,
+    /// Under `--no-default-features`, whether the event joins this machine's
+    /// internal queue when it comes due, a `<send target="#_internal">` with a
+    /// delay, rather than its external one: a delay postpones a send and does
+    /// not change where it goes. The one route an entry of that
+    /// profile can name; under std it is the route `ScheduledRoute::InternalQueue`.
+    #[cfg(not(feature = "std"))]
+    internal: bool,
     /// Cancel key for §scxml-6.3 `<cancel sendid>`. Read only by
     /// [`PullScheduler::cancel_event`]; the storage type `S` is
     /// [`ElidedSendId`](crate::ElidedSendId) (zero-size) for documents with no
@@ -603,9 +611,53 @@ impl<S: ScheduledSendIdLike, const N: usize> PullScheduler<S, N> {
             },
             #[cfg(not(feature = "std"))]
             event,
+            #[cfg(not(feature = "std"))]
+            internal: false,
             // `S::store` borrows the id; the load-bearing `SceString` impl
             // clones it, the zero-size `ElidedSendId` impl drops it, so a
             // cancel-free machine pays nothing for it.
+            send_id: S::store(send_id),
+            ready_at,
+        };
+        self.push_scheduled(entry);
+    }
+
+    /// [`schedule_event_as`](Self::schedule_event_as) for a
+    /// `<send target="#_internal">` with a delay. The entry waits in the same
+    /// queue under the id the caller names, so a `<cancel>` reaches it, and its
+    /// event joins this machine's INTERNAL queue when it
+    /// comes due: a delay postpones a send and does not change where it goes.
+    /// Under std the entry is the act `ScheduledAct::Routed` to the route
+    /// `ScheduledRoute::InternalQueue`, which `Engine::tick` delivers as every
+    /// routed send; under `--no-default-features` it is an event marked for the
+    /// internal queue, which the bare-metal drain raises there. Named without
+    /// links: neither type is in the bare-metal profile.
+    pub fn schedule_internal_as(
+        &mut self,
+        event: EventId,
+        ready_at: SchedTimePoint,
+        send_id: &str,
+        event_data: &str,
+        sender: &str,
+        name: &str,
+    ) {
+        // no_std elides the per-entry strings, as `schedule_event_as` does.
+        #[cfg(not(feature = "std"))]
+        let _ = (event_data, sender, name);
+        let entry = ScheduledEntry {
+            #[cfg(feature = "std")]
+            act: ScheduledAct::Routed {
+                event: Some(event),
+                event_data: crate::sce_string_from_str(event_data),
+                send_id: crate::sce_string_from_str(send_id),
+                sender: crate::sce_string_from_str(sender),
+                name: crate::sce_string_from_str(name),
+                route: ScheduledRoute::InternalQueue,
+            },
+            #[cfg(not(feature = "std"))]
+            event,
+            #[cfg(not(feature = "std"))]
+            internal: true,
             send_id: S::store(send_id),
             ready_at,
         };
@@ -884,19 +936,23 @@ impl<S: ScheduledSendIdLike, const N: usize> PullScheduler<S, N> {
     /// There is only one act a no_std entry can be — `crate::host_processor` is
     /// `!no_std`, so nothing can defer a host send here — and the delayed-send
     /// data string is elided too (see the private `ScheduledEntry`'s field
-    /// docs), so the popped event carries no data. The no_std drain in
-    /// [`Engine::tick`] passes `""` to
-    /// [`raise_external`](EngineState::raise_external), which discards it anyway —
-    /// returning `Option<EventId>` avoids both the act discriminant and moving a
-    /// 264 B empty `heapless::String` out on every timer fire.
+    /// docs), so the popped event carries no data. It is answered with whether
+    /// it joins the internal queue (a send to `#_internal`,
+    /// [`schedule_internal_as`](Self::schedule_internal_as)) rather than the
+    /// external one: the no_std drain in [`Engine::tick`] raises it there, or
+    /// passes `""` to [`raise_external`](EngineState::raise_external), which
+    /// discards it anyway. Returning the event and that flag avoids both the act
+    /// discriminant and moving a 264 B empty `heapless::String` out on every
+    /// timer fire.
     ///
     /// Out of line, so the machines that keep a queue of one send-id type and
     /// one capacity share one copy of the pop (docs/adr/0075), and the scan in
     /// it is one copy for every capacity ([`first_due`], docs/adr/0132).
     #[cfg(not(feature = "std"))]
     #[inline(never)]
-    pub(crate) fn pop_ready_event_at(&mut self, now: SchedTimePoint) -> Option<EventId> {
-        self.pop_ready_entry(now).map(|entry| entry.event)
+    pub(crate) fn pop_ready_event_at(&mut self, now: SchedTimePoint) -> Option<(EventId, bool)> {
+        self.pop_ready_entry(now)
+            .map(|entry| (entry.event, entry.internal))
     }
 }
 
@@ -2303,13 +2359,20 @@ impl<P: StatePolicy> Engine<P> {
                 }
             }
             // no_std: the data string is elided in the scheduler, and
-            // `raise_external` discards it under no_std anyway.
+            // `raise_external` discards it under no_std anyway. §scxml-6.2.4: a
+            // delay postpones a send and does not change where it goes, so an
+            // entry a `<send target="#_internal">` armed joins the internal
+            // queue, as `deliver_routed` puts it there under std.
             #[cfg(not(feature = "std"))]
             {
-                let Some(popped) = self.state.scheduler.pop_ready_event_at(now) else {
+                let Some((popped, internal)) = self.state.scheduler.pop_ready_event_at(now) else {
                     break;
                 };
-                self.state.raise_external(P::event_of(popped), "");
+                if internal {
+                    self.state.raise_event(P::event_of(popped));
+                } else {
+                    self.state.raise_external(P::event_of(popped), "");
+                }
             }
 
             // The macrostep this event drives may `<cancel>` a later one, so
@@ -4871,6 +4934,32 @@ impl<P: StatePolicy> EngineState<P> {
     ) {
         let ready_at = self.sched_now_plus(delay);
         self.scheduler.schedule_event_as(
+            P::event_id(event),
+            ready_at,
+            send_id,
+            event_data,
+            sender,
+            "",
+        );
+    }
+
+    /// [`schedule_event_as`](Self::schedule_event_as) for a
+    /// `<send target="#_internal">` with a delay, what a generated `<send>` to
+    /// `#_internal` calls on both profiles: the entry waits under the id the
+    /// caller names, so a `<cancel>` reaches it, and when it comes due its event
+    /// joins this machine's internal queue, at a tick, which then runs the main
+    /// event loop: a delay postpones a send and does not change where it goes
+    /// ([`PullScheduler::schedule_internal_as`]).
+    pub fn schedule_internal_as(
+        &mut self,
+        event: P::Event,
+        delay: Duration,
+        send_id: &str,
+        event_data: &str,
+        sender: &str,
+    ) {
+        let ready_at = self.sched_now_plus(delay);
+        self.scheduler.schedule_internal_as(
             P::event_id(event),
             ready_at,
             send_id,

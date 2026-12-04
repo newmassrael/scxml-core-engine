@@ -94,8 +94,9 @@
 //! build the event in a call of their own and queue it through `Engine::raise`:
 //!
 //! - `actions/raise.rs.jinja2`: `<raise>`, its event; both profiles. One.
-//! - `actions/send.rs.jinja2`: a `<send>` to `#_internal`, its event (under
-//!   `no_std` a delayed one raises at once); a computed `targetexpr` handed to
+//! - `actions/send.rs.jinja2`: a `<send>` to `#_internal`, its event, at once,
+//!   or, delayed, when it comes due (`EngineState::schedule_internal_as`, both
+//!   profiles; see the drains below); a computed `targetexpr` handed to
 //!   `Engine::send_to_target` (std), its event when the target is `#_internal`;
 //!   `error.execution` for an argument that cannot be evaluated or a type,
 //!   target or delay refused, and for a `<param>` whose value cannot be
@@ -175,6 +176,10 @@
 //!   one, a Mesh request or peer and one of an unsupported type raise their
 //!   errors in ways this bound does not count, and a `<finalize>` body runs
 //!   before the event it forwards.
+//!
+//! The bare-metal drain of the delayed-send queue, `Engine::tick` under
+//! `no_std`: a delayed `<send>` to `#_internal` at the end of its delay, its
+//! event (not proven, above).
 //!
 //! The engine's own callers, all std only:
 //!
