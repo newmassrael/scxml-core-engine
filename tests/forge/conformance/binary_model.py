@@ -75,7 +75,10 @@ What the model reads so far, and refuses by name past it:
   traffic reads it; a case of a codec that holds such a chain says beside its
   frame what a participant's read shows of each (`participant`, by the chain's
   id): the places of the entries its hook is shown and the place of the entry
-  that refuses the frame, `null` where none does;
+  that refuses the frame, `null` where none does. A `<sce:known keep>` names
+  the field the codec's view adds to keep that identity's last entry in
+  (docs/adr/0180 D6); the value a case states is the decode's, which holds
+  the chain whole and no such field, so the name is read and states nothing;
 * a field of an enum the codec imports (`sce:type="enum:<alias>"`,
   `<sce:import kind="enum">`), written as the enum's carrier (its
   `sce:underlying-type`) and stated by the name of the variant it holds; an
@@ -1325,11 +1328,16 @@ def read_held(
                 and set(child_node.attrib) == {"input", "previous-entry-id"}):
             after_key[child_node.get("input")] = int(child_node.get("previous-entry-id"), 0)
         elif (kind == "tlv-chain" and child_node.tag == f"{SCE}known"
-                and set(child_node.attrib) <= {"id", "repeat"}):
+                and set(child_node.attrib) <= {"id", "repeat", "keep"}):
             identity = int(child_node.get("id"), 0)
             repeat = child_node.get("repeat", "last")
             if repeat not in ("last", "refuse") or identity in known:
                 raise Unread(f"{stem}: `{id}` knows the kind {identity} as {repeat!r}")
+            # The field the view keeps the entry in (docs/adr/0180 D6) is no
+            # part of the decoded value the cases state.
+            keep = child_node.get("keep")
+            if keep is not None and not keep.strip().isidentifier():
+                raise Unread(f"{stem}: `{id}` keeps the kind {identity} in {keep!r}")
             known[identity] = repeat
         else:
             raise Unread(f"{stem}: `{id}` holds <{child_node.tag}>, which is not read yet")
