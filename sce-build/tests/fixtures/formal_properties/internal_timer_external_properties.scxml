@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: internal_timer_properties.scxml's ITIM-2 of the
+     machine that sends `tock` to the external queue: violated, since `tick`
+     is always taken first. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="internal_timer_external_properties">
+  <sce:machine src="internal_timer_external.scxml"/>
+  <sce:guarantee>
+    <sce:always req="ITIM-EXT-1" cond="!In('haunted')"/>
+    <sce:possible req="ITIM-EXT-2" cond="In('early')"/>
+  </sce:guarantee>
+</scxml>

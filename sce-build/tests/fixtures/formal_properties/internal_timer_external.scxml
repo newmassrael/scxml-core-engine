@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: internal_timer.scxml with `tock` sent to the
+     session's external queue rather than to `#_internal`. `tick` is on the
+     external queue first, and `tock` comes due behind it, so `tick` is
+     always taken first and `early` is never entered: what the model of
+     internal_timer.scxml would judge if it put a delayed send to the
+     internal queue on the external one. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="internal_timer_external" initial="arming">
+  <datamodel>
+    <data id="first" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="arming">
+    <onentry>
+      <send event="tock" id="t" delay="1s"/>
+      <send event="ghost" target="#_internal" id="g" delay="1s"/>
+      <cancel sendid="g"/>
+      <send event="tick"/>
+    </onentry>
+    <transition event="tock" target="early">
+      <assign location="first" expr="true"/>
+    </transition>
+    <transition event="tick" target="waiting"/>
+    <transition event="ghost" target="haunted"/>
+  </state>
+  <state id="waiting">
+    <transition event="tock" target="late"/>
+    <transition event="ghost" target="haunted"/>
+  </state>
+  <final id="early"/>
+  <final id="late"/>
+  <final id="haunted"/>
+</scxml>

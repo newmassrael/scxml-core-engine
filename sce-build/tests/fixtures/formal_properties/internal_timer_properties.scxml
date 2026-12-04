@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a delayed send to the internal queue that a cancel
+     removed never comes (ITIM-1), and one that waits comes onto the internal
+     queue, ahead of an event on the external one (ITIM-2), and may come
+     after it too (ITIM-3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="internal_timer_properties">
+  <sce:machine src="internal_timer.scxml"/>
+  <sce:guarantee>
+    <sce:always req="ITIM-1" cond="!In('haunted')"/>
+    <sce:possible req="ITIM-2" cond="In('early')"/>
+    <sce:possible req="ITIM-3" cond="In('late')"/>
+  </sce:guarantee>
+</scxml>

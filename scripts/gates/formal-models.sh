@@ -115,9 +115,12 @@ judge() {
 # bound integer-range and ends every macrostep (docs/adr/0156, D17); a record,
 # a union and an optional value, built, read and written in place, whose
 # integer beside them stays in its bound and whose statements never fail
-# (docs/adr/0156, D17). `$1` the properties, `$2` the exploration, `$3` the
-# status the judge must end with, and each further argument a line its report
-# must hold; flags for the judge are PROPERTIES_FLAGS.
+# (docs/adr/0156, D17); a delayed send to the internal queue, which a cancel
+# removes and which may come before an event the external queue holds, and the
+# same send to the external queue, which never can (docs/adr/0156, D17). `$1`
+# the properties, `$2` the exploration, `$3` the status the judge must end
+# with, and each further argument a line its report must hold; flags for the
+# judge are PROPERTIES_FLAGS.
 #
 # One worker: with more, the violation TLC reports first of a level is the one
 # whichever worker reached first, so its run, and the scenario written of it,
@@ -310,6 +313,15 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "TERR-1 (<sce:always>): holds of the whole space" \
         "TERR-2 (<sce:possible>): holds of the whole space" \
         "every property holds as judged"
+    judge_properties internal_timer_properties.scxml internal_timer_exploration.scxml 0 \
+        "every macrostep ends: holds of the whole space" \
+        "ITIM-1 (<sce:always>): holds of the whole space" \
+        "ITIM-2 (<sce:possible>): holds of the whole space" \
+        "ITIM-3 (<sce:possible>): holds of the whole space" \
+        "every property holds as judged"
+    judge_properties internal_timer_external_properties.scxml internal_timer_external_exploration.scxml 1 \
+        "ITIM-EXT-1 (<sce:always>): holds of the whole space" \
+        "ITIM-EXT-2 (<sce:possible>): violated"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

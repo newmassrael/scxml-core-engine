@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a delayed send to the internal queue. The entry of
+     `arming` sends `tock` to `#_internal` under the id `t` after a delay,
+     sends `ghost` there too and cancels it by its id, and then sends `tick`
+     to the external queue at once. `ghost` is pending nowhere, so
+     `haunted` is never entered. `tock` waits under its id and comes due
+     onto the internal queue between macrosteps, where it is taken before
+     `tick`, which waits on the external queue, if it comes before `tick`
+     is taken: so `early` can be entered, and `late` too.
+     internal_timer_external.scxml is the same machine with `tock` sent to
+     the external queue, behind `tick`, where `early` cannot be. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="internal_timer" initial="arming">
+  <datamodel>
+    <data id="first" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="arming">
+    <onentry>
+      <send event="tock" target="#_internal" id="t" delay="1s"/>
+      <send event="ghost" target="#_internal" id="g" delay="1s"/>
+      <cancel sendid="g"/>
+      <send event="tick"/>
+    </onentry>
+    <transition event="tock" target="early">
+      <assign location="first" expr="true"/>
+    </transition>
+    <transition event="tick" target="waiting"/>
+    <transition event="ghost" target="haunted"/>
+  </state>
+  <state id="waiting">
+    <transition event="tock" target="late"/>
+    <transition event="ghost" target="haunted"/>
+  </state>
+  <final id="early"/>
+  <final id="late"/>
+  <final id="haunted"/>
+</scxml>
