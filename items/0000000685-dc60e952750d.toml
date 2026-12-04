@@ -6,3 +6,9 @@ commit = "eceb122b226b87b6d5a4111de5a22a0cd17801ba"
 base = "a553703d87c1c0938372ca41f6f9e0851a3c9eab"
 machine = "mf977c53d872e"
 at = 1796373833
+
+[return]
+reason = "conflict"
+detail = "sce-build/src/forge/cross_kind_check.rs sce-build/src/forge/seam_call.rs"
+report = "mb2af4e1c456c:0000000685-dc60e952750d/attempt-5.log"
+at = 1796375838
