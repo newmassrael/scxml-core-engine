@@ -1090,7 +1090,9 @@ fn ascii(text: &str) -> String {
 /// has no second encoding (docs/adr/0156, D17). The encoding holds a bounded
 /// integer of its width's range, a boolean and an enum as the position of its
 /// variant; a `uint64`, whose range passes a signed 64-bit integer, is
-/// refused by the name of its kind until an amendment of ADR 0119 writes it.
+/// refused by the name of its kind until an amendment of ADR 0119 writes it,
+/// and so are a record, a union and an optional value, which no variable of
+/// it holds.
 /// A document whose data it would hold is refused for its computations, each
 /// checked at its width (`docs/formal/Checked.tla`), which the encoding
 /// writes at a step of its own.
@@ -1103,6 +1105,9 @@ fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
                  which no variable of the second encoding holds until an amendment of ADR 0119 \
                  (docs/adr/0156, D17)"
             )),
+            Held::Record { .. } => Some(unheld_composite(data, "a record")),
+            Held::Union { .. } => Some(unheld_composite(data, "a union")),
+            Held::Optional(_) => Some(unheld_composite(data, "an optional value")),
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => None,
         })
         .collect();
@@ -1111,6 +1116,15 @@ fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
     } else {
         unheld
     }
+}
+
+/// Why the second encoding holds no `<data>` `data` of the kind `kind` names:
+/// it has variables of integers and booleans alone, which no such value is.
+fn unheld_composite(data: &str, kind: &str) -> String {
+    format!(
+        "the <data> `{data}`: {kind}, which no variable of the second encoding holds \
+         (docs/adr/0156, D17)"
+    )
 }
 
 /// Why a `sce-static` document whose data the second encoding would hold has
@@ -1714,5 +1728,26 @@ mod tests {
     fn a_sce_static_document_waits_for_its_checked_computations_in_the_second_encoding() {
         let narrow = STATIC_COUNTER.replace("sce:type=\"uint64\"", "sce:type=\"uint32\"");
         assert_eq!(jani_refusals(&narrow), [CHECKED_COMPUTATIONS]);
+    }
+
+    /// docs/adr/0156, D17: the second encoding has variables of integers and
+    /// booleans alone, so a `sce-static` document with an optional value the
+    /// first encoding holds is refused naming the `<data>` and its kind, beside
+    /// a uint64, in the order they are bound. Turns red if an optional value is
+    /// given a variable, refused as another kind, or left unnamed.
+    #[test]
+    fn a_composite_value_is_refused_by_its_kind_by_the_second_encoding() {
+        let text = STATIC_COUNTER.replace(
+            "<data id=\"count\" sce:type=\"uint32\" expr=\"0\"/>",
+            "<data id=\"count\" sce:type=\"uint32\" expr=\"0\"/>\n            \
+             <data id=\"due\" sce:type=\"optional&lt;uint8&gt;\" expr=\"null\"/>",
+        );
+        let refused = jani_refusals(&text);
+        assert_eq!(refused.len(), 3, "{refused:#?}");
+        assert_eq!(
+            refused[2],
+            "the <data> `due`: an optional value, which no variable of the second encoding \
+             holds (docs/adr/0156, D17)"
+        );
     }
 }

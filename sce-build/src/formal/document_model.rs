@@ -43,9 +43,11 @@ use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::model::SceType;
+use crate::forge::model::{RecordFieldInit, SceType};
+use crate::forge::narrowing::{self, Writes};
+use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
-use crate::forge::types::InferredType;
+use crate::forge::types::{InferredType, OptionalElem};
 use crate::model::{Action, BlockRole, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
@@ -120,6 +122,10 @@ pub const EVENT_TAG: &str = "Ev_";
 
 /// The prefix of the tag of every call's variant (docs/adr/0156, D17).
 pub const CALL_TAG: &str = "Call_";
+
+/// What the tag of the variant of a union's value begins with
+/// ([`case_tag`]).
+pub const CASE_TAG: &str = "Case_";
 
 /// The value of a variant that carries none, Variants.tla's `UNIT`, as TLC
 /// prints it.
@@ -761,15 +767,99 @@ pub enum Held {
         alias: String,
         variants: Vec<(String, i128)>,
     },
+    /// A record of the event schema the import `alias` names, as a record of
+    /// TLA+ of its fields: each field by its name with its kind, in the
+    /// schema's order.
+    Record {
+        alias: String,
+        fields: Vec<(String, Held)>,
+    },
+    /// A value of the union the import `alias` names (docs/adr/0092), as the
+    /// variant of its case, read only through `VariantTag`, `VariantGetUnsafe`
+    /// and `VariantGetOrElse`: the key its tag is written under, the enum its
+    /// tag is a value of, and each case in the enum's declared order.
+    Union {
+        alias: String,
+        tag: String,
+        tag_enum: String,
+        cases: Vec<HeldCase>,
+    },
+    /// An optional value (docs/adr/0055): `Absent`, or `Present` of a value of
+    /// the kind it holds.
+    Optional(Box<Held>),
+}
+
+/// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
+/// its name and the integer it is carried as, and the fields of the record it
+/// holds, none for a case that holds its tag alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldCase {
+    pub variant: String,
+    pub value: i128,
+    pub fields: Option<Vec<(String, Held)>>,
+}
+
+impl HeldCase {
+    /// The kind of the field `name` of the case's record, where it declares
+    /// it.
+    pub fn field(&self, name: &str) -> Option<&Held> {
+        self.fields
+            .iter()
+            .flatten()
+            .find(|(field, _)| field == name)
+            .map(|(_, held)| held)
+    }
+
+    /// The case's value as the variant of its tag carries it: the record of
+    /// its fields, or `UNIT`, each field `field` of the record it writes.
+    fn carried(&self, field: impl Fn(&Held) -> String) -> String {
+        match &self.fields {
+            Some(fields) => {
+                let written: Vec<String> = fields
+                    .iter()
+                    .map(|(name, held)| format!("{name} |-> {}", field(held)))
+                    .collect();
+                format!("[{}]", written.join(", "))
+            }
+            None => "UNIT".to_string(),
+        }
+    }
+}
+
+/// The type of a record of `fields`, as Snowcat writes it, its fields in the
+/// order of their names: one record type has one spelling, whatever order a
+/// schema declares its fields in.
+fn record_type(fields: &[(String, Held)]) -> String {
+    let mut typed: Vec<String> = fields
+        .iter()
+        .map(|(name, held)| format!("{name}: {}", held.snowcat()))
+        .collect();
+    typed.sort();
+    format!("{{{}}}", typed.join(", "))
 }
 
 impl Held {
     /// The type of a value of this kind, as Snowcat writes it.
-    pub fn snowcat(&self) -> &'static str {
+    pub fn snowcat(&self) -> String {
         match self {
-            Held::Integer(_) => "Int",
-            Held::Boolean => "Bool",
-            Held::Enum { .. } => "Str",
+            Held::Integer(_) => "Int".to_string(),
+            Held::Boolean => "Bool".to_string(),
+            Held::Enum { .. } => "Str".to_string(),
+            Held::Record { fields, .. } => record_type(fields),
+            Held::Union { cases, .. } => {
+                let alternatives: Vec<String> = cases
+                    .iter()
+                    .map(|case| {
+                        let carried = case
+                            .fields
+                            .as_deref()
+                            .map_or_else(|| "UNIT".to_string(), record_type);
+                        format!("{}({carried})", case_tag(&case.variant))
+                    })
+                    .collect();
+                alternatives.join(" | ")
+            }
+            Held::Optional(inner) => format!("Absent(UNIT) | Present({})", inner.snowcat()),
         }
     }
 
@@ -779,6 +869,9 @@ impl Held {
             Held::Integer(width) => width.name().to_string(),
             Held::Boolean => "bool".to_string(),
             Held::Enum { alias, .. } => format!("value of the enum `{alias}`"),
+            Held::Record { alias, .. } => format!("record `{alias}`"),
+            Held::Union { alias, .. } => format!("value of the union `{alias}`"),
+            Held::Optional(inner) => format!("optional {}", inner.word()),
         }
     }
 
@@ -793,6 +886,38 @@ impl Held {
                     variants.iter().map(|(name, _)| tla_string(name)).collect();
                 format!("{value} \\in {{{}}}", names.join(", "))
             }
+            Held::Record { fields, .. } => {
+                let each: Vec<String> = fields
+                    .iter()
+                    .map(|(name, held)| held.predicate(&format!("{value}.{name}")))
+                    .collect();
+                format!("({})", each.join(" /\\ "))
+            }
+            Held::Union { cases, .. } => {
+                let tags: Vec<String> = cases
+                    .iter()
+                    .map(|case| tla_string(&case_tag(&case.variant)))
+                    .collect();
+                let mut each = vec![format!("VariantTag({value}) \\in {{{}}}", tags.join(", "))];
+                for (case, tag) in cases.iter().zip(&tags) {
+                    if let Some(fields) = &case.fields {
+                        let carried = format!("VariantGetUnsafe({tag}, {value})");
+                        let held = Held::Record {
+                            alias: case.variant.clone(),
+                            fields: fields.clone(),
+                        };
+                        each.push(format!(
+                            "(VariantTag({value}) = {tag} => {})",
+                            held.predicate(&carried)
+                        ));
+                    }
+                }
+                format!("({})", each.join(" /\\ "))
+            }
+            Held::Optional(inner) => format!(
+                "(IsPresent({value}) => {})",
+                inner.predicate(&format!("VariantGetUnsafe(\"Present\", {value})"))
+            ),
         }
     }
 
@@ -806,17 +931,74 @@ impl Held {
             Held::Enum { variants, .. } => variants
                 .first()
                 .map_or_else(|| tla_string(""), |(name, _)| tla_string(name)),
+            Held::Record { fields, .. } => {
+                let each: Vec<String> = fields
+                    .iter()
+                    .map(|(name, held)| format!("{name} |-> {}", held.start()))
+                    .collect();
+                format!("[{}]", each.join(", "))
+            }
+            Held::Union { cases, .. } => cases.first().map_or_else(
+                || "UNIT".to_string(),
+                |case| {
+                    format!(
+                        "Variant({}, {})",
+                        tla_string(&case_tag(&case.variant)),
+                        case.carried(Held::start)
+                    )
+                },
+            ),
+            Held::Optional(_) => "Absent".to_string(),
         }
     }
 
     /// The type a value stored in a place of this kind is judged against, or
-    /// none for an enum, which the expression language types through its
-    /// import.
+    /// none for an enum, a record and a union, which the expression language
+    /// types through their imports, and for an optional value of one of them.
     pub fn inferred(&self) -> Option<InferredType> {
         match self {
             Held::Integer(width) => Some(width.inferred()),
             Held::Boolean => Some(InferredType::Bool),
-            Held::Enum { .. } => None,
+            Held::Optional(inner) => match **inner {
+                Held::Integer(width) => Some(InferredType::Optional(OptionalElem::Number(
+                    NumericBaseType::Int {
+                        signed: width.signed,
+                        bits: width.bits,
+                    },
+                ))),
+                Held::Boolean => Some(InferredType::Optional(OptionalElem::Bool)),
+                _ => None,
+            },
+            Held::Enum { .. } | Held::Record { .. } | Held::Union { .. } => None,
+        }
+    }
+
+    /// The tag of a union of this kind, as a value of its enum; none for any
+    /// other kind.
+    pub fn tag(&self) -> Option<Held> {
+        match self {
+            Held::Union {
+                tag_enum, cases, ..
+            } => Some(Held::Enum {
+                alias: tag_enum.clone(),
+                variants: cases
+                    .iter()
+                    .map(|case| (case.variant.clone(), case.value))
+                    .collect(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The kind of the field `field` of the case `variant` of a union of this
+    /// kind, where that case declares it.
+    pub fn case_field(&self, variant: &str, field: &str) -> Option<&Held> {
+        match self {
+            Held::Union { cases, .. } => cases
+                .iter()
+                .find(|case| case.variant == variant)
+                .and_then(|case| case.field(field)),
+            _ => None,
         }
     }
 }
@@ -1355,11 +1537,20 @@ impl StaticData {
             .iter()
             .filter(|(_, schema)| !schema.fields.is_empty())
             .map(|(event, schema)| {
+                // A field's type names the aliases of the schema's own
+                // document, which the record the document imports the schema
+                // as is read with.
+                let scope = model
+                    .imported_type_scope
+                    .records
+                    .values()
+                    .find(|record| record.lineage.event == *event)
+                    .map_or(&model.imported_type_scope, |record| &record.scope);
                 let fields: Option<Vec<(String, Held)>> = schema
                     .fields
                     .iter()
                     .map(|field| {
-                        let held = static_terms::held(&field.sce_type, &model.imported_enums).ok();
+                        let held = static_terms::held(&field.sce_type, scope).ok();
                         held.filter(|_| is_tla_identifier(&field.id))
                             .map(|held| (field.id.clone(), held))
                     })
@@ -1383,13 +1574,7 @@ impl StaticData {
     /// none.
     fn event_data(&self, name: &str) -> String {
         match self.payloads.get(name) {
-            Some(Some(fields)) => {
-                let typed: Vec<String> = fields
-                    .iter()
-                    .map(|(field, held)| format!("{field}: {}", held.snowcat()))
-                    .collect();
-                format!("{{{}}}", typed.join(", "))
-            }
+            Some(Some(fields)) => record_type(fields),
             _ => "UNIT".to_string(),
         }
     }
@@ -1410,6 +1595,115 @@ fn payload_record(name: &str, fields: &[(String, Held)]) -> String {
         tla_string(&event_tag(name)),
         otherwise.join(", ")
     )
+}
+
+/// What an expression of a `sce-static` document computes
+/// ([`Writer::computed`]): the computation, the type of its value as Snowcat
+/// writes it, and its kind where it is the value of a place or a field the
+/// model holds.
+struct Computed {
+    value: Computation,
+    ty: String,
+    kind: Option<Held>,
+}
+
+/// What `got` computes as a value of the place of kind `held` it lands in,
+/// or none where it is no value of that kind: an integer held to the place's
+/// width (Checked.tla's `Store`) where it is of another, a value of `T`
+/// present where the place holds an `optional<T>` (docs/adr/0055, section 2),
+/// and the value itself where it is of the place's kind.
+fn fitted(held: &Held, got: &Computed) -> Option<Computation> {
+    fitted_value(held, &got.value, got.kind.as_ref(), &got.ty)
+}
+
+/// [`fitted`] of `value`, of the kind `kind` where it has one and of the
+/// type `ty`.
+fn fitted_value(
+    held: &Held,
+    value: &Computation,
+    kind: Option<&Held>,
+    ty: &str,
+) -> Option<Computation> {
+    match held {
+        Held::Optional(inner) => {
+            if matches!(value, Computation::Absent) || ty == held.snowcat() {
+                Some(value.clone())
+            } else if value.may_be_absent() {
+                None
+            } else {
+                fitted_value(inner, value, kind, ty)
+                    .map(|value| Computation::Present(Box::new(value)))
+            }
+        }
+        Held::Integer(width) => {
+            if ty != "Int" {
+                return None;
+            }
+            // A literal the judge held to the place, a value of a place or a
+            // field of the width (every field a send makes is held to its
+            // own), or an operation computed at it.
+            let of_width = match value {
+                Computation::Integer(_) => true,
+                Computation::Checked(_, at, _) => at == width,
+                _ => kind == Some(held),
+            };
+            Some(if of_width {
+                value.clone()
+            } else {
+                Computation::Checked(Operation::Store, *width, vec![value.clone()])
+            })
+        }
+        _ => (ty == held.snowcat()).then(|| value.clone()),
+    }
+}
+
+/// One step from a value to a place inside it ([`Writer::place_below`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    /// The field of a record.
+    Field(String),
+    /// The field of the record the case of a union's variant holds: the
+    /// variant and the field.
+    Case(String, String),
+    /// The value of an optional value proven present.
+    Present,
+}
+
+/// The value `current` writes with `value` at the place `steps` reach, each
+/// value around it kept: a record with that field replaced, a union in the
+/// same case with that field of its record replaced, and an optional value
+/// present with its value so replaced.
+fn rebuilt(current: &str, steps: &[Step], value: &str) -> String {
+    match steps.split_first() {
+        None => value.to_string(),
+        Some((Step::Field(field), rest)) => format!(
+            "[{current} EXCEPT !.{field} = {}]",
+            rebuilt(&format!("{current}.{field}"), rest, value)
+        ),
+        Some((Step::Case(variant, field), rest)) => {
+            let tag = tla_string(&case_tag(variant));
+            let carried = format!("VariantGetUnsafe({tag}, {current})");
+            format!(
+                "Variant({tag}, [{carried} EXCEPT !.{field} = {}])",
+                rebuilt(&format!("{carried}.{field}"), rest, value)
+            )
+        }
+        Some((Step::Present, rest)) => {
+            let present = format!("VariantGetUnsafe(\"Present\", {current})");
+            format!("Present({})", rebuilt(&present, rest, value))
+        }
+    }
+}
+
+/// One branch of an `<if>` chain as [`Writer::branched`] reads it: its
+/// condition, what the tests that hold where the condition is read prove and
+/// what they prove where its block runs (`crate::forge::narrowing::Chain`),
+/// and the block's statements.
+struct Branch<'a> {
+    cond: &'a str,
+    cond_facts: narrowing::Facts,
+    facts: narrowing::Facts,
+    actions: Vec<&'a Action>,
 }
 
 /// The queue a `<send>` puts its event on.
@@ -1491,7 +1785,13 @@ struct Writer<'m> {
     fresh: usize,
     /// The arguments of each call of the host a `sce-static` block makes with
     /// arguments, each by its name with its type as Snowcat writes it.
-    call_arguments: BTreeMap<String, Vec<(String, &'static str)>>,
+    call_arguments: BTreeMap<String, Vec<(String, String)>>,
+    /// What the tests that hold where a `sce-static` expression stands prove
+    /// (docs/adr/0055, section 3; docs/adr/0092, section 6.1): the subjects
+    /// proven present and the cases a union is proven in, which the data
+    /// model's judge types the expression under ([`narrowing::Facts`]). None where a
+    /// block starts.
+    proven: narrowing::Facts,
 }
 
 impl<'m> Writer<'m> {
@@ -1514,6 +1814,7 @@ impl<'m> Writer<'m> {
             statics: StaticData::of(model),
             fresh: 0,
             call_arguments: BTreeMap::new(),
+            proven: narrowing::Facts::none(),
         }
     }
 
@@ -2698,7 +2999,16 @@ impl<'m> Writer<'m> {
                     let trigger = Some(transition.event.as_str()).filter(|event| !event.is_empty());
                     let cond = self.condition(&place, &transition.cond, trigger);
                     let actions: Vec<&Action> = transition.actions.iter().collect();
+                    // A test of a field of the event's data in the condition
+                    // proves it in the transition's content, which reads the
+                    // same data (docs/adr/0055, section 3).
+                    if self.statics.is_some() {
+                        self.proven =
+                            crate::forge::narrowing::proves_written(&transition.cond, true)
+                                .of_payload();
+                    }
                     let content = self.block(&place, path, &actions, trigger);
+                    self.proven = narrowing::Facts::none();
                     let constructor = if row.internal {
                         "InternalTransition"
                     } else {
@@ -2803,7 +3113,7 @@ impl<'m> Writer<'m> {
                 match variable
                     .value_type
                     .as_ref()
-                    .map(|ty| static_terms::held(ty, &model.imported_enums))
+                    .map(|ty| static_terms::held(ty, &model.imported_type_scope))
                 {
                     None => Some(Construct::Data(
                         "no sce:type, which a sce-static document declares on every <data>",
@@ -2837,7 +3147,10 @@ impl<'m> Writer<'m> {
             match held {
                 Held::Integer(_) => self.variables.push((variable.id.clone(), Ty::Int)),
                 Held::Boolean => self.variables.push((variable.id.clone(), Ty::Bool)),
-                Held::Enum { .. } => {}
+                Held::Enum { .. }
+                | Held::Record { .. }
+                | Held::Union { .. }
+                | Held::Optional(_) => {}
             }
         }
         self.values.typed = Some(
@@ -2852,23 +3165,7 @@ impl<'m> Writer<'m> {
             Composition::EachAlone,
             |writer, at, d| {
                 let (variable, held) = &bindings[at];
-                let place = format!("the <data> `{}`", variable.id);
-                if !variable.src.is_empty() || !variable.content.trim().is_empty() {
-                    writer.refuse(
-                        place,
-                        Construct::Data("a value read from src or written as content"),
-                    );
-                    return None;
-                }
-                if variable.expr.trim().is_empty() {
-                    writer.refuse(
-                        place,
-                        Construct::Data("no value, which the model's data do not hold"),
-                    );
-                    return None;
-                }
-                let (value, _) = writer.computed(&place, &variable.expr, None, held.inferred())?;
-                Some(writer.stored(&variable.id, held, &value, None, d))
+                writer.bind(variable, held, d)
             },
         );
         if let Some(effect) = bound {
@@ -2884,6 +3181,157 @@ impl<'m> Writer<'m> {
         } else {
             format!("[{}]", fields.join(", "))
         }
+    }
+
+    /// The effect of binding the `<data>` `variable`, of kind `held`, over the
+    /// datamodel `d`: the value its `expr` computes, or the record or the union
+    /// its `<sce:set>` children build ([`Self::built`]).
+    fn bind(&mut self, variable: &Variable, held: &Held, d: &str) -> Option<String> {
+        let place = format!("the <data> `{}`", variable.id);
+        // A record's or a union's `<sce:set>` children are its content as
+        // the document holds it, and are read as the value they build.
+        if !variable.src.is_empty()
+            || (variable.record_fields.is_empty() && !variable.content.trim().is_empty())
+        {
+            self.refuse(
+                place,
+                Construct::Data("a value read from src or written as content"),
+            );
+            return None;
+        }
+        let value = if !variable.record_fields.is_empty() {
+            self.built(&place, variable, held)?
+        } else if variable.expr.trim().is_empty() {
+            self.refuse(
+                place,
+                Construct::Data("no value, which the model's data do not hold"),
+            );
+            return None;
+        } else {
+            let got = self.computed(&place, &variable.expr, None, held.inferred())?;
+            let Some(value) = fitted(held, &got) else {
+                self.refuse(
+                    place,
+                    expression_refusal(
+                        &variable.expr,
+                        format!(
+                            "binds a value that is no {} to `{}`",
+                            held.word(),
+                            variable.id
+                        ),
+                    ),
+                );
+                return None;
+            };
+            value
+        };
+        Some(self.stored(&variable.id, &[], &value, d))
+    }
+
+    /// The record or the union the `<sce:set>` children of `variable`, of kind
+    /// `held`, build where it is declared (docs/adr/0092, section 6.1 item 5):
+    /// a record of each field's value ([`Self::built_fields`]), and a union at
+    /// the case of the variant the `<sce:set>` of its tag names as a literal,
+    /// of the fields of that case's record so. None, its refusal recorded,
+    /// where one is not built.
+    fn built(&mut self, place: &str, variable: &Variable, held: &Held) -> Option<Computation> {
+        let sets: Vec<&RecordFieldInit> = variable.record_fields.iter().collect();
+        match held {
+            Held::Record { fields, .. } => self
+                .built_fields(place, &sets, fields)
+                .map(Computation::Record),
+            Held::Union { tag, cases, .. } => {
+                let unnamed = Construct::Data(
+                    "a union whose <sce:set> of its tag names no variant of its cases as a literal",
+                );
+                let Some(set) = sets.iter().find(|set| set.name == *tag) else {
+                    self.refuse(place, unnamed);
+                    return None;
+                };
+                let got = self.computed(place, &set.expr, None, None)?;
+                let case = match &got.value {
+                    Computation::Variant { name, .. } => {
+                        cases.iter().find(|case| case.variant == *name)
+                    }
+                    _ => None,
+                };
+                let Some(case) = case else {
+                    self.refuse(place, unnamed);
+                    return None;
+                };
+                let rest: Vec<&RecordFieldInit> = sets
+                    .iter()
+                    .copied()
+                    .filter(|set| set.name != *tag)
+                    .collect();
+                let fields = match &case.fields {
+                    Some(fields) => Some(self.built_fields(place, &rest, fields)?),
+                    None => None,
+                };
+                Some(Computation::Case {
+                    variant: case.variant.clone(),
+                    fields,
+                })
+            }
+            _ => {
+                self.refuse(
+                    place,
+                    Construct::Data("<sce:set> children, which build a record or a union alone"),
+                );
+                None
+            }
+        }
+    }
+
+    /// Each of `fields`, in the schema's order, the value the `<sce:set>` of
+    /// its name among `sets` computes, held to the field's kind; an optional
+    /// field no `<sce:set>` names absent. None, each refusal recorded, where
+    /// a field has no value.
+    fn built_fields(
+        &mut self,
+        place: &str,
+        sets: &[&RecordFieldInit],
+        fields: &[(String, Held)],
+    ) -> Option<Vec<(String, Computation)>> {
+        let mut built = Vec::with_capacity(fields.len());
+        let mut whole = true;
+        for (field, held) in fields {
+            let Some(set) = sets.iter().find(|set| set.name == *field) else {
+                if matches!(held, Held::Optional(_)) {
+                    built.push((field.clone(), Computation::Absent));
+                } else {
+                    self.refuse(
+                        place,
+                        Construct::Data(
+                            "a record built with no <sce:set> of a field its schema declares",
+                        ),
+                    );
+                    whole = false;
+                }
+                continue;
+            };
+            let Some(got) = self.computed(place, &set.expr, None, held.inferred()) else {
+                whole = false;
+                continue;
+            };
+            match fitted(held, &got) {
+                Some(value) => built.push((field.clone(), value)),
+                None => {
+                    self.refuse(
+                        place,
+                        expression_refusal(
+                            &set.expr,
+                            format!(
+                                "builds the field `{field}` of a value that is no {}",
+                                held.word()
+                            ),
+                        ),
+                    );
+                    whole = false;
+                }
+            }
+        }
+        whole.then_some(built)
     }
 
     /// The effects of `count` statements composed in order onto the datamodel
@@ -2934,7 +3382,7 @@ impl<'m> Writer<'m> {
         text: &str,
         trigger: Option<&str>,
         expected: Option<InferredType>,
-    ) -> Option<(Computation, &'static str)> {
+    ) -> Option<Computed> {
         let model = self.model;
         // What the computation reads is borrowed from the document's scope
         // until the computation is made, and no longer.
@@ -2944,18 +3392,22 @@ impl<'m> Writer<'m> {
             let paths = statics
                 .scope
                 .paths(schema.map(|schema| schema.name.as_str()));
-            let ctx = statics.scope.ctx(&paths, &statics.enums);
+            let mut ctx = statics.scope.ctx(&paths, &statics.enums);
+            // What the tests around the expression prove, as every lane's
+            // judge reads it there.
+            ctx.proven = self.proven.clone();
             let typed = match expected {
                 Some(ty) => {
                     crate::forge::expr::judged(text, &ctx, crate::forge::expr::Expected::Slot(ty))
                 }
                 None => crate::forge::expr::resolve(text, &ctx),
             };
-            let fields: Option<(BTreeMap<String, Held>, String)> =
+            let fields: Option<(&[(String, Held)], String, &str)> =
                 trigger.and_then(|event| match statics.payloads.get(event) {
                     Some(Some(fields)) => Some((
-                        fields.iter().cloned().collect(),
+                        fields.as_slice(),
                         payload_record(event, fields),
+                        schema.map_or(event, |schema| schema.name.as_str()),
                     )),
                     _ => None,
                 });
@@ -2966,23 +3418,27 @@ impl<'m> Writer<'m> {
                         variables: &statics.held,
                         unheld: &statics.unheld,
                         inputs: &self.inputs,
-                        payload: fields.as_ref().map(|(fields, record)| Payload {
-                            fields,
-                            record: record.as_str(),
-                        }),
+                        payload: fields
+                            .as_ref()
+                            .map(|&(fields, ref record, schema)| Payload {
+                                fields,
+                                record: record.as_str(),
+                                schema,
+                            }),
                         states: &statics.states,
                         enums: &model.imported_enums,
                     };
-                    static_terms::computation(&tree, &reading).map(|computation| {
-                        let ty = computation.snowcat(&reading);
-                        (computation, ty)
+                    static_terms::computation(&tree, &reading).map(|value| Computed {
+                        ty: value.snowcat(&reading),
+                        kind: value.held(&reading),
+                        value,
                     })
                 })
         };
         match outcome {
-            Ok((computation, ty)) => {
-                computation.literals_past_tlc(&mut self.values.past_tlc);
-                Some((computation, ty))
+            Ok(computed) => {
+                computed.value.literals_past_tlc(&mut self.values.past_tlc);
+                Some(computed)
             }
             Err(untranslated) => {
                 let construct = match untranslated {
@@ -3048,61 +3504,106 @@ impl<'m> Writer<'m> {
         }
     }
 
-    /// The effect of storing what `value` computes, read on a transition of
-    /// the event `trigger`, in the `<data>` `id` of kind `held`, over the
-    /// datamodel `d`.
-    fn stored(
-        &mut self,
-        id: &str,
-        held: &Held,
-        value: &Computation,
-        trigger: Option<&str>,
-        d: &str,
-    ) -> String {
-        let value = self.held_at(held, value, trigger);
-        let printed = self.print(&value, d);
+    /// The effect of storing `value` over the datamodel `d` at the place
+    /// `steps` reach below the `<data>` `id` ([`rebuilt`]): the `<data>`
+    /// itself where they are none.
+    fn stored(&mut self, id: &str, steps: &[Step], value: &Computation, d: &str) -> String {
+        let printed = self.print(value, d);
         self.with_value(printed, d, |v| {
-            format!("Unchanged([{d} EXCEPT !.{id} = {v}])")
+            format!(
+                "Unchanged([{d} EXCEPT !.{id} = {}])",
+                rebuilt(&format!("{d}.{id}"), steps, v)
+            )
         })
     }
 
-    /// What `value`, read on a transition of the event `trigger`, computes
-    /// as a value of the place of kind `held` it lands in: an integer held to
-    /// the place's width (Checked.tla's `Store`) where it is of another, and
-    /// the value itself where it is of that width or of no integer kind.
-    fn held_at(&self, held: &Held, value: &Computation, trigger: Option<&str>) -> Computation {
-        match held {
-            Held::Integer(width) if !self.of_width(value, *width, trigger) => {
-                Computation::Checked(Operation::Store, *width, vec![value.clone()])
-            }
-            _ => value.clone(),
-        }
-    }
-
-    /// Whether `value`, read on a transition of the event `trigger`, is an
-    /// integer of `width` as it is computed: a literal the judge held to the
-    /// place it lands in, a `<data>` or a field of the event's data of that
-    /// width (every field a send makes is held to its own), or an operation
-    /// computed at it.
-    fn of_width(&self, value: &Computation, width: Width, trigger: Option<&str>) -> bool {
-        let Some(statics) = self.statics.as_ref() else {
-            return false;
+    /// The place `location` names below the `<data>` `root`, of kind `held`:
+    /// the steps that reach it and the kind it holds (docs/adr/0133, D1). A
+    /// field of a record at any depth; a field of a union's case, where the
+    /// tests that hold here prove the union in that one case (docs/adr/0092,
+    /// section 6.1 item 6); and the value of an optional value, where they
+    /// prove it present. Why not, for any other place.
+    fn place_below(
+        &self,
+        root: &str,
+        held: &Held,
+        location: &str,
+    ) -> Result<(Vec<Step>, Held), String> {
+        let mut steps = Vec::new();
+        let mut held = held.clone();
+        let mut path = root.to_string();
+        let mut segments = location.split('.');
+        let index = || {
+            "writes an element of a list or the value at a key of a map, whose forms \
+             (docs/adr/0156, D17) no translation writes yet"
+                .to_string()
         };
-        let integer = Held::Integer(width);
-        match value {
-            Computation::Integer(_) => true,
-            Computation::Data(id) => statics.held.get(id) == Some(&integer),
-            Computation::Payload { field, .. } => trigger
-                .and_then(|event| statics.payloads.get(event))
-                .and_then(Option::as_ref)
-                .is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|(name, held)| name == field && *held == integer)
-                }),
-            Computation::Checked(_, at, _) => *at == width,
-            _ => false,
+        if segments.next() != Some(root) {
+            return Err(index());
         }
+        for segment in segments {
+            if segment.contains('[') {
+                return Err(index());
+            }
+            let (step, next) = match &held {
+                Held::Record { alias, fields } => {
+                    let Some((_, field)) = fields.iter().find(|(name, _)| name == segment) else {
+                        return Err(format!("`{segment}` is no field of the record `{alias}`"));
+                    };
+                    (Step::Field(segment.to_string()), field.clone())
+                }
+                Held::Union {
+                    alias, tag, cases, ..
+                } => {
+                    if segment == tag {
+                        return Err(format!(
+                            "writes the tag of the union `{alias}`, whose case only a value \
+                             written whole changes"
+                        ));
+                    }
+                    let fact = self.proven.cases_of(&format!("{path}.{tag}"));
+                    let proven: Vec<&HeldCase> = cases
+                        .iter()
+                        .filter(|case| case.field(segment).is_some())
+                        .filter(|case| {
+                            fact.is_some_and(|fact| {
+                                fact.within.as_ref().is_none_or(|within| {
+                                    within.iter().any(|variant| variant.name == case.variant)
+                                }) && !fact.not.iter().any(|variant| variant.name == case.variant)
+                            })
+                        })
+                        .collect();
+                    let [case] = proven.as_slice() else {
+                        return Err(format!(
+                            "writes the field `{segment}` of the union `{alias}` where no test \
+                             proves it in one case that declares it"
+                        ));
+                    };
+                    let Some(field) = case.field(segment) else {
+                        return Err(format!("`{segment}` is no field of the union `{alias}`"));
+                    };
+                    (
+                        Step::Case(case.variant.clone(), segment.to_string()),
+                        field.clone(),
+                    )
+                }
+                Held::Optional(inner) if segment == crate::forge::expr::OPTIONAL_VALUE => {
+                    if !self.proven.holds(&path) {
+                        return Err(format!(
+                            "writes the value of `{path}` where no test proves it present"
+                        ));
+                    }
+                    (Step::Present, (**inner).clone())
+                }
+                other => {
+                    return Err(format!("`{segment}` is no field of a {}", other.word()));
+                }
+            };
+            steps.push(step);
+            held = next;
+            path = format!("{path}.{segment}");
+        }
+        Ok((steps, held))
     }
 
     /// The key of the condition `cond` in `DocGuard` under `sce-static`, its
@@ -3123,7 +3624,7 @@ impl<'m> Writer<'m> {
         }
         let computed = self.computed(place, cond, trigger, Some(InferredType::Bool));
         let key = match (&computed, trigger) {
-            (Some((computation, _)), Some(event)) if computation.reads_payload() => {
+            (Some(computed), Some(event)) if computed.value.reads_payload() => {
                 spelled_key(&format!("{written} on {event}"))
             }
             _ => spelled_key(&written),
@@ -3131,8 +3632,8 @@ impl<'m> Writer<'m> {
         if self.guards.iter().any(|(known, _)| *known == key) {
             return Some(key);
         }
-        if let Some((computation, _)) = computed {
-            let printed = self.print(&computation, "data");
+        if let Some(computed) = computed {
+            let printed = self.print(&computed.value, "data");
             let arm = if printed.answer {
                 let errors = self.errors();
                 format!("Tested({}, {errors})", printed.text)
@@ -3154,10 +3655,21 @@ impl<'m> Writer<'m> {
         trigger: Option<&str>,
         data: &str,
     ) -> String {
-        self.composed(data, actions.len(), Composition::Block, |writer, at, d| {
-            writer.static_statement(place, actions[at], trigger, d)
-        })
-        .unwrap_or_else(|| format!("Unchanged({data})"))
+        // Each statement is read under what the tests that hold where the
+        // block starts prove, less what the statements before it may write
+        // (docs/adr/0055, section 3).
+        let entry = self.proven.clone();
+        let mut facts = entry.clone();
+        let effect = self
+            .composed(data, actions.len(), Composition::Block, |writer, at, d| {
+                writer.proven = facts.clone();
+                let effect = writer.static_statement(place, actions[at], trigger, d);
+                facts = facts.after(&Writes::of(actions[at]));
+                effect
+            })
+            .unwrap_or_else(|| format!("Unchanged({data})"));
+        self.proven = entry;
+        effect
     }
 
     /// One statement of a `sce-static` block as its effect over the
@@ -3181,19 +3693,33 @@ impl<'m> Writer<'m> {
             "if" => {
                 // The branches as the model defines what lies inside an
                 // action (`Action::nested_blocks`), in document order: the
-                // `<if>`'s own condition guards its then-block.
-                let mut branches: Vec<(&str, Vec<&Action>)> = Vec::new();
-                let mut otherwise: Vec<&Action> = Vec::new();
-                for block in action.nested_blocks() {
+                // `<if>`'s own condition guards its then-block. Each
+                // condition and each block is read under what the tests
+                // before it prove, as the data model's judge reads it.
+                let mut branches: Vec<Branch<'_>> = Vec::new();
+                let mut otherwise = Branch {
+                    cond: "",
+                    cond_facts: narrowing::Facts::none(),
+                    facts: self.proven.clone(),
+                    actions: Vec::new(),
+                };
+                for (block, cond_facts, facts) in
+                    crate::forge::static_datamodel::nested_blocks_proving(&self.proven, action)
+                {
+                    let cond = match block.role {
+                        BlockRole::Then => action.cond.as_str(),
+                        BlockRole::ElseIf => block.cond.unwrap_or_default(),
+                        BlockRole::Else | BlockRole::Body => "",
+                    };
+                    let branch = Branch {
+                        cond,
+                        cond_facts,
+                        facts,
+                        actions: block.actions.iter().collect(),
+                    };
                     match block.role {
-                        BlockRole::Then => {
-                            branches.push((action.cond.as_str(), block.actions.iter().collect()))
-                        }
-                        BlockRole::ElseIf => branches.push((
-                            block.cond.unwrap_or_default(),
-                            block.actions.iter().collect(),
-                        )),
-                        BlockRole::Else => otherwise = block.actions.iter().collect(),
+                        BlockRole::Then | BlockRole::ElseIf => branches.push(branch),
+                        BlockRole::Else => otherwise = branch,
                         BlockRole::Body => {}
                     }
                 }
@@ -3218,7 +3744,8 @@ impl<'m> Writer<'m> {
         }
     }
 
-    /// An `<assign>` to a whole `<data>`, its value held to the place's kind.
+    /// An `<assign>` to a `<data>` or a place below it ([`Self::place_below`]),
+    /// its value held to the place's kind.
     fn static_assign(
         &mut self,
         place: &str,
@@ -3233,7 +3760,7 @@ impl<'m> Writer<'m> {
             // Refused where it is declared, with the kind it holds.
             return None;
         }
-        let Some(held) = statics.held.get(location).cloned() else {
+        let Some(whole) = statics.held.get(root).cloned() else {
             self.refuse(place, Construct::AssignLocation(location.to_string()));
             return None;
         };
@@ -3244,8 +3771,15 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
-        let (value, ty) = self.computed(place, &action.expr, trigger, held.inferred())?;
-        if ty != held.snowcat() {
+        let (steps, held) = match self.place_below(root, &whole, location) {
+            Ok(found) => found,
+            Err(why) => {
+                self.refuse(place, expression_refusal(location, why));
+                return None;
+            }
+        };
+        let got = self.computed(place, &action.expr, trigger, held.inferred())?;
+        let Some(value) = fitted(&held, &got) else {
             self.refuse(
                 place,
                 expression_refusal(
@@ -3254,8 +3788,8 @@ impl<'m> Writer<'m> {
                 ),
             );
             return None;
-        }
-        Some(self.stored(location, &held, &value, trigger, d))
+        };
+        Some(self.stored(root, &steps, &value, d))
     }
 
     /// A `<raise>`: the event on the internal queue, carrying no data. An
@@ -3349,12 +3883,25 @@ impl<'m> Writer<'m> {
             } else {
                 pair.expr.as_str()
             };
-            match self.computed(place, text, trigger, held.inferred()) {
-                Some((value, _)) => {
-                    let value = self.held_at(held, &value, trigger);
-                    values.push((field.clone(), value));
+            let Some(got) = self.computed(place, text, trigger, held.inferred()) else {
+                whole = false;
+                continue;
+            };
+            match fitted(held, &got) {
+                Some(value) => values.push((field.clone(), value)),
+                None => {
+                    self.refuse(
+                        place,
+                        expression_refusal(
+                            text,
+                            format!(
+                                "gives the field `{field}` a value that is no {}",
+                                held.word()
+                            ),
+                        ),
+                    );
+                    whole = false;
                 }
-                None => whole = false,
             }
         }
         if !whole {
@@ -3388,7 +3935,7 @@ impl<'m> Writer<'m> {
         if action.expr.trim().is_empty() {
             return Some(format!("Unchanged({d})"));
         }
-        let (value, _) = self.computed(place, &action.expr, trigger, None)?;
+        let value = self.computed(place, &action.expr, trigger, None)?.value;
         let printed = self.print(&value, d);
         if printed.answer {
             Some(self.with_value(printed, d, |_| format!("Unchanged({d})")))
@@ -3399,24 +3946,33 @@ impl<'m> Writer<'m> {
 
     /// `<if>`, its `<elseif>`s and its `<else>` as a chain of conditions in
     /// document order (Effects.tla's `Branched`): the first branch whose
-    /// condition holds runs, and a condition that fails ends the block.
+    /// condition holds runs, and a condition that fails ends the block. Each
+    /// condition and each block is read under what its [`Branch`] says the
+    /// tests before it prove.
     fn branched(
         &mut self,
         place: &str,
-        branches: &[(&str, Vec<&Action>)],
-        otherwise: &[&Action],
+        branches: &[Branch<'_>],
+        otherwise: &Branch<'_>,
         trigger: Option<&str>,
         d: &str,
     ) -> Option<String> {
-        let Some(((cond, then), rest)) = branches.split_first() else {
-            return Some(self.static_block(place, otherwise, trigger, d));
+        let entry = self.proven.clone();
+        let Some((branch, rest)) = branches.split_first() else {
+            self.proven = otherwise.facts.clone();
+            let block = self.static_block(place, &otherwise.actions, trigger, d);
+            self.proven = entry;
+            return Some(block);
         };
-        let condition = self.computed(place, cond, trigger, Some(InferredType::Bool));
+        self.proven = branch.cond_facts.clone();
+        let condition = self.computed(place, branch.cond, trigger, Some(InferredType::Bool));
         let yes_data = self.fresh_name("Then");
-        let yes = self.static_block(place, then, trigger, &yes_data);
+        self.proven = branch.facts.clone();
+        let yes = self.static_block(place, &branch.actions, trigger, &yes_data);
+        self.proven = entry;
         let no_data = self.fresh_name("Then");
         let no = self.branched(place, rest, otherwise, trigger, &no_data)?;
-        let (condition, _) = condition?;
+        let condition = condition?.value;
         let tested = self.print(&condition, d).as_answer();
         let errors = self.errors();
         Some(format!(
@@ -3440,7 +3996,7 @@ impl<'m> Writer<'m> {
         if action.params.is_empty() {
             return Some(format!("Called({d}, {})", call_value(name)));
         }
-        let mut arguments: Vec<(String, Computation, &'static str)> = Vec::new();
+        let mut arguments: Vec<(String, Computation, String)> = Vec::new();
         let mut whole = true;
         for param in &action.params {
             if !is_tla_identifier(&param.name) {
@@ -3449,7 +4005,21 @@ impl<'m> Writer<'m> {
                 continue;
             }
             match self.computed(place, &param.expr, trigger, None) {
-                Some((value, ty)) => arguments.push((param.name.clone(), value, ty)),
+                // An argument's type is what its value is: `null` alone is of
+                // none (docs/adr/0055).
+                Some(got) if got.value.may_be_absent() => {
+                    self.refuse(
+                        place,
+                        expression_refusal(
+                            &param.expr,
+                            "an argument that may be `null`, whose type no place of the call \
+                             gives"
+                                .to_string(),
+                        ),
+                    );
+                    whole = false;
+                }
+                Some(got) => arguments.push((param.name.clone(), got.value, got.ty)),
                 None => whole = false,
             }
         }
@@ -3459,7 +4029,7 @@ impl<'m> Writer<'m> {
         self.call_arguments.entry(name.clone()).or_insert_with(|| {
             arguments
                 .iter()
-                .map(|(argument, _, ty)| (argument.clone(), *ty))
+                .map(|(argument, _, ty)| (argument.clone(), ty.clone()))
                 .collect()
         });
         let tag = tla_string(&call_tag(name));
@@ -4201,6 +4771,13 @@ pub(super) fn event_tag(name: &str) -> String {
 /// The tag of the variant of a call of the host's operation `name`.
 pub(super) fn call_tag(name: &str) -> String {
     format!("{CALL_TAG}{}", tag_text(name))
+}
+
+/// The tag of the variant a value of a union is in the case of the variant
+/// `name` of its tag's enum (docs/adr/0156, D17): `Case_no__room` for
+/// `no_room`. A union's tag reads back as the name, a value of its enum.
+pub(super) fn case_tag(name: &str) -> String {
+    format!("{CASE_TAG}{}", tag_text(name))
 }
 
 /// The event whose variant `tag` is, read back as [`event_tag`] writes it;
@@ -5071,28 +5648,47 @@ mod tests {
 
     /// docs/adr/0156, D17: an argument of a host call is translated as an
     /// `<assign>`'s value is, so one that reads a `<data>` of a kind the model
-    /// holds no form of yet is refused by that read, every one at once, beside
-    /// the `<data>` refused where it is declared, and one that reads what the
-    /// model holds is no refusal. The document is valid as a file is. Turns
-    /// red if an argument the model holds is refused, one it does not hold is
-    /// dropped in silence, or the call is refused as an element with no
+    /// holds no form of yet is refused by that read, beside the `<data>`
+    /// refused where it is declared, and one that reads what the model holds
+    /// is no refusal; an argument that may be `null` has no type the call
+    /// gives it, and is refused by name. Turns red if an argument the model
+    /// holds is refused, one it does not hold is dropped in silence, a `null`
+    /// argument is written, or the call is refused as an element with no
     /// translation.
     #[test]
     fn an_argument_is_refused_by_what_it_reads() {
-        let found = refused(&static_file("static_host_call.scxml"), Options::default());
-        let unheld = |index: usize, name: &str| {
-            format!(
-                "transition {index} of state `idle`: `{name}`: `{name}` holds a value the model \
-                 refuses where it is declared"
-            )
-        };
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="idle">
+                <datamodel>
+                    <data id="attempts" sce:type="uint32" expr="0"/>
+                    <data id="label" sce:type="string[8]" expr="''"/>
+                </datamodel>
+                <state id="idle">
+                    <transition event="show" type="internal">
+                        <sce:action name="showLabel" effect="notice">
+                            <sce:arg name="count" expr="attempts"/>
+                            <sce:arg name="label" expr="label"/>
+                        </sce:action>
+                    </transition>
+                    <transition event="clear" type="internal">
+                        <sce:action name="showDay" effect="notice">
+                            <sce:arg name="count" expr="attempts"/>
+                            <sce:arg name="day" expr="null"/>
+                        </sce:action>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
         for expected in [
-            format!("the <data> `due`: {}", no_form("an optional value")),
-            format!("the <data> `urgent`: {}", no_form("an optional value")),
-            unheld(1, "due"),
-            unheld(1, "urgent"),
-            unheld(2, "due"),
-            unheld(3, "urgent"),
+            format!("the <data> `label`: {}", no_form("a text")),
+            "transition 0 of state `idle`: `label`: `label` holds a value the model refuses \
+             where it is declared"
+                .to_string(),
+            "transition 1 of state `idle`: `null`: an argument that may be `null`, whose type \
+             no place of the call gives"
+                .to_string(),
         ] {
             assert!(
                 found.contains(&expected),
@@ -5104,6 +5700,30 @@ mod tests {
                 !found.iter().any(|refusal| refusal.contains(misread)),
                 "{misread:?} in {found:#?}"
             );
+        }
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0055, over the fixture every lane runs:
+    /// an argument of an optional kind is passed as the optional value it is,
+    /// `Absent` or `Present` of its value, and the call's type names it so; a
+    /// value stored where an optional value is held is `Present` of it, and
+    /// `null` stored there is `Absent`. Turns red if an optional argument or
+    /// `<data>` is refused, a stored value is written bare where the place
+    /// holds it present, or the call's type loses the optional form.
+    #[test]
+    fn an_optional_argument_is_passed_as_the_optional_value_it_is() {
+        let text = both(&static_file("static_host_call.scxml"));
+        for expected in [
+            "Call_showDue({day: Absent(UNIT) | Present(Int), urgent: Absent(UNIT) | \
+             Present(Bool)})",
+            "Variant(\"Call_showDue\", [day |-> DocThen",
+            "Unchanged([data EXCEPT !.due = Present(7)])",
+            "Unchanged([data EXCEPT !.urgent = Present(TRUE)])",
+            "Unchanged([data EXCEPT !.due = Absent])",
+            "EXCEPT !.urgent = Present(FALSE)])",
+            "due |-> Absent, urgent |-> Absent",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
     }
 
@@ -5927,7 +6547,7 @@ mod tests {
     /// refused, a field leaves the schema's order or loses its checked
     /// computation, a failure of it raises nothing, an event's type drops its
     /// data, `_event.data` is read as another event's, or a field of the
-    /// place's width is stored as if it could fail (`Writer::of_width`).
+    /// place's width is stored as if it could fail (`fitted`).
     #[test]
     fn a_send_carries_its_data_and_a_transition_reads_it() {
         let text = both(&static_fixture(MEMBER));
@@ -6061,6 +6681,192 @@ mod tests {
         }
     }
 
+    /// A `sce-static` document of a record, a union and an optional value
+    /// among the fixtures of the static data model: each built where it is
+    /// declared, read, and written in place.
+    const COMPOSITE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <sce:import kind="event-schema" src="shape_rect.scxml" as="Rect"/>
+        <sce:import kind="enum" src="enum_take_kind.scxml" as="TakeKind"/>
+        <sce:import kind="event-schema" src="schema_take_duplicate.scxml" as="Duplicate"/>
+        <sce:import kind="union" src="union_take_result.scxml" as="TakeResult"/>
+        <datamodel>
+            <data id="box" sce:type="record:Rect">
+                <sce:set name="width" expr="1"/>
+                <sce:set name="height" expr="2"/>
+            </data>
+            <data id="took" sce:type="union:TakeResult">
+                <sce:set name="kind" expr="TakeKind.duplicate"/>
+                <sce:set name="last" expr="3"/>
+            </data>
+            <data id="due" sce:type="optional&lt;uint8&gt;" expr="null"/>
+            <data id="days" sce:type="uint8" expr="0"/>
+        </datamodel>
+        <state id="a">
+            <transition event="grow" type="internal">
+                <assign location="box.width" expr="box.width + 1"/>
+            </transition>
+            <transition event="plan" type="internal">
+                <assign location="due" expr="7"/>
+            </transition>
+            <transition event="read" type="internal">
+                <if cond="took.kind === TakeKind.duplicate">
+                    <assign location="took.last" expr="took.last + 1"/>
+                </if>
+            </transition>
+            <transition event="count" type="internal">
+                <assign location="days" expr="due ?? 0"/>
+            </transition>
+            <transition event="check" type="internal">
+                <if cond="due !== null">
+                    <assign location="days" expr="due.value"/>
+                </if>
+            </transition>
+        </state>
+    </scxml>"#;
+
+    /// docs/adr/0156, D17: a record is a record of TLA+ of its schema's
+    /// fields, a union the variant of its case (`Case_` and the variant's
+    /// name) carrying the record of that case, and an optional value `Absent`
+    /// or `Present` of its value; each starts as its kind's start value, is
+    /// built where it is declared from its `<sce:set>` children or its
+    /// `expr`, has its predicate and its type, and is written in place. A
+    /// union's tag reads back as its variant's name, a field of its case is
+    /// read and written where a test proves the case, an optional value is
+    /// tested through `IsPresent` and read through its `Present` value, and a
+    /// value of `T` stored where an `optional<T>` is held is `Present` of
+    /// it. Turns red if a kind is refused, a field is written by replacing its
+    /// whole record, a union's tag is read as its carried integer, an absent
+    /// value is compared with a present one by `=`, a `??` drops its
+    /// fallback, or a kind's predicate or type changes.
+    #[test]
+    fn a_record_a_union_and_an_optional_value_have_their_forms() {
+        let model =
+            write(&static_fixture(COMPOSITE), "doc.scxml", Options::default()).expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        let tag = "(CASE VariantTag(data.took) = \"Case_taken\" -> \"taken\" [] \
+                   VariantTag(data.took) = \"Case_duplicate\" -> \"duplicate\" [] \
+                   VariantTag(data.took) = \"Case_no__room\" -> \"no_room\")";
+        for expected in [
+            "DocData0 == [box |-> [width |-> 0, height |-> 0], took |-> \
+             Variant(\"Case_taken\", UNIT), due |-> Absent, days |-> 0]"
+                .to_string(),
+            "Unchanged([data EXCEPT !.box = [width |-> 1, height |-> 2]])".to_string(),
+            " EXCEPT !.took = Variant(\"Case_duplicate\", [last |-> 3])])".to_string(),
+            " EXCEPT !.due = Absent])".to_string(),
+            "@typeAlias: data = {box: {height: Int, width: Int}, took: Case_taken(UNIT) | \
+             Case_duplicate({last: Int}) | Case_no__room(UNIT), due: Absent(UNIT) | \
+             Present(Int), days: Int};"
+                .to_string(),
+            "DocDataOK(d) == (InWidth(\"uint16\", d.box.width) /\\ InWidth(\"uint16\", \
+             d.box.height)) /\\ (VariantTag(d.took) \\in {\"Case_taken\", \"Case_duplicate\", \
+             \"Case_no__room\"} /\\ (VariantTag(d.took) = \"Case_duplicate\" => \
+             (InWidth(\"uint64\", VariantGetUnsafe(\"Case_duplicate\", d.took).last)))) /\\ \
+             (IsPresent(d.due) => InWidth(\"uint8\", VariantGetUnsafe(\"Present\", d.due))) \
+             /\\ InWidth(\"uint8\", d.days)"
+                .to_string(),
+            // A field of a record is written in place, its record kept.
+            "Computed(data, Add(\"uint16\", data.box.width, 1), LAMBDA DocGot".to_string(),
+            ": Unchanged([data EXCEPT !.box = [data.box EXCEPT !.width = DocGot".to_string(),
+            "Unchanged([data EXCEPT !.due = Present(7)])".to_string(),
+            format!("Ok(({tag} = \"duplicate\"))"),
+            // The case's field, read and written where the test proves it.
+            ".took = Variant(\"Case_duplicate\", [VariantGetUnsafe(\"Case_duplicate\", Doc"
+                .to_string(),
+            ".took) EXCEPT !.last = DocGot".to_string(),
+            "Add(\"uint64\", VariantGetUnsafe(\"Case_duplicate\", DocThen".to_string(),
+            // `??`: the value where it is present, the fallback where not.
+            "Store(\"uint8\", (IF IsPresent(data.due) THEN VariantGetUnsafe(\"Present\", \
+             data.due) ELSE 0))"
+                .to_string(),
+            "Ok(IsPresent(data.due))".to_string(),
+            ".due)])".to_string(),
+            "EXCEPT !.days = VariantGetUnsafe(\"Present\", Doc".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        let typed = model.tables.typed.expect("the data's kinds");
+        assert_eq!(
+            typed
+                .iter()
+                .find(|(id, _)| id == "due")
+                .map(|(_, held)| held),
+            Some(&Held::Optional(Box::new(Held::Integer(Width {
+                signed: false,
+                bits: 8
+            }))))
+        );
+        assert!(
+            matches!(
+                typed.iter().find(|(id, _)| id == "took").map(|(_, held)| held),
+                Some(Held::Union { cases, .. }) if cases.len() == 3
+                    && cases[1].field("last").is_some()
+                    && cases[0].fields.is_none()
+            ),
+            "{typed:?}"
+        );
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0092, section 6.1: a union's case is
+    /// changed only by a value written whole, so an `<assign>` to its tag is
+    /// refused by name, and so is one to a field of its case where no test
+    /// proves the union in the one case that declares it. Turns red if either
+    /// is written, which would leave the variant's tag and its record apart.
+    #[test]
+    fn a_unions_tag_and_an_unproven_field_of_its_case_are_not_written() {
+        let text = COMPOSITE.replace(
+            r#"<transition event="grow" type="internal">"#,
+            r#"<transition event="retag" type="internal">
+                <assign location="took.kind" expr="TakeKind.taken"/>
+            </transition>
+            <transition event="blind" type="internal">
+                <assign location="took.last" expr="5"/>
+            </transition>
+            <transition event="grow" type="internal">"#,
+        );
+        let found = refused(&static_fixture(&text), Options::default());
+        for expected in [
+            "transition 0 of state `a`: `took.kind`: writes the tag of the union \
+             `TakeResult`, whose case only a value written whole changes",
+            "transition 1 of state `a`: `took.last`: writes the field `last` of the union \
+             `TakeResult` where no test proves it in one case that declares it",
+        ] {
+            assert!(
+                found.iter().any(|refusal| refusal == expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17: a record is held where each of its fields is, so a
+    /// record of a schema with a text field is refused where it is declared
+    /// by the kind of that field. Turns red if the record is let through, or
+    /// refused as another kind.
+    #[test]
+    fn a_record_that_holds_a_kind_without_a_form_is_refused_by_that_kind() {
+        let found = refused(
+            &static_fixture(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="event-schema" src="schema_echo.scxml" as="Echo"/>
+                    <datamodel>
+                        <data id="echoed" sce:type="record:Echo">
+                            <sce:set name="total" expr="0"/>
+                            <sce:set name="ok" expr="false"/>
+                            <sce:set name="tag" expr="''"/>
+                        </data>
+                    </datamodel>
+                    <state id="a"/>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        assert_eq!(
+            found,
+            [format!("the <data> `echoed`: {}", no_form("a text"))]
+        );
+    }
+
     /// SCE_FORGE.md section 3.4.2: a wrapping and a saturating operation are
     /// written as `Checked.tla`'s, each at its operands' width, and never as a
     /// checked operation; the fixture is the one every lane runs. Turns red if
@@ -6120,7 +6926,6 @@ mod tests {
                 <datamodel>
                     <data id="r" sce:type="float64" expr="1.5"/>
                     <data id="t" sce:type="string[8]" expr="''"/>
-                    <data id="o" sce:type="optional&lt;uint8&gt;" expr="null"/>
                     <data id="l" sce:type="list&lt;uint8&gt;[2]"/>
                     <data id="m" sce:type="map&lt;uint32, int32&gt;[2]"/>
                 </datamodel>
@@ -6133,7 +6938,6 @@ mod tests {
             [
                 format!("the <data> `r`: {}", Construct::Real),
                 format!("the <data> `t`: {}", no_form("a text")),
-                format!("the <data> `o`: {}", no_form("an optional value")),
                 format!("the <data> `l`: {}", no_form("a list")),
                 format!("the <data> `m`: {}", no_form("a map")),
             ]
@@ -6289,17 +7093,18 @@ mod tests {
     }
 
     /// docs/adr/0156, D17, over the fixture every lane runs: a map the
-    /// statechart hands an algorithm, the union it answers and the call of
-    /// the algorithm are refused by name, the map and the union where they
-    /// are declared, while the uint64 data beside them are held. Turns red if
-    /// the map or the union is let through or refused as another kind, the
-    /// call is dropped in silence, or a uint64 is refused.
+    /// statechart hands an algorithm and the call of the algorithm are
+    /// refused by name, the map where it is declared, while the union the
+    /// call answers, built at its tag, and the uint64 data beside it are held,
+    /// and the union's tag and the field of its case each branch reads are no
+    /// refusal. Turns red if the map is let through or refused as another
+    /// kind, the call is dropped in silence, or the union, a read of it or a
+    /// uint64 is refused.
     #[test]
     fn a_map_an_algorithm_takes_and_its_call_are_refused_by_name() {
         let found = refused(&static_file("static_map_take.scxml"), Options::default());
         for expected in [
             format!("the <data> `resets`: {}", no_form("a map")),
-            format!("the <data> `took`: {}", no_form("a union")),
             format!(
                 "transition 2 of state `watching`: {}",
                 Construct::Action("sce_call".to_string())
@@ -6310,12 +7115,18 @@ mod tests {
                 "missing {expected:?} in {found:#?}"
             );
         }
-        for held in ["`generation`", "`last_duplicate`", "`taken`"] {
+        for held in ["`generation`", "`last_duplicate`", "`taken`", "`took`"] {
             assert!(
                 !found
                     .iter()
                     .any(|refusal| refusal.starts_with(&format!("the <data> {held}"))),
                 "{held} refused in {found:#?}"
+            );
+        }
+        for read in ["took.kind", "took.last"] {
+            assert!(
+                !found.iter().any(|refusal| refusal.contains(read)),
+                "{read} refused in {found:#?}"
             );
         }
     }

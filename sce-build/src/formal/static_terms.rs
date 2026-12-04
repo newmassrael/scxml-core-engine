@@ -7,8 +7,10 @@
 //! A value has one form per kind, so two values of the model are equal
 //! exactly when the lanes' values are ([`Held`]): an integer of any width is
 //! the mathematical integer, never a wrapped one, a `bool` is `TRUE` or `FALSE`, and
-//! a value of an enum is its variant's name. Each kind has one predicate and
-//! one type in Apalache's type system (Snowcat).
+//! a value of an enum is its variant's name; a record is a record of its
+//! schema's fields, a union the variant of its case, and an optional value
+//! `Absent` or `Present` of its value. Each kind has one predicate and one
+//! type in Apalache's type system (Snowcat).
 //!
 //! An expression is the tree the data model's judge reads
 //! ([`crate::forge::expr::judged`]), typed against the scope every lane reads
@@ -32,9 +34,11 @@ use crate::forge::expr::{BinOp, CheckedOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{EnumModel, SceType};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::TypeOf;
+use crate::forge::value_type::{TypeOf, TypeScope};
 
-use super::document_model::{state_field, tla_string, Held, Width};
+use super::document_model::{
+    case_tag, is_tla_identifier, state_field, tla_string, Held, HeldCase, Width,
+};
 
 /// Why a type has no form the model holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,24 +53,26 @@ pub enum Unheld {
     Kind(&'static str),
 }
 
-/// What a value of the type `ty` holds, the enums it names read in `enums`
-/// (the document's imports, by alias), or why it has no form here.
-pub fn held<B>(ty: &TypeOf<B>, enums: &BTreeMap<String, EnumModel>) -> Result<Held, Unheld> {
+/// What a value of the type `ty` holds, the enums, records and unions it
+/// names read in `scope` (the imports of the document that writes the type,
+/// by alias, each record and union with its own document's scope), or why it
+/// has no form here. A record and a union are held where every field of
+/// theirs is, and one that holds a kind with no form is refused by that kind.
+pub fn held<B>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unheld> {
     match ty {
-        TypeOf::Scalar(scalar) => held_scalar(scalar, enums),
+        TypeOf::Scalar(scalar) => held_scalar(scalar, scope),
         TypeOf::Decimal(_) => Err(Unheld::Decimal),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
         TypeOf::Text { .. } => Err(Unheld::Kind(TEXT)),
         TypeOf::Bytes { .. } => Err(Unheld::Kind(BYTES)),
-        TypeOf::Optional { .. } => Err(Unheld::Kind(
-            "an optional value, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
-        TypeOf::Record { .. } => Err(Unheld::Kind(
-            "a record, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
-        TypeOf::Union { .. } => Err(Unheld::Kind(
-            "a union, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
+        // docs/adr/0055: absent, or present with a value of the element,
+        // which is never itself optional.
+        TypeOf::Optional { elem } => held(elem, scope).map(|elem| Held::Optional(Box::new(elem))),
+        TypeOf::Record { alias } => Ok(Held::Record {
+            alias: alias.clone(),
+            fields: record_fields(alias, scope)?,
+        }),
+        TypeOf::Union { alias } => held_union(alias, scope),
         TypeOf::List { .. } => Err(Unheld::Kind(
             "a list, whose form (docs/adr/0156, D17) no translation writes yet",
         )),
@@ -85,7 +91,65 @@ pub fn held<B>(ty: &TypeOf<B>, enums: &BTreeMap<String, EnumModel>) -> Result<He
 const TEXT: &str = "a text, whose form (docs/adr/0156, D17) no translation writes yet";
 const BYTES: &str = "a byte string, whose form (docs/adr/0156, D17) no translation writes yet";
 
-fn held_scalar(scalar: &SceType, enums: &BTreeMap<String, EnumModel>) -> Result<Held, Unheld> {
+/// The fields of the record `alias` names in `scope`, in the schema's order,
+/// each with its kind read in the record's own scope.
+fn record_fields(alias: &str, scope: &TypeScope) -> Result<Vec<(String, Held)>, Unheld> {
+    let record = scope
+        .records
+        .get(alias)
+        .ok_or(Unheld::Kind("a record no import of the document declares"))?;
+    if record.fields.is_empty() {
+        return Err(Unheld::Kind(
+            "a record of no fields, which no record of TLA+ holds",
+        ));
+    }
+    record
+        .fields
+        .iter()
+        .map(|(name, ty)| {
+            if !is_tla_identifier(name) {
+                return Err(Unheld::Kind(
+                    "a record with a field whose name no record of TLA+ holds",
+                ));
+            }
+            held(ty, &record.scope).map(|held| (name.clone(), held))
+        })
+        .collect()
+}
+
+/// The union `alias` names in `scope` (docs/adr/0092): its tag's key, the
+/// enum its tag is a value of, and each case in the enum's declared order with
+/// the fields of its record, read in the union's own scope.
+fn held_union(alias: &str, scope: &TypeScope) -> Result<Held, Unheld> {
+    let union = scope
+        .unions
+        .get(alias)
+        .ok_or(Unheld::Kind("a union no import of the document declares"))?;
+    let cases = union
+        .cases
+        .iter()
+        .map(|case| {
+            let fields = case
+                .record
+                .as_deref()
+                .map(|record| record_fields(record, &union.scope))
+                .transpose()?;
+            Ok(HeldCase {
+                variant: case.variant.name.clone(),
+                value: case.variant.value,
+                fields,
+            })
+        })
+        .collect::<Result<Vec<_>, Unheld>>()?;
+    Ok(Held::Union {
+        alias: alias.to_string(),
+        tag: union.tag.clone(),
+        tag_enum: union.tag_enum.clone(),
+        cases,
+    })
+}
+
+fn held_scalar(scalar: &SceType, scope: &TypeScope) -> Result<Held, Unheld> {
     if let Some(width) = Width::of_scalar(scalar) {
         return Ok(Held::Integer(width));
     }
@@ -94,10 +158,10 @@ fn held_scalar(scalar: &SceType, enums: &BTreeMap<String, EnumModel>) -> Result<
         SceType::Float32 | SceType::Float64 => Err(Unheld::Real),
         SceType::String => Err(Unheld::Kind(TEXT)),
         SceType::Bytes => Err(Unheld::Kind(BYTES)),
-        SceType::Enum(reference) => match enums.get(&reference.alias) {
-            Some(model) => Ok(Held::Enum {
+        SceType::Enum(reference) => match scope.enums.get(&reference.alias) {
+            Some(scoped) => Ok(Held::Enum {
                 alias: reference.alias.clone(),
-                variants: model
+                variants: scoped
                     .variants
                     .iter()
                     .map(|variant| (variant.name.clone(), variant.value))
@@ -230,49 +294,170 @@ pub enum Computation {
     Checked(Operation, Width, Vec<Computation>),
     /// `max` or `min` of two integers, one of them, never a failure.
     Lattice(LatticeOp, Box<Computation>, Box<Computation>),
+    /// The record the event's data is, read whole (`_event.data`), as the
+    /// text it holds reads it from the event.
+    PayloadRecord(String),
+    /// `null`: the absent value of the optional value it stands for.
+    Absent,
+    /// A value of `T` where a place of `optional<T>` takes it: present.
+    Present(Box<Computation>),
+    /// Whether an optional value is present (`o !== null`).
+    IsPresent(Box<Computation>),
+    /// The value of an optional value a test proves present (`o.value`).
+    Value(Box<Computation>),
+    /// A field of a record (`r.f`).
+    Field(Box<Computation>, String),
+    /// The tag of a union (`u.kind`): the name of the variant its case is
+    /// of, each case by its variant's name in the declared order.
+    Tag(Box<Computation>, Vec<String>),
+    /// A field of a union, read where a test proves the union in one of the
+    /// cases that declare it (docs/adr/0092, section 6.1), each by its
+    /// variant's name.
+    CaseField {
+        union: Box<Computation>,
+        cases: Vec<String>,
+        field: String,
+    },
+    /// A record built where a `<data>` is declared, each field by its name.
+    Record(Vec<(String, Computation)>),
+    /// A union built where a `<data>` is declared: the case of the variant,
+    /// and the fields of its record, none for a case that holds its tag alone.
+    Case {
+        variant: String,
+        fields: Option<Vec<(String, Computation)>>,
+    },
 }
 
 impl Computation {
-    /// Whether it reads the event's data.
-    pub fn reads_payload(&self) -> bool {
+    /// The computations it is made of, in the order they are computed.
+    fn parts(&self) -> Vec<&Computation> {
         match self {
-            Computation::Payload { .. } => true,
             Computation::Integer(_)
             | Computation::Boolean(_)
             | Computation::Variant { .. }
             | Computation::Data(_)
-            | Computation::In(_) => false,
-            Computation::Not(inner) => inner.reads_payload(),
+            | Computation::Payload { .. }
+            | Computation::PayloadRecord(_)
+            | Computation::In(_)
+            | Computation::Absent => Vec::new(),
+            Computation::Not(inner)
+            | Computation::Present(inner)
+            | Computation::IsPresent(inner)
+            | Computation::Value(inner)
+            | Computation::Field(inner, _)
+            | Computation::Tag(inner, _) => vec![inner],
+            Computation::CaseField { union, .. } => vec![union],
             Computation::Compare(_, left, right)
             | Computation::And(left, right)
             | Computation::Or(left, right)
-            | Computation::Lattice(_, left, right) => left.reads_payload() || right.reads_payload(),
-            Computation::Choose(condition, yes, no) => {
-                condition.reads_payload() || yes.reads_payload() || no.reads_payload()
+            | Computation::Lattice(_, left, right) => vec![left, right],
+            Computation::Choose(condition, yes, no) => vec![condition, yes, no],
+            Computation::Checked(_, _, operands) => operands.iter().collect(),
+            Computation::Record(fields) => fields.iter().map(|(_, value)| value).collect(),
+            Computation::Case { fields, .. } => {
+                fields.iter().flatten().map(|(_, value)| value).collect()
             }
-            Computation::Checked(_, _, operands) => operands.iter().any(Computation::reads_payload),
+        }
+    }
+
+    /// Whether it reads the event's data.
+    pub fn reads_payload(&self) -> bool {
+        matches!(
+            self,
+            Computation::Payload { .. } | Computation::PayloadRecord(_)
+        ) || self.parts().into_iter().any(Computation::reads_payload)
+    }
+
+    /// The kind of its value, the kinds of what it reads given by `reading`,
+    /// where it is the value of a place or a field the model holds: none for
+    /// the value of an operation, a literal and `null`.
+    pub fn held(&self, reading: &Reading<'_>) -> Option<Held> {
+        match self {
+            Computation::Data(id) => reading.variables.get(id).cloned(),
+            Computation::Payload { field, .. } => reading
+                .payload
+                .and_then(|payload| payload.field(field))
+                .cloned(),
+            Computation::PayloadRecord(_) => reading.payload.map(|payload| Held::Record {
+                alias: payload.schema.to_string(),
+                fields: payload.fields.to_vec(),
+            }),
+            Computation::Variant { alias, .. } => {
+                reading.enums.get(alias).map(|model| Held::Enum {
+                    alias: alias.clone(),
+                    variants: model
+                        .variants
+                        .iter()
+                        .map(|variant| (variant.name.clone(), variant.value))
+                        .collect(),
+                })
+            }
+            Computation::Field(record, field) => match record.held(reading)? {
+                Held::Record { fields, .. } => fields
+                    .into_iter()
+                    .find(|(name, _)| name == field)
+                    .map(|(_, held)| held),
+                _ => None,
+            },
+            Computation::Tag(union, _) => union.held(reading)?.tag(),
+            Computation::CaseField {
+                union,
+                cases,
+                field,
+            } => {
+                let held = union.held(reading)?;
+                let first = cases.first()?;
+                held.case_field(first, field).cloned()
+            }
+            Computation::Value(optional) => match optional.held(reading)? {
+                Held::Optional(inner) => Some(*inner),
+                _ => None,
+            },
+            Computation::Present(value) => value
+                .held(reading)
+                .map(|held| Held::Optional(Box::new(held))),
+            // A kind both sides hold: a literal's width is the place's to
+            // check, not a kind it holds.
+            Computation::Choose(_, yes, no) => {
+                let known = yes.held(reading)?;
+                (no.held(reading).as_ref() == Some(&known)).then_some(known)
+            }
+            _ => None,
         }
     }
 
     /// The type of its value, as Snowcat writes it, the kinds of what it reads
     /// given by `reading`.
-    pub fn snowcat(&self, reading: &Reading<'_>) -> &'static str {
+    pub fn snowcat(&self, reading: &Reading<'_>) -> String {
+        if let Some(held) = self.held(reading) {
+            return held.snowcat();
+        }
         match self {
-            Computation::Integer(_) | Computation::Checked(..) | Computation::Lattice(..) => "Int",
             Computation::Boolean(_)
             | Computation::In(_)
             | Computation::Not(_)
             | Computation::Compare(..)
             | Computation::And(..)
-            | Computation::Or(..) => "Bool",
-            Computation::Variant { .. } => "Str",
-            Computation::Data(id) => reading.variables.get(id).map_or("Int", Held::snowcat),
-            Computation::Payload { field, .. } => reading
-                .payload
-                .as_ref()
-                .and_then(|payload| payload.fields.get(field))
-                .map_or("Int", Held::snowcat),
+            | Computation::Or(..)
+            | Computation::IsPresent(_) => "Bool".to_string(),
+            Computation::Variant { .. } => "Str".to_string(),
+            // `c ? null : v` is of the type of the side that is no `null`.
+            Computation::Choose(_, yes, no) if matches!(**yes, Computation::Absent) => {
+                no.snowcat(reading)
+            }
             Computation::Choose(_, yes, _) => yes.snowcat(reading),
+            Computation::Absent => ABSENT_TYPE.to_string(),
+            _ => "Int".to_string(),
+        }
+    }
+
+    /// Whether it may be `null`: `null` itself, or a side of a `? :` that
+    /// may be.
+    pub fn may_be_absent(&self) -> bool {
+        match self {
+            Computation::Absent => true,
+            Computation::Choose(_, yes, no) => yes.may_be_absent() || no.may_be_absent(),
+            _ => false,
         }
     }
 
@@ -281,65 +466,38 @@ impl Computation {
     /// reads the module, so a run of TLC is refused by the literal's name
     /// (docs/adr/0156, D17), and Apalache reads it whole.
     pub fn literals_past_tlc(&self, found: &mut Vec<i128>) {
-        match self {
-            Computation::Integer(n) => {
-                if *n > i128::from(i32::MAX) || *n < i128::from(i32::MIN) {
-                    found.push(*n);
-                }
-            }
-            Computation::Boolean(_)
-            | Computation::Variant { .. }
-            | Computation::Data(_)
-            | Computation::Payload { .. }
-            | Computation::In(_) => {}
-            Computation::Not(inner) => inner.literals_past_tlc(found),
-            Computation::Compare(_, left, right)
-            | Computation::And(left, right)
-            | Computation::Or(left, right)
-            | Computation::Lattice(_, left, right) => {
-                left.literals_past_tlc(found);
-                right.literals_past_tlc(found);
-            }
-            Computation::Choose(condition, yes, no) => {
-                condition.literals_past_tlc(found);
-                yes.literals_past_tlc(found);
-                no.literals_past_tlc(found);
-            }
-            Computation::Checked(_, _, operands) => {
-                for operand in operands {
-                    operand.literals_past_tlc(found);
-                }
+        if let Computation::Integer(n) = self {
+            if *n > i128::from(i32::MAX) || *n < i128::from(i32::MIN) {
+                found.push(*n);
             }
         }
-    }
-
-    /// The enum whose value it is, by its import's alias, where it is one.
-    fn enum_alias<'r>(&'r self, reading: &'r Reading<'_>) -> Option<&'r str> {
-        let of = |held: &'r Held| match held {
-            Held::Enum { alias, .. } => Some(alias.as_str()),
-            _ => None,
-        };
-        match self {
-            Computation::Variant { alias, .. } => Some(alias.as_str()),
-            Computation::Data(id) => reading.variables.get(id).and_then(of),
-            Computation::Payload { field, .. } => reading
-                .payload
-                .as_ref()
-                .and_then(|payload| payload.fields.get(field))
-                .and_then(of),
-            Computation::Choose(_, yes, _) => yes.enum_alias(reading),
-            _ => None,
+        for part in self.parts() {
+            part.literals_past_tlc(found);
         }
     }
 }
 
+/// The type of `null` before a place gives it one: absent, of any element.
+const ABSENT_TYPE: &str = "Absent(UNIT) | Present(a)";
+
 /// The data of the event a condition or a block reads: the kind of each
-/// field its schema declares, and how the record of them is read from the
-/// event.
+/// field its schema declares, in the schema's order, how the record of them
+/// is read from the event, and the schema's name.
 #[derive(Debug, Clone, Copy)]
 pub struct Payload<'p> {
-    pub fields: &'p BTreeMap<String, Held>,
+    pub fields: &'p [(String, Held)],
     pub record: &'p str,
+    pub schema: &'p str,
+}
+
+impl<'p> Payload<'p> {
+    /// The kind of the field `name`, where the schema declares it.
+    fn field(&self, name: &str) -> Option<&'p Held> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, held)| held)
+    }
 }
 
 /// What an expression of a document reads, beside its literals.
@@ -493,9 +651,9 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
             "an element of a list or the value at a key of a map, whose forms \
              (docs/adr/0156, D17) no translation writes yet",
         )),
-        ExprKind::NullLit => Err(why(
-            "an absent value, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
+        // docs/adr/0055: the absent value of the optional value the place it
+        // lands in, or the value it is compared with, holds.
+        ExprKind::NullLit => Ok(Computation::Absent),
         ExprKind::Raw(text) => Err(why(format!("`{text}`, which no translation reads"))),
     }
 }
@@ -519,36 +677,46 @@ fn width_of(node: &TypedExpr) -> Result<Width, Untranslated> {
     })
 }
 
-/// A member: a field of the event's data, a variant of an enum, or the turn's
-/// instant.
+/// A member: the event's data or a field of it, a variant of an enum, the
+/// turn's instant, a field of a record, a union's tag or a field of its case,
+/// or the value of an optional value.
 fn member(
     expr: &TypedExpr,
     object: &TypedExpr,
     property: &str,
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
+    let data = crate::forge::event_schema_check::EVENT_DATA_PATH;
     if let Some(path) = crate::forge::expr::dotted_path(expr) {
         if path == crate::forge::expr::TURN_INSTANT {
             return Err(Untranslated::Instant);
         }
-        let data = crate::forge::event_schema_check::EVENT_DATA_PATH;
-        if let Some(field) = path
-            .strip_prefix(data)
-            .and_then(|rest| rest.strip_prefix('.'))
-        {
+        if path == data {
             return match reading.payload {
-                Some(payload) if payload.fields.contains_key(field) => Ok(Computation::Payload {
-                    record: payload.record.to_string(),
-                    field: field.to_string(),
-                }),
-                _ => Err(why(format!(
-                    "`{data}.{field}` reads no field of the event's data the model holds"
+                Some(payload) => Ok(Computation::PayloadRecord(payload.record.to_string())),
+                None => Err(why(format!(
+                    "`{data}` reads no event's data the model holds"
                 ))),
             };
         }
     }
+    if crate::forge::expr::dotted_path(object).as_deref() == Some(data) {
+        return match reading.payload {
+            Some(payload) if payload.field(property).is_some() => Ok(Computation::Payload {
+                record: payload.record.to_string(),
+                field: property.to_string(),
+            }),
+            _ => Err(why(format!(
+                "`{data}.{property}` reads no field of the event's data the model holds"
+            ))),
+        };
+    }
     if let ExprKind::Ident(alias) = &object.kind {
-        if let Some(model) = reading.enums.get(alias) {
+        if let Some(model) = reading
+            .enums
+            .get(alias)
+            .filter(|_| !reading.variables.contains_key(alias))
+        {
             if model
                 .variants
                 .iter()
@@ -564,9 +732,72 @@ fn member(
             )));
         }
     }
-    Err(why(
-        "a field of a record, whose form (docs/adr/0156, D17) no translation writes yet",
-    ))
+    let inner = computation(object, reading)?;
+    match inner.held(reading) {
+        Some(Held::Record { alias, fields }) => {
+            if fields.iter().any(|(field, _)| field == property) {
+                Ok(Computation::Field(Box::new(inner), property.to_string()))
+            } else {
+                Err(why(format!(
+                    "`{property}` is no field of the record `{alias}`"
+                )))
+            }
+        }
+        Some(held @ Held::Union { .. }) => union_member(inner, &held, property),
+        Some(Held::Optional(_)) if property == crate::forge::expr::OPTIONAL_VALUE => {
+            Ok(Computation::Value(Box::new(inner)))
+        }
+        _ => Err(why(format!(
+            "`.{property}` of a value that is no record, union or optional value the model \
+             holds"
+        ))),
+    }
+}
+
+/// A member of the union `held`, the value `union` computes: its tag, or a
+/// field of its case, read through every case that declares it, each of one
+/// kind. The data model's judge has refused a read of a field where no test
+/// proves the union in one of those cases (docs/adr/0092, section 6.1).
+fn union_member(
+    union: Computation,
+    held: &Held,
+    property: &str,
+) -> Result<Computation, Untranslated> {
+    let Held::Union {
+        alias, tag, cases, ..
+    } = held
+    else {
+        return Err(why(format!("`.{property}` of a value that is no union")));
+    };
+    if property == tag {
+        return Ok(Computation::Tag(
+            Box::new(union),
+            cases.iter().map(|case| case.variant.clone()).collect(),
+        ));
+    }
+    let declaring: Vec<&HeldCase> = cases
+        .iter()
+        .filter(|case| case.field(property).is_some())
+        .collect();
+    let Some(kind) = declaring.first().and_then(|case| case.field(property)) else {
+        return Err(why(format!(
+            "`{property}` is no field of a case of the union `{alias}`"
+        )));
+    };
+    let kind = kind.snowcat();
+    if declaring
+        .iter()
+        .any(|case| case.field(property).map(Held::snowcat).as_deref() != Some(kind.as_str()))
+    {
+        return Err(why(format!(
+            "`{property}` is a field the cases of the union `{alias}` declare of two kinds"
+        )));
+    }
+    Ok(Computation::CaseField {
+        union: Box::new(union),
+        cases: declaring.iter().map(|case| case.variant.clone()).collect(),
+        field: property.to_string(),
+    })
 }
 
 /// A call: `In(id)`, whose id is written as a literal; every other call is
@@ -628,10 +859,13 @@ fn binary(
     let operation = match op {
         BinOp::And => return Ok(Computation::And(Box::new(l), Box::new(r))),
         BinOp::Or => return Ok(Computation::Or(Box::new(l), Box::new(r))),
+        // docs/adr/0055: the value of `l` where it is present, and `r`,
+        // computed only where it is absent, where it is not.
         BinOp::Coalesce => {
-            return Err(why(
-                "`??` of an optional value, whose form (docs/adr/0156, D17) no \
-                 translation writes yet",
+            return Ok(Computation::Choose(
+                Box::new(Computation::IsPresent(Box::new(l.clone()))),
+                Box::new(Computation::Value(Box::new(l))),
+                Box::new(r),
             ))
         }
         BinOp::Add => Operation::Add,
@@ -685,35 +919,50 @@ fn folded(operation: Operation, l: &Computation, r: &Computation) -> Result<i128
 }
 
 /// A comparison. A value of an enum compared with an integer literal is
-/// compared with the variant carried as that integer, or with none.
+/// compared with the variant carried as that integer, or with none; an
+/// optional value is compared by equality alone ([`optional_equal`]).
 fn compare(
     relation: Relation,
     l: Computation,
     r: Computation,
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
-    let enumerated = l.enum_alias(reading).or_else(|| r.enum_alias(reading));
-    if let Some(alias) = enumerated {
+    if is_optional(&l, reading) || is_optional(&r, reading) {
+        if relation.orders() {
+            return Err(why(
+                "orders an optional value, which the model compares by equality alone",
+            ));
+        }
+        let equal = optional_equal(l, r, reading)?;
+        return Ok(match (relation, equal) {
+            (Relation::Equal, equal) => equal,
+            // `o !== null` is `IsPresent(o)`, never its negation negated.
+            (_, Computation::Not(present)) => *present,
+            (_, equal) => Computation::Not(Box::new(equal)),
+        });
+    }
+    let enumerated = [&l, &r]
+        .into_iter()
+        .find_map(|side| match side.held(reading) {
+            Some(Held::Enum { alias, variants }) => Some((alias, variants)),
+            _ => None,
+        });
+    if let Some((alias, variants)) = enumerated {
         if relation.orders() {
             return Err(why(format!(
                 "orders values of the enum `{alias}`, which the model compares by \
                  equality alone"
             )));
         }
-        let alias = alias.to_string();
         let as_variant = |side: Computation| match side {
             Computation::Integer(n) => {
-                let named = reading.enums.get(&alias).and_then(|model| {
-                    model
-                        .variants
-                        .iter()
-                        .find(|variant| variant.value == n)
-                        .map(|variant| variant.name.clone())
-                });
-                named.map(|name| Computation::Variant {
-                    alias: alias.clone(),
-                    name,
-                })
+                variants
+                    .iter()
+                    .find(|(_, value)| *value == n)
+                    .map(|(name, _)| Computation::Variant {
+                        alias: alias.clone(),
+                        name: name.clone(),
+                    })
             }
             other => Some(other),
         };
@@ -724,6 +973,53 @@ fn compare(
         });
     }
     Ok(Computation::Compare(relation, Box::new(l), Box::new(r)))
+}
+
+/// Whether `side` is an optional value: one that may be `null`, or the value
+/// of a place or a field of an optional kind.
+fn is_optional(side: &Computation, reading: &Reading<'_>) -> bool {
+    side.may_be_absent() || matches!(side.held(reading), Some(Held::Optional(_)))
+}
+
+/// Whether `l` and `r`, one of them optional, are equal (docs/adr/0055): both
+/// absent, or both present with equal values; a value that is no optional one
+/// equals an optional value present with it. Written through `IsPresent` and
+/// the present values, so no absent value is compared with a present one.
+fn optional_equal(
+    l: Computation,
+    r: Computation,
+    reading: &Reading<'_>,
+) -> Result<Computation, Untranslated> {
+    let optional = |side: &Computation| is_optional(side, reading);
+    let present = |side: &Computation| Box::new(Computation::IsPresent(Box::new(side.clone())));
+    let value = |side: Computation| Computation::Value(Box::new(side));
+    Ok(match (l, r) {
+        (Computation::Absent, Computation::Absent) => Computation::Boolean(true),
+        (Computation::Absent, other) | (other, Computation::Absent) => {
+            Computation::Not(present(&other))
+        }
+        (l, r) => match (optional(&l), optional(&r)) {
+            (true, true) => {
+                let (l_present, r_present) = (present(&l), present(&r));
+                let same = compare(Relation::Equal, value(l), value(r), reading)?;
+                Computation::Choose(
+                    l_present,
+                    Box::new(Computation::And(r_present.clone(), Box::new(same))),
+                    Box::new(Computation::Not(r_present)),
+                )
+            }
+            (true, false) => {
+                let l_present = present(&l);
+                let same = compare(Relation::Equal, value(l), r, reading)?;
+                Computation::And(l_present, Box::new(same))
+            }
+            _ => {
+                let r_present = present(&r);
+                let same = compare(Relation::Equal, l, value(r), reading)?;
+                Computation::And(r_present, Box::new(same))
+            }
+        },
+    })
 }
 
 /// A computation written as TLA+: its text, and whether that text is an
@@ -866,7 +1162,101 @@ impl<'n> Printer<'n> {
                     Printed::value(format!("{operator}({}, {})", values[0], values[1]))
                 })
             }
+            Computation::PayloadRecord(record) => Printed::value(record.clone()),
+            Computation::Absent => Printed::value("Absent".to_string()),
+            Computation::Present(inner) => {
+                self.wrapped(inner, at, |value| format!("Present({value})"))
+            }
+            Computation::IsPresent(inner) => {
+                self.wrapped(inner, at, |value| format!("IsPresent({value})"))
+            }
+            Computation::Value(inner) => self.wrapped(inner, at, |value| {
+                format!("VariantGetUnsafe(\"Present\", {value})")
+            }),
+            Computation::Field(inner, field) => {
+                self.wrapped(inner, at, |value| format!("{value}.{field}"))
+            }
+            Computation::Tag(inner, cases) => self.wrapped(inner, at, |value| {
+                let arms: Vec<String> = cases
+                    .iter()
+                    .map(|case| {
+                        format!(
+                            "VariantTag({value}) = {} -> {}",
+                            tla_string(&case_tag(case)),
+                            tla_string(case)
+                        )
+                    })
+                    .collect();
+                format!("(CASE {})", arms.join(" [] "))
+            }),
+            Computation::CaseField {
+                union,
+                cases,
+                field,
+            } => self.wrapped(union, at, |value| {
+                let read = |case: &str| {
+                    format!(
+                        "VariantGetUnsafe({}, {value}).{field}",
+                        tla_string(&case_tag(case))
+                    )
+                };
+                match cases.as_slice() {
+                    [only] => read(only.as_str()),
+                    _ => {
+                        let arms: Vec<String> = cases
+                            .iter()
+                            .map(|case| {
+                                format!(
+                                    "VariantTag({value}) = {} -> {}",
+                                    tla_string(&case_tag(case)),
+                                    read(case.as_str())
+                                )
+                            })
+                            .collect();
+                        format!("(CASE {})", arms.join(" [] "))
+                    }
+                }
+            }),
+            Computation::Record(fields) => {
+                let printed = fields
+                    .iter()
+                    .map(|(_, value)| self.print(value, at))
+                    .collect();
+                self.sequence(printed, |values| {
+                    Printed::value(format!("[{}]", record_text(fields, values)))
+                })
+            }
+            Computation::Case { variant, fields } => {
+                let tag = tla_string(&case_tag(variant));
+                match fields {
+                    None => Printed::value(format!("Variant({tag}, UNIT)")),
+                    Some(fields) => {
+                        let printed = fields
+                            .iter()
+                            .map(|(_, value)| self.print(value, at))
+                            .collect();
+                        self.sequence(printed, |values| {
+                            Printed::value(format!(
+                                "Variant({tag}, [{}])",
+                                record_text(fields, values)
+                            ))
+                        })
+                    }
+                }
+            }
         }
+    }
+
+    /// `inner` written at `at`, then `finish` of its value, which cannot
+    /// fail: `inner`'s failure or `Beyond` the whole's answer.
+    fn wrapped(
+        &mut self,
+        inner: &Computation,
+        at: At<'_>,
+        finish: impl FnOnce(&str) -> String,
+    ) -> Printed {
+        let printed = self.print(inner, at);
+        self.sequence(vec![printed], |values| Printed::value(finish(&values[0])))
     }
 
     /// The parts computed in order, then `finish` of their values: each part
@@ -899,4 +1289,15 @@ impl<'n> Printer<'n> {
         }
         done
     }
+}
+
+/// The fields of a record literal, each name of `fields` with the value
+/// `values` writes at its index: `a |-> 1, b |-> TRUE`.
+fn record_text(fields: &[(String, Computation)], values: &[String]) -> String {
+    fields
+        .iter()
+        .zip(values)
+        .map(|((field, _), value)| format!("{field} |-> {value}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
