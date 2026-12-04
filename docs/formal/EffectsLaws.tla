@@ -3,9 +3,10 @@
 (* The laws of Effects.tla over a small domain (docs/adr/0156, D17): the   *)
 (* blocks of two statements over a datamodel of one integer, each          *)
 (* statement an assignment of what an expression answered, a raise or a   *)
-(* call, and a loop over a list of them. Its types are those Effects.tla   *)
-(* reads of the module that extends it: a datamodel of one integer, and    *)
-(* an event and a call each a string.                                      *)
+(* call, and a loop over a list of them; and the timers of a block, sends *)
+(* with a delay and cancels, run on the sends pending. Its types are those *)
+(* Effects.tla reads of the module that extends it: a datamodel of one     *)
+(* integer, and an event and a call each a string.                         *)
 (***************************************************************************)
 EXTENDS Effects
 
@@ -61,5 +62,41 @@ BlockContract ==
        /\ Tested(Fail(Overflow), <<Error>>) = Condition(FALSE, <<Error>>, FALSE)
        /\ Tested(Beyond, <<Error>>) = Condition(FALSE, <<>>, TRUE)
        /\ Branched(d, Fail(Overflow), First, Second, <<Error>>) = Failed(d, <<Error>>)
+
+\* The ids "a" and "b" of a send, as code points.
+IdA == <<97>>
+IdB == <<98>>
+
+\* A send pending of the event ev, the id id and the mark n.
+PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n]
+
+\* The timers of a block run on the sends pending in its order: a send and a
+\* cancel of its id in one block leave nothing pending; a cancel of an id no
+\* send holds changes nothing; a cancel removes every send of its id and
+\* keeps the others in their order; a send cancelled and made again in one
+\* step takes a mark no send pending as the step began holds; and a
+\* generated id is the least one nothing holds.
+TimerContract ==
+    LET once == <<PendingOf("e", IdA, 1)>>
+        three == <<PendingOf("e", IdA, 1), PendingOf("f", IdB, 2), PendingOf("g", IdA, 3)>>
+        sentThenCancelled == Then(SentLater(d, "e", Present(IdA)), LAMBDA e : Cancelled(e, IdA))
+    IN /\ Timed(<<>>, sentThenCancelled.timers, <<>>) = <<>>
+       /\ Timed(once, <<Variant("Cancel", IdB)>>, once) = once
+       /\ Timed(three, <<Variant("Cancel", IdA)>>, three) = <<PendingOf("f", IdB, 2)>>
+       /\ Timed(once, Then(Cancelled(d, IdA), LAMBDA e : SentLater(e, "e", Present(IdA))).timers,
+                once)
+              = <<PendingOf("e", IdA, 2)>>
+       /\ Timed(<<>>, SentLater(d, "e", Absent).timers, <<>>)
+              = <<[event |-> "e", id |-> Absent, mark |-> 1]>>
+       /\ FreeMark(<<>>, <<>>) = 1
+       /\ FreeMark(<<PendingOf("e", IdA, 2)>>, <<PendingOf("f", IdB, 1)>>) = 3
+       /\ FreeMark(<<PendingOf("e", IdA, 2)>>, <<>>) = 1
+       /\ DecimalText(0) = <<48>>
+       /\ DecimalText(305) = <<51, 48, 53>>
+       /\ FreshId(<<95>>, <<>>, <<>>, <<>>) = <<95, 49>>
+       /\ FreshId(<<95>>, <<PendingOf("e", <<95, 49>>, 1)>>,
+                  <<Variant("Delay", [event |-> "f", id |-> Present(<<95, 51>>)])>>,
+                  <<<<95, 50>>>>)
+              = <<95, 52>>
 
 =============================================================================
