@@ -10,6 +10,9 @@
   search took over half an hour: D15 gains a properties document's assumption `<sce:arrival when="settled"/>`, under which time and the environment
   wait for the machine to settle, and the bounds and guarantee it brings (section D15, "A properties document may assume
   that the environment waits").
+- Amended 2026-12-04 by the main session under the owner's standing rule, at a consumer's transport statechart: D15's
+  time is a second module in explicit time that refines the document's untimed module (section D15, "The timed module
+  refines the untimed one").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -585,6 +588,23 @@ break it (Bauer, Leucker and Schallhart 2011); it is never read as a verdict of 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on
 is a property of every model, so a machine that stops it is found and not assumed away.
+
+**The timed module refines the untimed one** (amended 2026-12-04, at a consumer's transport statechart, whose
+handshake, lease and keep-alive are all delayed sends). A document's module stays untimed: a delayed send is due at
+any moment after it is made, under weak fairness to each entry (ADR 0156, "Amended for delayed sends and their
+cancellation"), which is sound for safety and for liveness over every timing. Where every delay a document writes is
+a constant or an expression of bounded values, a second module is generated beside it in explicit time (Abadi and
+Lamport 1994; Lamport 2005, "Real Time is Really Simple"). Each pending entry holds the integer time left until it is
+due, in the document's least unit of delay, and not an absolute deadline, so the state stays finite and needs no
+clock that grows: discrete time is exact for delays that are integers of one unit (Henzinger, Manna and Pnueli 1992).
+`Tick` is enabled only where the machine is settled, since time does not pass within a macrostep (Appendix D, and
+the runtime's one read of its clock per turn), and advances by at most the least time left; `Due(i)` is enabled only
+at zero, entries due at one moment in any order. An event from outside comes between ticks. The timed module
+refines the untimed one under the mapping that hides the time left, and TLC checks that refinement, so a property
+judged of the untimed module holds of the timed one; what only time decides ("the keep-alive is sent before the
+lease runs out") is stated in a properties document over the timed module, as an order of observations. That time can
+always go on is checked of it as of every model. A delay the module cannot bound is refused there by name, and the
+untimed module still judges the document.
 
 **What has no translation is refused by name** (D7): a real number, a text or a byte string the exploration gives no
 finite values to, a host operation whose answers it does not name, an algorithm construct with no operator. A document

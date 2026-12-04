@@ -32,6 +32,9 @@
   step that reads such a model. An independent review of the amendment was accepted with all fifteen of its
   amendments by the main session under the owner's standing rule (the most long-term correct structure, textbook in
   its foundations, cost ignored): "Amended on acceptance (D17)".
+- Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), at a consumer's report: a delayed send, its id and its cancellation are
+  translated in order step 2b ("Amended for delayed sends and their cancellation").
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -699,7 +702,7 @@ translation validation of each output, never a proof of the generator (D11).
 | `Construct::HostAnswer`, new | a host-run `<invoke>` whose completion data the exploration does not name | the exploration that names them |
 | `Construct::Invoke`, `Construct::DoneData`, and `Construct::Send` for a target other than the session's own queues | a child session, a host-run invocation, its done data, a send to another session | D3, its second item, and for a send between machines D3's composition of a deployment |
 | `Construct::OnSample` | a link's sample | the link's promise module (D2, D8; ADR 0111's amendment) |
-| `Construct::Send` for a `delayexpr`, an `idlocation` or a `sendidexpr`, and `Construct::Action` for `<cancel>` | a computed delay, a send's id and its cancellation | ADR 0115 D7 and D15 (time as a variable of the model, and the cancellation of a delayed send); `AppendixD.tla` makes a delayed send due at any moment and cancels none, and no step of this order schedules time yet |
+| `Construct::Send` for a `delayexpr`, an `idlocation` or a `sendidexpr`, and `Construct::Action` for `<cancel>` | a computed delay, a send's id and its cancellation | lifted by order step 2b ("Amended for delayed sends and their cancellation"); ADR 0115 D15 times them |
 | `Construct::Send` for an `eventexpr`, a `typeexpr` or a `<content>` | a computed name or type, a body as content | no record |
 | `Construct::Action` for a native `<script>` block | code of a backend's language | none: native code has no model; what it does belongs in a host action or in a seam with a contract (D7) |
 | `Construct::LateBinding` | `binding="late"` | no record: `AppendixD.tla` binds early |
@@ -1167,6 +1170,45 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     run, each with a ceiling of 200 minutes; a lane apart also runs only on a change to what a symbolic run reads. A symbolic run judged alone reads the depth its run records in the
     manifest, since that judgement searches no run of TLC, and a run that records none is refused as before;
     `--record` with `--units symbolic` is a usage error, since a record is of TLC's searches.
+
+## Amended for delayed sends and their cancellation (2026-12-04)
+
+Decided by the main session under the owner's standing rule (the most long-term correct structure, textbook in its
+foundations, cost ignored), at a consumer's report that its transport statechart has a model refused for one construct
+alone: 18 `<send>`s with a `delayexpr` and 13 `<cancel>`s, every timer of a handshake, a lease and a keep-alive.
+D17's table defers them to ADR 0115 D7 and D15; this amendment lifts that row into order step 2b, and ADR 0115 D15's
+amendment of the same day decides time.
+
+1. **A delayed send is held with its id.** An entry of `delayed` is `[event, id]`, `id` an optional text: the text
+   the send's `id`, `idlocation` or the session gives it, `Absent` where no document can name it (no `id` and no
+   `idlocation`), which no `<cancel>` can then reach. `AppendixD.tla`'s `Effect` carries the delayed sends and the
+   cancellations of a block as one sequence of operations, `Delay(entry)` and `Cancel(id)`, applied in the order the
+   block ran them, so a block that sends and then cancels the same id leaves nothing pending (§scxml-6.2, §scxml-6.3).
+2. **`<cancel>` removes what is pending under its id.** `sendid` or the value of `sendidexpr`; an id with no entry
+   pending, one delivered or one never made, changes nothing (§scxml-6.3). A `sendidexpr` that fails raises
+   `error.execution` and cancels nothing.
+3. **A `delayexpr` is evaluated where the send runs**, in the order Appendix D evaluates a send's attributes. A failure,
+   or a value that is no duration (§scxml-6.2.4, the CSS2 form), raises `error.execution` and sends nothing. The untimed
+   module keeps no value of it: the entry is due at any moment after it is made, as a `delay` is today. ADR 0115 D15's
+   timed module keeps it.
+4. **An `idlocation` is given a fresh id, chosen among finitely many.** A generated id is only copied and compared for
+   equality, so its values are data independent (Wolper 1986): the model gives the least of `K` ids that is *live*
+   nowhere, neither in an entry of `delayed` nor in any text place of the datamodel, and two runs that differ by a
+   renaming of ids agree on every observation. `K` is one more than `DelayedCapacity` and the number of text places the
+   datamodel has at its bounds, so a free id always exists; the model reaches no cut for it, and a machine that arms the same
+   timer forever is explored whole. The runtime's ids (`send_<time><counter>`) are not the model's: the model spells
+   its ids by a prefix no literal text of the document begins with, so an id never equals a text the author wrote, as
+   the runtime's never does, and D17 2c's replay maps the ids of a run to the model's by the renaming above.
+5. **Every pending entry is delivered eventually.** For liveness the environment is assumed weakly fair to each entry
+   by its identity (the place it was made at, not its index in `delayed`, which moves): an entry that stays pending is
+   delivered, as a finite delay is. This is the only assumption a delayed send adds; a property that holds under it
+   holds of every timing, so it is sound for every run of the runtime, and safety needs no assumption at all.
+6. **Order.** Step 2b's last part, after records, unions and optional values, and before 2c, so that 2c's replay holds a
+   lane's delivered and cancelled timers to the model's. Its tests, one per item: a send then a cancel in one block
+   leaves nothing pending; a cancel of an id never made changes nothing; a failing `delayexpr` and `sendidexpr` raise
+   `error.execution`; a keep-alive armed forever is explored whole with no cut; a liveness property that needs a timer
+   to fire holds under item 5 and is violated without it. Red without it: a document with a `delayexpr` or a
+   `<cancel>` is refused as `Construct::Send` or `Construct::Action`.
 
 ## Sources
 
