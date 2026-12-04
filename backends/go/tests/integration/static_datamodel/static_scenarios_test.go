@@ -1879,7 +1879,7 @@ func TestALiftReadsATextIntoARecordOrKeepsItsRefusal(t *testing.T) {
 		},
 		"why": func() any {
 			if why, ok := policy.Why().Get(); ok {
-				return map[string]any{"code": why.Code().String(), "path": why.Path(), "bound": why.Bound()}
+				return map[string]any{"code": why.Code().String(), "path": why.Path(), "bound": why.Bound(), "offset": why.Offset()}
 			}
 			return nil
 		},

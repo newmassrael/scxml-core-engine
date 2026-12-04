@@ -935,6 +935,7 @@ static jn_t *static_host_model_value_why(const void *sm) {
     jn_set(why, "code", jn_str(refusal_code_declared_name(held.value.code)));
     jn_set(why, "path", jn_str(held.value.path.data));
     jn_set(why, "bound", held.value.bound.present ? jn_int((long long)held.value.bound.value) : jn_new(J_NULL));
+    jn_set(why, "offset", held.value.offset.present ? jn_int((long long)held.value.offset.value) : jn_new(J_NULL));
     return why;
 }
 

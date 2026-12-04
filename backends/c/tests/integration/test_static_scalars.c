@@ -3154,6 +3154,10 @@ static bool static_lift_read_record_why(const void *sm, size_t index, const char
         *out = (int64_t)held.value.bound.value;
         return true;
     }
+    if (strcmp(field, "offset") == 0 && held.value.offset.present) {
+        *out = (int64_t)held.value.offset.value;
+        return true;
+    }
     return false;
 }
 
@@ -3198,7 +3202,10 @@ static int static_lift_presence(void *sm, const char *name, size_t index, const 
         if (field == NULL) {
             return held.present ? 1 : 0;
         }
-        return strcmp(field, "bound") == 0 ? (held.present && held.value.bound.present ? 1 : 0) : -1;
+        if (strcmp(field, "bound") == 0) {
+            return held.present && held.value.bound.present ? 1 : 0;
+        }
+        return strcmp(field, "offset") == 0 ? (held.present && held.value.offset.present ? 1 : 0) : -1;
     }
     return -1;
 }
@@ -3456,6 +3463,10 @@ static bool static_union_read_record_lift_why(const void *sm, size_t index, cons
         *out = (int64_t)held.value.bound.value;
         return true;
     }
+    if (strcmp(field, "offset") == 0 && held.value.offset.present) {
+        *out = (int64_t)held.value.offset.value;
+        return true;
+    }
     return false;
 }
 
@@ -3496,7 +3507,10 @@ static int static_union_presence(void *sm, const char *name, size_t index, const
         if (field == NULL) {
             return held.present ? 1 : 0;
         }
-        return strcmp(field, "bound") == 0 ? (held.present && held.value.bound.present ? 1 : 0) : -1;
+        if (strcmp(field, "bound") == 0) {
+            return held.present && held.value.bound.present ? 1 : 0;
+        }
+        return strcmp(field, "offset") == 0 ? (held.present && held.value.offset.present ? 1 : 0) : -1;
     }
     if (strcmp(name, "kept") == 0 || strcmp(name, "lifted") == 0 || strcmp(name, "picked_maybe") == 0) {
         const bool present = static_union_shape_of(sm, name, &shape);

@@ -565,7 +565,7 @@ func modelVariables(t *testing.T, policy *static_host_model.StaticHostModelPolic
 		},
 		"why": func() any {
 			if why, ok := policy.Why().Get(); ok {
-				return asJSON(t, map[string]any{"code": why.Code().String(), "path": why.Path(), "bound": why.Bound()})
+				return asJSON(t, map[string]any{"code": why.Code().String(), "path": why.Path(), "bound": why.Bound(), "offset": why.Offset()})
 			}
 			return nil
 		},
@@ -763,7 +763,7 @@ func harnessVariables(t *testing.T, policy *static_model_harness.StaticModelHarn
 		},
 		"why": func() any {
 			if why, ok := policy.Why().Get(); ok {
-				return asJSON(t, map[string]any{"code": why.Code().String(), "path": why.Path(), "bound": why.Bound()})
+				return asJSON(t, map[string]any{"code": why.Code().String(), "path": why.Path(), "bound": why.Bound(), "offset": why.Offset()})
 			}
 			return nil
 		},

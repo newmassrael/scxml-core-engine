@@ -852,6 +852,7 @@ private func liftedText() -> Machine {
             (key: "code", value: .text(w.code.declaredName)),
             (key: "path", value: .text(w.path)),
             (key: "bound", value: optionalInteger(w.bound)),
+            (key: "offset", value: optionalInteger(w.offset)),
         ])
     }
     return drive(
@@ -888,6 +889,7 @@ private func liftedList() -> Machine {
             (key: "code", value: .text(w.code.declaredName)),
             (key: "path", value: .text(w.path)),
             (key: "bound", value: optionalInteger(w.bound)),
+            (key: "offset", value: optionalInteger(w.offset)),
         ])
     }
     return drive(
@@ -935,6 +937,7 @@ private func unionPayload() -> Machine {
             (key: "code", value: .text(w.code.declaredName)),
             (key: "path", value: .text(w.path)),
             (key: "bound", value: optionalInteger(w.bound)),
+            (key: "offset", value: optionalInteger(w.offset)),
         ])
     }
     // A record that holds a union, as a scenario writes it: its text and its union by its tag.

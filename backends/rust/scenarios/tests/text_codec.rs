@@ -50,10 +50,11 @@ fn print_reading(engine: &mut Engine<StaticPrintPolicy>, celsius: f64, place: &s
 }
 
 /// D4: NaN and each infinity are refused as `notInLanguage`, the pointer at the
-/// member that holds the float and no bound, and the place keeps the text the
-/// last print that fitted wrote. Turns red if the printer writes a float that is
-/// not finite (`Float64` in the runtime's printer), or if a refused print writes
-/// its place.
+/// member that holds the float, no bound and no offset (a print reads no text,
+/// docs/adr/0185, D12), and the place keeps the text the last print that fitted
+/// wrote. Turns red if the printer writes a float that is not finite (`Float64`
+/// in the runtime's printer), if a refused print writes its place, or if a print
+/// names an offset.
 #[test]
 fn a_float_that_is_not_finite_is_refused_where_it_stands_and_the_place_is_kept() {
     let mut engine = machine();
@@ -88,6 +89,11 @@ fn a_float_that_is_not_finite_is_refused_where_it_stands_and_the_place_is_kept()
             why(&after, "bound"),
             &Value::Null,
             "{celsius}: a value not in the language passes no bound"
+        );
+        assert_eq!(
+            why(&after, "offset"),
+            &Value::Null,
+            "{celsius}: a print reads no text, so it names no offset"
         );
         assert_eq!(
             after.variable("errors").expect("`errors` is saved"),

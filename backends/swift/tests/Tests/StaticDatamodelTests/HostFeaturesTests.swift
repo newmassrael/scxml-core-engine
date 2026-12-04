@@ -563,6 +563,7 @@ private func modelVariables(_ policy: StaticHostModelPolicy) -> [String: () -> J
             (key: "code", value: .text(w.code.declaredName)),
             (key: "path", value: .text(w.path)),
             (key: "bound", value: optionalInteger(w.bound)),
+            (key: "offset", value: optionalInteger(w.offset)),
         ])
     }
     return [
@@ -786,6 +787,7 @@ private func harnessVariables(_ policy: StaticModelHarnessPolicy) -> [String: ()
                     (key: "code", value: .text(w.code.declaredName)),
                     (key: "path", value: .text(w.path)),
                     (key: "bound", value: optionalInteger(w.bound)),
+                    (key: "offset", value: optionalInteger(w.offset)),
                 ])
             } ?? .null
         },
