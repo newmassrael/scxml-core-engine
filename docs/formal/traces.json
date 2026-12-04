@@ -274,5 +274,25 @@
         {"step": 4, "kind": "stop", "field": "outcome", "value": null}
       ]
     }
+  ],
+  "observed": [
+    {
+      "trace": "observed/ObservedCalls.host.json",
+      "module": "ObservedCalls",
+      "config": "ObservedCalls.cfg",
+      "outside": ["go"],
+      "symbolic": {"module": "ObservedCallsFlat", "config": "ObservedCallsFlat.cfg"},
+      "altered": [
+        {"observation": 3, "kind": "call", "field": "name", "value": "note"},
+        {"observation": 1, "kind": "receive", "field": "event", "value": "stop"}
+      ]
+    },
+    {
+      "trace": "observed/ObservedCalls.early.json",
+      "module": "ObservedCalls",
+      "config": "ObservedCalls.cfg",
+      "outside": ["go"],
+      "refused_at": 0
+    }
   ]
 }

@@ -1,0 +1,14 @@
+{
+  "record": "sce-observed-run",
+  "v": 1,
+  "observer": "a host of observed_calls.scxml, go seen before the start called open, written by hand",
+  "observations": [
+    {"kind": "receive", "event": "go"},
+    {"kind": "call", "name": "open"},
+    {"kind": "call", "name": "leave"},
+    {"kind": "call", "name": "close"},
+    {"kind": "call", "name": "note"},
+    {"kind": "call", "name": "mark"},
+    {"kind": "call", "name": "arrive"}
+  ]
+}

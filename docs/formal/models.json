@@ -1310,6 +1310,52 @@
       ]
     },
     {
+      "module": "ObservedCalls",
+      "decision": "docs/adr/0190",
+      "parts": {
+        "ExitOrder": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it ends only when go comes from outside, which nothing owes it: its runs are judged as a host sees them, by docs/formal/traces.json",
+      "symbolic": [
+        {
+          "run": "ObservedCalls.cfg",
+          "module": "ObservedCallsFlat",
+          "config": "ObservedCallsFlat.cfg"
+        }
+      ],
+      "runs": [
+        {
+          "config": "ObservedCalls.cfg",
+          "expect": "holds",
+          "outside": [
+            "go"
+          ]
+        },
+        {
+          "config": "ObservedCalls_without_exit_order.cfg",
+          "expect": "violates",
+          "invariant": "ChildrenExitFirst",
+          "without": "ExitOrder",
+          "promise": "broken",
+          "outside": [
+            "go"
+          ]
+        },
+        {
+          "config": "ObservedCalls_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "go"
+          ]
+        }
+      ]
+    },
+    {
       "module": "ExitMoment",
       "decision": "docs/adr/0156",
       "parts": {
