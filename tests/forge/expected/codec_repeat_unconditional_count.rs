@@ -643,7 +643,7 @@ impl<'a, D> CodecRepeatUnconditionalCountIn<::sce_forge_runtime::codec::Lent<'a,
         Ok(CodecRepeatUnconditionalCountOwned {
             options: self.options,
             links_len: self.links_len,
-            options_h: match self.options_h { CodecRepeatUnconditionalCountOptionsH::H { links_weights } => CodecRepeatUnconditionalCountOptionsH::H { links_weights: { let (links, weights) = links_weights.into_parts(); ::sce_forge_runtime::codec::Aligned::new(::sce_forge_runtime::codec::try_collect_bounded(links, Ok)?, ::sce_forge_runtime::codec::try_collect_bounded(weights, Ok)?).expect("a projection keeps a list's count") } }, CodecRepeatUnconditionalCountOptionsH::NotH { links } => CodecRepeatUnconditionalCountOptionsH::NotH { links: ::sce_forge_runtime::codec::try_collect_bounded(links, Ok)? }, },
+            options_h: match self.options_h { CodecRepeatUnconditionalCountOptionsH::H { links_weights } => CodecRepeatUnconditionalCountOptionsH::H { links_weights: ::sce_forge_runtime::codec::try_collect_aligned(links_weights, Ok, Ok)? }, CodecRepeatUnconditionalCountOptionsH::NotH { links } => CodecRepeatUnconditionalCountOptionsH::NotH { links: ::sce_forge_runtime::codec::try_collect_bounded(links, Ok)? }, },
         })
     }
 

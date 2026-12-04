@@ -828,7 +828,7 @@ impl<'a, D> CodecTlvChainPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'a, D
     pub fn try_into_owned_in<S: CodecTlvChainPresentIfBasicFrom<'a>>(self) -> Result<CodecTlvChainPresentIfBasicOwned<S>, CodecError> {
         Ok(CodecTlvChainPresentIfBasicOwned {
             carrier: self.carrier,
-            entries: self.entries.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
+            entries: ::sce_forge_runtime::codec::try_collect_optional(self.entries, |_e| _e.try_into_owned_in::<S>())?,
         })
     }
 

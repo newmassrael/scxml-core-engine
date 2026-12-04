@@ -1036,7 +1036,7 @@ impl<'a, D> CodecZenohInterestIn<::sce_forge_runtime::codec::Lent<'a, D>> where 
             header: self.header,
             id: self.id,
             header_current_or_future: match self.header_current_or_future { Some(CodecZenohInterestHeaderCurrentOrFuture::Current { body }) => Some(CodecZenohInterestHeaderCurrentOrFuture::Current { body: body.try_into_owned_in::<S>()? }), Some(CodecZenohInterestHeaderCurrentOrFuture::Future { body }) => Some(CodecZenohInterestHeaderCurrentOrFuture::Future { body: body.try_into_owned_in::<S>()? }), Some(CodecZenohInterestHeaderCurrentOrFuture::CurrentFuture { body }) => Some(CodecZenohInterestHeaderCurrentOrFuture::CurrentFuture { body: body.try_into_owned_in::<S>()? }), None => None },
-            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
+            extensions: ::sce_forge_runtime::codec::try_collect_optional(self.extensions, |_e| _e.try_into_owned_in::<S>())?,
         })
     }
 

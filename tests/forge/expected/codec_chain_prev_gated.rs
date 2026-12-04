@@ -614,7 +614,7 @@ impl<'a, D> CodecChainPrevGatedIn<::sce_forge_runtime::codec::Lent<'a, D>> where
     pub fn try_into_owned_in<S: CodecChainPrevGatedFrom<'a>>(self) -> Result<CodecChainPrevGatedOwned<S>, CodecError> {
         Ok(CodecChainPrevGatedOwned {
             head: self.head,
-            entries: self.entries.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_lawful(_v, Ok)).transpose()?.into(),
+            entries: ::sce_forge_runtime::codec::try_collect_optional(self.entries, Ok)?,
         })
     }
 

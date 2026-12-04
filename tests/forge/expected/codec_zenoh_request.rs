@@ -1573,7 +1573,7 @@ impl<'a, D> CodecZenohRequestIn<::sce_forge_runtime::codec::Lent<'a, D>> where D
             header: self.header,
             rid: self.rid,
             keyexpr: self.keyexpr.try_into_owned_in::<S>()?,
-            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
+            extensions: ::sce_forge_runtime::codec::try_collect_optional(self.extensions, |_e| _e.try_into_owned_in::<S>())?,
             body: self.body.try_into_owned_in::<S>()?,
         })
     }

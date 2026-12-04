@@ -1053,7 +1053,7 @@ impl<'a, D> CodecZenohMsgPutIn<::sce_forge_runtime::codec::Lent<'a, D>> where D:
             header: self.header,
             timestamp: self.timestamp.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
             encoding: self.encoding.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
-            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
+            extensions: ::sce_forge_runtime::codec::try_collect_optional(self.extensions, |_e| _e.try_into_owned_in::<S>())?,
             payload_len: self.payload_len,
             payload: self.payload.store::<S, CodecZenohMsgPutPayloadField>()?,
         })

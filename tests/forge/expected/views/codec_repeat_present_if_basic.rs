@@ -847,7 +847,7 @@ impl<'a, D> CodecRepeatPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'a, D>>
         Ok(CodecRepeatPresentIfBasicOwned {
             carrier: self.carrier,
             num_elems: self.num_elems,
-            elems: self.elems.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, Ok)).transpose()?.into(),
+            elems: ::sce_forge_runtime::codec::try_collect_optional(self.elems, Ok)?,
         })
     }
 

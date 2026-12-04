@@ -877,7 +877,7 @@ impl<'a, D> CodecZenohResponseFinalIn<::sce_forge_runtime::codec::Lent<'a, D>> w
         Ok(CodecZenohResponseFinalOwned {
             header: self.header,
             request_id: self.request_id,
-            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
+            extensions: ::sce_forge_runtime::codec::try_collect_optional(self.extensions, |_e| _e.try_into_owned_in::<S>())?,
         })
     }
 

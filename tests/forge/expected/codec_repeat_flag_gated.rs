@@ -588,7 +588,7 @@ impl<'a, D> CodecRepeatFlagGatedIn<::sce_forge_runtime::codec::Lent<'a, D>> wher
         Ok(CodecRepeatFlagGatedOwned {
             head: self.head,
             count: self.count,
-            entries: self.entries.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_lawful(_v, Ok)).transpose()?.into(),
+            entries: ::sce_forge_runtime::codec::try_collect_optional(self.entries, Ok)?,
         })
     }
 

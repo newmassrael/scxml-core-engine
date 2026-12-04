@@ -944,7 +944,7 @@ impl<'a, D> CodecZenohDeclareIn<::sce_forge_runtime::codec::Lent<'a, D>> where D
         Ok(CodecZenohDeclareOwned {
             header: self.header,
             interest_id: self.interest_id,
-            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
+            extensions: ::sce_forge_runtime::codec::try_collect_optional(self.extensions, |_e| _e.try_into_owned_in::<S>())?,
             declaration: self.declaration.try_into_owned_in::<S>()?,
         })
     }
