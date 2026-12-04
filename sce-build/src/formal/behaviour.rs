@@ -11,7 +11,7 @@
 //! property's behaviour ends in a cycle (`Back to state n: <Action ..>`) or in
 //! the machine waiting for ever (`State n: Stuttering`). The properties module
 //! names each kind of step by an action of its own (`PStart`, ..., `PArrive`,
-//! `PDueAny`), so the action says which step of Appendix D a state was
+//! `PDue`), so the action says which step of Appendix D a state was
 //! reached by, and its variables say what the step did: `told`, `active`
 //! (the configuration, as the record of one flag a state the machine's flat
 //! module holds it as, docs/adr/0156, D17), `currentEvent` and `outcome` as
@@ -49,7 +49,9 @@ pub(super) enum Taken {
 }
 
 /// Each action of a properties module a step of a behaviour is reached by,
-/// as [`super::properties`] writes it, and what the step did.
+/// as TLC names it, and what the step did. TLC names a step by the innermost
+/// operator it reached the step through: a delayed send that came due by
+/// `PDue(i)`, which `PDueAny` only quantifies, and so never by `PDueAny`.
 pub(super) const ACTIONS: [(&str, Taken); 7] = [
     ("PStart", Taken::Start),
     ("PEventless", Taken::Eventless),
@@ -57,7 +59,7 @@ pub(super) const ACTIONS: [(&str, Taken); 7] = [
     ("PExternal", Taken::External),
     ("PStop", Taken::Stop),
     ("PArrive", Taken::Arrive),
-    ("PDueAny", Taken::Due),
+    ("PDue", Taken::Due),
 ];
 
 /// What `currentEvent` and `outcome` hold before there is one: AppendixD's
@@ -755,7 +757,7 @@ mod tests {
             &queue(&[]),
         ));
         text.push_str(&state(
-            "5: <PDueAny line 52, col 1 to line 52, col 40 of module turnstileProperties>",
+            "5: <PDue line 52, col 1 to line 52, col 40 of module turnstileProperties>",
             "[exited |-> <<\"locked\">>, fired |-> <<1>>, entered |-> <<\"unlocked\">>]",
             &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
@@ -869,6 +871,15 @@ mod tests {
             .expect_err("no action of a properties module");
         assert!(
             refused.contains("`Next`, no action of a properties module"),
+            "{refused}"
+        );
+        // TLC names a delayed send that came due by `PDue`, the operator
+        // `PDueAny` quantifies, and never by `PDueAny`.
+        let quantifier = invariant_report().replace("<PDue line", "<PDueAny line");
+        let refused = scenario(&read(&quantifier).expect("a behaviour"), &rows())
+            .expect_err("the quantifier is no step TLC names");
+        assert!(
+            refused.contains("`PDueAny`, no action of a properties module"),
             "{refused}"
         );
         let unwritten = invariant_report().replace("fired |-> <<1>>,\n", "fired |-> <<5>>,\n");
