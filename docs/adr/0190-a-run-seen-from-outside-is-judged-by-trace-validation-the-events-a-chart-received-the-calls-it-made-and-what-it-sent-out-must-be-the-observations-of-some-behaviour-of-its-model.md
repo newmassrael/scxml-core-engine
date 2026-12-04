@@ -70,9 +70,11 @@ this order, the hidden steps between them being whichever the checker found. It 
 invariant holds, and the furthest cursor of the state graph TLC writes names the first observation no behaviour
 explains, as for a run trace.
 
-- An interpreter step (`Step`: start, eventless, internal, external, stop) is observable by its calls: it is taken
-  where the calls it made (`told.called`, in the order made) are the observations at the cursor, one for one, and
-  the cursor moves past as many as it made. A step that made none is hidden.
+- An interpreter step (`Step`: start, eventless, internal, external, stop) is observable by its calls: the calls it
+  made (`told.called`, in the order made) wait to be shown (`tracePending`), and are shown one at a time, each the
+  observation at the cursor, which moves past it, before any other step of the model or of its environment is taken.
+  So a step's calls are consecutive observations, as one atomic step makes them, and a call that is not what was seen
+  is refused at its very observation, not at the first call of its step (D5). A step that made none is hidden.
 - An event from outside (`Arrive`) is the `receive` at the cursor, which it must be, and the cursor moves past it.
   Since every arrival is an observation, the environment of an observed run is its receives: the judge gives the
   model's `MaxOutside` the number of them, and the events `Outside` holds are the manifest's `outside`, as for a
@@ -81,15 +83,16 @@ explains, as for a run trace.
 - A delayed send that comes due (`Due`) is hidden.
 
 A run whose observations end before the run did is a prefix of it, and is accepted where the prefix is one of a
-behaviour: what a log has not yet seen it does not say. A step whose calls run past the last observation cannot be
-taken, so a call the run did not see made, between two it did, is refused at the second.
+behaviour: what a log has not yet seen it does not say; so a run whose last observation is a call that is not the
+last its step made is accepted too. A call the run did not see made, between two it did, is refused at the second.
 
 ### D3. Why the search ends
 
 The hidden steps between two observations are not bounded by a number the judge chooses. They are bounded by the
 model: TLC explores the reachable states of the composed module once each, breadth first, and a sequence of hidden
 steps that comes back to a state already reached adds nothing. The composed state is the model's state, the cursor
-(at most one past the last observation) and, with a clock (D6), the ticks passed (at most the last time stated, in
+(at most one past the last observation), the calls of the last step not shown yet (a suffix of that step's calls,
+which the model's state holds) and, with a clock (D6), the ticks passed (at most the last time stated, in
 ticks). The model's states under its configuration are finite: every queue holds at most its capacity
 (`QueueCapacity`, `DelayedCapacity`, and the invariant `NoOverflow` refuses a behaviour past them, docs/adr/0156,
 D17), the datamodel's values are those of the document's finite domains (`CutToTLC`), and the arrivals are at most
@@ -138,10 +141,14 @@ where none waits a tick that changes nothing of the model (time passing that no 
 only where the clock lets time pass (`TickSettled`: on a settled machine). The count never passes the tick of the
 next observation that states one, and after the last one time passes uncounted, so the count is bounded (D3).
 
-The trace module reads what `AppendixDTimed.tla` exposes: `TimedInit`, `TimedStep`, `TimedArrive`,
-`TimedDue(i)`, `Tick`, `Waiting`, `timedVars`, `TickSettled` and `DelayUnit`, with the flat module's `Settled`,
-`phase` and `DelayedCapacity`. A configuration that gives `DelayUnit` is of a timed module, and its observed runs are
-judged with the clock; a run that states a time under a configuration that gives none is refused as
+The trace module reads what a document's timed module exposes, as `AppendixDTimed.tla` does over Appendix D (the
+module `sce-codegen model --timed` writes over the flat module, the clock an instance of `Clock.tla`):
+`TimedInit`, `TimedStep`, `TimedArrive(e)`, `TimedDue(i)`, `Tick`, `timedVars`, `left`, `TickSettled`,
+`TickBounded` and `DelayUnit`, with the flat module's `Settled`, `phase` and `DelayedCapacity`. A tick where no send
+waits leaves `timedVars` unchanged, and is taken only on a running machine, settled where `TickSettled` holds, and
+with no send due where `TickBounded` holds, as the clock's own tick is. A configuration that gives `DelayUnit` is of a
+timed module (the judge refuses one whose module defines no `TimedInit`), and its observed runs are judged with the
+clock; a run that states a time under a configuration that gives none is refused as
 `formal/declaration`, since a time the judge cannot hold to anything would pass unjudged.
 
 ### D7. A record of its own, not version 2 of the run trace
@@ -211,8 +218,9 @@ Next, each its own record or amendment of this one:
   refuses a run the model has whenever the constant is too small, and says nothing more when it is large enough. The
   model's own finiteness bounds them exactly (D3).
 - **A call observed as a step of its own.** A step's calls are one output of one atomic step of the model; making
-  each its own step would add states the model does not have, and order calls of one step against arrivals between
-  them, which no behaviour can do.
+  each its own step of the model would add states the model does not have, and order calls of one step against
+  arrivals between them, which no behaviour can do. The trace module shows a step's calls one at a time (D2), but in
+  steps of its own composition that move nothing of the model and admit no other step until the last is shown.
 - **Dense time, a timestamp compared with a real-valued clock.** The model's clock is digital (`Clock.tla`), and a
   timestamp sampled to the tick it falls in is what a digital clock can say of it; a real-valued clock would be a
   second model of time that nothing else of the formal models reads.

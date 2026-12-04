@@ -471,6 +471,23 @@ delayed send that comes due, are not in a run and may come between any two steps
 altered run, one field given another value, which must be refused at that step: a trace that says too little is
 accepted though the run was wrong.
 
+A run seen from outside is `traces.json`'s `observed` (ADR 0190): a file of the observed run format
+(`schemas/sce-observed-run.v1.schema.json`, `sce-build/src/observed_run.rs`) that states only what was seen at the
+chart's boundary, the events it received, the calls of its host it made (an `<sce:action>`) and the events it sent
+out, each perhaps at a time. The judge writes a module (`sce-build/src/formal/observed.rs`) whose cursor moves only on
+what can be seen: a step of the interpreter is hidden but for its calls (`told.called`), which are shown one at a time
+before anything else happens, each the observation at the cursor; an event from outside is the receive at the cursor;
+a delayed send that comes due is hidden. TLC chooses the hidden steps, which the model's finite state space bounds, and
+accepts the run where a behaviour reaches past its last observation, or names the first observation none makes; a run
+TLC accepts is asked of Apalache as a recorded one is. An observation is compared with the model's value, written from
+it by the types the model's flat module gives its calls and events (`@typeAlias: call`, `@typeAlias: event`); a call
+or an event the model does not have is refused at its observation, and a send always is, since the model sends nothing
+out of its session. The judge gives `MaxOutside` the number of the run's receives. A call's `result`, which no
+behaviour says, and a time under a configuration that gives the model no clock (`DelayUnit`) are refused as
+`formal/declaration`; under one that does, the module is the document's timed module, and an observation's time is
+taken at the tick it falls in. Every kind of observation a run holds has an altered run, refused at the observation
+altered, and a run declared with `refused_at` must be refused at that observation and takes none.
+
 The events that may come from outside a generated document's model are its `Outside`, a set of event values, each
 the variant tagged by its name (`Variant("Ev_session_2eopen", UNIT)`, the name's bytes kept where they are a letter or
 a digit and written in hex after `_` where not), which a configuration cannot write. A run of `traces.json` (and of

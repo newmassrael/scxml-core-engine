@@ -48,6 +48,19 @@
 //! the step, the host broke the assumption there, and the run is reported so
 //! and judged no further, which is the meaning of an assumption.
 //!
+//! A run seen from outside (docs/adr/0190) is judged the same way. An observed
+//! run ([`crate::observed_run`]) states what was seen at the chart's boundary:
+//! the events it received, the calls of its host it made, and the events it
+//! sent out. The trace module of an observed run moves its cursor only on what
+//! can be seen: a step of the interpreter is hidden but for its calls, which are
+//! shown one at a time before anything else happens, each the observation at the
+//! cursor; an event from outside is the receive at the cursor; a delayed send
+//! coming due is hidden. TLC chooses the hidden steps, and the model's finite
+//! state space bounds them (D3). Under a configuration that gives the model a
+//! clock (`DelayUnit`), an observation that states a time is taken only at the
+//! tick its time falls in (D6). An observed run may instead be declared to be
+//! no behaviour of its model, refused at the observation it names.
+//!
 //! The paths of a manifest are read relative to its directory, which holds the
 //! models it names (as a models manifest's do), and every file of the directory
 //! of a declared run is declared, so a run dropped from the manifest is seen.
@@ -64,10 +77,12 @@ use super::apalache;
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{self, DOCUMENT_PREFIX};
 use super::models::{constants_of, files_with, listed, unknown_keys, Report};
+use super::observed;
 use super::properties::ARRIVAL_SETTLED;
 use super::tlc;
 use super::toolchain::{self, TlcPin};
 use super::FormalError;
+use crate::observed_run::{Observed, ObservedRun};
 use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Step};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -79,6 +94,16 @@ const TRACE_KEYS: &[&str] = &[
 ];
 const SYMBOLIC_KEYS: &[&str] = &["module", "config"];
 const ALTERED_KEYS: &[&str] = &["step", "kind", "field", "value"];
+const OBSERVED_KEYS: &[&str] = &[
+    "trace",
+    "module",
+    "config",
+    "outside",
+    "symbolic",
+    "altered",
+    "refused_at",
+];
+const ALTERED_OBSERVATION_KEYS: &[&str] = &["observation", "kind", "field", "value"];
 
 /// The invariant of a trace module that its run has not been consumed whole.
 pub const UNFINISHED: &str = "TraceUnfinished";
@@ -93,6 +118,9 @@ pub struct Manifest {
     pub v: Option<Value>,
     #[serde(default)]
     pub traces: Vec<TraceDecl>,
+    /// The runs seen from outside (docs/adr/0190).
+    #[serde(default)]
+    pub observed: Vec<ObservedDecl>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -136,12 +164,108 @@ pub struct SymbolicDecl {
 }
 
 impl TraceDecl {
+    /// The run as the checkers are given it, its trace module written by
+    /// `written` over the module it extends.
+    fn judging<'a>(&'a self, written: &'a dyn Fn(&str) -> String) -> Judging<'a> {
+        Judging {
+            module: &self.module,
+            config: &self.config,
+            outside: self.outside.as_deref(),
+            symbolic: self.symbolic.as_ref(),
+            max_outside: None,
+            suffix: "Trace",
+            written,
+        }
+    }
+}
+
+/// One run seen from outside (docs/adr/0190, D7), the model it is judged
+/// against, and its altered runs; or, for a run declared to be no behaviour of
+/// the model, the observation it must be refused at.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ObservedDecl {
+    /// The observed run's file.
+    pub trace: String,
+    /// The module the run is judged against, beside the manifest.
+    pub module: String,
+    /// A configuration of that module whose constants the run is judged
+    /// under, `MaxOutside` aside, which the judge gives the number of the
+    /// run's receives (D2).
+    pub config: String,
+    /// The events that may come from outside, as a recorded run's
+    /// [`TraceDecl::outside`].
+    #[serde(default)]
+    pub outside: Option<Vec<String>>,
+    /// The module and the configuration Apalache reads the run over, as a
+    /// recorded run's [`TraceDecl::symbolic`].
+    #[serde(default)]
+    pub symbolic: Option<SymbolicDecl>,
+    #[serde(default)]
+    pub altered: Vec<AlteredObservation>,
+    /// The place in the run's `observations`, from 0, of the observation no
+    /// behaviour makes, for a run declared to be refused there.
+    #[serde(default)]
+    pub refused_at: Option<usize>,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+impl ObservedDecl {
+    /// The run as the checkers are given it, its trace module written by
+    /// `written` over the module it extends, and `receives` the most events
+    /// that come from outside.
+    fn judging<'a>(&'a self, written: &'a dyn Fn(&str) -> String, receives: usize) -> Judging<'a> {
+        Judging {
+            module: &self.module,
+            config: &self.config,
+            outside: self.outside.as_deref(),
+            symbolic: self.symbolic.as_ref(),
+            max_outside: Some(receives),
+            suffix: "Observed",
+            written,
+        }
+    }
+}
+
+/// One altered observed run: the run with one field of one observation given
+/// another value (docs/adr/0190, D5).
+#[derive(Debug, Clone, Deserialize)]
+pub struct AlteredObservation {
+    /// The observation's place in the run's `observations`, from 0.
+    pub observation: usize,
+    /// The observation's kind, which the observation at that place must be.
+    pub kind: String,
+    /// The field given another value, one the kind has.
+    pub field: String,
+    /// The value it is given, as the observed run's form writes that field.
+    pub value: Value,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+/// A run as the checkers are given it: the module and the configuration it is
+/// judged over, the events from outside, the module Apalache reads in their
+/// place, the number `MaxOutside` is given where the judge gives it one, and
+/// the trace module of the run, named by its suffix and written by `written`
+/// over the module it extends.
+#[derive(Clone, Copy)]
+struct Judging<'a> {
+    module: &'a str,
+    config: &'a str,
+    outside: Option<&'a [String]>,
+    symbolic: Option<&'a SymbolicDecl>,
+    max_outside: Option<usize>,
+    suffix: &'a str,
+    written: &'a dyn Fn(&str) -> String,
+}
+
+impl<'a> Judging<'a> {
     /// The module and the configuration Apalache reads the run over: the
     /// symbolic ones where the manifest names them, the run's own otherwise.
-    fn read_by_apalache(&self) -> (&str, &str) {
-        match &self.symbolic {
+    fn read_by_apalache(&self) -> (&'a str, &'a str) {
+        match self.symbolic {
             Some(symbolic) => (&symbolic.module, &symbolic.config),
-            None => (&self.module, &self.config),
+            None => (self.module, self.config),
         }
     }
 }
@@ -572,9 +696,9 @@ fn beside(dir: &Path, rel: &str) -> PathBuf {
 
 /// What is wrong with the module and the configuration a run names for
 /// Apalache: a key the judge does not know, a module with no `.tla`, and a
-/// configuration that cannot be read or gives other constants than the run's,
-/// so Apalache would search behaviours TLC never judged.
-fn symbolic_problems(dir: &Path, decl: &TraceDecl, symbolic: &SymbolicDecl) -> Vec<String> {
+/// configuration that cannot be read or gives other constants than the run's
+/// (`run_config`), so Apalache would search behaviours TLC never judged.
+fn symbolic_problems(dir: &Path, run_config: &str, symbolic: &SymbolicDecl) -> Vec<String> {
     let mut problems = Vec::new();
     let unknown = unknown_keys(&symbolic.other, SYMBOLIC_KEYS);
     if !unknown.is_empty() {
@@ -588,15 +712,58 @@ fn symbolic_problems(dir: &Path, decl: &TraceDecl, symbolic: &SymbolicDecl) -> V
     }
     match std::fs::read_to_string(beside(dir, &symbolic.config)) {
         Ok(read) => {
-            let run = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+            let run = std::fs::read_to_string(beside(dir, run_config)).unwrap_or_default();
             if super::models::constants_config(&read) != super::models::constants_config(&run) {
                 problems.push(format!(
-                    "{} gives other constants than {}, under which TLC judges the run",
-                    symbolic.config, decl.config
+                    "{} gives other constants than {run_config}, under which TLC judges the run",
+                    symbolic.config
                 ));
             }
         }
         Err(e) => problems.push(format!("{} cannot be read: {e}", symbolic.config)),
+    }
+    problems
+}
+
+/// What is wrong with the model a run names: a module with no `.tla`, a
+/// configuration that cannot be read or gives no constants, events from
+/// outside the model does not know, and a symbolic pair that is not the
+/// run's ([`symbolic_problems`]).
+fn model_problems(
+    dir: &Path,
+    module: &str,
+    config: &str,
+    outside: Option<&[String]>,
+    symbolic: Option<&SymbolicDecl>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !beside(dir, &format!("{module}.tla")).is_file() {
+        problems.push(format!("its model {module} has no .tla"));
+    }
+    match std::fs::read_to_string(beside(dir, config)) {
+        Ok(text) if constants_section(&text).trim().is_empty() => {
+            problems.push(format!("{config} gives the model no constants"))
+        }
+        Ok(text) => {
+            if let Some(outside) = outside {
+                let module_text = super::outside::module_text(dir, module);
+                problems.extend(super::outside::problems(
+                    outside,
+                    module,
+                    module_text.as_deref(),
+                    config,
+                    &text,
+                ));
+            }
+        }
+        Err(e) => problems.push(format!("{config} cannot be read: {e}")),
+    }
+    if let Some(symbolic) = symbolic {
+        problems.extend(
+            symbolic_problems(dir, config, symbolic)
+                .into_iter()
+                .map(|problem| format!("symbolic: {problem}")),
+        );
     }
     problems
 }
@@ -618,7 +785,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             "the manifest names {key:?}, which it does not declare: a tool is pinned by the judge (docs/adr/0146, D3)"
         ));
     }
-    if manifest.traces.is_empty() {
+    if manifest.traces.is_empty() && manifest.observed.is_empty() {
         problems.push("the manifest declares no run, which judges nothing".to_string());
     }
     problems.extend(super::semantics_problems(dir));
@@ -640,40 +807,17 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         if let Some(parent) = path.parent() {
             run_dirs.insert(parent.to_path_buf());
         }
-        if !beside(dir, &format!("{}.tla", decl.module)).is_file() {
-            problems.push(format!("{name}: its model {} has no .tla", decl.module));
-        }
-        match std::fs::read_to_string(beside(dir, &decl.config)) {
-            Ok(config) if constants_section(&config).trim().is_empty() => problems.push(format!(
-                "{name}: {} gives the model no constants",
-                decl.config
-            )),
-            Ok(config) => {
-                if let Some(outside) = &decl.outside {
-                    let module_text = super::outside::module_text(dir, &decl.module);
-                    let found = super::outside::problems(
-                        outside,
-                        &decl.module,
-                        module_text.as_deref(),
-                        &decl.config,
-                        &config,
-                    );
-                    problems.extend(
-                        found
-                            .into_iter()
-                            .map(|problem| format!("{name}: {problem}")),
-                    );
-                }
-            }
-            Err(e) => problems.push(format!("{name}: {} cannot be read: {e}", decl.config)),
-        }
-        if let Some(symbolic) = &decl.symbolic {
-            problems.extend(
-                symbolic_problems(dir, decl, symbolic)
-                    .into_iter()
-                    .map(|problem| format!("{name}: symbolic: {problem}")),
-            );
-        }
+        problems.extend(
+            model_problems(
+                dir,
+                &decl.module,
+                &decl.config,
+                decl.outside.as_deref(),
+                decl.symbolic.as_ref(),
+            )
+            .into_iter()
+            .map(|problem| format!("{name}: {problem}")),
+        );
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) => {
@@ -714,6 +858,20 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             }
         }
     }
+    for decl in &manifest.observed {
+        let path = beside(dir, &decl.trace);
+        if !declared_runs.insert(path.clone()) {
+            problems.push(format!("{}: declared twice", decl.trace));
+        }
+        if let Some(parent) = path.parent() {
+            run_dirs.insert(parent.to_path_buf());
+        }
+        problems.extend(
+            observed_problems(dir, decl)
+                .into_iter()
+                .map(|problem| format!("{}: {problem}", decl.trace)),
+        );
+    }
     for run_dir in &run_dirs {
         for file in files_with(run_dir, "json") {
             if !declared_runs.contains(&file) {
@@ -727,47 +885,290 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     problems
 }
 
-/// What a run of a checker that judges `trace` as a run of `module` under
-/// its configuration `config`, whose text is `config_text`, is given: the
-/// module it checks, the modules written beside the sources, and its
-/// configuration. The events from outside the manifest states (`outside`)
-/// are given the model by a module that extends it (`super::outside`), which
-/// the trace module then extends.
-fn trace_run(
+/// What an observed run's trace module is written with: the types the model
+/// gives its calls and its events, and the milliseconds of a tick where the
+/// configuration gives the model a clock (docs/adr/0190, D4 and D6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedModel {
+    pub types: observed::ModelTypes,
+    pub tick: Option<u64>,
+}
+
+/// The model an observed run is judged against, by the module `module` in
+/// `dir` and the text of its configuration `config` (`config_text`); or why
+/// no observed run can be written against it: a module with no type of its
+/// calls or events that the judge reads, a tick that is no whole number of
+/// milliseconds above 0, and a clock given a module that is no timed one.
+pub fn observed_model(
+    dir: &Path,
     module: &str,
     config: &str,
-    outside: Option<&[String]>,
     config_text: &str,
-    trace: &RunTrace,
+) -> Result<ObservedModel, String> {
+    let module_text = super::outside::module_text(dir, module)
+        .ok_or_else(|| format!("its model {module} has no .tla"))?;
+    let types = observed::ModelTypes::of(module, &module_text)?;
+    let tick = match constants_of(config_text).get(DELAY_UNIT) {
+        None => None,
+        Some(given) => {
+            let tick = given
+                .parse::<u64>()
+                .ok()
+                .filter(|tick| *tick > 0)
+                .ok_or_else(|| {
+                    format!(
+                        "{config} gives {DELAY_UNIT} {given}, and a tick is a whole number of \
+                     milliseconds above 0"
+                    )
+                })?;
+            if !is_timed(&module_text) {
+                return Err(format!(
+                    "{config} gives {DELAY_UNIT}, and {module} is no timed module: it defines no \
+                     TimedInit, so its runs have no clock to judge a time by (docs/adr/0190, D6)"
+                ));
+            }
+            Some(tick)
+        }
+    };
+    Ok(ObservedModel { types, tick })
+}
+
+/// The constant of a timed module that gives the milliseconds of a tick.
+const DELAY_UNIT: &str = "DelayUnit";
+
+/// Whether the text of a module and of those it extends is of a timed module:
+/// one that defines the clock's start, `TimedInit`.
+fn is_timed(module_text: &str) -> bool {
+    module_text
+        .lines()
+        .any(|line| line.starts_with("TimedInit =="))
+}
+
+/// What is wrong with the observed run `run` against `model`, under the
+/// configuration `config`, each as one line: a call that states what it
+/// answered, which no behaviour says (docs/adr/0156, D17), a time where the
+/// model has no clock, and an observation whose type the judge cannot write.
+pub fn run_problems(run: &ObservedRun, model: &ObservedModel, config: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (place, observation) in run.observations.iter().enumerate() {
+        if matches!(
+            observation.observed,
+            Observed::Call {
+                result: Some(_),
+                ..
+            }
+        ) {
+            problems.push(format!(
+                "{} states a `result`: a call of the host is an output with no answer in the \
+                 model (docs/adr/0156, D17), so no behaviour says what it answered, and the \
+                 judge would accept an answer it holds to nothing (docs/adr/0190, D4)",
+                observed::named(run, place)
+            ));
+        }
+    }
+    if model.tick.is_none() {
+        if let Some(place) = run.observations.iter().position(|o| o.at.is_some()) {
+            problems.push(format!(
+                "{} states a time, and {config} gives the model no clock ({DELAY_UNIT}), so the \
+                 time would pass unjudged (docs/adr/0190, D6)",
+                observed::named(run, place)
+            ));
+        }
+    }
+    if let Err(problem) = observed::values(run, &model.types) {
+        problems.push(problem);
+    }
+    problems
+}
+
+/// What is wrong with the declaration of one observed run, each as one line.
+fn observed_problems(dir: &Path, decl: &ObservedDecl) -> Vec<String> {
+    let mut problems = Vec::new();
+    let unknown = unknown_keys(&decl.other, OBSERVED_KEYS);
+    if !unknown.is_empty() {
+        problems.push(format!(
+            "unknown keys {}",
+            listed(&unknown.into_iter().collect())
+        ));
+    }
+    problems.extend(model_problems(
+        dir,
+        &decl.module,
+        &decl.config,
+        decl.outside.as_deref(),
+        decl.symbolic.as_ref(),
+    ));
+    let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+    if !constants_of(&config_text).contains_key("MaxOutside") {
+        problems.push(format!(
+            "{} gives no MaxOutside, which the judge gives the number of the run's receives \
+             (docs/adr/0190, D2)",
+            decl.config
+        ));
+    }
+    let text = match std::fs::read_to_string(beside(dir, &decl.trace)) {
+        Ok(text) => text,
+        Err(e) => {
+            problems.push(format!("cannot be read: {e}"));
+            return problems;
+        }
+    };
+    let run = match ObservedRun::from_json(&text) {
+        Ok(run) => run,
+        Err(e) => {
+            problems.push(e.to_string());
+            return problems;
+        }
+    };
+    // A module that is not there is a problem the model's checks named.
+    let model = if beside(dir, &format!("{}.tla", decl.module)).is_file() {
+        match observed_model(dir, &decl.module, &decl.config, &config_text) {
+            Ok(model) => Some(model),
+            Err(problem) => {
+                problems.push(problem);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if let (Some(model), Some(symbolic)) = (&model, &decl.symbolic) {
+        let symbolic_text = super::outside::module_text(dir, &symbolic.module).unwrap_or_default();
+        if model.tick.is_some() && !is_timed(&symbolic_text) {
+            problems.push(format!(
+                "symbolic: {} is no timed module, and {} gives the run a clock",
+                symbolic.module, decl.config
+            ));
+        }
+    }
+    // What is wrong with the run is said of it once, and of an altered run
+    // only what the alteration made wrong.
+    let run_wrong = model
+        .as_ref()
+        .map(|model| run_problems(&run, model, &decl.config))
+        .unwrap_or_default();
+    problems.extend(run_wrong.iter().cloned());
+    match decl.refused_at {
+        Some(at) => {
+            if at >= run.observations.len() {
+                problems.push(format!(
+                    "refused_at {at} names no observation: the run has {}",
+                    run.observations.len()
+                ));
+            }
+            if !decl.altered.is_empty() {
+                problems.push(
+                    "a run declared to be refused has no altered run: it is refused where it \
+                     is declared to be, and an alteration would be judged against a run no \
+                     behaviour makes"
+                        .to_string(),
+                );
+            }
+        }
+        None => {
+            let kinds: BTreeSet<&str> = run
+                .observations
+                .iter()
+                .map(|observation| observation.observed.kind())
+                .collect();
+            let altered_kinds: BTreeSet<&str> = decl
+                .altered
+                .iter()
+                .map(|altered| altered.kind.as_str())
+                .collect();
+            for kind in kinds.difference(&altered_kinds) {
+                problems.push(format!(
+                    "no altered run of a {kind} observation, so nothing shows the judge refuses \
+                     a wrong one (docs/adr/0190, D5)"
+                ));
+            }
+        }
+    }
+    for altered in &decl.altered {
+        let shown = format!("observations[{}] altered", altered.observation);
+        let unknown = unknown_keys(&altered.other, ALTERED_OBSERVATION_KEYS);
+        if !unknown.is_empty() {
+            problems.push(format!(
+                "{shown}: unknown keys {}",
+                listed(&unknown.into_iter().collect())
+            ));
+        }
+        match observed::altered_run(&text, altered) {
+            Ok(altered_run) => {
+                if let Some(model) = &model {
+                    problems.extend(
+                        run_problems(&altered_run, model, &decl.config)
+                            .into_iter()
+                            .filter(|problem| !run_wrong.contains(problem))
+                            .map(|problem| format!("{shown}: {problem}")),
+                    );
+                }
+            }
+            Err(problem) => problems.push(problem),
+        }
+    }
+    problems
+}
+
+/// What a run of a checker that judges a run (`judging`) as a run of `module`
+/// under its configuration `config`, whose text is `config_text`, is given:
+/// the module it checks, the modules written beside the sources, and its
+/// configuration. The events from outside the manifest states (`outside`)
+/// are given the model by a module that extends it (`super::outside`), which
+/// the trace module then extends; where the judge gives `MaxOutside` a number
+/// (an observed run's receives), the configuration gives it that number.
+fn trace_run(
+    judging: Judging<'_>,
+    module: &str,
+    config: &str,
+    config_text: &str,
 ) -> (String, Vec<(String, String)>, String) {
-    let staged = outside.map(|outside| super::outside::stage(module, config, config_text, outside));
+    let config_text = match judging.max_outside {
+        Some(most) => with_max_outside(config_text, most),
+        None => config_text.to_string(),
+    };
+    let staged = judging
+        .outside
+        .map(|outside| super::outside::stage(module, config, &config_text, outside));
     let (model, config_text) = match &staged {
         Some(staged) => (staged.module.as_str(), staged.config.as_str()),
-        None => (module, config_text),
+        None => (module, config_text.as_str()),
     };
-    let carried = format!("{model}Trace");
-    let mut extra = vec![(format!("{carried}.tla"), trace_module(model, trace))];
+    let carried = format!("{model}{}", judging.suffix);
+    let mut extra = vec![(format!("{carried}.tla"), (judging.written)(model))];
     extra.extend(staged.as_ref().map(|staged| staged.file.clone()));
     let config = trace_config(config_text);
     (carried, extra, config)
 }
 
-/// Judge `trace`, a run of `decl`'s model, by TLC.
+/// `config_text` with `MaxOutside` given `most`, every other line as it is.
+pub fn with_max_outside(config_text: &str, most: usize) -> String {
+    let mut text: String = config_text
+        .lines()
+        .map(|line| {
+            let code = line.split("\\*").next().unwrap_or("");
+            match code.split_once('=') {
+                Some((name, _)) if name.trim() == "MaxOutside" => {
+                    format!("    MaxOutside = {most}")
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    text.push('\n');
+    text
+}
+
+/// Judge a run (`judging`) by TLC.
 fn judge_run(
     tools: tlc::Tools<'_>,
     dir: &Path,
-    decl: &TraceDecl,
+    judging: Judging<'_>,
     config_text: &str,
-    trace: &RunTrace,
     resources: tlc::Resources,
 ) -> Result<(Judged, String), FormalError> {
-    let (carried, extra, config) = trace_run(
-        &decl.module,
-        &decl.config,
-        decl.outside.as_deref(),
-        config_text,
-        trace,
-    );
+    let (carried, extra, config) = trace_run(judging, judging.module, judging.config, config_text);
     let answer = tlc::run(&tlc::Run {
         tools,
         sources: dir,
@@ -781,24 +1182,23 @@ fn judge_run(
     Ok((judged(&answer), answer.output))
 }
 
-/// Judge `trace` as [`judge_run`] does, and, where the configuration gives
+/// Judge a run as [`judge_run`] does, and, where the configuration gives
 /// the environment that waits and the run is refused, again with events
 /// arriving at any moment, to tell the assumption broken from a run the model
 /// does not have ([`under_arrival`]).
 fn judge_assumed(
     tools: tlc::Tools<'_>,
     dir: &Path,
-    decl: &TraceDecl,
+    judging: Judging<'_>,
     config_text: &str,
-    trace: &RunTrace,
     resources: tlc::Resources,
 ) -> Result<(Judged, String), FormalError> {
-    let (verdict, output) = judge_run(tools, dir, decl, config_text, trace, resources)?;
+    let (verdict, output) = judge_run(tools, dir, judging, config_text, resources)?;
     if !matches!(verdict, Judged::RefusedAt(_)) || !arrives_settled(config_text) {
         return Ok((verdict, output));
     }
     let anytime = arriving_anytime(config_text);
-    let (without, _) = judge_run(tools, dir, decl, &anytime, trace, resources)?;
+    let (without, _) = judge_run(tools, dir, judging, &anytime, resources)?;
     Ok((under_arrival(verdict, without), output))
 }
 
@@ -816,23 +1216,21 @@ fn behaviour_steps(tlc_output: &str) -> Result<usize, String> {
     Ok(behaviour.states.len().saturating_sub(1))
 }
 
-/// What Apalache is asked of `trace`, a run TLC accepted: the trace module
-/// over the module the declaration has Apalache read
-/// ([`TraceDecl::read_by_apalache`]), whose configuration's text is
+/// What Apalache is asked of a run TLC accepted (`judging`): the trace
+/// module over the module the declaration has Apalache read
+/// ([`Judging::read_by_apalache`]), whose configuration's text is
 /// `config_text`, and the modules beside it, its constants, and a search
 /// for a violation of [`UNFINISHED`] over every execution of at most `steps`
 /// steps of `TraceNext` from `TraceInit`, as many as TLC's behaviour that is
 /// the whole run has. Every behaviour of that length is in the search, TLC's
 /// among them, so Apalache must find one (docs/adr/0156, D17).
 fn symbolic_run(
-    decl: &TraceDecl,
+    judging: Judging<'_>,
     config_text: &str,
-    trace: &RunTrace,
     steps: usize,
 ) -> (String, Vec<(String, String)>, String, u32) {
-    let (module, config) = decl.read_by_apalache();
-    let (carried, extra, config) =
-        trace_run(module, config, decl.outside.as_deref(), config_text, trace);
+    let (module, config) = judging.read_by_apalache();
+    let (carried, extra, config) = trace_run(judging, module, config, config_text);
     let constants = super::models::constants_config(&config);
     (
         carried,
@@ -842,15 +1240,14 @@ fn symbolic_run(
     )
 }
 
-/// Whether Apalache accepts `trace` as TLC did, `tlc_output` what TLC printed
-/// when it accepted it, `config_text` the text of the configuration Apalache
-/// reads. None where it does; otherwise why not and what was printed of it.
+/// Whether Apalache accepts a run (`judging`) as TLC did, `tlc_output` what
+/// TLC printed when it accepted it. Apalache reads the configuration the
+/// declaration has it read, beside the manifest in `dir`. None where it
+/// does; otherwise why not and what was printed of it.
 fn apalache_accepts(
     symbolic: Symbolic<'_>,
     dir: &Path,
-    decl: &TraceDecl,
-    config_text: &str,
-    trace: &RunTrace,
+    judging: Judging<'_>,
     tlc_output: &str,
 ) -> Result<Option<(String, String)>, FormalError> {
     let steps = match behaviour_steps(tlc_output) {
@@ -862,7 +1259,9 @@ fn apalache_accepts(
             )))
         }
     };
-    let (module, extra, constants, length) = symbolic_run(decl, config_text, trace, steps);
+    let (read, read_config) = judging.read_by_apalache();
+    let config_text = std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
+    let (module, extra, constants, length) = symbolic_run(judging, &config_text, steps);
     let answer = apalache::run(&apalache::Run {
         tool: symbolic.tool,
         java_home: symbolic.java_home,
@@ -875,7 +1274,6 @@ fn apalache_accepts(
         invariants: &[UNFINISHED.to_string()],
         length,
     })?;
-    let (read, _) = decl.read_by_apalache();
     Ok(apalache_judged(answer.status, read, steps).map(|why| (why, answer.output)))
 }
 
@@ -903,6 +1301,285 @@ fn step_named(trace: &RunTrace, at: usize) -> String {
         Some(step) => format!("steps[{at}] ({})", step.kind()),
         None => format!("steps[{at}]"),
     }
+}
+
+/// What is wrong with the verdict on a run altered at the place `at` of its
+/// `what`s (a recorded run's steps, an observed run's observations), each
+/// named by `named`; none where it is refused there. Refused later, the
+/// altered one was explained, and says less than the judge needs.
+fn refused_where_altered(
+    verdict: Judged,
+    at: usize,
+    what: &str,
+    original: &str,
+    named: &dyn Fn(usize) -> String,
+) -> Option<String> {
+    match verdict {
+        Judged::RefusedAt(found) if found == at => None,
+        Judged::RefusedAt(found) => Some(format!(
+            "refused at {} and not where it was altered: the altered {what} is explained, \
+             so the {what} says less than the judge needs (docs/adr/0115, D4)",
+            named(found)
+        )),
+        Judged::ArrivalUnsettled(found) => Some(format!(
+            "refused at {} for an event that came while the machine was not settled, \
+             and not for the alteration",
+            named(found)
+        )),
+        Judged::Accepted => Some(format!(
+            "accepted: the judge takes a run the {original} one is not as a behaviour of the \
+             model"
+        )),
+        Judged::NoVerdict(why) => Some(why),
+    }
+}
+
+/// What is wrong with the verdict on an observed run declared to be refused
+/// at the place `at` of its observations, each named by `named`; none where it
+/// is refused there.
+fn refused_as_declared(
+    verdict: Judged,
+    at: usize,
+    named: &dyn Fn(usize) -> String,
+) -> Option<String> {
+    match verdict {
+        Judged::RefusedAt(found) if found == at => None,
+        Judged::RefusedAt(found) => Some(format!(
+            "refused at {} and not at {}, where it is declared to be",
+            named(found),
+            named(at)
+        )),
+        Judged::ArrivalUnsettled(found) => Some(format!(
+            "refused at {} for an event that came while the machine was not settled, and not \
+             at {} for what was seen there",
+            named(found),
+            named(at)
+        )),
+        Judged::Accepted => Some(format!(
+            "accepted, and it is declared to be refused at {}: a behaviour of the model makes \
+             what the manifest says none makes",
+            named(at)
+        )),
+        Judged::NoVerdict(why) => Some(why),
+    }
+}
+
+/// Why no behaviour makes the observation at `at` of `run` where it is a
+/// send, which the model never makes (docs/adr/0190, D4); nothing more
+/// otherwise.
+fn sent_out(run: &ObservedRun, at: usize) -> &'static str {
+    match run.observations.get(at) {
+        Some(observation) if matches!(observation.observed, Observed::Send { .. }) => {
+            ": the model sends nothing out of the session, so no behaviour sends it \
+             (docs/adr/0190, D4)"
+        }
+        _ => "",
+    }
+}
+
+/// The checkers a manifest's runs are judged by, and where.
+#[derive(Clone, Copy)]
+struct Checkers<'a> {
+    tools: tlc::Tools<'a>,
+    symbolic: Symbolic<'a>,
+    dir: &'a Path,
+    resources: tlc::Resources,
+}
+
+/// The runs judged so far and what was wrong with them.
+#[derive(Default)]
+struct Tally {
+    runs: usize,
+    failures: Vec<String>,
+}
+
+impl Tally {
+    /// Report the run `shown` judged: `ok` where nothing is wrong, and what
+    /// is, with what the checker printed (`output`), otherwise.
+    fn judged(
+        &mut self,
+        report: &mut Report<'_>,
+        shown: &str,
+        wrong: Option<String>,
+        ok: &str,
+        output: &str,
+    ) {
+        self.runs += 1;
+        match wrong {
+            None => (report.out)(&format!("ok   {shown}: {ok}")),
+            Some(why) => {
+                (report.out)(&format!("FAIL {shown}: {why}"));
+                (report.detail)(&tlc::reported(output, 25));
+                self.failures.push(format!("{shown}: {why}"));
+            }
+        }
+    }
+}
+
+/// Judge one recorded run and its altered runs.
+fn check_recorded(
+    checkers: Checkers<'_>,
+    decl: &TraceDecl,
+    manifest: &str,
+    report: &mut Report<'_>,
+    tally: &mut Tally,
+) -> Result<(), FormalError> {
+    let Checkers {
+        tools,
+        symbolic,
+        dir,
+        resources,
+    } = checkers;
+    let name = &decl.trace;
+    let declaration = |problem: String| FormalError::Declaration {
+        manifest: manifest.to_string(),
+        problems: vec![format!("{name}: {problem}")],
+    };
+    let trace_text = std::fs::read_to_string(beside(dir, name)).unwrap_or_default();
+    let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+    let trace = RunTrace::from_json(&trace_text).map_err(|e| declaration(e.to_string()))?;
+    let written = |module: &str| trace_module(module, &trace);
+    let judging = decl.judging(&written);
+    let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
+    let mut shown_output = output.clone();
+    let wrong = match verdict {
+        Judged::Accepted => {
+            apalache_accepts(symbolic, dir, judging, &output)?.map(|(why, printed)| {
+                shown_output = printed;
+                why
+            })
+        }
+        Judged::RefusedAt(at) => Some(format!(
+            "the run of the lane {} is no behaviour of {}: no step of the model explains {}",
+            trace.lane,
+            decl.module,
+            step_named(&trace, at)
+        )),
+        Judged::ArrivalUnsettled(at) => Some(format!(
+            "the run of the lane {} breaks the assumption {ARRIVAL_SETTLED} of {}: an \
+             event came from outside, or a delayed send came due, while the machine was \
+             not settled, before {}, so the run is judged no further",
+            trace.lane,
+            decl.module,
+            step_named(&trace, at)
+        )),
+        Judged::NoVerdict(why) => Some(why),
+    };
+    let ok = format!(
+        "a behaviour of {} ({} steps), to TLC and to Apalache",
+        decl.module,
+        trace.steps.len()
+    );
+    tally.judged(report, name, wrong, &ok, &shown_output);
+    for altered in &decl.altered {
+        let shown_alteration = format!(
+            "{name} with steps[{}] `{}` altered",
+            altered.step, altered.field
+        );
+        let altered_trace = altered_run(&trace_text, altered).map_err(declaration)?;
+        let written = |module: &str| trace_module(module, &altered_trace);
+        let (verdict, output) =
+            judge_assumed(tools, dir, decl.judging(&written), &config_text, resources)?;
+        let wrong = refused_where_altered(verdict, altered.step, "step", "recorded", &|at| {
+            step_named(&altered_trace, at)
+        });
+        tally.judged(report, &shown_alteration, wrong, "refused there", &output);
+    }
+    Ok(())
+}
+
+/// Judge one observed run and its altered runs, or the observed run declared
+/// to be refused (docs/adr/0190).
+fn check_observed(
+    checkers: Checkers<'_>,
+    decl: &ObservedDecl,
+    manifest: &str,
+    report: &mut Report<'_>,
+    tally: &mut Tally,
+) -> Result<(), FormalError> {
+    let Checkers {
+        tools,
+        symbolic,
+        dir,
+        resources,
+    } = checkers;
+    let name = &decl.trace;
+    let declaration = |problem: String| FormalError::Declaration {
+        manifest: manifest.to_string(),
+        problems: vec![format!("{name}: {problem}")],
+    };
+    let run_text = std::fs::read_to_string(beside(dir, name)).unwrap_or_default();
+    let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+    let run = ObservedRun::from_json(&run_text).map_err(|e| declaration(e.to_string()))?;
+    let model =
+        observed_model(dir, &decl.module, &decl.config, &config_text).map_err(declaration)?;
+    let values = observed::values(&run, &model.types).map_err(declaration)?;
+    let written = |module: &str| observed::observed_module(module, &run, &values, model.tick);
+    let judging = decl.judging(&written, observed::receives(&run));
+    let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
+    let named = |at: usize| observed::named(&run, at);
+    let mut shown_output = output.clone();
+    let (wrong, ok) = match decl.refused_at {
+        Some(at) => (
+            refused_as_declared(verdict, at, &named),
+            format!("refused at {}, as declared", named(at)),
+        ),
+        None => {
+            let wrong = match verdict {
+                Judged::Accepted => {
+                    apalache_accepts(symbolic, dir, judging, &output)?.map(|(why, printed)| {
+                        shown_output = printed;
+                        why
+                    })
+                }
+                Judged::RefusedAt(at) => Some(format!(
+                    "what {} saw is no behaviour of {}: no behaviour makes {}{}",
+                    run.observer,
+                    decl.module,
+                    named(at),
+                    sent_out(&run, at)
+                )),
+                Judged::ArrivalUnsettled(at) => Some(format!(
+                    "what {} saw breaks the assumption {ARRIVAL_SETTLED} of {}: an event came \
+                     from outside, or a delayed send came due, while the machine was not \
+                     settled, before {}, so the run is judged no further",
+                    run.observer,
+                    decl.module,
+                    named(at)
+                )),
+                Judged::NoVerdict(why) => Some(why),
+            };
+            let ok = format!(
+                "made by a behaviour of {} ({} observations), to TLC and to Apalache",
+                decl.module,
+                run.observations.len()
+            );
+            (wrong, ok)
+        }
+    };
+    tally.judged(report, name, wrong, &ok, &shown_output);
+    for altered in &decl.altered {
+        let shown_alteration = format!(
+            "{name} with observations[{}] `{}` altered",
+            altered.observation, altered.field
+        );
+        let altered_observed = observed::altered_run(&run_text, altered).map_err(declaration)?;
+        let values = observed::values(&altered_observed, &model.types).map_err(declaration)?;
+        let written = |module: &str| {
+            observed::observed_module(module, &altered_observed, &values, model.tick)
+        };
+        let judging = decl.judging(&written, observed::receives(&altered_observed));
+        let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
+        let wrong = refused_where_altered(
+            verdict,
+            altered.observation,
+            "observation",
+            "observed",
+            &|at| observed::named(&altered_observed, at),
+        );
+        tally.judged(report, &shown_alteration, wrong, "refused there", &output);
+    }
+    Ok(())
 }
 
 /// Check every run `manifest_path` declares, against the models beside it, as
@@ -951,118 +1628,37 @@ pub fn check(
     };
     // Every run TLC accepts is asked of Apalache too, at the same length.
     let apalache_tool = toolchain::admitted_apalache(&pins.apalache)?;
-    let symbolic = Symbolic {
-        tool: &apalache_tool,
-        java_home: &java_home,
+    let checkers = Checkers {
+        tools: tlc::Tools {
+            java: &java,
+            jar: &jar,
+            library: library.as_deref(),
+        },
+        symbolic: Symbolic {
+            tool: &apalache_tool,
+            java_home: &java_home,
+        },
+        dir,
+        resources,
     };
-    let tools = tlc::Tools {
-        java: &java,
-        jar: &jar,
-        library: library.as_deref(),
-    };
-    let mut failures = Vec::new();
-    let mut judged_runs = 0usize;
+    let mut tally = Tally::default();
     for decl in &manifest.traces {
-        let name = &decl.trace;
-        let trace_text = std::fs::read_to_string(beside(dir, name)).unwrap_or_default();
-        let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
-        let trace = RunTrace::from_json(&trace_text).map_err(|e| FormalError::Declaration {
-            manifest: shown.clone(),
-            problems: vec![format!("{name}: {e}")],
-        })?;
-        judged_runs += 1;
-        let (verdict, output) = judge_assumed(tools, dir, decl, &config_text, &trace, resources)?;
-        let mut shown_output = output.clone();
-        let wrong = match verdict {
-            Judged::Accepted => {
-                let (_, read_config) = decl.read_by_apalache();
-                let symbolic_text =
-                    std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
-                let refused =
-                    apalache_accepts(symbolic, dir, decl, &symbolic_text, &trace, &output)?;
-                refused.map(|(why, printed)| {
-                    shown_output = printed;
-                    why
-                })
-            }
-            Judged::RefusedAt(at) => Some(format!(
-                "the run of the lane {} is no behaviour of {}: no step of the model explains {}",
-                trace.lane,
-                decl.module,
-                step_named(&trace, at)
-            )),
-            Judged::ArrivalUnsettled(at) => Some(format!(
-                "the run of the lane {} breaks the assumption {ARRIVAL_SETTLED} of {}: an \
-                 event came from outside, or a delayed send came due, while the machine was \
-                 not settled, before {}, so the run is judged no further",
-                trace.lane,
-                decl.module,
-                step_named(&trace, at)
-            )),
-            Judged::NoVerdict(why) => Some(why),
-        };
-        match wrong {
-            None => (report.out)(&format!(
-                "ok   {name}: a behaviour of {} ({} steps), to TLC and to Apalache",
-                decl.module,
-                trace.steps.len()
-            )),
-            Some(why) => {
-                (report.out)(&format!("FAIL {name}: {why}"));
-                (report.detail)(&tlc::reported(&shown_output, 25));
-                failures.push(format!("{name}: {why}"));
-            }
-        }
-        for altered in &decl.altered {
-            judged_runs += 1;
-            let shown_alteration = format!(
-                "{name} with steps[{}] `{}` altered",
-                altered.step, altered.field
-            );
-            let altered_trace =
-                altered_run(&trace_text, altered).map_err(|problem| FormalError::Declaration {
-                    manifest: shown.clone(),
-                    problems: vec![format!("{name}: {problem}")],
-                })?;
-            let (verdict, output) =
-                judge_assumed(tools, dir, decl, &config_text, &altered_trace, resources)?;
-            let wrong = match verdict {
-                Judged::RefusedAt(at) if at == altered.step => None,
-                Judged::RefusedAt(at) => Some(format!(
-                    "refused at {} and not where it was altered: the altered step is explained, \
-                     so the step says less than the judge needs (docs/adr/0115, D4)",
-                    step_named(&altered_trace, at)
-                )),
-                Judged::ArrivalUnsettled(at) => Some(format!(
-                    "refused at {} for an event that came while the machine was not settled, \
-                     and not for the alteration",
-                    step_named(&altered_trace, at)
-                )),
-                Judged::Accepted => Some(
-                    "accepted: the judge takes a run the recorded one is not as a behaviour of \
-                     the model"
-                        .to_string(),
-                ),
-                Judged::NoVerdict(why) => Some(why),
-            };
-            match wrong {
-                None => (report.out)(&format!("ok   {shown_alteration}: refused there")),
-                Some(why) => {
-                    (report.out)(&format!("FAIL {shown_alteration}: {why}"));
-                    (report.detail)(&tlc::reported(&output, 25));
-                    failures.push(format!("{shown_alteration}: {why}"));
-                }
-            }
-        }
+        check_recorded(checkers, decl, &shown, report, &mut tally)?;
     }
-    if !failures.is_empty() {
+    for decl in &manifest.observed {
+        check_observed(checkers, decl, &shown, report, &mut tally)?;
+    }
+    if !tally.failures.is_empty() {
         return Err(FormalError::Verdict {
             manifest: shown,
-            runs: judged_runs,
-            failures,
+            runs: tally.runs,
+            failures: tally.failures,
         });
     }
-    (report.out)("every run is a behaviour of its model, and every altered run is refused");
+    (report.out)(
+        "every run is a behaviour of its model, every observed run is made by one or refused \
+         where it is declared to be, and every altered run is refused",
+    );
     Ok(())
 }
 
@@ -1272,13 +1868,8 @@ mod tests {
             "outside": ["go.on"], "altered": [],
         }))
         .expect("a declaration");
-        let (carried, extra, config) = trace_run(
-            &decl.module,
-            &decl.config,
-            decl.outside.as_deref(),
-            CONFIG,
-            &trace,
-        );
+        let written = |module: &str| trace_module(module, &trace);
+        let (carried, extra, config) = trace_run(decl.judging(&written), "M", "M.cfg", CONFIG);
         assert_eq!(carried, "M_OutsideTrace");
         let names: Vec<&str> = extra.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["M_OutsideTrace.tla", "M_Outside.tla"]);
@@ -1299,13 +1890,7 @@ mod tests {
             "{config}"
         );
         decl.outside = None;
-        let (carried, extra, config) = trace_run(
-            &decl.module,
-            &decl.config,
-            decl.outside.as_deref(),
-            CONFIG,
-            &trace,
-        );
+        let (carried, extra, config) = trace_run(decl.judging(&written), "M", "M.cfg", CONFIG);
         assert_eq!(carried, "MTrace");
         assert_eq!(extra.len(), 1);
         assert_eq!(config, trace_config(CONFIG));
@@ -1482,7 +2067,8 @@ mod tests {
             "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
         }))
         .expect("a declaration");
-        let (module, extra, constants, length) = symbolic_run(&decl, CONFIG, &trace, 2);
+        let written = |module: &str| trace_module(module, &trace);
+        let (module, extra, constants, length) = symbolic_run(decl.judging(&written), CONFIG, 2);
         assert_eq!(module, "MTrace");
         assert_eq!(extra.len(), 1);
         assert_eq!(length, 2);
@@ -1492,7 +2078,7 @@ mod tests {
             "symbolic": {"module": "MFlat", "config": "MFlat.cfg"}, "altered": [],
         }))
         .expect("a declaration");
-        let (module, extra, _, _) = symbolic_run(&over, CONFIG, &trace, 2);
+        let (module, extra, _, _) = symbolic_run(over.judging(&written), CONFIG, 2);
         assert_eq!(module, "MFlatTrace");
         assert_eq!(extra.len(), 1);
         assert!(extra[0].1.contains("EXTENDS MFlat\n"), "{}", extra[0].1);
@@ -1698,5 +2284,274 @@ mod tests {
             under_arrival(Judged::Accepted, Judged::Accepted),
             Judged::Accepted
         );
+    }
+
+    /// A model's flat module, as far as an observed run reads it: the types
+    /// of its calls and of its events.
+    const TYPED: &str = "---- MODULE M ----\n(*\n  @typeAlias: event =\n          Ev_(UNIT)\n        | Ev_go(UNIT);\n  @typeAlias: call =\n          Call_close(UNIT)\n        | Call_open(UNIT)\n        | Call_show({big: Bool, count: Int});\n*)\n====\n";
+
+    const SEEN: &str = r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+        {"kind": "call", "name": "open"},
+        {"kind": "receive", "event": "go"},
+        {"kind": "call", "name": "show", "arguments": {"count": 2, "big": false}},
+        {"kind": "call", "name": "close"}
+    ]}"#;
+
+    /// The fixture with a model that types its calls, and a run seen from
+    /// outside beside it.
+    fn observed_fixture() -> Fixture {
+        let fixture = Fixture::new();
+        fixture.put("M.tla", TYPED);
+        std::fs::create_dir_all(fixture.dir.path().join("observed")).expect("a directory");
+        fixture.put("observed/M.seen.json", SEEN);
+        fixture
+    }
+
+    fn observed_manifest() -> Value {
+        json!({"v": 1, "observed": [{
+            "trace": "observed/M.seen.json", "module": "M", "config": "M.cfg",
+            "altered": [
+                {"observation": 2, "kind": "call", "field": "name", "value": "close"},
+                {"observation": 1, "kind": "receive", "field": "event", "value": "stop"},
+            ],
+        }]})
+    }
+
+    /// Turns red if a manifest of observed runs alone is refused, or one that
+    /// declares no run of either kind is taken.
+    #[test]
+    fn a_complete_observed_declaration_has_no_problem() {
+        let fixture = observed_fixture();
+        assert_eq!(fixture.declared(&observed_manifest()), Vec::<String>::new());
+        one_problem(
+            &fixture.declared(&json!({"v": 1, "traces": [], "observed": []})),
+            "declares no run",
+        );
+    }
+
+    /// docs/adr/0190, D4 and D6. Turns red if an answer of a call, a time
+    /// under a model with no clock, a clock given a module that has none, or a
+    /// tick of no milliseconds passes the declaration.
+    #[test]
+    fn an_observed_run_states_no_answer_and_no_time_the_model_cannot_judge() {
+        let fixture = observed_fixture();
+        let mut run: Value = serde_json::from_str(SEEN).expect("JSON");
+        run["observations"][3]["result"] = json!(1);
+        fixture.put("observed/M.seen.json", &run.to_string());
+        one_problem(
+            &fixture.declared(&observed_manifest()),
+            "observations[3] (call close) states a `result`",
+        );
+        let mut run: Value = serde_json::from_str(SEEN).expect("JSON");
+        run["observations"][0]["at"] = json!(5);
+        fixture.put("observed/M.seen.json", &run.to_string());
+        one_problem(
+            &fixture.declared(&observed_manifest()),
+            "observations[0] (call open) states a time, and M.cfg gives the model no clock",
+        );
+        fixture.put("observed/M.seen.json", SEEN);
+        fixture.put(
+            "M.cfg",
+            &CONFIG.replace(
+                "    MaxOutside = 0\n",
+                "    MaxOutside = 0\n    DelayUnit = 100\n",
+            ),
+        );
+        one_problem(
+            &fixture.declared(&observed_manifest()),
+            "M.cfg gives DelayUnit, and M is no timed module",
+        );
+        fixture.put(
+            "M.cfg",
+            &CONFIG.replace(
+                "    MaxOutside = 0\n",
+                "    MaxOutside = 0\n    DelayUnit = 0\n",
+            ),
+        );
+        one_problem(
+            &fixture.declared(&observed_manifest()),
+            "a tick is a whole number of milliseconds above 0",
+        );
+        fixture.put("M.tla", &format!("{TYPED}\nTimedInit == TRUE\n"));
+        fixture.put(
+            "M.cfg",
+            &CONFIG.replace(
+                "    MaxOutside = 0\n",
+                "    MaxOutside = 0\n    DelayUnit = 100\n",
+            ),
+        );
+        assert_eq!(fixture.declared(&observed_manifest()), Vec::<String>::new());
+    }
+
+    /// Turns red if a configuration that gives no MaxOutside is taken: the
+    /// judge gives it the number of the run's receives (docs/adr/0190, D2).
+    #[test]
+    fn an_observed_runs_configuration_gives_the_most_events_from_outside() {
+        let fixture = observed_fixture();
+        fixture.put("M.cfg", &CONFIG.replace("    MaxOutside = 0\n", ""));
+        one_problem(
+            &fixture.declared(&observed_manifest()),
+            "M.cfg gives no MaxOutside",
+        );
+    }
+
+    /// docs/adr/0190, D5. Turns red if an observed run with a kind of
+    /// observation no alteration shows refused passes, or an alteration that
+    /// is no alteration of the run does.
+    #[test]
+    fn every_kind_an_observed_run_holds_has_an_altered_run() {
+        let fixture = observed_fixture();
+        let mut manifest = observed_manifest();
+        manifest["observed"][0]["altered"]
+            .as_array_mut()
+            .expect("a list")
+            .remove(1);
+        one_problem(
+            &fixture.declared(&manifest),
+            "no altered run of a receive observation",
+        );
+        let mut manifest = observed_manifest();
+        manifest["observed"][0]["altered"][0]["value"] = json!("show");
+        one_problem(
+            &fixture.declared(&manifest),
+            "the alteration changes nothing",
+        );
+        let mut manifest = observed_manifest();
+        manifest["observed"][0]["altered"][0]["note"] = json!("x");
+        one_problem(
+            &fixture.declared(&manifest),
+            "observations[2] altered: unknown keys ['note']",
+        );
+    }
+
+    /// docs/adr/0190, D9. Turns red if a run declared to be refused may name
+    /// a place past the run or carry altered runs, or a run declared so with
+    /// none is refused by the declaration.
+    #[test]
+    fn a_run_declared_refused_names_an_observation_and_is_altered_no_more() {
+        let fixture = observed_fixture();
+        let mut manifest = observed_manifest();
+        manifest["observed"][0]["refused_at"] = json!(9);
+        let problems = fixture.declared(&manifest);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("refused_at 9 names no observation: the run has 4")),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("a run declared to be refused has no altered run")),
+            "{problems:?}"
+        );
+        manifest["observed"][0]["refused_at"] = json!(0);
+        manifest["observed"][0]["altered"] = json!([]);
+        assert_eq!(fixture.declared(&manifest), Vec::<String>::new());
+    }
+
+    /// Turns red if a file beside a declared observed run is not seen, or a
+    /// run declared twice passes.
+    #[test]
+    fn every_observed_run_beside_a_declared_one_is_declared() {
+        let fixture = observed_fixture();
+        fixture.put("observed/Other.json", SEEN);
+        one_problem(
+            &fixture.declared(&observed_manifest()),
+            "a recorded run the manifest does not declare",
+        );
+        std::fs::remove_file(fixture.dir.path().join("observed/Other.json")).expect("removed");
+        let mut manifest = observed_manifest();
+        let twice = manifest["observed"][0].clone();
+        manifest["observed"]
+            .as_array_mut()
+            .expect("a list")
+            .push(twice);
+        let problems = fixture.declared(&manifest);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("observed/M.seen.json: declared twice")),
+            "{problems:?}"
+        );
+    }
+
+    /// docs/adr/0190, D2. Turns red if an observed run is checked with the
+    /// configuration's MaxOutside and not its receives, or over a module that
+    /// is not its trace module, or a recorded run is given a MaxOutside.
+    #[test]
+    fn an_observed_run_is_given_as_many_events_from_outside_as_it_received() {
+        let decl: ObservedDecl = serde_json::from_value(json!({
+            "trace": "observed/M.seen.json", "module": "M", "config": "M.cfg",
+            "outside": ["go"],
+        }))
+        .expect("a declaration");
+        let written = |module: &str| format!("---- MODULE {module}Observed ----\n====\n");
+        let (carried, extra, config) = trace_run(decl.judging(&written, 3), "M", "M.cfg", CONFIG);
+        assert_eq!(carried, "M_OutsideObserved");
+        assert_eq!(extra[0].0, "M_OutsideObserved.tla");
+        assert!(config.contains("\n    MaxOutside = 3\n"), "{config}");
+        assert!(!config.contains("MaxOutside = 0"), "{config}");
+        assert_eq!(
+            with_max_outside(CONFIG, 2),
+            CONFIG.replace("MaxOutside = 0", "MaxOutside = 2")
+        );
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let recorded: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
+        }))
+        .expect("a declaration");
+        let written = |module: &str| trace_module(module, &trace);
+        let (_, _, config) = trace_run(recorded.judging(&written), "M", "M.cfg", CONFIG);
+        assert!(config.contains("\n    MaxOutside = 0\n"), "{config}");
+    }
+
+    /// Turns red if an observed run declared refused passes where it is
+    /// refused elsewhere, or accepted, or an altered run where it is refused
+    /// elsewhere than its alteration.
+    #[test]
+    fn a_run_is_refused_where_it_is_declared_or_altered_and_nowhere_else() {
+        let named = |at: usize| format!("observations[{at}]");
+        assert_eq!(refused_as_declared(Judged::RefusedAt(1), 1, &named), None);
+        let elsewhere = refused_as_declared(Judged::RefusedAt(2), 1, &named).expect("wrong");
+        assert!(
+            elsewhere.contains("refused at observations[2] and not at observations[1]"),
+            "{elsewhere}"
+        );
+        let accepted = refused_as_declared(Judged::Accepted, 1, &named).expect("wrong");
+        assert!(
+            accepted.contains("accepted, and it is declared"),
+            "{accepted}"
+        );
+        assert_eq!(
+            refused_where_altered(Judged::RefusedAt(3), 3, "observation", "observed", &named),
+            None
+        );
+        let later =
+            refused_where_altered(Judged::RefusedAt(4), 3, "observation", "observed", &named)
+                .expect("wrong");
+        assert!(
+            later.contains("the altered observation is explained"),
+            "{later}"
+        );
+        let accepted =
+            refused_where_altered(Judged::Accepted, 3, "step", "recorded", &named).expect("wrong");
+        assert!(accepted.contains("the recorded one is not"), "{accepted}");
+    }
+
+    /// docs/adr/0190, D4: the model sends nothing out of its session. Turns
+    /// red if a send refused is reported without why, or another observation
+    /// with that reason.
+    #[test]
+    fn a_send_refused_says_the_model_sends_nothing_out() {
+        let run = ObservedRun::from_json(
+            r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+                {"kind": "call", "name": "open"},
+                {"kind": "send", "event": "done"}
+            ]}"#,
+        )
+        .expect("an observed run");
+        assert!(sent_out(&run, 1).contains("sends nothing out of the session"));
+        assert_eq!(sent_out(&run, 0), "");
     }
 }

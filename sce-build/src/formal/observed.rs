@@ -1,0 +1,1066 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The trace module of a run seen from outside (docs/adr/0190, D2 to D6), and
+//! the values its observations are as the model holds them.
+//!
+//! The module extends the model and composes it with the observed run, as
+//! trace validation does (Cirstea, Kuppe, Loillier and Merz, SEFM 2024): the
+//! observations are a table and a cursor into it. A step of the interpreter is
+//! hidden, but for the calls of its host it made (`told.called`), which
+//! wait to be shown and are shown one at a time, each the observation at the
+//! cursor, before any other step is taken: a step's calls are consecutive
+//! observations, as one atomic step makes them, and a call that is not what
+//! was seen is refused at its very observation. An event from outside is the
+//! receive at the cursor; a delayed send that comes due is hidden. The run is
+//! accepted where a behaviour moves the cursor past the last observation.
+//!
+//! Under a configuration that gives the model a clock (`DelayUnit`, D6), the
+//! module counts the ticks a behaviour has passed, and an observation that
+//! states a time is taken only at the tick its time falls in. A tick is hidden:
+//! the clock's, where a send waits, or one that moves nothing of the model,
+//! where none does; the count never passes the tick of the next observation
+//! that states one.
+//!
+//! An observation is compared with the model's value, written from it by the
+//! type the model gives its calls (`$call`) and its events (`$event`), the
+//! aliases a document's flat module declares (D4).
+
+use serde_json::Value;
+
+use super::document_model::{self, tla_string};
+use super::traces::{AlteredObservation, UNFINISHED};
+use crate::observed_run::{self, Fields, Observed, ObservedRun};
+
+/// A type of Apalache's type system (Snowcat) as a model's alias writes it, as
+/// far as an observation's value is written by it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Snowcat {
+    Int,
+    Bool,
+    Str,
+    Unit,
+    Seq(Box<Snowcat>),
+    /// A record, each field by its name.
+    Record(Vec<(String, Snowcat)>),
+    /// A variant type, each alternative by its tag and the type it carries.
+    Variants(Vec<(String, Snowcat)>),
+    /// A type no observation is written as: a set, a function, a tuple, a
+    /// type variable or another alias, as it is named in a refusal.
+    Other(String),
+}
+
+/// A token of a type's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Mark(&'static str),
+}
+
+/// The tokens of a type's text: names (with an alias's `$`) and marks.
+fn tokens(text: &str) -> Result<Vec<Token>, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c.is_whitespace() {
+            at += 1;
+            continue;
+        }
+        if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
+            let start = at;
+            at += 1;
+            while at < chars.len() && (chars[at].is_ascii_alphanumeric() || chars[at] == '_') {
+                at += 1;
+            }
+            found.push(Token::Word(chars[start..at].iter().collect()));
+            continue;
+        }
+        let two: String = chars[at..chars.len().min(at + 2)].iter().collect();
+        let mark = match (two.as_str(), c) {
+            ("<<", _) => "<<",
+            (">>", _) => ">>",
+            ("->", _) => "->",
+            ("=>", _) => "=>",
+            (_, '(') => "(",
+            (_, ')') => ")",
+            (_, '{') => "{",
+            (_, '}') => "}",
+            (_, ':') => ":",
+            (_, ',') => ",",
+            (_, '|') => "|",
+            _ => return Err(format!("`{c}` is no part of a type")),
+        };
+        at += mark.len();
+        found.push(Token::Mark(mark));
+    }
+    Ok(found)
+}
+
+/// One alternative of a union: a type, or a variant of a tag.
+enum Alternative {
+    Plain(Snowcat),
+    Variant(String, Snowcat),
+}
+
+/// A reader of a type's tokens, by recursive descent.
+struct Reader {
+    tokens: Vec<Token>,
+    at: usize,
+}
+
+impl Reader {
+    fn mark(&mut self, mark: &str) -> bool {
+        if matches!(self.tokens.get(self.at), Some(Token::Mark(found)) if *found == mark) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, mark: &str) -> Result<(), String> {
+        if self.mark(mark) {
+            Ok(())
+        } else {
+            Err(format!("`{mark}` is missing"))
+        }
+    }
+
+    fn word(&mut self) -> Result<String, String> {
+        match self.tokens.get(self.at) {
+            Some(Token::Word(word)) => {
+                let word = word.clone();
+                self.at += 1;
+                Ok(word)
+            }
+            _ => Err("a name is missing".to_string()),
+        }
+    }
+
+    /// A type: alternatives separated by `|`, perhaps the domain of a
+    /// function.
+    fn union(&mut self) -> Result<Snowcat, String> {
+        let mut plain = Vec::new();
+        let mut variants = Vec::new();
+        loop {
+            match self.alternative()? {
+                Alternative::Plain(ty) => plain.push(ty),
+                Alternative::Variant(tag, ty) => variants.push((tag, ty)),
+            }
+            if !self.mark("|") {
+                break;
+            }
+        }
+        let ty = match (plain.len(), variants.is_empty()) {
+            (1, true) => plain.remove(0),
+            (0, false) => Snowcat::Variants(variants),
+            _ => return Err("a union of variants and a type that is none".to_string()),
+        };
+        if self.mark("->") {
+            self.union()?;
+            return Ok(Snowcat::Other("a function".to_string()));
+        }
+        Ok(ty)
+    }
+
+    fn alternative(&mut self) -> Result<Alternative, String> {
+        if self.mark("{") {
+            let mut fields = Vec::new();
+            if !self.mark("}") {
+                loop {
+                    let name = self.word()?;
+                    self.expect(":")?;
+                    fields.push((name, self.union()?));
+                    if self.mark("}") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            return Ok(Alternative::Plain(Snowcat::Record(fields)));
+        }
+        if self.mark("<<") {
+            loop {
+                self.union()?;
+                if self.mark(">>") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+            return Ok(Alternative::Plain(Snowcat::Other("a tuple".to_string())));
+        }
+        let word = self.word()?;
+        if self.mark("(") {
+            let inner = self.union()?;
+            self.expect(")")?;
+            return Ok(match word.as_str() {
+                "Seq" => Alternative::Plain(Snowcat::Seq(Box::new(inner))),
+                "Set" => Alternative::Plain(Snowcat::Other("a set".to_string())),
+                _ => Alternative::Variant(word, inner),
+            });
+        }
+        Ok(Alternative::Plain(match word.as_str() {
+            "Int" => Snowcat::Int,
+            "Bool" => Snowcat::Bool,
+            "Str" => Snowcat::Str,
+            "UNIT" => Snowcat::Unit,
+            alias if alias.starts_with('$') => Snowcat::Other(format!("the alias `{alias}`")),
+            other => Snowcat::Other(format!("the type `{other}`")),
+        }))
+    }
+}
+
+/// The type a type's text in Snowcat's notation is.
+pub fn parse_type(text: &str) -> Result<Snowcat, String> {
+    let mut reader = Reader {
+        tokens: tokens(text)?,
+        at: 0,
+    };
+    let ty = reader.union()?;
+    if reader.at != reader.tokens.len() {
+        return Err("more follows the type".to_string());
+    }
+    Ok(ty)
+}
+
+/// The text of the alias `name` a module's text declares
+/// (`@typeAlias: name = ...;`), or none where it declares none.
+pub fn alias_text<'t>(module_text: &'t str, name: &str) -> Option<&'t str> {
+    let head = format!("@typeAlias: {name} =");
+    let start = module_text.find(&head)? + head.len();
+    let rest = &module_text[start..];
+    Some(&rest[..rest.find(';')?])
+}
+
+/// The types a model gives its calls and its events: the aliases `call` and
+/// `event` its flat module declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelTypes {
+    pub call: Snowcat,
+    pub event: Snowcat,
+}
+
+impl ModelTypes {
+    /// The types `module` declares, read in `module_text`, the text of it
+    /// and of the modules it extends.
+    pub fn of(module: &str, module_text: &str) -> Result<Self, String> {
+        let read = |name: &str| -> Result<Snowcat, String> {
+            let text = alias_text(module_text, name).ok_or_else(|| {
+                format!(
+                    "{module} declares no type of its {name}s (`@typeAlias: {name}`), so no \
+                     observation can be written as its value"
+                )
+            })?;
+            parse_type(text)
+                .map_err(|why| format!("the type of the {name}s of {module} cannot be read: {why}"))
+        };
+        Ok(Self {
+            call: read("call")?,
+            event: read("event")?,
+        })
+    }
+}
+
+/// Whether the variants are an optional value, `Absent(UNIT) | Present(t)`:
+/// the type it holds where they are.
+fn optional_of(alternatives: &[(String, Snowcat)]) -> Option<&Snowcat> {
+    let absent = alternatives
+        .iter()
+        .any(|(tag, ty)| tag == "Absent" && *ty == Snowcat::Unit);
+    let present = alternatives
+        .iter()
+        .find(|(tag, _)| tag == "Present")
+        .map(|(_, ty)| ty);
+    present.filter(|_| absent && alternatives.len() == 2)
+}
+
+/// Whether an observation's value can be written as a value of `ty`; why
+/// not, naming the part of it that cannot, otherwise.
+pub fn writable(ty: &Snowcat) -> Result<(), String> {
+    match ty {
+        Snowcat::Int | Snowcat::Bool | Snowcat::Str | Snowcat::Unit => Ok(()),
+        Snowcat::Seq(item) => writable(item),
+        Snowcat::Record(fields) => fields.iter().try_for_each(|(_, ty)| writable(ty)),
+        Snowcat::Variants(alternatives) => match optional_of(alternatives) {
+            Some(inner) => writable(inner),
+            None => Err(
+                "a union of variants, whose case an observation's value does not name".to_string(),
+            ),
+        },
+        Snowcat::Other(what) => Err(format!("{what}, which no observation is written as")),
+    }
+}
+
+/// A TLA+ sequence of `items`.
+fn sequence(items: Vec<String>) -> String {
+    if items.is_empty() {
+        "<<>>".to_string()
+    } else {
+        format!("<< {} >>", items.join(", "))
+    }
+}
+
+/// `value` as TLA+ writes the value of `ty` it is (D4), or none where it is
+/// no value of the type: an integer as an integer, a boolean as a boolean, a
+/// text as a string of printable ASCII (the names of an enumeration's cases),
+/// a text of `Seq(Int)` as the sequence of its code points, an array as a
+/// sequence, an object of exactly a record's fields as the record, and
+/// `null` or a value as an optional value. A type [`writable`] refuses is no
+/// value's.
+pub fn written(ty: &Snowcat, value: &Value) -> Option<String> {
+    match ty {
+        Snowcat::Int => value
+            .as_i64()
+            .map(|n| n.to_string())
+            .or_else(|| value.as_u64().map(|n| n.to_string())),
+        Snowcat::Bool => value
+            .as_bool()
+            .map(|b| if b { "TRUE" } else { "FALSE" }.to_string()),
+        Snowcat::Str => value
+            .as_str()
+            .filter(|text| text.chars().all(|c| (' '..='~').contains(&c)))
+            .map(tla_string),
+        Snowcat::Unit => value.is_null().then(|| "UNIT".to_string()),
+        Snowcat::Seq(item) => match value {
+            Value::String(text) if **item == Snowcat::Int => Some(sequence(
+                text.chars().map(|c| u32::from(c).to_string()).collect(),
+            )),
+            Value::Array(items) => items
+                .iter()
+                .map(|item_value| written(item, item_value))
+                .collect::<Option<Vec<String>>>()
+                .map(sequence),
+            _ => None,
+        },
+        Snowcat::Record(fields) => {
+            let given = value.as_object()?;
+            if given.len() != fields.len() {
+                return None;
+            }
+            let each = fields
+                .iter()
+                .map(|(name, ty)| {
+                    let field = written(ty, given.get(name)?)?;
+                    Some(format!("{name} |-> {field}"))
+                })
+                .collect::<Option<Vec<String>>>()?;
+            Some(format!("[{}]", each.join(", ")))
+        }
+        Snowcat::Variants(alternatives) => {
+            let inner = optional_of(alternatives)?;
+            if value.is_null() {
+                Some("Variant(\"Absent\", UNIT)".to_string())
+            } else {
+                written(inner, value).map(|held| format!("Variant(\"Present\", {held})"))
+            }
+        }
+        Snowcat::Other(_) => None,
+    }
+}
+
+/// The value of the variant `tag` of the type `ty` that carries `fields`
+/// (`UNIT` where it carries none), or none where the type has no such
+/// variant or the fields are no value of what it carries. A type with no
+/// variant, `Str`, is a model's that makes no call. An error names a type no
+/// observation is written as.
+fn variant_value(
+    ty: &Snowcat,
+    tag: &str,
+    fields: Option<&Fields>,
+) -> Result<Option<String>, String> {
+    let alternatives = match ty {
+        Snowcat::Variants(alternatives) => alternatives,
+        Snowcat::Str => return Ok(None),
+        _ => return Err("a type that is no variant of names".to_string()),
+    };
+    let Some((_, carried)) = alternatives.iter().find(|(name, _)| name == tag) else {
+        return Ok(None);
+    };
+    writable(carried)?;
+    let value = match (carried, fields) {
+        (Snowcat::Unit, None) => Some("UNIT".to_string()),
+        (Snowcat::Record(_), Some(fields)) => written(carried, &Value::Object(fields.clone())),
+        _ => None,
+    };
+    Ok(value.map(|value| format!("Variant({}, {value})", tla_string(tag))))
+}
+
+/// What each observation of `run` is as a value of the model: a call the
+/// value of the model's calls it is, an event received the value of its
+/// events; none where the model has no such value (a call or an event it does
+/// not have, or arguments or data that are no value of what it carries) and
+/// for a send, which the model never makes (D4). An error names an observation
+/// whose type is one no observation is written as.
+pub fn values(run: &ObservedRun, types: &ModelTypes) -> Result<Vec<Option<String>>, String> {
+    run.observations
+        .iter()
+        .enumerate()
+        .map(|(place, observation)| {
+            let value = match &observation.observed {
+                Observed::Call {
+                    name, arguments, ..
+                } => variant_value(
+                    &types.call,
+                    &document_model::call_tag(name),
+                    arguments.as_ref(),
+                ),
+                Observed::Receive { event, data } => variant_value(
+                    &types.event,
+                    &document_model::event_tag(event),
+                    data.as_ref(),
+                ),
+                Observed::Send { .. } => Ok(None),
+            };
+            value.map_err(|why| {
+                format!(
+                    "{}: the type the model gives it holds {why}",
+                    named(run, place)
+                )
+            })
+        })
+        .collect()
+}
+
+/// What the observation at `place` of `run` is, for a line of the report.
+pub fn named(run: &ObservedRun, place: usize) -> String {
+    match run.observations.get(place) {
+        Some(observation) => format!(
+            "observations[{place}] ({} {})",
+            observation.observed.kind(),
+            observation.observed.named()
+        ),
+        None => format!("observations[{place}]"),
+    }
+}
+
+/// The number of events `run` received from outside: the most a behaviour
+/// of the run is given (D2).
+pub fn receives(run: &ObservedRun) -> usize {
+    run.observations
+        .iter()
+        .filter(|observation| matches!(observation.observed, Observed::Receive { .. }))
+        .count()
+}
+
+/// A table of the observations, by their place from 1, as a `CASE` of the
+/// place `i`; `other` for every place it does not list.
+fn table(arms: Vec<(usize, String)>, other: &str) -> String {
+    if arms.is_empty() {
+        return other.to_string();
+    }
+    let written: Vec<String> = arms
+        .iter()
+        .map(|(place, value)| format!("i = {place} -> {value}"))
+        .collect();
+    format!(
+        "CASE {}\n    [] OTHER -> {other}",
+        written.join("\n    [] ")
+    )
+}
+
+/// The tick each observation that states a time was made at, by its place
+/// from 1: its milliseconds in ticks of `tick`, rounded down (D6).
+fn ticks(run: &ObservedRun, tick: u64) -> Vec<Option<u64>> {
+    run.observations
+        .iter()
+        .map(|observation| observation.at.map(|at| at / tick))
+        .collect()
+}
+
+/// The trace module of `run`, seen from outside a run of `model`, whose
+/// observations are the values `values` ([`values`]); with a clock of
+/// `tick` milliseconds where the model is a timed module (D6).
+pub fn observed_module(
+    model: &str,
+    run: &ObservedRun,
+    values: &[Option<String>],
+    tick: Option<u64>,
+) -> String {
+    let arms = |kind: &str, bound: &str| -> Vec<(usize, String)> {
+        run.observations
+            .iter()
+            .zip(values)
+            .enumerate()
+            .filter(|(_, (observation, _))| observation.observed.kind() == kind)
+            .filter_map(|(place, (_, value))| {
+                value
+                    .as_ref()
+                    .map(|value| (place + 1, format!("{bound} = {value}")))
+            })
+            .collect()
+    };
+    let call_is = table(arms("call", "c"), "FALSE");
+    let receive_is = table(arms("receive", "e"), "FALSE");
+    let timed = tick.is_some();
+    let (init, step, arrive, due, model_vars) = if timed {
+        (
+            "TimedInit",
+            "TimedStep",
+            "TimedArrive",
+            "TimedDue",
+            "timedVars",
+        )
+    } else {
+        ("Init", "Step", "Arrive", "Due", "vars")
+    };
+    let counted = |held: &str| -> String {
+        if timed {
+            format!("<<{held}, traceTicks>>")
+        } else if held.contains(',') {
+            format!("<<{held}>>")
+        } else {
+            held.to_string()
+        }
+    };
+    let on_time = if timed {
+        "\n    /\\ TraceOnTime(traceCursor)"
+    } else {
+        ""
+    };
+    let (ticks_var, ticks_init, time, tick_next) = match tick {
+        Some(tick) => {
+            let at = ticks(run, tick);
+            let stated: Vec<(usize, String)> = at
+                .iter()
+                .enumerate()
+                .filter_map(|(place, at)| at.map(|at| (place + 1, at.to_string())))
+                .collect();
+            let next: Vec<(usize, String)> = (0..at.len())
+                .filter_map(|from| {
+                    at[from..]
+                        .iter()
+                        .find_map(|at| *at)
+                        .map(|next| (from + 1, next.to_string()))
+                })
+                .collect();
+            (
+                ",\n    \\* the ticks the behaviour has passed, while an observation that\n    \
+                 \\* states a time is ahead\n    \\* @type: Int;\n    traceTicks",
+                "\n    /\\ traceTicks = 0",
+                format!(
+                    r#"
+\* The tick each observation was made at, its milliseconds in ticks of
+\* DelayUnit rounded down, or -1 where it states no time.
+\* @type: Int => Int;
+TraceAt(i) ==
+    {at}
+
+\* The tick of the first observation from the place i on that states a time,
+\* or -1 where none does.
+\* @type: Int => Int;
+TraceNextAt(i) ==
+    {next}
+
+\* The observation at the place i is made at the tick the behaviour is at.
+\* @type: Int => Bool;
+TraceOnTime(i) == TraceAt(i) < 0 \/ TraceAt(i) = traceTicks
+"#,
+                    at = table(stated, "-1"),
+                    next = table(next, "-1"),
+                ),
+                "\n    \\/ TraceTick",
+            )
+        }
+        None => ("", "", String::new(), ""),
+    };
+    let tick_action = if timed {
+        r#"
+\* Time passes where no send waits: nothing of the model moves, on a running
+\* machine, settled where the clock asks it, and with no send due where no
+\* tick may pass one.
+TraceIdle ==
+    /\ phase = "loop"
+    /\ ~\E n \in DOMAIN left : left[n] > 0
+    /\ TickSettled => Settled
+    /\ TickBounded => DOMAIN left = {}
+    /\ UNCHANGED timedVars
+
+\* A tick, which no one sees: counted while an observation that states a time
+\* is ahead, up to its tick, and uncounted past the last.
+TraceTick ==
+    /\ tracePending = <<>>
+    /\ \/ Tick
+       \/ TraceIdle
+    /\ IF TraceNextAt(traceCursor) < 0
+       THEN UNCHANGED traceTicks
+       ELSE /\ traceTicks < TraceNextAt(traceCursor)
+            /\ traceTicks' = traceTicks + 1
+    /\ UNCHANGED <<traceCursor, tracePending>>
+"#
+    } else {
+        ""
+    };
+    format!(
+        r#"---- MODULE {model}Observed ----
+\* What was seen of a run of {model} at its boundary (docs/adr/0190), as a
+\* behaviour {model} must have, written by sce-codegen formal traces and not
+\* kept. The cursor moves only on what can be seen: the calls of a step of
+\* the interpreter, shown one at a time before anything else happens, and an
+\* event from outside; every other step is hidden and leaves it where it is.
+EXTENDS {model}
+
+VARIABLES
+    \* @type: Int;
+    traceCursor,
+    \* the calls the last step of the interpreter made that are not shown yet
+    \* @type: Seq($call);
+    tracePending{ticks_var}
+
+\* The number of observations.
+\* @type: Int;
+TraceLength == {length}
+
+\* Whether the call c is the observation at the place i.
+\* @type: (Int, $call) => Bool;
+TraceCallIs(i, c) ==
+    {call_is}
+
+\* Whether the event e from outside is the observation at the place i.
+\* @type: (Int, $event) => Bool;
+TraceReceiveIs(i, e) ==
+    {receive_is}
+{time}
+TraceInit ==
+    /\ {init}
+    /\ traceCursor = 1
+    /\ tracePending = <<>>{ticks_init}
+
+\* A step of the interpreter, hidden but for its calls, which wait to be
+\* shown.
+TraceInterpreter ==
+    /\ tracePending = <<>>
+    /\ {step}
+    /\ tracePending' = told'.called
+    /\ UNCHANGED {interpreter_held}
+
+\* The first call not shown yet is the observation at the cursor.
+TraceCall ==
+    /\ tracePending # <<>>
+    /\ traceCursor <= TraceLength
+    /\ TraceCallIs(traceCursor, Head(tracePending)){on_time}
+    /\ tracePending' = Tail(tracePending)
+    /\ traceCursor' = traceCursor + 1
+    /\ UNCHANGED {call_held}
+
+\* An event from outside is the observation at the cursor.
+TraceReceive ==
+    /\ tracePending = <<>>
+    /\ traceCursor <= TraceLength{on_time}
+    /\ \E e \in Outside : TraceReceiveIs(traceCursor, e) /\ {arrive}(e)
+    /\ traceCursor' = traceCursor + 1
+    /\ UNCHANGED {receive_held}
+
+\* A delayed send comes due, which no one sees.
+TraceDue ==
+    /\ tracePending = <<>>
+    /\ \E i \in 1..DelayedCapacity : {due}(i)
+    /\ UNCHANGED {due_held}
+{tick_action}
+TraceNext ==
+    \/ TraceInterpreter
+    \/ TraceCall
+    \/ TraceReceive
+    \/ TraceDue{tick_next}
+
+\* Violated by a behaviour that makes every observation: the run accepted.
+{UNFINISHED} == traceCursor <= TraceLength
+====
+"#,
+        length = run.observations.len(),
+        interpreter_held = counted("traceCursor"),
+        call_held = counted(model_vars),
+        receive_held = counted("tracePending"),
+        due_held = counted("traceCursor, tracePending"),
+    )
+}
+
+/// `run_text` with `altered` applied, read back as an observed run; or why it
+/// is no altered run: a place past the run, an observation of another kind, a
+/// field the kind does not have, a value that changes nothing, or one that
+/// leaves no observed run (D5).
+pub fn altered_run(run_text: &str, altered: &AlteredObservation) -> Result<ObservedRun, String> {
+    let mut document: Value =
+        serde_json::from_str(run_text).map_err(|e| format!("not an observed run: {e}"))?;
+    let at = altered.observation;
+    let Some(observation) = document
+        .get_mut("observations")
+        .and_then(Value::as_array_mut)
+        .and_then(|observations| observations.get_mut(at))
+    else {
+        return Err(format!("the run has no observations[{at}]"));
+    };
+    let kind = observation
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if kind != altered.kind {
+        return Err(format!(
+            "observations[{at}] is a {kind} observation, and the alteration is of a {} \
+             observation",
+            altered.kind
+        ));
+    }
+    if !observed_run::fields_of(kind).is_some_and(|fields| fields.contains(&altered.field.as_str()))
+    {
+        return Err(format!(
+            "a {kind} observation does not say `{}`",
+            altered.field
+        ));
+    }
+    let recorded = observation
+        .get(&altered.field)
+        .cloned()
+        .unwrap_or(Value::Null);
+    if recorded == altered.value {
+        return Err(format!(
+            "observations[{at}] `{}` is given what the run says: the alteration changes nothing",
+            altered.field
+        ));
+    }
+    observation[altered.field.as_str()] = altered.value.clone();
+    ObservedRun::from_json(&document.to_string())
+        .map_err(|e| format!("the altered run is no observed run: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SEEN: &str = r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+        {"kind": "call", "name": "open", "at": 0},
+        {"kind": "receive", "event": "go", "at": 250},
+        {"kind": "call", "name": "show", "arguments": {"count": 2, "big": false}},
+        {"kind": "call", "name": "close", "at": 250}
+    ]}"#;
+
+    const CALLS: &str =
+        "Call_close(UNIT)\n        | Call_open(UNIT)\n        | Call_show({big: Bool, count: Int})";
+
+    fn types() -> ModelTypes {
+        ModelTypes {
+            call: parse_type(CALLS).expect("a type"),
+            event: parse_type("Ev_(UNIT) | Ev_go(UNIT)").expect("a type"),
+        }
+    }
+
+    fn seen() -> ObservedRun {
+        ObservedRun::from_json(SEEN).expect("an observed run")
+    }
+
+    /// Turns red if a variant, a record, an optional value or a text is read
+    /// as another type, or a type no observation is written as passes as one.
+    #[test]
+    fn a_models_type_is_read_as_snowcat_writes_it() {
+        assert_eq!(
+            parse_type(CALLS),
+            Ok(Snowcat::Variants(vec![
+                ("Call_close".to_string(), Snowcat::Unit),
+                ("Call_open".to_string(), Snowcat::Unit),
+                (
+                    "Call_show".to_string(),
+                    Snowcat::Record(vec![
+                        ("big".to_string(), Snowcat::Bool),
+                        ("count".to_string(), Snowcat::Int),
+                    ])
+                ),
+            ]))
+        );
+        assert_eq!(parse_type("Str"), Ok(Snowcat::Str));
+        assert_eq!(
+            parse_type("Absent(UNIT) | Present(Seq(Int))"),
+            Ok(Snowcat::Variants(vec![
+                ("Absent".to_string(), Snowcat::Unit),
+                ("Present".to_string(), Snowcat::Seq(Box::new(Snowcat::Int))),
+            ]))
+        );
+        assert_eq!(
+            parse_type("Set(Int)"),
+            Ok(Snowcat::Other("a set".to_string()))
+        );
+        assert_eq!(
+            parse_type("Int -> Int"),
+            Ok(Snowcat::Other("a function".to_string()))
+        );
+        assert_eq!(
+            parse_type("$pending"),
+            Ok(Snowcat::Other("the alias `$pending`".to_string()))
+        );
+        assert!(parse_type("{a Int}").is_err());
+        assert!(parse_type("Int | Call_x(UNIT)").is_err());
+        assert!(parse_type("Int Int").is_err());
+    }
+
+    /// The aliases a flat module declares, read in its text. Turns red if
+    /// the alias of the events is read as the calls' or the text past the
+    /// alias's end is read into it.
+    #[test]
+    fn the_types_of_a_models_calls_and_events_are_its_aliases() {
+        let text = format!(
+            "(*\n  @typeAlias: data = {{n: Int}};\n  @typeAlias: event =\n          Ev_(UNIT)\n        \
+             | Ev_go(UNIT);\n  @typeAlias: call =\n          {CALLS};\n*)\n"
+        );
+        assert_eq!(ModelTypes::of("M", &text), Ok(types()));
+        let none = ModelTypes::of("M", "@typeAlias: event = Ev_(UNIT);").expect_err("no calls");
+        assert!(none.contains("M declares no type of its calls"), "{none}");
+    }
+
+    /// D4. Turns red if a value is written as another type's, or a value
+    /// that is no value of the type is written as one.
+    #[test]
+    fn a_value_is_written_by_its_type() {
+        assert_eq!(written(&Snowcat::Int, &json!(-3)), Some("-3".to_string()));
+        assert_eq!(written(&Snowcat::Int, &json!(true)), None);
+        assert_eq!(
+            written(&Snowcat::Bool, &json!(false)),
+            Some("FALSE".to_string())
+        );
+        assert_eq!(
+            written(&Snowcat::Str, &json!("low")),
+            Some("\"low\"".to_string())
+        );
+        assert_eq!(written(&Snowcat::Str, &json!("l\u{f6}w")), None);
+        let text = Snowcat::Seq(Box::new(Snowcat::Int));
+        assert_eq!(
+            written(&text, &json!("hi")),
+            Some("<< 104, 105 >>".to_string())
+        );
+        assert_eq!(
+            written(&text, &json!([1, 2])),
+            Some("<< 1, 2 >>".to_string())
+        );
+        assert_eq!(written(&text, &json!([])), Some("<<>>".to_string()));
+        assert_eq!(written(&text, &json!([1, "a"])), None);
+        let record = Snowcat::Record(vec![
+            ("big".to_string(), Snowcat::Bool),
+            ("count".to_string(), Snowcat::Int),
+        ]);
+        assert_eq!(
+            written(&record, &json!({"count": 2, "big": true})),
+            Some("[big |-> TRUE, count |-> 2]".to_string())
+        );
+        assert_eq!(written(&record, &json!({"count": 2})), None);
+        assert_eq!(
+            written(&record, &json!({"count": 2, "big": true, "x": 1})),
+            None
+        );
+        let optional = parse_type("Absent(UNIT) | Present(Int)").expect("a type");
+        assert_eq!(
+            written(&optional, &json!(null)),
+            Some("Variant(\"Absent\", UNIT)".to_string())
+        );
+        assert_eq!(
+            written(&optional, &json!(4)),
+            Some("Variant(\"Present\", 4)".to_string())
+        );
+        assert!(writable(&optional).is_ok());
+        let union = parse_type("Case_a(UNIT) | Case_b({n: Int})").expect("a type");
+        assert!(writable(&union).is_err());
+        assert!(writable(&Snowcat::Other("a set".to_string())).is_err());
+    }
+
+    /// Turns red if an observation the model has is written as another value,
+    /// or one it has not (an unknown call, data on an event that carries
+    /// none, a send) is written as a value any behaviour makes.
+    #[test]
+    fn each_observation_is_the_models_value_or_none() {
+        let found = values(&seen(), &types()).expect("values");
+        assert_eq!(
+            found,
+            vec![
+                Some("Variant(\"Call_open\", UNIT)".to_string()),
+                Some("Variant(\"Ev_go\", UNIT)".to_string()),
+                Some("Variant(\"Call_show\", [big |-> FALSE, count |-> 2])".to_string()),
+                Some("Variant(\"Call_close\", UNIT)".to_string()),
+            ]
+        );
+        let other = ObservedRun::from_json(
+            r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+                {"kind": "call", "name": "wave"},
+                {"kind": "receive", "event": "go", "data": {"n": 1}},
+                {"kind": "send", "event": "done"},
+                {"kind": "call", "name": "open", "arguments": {"n": 1}}
+            ]}"#,
+        )
+        .expect("an observed run");
+        assert_eq!(values(&other, &types()), Ok(vec![None, None, None, None]));
+        let no_calls = ModelTypes {
+            call: Snowcat::Str,
+            ..types()
+        };
+        assert_eq!(
+            values(&seen(), &no_calls).expect("values")[0],
+            None,
+            "a model that makes no call makes none that was seen"
+        );
+        let union = ModelTypes {
+            call: parse_type("Call_open(UNIT) | Call_show({kind: Case_a(UNIT) | Case_b(UNIT)})")
+                .expect("a type"),
+            ..types()
+        };
+        let refused = values(&seen(), &union).expect_err("a union is not written");
+        assert!(
+            refused.starts_with("observations[2] (call show)"),
+            "{refused}"
+        );
+    }
+
+    /// D2. Turns red if a step's calls are shown other than one at a time
+    /// before anything else happens, or a receive, a due send or a step is
+    /// taken while a call waits, or an observation is compared at another
+    /// place.
+    #[test]
+    fn an_observed_module_shows_a_steps_calls_one_at_a_time() {
+        let run = seen();
+        let found = values(&run, &types()).expect("values");
+        let module = observed_module("M", &run, &found, None);
+        assert!(module.starts_with("---- MODULE MObserved ----"), "{module}");
+        assert!(module.contains("\nEXTENDS M\n"), "{module}");
+        assert!(module.contains("TraceLength == 4\n"), "{module}");
+        assert!(
+            module.contains(
+                "\\* @type: (Int, $call) => Bool;\nTraceCallIs(i, c) ==\n    CASE i = 1 -> c = \
+                 Variant(\"Call_open\", UNIT)\n    [] i = 3 -> c = Variant(\"Call_show\", [big |-> \
+                 FALSE, count |-> 2])\n    [] i = 4 -> c = Variant(\"Call_close\", UNIT)\n    [] \
+                 OTHER -> FALSE\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "\\* @type: (Int, $event) => Bool;\nTraceReceiveIs(i, e) ==\n    CASE i = 2 -> e = \
+                 Variant(\"Ev_go\", UNIT)\n    [] OTHER -> FALSE\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceInterpreter ==\n    /\\ tracePending = <<>>\n    /\\ Step\n    /\\ \
+                 tracePending' = told'.called\n    /\\ UNCHANGED traceCursor\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceCall ==\n    /\\ tracePending # <<>>\n    /\\ traceCursor <= TraceLength\n    \
+                 /\\ TraceCallIs(traceCursor, Head(tracePending))\n    /\\ tracePending' = \
+                 Tail(tracePending)\n    /\\ traceCursor' = traceCursor + 1\n    /\\ UNCHANGED vars\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceReceive ==\n    /\\ tracePending = <<>>\n    /\\ traceCursor <= TraceLength\n    \
+                 /\\ \\E e \\in Outside : TraceReceiveIs(traceCursor, e) /\\ Arrive(e)\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceDue ==\n    /\\ tracePending = <<>>\n    /\\ \\E i \\in 1..DelayedCapacity : \
+                 Due(i)\n    /\\ UNCHANGED <<traceCursor, tracePending>>\n"
+            ),
+            "{module}"
+        );
+        assert!(module.contains("TraceInit ==\n    /\\ Init\n"), "{module}");
+        assert!(
+            module.contains("\nTraceUnfinished == traceCursor <= TraceLength\n===="),
+            "{module}"
+        );
+        assert!(!module.contains("traceTicks"), "{module}");
+        assert!(!module.contains("RECURSIVE"), "{module}");
+    }
+
+    /// D6. Turns red if a time is not taken at the tick it falls in, rounded
+    /// down, or the ticks are not bounded by the next time stated, or the
+    /// timed module's steps are not the ones read.
+    #[test]
+    fn a_timed_observed_module_takes_each_time_at_its_tick() {
+        let run = seen();
+        let found = values(&run, &types()).expect("values");
+        let module = observed_module("MTimed", &run, &found, Some(100));
+        assert!(
+            module.contains(
+                "TraceAt(i) ==\n    CASE i = 1 -> 0\n    [] i = 2 -> 2\n    [] i = 4 -> 2\n    [] \
+                 OTHER -> -1\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceNextAt(i) ==\n    CASE i = 1 -> 0\n    [] i = 2 -> 2\n    [] i = 3 -> 2\n    \
+                 [] i = 4 -> 2\n    [] OTHER -> -1\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains("TraceOnTime(i) == TraceAt(i) < 0 \\/ TraceAt(i) = traceTicks\n"),
+            "{module}"
+        );
+        for named in [
+            "    /\\ TimedInit\n",
+            "    /\\ TimedStep\n",
+            "TimedArrive(e)",
+            "TimedDue(i)",
+            "    /\\ UNCHANGED <<timedVars, traceTicks>>\n",
+            "    /\\ traceTicks = 0",
+            "            /\\ traceTicks < TraceNextAt(traceCursor)\n",
+            "    \\/ TraceTick\n",
+        ] {
+            assert!(module.contains(named), "{named}\n{module}");
+        }
+        assert_eq!(
+            module.matches("    /\\ TraceOnTime(traceCursor)\n").count(),
+            2,
+            "{module}"
+        );
+    }
+
+    fn altered(at: usize, kind: &str, field: &str, value: Value) -> AlteredObservation {
+        serde_json::from_value(
+            json!({"observation": at, "kind": kind, "field": field, "value": value}),
+        )
+        .expect("an alteration")
+    }
+
+    /// D5. Turns red if an alteration changes more than its field, or one
+    /// that names another kind, a field its kind has not, or changes nothing
+    /// passes.
+    #[test]
+    fn an_altered_observed_run_has_one_field_changed() {
+        let run = altered_run(SEEN, &altered(2, "call", "name", json!("close"))).expect("a run");
+        assert_eq!(run.observations[2].observed.named(), "close");
+        assert_eq!(run.observations[0], seen().observations[0]);
+        assert_eq!(run.observations[3], seen().observations[3]);
+        let refused = |alteration: AlteredObservation, phrase: &str| {
+            let why = altered_run(SEEN, &alteration).expect_err("refused");
+            assert!(why.contains(phrase), "{phrase:?}: {why}");
+        };
+        refused(
+            altered(1, "call", "name", json!("x")),
+            "observations[1] is a receive observation",
+        );
+        refused(
+            altered(1, "receive", "arguments", json!({})),
+            "a receive observation does not say `arguments`",
+        );
+        refused(
+            altered(0, "call", "name", json!("open")),
+            "the alteration changes nothing",
+        );
+        refused(altered(9, "call", "name", json!("x")), "no observations[9]");
+        refused(
+            altered(3, "call", "at", json!(100)),
+            "the altered run is no observed run",
+        );
+    }
+
+    #[test]
+    fn an_observation_is_named_by_its_place_kind_and_name() {
+        assert_eq!(named(&seen(), 1), "observations[1] (receive go)");
+        assert_eq!(named(&seen(), 7), "observations[7]");
+        assert_eq!(receives(&seen()), 1);
+    }
+}

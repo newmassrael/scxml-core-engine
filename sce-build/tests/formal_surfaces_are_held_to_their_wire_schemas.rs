@@ -358,6 +358,63 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
     });
 }
 
+/// A traces manifest that declares runs seen from outside (docs/adr/0190, D7):
+/// an observed run with its altered runs, and one declared to be refused.
+/// Turns red if the schema refuses the declaration the judge reads, or takes
+/// one the judge refuses: no run of either kind, an alteration of a kind or a
+/// field the observed run format has not, a refusal at no place, or a key the
+/// judge does not know.
+#[test]
+fn the_traces_schema_holds_an_observed_run_as_the_judge_does() {
+    let schema = compile(TRACES_SCHEMA);
+    let whole = serde_json::json!({"v": 1, "observed": [{
+        "trace": "observed/M.seen.json", "module": "M", "config": "M.cfg",
+        "outside": ["go"],
+        "altered": [{"observation": 0, "kind": "call", "field": "name", "value": "close"}],
+    }, {
+        "trace": "observed/M.early.json", "module": "M", "config": "M.cfg", "refused_at": 0,
+    }]});
+    let found = errors(&schema, &whole);
+    assert!(found.is_empty(), "the control: {}", found.join("\n"));
+    sce_build::formal::traces::parse(&whole.to_string()).expect("the judge reads it");
+    let refused = |what: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = whole.clone();
+        edit(&mut value);
+        assert!(
+            !errors(&schema, &value).is_empty(),
+            "the schema accepts a manifest with {what}"
+        );
+    };
+    refused("no run of either kind", &|v| {
+        v.as_object_mut().expect("an object").remove("observed");
+    });
+    refused("no observed run", &|v| {
+        v["observed"] = serde_json::json!([])
+    });
+    refused("an observed run that names no configuration", &|v| {
+        v["observed"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("config");
+    });
+    refused("an unknown key of an observed run", &|v| {
+        v["observed"][0]["note"] = serde_json::json!("x")
+    });
+    refused(
+        "an alteration of a kind the observed run format has not",
+        &|v| v["observed"][0]["altered"][0]["kind"] = serde_json::json!("start"),
+    );
+    refused("an alteration of a field no observation has", &|v| {
+        v["observed"][0]["altered"][0]["field"] = serde_json::json!("fired")
+    });
+    refused("an alteration at no place", &|v| {
+        v["observed"][0]["altered"][0]["observation"] = serde_json::json!(-1)
+    });
+    refused("a refusal at no place", &|v| {
+        v["observed"][1]["refused_at"] = serde_json::json!(-1)
+    });
+}
+
 #[test]
 fn the_pinned_toolchain_validates_against_the_wire_schema() {
     let schema = compile(TOOLCHAIN_SCHEMA);

@@ -65,7 +65,10 @@
 //!   scenarios every lane replays, and a suite that runs none refused
 //!   (ADR 0156, D16).
 //! - [`traces`]: the judge of a traces manifest, every recorded run of the code
-//!   a behaviour of its model (ADR 0115, D4 and D8).
+//!   a behaviour of its model (ADR 0115, D4 and D8), and every run seen from
+//!   outside the observations of one (ADR 0190).
+//! - [`observed`]: the trace module of a run seen from outside, and the values
+//!   its observations are as the model holds them (ADR 0190, D2 to D6).
 //! - [`schedules`]: the judge of a simulation host's schedules, the door of
 //!   each run a behaviour of the promise it is held to (ADR 0178, D7).
 //! - [`outside`]: the events a manifest states may come from outside a
@@ -88,6 +91,7 @@ pub mod inductive;
 pub mod isolation;
 pub mod kani;
 pub mod models;
+pub mod observed;
 pub mod outside;
 pub mod paths;
 pub mod proofs;
