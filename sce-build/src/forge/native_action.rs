@@ -1806,7 +1806,7 @@ fn render_with_options(
     // that imports a seam is a call of an operation of one, which only Rust
     // makes (item 11).
     let seam_acts = if lang == Language::Rust {
-        crate::forge::seam_call::rust_act_sites(model)
+        crate::forge::seam_call::rust_act_sites(model, machine_name)
     } else {
         BTreeMap::new()
     };
@@ -2268,7 +2268,13 @@ impl CallRendering<'_> {
             reads_payload |= lowered.reads_payload;
             let local = format!("sce_arg_{position}");
             held.push_str(&format!("let {local} = {}; ", lowered.text));
-            args.push(local);
+            // A value of an enumeration crosses from the machine's own type into
+            // the one the seam takes (docs/adr/0170, the amendment for the first
+            // seam written above another, item 1).
+            args.push(match &act.into_seam[position] {
+                Some(into_seam) => format!("{into_seam}({local})"),
+                None => local,
+            });
         }
         let raised = |event: &str| {
             format!(

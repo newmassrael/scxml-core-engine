@@ -42,7 +42,9 @@ use crate::model::{Invoke, SCXMLModel};
 
 /// Why the renderers of the lanes other than Rust and C++ never meet an enum
 /// field of a host-run record: a result's is refused where the document is
-/// parsed ([`crate::forge::typed_invoke::validate`]), and a request's where a
+/// parsed ([`crate::forge::typed_invoke::validate`]) but the completion of a
+/// call of a seam, which only Rust makes
+/// ([`crate::forge::seam_call::refuse_unserved`]), and a request's where a
 /// machine is written for such a lane
 /// ([`crate::forge::standard_host::refuse_enum_request_fields`]).
 const ENUM_FIELD_NOT_HERE: &str = "an enum field of a host-run record reaches only the Rust and \
@@ -165,15 +167,18 @@ fn record_field_type(lang: Language, f: &EntryField, present: &str) -> String {
     }
 }
 
-/// The machine's own type an enum field of a typed request is held in
-/// ([`StaticEnumType`]), or `None` for a field of any other type.
+/// The machine's own type an enum field of a typed request, or of the
+/// completion of a call of a seam, is held in ([`StaticEnumType`]), or `None`
+/// for a field of any other type.
 ///
 /// Only the Rust and C++ records hold one (docs/adr/0109, step 4 of its order
-/// of work): a build for any other lane refuses the request
-/// ([`crate::forge::standard_host::refuse_enum_request_fields`]). The type is
-/// the one the static lowering declared for the enum, which declares the enum
-/// of every typed request's field ([`crate::forge::static_lowering::lower`]).
-fn request_enum<'e>(
+/// of work), and only Rust's a completion's (docs/adr/0170, the amendment for
+/// the first seam written above another, item 1): a build for any other lane
+/// refuses the request ([`crate::forge::standard_host::refuse_enum_request_fields`])
+/// and the call ([`crate::forge::seam_call::refuse_unserved`]). The type is the
+/// one the static lowering declared for the enum, which declares the enum of
+/// every such field ([`crate::forge::static_lowering::lower`]).
+fn record_enum<'e>(
     f: &EntryField,
     static_enums: &'e [StaticEnumType],
 ) -> Option<&'e StaticEnumType> {
@@ -311,7 +316,7 @@ pub fn render_rust(
                         .map(|f| format!(
                             "    pub {}: {},\n",
                             f.id,
-                            request_enum(f, static_enums).map_or_else(
+                            record_enum(f, static_enums).map_or_else(
                                 || crate::forge::generator::rust_record_type(f),
                                 |declared| declared.ty.clone()
                             )
@@ -406,7 +411,7 @@ invoker\n                        .start_{snake}({typed_arg}request.token){answer
                 "                \"{id}\" => {{\n                    invoker.cancel_{snake}(cancel.token);\n                    None\n                }}\n"
             ));
             if let Some(schema) = invoke.result {
-                records.push_str(&result_wire(machine_name, invoke, schema));
+                records.push_str(&result_wire(machine_name, invoke, schema, static_enums));
                 ext_methods.push_str(&format!(
                     "    /// Complete `<invoke id=\"{id}\">`'s start `token` with its record —\n    \
 /// `complete_host_invoke` with the record's JSON, so a stale or unknown\n    \
@@ -476,7 +481,7 @@ self.register_invoker(\"{invoke_type}\", move |event| match event {{\n          
         .filter(|invoke| invoke.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE)
     {
         if let Some(schema) = invoke.result {
-            records.push_str(&result_wire(machine_name, invoke, schema));
+            records.push_str(&result_wire(machine_name, invoke, schema, static_enums));
         }
     }
     // A document whose every typed invocation calls a seam has no invoker to
@@ -504,15 +509,27 @@ pub(crate) fn rust_record_type(machine_name: &str, field_suffix: &str, what: &st
 }
 
 /// The `wire` of the completion record `schema` of the typed invocation
-/// `invoke`: the JSON `done.invoke.<id>` carries the record as.
-fn result_wire(machine_name: &str, invoke: &TypedHostInvoke<'_>, schema: &EntrySchema) -> String {
+/// `invoke`: the JSON `done.invoke.<id>` carries the record as, an enum field
+/// (the completion of a call of a seam alone holds one) as the name its
+/// variant declares, held in the machine's own type for it (`static_enums`).
+fn result_wire(
+    machine_name: &str,
+    invoke: &TypedHostInvoke<'_>,
+    schema: &EntrySchema,
+    static_enums: &[StaticEnumType],
+) -> String {
     format!(
         "impl {} {{\n    \
 /// The JSON `done.invoke.{}` carries this record as.\n    \
 pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {}\n    }}\n}}\n\n",
         rust_record_type(machine_name, invoke.field_suffix, "Result"),
         invoke.invoke_id,
-        crate::forge::generator::rust_record_wire(&schema.fields, "self", "        ")
+        crate::forge::generator::rust_record_wire_of(
+            &schema.fields,
+            "self",
+            "        ",
+            static_enums
+        )
     )
 }
 
@@ -1314,7 +1331,7 @@ pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHos
     // names (`requestField<T>`), and what the optional type of a result's
     // field wraps; the machine's own enum for a request's enum field.
     let cpp_type = |f: &EntryField| -> String {
-        request_enum(f, static_enums).map_or_else(
+        record_enum(f, static_enums).map_or_else(
             || crate::forge::generator::cpp_type(f.sce_type.present_type()).to_string(),
             |declared| declared.ty.clone(),
         )
@@ -1398,7 +1415,7 @@ virtual void cancel{pascal}(uint64_t token) = 0;\n"
                     let fields: String = schema
                         .fields
                         .iter()
-                        .map(|f| match request_enum(f, static_enums) {
+                        .map(|f| match record_enum(f, static_enums) {
                             // The start site sent the name of a value of this
                             // very enum, so the name is a variant's: `value()`
                             // throws only where the two halves of the generated

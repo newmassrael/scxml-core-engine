@@ -7309,15 +7309,10 @@ pub(crate) fn rust_record_type(f: &EntryField) -> String {
 ///
 /// ⚠ JSON has no byte string, so a `bytes` field rides as its byte-exact
 /// Latin-1 text (`PayloadFields::bytes` reads it back the same way), and a
-/// text is quoted and escaped.
-pub(crate) fn rust_record_wire(fields: &[EntryField], receiver: &str, indent: &str) -> String {
-    rust_record_wire_of(fields, receiver, indent, &[])
-}
-
-/// [`rust_record_wire`] over fields that may hold an enum the machine declares
-/// (`static_enums`): it rides as the variant's declared name, quoted, as a
-/// saved state holds it.
-fn rust_record_wire_of(
+/// text is quoted and escaped. A field of an enum the machine declares
+/// (`static_enums`) rides as the variant's declared name, quoted, as a saved
+/// state holds it.
+pub(crate) fn rust_record_wire_of(
     fields: &[EntryField],
     receiver: &str,
     indent: &str,

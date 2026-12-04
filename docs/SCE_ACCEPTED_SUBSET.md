@@ -3474,6 +3474,17 @@ operation, and its outcome is `done.invoke.<id>`, `error.seam.contract` or
 `error.seam.timeout` with `_event.invokeid` set. A call the operation does
 not admit is refused as `validation/seam-call`.
 
+Amended by: ADR 0170 (the amendment for the first seam written above
+another, item 1): a call carries an enumeration as a parameter and as the
+result. The statechart imports the enumeration from the document the seam
+imports it from, judged by the resolved source (an import of another
+document of the same name is `validation/seam-call`, naming both sources),
+and reads `_event.data.result` against `<alias>.<variant>` of its own import.
+An open enumeration (`sce:strict-variants="false"`) is not carried, since a
+machine holds a declared variant and nothing else. The Rust machine holds the
+value in its own type for the enumeration and crosses it into the type the
+enumeration's unit declares, which the seam takes, and back.
+
 An `<invoke>` whose `type` names no processor this platform
 implements is **accepted, not rejected as malformed**: §scxml-6.4.1
 defines the case — the processor "MUST place error.execution in the

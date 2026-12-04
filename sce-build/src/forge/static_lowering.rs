@@ -1193,6 +1193,20 @@ fn enum_crossing_function_names(ty: &str) -> (String, String) {
     (format!("{ty}ToDocument"), format!("{ty}FromDocument"))
 }
 
+/// The two functions a value of the enum the Rust machine `machine` holds as
+/// `alias` crosses through, into the type the enum document's generation
+/// declares and back ([`enum_crossing_function_names`] of the machine's own
+/// type for the enum): what a call of a seam hands an operation a value of the
+/// enum through, and takes one back by (docs/adr/0170, the amendment for the
+/// first seam written above another, item 1). [`lower`] declares both for
+/// every enum such a call carries.
+pub(crate) fn rust_enum_crossing(machine: &str, alias: &str) -> (String, String) {
+    let ty = RustTarget
+        .enum_type(machine, alias)
+        .expect("a Rust machine holds every enum in a type of its own");
+    enum_crossing_function_names(&ty)
+}
+
 /// Why a field of an event schema cannot be a property of the struct Swift holds a
 /// record, or the payload of an event, in: a field that may be absent over an element
 /// Swift does not spell (a byte string). `None` for a field it writes. The one answer
@@ -12745,7 +12759,11 @@ pub fn lower(
     // An enum field of a typed host-run request (SCE Accepted Subset §2.12) is
     // held, in the record the generated host interface hands the host, in the
     // machine's own type for the enum, as a payload's enum field is: declared
-    // here whether or not a variable of the machine holds the enum.
+    // here whether or not a variable of the machine holds the enum. The
+    // completion of a call of a seam holds one too, the result of an operation
+    // that answers an enumeration (docs/adr/0170, the amendment for the first
+    // seam written above another, item 1); no other host-run result does
+    // (`crate::forge::typed_invoke::validate`).
     let mut invoking: Vec<&crate::model::State> = model.states.values().collect();
     invoking.sort_by_key(|s| s.document_order);
     for info in invoking
@@ -12756,21 +12774,26 @@ pub fn lower(
             _ => None,
         })
     {
-        let Some(request) = records.get(info.request_record()) else {
-            continue;
-        };
-        for field in &request.fields {
-            if let SceType::Enum(reference) = field.sce_type.present_type() {
-                declarations
-                    .enum_type(&reference.alias)
-                    .map_err(|enum_alias| {
-                        GenerateError::unsupported(format!(
-                            "<invoke id=\"{}\">: the field `{}` of its request holds the enum \
-                         `{enum_alias}`: {lang} has no enum type for it, or the enum document \
-                         the schema imports could not be read",
-                            info.base.invoke_id, field.id
-                        ))
-                    })?;
+        for (record, what) in [
+            (info.request_record(), "request"),
+            (info.result_record(), "completion"),
+        ] {
+            let Some(schema) = records.get(record) else {
+                continue;
+            };
+            for field in &schema.fields {
+                if let SceType::Enum(reference) = field.sce_type.present_type() {
+                    declarations
+                        .enum_type(&reference.alias)
+                        .map_err(|enum_alias| {
+                            GenerateError::unsupported(format!(
+                                "<invoke id=\"{}\">: the field `{}` of its {what} holds the \
+                                 enum `{enum_alias}`: {lang} has no enum type for it, or the \
+                                 enum document the schema imports could not be read",
+                                info.base.invoke_id, field.id
+                            ))
+                        })?;
+                }
             }
         }
     }
@@ -12874,6 +12897,12 @@ pub fn lower(
             named_enums.extend(crossing_enums(value, &records));
         }
     }
+    // Each enum a call of a seam carries, a parameter or a result, is held in the
+    // machine's own type and crosses into the type the seam's unit takes and back
+    // (docs/adr/0170, the amendment for the first seam written above another,
+    // item 1), whether or not a variable of the machine holds it.
+    let seam_enums = crate::forge::seam_call::carried_enums(model);
+    named_enums.extend(seam_enums.iter().cloned());
     for alias in named_enums {
         // A target that declares no type for an enum, and an enum the document holds
         // under no name, declare none here: what they lower is said where they do.
@@ -13116,6 +13145,10 @@ pub fn lower(
         // field of a record entry, which an expression reads into the machine's
         // own type (docs/adr/0108, D6 item 4).
         .chain(map_units.enums.keys().map(String::as_str))
+        // ... and each enum a call of a seam carries, which the call hands the
+        // seam in the type its unit takes and takes back from it (docs/adr/0170,
+        // the amendment for the first seam written above another, item 1).
+        .chain(seam_enums.iter().map(String::as_str))
         .collect();
     for alias in crossed {
         let (Some(model), Some(ty)) = (held_enums.get(alias), target.enum_type(machine, alias))

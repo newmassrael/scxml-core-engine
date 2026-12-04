@@ -23,6 +23,12 @@
 //!   the breach as the start's completion; no invoker is registered for the
 //!   type, no exit cancels the call, and no recording host is written (items 6
 //!   and 9).
+//! - A call carries an enumeration as a parameter and as the result: the
+//!   statechart imports it from the document the seam imports it from, holds it
+//!   in its own type, and the Rust machine crosses a value into the seam's type
+//!   and back; another document of the same name is refused as
+//!   `validation/seam-call` naming both sources (the amendment for the first
+//!   seam written above another, item 1).
 //! - An `<sce:action>` of a statechart that imports a seam calls an operation of
 //!   no result of one, each argument held to its parameter; the Rust machine
 //!   calls it through the host's checked caller, raises the breach on its
@@ -150,10 +156,22 @@ fn actor(action: &str) -> String {
 /// operation of no result, given its one parameter.
 const RELEASE: &str = r#"<sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want"/></sce:action>"#;
 
+/// The documents every case of [`caller`] and [`actor`] is written beside:
+/// [`STOCK`] alone.
+const BESIDE_STOCK: &[(&str, &str)] = &[("stock.scxml", STOCK)];
+
 /// `doc` written as `caller.scxml` beside [`STOCK`], in a directory of its own.
 fn written(doc: &str) -> (TempDir, PathBuf) {
+    written_beside(BESIDE_STOCK, doc)
+}
+
+/// `doc` written as `caller.scxml` beside `siblings`, each a file name and its
+/// text, in a directory of its own.
+fn written_beside(siblings: &[(&str, &str)], doc: &str) -> (TempDir, PathBuf) {
     let dir = tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("stock.scxml"), STOCK).expect("write the seam");
+    for (name, text) in siblings {
+        std::fs::write(dir.path().join(name), text).expect("write a sibling");
+    }
     let path = dir.path().join("caller.scxml");
     std::fs::write(&path, doc).expect("write the caller");
     (dir, path)
@@ -162,7 +180,12 @@ fn written(doc: &str) -> (TempDir, PathBuf) {
 /// `sce-codegen --error-format=json <args...> caller.scxml`, the document beside
 /// the seam: whether it succeeded, and what it said.
 fn run(args: &[&str], doc: &str) -> (bool, String) {
-    let (dir, path) = written(doc);
+    run_beside(BESIDE_STOCK, args, doc)
+}
+
+/// [`run`] of `doc` written beside `siblings` ([`written_beside`]).
+fn run_beside(siblings: &[(&str, &str)], args: &[&str], doc: &str) -> (bool, String) {
+    let (dir, path) = written_beside(siblings, doc);
     let out_dir = dir.path().join("out");
     std::fs::create_dir_all(&out_dir).expect("out dir");
     let output = Command::new(sce_codegen_bin())
@@ -188,7 +211,17 @@ fn generated_rust(doc: &str) -> Result<String, String> {
 
 /// [`generated_rust`] with the further options `options`.
 fn generated_rust_with(options: &[&str], doc: &str) -> Result<String, String> {
-    let (dir, path) = written(doc);
+    generated_rust_beside(BESIDE_STOCK, options, doc)
+}
+
+/// [`generated_rust_with`] of `doc` written beside `siblings`
+/// ([`written_beside`]).
+fn generated_rust_beside(
+    siblings: &[(&str, &str)],
+    options: &[&str],
+    doc: &str,
+) -> Result<String, String> {
+    let (dir, path) = written_beside(siblings, doc);
     let out_dir = dir.path().join("out");
     let output = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
@@ -475,7 +508,7 @@ fn what_a_call_cannot_be_is_refused_on_the_call() {
         (
             r#" type="sce:seam" id="reserve" sce:operation="stock.label""#,
             "",
-            "a call carries bool and the fixed-width integers",
+            "a call carries bool, the fixed-width integers and an enumeration",
         ),
         (
             RESERVE,
@@ -598,5 +631,200 @@ fn a_lowering_for_the_interpreter_refuses_a_seam_by_name() {
             .contains("the interpreter lane does not call a seam"),
         "{}",
         diagnostic.message
+    );
+}
+
+/// The standard library's enumeration of what a transmission did, `sent` or
+/// `dropped`, as a seam and a statechart import it.
+const STD_TX_RESULT: &str = "sce:std/link/tx_result.scxml";
+
+/// An enumeration of the priority a call of [`RELAY`] passes, written beside
+/// it.
+const PRIORITY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="priority" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="low" value="0"/>
+      <sce:variant name="high" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+/// Another document named `tx_result`, of the same variants as the standard
+/// library's, written beside the statechart: an enumeration of the same name
+/// from another source.
+const NAMESAKE_TX_RESULT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="tx_result" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="sent" value="0"/>
+      <sce:variant name="dropped" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+/// A seam whose operations carry enumerations: `send` takes a [`PRIORITY`] and
+/// answers the standard library's `tx_result`, whose `dropped` it declares a
+/// failure; `mark`, an effect, takes a [`PRIORITY`].
+const RELAY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="relay">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="priority.scxml" as="priority"/>
+  <sce:world>
+    <sce:call name="pass" result="enum:tx_result">
+      <sce:param name="level" type="enum:priority"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="send" result="enum:tx_result">
+    <sce:param name="level" type="enum:priority"/>
+    <sce:fails outcome="dropped"/>
+  </sce:operation>
+  <sce:operation name="mark">
+    <sce:param name="level" type="enum:priority"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// The documents every case of [`relay_caller`] is written beside.
+const BESIDE_RELAY: &[(&str, &str)] = &[
+    ("relay.scxml", RELAY),
+    ("priority.scxml", PRIORITY),
+    ("tx_result.scxml", NAMESAKE_TX_RESULT),
+];
+
+/// A `sce-static` statechart that imports [`RELAY`] as `relay`, the enumeration
+/// `tx_result` from `tx_result_src` as `tx` and [`PRIORITY`] as `prio`. It
+/// calls `relay.send`, its `level` given by `level`, and leaves for `sent` or
+/// `dropped` by the variant the completion carries, keeping the result and
+/// marking its priority on the way to `sent`.
+fn relay_caller(tx_result_src: &str, level: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="sending" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="relay.scxml" as="relay"/>
+  <sce:import kind="enum" src="{tx_result_src}" as="tx"/>
+  <sce:import kind="enum" src="priority.scxml" as="prio"/>
+  <datamodel>
+    <data id="level" sce:type="enum:prio" expr="prio.high"/>
+    <data id="last" sce:type="enum:tx" expr="tx.dropped"/>
+  </datamodel>
+  <state id="sending">
+    <invoke type="sce:seam" id="send" sce:operation="relay.send">
+      <param name="level" expr="{level}"/>
+    </invoke>
+    <transition event="done.invoke.send" cond="_event.data.result === tx.sent" target="sent">
+      <assign location="last" expr="_event.data.result"/>
+      <sce:action name="relay.mark" effect="notice"><sce:arg name="level" expr="level"/></sce:action>
+    </transition>
+    <transition event="done.invoke.send" cond="_event.data.result === tx.dropped" target="dropped"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="sent"/>
+  <final id="dropped"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The amendment for the first seam written above another, item 1: a call whose
+/// result is the standard library's `tx_result` is read, its completion's
+/// `_event.data.result` compared with `tx.sent` and `tx.dropped` and kept in a
+/// variable of the enumeration, its argument a value of the statechart's
+/// `prio`, and an action passes a `prio` too. Red if `seam_call::carried`
+/// refuses an enumeration, or types the result by the seam's alias
+/// (`tx_result`), which this document does not import, in place of the
+/// statechart's (`tx`).
+#[test]
+fn a_call_carries_an_enumeration_as_its_result_and_its_parameter() {
+    let (ok, out) = run_beside(
+        BESIDE_RELAY,
+        &["check", "-l", "rust"],
+        &relay_caller(STD_TX_RESULT, "level"),
+    );
+    assert!(ok, "the call of relay.send is read:\n{out}");
+}
+
+/// Item 1: an argument is held to the enumeration its parameter is of, as an
+/// argument of a number is held to its type. Red if the derived request record
+/// types the parameter by no enumeration, or by another.
+#[test]
+fn an_argument_of_another_enumeration_is_refused() {
+    let (ok, out) = run_beside(
+        BESIDE_RELAY,
+        &["check", "-l", "rust"],
+        &relay_caller(STD_TX_RESULT, "tx.sent"),
+    );
+    assert!(
+        !ok,
+        "a variant of tx was taken for a parameter of prio:\n{out}"
+    );
+}
+
+/// Item 1: the Rust machine holds each enumeration a call carries in its own
+/// type: the completion record's `result` is the machine's `tx`, the answer of
+/// the seam crosses back into it, and an argument, of an invocation or of an
+/// action, crosses from the machine's `prio` into the type the enumeration's
+/// own unit declares, which the seam takes, by the two functions the machine
+/// declares for each. Red if the call site passes the machine's value as it is,
+/// which the seam's checked caller does not take, or if either crossing is not
+/// declared.
+#[test]
+fn the_rust_machine_crosses_an_enumeration_into_the_seam_and_back() {
+    let code = generated_rust_beside(BESIDE_RELAY, &[], &relay_caller(STD_TX_RESULT, "level"))
+        .expect("the Rust machine is written");
+    for needle in [
+        "pub result: CallerTxEnum,",
+        "self.actions.relay().send(CallerPrioEnumToDocument(\
+         ::sce_rust_runtime::request_field(&request, \"level\")))",
+        "&CallerSendResult { result: CallerTxEnumFromDocument(result) }.wire()",
+        "match self.actions.relay().mark(CallerPrioEnumToDocument(sce_arg_0))",
+        "fn CallerPrioEnumToDocument(v: CallerPrioEnum) -> priority::Priority {",
+        "fn CallerTxEnumFromDocument(v: tx_result::TxResult) -> CallerTxEnum {",
+        "use super::priority;",
+        "use super::tx_result;",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+}
+
+/// Item 1: the enumeration a call carries is the document the seam imports,
+/// judged by the resolved source, so a statechart that imports another document
+/// of the same name is refused on the call as `validation/seam-call`, the
+/// refusal naming the seam's source and the statechart's. Red if the
+/// enumerations are matched by their name, or by their variants, and not by
+/// the document each import resolves to.
+#[test]
+fn an_enumeration_of_another_document_of_the_same_name_is_refused() {
+    let (ok, out) = run_beside(
+        BESIDE_RELAY,
+        &["check", "-l", "rust"],
+        &relay_caller("tx_result.scxml", "level"),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\""),
+        "another tx_result was taken for the seam's:\n{out}"
+    );
+    for said in [
+        "imports it from, `sce:std/link/tx_result.scxml`",
+        "another document of the name 'tx_result'",
+        "imports 'tx' from `",
+    ] {
+        assert!(out.contains(said), "the refusal says `{said}`:\n{out}");
+    }
+    assert!(
+        !out.contains("imports 'tx' from `sce:std"),
+        "the refusal names the statechart's own source:\n{out}"
     );
 }

@@ -23,7 +23,10 @@
 //!   does not declare, one with no result, a `<param>` of no parameter, given
 //!   twice or missing, and a type a call does not carry. Each is
 //!   `validation/seam-call`; an import of a seam under any data model but
-//!   `sce-static` is `scxml/static-datamodel-rule` (item 1).
+//!   `sce-static` is `scxml/static-datamodel-rule` (item 1). An enumeration
+//!   is carried as the enumeration the statechart imports from the document
+//!   the seam imports it from, judged by the resolved source (the amendment
+//!   for the first seam written above another, item 1).
 //! - **It derives the call's records** (item 4): the request, one field per
 //!   parameter, and the completion, the one field `result`
 //!   ([`SeamCallInvoke::request`], [`SeamCallInvoke::result`]), which the
@@ -51,11 +54,11 @@ use crate::forge::error::{
     ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
 };
 use crate::forge::model::{
-    EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, SceType, SeamModel, SeamOperation,
-    SeamType, SCE_NAMESPACE,
+    EnumModel, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType,
+    SeamModel, SeamOperation, SeamType, SCE_NAMESPACE,
 };
 use crate::forge::standard_host::HostLane;
-use crate::forge::value_type::{ScopedRecord, ValueType};
+use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::generator::Language;
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
 use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
@@ -93,6 +96,81 @@ pub struct ImportedSeam {
     pub seam: SeamModel,
     /// The line of the `<sce:import>`.
     pub line: Option<u32>,
+    /// The enumerations the seam imports, by the alias the seam imports each
+    /// under, each with the document it is and the statechart's import of that
+    /// document ([`CallEnum`]).
+    pub enums: BTreeMap<String, CallEnum>,
+}
+
+/// An enumeration a seam imports, as a call of the seam carries a value of it
+/// (docs/adr/0170, the amendment for the first seam written above another,
+/// item 1): the statechart imports the enumeration from the document the seam
+/// imports it from, judged by the resolved source, and holds a value of it by
+/// the alias of its own import.
+#[derive(Debug, Clone)]
+pub struct CallEnum {
+    /// The document the seam imports, as every import of it spells it
+    /// (`crate::forge::stdlib::identity`).
+    pub source: String,
+    /// The enumeration.
+    pub model: EnumModel,
+    /// The alias the statechart imports the same document under; `None` when
+    /// it imports none.
+    pub caller_alias: Option<String>,
+    /// The alias and the source of an enumeration the statechart imports from
+    /// another document of the enumeration's name, when it imports none from
+    /// the seam's own: what a refusal names beside the seam's source.
+    pub namesake: Option<(String, String)>,
+}
+
+impl ImportedSeam {
+    /// The type a call carries a value of the seam's enumeration `alias` in:
+    /// the enumeration the statechart imports from the same document, by the
+    /// alias of the statechart's import. Why a call carries none, as a refusal
+    /// ends, when the statechart imports no such document, imports another of
+    /// the same name, or the enumeration is open.
+    fn call_enum(&self, alias: &str) -> Result<SceType, String> {
+        let Some(held) = self.enums.get(alias) else {
+            return Err(format!(
+                "the seam '{}' reads no enumeration '{alias}'",
+                self.seam.name
+            ));
+        };
+        let source = &held.source;
+        let Some(caller_alias) = &held.caller_alias else {
+            return Err(match &held.namesake {
+                Some((other_alias, other_source)) => format!(
+                    "a call carries an enumeration this document imports from the document the \
+                     seam imports it from, `{source}`, and this document imports '{other_alias}' \
+                     from `{other_source}`, another document of the name '{}': import \
+                     <sce:import kind=\"enum\" src=\"{source}\" as=\"...\"/> in its place",
+                    held.model.name
+                ),
+                None => format!(
+                    "a call carries an enumeration this document imports from the document the \
+                     seam imports it from, `{source}`, which this document does not import: \
+                     declare <sce:import kind=\"enum\" src=\"{source}\" as=\"...\"/>"
+                ),
+            });
+        };
+        if !held.model.strict_variants {
+            return Err(format!(
+                "the enumeration of `{source}` is open (sce:strict-variants=\"false\"), and a \
+                 machine holds a declared variant and nothing else"
+            ));
+        }
+        Ok(SceType::Enum(crate::forge::model::EnumRef {
+            alias: caller_alias.clone(),
+        }))
+    }
+
+    /// The enumeration the statechart holds as `caller_alias`, when the seam
+    /// imports it.
+    fn held_enum(&self, caller_alias: &str) -> Option<&CallEnum> {
+        self.enums
+            .values()
+            .find(|held| held.caller_alias.as_deref() == Some(caller_alias))
+    }
 }
 
 /// What `<invoke type="sce:seam" sce:operation="<alias>.<operation>">` names,
@@ -344,13 +422,15 @@ struct Derived {
     records: Vec<(String, EventSchemaModel, ScopedRecord)>,
 }
 
-/// The seams `model` imports, by alias, each read and checked.
+/// The seams `model` imports, by alias, each read and checked, with the
+/// enumerations each imports held to the statechart's own imports of them.
 fn read_imports(
     model: &SCXMLModel,
     base_dir: &Path,
     diag_label: &str,
 ) -> Result<BTreeMap<String, ImportedSeam>, Located<ForgeError>> {
     let mut seams = BTreeMap::new();
+    let callers = caller_enums(model, base_dir);
     for import in model
         .forge_imports
         .iter()
@@ -385,11 +465,9 @@ fn read_imports(
         })?;
         // A defect of the seam is reported at the seam, in its own words, as its
         // own check reports it.
-        crate::forge::seam::check(
-            &parsed,
-            source.path.parent().unwrap_or(base_dir),
-            source.label().diagnostic_label,
-        )?;
+        let seam_dir = source.path.parent().unwrap_or(base_dir);
+        crate::forge::seam::check(&parsed, seam_dir, source.label().diagnostic_label)?;
+        let enums = seam_enums(&parsed, seam_dir, &callers);
         let actual = parsed.document.kind().to_string();
         let ForgeDocument::Seam(seam) = parsed.document else {
             return Err(at_the_import(
@@ -407,22 +485,108 @@ fn read_imports(
                 alias: import.alias.clone(),
                 seam,
                 line: import.line,
+                enums,
             },
         );
     }
     Ok(seams)
 }
 
-/// The type a call carries a value of `ty` in: `bool` and the fixed-width
-/// integers (item 3); `None` for every other type.
-pub fn carried(ty: &SeamType) -> Option<SceType> {
-    match ty.value()? {
-        ValueType::Scalar(scalar)
+/// An enumeration a statechart imports, as the enumeration of a call is judged
+/// against it: the alias it is imported under, the document it resolves to
+/// ([`source_of`]), and the name that document gives itself, `None` for an
+/// import that names no readable enumeration (the import's own reading refuses
+/// it).
+struct CallerEnum {
+    alias: String,
+    source: String,
+    name: Option<String>,
+}
+
+/// The enumerations `model` imports, written relative to `base_dir`.
+fn caller_enums(model: &SCXMLModel, base_dir: &Path) -> Vec<CallerEnum> {
+    model
+        .forge_imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Enum)
+        .map(|import| CallerEnum {
+            alias: import.alias.clone(),
+            source: source_of(base_dir, &import.src),
+            name: match crate::forge::import_source::parse_quietly(base_dir, import)
+                .map(|parsed| parsed.document)
+            {
+                Some(ForgeDocument::Enum(enumeration)) => Some(enumeration.name),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// The document `src`, written in a document of the directory `dir`, resolves
+/// to, spelled once however an import names it
+/// (`crate::forge::stdlib::identity`): what two imports of one enumeration are
+/// judged the same by.
+fn source_of(dir: &Path, src: &str) -> String {
+    crate::forge::stdlib::identity(&crate::forge::stdlib::resolve(dir, src))
+}
+
+/// The enumerations the seam `parsed`, read from `seam_dir`, imports, by the
+/// alias it imports each under, each held to `callers`, the statechart's imports
+/// of enumerations: the import of the same document, and otherwise one of
+/// another document of the same name. An import that names no readable
+/// enumeration is left out, the seam's own check's to refuse.
+fn seam_enums(
+    parsed: &ParsedForge,
+    seam_dir: &Path,
+    callers: &[CallerEnum],
+) -> BTreeMap<String, CallEnum> {
+    parsed
+        .imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Enum)
+        .filter_map(|import| {
+            let parsed_enum = crate::forge::import_source::parse_quietly(seam_dir, import)?;
+            let ForgeDocument::Enum(model) = parsed_enum.document else {
+                return None;
+            };
+            let source = source_of(seam_dir, &import.src);
+            let caller_alias = callers
+                .iter()
+                .find(|caller| caller.source == source)
+                .map(|caller| caller.alias.clone());
+            let namesake = callers
+                .iter()
+                .find(|caller| caller.name.as_deref() == Some(model.name.as_str()))
+                .filter(|_| caller_alias.is_none())
+                .map(|caller| (caller.alias.clone(), caller.source.clone()));
+            Some((
+                import.alias.clone(),
+                CallEnum {
+                    source,
+                    model,
+                    caller_alias,
+                    namesake,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The type a call of the seam `imported` carries a value of `ty` in: `bool`
+/// and the fixed-width integers as they are (item 3), and an enumeration as the
+/// enumeration the statechart imports from the document the seam imports it
+/// from, by the alias of the statechart's import (the amendment for the first
+/// seam written above another, item 1). Why a call carries no value of `ty`, as
+/// a refusal of one ends, for every other type.
+pub(crate) fn carried(ty: &SeamType, imported: &ImportedSeam) -> Result<SceType, String> {
+    match ty.value() {
+        Some(ValueType::Scalar(SceType::Enum(reference))) => imported.call_enum(&reference.alias),
+        Some(ValueType::Scalar(scalar))
             if matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some() =>
         {
-            Some(scalar.clone())
+            Ok(scalar.clone())
         }
-        _ => None,
+        _ => Err(CARRIED.to_string()),
     }
 }
 
@@ -439,8 +603,8 @@ fn written_type(ty: &SeamType) -> String {
 
 /// Why a call does not carry a value of a type it does not, as each refusal of
 /// one ends.
-const CARRIED: &str = "a call carries bool and the fixed-width integers: a handle is the \
-                       world's alone, and a byte string, a fixed array and an enumeration join \
+const CARRIED: &str = "a call carries bool, the fixed-width integers and an enumeration: a \
+                       handle is the world's alone, and a byte string and a fixed array join \
                        with the records and texts the first seam that needs them brings";
 
 /// An operation of a seam a statechart imports, as a call of it names it
@@ -496,10 +660,10 @@ pub(crate) fn called<'m>(
             ),
         });
     };
-    let params = signature(found).map_err(|(name, ty)| Unfit {
+    let params = signature(found, imported).map_err(|(name, ty, why)| Unfit {
         observed: written.clone(),
         detail: format!(
-            "the parameter '{name}' of '{}' is `{ty}`, and {CARRIED}",
+            "the parameter '{name}' of '{}' is `{ty}`, and {why}",
             found.name
         ),
     })?;
@@ -610,12 +774,12 @@ fn judge(
             ),
         ));
     };
-    let result_type = carried(result).ok_or_else(|| {
+    let result_type = carried(result, found.imported).map_err(|why| {
         refuse(
             at_operation,
             &written,
             format!(
-                "the result of '{}' is `{}`, and {CARRIED}",
+                "the result of '{}' is `{}`, and {why}",
                 operation.name,
                 written_type(result)
             ),
@@ -667,6 +831,7 @@ fn judge(
             format!("sce.seam.request.{invoke_id}"),
             format!("sce:seam-request#{invoke_id}"),
             fields,
+            record_scope(found.imported, params.iter().map(|(_, ty)| ty)),
         ));
     }
     records.push(record(
@@ -678,6 +843,7 @@ fn judge(
             RESULT_FIELD.to_string(),
             ValueType::Scalar(result_type.clone()),
         )],
+        record_scope(found.imported, [&result_type]),
     ));
     Ok(Derived {
         invoke_id: invoke_id.clone(),
@@ -696,28 +862,57 @@ fn judge(
     })
 }
 
-/// The parameters of `operation`, each in the type a call carries it in; the
-/// first that a call does not carry, with its type as written, otherwise.
-pub fn signature(operation: &SeamOperation) -> Result<Vec<(String, SceType)>, (String, String)> {
+/// The parameters of `operation`, an operation of the seam `imported`, each in
+/// the type a call carries it in ([`carried`]); the first that a call does not
+/// carry otherwise, with its type as written and why.
+fn signature(
+    operation: &SeamOperation,
+    imported: &ImportedSeam,
+) -> Result<Vec<(String, SceType)>, (String, String, String)> {
     operation
         .params
         .iter()
         .map(|param| {
-            carried(&param.sce_type)
+            carried(&param.sce_type, imported)
                 .map(|ty| (param.name.clone(), ty))
-                .ok_or_else(|| (param.name.clone(), written_type(&param.sce_type)))
+                .map_err(|why| (param.name.clone(), written_type(&param.sce_type), why))
         })
         .collect()
 }
 
-/// A record the build derives for a call, `fields` its fields: the schema the
-/// typed paths read it by and its scoped description, under `alias`.
+/// The scope a record the build derives for a call of the seam `imported`
+/// names the types of its fields, `types`, in: each enumeration a field holds,
+/// by the alias the statechart imports it under, which is the alias the field
+/// is typed by ([`carried`]).
+fn record_scope<'t>(
+    imported: &ImportedSeam,
+    types: impl IntoIterator<Item = &'t SceType>,
+) -> TypeScope {
+    let mut scope = TypeScope::default();
+    for ty in types {
+        let SceType::Enum(reference) = ty else {
+            continue;
+        };
+        if let Some(held) = imported.held_enum(&reference.alias) {
+            scope.enums.insert(
+                reference.alias.clone(),
+                crate::forge::import_source::scoped_enum(&held.model),
+            );
+        }
+    }
+    scope
+}
+
+/// A record the build derives for a call, `fields` its fields and `scope` the
+/// scope it names their types in: the schema the typed paths read it by and its
+/// scoped description, under `alias`.
 fn record(
     alias: &str,
     name: String,
     event_name: String,
     identity: String,
     fields: Vec<(String, ValueType)>,
+    scope: TypeScope,
 ) -> (String, EventSchemaModel, ScopedRecord) {
     let schema = EventSchemaModel {
         name: name.clone(),
@@ -735,7 +930,7 @@ fn record(
         identity,
         name,
         fields,
-        scope: Default::default(),
+        scope,
         added: Default::default(),
         lineage: Default::default(),
     };
@@ -812,14 +1007,74 @@ pub(crate) fn rust_breach(seam: &SeamModel, fault: &str) -> String {
     )
 }
 
+/// The two functions a value of `ty`, as the Rust machine `machine` holds it,
+/// crosses through into the type the seam's unit takes it in and back, for an
+/// enumeration (the amendment for the first seam written above another, item
+/// 1): the machine holds a value of an enumeration in a type of its own, and the
+/// seam's unit in the one the enumeration's document declares, and the static
+/// lowering declares the two functions for every enumeration a call of a seam
+/// carries ([`carried_enums`]). `None` for a type both hold alike.
+fn rust_enum_crossing(machine: &str, ty: &SceType) -> Option<(String, String)> {
+    match ty {
+        SceType::Enum(reference) => Some(crate::forge::static_lowering::rust_enum_crossing(
+            machine,
+            &reference.alias,
+        )),
+        _ => None,
+    }
+}
+
+/// The aliases of the enumerations a call of a seam `model` makes carries, as
+/// the statechart imports each: a parameter or the result of each invocation
+/// that calls one, and a parameter of each operation of no result an action may
+/// call. The machine declares its own type for each and the two functions a
+/// value crosses into the seam's type and back by ([`rust_enum_crossing`]).
+pub(crate) fn carried_enums(model: &SCXMLModel) -> BTreeSet<String> {
+    fn note(carried: &mut BTreeSet<String>, ty: &SceType) {
+        if let SceType::Enum(reference) = ty {
+            carried.insert(reference.alias.clone());
+        }
+    }
+    let mut carried = BTreeSet::new();
+    for call in crate::forge::standard_host::host_invokes(model)
+        .filter_map(|info| info.seam_call.as_deref())
+    {
+        for (_, ty) in &call.params {
+            note(&mut carried, ty);
+        }
+        if let Some(ty) = &call.result_type {
+            note(&mut carried, ty);
+        }
+    }
+    for imported in model.imported_seams.values() {
+        for operation in imported
+            .seam
+            .operations
+            .iter()
+            .filter(|operation| operation.result.is_none())
+        {
+            let Ok(found) = called(&model.imported_seams, &imported.alias, &operation.name) else {
+                continue;
+            };
+            for (_, ty) in &found.params {
+                note(&mut carried, ty);
+            }
+        }
+    }
+    carried
+}
+
 /// What the Rust start site of each call of a seam `model` makes writes
 /// (items 4 to 6), by the invocation's id: `written`, the operation as
 /// `sce:operation` names it; `accessor` and `method`, the accessor of
 /// `<Machine>Seams` and the method of `<Seam>Calls` the call goes through;
 /// `args`, each parameter read back from the request the start site held to
-/// the derived request record, in the operation's order; `result_type`, the
-/// completion record, whose `wire` the result is delivered as; and `breach`,
-/// the breach a fault named `fault` raises ([`rust_breach`]).
+/// the derived request record, in the operation's order, a value of an
+/// enumeration crossed into the seam's type; `result_type`, the completion
+/// record, whose `wire` the result is delivered as, and `result_field`, its one
+/// field as the record is built of `result`, the answer the start site binds,
+/// crossed back into the machine's type; and `breach`, the breach a fault
+/// named `fault` raises ([`rust_breach`]).
 pub(crate) fn rust_call_sites(
     model: &SCXMLModel,
     machine_name: &str,
@@ -831,9 +1086,23 @@ pub(crate) fn rust_call_sites(
             let args = call
                 .params
                 .iter()
-                .map(|(name, _)| format!("::sce_rust_runtime::request_field(&request, {name:?})"))
+                .map(|(name, ty)| {
+                    let read = format!("::sce_rust_runtime::request_field(&request, {name:?})");
+                    match rust_enum_crossing(machine_name, ty) {
+                        Some((into_seam, _)) => format!("{into_seam}({read})"),
+                        None => read,
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
+            let result_field = match call
+                .result_type
+                .as_ref()
+                .and_then(|ty| rust_enum_crossing(machine_name, ty))
+            {
+                Some((_, from_seam)) => format!("{RESULT_FIELD}: {from_seam}(result)"),
+                None => RESULT_FIELD.to_string(),
+            };
             Some((
                 info.base.invoke_id.clone(),
                 serde_json::json!({
@@ -846,6 +1115,7 @@ pub(crate) fn rust_call_sites(
                         &info.base.field_suffix,
                         "Result",
                     ),
+                    "result_field": result_field,
                     "breach": rust_breach(&imported.seam, "fault"),
                 }),
             ))
@@ -863,15 +1133,23 @@ pub(crate) struct RustSeamAct {
     /// The operation's parameters, each in the type a call carries it in, in
     /// the order the seam declares them, which is the order they are passed in.
     pub params: Vec<(String, SceType)>,
+    /// For each parameter, in the order of [`Self::params`], the function a
+    /// value the machine holds crosses through into the type the seam takes
+    /// it in ([`rust_enum_crossing`]); `None` for one the two hold alike.
+    pub into_seam: Vec<Option<String>>,
     /// The breach a fault named `fault` raises ([`rust_breach`]).
     pub breach: String,
 }
 
 /// The Rust call site of every operation of no result of each seam `model`
-/// imports, by the name an `<sce:action>` calls it by, `<alias>.<operation>`
-/// (item 8). An operation a call cannot carry is left out: an action that names
-/// it was refused where it is judged ([`called`]).
-pub(crate) fn rust_act_sites(model: &SCXMLModel) -> BTreeMap<String, RustSeamAct> {
+/// imports, in the machine `machine_name`, by the name an `<sce:action>` calls
+/// it by, `<alias>.<operation>` (item 8). An operation a call cannot carry is
+/// left out: an action that names it was refused where it is judged
+/// ([`called`]).
+pub(crate) fn rust_act_sites(
+    model: &SCXMLModel,
+    machine_name: &str,
+) -> BTreeMap<String, RustSeamAct> {
     let mut sites = BTreeMap::new();
     for imported in model.imported_seams.values() {
         for operation in imported
@@ -891,6 +1169,13 @@ pub(crate) fn rust_act_sites(model: &SCXMLModel) -> BTreeMap<String, RustSeamAct
                         rust_accessor(&imported.alias),
                         crate::filters::to_snake_case(operation.name.clone())
                     ),
+                    into_seam: found
+                        .params
+                        .iter()
+                        .map(|(_, ty)| {
+                            rust_enum_crossing(machine_name, ty).map(|(into_seam, _)| into_seam)
+                        })
+                        .collect(),
                     params: found.params,
                     breach: rust_breach(&imported.seam, "fault"),
                 },
@@ -991,5 +1276,122 @@ fn import_location(import: &ForgeImport, file: String) -> SourceLocation {
         file,
         line: import.line,
         col: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::model::{EnumRef, SeamWorld};
+    use crate::forge::value_type::Bound;
+
+    /// Where the seam of [`seam_importing`] imports its enumeration from.
+    const SEAM_SOURCE: &str = "sce:std/link/tx_result.scxml";
+
+    /// A seam that imports the enumeration `tx_result` from [`SEAM_SOURCE`],
+    /// closed as `strict` says, which the statechart imports as `caller_alias`
+    /// or, from another document of its name, as `namesake` names.
+    fn seam_importing(
+        caller_alias: Option<&str>,
+        namesake: Option<(&str, &str)>,
+        strict: bool,
+    ) -> ImportedSeam {
+        ImportedSeam {
+            alias: "link".to_string(),
+            seam: SeamModel {
+                name: "link_tx".to_string(),
+                world: SeamWorld::default(),
+                state: Vec::new(),
+                init: None,
+                operations: Vec::new(),
+                source_location: None,
+            },
+            line: None,
+            enums: BTreeMap::from([(
+                "tx_result".to_string(),
+                CallEnum {
+                    source: SEAM_SOURCE.to_string(),
+                    model: EnumModel {
+                        name: "tx_result".to_string(),
+                        underlying_type: SceType::Uint8,
+                        variants: Vec::new(),
+                        strict_variants: strict,
+                        revision: None,
+                        source_location: None,
+                    },
+                    caller_alias: caller_alias.map(str::to_string),
+                    namesake: namesake
+                        .map(|(alias, source)| (alias.to_string(), source.to_string())),
+                },
+            )]),
+        }
+    }
+
+    /// The seam's type `enum:tx_result`.
+    fn tx_result() -> SeamType {
+        SeamType::Value(ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: "tx_result".to_string(),
+        })))
+    }
+
+    /// An enumeration is carried as the statechart's import of the same
+    /// document names it, not as the seam's. Red if `ImportedSeam::call_enum`
+    /// answers the seam's alias.
+    #[test]
+    fn an_enumeration_is_carried_by_the_alias_the_statechart_imports_it_under() {
+        let answered = carried(&tx_result(), &seam_importing(Some("tx"), None, true));
+        assert!(
+            matches!(&answered, Ok(SceType::Enum(reference)) if reference.alias == "tx"),
+            "{answered:?}"
+        );
+    }
+
+    /// Another document of the enumeration's name is refused, naming both
+    /// sources. Red if the refusal is dropped or names one source.
+    #[test]
+    fn another_document_of_the_same_name_is_refused_naming_both_sources() {
+        let why = carried(
+            &tx_result(),
+            &seam_importing(None, Some(("tx", "/elsewhere/tx_result.scxml")), true),
+        )
+        .expect_err("another document of the same name was carried");
+        assert!(
+            why.contains(SEAM_SOURCE) && why.contains("/elsewhere/tx_result.scxml"),
+            "{why}"
+        );
+    }
+
+    /// An enumeration the statechart does not import is refused, saying which
+    /// document to import. Red if it is carried under the seam's alias.
+    #[test]
+    fn an_enumeration_the_statechart_does_not_import_is_refused() {
+        let why = carried(&tx_result(), &seam_importing(None, None, true))
+            .expect_err("an enumeration the statechart does not import was carried");
+        assert!(
+            why.contains("which this document does not import") && why.contains(SEAM_SOURCE),
+            "{why}"
+        );
+    }
+
+    /// An open enumeration holds values no variant names, which a machine does
+    /// not hold. Red if `call_enum` stops asking `strict_variants`.
+    #[test]
+    fn an_open_enumeration_is_refused() {
+        let why = carried(&tx_result(), &seam_importing(Some("tx"), None, false))
+            .expect_err("an open enumeration was carried");
+        assert!(why.contains("is open"), "{why}");
+    }
+
+    /// A truth value and a fixed-width integer are carried as they are, and a
+    /// byte string is not. Red if a type joins or leaves the set item 3 names.
+    #[test]
+    fn a_truth_value_and_an_integer_are_carried_and_a_byte_string_is_not() {
+        let seam = seam_importing(None, None, true);
+        for scalar in [SceType::Bool, SceType::Uint16, SceType::Int64] {
+            let ty = SeamType::Value(ValueType::Scalar(scalar.clone()));
+            assert_eq!(carried(&ty, &seam), Ok(scalar));
+        }
+        let bytes = SeamType::Value(ValueType::Bytes { max: Bound::of(8) });
+        assert_eq!(carried(&bytes, &seam), Err(CARRIED.to_string()));
     }
 }
