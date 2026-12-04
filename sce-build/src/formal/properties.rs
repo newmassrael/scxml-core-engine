@@ -2418,6 +2418,35 @@ mod tests {
         );
     }
 
+    /// docs/adr/0156, D17: the counter the properties judge holds within
+    /// `integer-range`, a `uint32` that counts past TLC's integers, is
+    /// written with its addition checked at its width and its properties with
+    /// the cut, and writes no literal TLC cannot hold, so TLC runs it. Turns
+    /// red if the counter's model is refused, its addition is written
+    /// unchecked, its properties lack `WithinIntegerRange`, or its start is
+    /// a literal past TLC's integers.
+    #[test]
+    fn the_counter_past_tlcs_integers_is_written_with_its_cut() {
+        let written = write(
+            &read(
+                &fixture("static_counter_properties.scxml"),
+                &fixture("static_counter_exploration.scxml"),
+            )
+            .expect("the documents"),
+        )
+        .expect("a module");
+        assert!(written.cuts());
+        assert_eq!(written.most, 3);
+        assert_eq!(written.machine.tables.past_tlc, Vec::<i128>::new());
+        let model = format!("{}{}", written.machine.text, written.machine.flat);
+        assert!(model.contains("Add(\"uint32\", data.count, 1)"), "{model}");
+        assert!(
+            written.text.contains("WithinIntegerRange == ~CutHere\n"),
+            "{}",
+            written.text
+        );
+    }
+
     /// docs/adr/0115, D15: a machine written against a feature model is
     /// judged only as a variant its exploration names, and a feature its
     /// model does not declare names none. Turns red if an exploration that

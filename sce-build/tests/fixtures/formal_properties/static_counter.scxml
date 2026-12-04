@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a uint32 counter that counts past 2^31 - 1, the
+     largest integer TLC holds. It starts one below that integer and each
+     `tick` adds one, so the second `tick` computes a value TLC cannot hold:
+     TLC's search withholds the step that would take it, which is no failure,
+     so the counter never fails. Every lane counts on to the width's limit,
+     where the addition fails and `failed` is entered. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="static_counter" initial="counting">
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="2147483646"/>
+  </datamodel>
+  <state id="counting">
+    <transition event="tick" type="internal">
+      <assign location="count" expr="count + 1"/>
+    </transition>
+    <transition event="error.execution" target="failed"/>
+  </state>
+  <final id="failed"/>
+</scxml>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the counter searched with at most three `tick`s from
+     outside: the first brings it to 2^31 - 1, the second would pass it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="static_counter_exploration">
+  <sce:machine src="static_counter.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="tick"/>
+  </sce:outside>
+</scxml>
