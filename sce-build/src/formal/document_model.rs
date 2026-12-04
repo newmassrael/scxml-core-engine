@@ -5491,7 +5491,7 @@ mod tests {
             "DocData0 == [Var1 |-> 0]",
             "DocGuard(cond, data, event, conf) ==\n    CASE cond = \"Var1 == 1\" -> Holds(data.Var1 = 1)\n",
             "\n      [] OTHER -> Holds(FALSE)\n",
-            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<Variant(\"Ev_timeout\", UNIT)>>, <<>>)",
+            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<Variant(\"Delay\", [event |-> Variant(\"Ev_timeout\", UNIT), id |-> Absent])>>, <<>>)",
             "block = \"onentry s0\" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)",
             "block = \"onentry s011\" -> Effect(data, <<Variant(\"Ev_entering_2es011\", UNIT)>>, <<>>, <<>>, <<>>)",
             "\n      [] OTHER -> Unchanged(data)\n",
@@ -6233,13 +6233,12 @@ mod tests {
     /// An input (docs/adr/0172, D1) and the turn's instant (D3) are declared
     /// only in a `sce-static` document, and each is what a model chooses as
     /// each turn opens (D6), a choice no translation writes yet: each is named
-    /// at the input's `<data>` and at every read of either, and the
-    /// `delayexpr` of the lease is refused as a part of its `<send>`. The
-    /// document is valid as a file is. Turns red if an input is refused as a
-    /// `<data>` with no value, its read as a name the document does not
-    /// declare, or `_x.now_ms` as a member of an object, and if `_x.now_ms` is
-    /// read as the turn's instant in a document whose data model has no such
-    /// instant.
+    /// at the input's `<data>` and at every read of either, the reads of the
+    /// lease's `delayexpr` among them. The document is valid as a file is.
+    /// Turns red if an input is refused as a `<data>` with no value, its read
+    /// as a name the document does not declare, or `_x.now_ms` as a member of
+    /// an object, and if `_x.now_ms` is read as the turn's instant in a
+    /// document whose data model has no such instant.
     #[test]
     fn an_input_and_the_turns_instant_are_named_where_the_model_refuses_them() {
         let found = refused(&static_file("static_lease.scxml"), Options::default());
@@ -6252,12 +6251,8 @@ mod tests {
             format!("transition 1 of state `open`: `_x.now_ms`: `_x.now_ms` is {INSTANT}"),
             format!("transition 2 of state `open`: `heard_ms`: `heard_ms` is an input, {INPUT}"),
             format!(
-                "the <onentry> of state `open`: {}",
-                Construct::Send("a delayexpr")
-            ),
-            format!(
-                "transition 0 of state `open`: {}",
-                Construct::Send("a delayexpr")
+                "the <onentry> of state `open`: `(heard_ms + lease_ms - _x.now_ms)`: `heard_ms` \
+                 is an input, {INPUT}"
             ),
         ] {
             assert!(
@@ -7507,8 +7502,9 @@ mod tests {
     /// docs/adr/0156, D17: a value of a kind the model holds no form of yet,
     /// and a binary floating number, are refused where they are declared, by
     /// name; a text is held, and what is computed of texts that has no form
-    /// yet, a concatenation, is refused by what it is. Turns red if one is
-    /// let through, refused as another kind, or a text is refused as a kind.
+    /// yet, a concatenation assigned to one, is refused by what it is. Turns
+    /// red if one is let through, refused as another kind, or a text is
+    /// refused as a kind.
     #[test]
     fn a_kind_without_a_form_is_refused_by_its_name() {
         let mut found = refusals(
@@ -7517,21 +7513,24 @@ mod tests {
                 <datamodel>
                     <data id="r" sce:type="float64" expr="1.5"/>
                     <data id="t" sce:type="string[8]" expr="''"/>
-                    <data id="u" sce:type="string[16]" expr="t + 'x'"/>
+                    <data id="u" sce:type="string[16]" expr="''"/>
                     <data id="l" sce:type="list&lt;uint8&gt;[2]"/>
                     <data id="m" sce:type="map&lt;uint32, int32&gt;[2]"/>
                 </datamodel>
-                <state id="a"/>
+                <state id="a">
+                    <transition event="go" type="internal">
+                        <assign location="u" expr="t + 'x'"/>
+                    </transition>
+                </state>
             </scxml>"#,
             Options::default(),
         );
         found.sort();
         let mut expected = [
             format!("the <data> `r`: {}", Construct::Real),
-            format!(
-                "the <data> `u`: `t + 'x'`: a concatenation of texts, whose form \
-                 (docs/adr/0156, D17) no translation writes yet"
-            ),
+            "transition 0 of state `a`: `t + 'x'`: a concatenation of texts, whose form \
+             (docs/adr/0156, D17) no translation writes yet"
+                .to_string(),
             format!("the <data> `l`: {}", no_form("a list")),
             format!("the <data> `m`: {}", no_form("a map")),
         ];
@@ -7664,8 +7663,8 @@ mod tests {
     /// a text that is no CSS2 time, raises error.execution and sends nothing;
     /// a `sendidexpr` that fails raises it and cancels nothing. Turns red if
     /// either is computed as though it cannot fail, a delay is not checked as
-    /// a time, or the failure raises another event or none where the document
-    /// takes error.execution.
+    /// a time, or the failure raises another event or none where the
+    /// document's events hold error.execution.
     #[test]
     fn a_delay_or_an_id_that_fails_raises_error_execution() {
         let error = "<<Variant(\"Ev_error_2eexecution\", UNIT)>>";
@@ -7682,13 +7681,17 @@ mod tests {
         ] {
             assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
+        // A `<send>` puts error.execution among the document's events whether
+        // or not a transition takes it, as every lane raises it for one.
         let untaken = FAILING.replace(
             r#"<transition event="error.execution" type="internal"/>"#,
             "",
         );
         let text = written(&untaken, Options::default());
-        assert!(text.contains("ELSE Failed(data, <<>>)), <<>>)"), "{text}");
-        assert!(!text.contains("Ev_error_2eexecution"), "{text}");
+        assert!(
+            text.contains(&format!("ELSE Failed(data, {error})), {error})")),
+            "{text}"
+        );
     }
 
     /// docs/adr/0156, D17: a `delayexpr` that joins a count to its unit is
