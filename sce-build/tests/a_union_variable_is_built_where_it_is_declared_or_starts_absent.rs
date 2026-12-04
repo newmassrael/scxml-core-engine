@@ -429,7 +429,9 @@ fn a_field_of_a_union_variable_is_written_where_its_case_is_proven() {
 
 /// Pinned by `Judge::union_assign` and `whole_union_copy`: a union variable
 /// takes another value of its union whole, and `null` only where it may be
-/// absent; nothing in an expression makes a union.
+/// absent; nothing in an expression makes a union. Rust copies a whole value
+/// into a place that holds one by `clone_from`, which reuses what the place
+/// holds, and wraps it in `Some` where the place is optional.
 #[test]
 fn a_union_variable_is_put_whole_from_a_value_of_its_union() {
     let whole = format!("{CIRCLE}\n{DOT}\n{LAST}");
@@ -440,7 +442,7 @@ fn a_union_variable_is_put_whole_from_a_value_of_its_union() {
       <assign location="last" expr="null"/>"#,
     ));
     for line in [
-        "self.mark = self.shape.clone();",
+        "self.mark.clone_from(&self.shape);",
         "self.last = Some(self.shape.clone());",
         "self.last = None;",
     ] {
