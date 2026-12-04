@@ -80,14 +80,16 @@ fn every_path_of_the_turnstile_is_the_run_of_every_lane() {
 /// The model of a document of the fixtures, written under one label and one
 /// module name so two documents' models compare by what they say: a machine
 /// is named by its file's stem, and the altered turnstile's file is its own.
+/// Both modules are read, since the flat one holds the document's tables
+/// (docs/adr/0156, D17): a transition taken out moves only that one.
 fn model_of(model: &sce_build::model::SCXMLModel) -> String {
     let options = document_model::Options {
         module: Some("turnstile"),
         ..document_model::Options::default()
     };
-    document_model::write(model, "turnstile.scxml", options)
-        .unwrap_or_else(|e| panic!("the turnstile's model is written: {e}"))
-        .text
+    let written = document_model::write(model, "turnstile.scxml", options)
+        .unwrap_or_else(|e| panic!("the turnstile's model is written: {e}"));
+    format!("{}\n{}", written.text, written.flat)
 }
 
 /// docs/adr/0156, D16: the altered turnstile the Rust lane replays the paths
