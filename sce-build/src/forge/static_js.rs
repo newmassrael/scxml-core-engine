@@ -1674,9 +1674,11 @@ impl StaticTarget for JsTarget {
         Some(value.to_string())
     }
     // A text is a string of UTF-16 units there, so the library writes the text
-    // of its UTF-8 bytes, one character to a byte, which is what crosses.
+    // of its UTF-8 bytes, one character to a byte, which is what crosses, as a
+    // field of bytes written from a text holds it.
     fn wire_text_bytes(&self, value: &str) -> Option<String> {
-        Some(format!("{RUNTIME_GLOBAL}.textBytes({value})"))
+        let function = crate::forge::expr::text_bytes_function(ExprTarget::Js)?;
+        self.wire_bytes(&format!("{function}({value})"))
     }
     // An enum value is already the name its enum declares: a variant lowers to
     // that string, and a variable holds it.

@@ -727,10 +727,12 @@ fn a_byte_string_starts_at_printable_ascii_that_fits_its_bound() {
 }
 
 #[test]
-fn a_string_stands_for_bytes_only_as_a_printable_ascii_literal() {
-    // `slot_admits` lets a string through where bytes are declared, which a payload
-    // field relies on; held by a variable, a text is no byte string on any backend,
-    // so only the literal every engine spells the same bytes for stands for them.
+fn a_text_stands_for_bytes_as_its_utf8_in_every_language() {
+    // A text stands where bytes are declared, as the bytes of its UTF-8
+    // (SCE_FORGE.md §3.4, "Typing convention"): a literal of printable ASCII as
+    // the constant of its bytes, and a variable's text, a join, a literal past
+    // ASCII and either arm of a conditional as the bytes the language's text
+    // holds, which every language writes into the byte string's place.
     let assigning = |value: &str| {
         format!(
             r##"<?xml version="1.0"?>
@@ -750,26 +752,19 @@ fn a_string_stands_for_bytes_only_as_a_printable_ascii_literal() {
         )
     };
     for lang in bytes_languages() {
-        for (value, stands) in [
-            ("'xy'", true),
-            ("tail", true),
-            ("flag ? 'xy' : 'zw'", true),
-            ("flag ? 'xy' : tail", true),
-            ("title", false),
-            ("'x' + 'y'", false),
-            ("'é'", false),
-            ("flag ? 'xy' : title", false),
+        for value in [
+            "'xy'",
+            "tail",
+            "flag ? 'xy' : 'zw'",
+            "flag ? 'xy' : tail",
+            "title",
+            "'x' + 'y'",
+            "title + 'z'",
+            "'é'",
+            "flag ? 'xy' : title",
         ] {
             let (ok, out) = check_in(lang, &assigning(value), &[]);
-            if stands {
-                assert!(ok, "{lang}, `{value}` stands for bytes:\n{out}");
-            } else {
-                assert!(!ok, "{lang}, `{value}` is a text, not bytes:\n{out}");
-                assert!(
-                    out.contains("a string where a byte string is held"),
-                    "{lang}, `{value}`: expected the refusal naming the string:\n{out}"
-                );
-            }
+            assert!(ok, "{lang}, `{value}` stands for bytes:\n{out}");
         }
     }
 }

@@ -18032,12 +18032,11 @@ impl StaticTarget for CppTarget {
         ))
     }
     // A `std::string` holds the UTF-8 of its text, so its bytes are the vector
-    // `SCE::Latin1Bytes` spells, taken from the text read once.
+    // `SCE::Latin1Bytes` spells, taken from the text read once, as a field of
+    // bytes written from a text takes them.
     fn wire_text_bytes(&self, value: &str) -> Option<String> {
-        self.wire_bytes(&format!(
-            "[](const std::string &sceText) {{ return \
-             std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }}({value})"
-        ))
+        let function = crate::forge::expr::text_bytes_function(ExprTarget::Cpp)?;
+        self.wire_bytes(&format!("{function}({value})"))
     }
 }
 
@@ -25245,10 +25244,12 @@ impl StaticTarget for CTarget {
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(format!("sce_forge_wire_bytes({value})"))
     }
-    // A text is the NUL-terminated buffer of its UTF-8, which the runtime's wire
-    // value holds as the view of those bytes (`sce/forge/wire.h`).
+    // A text is the NUL-terminated buffer of its UTF-8, whose bytes the runtime
+    // lends as their view, as a field of bytes written from a text takes them
+    // (`sce/forge/algorithm.h`).
     fn wire_text_bytes(&self, value: &str) -> Option<String> {
-        Some(format!("sce_forge_wire_text_bytes({value})"))
+        let function = crate::forge::expr::text_bytes_function(ExprTarget::C)?;
+        self.wire_bytes(&format!("{function}({value})"))
     }
     // The one struct `sce/forge/optional.h` declares for each element
     // (docs/adr/0055, section 5), named by the type the present value is held in.

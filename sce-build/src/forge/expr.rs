@@ -595,7 +595,7 @@ fn lower_at(
     judge_value(&mut ast, slot, expr)?;
     land_reals_in_slot(&mut ast, expected);
     if matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {
-        land_strings_in_bytes_slot(&mut ast, expr)?;
+        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;
     }
     if matches!(target, ExprTarget::Js) && !ctx.exact_integers {
         bytes_literals_as_text(&mut ast);
@@ -7646,29 +7646,105 @@ fn string_literal_as_bytes(lit_node: &mut TypedExpr) -> bool {
     true
 }
 
-/// A value that lands in a place that owns a byte string is bytes, and a string
-/// stands for them only as the literal of printable ASCII the one reading every
-/// backend shares ([`decode_bytes_literal`]) gives bytes to: `slot_admits` lets a
-/// string through where bytes are declared, which a payload field relies on, and
-/// a `String` from a variable or a concatenation would reach a `Vec<u8>` as a
-/// type no backend takes. The arms of a conditional land one by one, as they do
-/// for a real ([`land_reals_in_slot`]).
-fn land_strings_in_bytes_slot(expr: &mut TypedExpr, source: &str) -> Result<(), Refusal> {
+/// A value that lands in a place that owns a byte string is bytes: `slot_admits`
+/// lets a string through where bytes are declared, and a `String` would reach a
+/// `Vec<u8>` as a type no backend takes, so the string is made bytes here. A
+/// literal of printable ASCII is the constant of its bytes, the one reading every
+/// backend shares ([`decode_bytes_literal`]). Any other text is the byte string
+/// of its UTF-8 where the context lets a text stand as bytes
+/// ([`TypeCtx::texts_stand_as_bytes`], a `sce-static` statechart's;
+/// [`text_as_its_bytes`]), and is refused by name everywhere else. The arms of a
+/// conditional land one by one, as they do for a real ([`land_reals_in_slot`]).
+fn land_strings_in_bytes_slot(
+    expr: &mut TypedExpr,
+    source: &str,
+    ctx: &TypeCtx<'_>,
+    target: ExprTarget,
+) -> Result<(), Refusal> {
     if let ExprKind::Conditional {
         consequent,
         alternate,
         ..
     } = &mut expr.kind
     {
-        land_strings_in_bytes_slot(consequent, source)?;
-        land_strings_in_bytes_slot(alternate, source)?;
+        land_strings_in_bytes_slot(consequent, source, ctx, target)?;
+        land_strings_in_bytes_slot(alternate, source, ctx, target)?;
         expr.ty = InferredType::Bytes;
         return Ok(());
     }
     if expr.ty != InferredType::Str || string_literal_as_bytes(expr) {
         return Ok(());
     }
+    if ctx.texts_stand_as_bytes {
+        text_as_its_bytes(expr, target);
+        return Ok(());
+    }
     Err(string_where_bytes_are_held(expr, source))
+}
+
+/// The C function a text's bytes are lent by, as the view of them
+/// (`sce/forge/algorithm.h`): a C string is the bytes of its UTF-8.
+const C_TEXT_BYTES: &str = "sce_forge_text_bytes";
+
+/// The C++ function a `std::string` is copied into the `std::vector` of its
+/// bytes by, which are the bytes of its UTF-8: a lambda called where it is
+/// written, so a machine needs no header of its own for it, and the text is
+/// read once.
+const CPP_TEXT_BYTES: &str = "[](const std::string &sceText) { return \
+                              std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }";
+
+/// The function `target` makes the byte string of a text's UTF-8 with, where a
+/// text stands where bytes are held (SCE_FORGE.md §3.4, "Typing convention"):
+/// a C string is its bytes, lent as the view of them ([`C_TEXT_BYTES`]); a C++ `std::string`'s are
+/// copied into the vector a byte string is ([`CPP_TEXT_BYTES`]); the
+/// Interpreter's library writes them as the text a byte string is held as, one
+/// character to a byte (docs/adr/0005, decision 2). `None` for a target whose
+/// text is read as its bytes through the idiom [`ExprKind::BytesView`] spells.
+/// The one spelling a value written to a field and a value written to the wire
+/// share.
+pub(crate) fn text_bytes_function(target: ExprTarget) -> Option<String> {
+    match target {
+        ExprTarget::C => Some(C_TEXT_BYTES.to_string()),
+        ExprTarget::Cpp => Some(CPP_TEXT_BYTES.to_string()),
+        ExprTarget::Js => Some(format!(
+            "{}.textBytes",
+            crate::forge::static_js::RUNTIME_GLOBAL
+        )),
+        ExprTarget::Rust
+        | ExprTarget::Go
+        | ExprTarget::Kotlin
+        | ExprTarget::Python
+        | ExprTarget::Swift => None,
+    }
+}
+
+/// Rewrite `expr`, a text, in place into the byte string of its UTF-8, as
+/// `target` makes it: a call of the function [`text_bytes_function`] names, or
+/// else the [`ExprKind::BytesView`] of the text, which the target's emitter
+/// spells (`.as_bytes()`, `[]byte(…)`, `.encode("utf-8")`, …). The text is kept
+/// whole under the node, so what it reads and how it can fail are the text's.
+fn text_as_its_bytes(expr: &mut TypedExpr, target: ExprTarget) {
+    let text = std::mem::replace(expr, TypedExpr::new(ExprKind::Raw(String::new())));
+    let span = text.span.clone();
+    let kind = match text_bytes_function(target) {
+        Some(function) => ExprKind::Call {
+            callee: Box::new(TypedExpr::new(ExprKind::Raw(function))),
+            args: vec![text],
+            params: Vec::new(),
+            fails: false,
+            into_destination: false,
+            storage: None,
+        },
+        None => ExprKind::BytesView {
+            source: Box::new(text),
+            len: None,
+        },
+    };
+    *expr = TypedExpr {
+        kind,
+        ty: InferredType::Bytes,
+        span,
+    };
 }
 
 /// The refusal of `expr`, a string that stands where a byte string does.
@@ -12991,6 +13067,11 @@ fn emit_c_owned_bytes(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             into_destination: true,
             ..
         } => emit_c(expr, InferredType::Bytes),
+        // A text that stands as its bytes is the view the runtime lends of them
+        // ([`text_as_its_bytes`]), read once.
+        ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Raw(name) if name == C_TEXT_BYTES) => {
+            emit_c(expr, InferredType::Bytes)
+        }
         _ => {
             let held = emit_c(expr, InferredType::Unknown)?;
             Ok(CExpr::compound(
@@ -18199,6 +18280,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Where a text stands as bytes ([`TypeCtx::texts_stand_as_bytes`], a
+    /// `sce-static` statechart's), a text that lands where a byte string is held
+    /// is the byte string of its UTF-8 on every target ([`text_as_its_bytes`]),
+    /// spelled as the target makes it, and a literal of printable ASCII is
+    /// still the constant of its bytes. Red if the landing refuses the text, or
+    /// writes it as itself where a byte string is owned.
+    #[test]
+    fn a_text_lands_where_a_byte_string_is_held_as_its_utf8_where_texts_stand_as_bytes() {
+        let mut ctx = bytes_ctx();
+        ctx.texts_stand_as_bytes = true;
+        ctx.insert_var("title", InferredType::Str);
+        ctx.insert_var("flag", InferredType::Bool);
+        let owned = |expr: &str, target: ExprTarget| match transpile_into_owned(
+            expr,
+            target,
+            &ctx,
+            &empty_renames(),
+            InferredType::Bytes,
+        ) {
+            Ok(lowered) => lowered.text,
+            Err(e) => panic!("{target:?}, `{expr}` stands as bytes: {e:?}"),
+        };
+        let utf8_of_title = |target: ExprTarget| match text_bytes_function(target) {
+            Some(function) => format!("{function}(title)"),
+            None => match target {
+                ExprTarget::Rust => "title.as_bytes()".to_string(),
+                ExprTarget::Go => "[]byte(title)".to_string(),
+                ExprTarget::Kotlin => "title.toByteArray(Charsets.UTF_8)".to_string(),
+                ExprTarget::Python => "title.encode(\"utf-8\")".to_string(),
+                ExprTarget::Swift => "Array(title.utf8)".to_string(),
+                ExprTarget::C | ExprTarget::Cpp | ExprTarget::Js => {
+                    unreachable!("{target:?} names a function")
+                }
+            },
+        };
+        for target in ExprTarget::ALL.into_iter().chain([ExprTarget::Js]) {
+            for text in ["title", "flag ? 'xy' : title"] {
+                let lowered = owned(text, target);
+                assert!(
+                    lowered.contains(&utf8_of_title(target)),
+                    "{target:?}, `{text}` is not the bytes of its UTF-8: {lowered}"
+                );
+            }
+            // A literal past ASCII has no constant of bytes every backend spells
+            // alike: it is the text whose UTF-8 the target makes the bytes of.
+            let literal = owned("'\u{e9}'", target);
+            assert!(
+                !literal.contains("b\""),
+                "{target:?}, a literal past ASCII is the constant of its bytes: {literal}"
+            );
+        }
+        assert_eq!(
+            owned("flag ? 'xy' : title", ExprTarget::Rust),
+            "if flag { b\"xy\".to_vec() } else { title.as_bytes().to_vec() }"
+        );
+        assert_eq!(owned("title", ExprTarget::C), "sce_forge_text_bytes(title)");
+        let copied = transpile_into_copied(
+            "title",
+            ExprTarget::Rust,
+            &ctx,
+            &empty_renames(),
+            InferredType::Bytes,
+        )
+        .expect("a text lent where a byte string is copied");
+        assert_eq!(copied.text, "&title.as_bytes()[..]");
     }
 
     /// A call hands its argument as it is, so a string is refused where the

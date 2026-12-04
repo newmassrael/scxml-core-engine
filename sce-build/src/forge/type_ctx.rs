@@ -2589,6 +2589,10 @@ fn static_statechart<'a>(
     // event name, an id, a request's source — so a buffer sized for that one
     // evaluation is all it needs.
     ctx.joins_into_buffers = true;
+    // A text stands where a byte string is held, as the bytes of its UTF-8
+    // (SCE_FORGE.md §3.4, "Typing convention"): a field of bytes written from
+    // a text holds them.
+    ctx.texts_stand_as_bytes = true;
     // A length is a `uint32` (SCE Accepted Subset §2.15), so arithmetic over
     // one is checked like any other integer operation.
     ctx.lengths_are_uint32 = true;

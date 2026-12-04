@@ -1,6 +1,8 @@
-# Mutation cases for "a value that lands where a byte string is held is bytes, and a
-# string stands for them only as a literal of printable ASCII"
-# (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A byte string"; docs/adr/0005, decision 2).
+# Mutation cases for "a value that lands where a byte string is held is bytes: a
+# literal of printable ASCII as the constant of its bytes, any other text as the bytes
+# of its UTF-8 where a text stands as bytes, and refused everywhere else"
+# (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A byte string"; docs/adr/0005, decision 2;
+# SCE_FORGE.md §3.4, "Typing convention").
 #
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_string_stands_for_bytes_only_as_a_printable_ascii_literal.cases`.
@@ -8,10 +10,15 @@
 # `slot_admits` lets a string through where bytes are declared, which a payload field
 # relies on, so the lowering decides it where a variable, a field or an element owns
 # the value (`land_strings_in_bytes_slot` in `expr.rs`): a literal of printable ASCII
-# lands as the constant of its bytes, the arms of a conditional one by one, and any
-# other string is refused by name. The judge is the unit test
+# lands as the constant of its bytes, the arms of a conditional one by one; any other
+# text lands as the bytes of its UTF-8 where the context lets a text stand as bytes (a
+# `sce-static` statechart's, `TypeCtx::texts_stand_as_bytes`), and is refused by name
+# everywhere else. The judges are the unit tests
 # `a_string_lands_where_a_byte_string_is_held_only_as_a_printable_ascii_literal`, which
-# reads the Rust spelling of a landed literal and asks every backend to refuse a text.
+# reads the Rust spelling of a landed literal and asks every backend to refuse a text
+# where texts do not stand as bytes, and
+# `a_text_lands_where_a_byte_string_is_held_as_its_utf8_where_texts_stand_as_bytes`,
+# which reads each target's spelling of the bytes of a text where they do.
 #
 # The landing was defended by the Rust casefile
 # `a_static_rust_byte_string_is_held_within_its_bound_rust`, through the generated
@@ -24,6 +31,8 @@
 #   a string that is no literal is let into a bytes slot (the refusal skipped, the
 #   landing kept);
 #   the alternate arm of a conditional is not landed;
+#   a text is refused where texts stand as bytes (the context's rule not read);
+#   a text where texts stand as bytes is let in as itself (the rewrite skipped);
 #   a call is handed a text where its parameter is a byte string (the judge is the unit
 #   test `a_string_is_refused_where_a_call_takes_a_byte_string`).
 #
@@ -36,8 +45,8 @@ mutation_oracles sce-build/src/forge/expr.rs
 
 mutation_case "a literal that lands in a bytes slot stays a string" <<'PY'
 edit("sce-build/src/forge/expr.rs",
-     "    if matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {\n        land_strings_in_bytes_slot(&mut ast, expr)?;",
-     "    if false && matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {\n        land_strings_in_bytes_slot(&mut ast, expr)?;")
+     "    if matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {\n        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;",
+     "    if false && matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {\n        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;")
 PY
 
 mutation_case "a string that is no literal is let into a bytes slot" <<'PY'
@@ -48,8 +57,20 @@ PY
 
 mutation_case "the alternate arm of a conditional is not landed" <<'PY'
 edit("sce-build/src/forge/expr.rs",
-     "        land_strings_in_bytes_slot(alternate, source)?;\n        expr.ty = InferredType::Bytes;",
+     "        land_strings_in_bytes_slot(alternate, source, ctx, target)?;\n        expr.ty = InferredType::Bytes;",
      "        let _ = alternate;\n        expr.ty = InferredType::Bytes;")
+PY
+
+mutation_case "a text is refused where texts stand as bytes" <<'PY'
+edit("sce-build/src/forge/expr.rs",
+     "    if ctx.texts_stand_as_bytes {\n        text_as_its_bytes(expr, target);\n        return Ok(());",
+     "    if false && ctx.texts_stand_as_bytes {\n        text_as_its_bytes(expr, target);\n        return Ok(());")
+PY
+
+mutation_case "a text where texts stand as bytes is let in as itself" <<'PY'
+edit("sce-build/src/forge/expr.rs",
+     "    if ctx.texts_stand_as_bytes {\n        text_as_its_bytes(expr, target);\n        return Ok(());",
+     "    if ctx.texts_stand_as_bytes {\n        let _ = target;\n        return Ok(());")
 PY
 
 mutation_case "a call is handed a text where its parameter is a byte string" <<'PY'

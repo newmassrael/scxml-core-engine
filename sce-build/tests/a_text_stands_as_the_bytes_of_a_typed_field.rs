@@ -113,6 +113,30 @@ fn send_doc(blob: &str) -> String {
     )
 }
 
+/// A statechart holding the text `name` of 8 bytes and the record `last` of
+/// the schema of `sealed.out`, whose byte string it writes from `value`.
+fn record_doc(value: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="probe">
+  <sce:import kind="event-schema" src="sealed_out.scxml" as="SealedOut"/>
+  <datamodel>
+    <data id="name" sce:type="string[8]" expr="'ab'"/>
+    <data id="last" sce:type="record:SealedOut" sce:direction="out">
+      <sce:set name="blob" expr="'cd'"/>
+    </data>
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+      <assign location="last.blob" expr="{value}"/>
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
 /// A fresh directory holding `doc` as `probe.scxml` beside the schemas it
 /// imports.
 fn written(doc: &str) -> (TempDir, PathBuf) {
@@ -241,6 +265,81 @@ fn the_cpp_machine_includes_what_spells_the_bytes_of_a_text() {
         assert!(
             text.contains(said),
             "the machine holds no `{said}`:\n{text}"
+        );
+    }
+}
+
+/// A record's field of bytes written from a text holds the bytes of its UTF-8,
+/// held to the field's bound, on Rust: the text is lent as the slice of its
+/// UTF-8, which the field's own checked constructor copies. Red if the text
+/// is refused where bytes are held (`TypeCtx::texts_stand_as_bytes` not set
+/// for a statechart), or written as itself.
+#[test]
+fn a_text_written_to_a_field_of_bytes_holds_its_utf8_bytes_on_rust() {
+    for value in ["name", "name + 'z'", "'cl\u{e9}'"] {
+        let text = generate("rust", &record_doc(value));
+        assert!(
+            text.contains(".as_bytes()[..])?"),
+            "`{value}` is not written as the bytes of its UTF-8:\n{text}"
+        );
+    }
+}
+
+/// The C machine lends the bytes of the text's buffer as their view, which the
+/// field's place copies, and the C++ machine copies them into the vector a byte
+/// string is: the one spelling a text crosses the wire in. Red if either
+/// writes the text as itself, or the C view is read as a held byte string's
+/// `{data, len}` (the call written twice).
+#[test]
+fn a_text_written_to_a_field_of_bytes_holds_its_utf8_bytes_on_c_and_cpp() {
+    let c = generate("c", &record_doc("name"));
+    assert!(
+        c.contains("sce_forge_text_bytes("),
+        "the C machine holds no `sce_forge_text_bytes(`:\n{c}"
+    );
+    // Each call stands whole: the view it answers is not taken apart into the
+    // `.data` and `.len` of a byte string the machine holds.
+    let read_whole = c.split("sce_forge_text_bytes(").skip(1).all(|rest| {
+        let mut depth = 1;
+        for (at, ch) in rest.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return !rest[at + 1..].starts_with(".data");
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    });
+    assert!(
+        read_whole,
+        "the C machine reads the view as a held byte string:\n{c}"
+    );
+    let cpp = generate("cpp", &record_doc("name"));
+    let lambda = "std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }(";
+    assert!(
+        cpp.contains(lambda),
+        "the C++ machine holds no `{lambda}`:\n{cpp}"
+    );
+}
+
+/// The Interpreter's library writes a text where a byte string is held as the
+/// text of its UTF-8 bytes, one character to a byte, the form it holds a byte
+/// string in. Red if the Interpreter is handed the text as it is.
+#[test]
+fn the_interpreter_holds_a_text_written_to_a_field_of_bytes_as_its_utf8_bytes() {
+    for value in ["name", "'cl\u{e9}'"] {
+        let (_dir, path) = written(&record_doc(value));
+        let lowered = lower_file_set(path.to_str().expect("a UTF-8 path"), Vec::new())
+            .unwrap_or_else(|refusal| panic!("`{value}` was refused: {refusal:?}"));
+        let text = &lowered[0].text;
+        assert!(
+            text.contains("SceStatic.textBytes("),
+            "`{value}` is not held as the text of its UTF-8 bytes:\n{text}"
         );
     }
 }

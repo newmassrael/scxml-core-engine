@@ -136,6 +136,23 @@ static inline sce_forge_bytes_view_t sce_forge_bounded_bytes(sce_forge_algorithm
 }
 
 /*
+ * The bytes of `text`, where a text stands where a byte string is declared, as
+ * its UTF-8 bytes (SCE_FORGE.md, "Typing convention"): a C string is the bytes of
+ * its UTF-8 up to its terminator, so the view lends the string's own bytes and
+ * their count. Whoever writes the view into a byte string's place copies them,
+ * as it copies any other view, held to the place's bound
+ * (`sce_forge_bounded_bytes`); written to the wire, they cross as a byte string
+ * does, so the receiver reads back those bytes and not the text's characters one
+ * to a byte.
+ */
+static inline sce_forge_bytes_view_t sce_forge_text_bytes(const char *text) {
+    sce_forge_bytes_view_t view;
+    view.data = (const uint8_t *)text;
+    view.len = sce_text_length(text);
+    return view;
+}
+
+/*
  * Every width up to 32 bits computes exactly in `int64_t`, where none of
  * these operations can overflow, and is then held to its own range, with one
  * exception: the product of two `uint32_t` values reaches (2^32 - 1)^2, past

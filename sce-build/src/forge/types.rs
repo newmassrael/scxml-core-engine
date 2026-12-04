@@ -1677,6 +1677,14 @@ pub struct TypeCtx<'a> {
     /// a string can be returned or kept, since a buffer sized for one
     /// evaluation does not outlive the block that made it.
     pub joins_into_buffers: bool,
+    /// Whether a text that lands where a byte string is held stands there as
+    /// the byte string of its UTF-8 (SCE_FORGE.md §3.4, "Typing convention"),
+    /// as a `sce-static` statechart's does: a variable, a record's field or an
+    /// element written from a text holds its bytes, each held to the bound of
+    /// its place. False everywhere else, where only a literal of printable ASCII
+    /// stands for bytes and any other text is refused by name
+    /// ([`crate::forge::expr`]'s `land_strings_in_bytes_slot`).
+    pub texts_stand_as_bytes: bool,
     /// Whether an operation on 32-bit reals is rounded to binary32 where it is
     /// made, by the target that holds a real in a double — Python and the
     /// Interpreter's ECMAScript, whose `float` and `Number` are binary64. True
@@ -2008,6 +2016,7 @@ impl<'a> TypeCtx<'a> {
             previous_cells: HashMap::new(),
             string_capacities: HashMap::new(),
             joins_into_buffers: false,
+            texts_stand_as_bytes: false,
             rounds_to_single: true,
             record_text: std::collections::HashSet::new(),
             limits: HashMap::new(),
