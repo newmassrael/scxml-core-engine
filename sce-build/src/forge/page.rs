@@ -341,6 +341,37 @@ pub enum Word {
     Relation,
     ButNot,
     All,
+    /// The block heads of a text codec's grammar (docs/adr/0163): a rule, an
+    /// optional part and a list, each opening the block of what it reads, and
+    /// a choice opening the block of its cases, each a [`Word::Case`].
+    Rule,
+    Optional,
+    List,
+    Cases,
+    /// A text template rendered into a variable (docs/adr/0087): the value of
+    /// each of its holes is nested under it.
+    Render,
+    /// Executable content written as one line of its own. An action's
+    /// traceability is nested under it, so each names the word a shape
+    /// closes that block with.
+    Cancel,
+    Script,
+    Append,
+    Clear,
+    Lift,
+    Print,
+    SetVerdict,
+    StartTimer,
+    StopTimer,
+    /// The target a send and an invoke name: the facts a deployment binds to
+    /// it are nested under the clause that names it.
+    To,
+    MeshTarget,
+    /// A line a deployment derived rather than the document wrote, spelled
+    /// [`crate::forge::pseudo::DEPLOYMENT_SIGIL`] in every lexicon: the reader
+    /// strips these lines by that one spelling. The facts of a target no send
+    /// names and the lines of an injected send are nested under one.
+    Derived,
 }
 
 impl Word {
@@ -528,6 +559,23 @@ impl Word {
         Word::Relation,
         Word::ButNot,
         Word::All,
+        Word::Rule,
+        Word::Optional,
+        Word::List,
+        Word::Cases,
+        Word::Render,
+        Word::Cancel,
+        Word::Script,
+        Word::Append,
+        Word::Clear,
+        Word::Lift,
+        Word::Print,
+        Word::SetVerdict,
+        Word::StartTimer,
+        Word::StopTimer,
+        Word::To,
+        Word::MeshTarget,
+        Word::Derived,
     ];
 }
 
@@ -745,6 +793,23 @@ fn en_word(w: Word) -> &'static str {
         Word::Relation => "relation",
         Word::ButNot => "but-not",
         Word::All => "all",
+        Word::Rule => "rule",
+        Word::Optional => "option",
+        Word::List => "list",
+        Word::Cases => "cases",
+        Word::Render => "render",
+        Word::Cancel => "cancel",
+        Word::Script => "script",
+        Word::Append => "append",
+        Word::Clear => "clear",
+        Word::Lift => "lift",
+        Word::Print => "print",
+        Word::SetVerdict => "setverdict",
+        Word::StartTimer => "start-timer",
+        Word::StopTimer => "stop-timer",
+        Word::To => "to",
+        Word::MeshTarget => "mesh-target",
+        Word::Derived => crate::forge::pseudo::DEPLOYMENT_SIGIL,
     }
 }
 
@@ -1320,6 +1385,25 @@ fn ko_word(w: Word) -> &'static str {
         Word::Relation => "관계",
         Word::ButNot => "제외",
         Word::All => "모두",
+        Word::Rule => "규칙",
+        Word::Optional => "생략가능",
+        Word::List => "목록",
+        Word::Cases => "갈래",
+        Word::Render => "렌더",
+        Word::Cancel => "취소",
+        Word::Script => "스크립트",
+        Word::Append => "덧붙임",
+        Word::Clear => "비우기",
+        Word::Lift => "텍스트읽기",
+        Word::Print => "텍스트쓰기",
+        Word::SetVerdict => "판정설정",
+        Word::StartTimer => "타이머켜기",
+        Word::StopTimer => "타이머끄기",
+        Word::To => "대상",
+        Word::MeshTarget => "메시대상",
+        // ⚠ Unchanged, as the arrow is: the reader finds a derived line by
+        // this one spelling, so no lexicon renames it.
+        Word::Derived => crate::forge::pseudo::DEPLOYMENT_SIGIL,
     }
 }
 

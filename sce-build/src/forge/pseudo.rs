@@ -921,11 +921,10 @@ impl<'d> Out<'d> {
     /// could not, but encoding it anyway costs nothing and means no
     /// future builder can make this the one unescaped site.
     fn derived(&mut self, fact: &Fact) {
-        self.line(&format!(
-            "{DEPLOYMENT_SIGIL} {} {}",
-            text(&fact.name),
-            text(&fact.value)
-        ));
+        self.line_of(vec![
+            Part::Word(Word::Derived),
+            Part::Text(format!("{} {}", text(&fact.name), text(&fact.value))),
+        ]);
     }
 
     /// One derived line carrying text this module already produced.
@@ -935,7 +934,10 @@ impl<'d> Out<'d> {
     /// second time would show the reviewer the escapes rather than the
     /// send.
     fn derived_rendered(&mut self, already_rendered: &str) {
-        self.line(&format!("{DEPLOYMENT_SIGIL} {already_rendered}"));
+        self.line_of(vec![
+            Part::Word(Word::Derived),
+            Part::Text(already_rendered.to_string()),
+        ]);
     }
 
     /// The deployment's facts about a send target, one level under it.
@@ -3409,7 +3411,10 @@ fn render_invoke(inv: &crate::model::Invoke, out: &mut Out<'_>) -> Result<(), Un
                     out.line(&format!("namelist {}", text(&i.namelist)));
                 }
                 if let Some(t) = &i.remote_mesh_target {
-                    out.line(&format!("mesh-target {}", text(t)));
+                    out.line_of(vec![
+                        Part::Word(Word::MeshTarget),
+                        Part::Text(text(t).into_owned()),
+                    ]);
                     // An `<invoke>` names a target too, and the
                     // deployment binds it exactly as it binds a
                     // `<send>`'s. Annotated here so the facts sit at
@@ -3885,24 +3890,24 @@ fn render_test_component_profile(
 /// free-text value, a verdict's reason, is last on the line.
 fn render_test_statement(statement: &crate::test_component::TestStatement, out: &mut Out<'_>) {
     use crate::test_component::TestStatement;
-    let line = match statement {
+    let (word, rest) = match statement {
         TestStatement::Setverdict { verdict, reason } => {
-            let mut line = format!("setverdict {}", verdict.as_attr());
+            let mut rest = verdict.as_attr().to_string();
             if let Some(reason) = reason {
-                let _ = write!(line, " reason {}", text(reason));
+                let _ = write!(rest, " reason {}", text(reason));
             }
-            line
+            (Word::SetVerdict, rest)
         }
         TestStatement::StartTimer { timer, duration } => {
-            let mut line = format!("start-timer {}", text(timer));
+            let mut rest = text(timer).into_owned();
             if let Some(duration) = duration {
-                let _ = write!(line, " duration {}", text(duration));
+                let _ = write!(rest, " duration {}", text(duration));
             }
-            line
+            (Word::StartTimer, rest)
         }
-        TestStatement::StopTimer { timer } => format!("stop-timer {}", text(timer)),
+        TestStatement::StopTimer { timer } => (Word::StopTimer, text(timer).into_owned()),
     };
-    out.line(&line);
+    out.line_of(vec![Part::Word(word), Part::Text(rest)]);
 }
 
 /// The branch a transition of a `test-component` is
@@ -4016,14 +4021,14 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
             }
         }
         "cancel" => {
-            let mut line = String::from("cancel");
+            let mut line = vec![Part::Word(Word::Cancel)];
             if !a.sendid.is_empty() {
-                let _ = write!(line, " {}", text(&a.sendid));
+                line.push(Part::Text(text(&a.sendid).into_owned()));
             }
             if !a.sendidexpr.is_empty() {
-                let _ = write!(line, " expr {}", text(&a.sendidexpr));
+                line.push(Part::Text(format!("expr {}", text(&a.sendidexpr))));
             }
-            out.line(&line);
+            out.line_of(line);
         }
         // ⚠ A label and an expression are two free-text values, so
         // they may not share a line. `<log label="…is: " expr="Var1"/>`
@@ -4058,7 +4063,10 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
             Part::Word(Word::Raise),
             Part::Text(text(&a.event).into_owned()),
         ]),
-        "script" => out.line(&format!("script {}", text(&a.content))),
+        "script" => out.line_of(vec![
+            Part::Word(Word::Script),
+            Part::Text(text(&a.content).into_owned()),
+        ]),
         "native_action" => {
             // The effect is stated by every action (docs/adr/0038), so the
             // line always opens a block: the effect, the release when there
@@ -4152,12 +4160,14 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
         "send" => render_send(a, out),
         // A `sce-static` list's statements, in the form an algorithm's
         // `<sce:append>` already renders — one statement, one spelling.
-        "sce_append" => out.line(&format!(
-            "append {} <- {}",
-            text(&a.location),
-            text(&a.expr)
-        )),
-        "sce_clear" => out.line(&format!("clear {}", text(&a.location))),
+        "sce_append" => out.line_of(vec![
+            Part::Word(Word::Append),
+            Part::Text(format!("{} <- {}", text(&a.location), text(&a.expr))),
+        ]),
+        "sce_clear" => out.line_of(vec![
+            Part::Word(Word::Clear),
+            Part::Text(text(&a.location).into_owned()),
+        ]),
         // docs/adr/0108, D3 and D4: the map is one name; the key, the value and
         // the outcome each stand last on a line of their own, since a key or a
         // value is an expression and may hold any word.
@@ -4204,46 +4214,61 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
         ]),
         // docs/adr/0087, section 2.1: each of the four is one name or path, with
         // no space in it, so each keyword selects the one after it.
-        "sce_lift" if a.lift_codec.is_empty() => out.line(&format!(
-            "lift {} as {} into {} else {}",
-            text(&a.lift_text),
-            text(&a.lift_schema),
-            text(&a.location),
-            text(&a.lift_refusal)
-        )),
+        "sce_lift" if a.lift_codec.is_empty() => out.line_of(vec![
+            Part::Word(Word::Lift),
+            Part::Text(format!(
+                "{} as {} into {} else {}",
+                text(&a.lift_text),
+                text(&a.lift_schema),
+                text(&a.location),
+                text(&a.lift_refusal)
+            )),
+        ]),
         // docs/adr/0163, D12: a lift by a text codec names the codec after `by`
         // where a lift by schema names the schema after `as`.
-        "sce_lift" => out.line(&format!(
-            "lift {} by {} into {} else {}",
-            text(&a.lift_text),
-            text(&a.lift_codec),
-            text(&a.location),
-            text(&a.lift_refusal)
-        )),
+        "sce_lift" => out.line_of(vec![
+            Part::Word(Word::Lift),
+            Part::Text(format!(
+                "{} by {} into {} else {}",
+                text(&a.lift_text),
+                text(&a.lift_codec),
+                text(&a.location),
+                text(&a.lift_refusal)
+            )),
+        ]),
         // docs/adr/0185, D1: as a lift's, each part is one name or path with no
         // space in it, and the refusal, where the print names one, stands last.
-        "sce_print" if a.print_refusal.is_empty() => out.line(&format!(
-            "print {} as {} into {}",
-            text(&a.expr),
-            text(&a.print_schema),
-            text(&a.location)
-        )),
-        "sce_print" => out.line(&format!(
-            "print {} as {} into {} else {}",
-            text(&a.expr),
-            text(&a.print_schema),
-            text(&a.location),
-            text(&a.print_refusal)
-        )),
+        "sce_print" if a.print_refusal.is_empty() => out.line_of(vec![
+            Part::Word(Word::Print),
+            Part::Text(format!(
+                "{} as {} into {}",
+                text(&a.expr),
+                text(&a.print_schema),
+                text(&a.location)
+            )),
+        ]),
+        "sce_print" => out.line_of(vec![
+            Part::Word(Word::Print),
+            Part::Text(format!(
+                "{} as {} into {} else {}",
+                text(&a.expr),
+                text(&a.print_schema),
+                text(&a.location),
+                text(&a.print_refusal)
+            )),
+        ]),
         // docs/adr/0087, section 3.1, item 6: the template's alias and the
         // variable are each one name, and each hole's value is the last thing
         // on its own line, so a value holding ` = ` keeps it.
         "sce_render" => {
-            out.line(&format!(
-                "render {} into {}",
-                text(&a.render_template),
-                text(&a.location)
-            ));
+            out.line_of(vec![
+                Part::Word(Word::Render),
+                Part::Text(format!(
+                    "{} into {}",
+                    text(&a.render_template),
+                    text(&a.location)
+                )),
+            ]);
             out.nested(|out| {
                 for set in &a.render_sets {
                     out.line(&format!("set {} = {}", text(&set.name), text(&set.expr)));
@@ -4412,16 +4437,22 @@ fn render_send(a: &crate::model::Action, out: &mut Out<'_>) {
     out.line_of(head);
     out.nested(|out| {
         for (name, value) in clauses {
-            out.line(&format!("{name} {}", text(value)));
             // The deployment binds a target, so its facts belong under
-            // the clause that names one. `to-expr` is deliberately not
+            // the clause that names one, which is why `to` is a word: the
+            // line may open a block. `to-expr` is deliberately not
             // annotated: an expression is resolved at run time and the
             // deployment has nothing to say about it — the builder
             // records that as a machine-level fact instead, where it
             // reads as "this send could not be resolved" rather than as
             // an absence nobody notices.
             if name == "to" {
+                out.line_of(vec![
+                    Part::Word(Word::To),
+                    Part::Text(text(value).into_owned()),
+                ]);
                 out.annotate_target(value);
+            } else {
+                out.line(&format!("{name} {}", text(value)));
             }
         }
         for p in &a.params {
@@ -4711,7 +4742,10 @@ fn render_grammar_codec(m: &CodecModel) -> Result<Vec<Node>, Unsupported> {
             out.line(&line);
         }
         for rule in &grammar.rules {
-            out.line(&format!("rule {} type {}", word(&rule.name), rule.sce_type));
+            out.line_of(vec![
+                Part::Word(Word::Rule),
+                Part::Text(format!("{} type {}", word(&rule.name), rule.sce_type)),
+            ]);
             out.nested(|out| render_grammar_parts(&rule.body, out));
         }
     });
@@ -4742,7 +4776,10 @@ fn render_grammar_parts(parts: &[GrammarPart], out: &mut Out<'_>) {
                 prefix,
                 value,
             } => {
-                out.line(&format!("option {} {}", word(field), read(value)));
+                out.line_of(vec![
+                    Part::Word(Word::Optional),
+                    Part::Text(format!("{} {}", word(field), read(value))),
+                ]);
                 out.nested(|out| {
                     if let Some(prefix) = prefix {
                         let line = grammar_literal("prefix", prefix, out);
@@ -4756,7 +4793,10 @@ fn render_grammar_parts(parts: &[GrammarPart], out: &mut Out<'_>) {
                 separator,
                 element,
             } => {
-                out.line(&format!("list {} {}", word(field), read(element)));
+                out.line_of(vec![
+                    Part::Word(Word::List),
+                    Part::Text(format!("{} {}", word(field), read(element))),
+                ]);
                 out.nested(|out| {
                     for (clause, literal) in [("prefix", prefix), ("separator", separator)] {
                         if let Some(literal) = literal {
@@ -4767,10 +4807,10 @@ fn render_grammar_parts(parts: &[GrammarPart], out: &mut Out<'_>) {
                 });
             }
             GrammarPart::Cases { cases } => {
-                out.line("cases");
+                out.line_of(vec![Part::Word(Word::Cases)]);
                 out.nested(|out| {
                     for case in cases {
-                        out.line(&format!("case {}", word(&case.name)));
+                        out.line_of(vec![Part::Word(Word::Case), Part::Text(word(&case.name))]);
                         out.nested(|out| render_grammar_parts(&case.body, out));
                     }
                 });
@@ -5254,7 +5294,7 @@ mod root_claims_tests {
 }
 
 #[cfg(test)]
-mod seam_and_refinement_page_tests {
+mod block_heads_carry_their_words_tests {
     use super::*;
     use crate::forge::page::{canonical, normalise_page, write_page, LEXICONS, SHAPES};
 
@@ -5371,6 +5411,106 @@ mod seam_and_refinement_page_tests {
         ] {
             assert!(
                 page.lines().any(|l| l == line),
+                "{line:?} is not on the page:\n{page}"
+            );
+        }
+    }
+
+    const GRAMMAR_CODEC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="codec_sort_text"
+       sce:encoding="grammar"
+       sce:type="record:SortKey"
+       sce:encode-may-fail="true">
+  <sce:import kind="event-schema" src="sort_key.scxml" as="SortKey"/>
+  <sce:import kind="enum" src="enum_sort_direction.scxml" as="Direction"/>
+  <sce:token name="name" regexp="[A-Za-z_][A-Za-z0-9_]*" value="text" case="ascii-lower"/>
+  <sce:rule name="key" type="record:SortKey">
+    <sce:field name="field" token="name"/>
+    <sce:option field="direction">
+      <sce:prefix>:</sce:prefix>
+      <sce:value rule="direction"/>
+    </sce:option>
+  </sce:rule>
+  <sce:rule name="direction" type="enum:Direction">
+    <sce:cases>
+      <sce:case name="asc">
+        <sce:literal case="ascii-insensitive">asc</sce:literal>
+      </sce:case>
+      <sce:case name="desc">
+        <sce:literal case="ascii-insensitive">desc</sce:literal>
+      </sce:case>
+    </sce:cases>
+  </sce:rule>
+</scxml>"#;
+
+    /// A text grammar's rules, its optional part, its choice and each case of
+    /// it open blocks by name.
+    #[test]
+    fn a_text_grammars_blocks_carry_their_words() {
+        let nodes = nodes_of(GRAMMAR_CODEC, "codec_sort_text");
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        for line in [
+            "  rule key type record:SortKey",
+            "    option direction rule direction",
+            "  rule direction type enum:Direction",
+            "    cases",
+            "      case asc",
+            "      case desc",
+        ] {
+            assert!(
+                page.lines().any(|l| l == line),
+                "{line:?} is not on the page:\n{page}"
+            );
+        }
+    }
+
+    const ANNOTATED_STATECHART: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="ecmascript">
+  <state id="a">
+    <onentry sce:req="REQ_ENTRY">
+      <cancel sendid="tick"/>
+      <script>var x = 1;</script>
+      <send event="go" target="#motor"/>
+    </onentry>
+  </state>
+</scxml>"##;
+
+    /// An action whose traceability is nested under it, a send's target whose
+    /// deployment facts are nested under it, and a target the deployment binds
+    /// that no send names each open a block by name.
+    #[test]
+    fn an_annotated_actions_and_a_deployments_blocks_carry_their_words() {
+        let model = crate::parser::SCXMLParser::new()
+            .parse_string(ANNOTATED_STATECHART, "annotated")
+            .expect("the probe statechart parses");
+        let deployment = Deployment {
+            targets: std::collections::BTreeMap::from([
+                ("#motor".to_string(), vec![Fact::new("transport", "zenoh")]),
+                ("#lamp".to_string(), vec![Fact::new("transport", "udp")]),
+            ]),
+            ..Deployment::default()
+        };
+        let nodes = render_nodes(&ForgeDocument::Statechart(Box::new(model)), &deployment)
+            .expect("renders");
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        for line in [
+            "cancel tick",
+            "script var x = 1;",
+            "req REQ_ENTRY",
+            "to #motor",
+            "! transport zenoh",
+            "! bound-without-a-send #lamp",
+            "! transport udp",
+        ] {
+            assert!(
+                page.lines().any(|l| l.trim() == line),
                 "{line:?} is not on the page:\n{page}"
             );
         }
