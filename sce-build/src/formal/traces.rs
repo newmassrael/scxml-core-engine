@@ -1202,13 +1202,6 @@ fn judge_assumed(
     Ok((under_arrival(verdict, without), output))
 }
 
-/// The pinned Apalache and the Java runtime it runs on.
-#[derive(Clone, Copy)]
-struct Symbolic<'a> {
-    tool: &'a Path,
-    java_home: &'a Path,
-}
-
 /// The steps of the behaviour TLC printed in `tlc_output` when it found the
 /// whole run (a violation of [`UNFINISHED`]): one fewer than its states.
 fn behaviour_steps(tlc_output: &str) -> Result<usize, String> {
@@ -1240,12 +1233,14 @@ fn symbolic_run(
     )
 }
 
-/// Whether Apalache accepts a run (`judging`) as TLC did, `tlc_output` what
-/// TLC printed when it accepted it. Apalache reads the configuration the
-/// declaration has it read, beside the manifest in `dir`. None where it
-/// does; otherwise why not and what was printed of it.
+/// Whether Apalache, run as `symbolic` says and given `memory`, accepts a
+/// run (`judging`) as TLC did, `tlc_output` what TLC printed when it
+/// accepted it. Apalache reads the configuration the declaration has it read,
+/// beside the manifest in `dir`. None where it does; otherwise why not and
+/// what was printed of it.
 fn apalache_accepts(
-    symbolic: Symbolic<'_>,
+    symbolic: apalache::Tools<'_>,
+    memory: tlc::Memory,
     dir: &Path,
     judging: Judging<'_>,
     tlc_output: &str,
@@ -1263,8 +1258,8 @@ fn apalache_accepts(
     let config_text = std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
     let (module, extra, constants, length) = symbolic_run(judging, &config_text, steps);
     let answer = apalache::run(&apalache::Run {
-        tool: symbolic.tool,
-        java_home: symbolic.java_home,
+        tools: symbolic,
+        memory,
         sources: dir,
         extra: &extra,
         module: &module,
@@ -1381,7 +1376,7 @@ fn sent_out(run: &ObservedRun, at: usize) -> &'static str {
 #[derive(Clone, Copy)]
 struct Checkers<'a> {
     tools: tlc::Tools<'a>,
-    symbolic: Symbolic<'a>,
+    symbolic: apalache::Tools<'a>,
     dir: &'a Path,
     resources: tlc::Resources,
 }
@@ -1443,12 +1438,11 @@ fn check_recorded(
     let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
     let mut shown_output = output.clone();
     let wrong = match verdict {
-        Judged::Accepted => {
-            apalache_accepts(symbolic, dir, judging, &output)?.map(|(why, printed)| {
+        Judged::Accepted => apalache_accepts(symbolic, resources.memory, dir, judging, &output)?
+            .map(|(why, printed)| {
                 shown_output = printed;
                 why
-            })
-        }
+            }),
         Judged::RefusedAt(at) => Some(format!(
             "the run of the lane {} is no behaviour of {}: no step of the model explains {}",
             trace.lane,
@@ -1527,10 +1521,12 @@ fn check_observed(
         None => {
             let wrong = match verdict {
                 Judged::Accepted => {
-                    apalache_accepts(symbolic, dir, judging, &output)?.map(|(why, printed)| {
-                        shown_output = printed;
-                        why
-                    })
+                    apalache_accepts(symbolic, resources.memory, dir, judging, &output)?.map(
+                        |(why, printed)| {
+                            shown_output = printed;
+                            why
+                        },
+                    )
                 }
                 Judged::RefusedAt(at) => Some(format!(
                     "what {} saw is no behaviour of {}: no behaviour makes {}{}",
@@ -1584,7 +1580,8 @@ fn check_observed(
 
 /// Check every run `manifest_path` declares, against the models beside it, as
 /// it declares them. Each run's line goes to `report` as it is judged. Each
-/// run of TLC is given the `resources` the judge was, one run after another.
+/// run of TLC is given the `resources` the judge was, and each run of
+/// Apalache their memory, one run after another.
 pub fn check(
     manifest_path: &Path,
     resources: tlc::Resources,
@@ -1634,7 +1631,7 @@ pub fn check(
             jar: &jar,
             library: library.as_deref(),
         },
-        symbolic: Symbolic {
+        symbolic: apalache::Tools {
             tool: &apalache_tool,
             java_home: &java_home,
         },

@@ -22,7 +22,9 @@
 //! property. A judge is given a total ([`Memory`]), split into TLC's
 //! heap and the store it keeps off the heap; a run that still runs out of it
 //! judged nothing, and is reported as a tool that could not judge, never as a
-//! verdict.
+//! verdict. The same total sizes Apalache's virtual machine
+//! (`super::apalache`), so every virtual machine the judge runs is sized from
+//! the one memory it was given.
 //!
 //! That virtual machine is the pinned runtime's (docs/adr/0146, D3), run by its
 //! path: the `java` a search path finds first is the machine's, whatever its
@@ -221,9 +223,11 @@ pub const MEMORY_FLOOR_MB: u64 = 512;
 /// use (a platform without `/proc` or the cgroup file system).
 pub const UNREAD_MEMORY_MB: u64 = 4096;
 
-/// What TLC's virtual machine is given: its heap (`-Xmx`) and the memory off
-/// the heap (`-XX:MaxDirectMemorySize`), both in megabytes, split from one
-/// total by [`Memory::of_total`].
+/// What a virtual machine the judge runs is given: its heap (`-Xmx`) and the
+/// memory off the heap (`-XX:MaxDirectMemorySize`), both in megabytes, split
+/// from one total by [`Memory::of_total`]. TLC's is given both; Apalache's is
+/// given the heap, and the rest is left to the solver it runs in its process
+/// (`super::apalache`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {
     heap_mb: NonZeroU64,
@@ -269,8 +273,9 @@ fn at_least_one(n: u64) -> NonZeroU64 {
 }
 
 /// Read the memory a judge is given: a count of megabytes of at least
-/// [`MEMORY_FLOOR_MB`], the most TLC's virtual machine may use, or `auto`,
-/// what this process may use ([`available_memory`]).
+/// [`MEMORY_FLOOR_MB`], the most each virtual machine it runs, TLC's or
+/// Apalache's, may use, or `auto`, what this process may use
+/// ([`available_memory`]).
 pub fn memory_spec(text: &str) -> Result<Memory, String> {
     if text == "auto" {
         return Ok(available_memory());

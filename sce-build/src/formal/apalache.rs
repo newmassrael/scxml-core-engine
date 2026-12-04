@@ -35,6 +35,17 @@
 //! launcher, `bin/apalache-mc`, runs the `java` its search path finds first and
 //! reads no `JAVA_HOME`, so a run's search path is led by the pinned runtime's
 //! `bin`, and `JAVA_HOME` names the same runtime for anything that looks there.
+//!
+//! Its virtual machine is sized by the judge, as TLC's is (`super::tlc`): its
+//! heap is the heap of the memory the judge was given ([`Memory`]), handed to
+//! the launcher as `JVM_ARGS=-Xmx<heap>m`. The launcher gives the heap 4096
+//! megabytes of its own only where `JVM_ARGS` names none, and that heap,
+//! whatever the judge was given, is what the symbolic runs of
+//! `docs/formal/traces.json` ran out of on a run given 24 GB. The rest of the
+//! total, which TLC keeps off its heap, is left to the solver: Z3 runs in
+//! Apalache's process, outside the heap. The launcher puts `JVM_ARGS` and
+//! `JVM_GC_ARGS` on the virtual machine's command line, so neither is
+//! inherited: a heap named in either from outside would replace the judge's.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -43,6 +54,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::tlc::Memory;
 use super::{stage_modules, FormalError, WorkDir};
 
 /// Apalache's exit status for a run that found no violation.
@@ -62,15 +74,22 @@ pub struct Answer {
     pub output: String,
 }
 
+/// What every run of a judge is given: `tool`, the pinned Apalache's
+/// program, and `java_home`, the home of the pinned Java runtime it runs on.
+#[derive(Debug, Clone, Copy)]
+pub struct Tools<'a> {
+    pub tool: &'a Path,
+    pub java_home: &'a Path,
+}
+
 /// One run: the modules of `sources` (every `.tla` there), the semantics the
 /// judge carries (`super::stage_modules`) and `extra` written beside them, `module` read with the CONSTANTS of `constants` (a TLC
 /// configuration that holds nothing else), and `invariants` checked in every
 /// state of every execution of at most `length` steps of `next` from a state
-/// that satisfies `init`.
+/// that satisfies `init`, by `tools`, with the `memory` the judge was given.
 pub struct Run<'a> {
-    pub tool: &'a Path,
-    /// The home of the pinned Java runtime Apalache runs on.
-    pub java_home: &'a Path,
+    pub tools: Tools<'a>,
+    pub memory: Memory,
     pub sources: &'a Path,
     pub extra: &'a [(String, String)],
     pub module: &'a str,
@@ -336,7 +355,10 @@ fn search_path(java_home: &Path, inherited: Option<&OsStr>) -> Result<OsString, 
 /// over its constants where `starts_from_constants`, in the directory
 /// `work` it was staged in, with the search path `search`. `APALACHE_JAR`
 /// is taken out of what the run inherits: the launcher runs the jar it names
-/// in place of the release's own.
+/// in place of the release's own. `JVM_ARGS` is the heap of the run's
+/// [`Memory`], never what the run inherits, and `JVM_GC_ARGS` is taken out,
+/// so the launcher's collector is the release's own and no heap but the
+/// judge's reaches the virtual machine.
 fn command(
     run: &Run<'_>,
     module: &str,
@@ -344,12 +366,14 @@ fn command(
     work: &Path,
     search: &OsStr,
 ) -> Command {
-    let mut command = Command::new(run.tool);
+    let mut command = Command::new(run.tools.tool);
     command
         .current_dir(work)
         .env("TMPDIR", work)
-        .env("JAVA_HOME", run.java_home)
+        .env("JAVA_HOME", run.tools.java_home)
         .env("PATH", search)
+        .env("JVM_ARGS", format!("-Xmx{}m", run.memory.heap_mb()))
+        .env_remove("JVM_GC_ARGS")
         .env_remove("APALACHE_JAR")
         .arg("check")
         .arg(setting("config-file", &work.join(SETTINGS_FILE)))
@@ -401,12 +425,12 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     ));
     staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
     stage_modules(run.sources, work.path(), &staged)?;
-    let search = search_path(run.java_home, std::env::var_os("PATH").as_deref())?;
+    let search = search_path(run.tools.java_home, std::env::var_os("PATH").as_deref())?;
     let ran = command(run, &module, starts_from_constants, work.path(), &search)
         .output()
         .map_err(|e| FormalError::ToolUnavailable {
             tool: "Apalache".to_string(),
-            detail: format!("cannot run {}: {e}", run.tool.display()),
+            detail: format!("cannot run {}: {e}", run.tools.tool.display()),
         })?;
     let output = format!(
         "{}{}",
@@ -419,8 +443,8 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
             detail: format!(
                 "the runtime at {} cannot load {}: UnsupportedClassVersionError, \
                  so the run judged nothing",
-                run.java_home.display(),
-                run.tool.display()
+                run.tools.java_home.display(),
+                run.tools.tool.display()
             ),
         });
     }
@@ -438,8 +462,11 @@ mod tests {
     #[test]
     fn a_runs_configuration_names_its_start_and_step_before_its_parameters() {
         let run = Run {
-            tool: Path::new("apalache-mc"),
-            java_home: Path::new("/opt/jre"),
+            tools: Tools {
+                tool: Path::new("apalache-mc"),
+                java_home: Path::new("/opt/jre"),
+            },
+            memory: Memory::of_total(4096),
             sources: Path::new("."),
             extra: &[],
             module: "M",
@@ -553,8 +580,11 @@ mod tests {
     #[test]
     fn a_run_whose_predicate_would_read_a_model_value_is_refused_before_it_runs() {
         let refused = run(&Run {
-            tool: Path::new("/nonexistent/apalache-mc"),
-            java_home: Path::new("/nonexistent/jre"),
+            tools: Tools {
+                tool: Path::new("/nonexistent/apalache-mc"),
+                java_home: Path::new("/nonexistent/jre"),
+            },
+            memory: Memory::of_total(4096),
             sources: Path::new("/nonexistent"),
             extra: &[],
             module: "M",
@@ -594,11 +624,19 @@ mod tests {
         );
     }
 
+    /// Turns red if the launcher's `java` is not the pinned runtime's, its
+    /// `JAVA_HOME` names another, a jar or a collector named from outside
+    /// reaches it, or its heap (`JVM_ARGS`) is not the heap of the memory the
+    /// judge gave the run, alone: a `JVM_ARGS` the run inherited and kept, or
+    /// none, which leaves the launcher its own 4096 megabytes.
     #[test]
     fn the_launcher_finds_the_pinned_runtime_first_and_is_told_its_home() {
         let run = Run {
-            tool: Path::new("/opt/apalache/bin/apalache"),
-            java_home: Path::new("/opt/jre"),
+            tools: Tools {
+                tool: Path::new("/opt/apalache/bin/apalache"),
+                java_home: Path::new("/opt/jre"),
+            },
+            memory: Memory::of_total(4096),
             sources: Path::new("."),
             extra: &[],
             module: "M",
@@ -610,7 +648,7 @@ mod tests {
         };
         let inherited = std::env::join_paths(["/usr/bin", "/bin"]).expect("a search path");
         let search =
-            search_path(run.java_home, Some(inherited.as_os_str())).expect("a search path");
+            search_path(run.tools.java_home, Some(inherited.as_os_str())).expect("a search path");
         let built = command(&run, "M", false, Path::new("/work"), &search);
         let env = |name: &str| {
             built
@@ -632,6 +670,31 @@ mod tests {
             env("APALACHE_JAR"),
             Some(None),
             "a jar named from outside is not run in place of the release's"
+        );
+        // A variable the command sets replaces the one the run inherits, so the
+        // heap is the judge's whatever the judge's own environment holds.
+        assert_eq!(
+            env("JVM_ARGS"),
+            Some(Some(OsString::from("-Xmx2458m"))),
+            "the heap of 4096 megabytes split, and nothing inherited beside it"
+        );
+        assert_eq!(
+            env("JVM_GC_ARGS"),
+            Some(None),
+            "arguments named from outside do not reach the virtual machine"
+        );
+        let larger = Run {
+            memory: Memory::of_total(24576),
+            ..run
+        };
+        let sized = command(&larger, "M", false, Path::new("/work"), &search);
+        assert_eq!(
+            sized
+                .get_envs()
+                .find(|(key, _)| *key == OsStr::new("JVM_ARGS"))
+                .and_then(|(_, value)| value),
+            Some(OsStr::new("-Xmx14746m")),
+            "the heap follows the memory the run is given"
         );
         assert_eq!(
             Path::new(built.get_program()),

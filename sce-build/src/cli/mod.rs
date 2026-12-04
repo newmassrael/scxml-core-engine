@@ -17079,7 +17079,8 @@ enum FormalCommand {
         workers: std::num::NonZeroUsize,
         /// The memory the judge is given, megabytes or `auto` (what this
         /// process may use: its cgroup's limit, else the memory available):
-        /// TLC's heap and the store off it, one run at a time.
+        /// TLC's heap and the store off it, and Apalache's heap, one run at a
+        /// time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
         /// Write the counts of distinct states TLC found into the manifest, and
@@ -17181,7 +17182,8 @@ enum FormalCommand {
         workers: std::num::NonZeroUsize,
         /// The memory the judge is given, megabytes or `auto` (what this
         /// process may use: its cgroup's limit, else the memory available):
-        /// TLC's heap and the store off it, one run at a time.
+        /// TLC's heap and the store off it, and Apalache's heap, one run at a
+        /// time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
     },

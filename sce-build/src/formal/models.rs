@@ -59,6 +59,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::apalache;
 use super::document_model::SEMANTICS_MODULES;
 use super::inductive::{self, Inductive};
 use super::symbolic;
@@ -1273,8 +1274,8 @@ pub struct Options<'a> {
     /// record is of TLC's searches, so it is asked with the runs.
     pub units: Units,
     /// The processors and memory the judge was given: each run of TLC is
-    /// given them all, and runs one after another, so no more are ever busy
-    /// at once.
+    /// given them all, and each run of Apalache the memory, one run after
+    /// another, so no more are ever busy at once.
     pub resources: tlc::Resources,
     pub record: bool,
 }
@@ -1520,7 +1521,12 @@ pub fn check(
                 }
                 judged_runs += 1;
                 let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-                match inductive::check_run(&tool, &java_home, formal, model, stated, run)? {
+                let apalache_tools = apalache::Tools {
+                    tool: &tool,
+                    java_home: &java_home,
+                };
+                let memory = options.resources.memory;
+                match inductive::check_run(apalache_tools, memory, formal, model, stated, run)? {
                     None => (report.out)(&format!("ok   {unit}: {}", run.expect)),
                     Some((why, output)) => {
                         (report.out)(&format!("FAIL {unit}: {why}"));
@@ -1550,8 +1556,20 @@ pub fn check(
                 continue;
             };
             let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-            match symbolic::check_run(&tool, &java_home, formal, model, symbolic_run, run, length)?
-            {
+            let apalache_tools = apalache::Tools {
+                tool: &tool,
+                java_home: &java_home,
+            };
+            let memory = options.resources.memory;
+            match symbolic::check_run(
+                apalache_tools,
+                memory,
+                formal,
+                model,
+                symbolic_run,
+                run,
+                length,
+            )? {
                 None => (report.out)(&format!(
                     "ok   {unit}: holds within {length} steps, as TLC finds"
                 )),

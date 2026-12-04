@@ -328,7 +328,9 @@ the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and n
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
 one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13), which no gate runs yet. Exit 1 (`formal/declaration`,
 `formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
-tool ran out of the memory the judge gave it, which `--memory` raises) is "could not run". The judge is
+tool ran out of the memory the judge gave it, which `--memory` raises) is "could not run". Every virtual machine the
+judge runs, TLC's and Apalache's, is sized from that one memory (`auto` by default: the cgroup's limit, else the
+memory available), never by the tool's launcher or the machine. The judge is
 one command of the code generator (docs/adr/0146), which another repository runs on its own manifest at the revision it
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
 same gate. The judge's own checks are the unit tests of `sce-build/src/formal`.

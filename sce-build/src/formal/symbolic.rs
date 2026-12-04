@@ -56,6 +56,7 @@ use serde_json::Value;
 use super::apalache;
 use super::document_flat::NO_OVERFLOW;
 use super::models::{self, Model, RunDecl};
+use super::tlc;
 use super::FormalError;
 
 /// The keys of a symbolic run that names what Apalache reads.
@@ -346,12 +347,13 @@ pub fn judged(symbolic: &Symbolic, status: i32) -> Option<String> {
     }
 }
 
-/// Run Apalache on `symbolic`, of `run` of `model`, for `length` steps,
-/// the configurations and modules in `formal`. None where it agrees with
-/// TLC; otherwise what is wrong and what Apalache printed.
+/// Run Apalache as `tools` says, given `memory`, on `symbolic`, of `run` of
+/// `model`, for `length` steps, the configurations and modules in `formal`.
+/// None where it agrees with TLC; otherwise what is wrong and what Apalache
+/// printed.
 pub fn check_run(
-    tool: &Path,
-    java_home: &Path,
+    tools: apalache::Tools<'_>,
+    memory: tlc::Memory,
     formal: &Path,
     model: &Model,
     symbolic: &Symbolic,
@@ -360,8 +362,8 @@ pub fn check_run(
 ) -> Result<Option<(String, String)>, FormalError> {
     let asked = asked(formal, model, symbolic, run);
     let answer = apalache::run(&apalache::Run {
-        tool,
-        java_home,
+        tools,
+        memory,
         sources: formal,
         extra: &asked.extra,
         module: &asked.module,

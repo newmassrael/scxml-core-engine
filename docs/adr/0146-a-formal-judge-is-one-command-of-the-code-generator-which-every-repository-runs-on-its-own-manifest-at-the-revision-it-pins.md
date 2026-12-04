@@ -23,6 +23,9 @@
   step.
 - Amended by: ADR 0179 (2026-12-02, the owner): D4 gains the TLAPS runner, `sce-codegen formal theorems`; D3 pins
   TLAPS by the source of one tlapm commit and builds it, since the release 1.5.0 cannot parse `Apalache.tla`.
+- Amended 2026-12-05: every Java virtual machine the judge runs is sized from the one memory it is given (D4).
+  Apalache's launcher gave its heap 4096 megabytes whatever the judge was given, and the symbolic runs of
+  `docs/formal/traces.json` ran out of that heap on a run given 24 GB.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
@@ -164,15 +167,18 @@ build of `sce-build`, which keeps its one network client behind `remote-cache`.
 
 ### D4. One runner for every level
 
-`formal::tlc` runs TLC: a module, a configuration, the workers, optionally a graph to write. It reads TLC's exit
-status (0, 12, 13, otherwise a run that did not judge), its count of distinct states and the graph it wrote.
-`formal::verus` runs Verus, with the jobserver handoff `proofs.py` has. `formal::apalache` runs Apalache (amended
-2026-11-27): a module, the CONSTANTS of a configuration, a predicate to start from, the invariants and the number of
-steps, in a directory of its own with an empty settings file in place of the home's; level 3 runs the base, the step
-and the implication of an inductive invariant with it. TLC holds no module `Apalache`, which a model extends for
-Apalache's types (`MkSeq`, `Gen`); TLC is given the pinned release's (SANY's `TLA-Library`), taken out of its jar by
-`formal install`, so both tools read one release's module. Level 2 uses these runners now. Level 4
-(D7's generated module) and level 5 (D4 and D8's trace modules) use the same runners when they are built, and so
+`formal::tlc` runs TLC: a module, a configuration, the workers and the memory the judge was given, optionally a graph
+to write. It reads TLC's exit status (0, 12, 13, otherwise a run that did not judge), its count of distinct states and
+the graph it wrote. `formal::verus` runs Verus, with the jobserver handoff `proofs.py` has. `formal::apalache` runs
+Apalache (amended 2026-11-27): a module, the CONSTANTS of a configuration, a predicate to start from, the invariants
+and the number of steps, in a directory of its own with an empty settings file in place of the home's; level 3 runs
+the base, the step and the implication of an inductive invariant with it. Its virtual machine's heap is the heap of
+the memory the judge was given, as TLC's is (amended 2026-12-05): the launcher is given `JVM_ARGS=-Xmx<heap>m`, which
+it reads in place of its own 4096 megabytes, and neither `JVM_ARGS` nor `JVM_GC_ARGS` is inherited. The rest of the
+total is left to Z3, which runs in Apalache's process outside the heap. TLC holds no module `Apalache`, which a
+model extends for Apalache's types (`MkSeq`, `Gen`); TLC is given the pinned release's (SANY's `TLA-Library`),
+taken out of its jar by `formal install`, so both tools read one release's module. Level 2 uses these runners now.
+Level 4 (D7's generated module) and level 5 (D4 and D8's trace modules) use the same runners when they are built, and so
 does ADR 0119's comparison of graphs. None of them runs TLC in another way.
 
 ### D5. The manifests are wire surfaces
