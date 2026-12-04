@@ -114,6 +114,47 @@ beside the phases it reports already. A reuse that verified and failed is counte
 4. `closure`, with `import_closure`'s walks over it.
 5. D4's verify mode and its lane; D5's test; D6's report.
 
+## Progress
+
+Every step of the order of work is done.
+
+- Step 1: fa52fae1ac. Step 2: 326943dbdc, 63898779de, with the report of `--timings` (66b2cd39e9). Step 3:
+  6860835f2a, ae3c757416, b20f371b29. Step 4: 14f498330f.
+- Step 5: 3232f64d6a, b6fe8e1387, and the lane.
+  - D4: `query::get` asked from a kept value under `SCE_QUERY_VERIFY=1` (`query::VERIFY`, read once per process)
+    computes the fact again and refuses the run, naming the kind and the key and the first line where the two values
+    part, when they differ or when the computation is now refused. Its tests are in `sce-build/src/query.rs`. The
+    lane: `scripts/gates/workspace-tests.sh` exports the variable, so every generation the workspace suite makes, by
+    the library or by `sce-codegen`, is verified.
+  - D5: `sce-build/tests/one_generation_parses_each_document_once.rs` generates `static_grow_2` (nine documents, four
+    imports deep, most imported more than once) and `static_composed_relay` with `--timings` and holds the count of
+    the fact `parse` to the documents each closure holds, each document once; and holds a run under
+    `SCE_QUERY_VERIFY=1` to the files and the counts of a plain run.
+  - D6: the report says whether its run verified (`verified`), and counts what a run that does not verify counts.
+
+### Decided while building step 5
+
+The record left three things open; each is answered by the verifying trace of Mokhov, Mitchell and Peyton Jones (ICFP
+2018), which this record adopted in its context: a kept result is checked by running its task again against the store,
+its dependencies fetched as any fetch is, and comparing the result with the one recorded.
+
+1. **What the computation made again reads.** The store: a fact it asks is asked as any fact is, and verified as well
+   where it is given again, so the innermost fact that read an untracked input is the one named. It is made apart from
+   the run: its reads are made in no recording of the run's, and `crate::timings` records nothing of it, so the value
+   given, the reads replayed and the counts reported are those of a run that does not verify (`query::apart`,
+   `timings::unrecorded`).
+2. **How two values are compared.** By their structural rendering (`Debug`), which every kept value has and which names
+   where they first part, as the trace compares a value by its hash rather than by an equality each value must
+   declare. A derived rendering shows every field, and no kept value holds a hash map, whose rendering would follow its
+   order. Comparing by `PartialEq` would have needed the equality derived over the whole forge model for a check that
+   runs only in a lane.
+3. **How the run is refused.** By a panic naming the fact and its key. A difference is a fault of the generator, not of
+   a document, so it is no diagnostic of the wire (SCE_ERROR_CONTRACT.md); rustc's incremental verification reports
+   the same fault the same way, as an internal error.
+
+What remains: no step. The first run of the lane under `SCE_QUERY_VERIFY=1` is the first check of every fact a
+generation keeps; a fact it refuses reads an input that is to be made a read of D1, at its accessor.
+
 ## Alternatives rejected
 
 - **Key a fact by everything it could read.** Keying the parse by the whole set of limits is correct and reuses
