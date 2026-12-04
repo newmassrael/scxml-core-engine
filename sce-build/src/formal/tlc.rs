@@ -87,6 +87,16 @@ pub const FINGERPRINT_POLYNOMIAL: u8 = 0;
 /// The seed of TLC's random choices (`-seed`), the same on every run.
 pub const SEED: u64 = 0;
 
+/// The stack of each thread of TLC's virtual machine, in megabytes (`-Xss`).
+/// TLC evaluates a definition by recursion on the Java stack, and Appendix
+/// D's steps nest deep: a refinement's action property evaluates a step of
+/// AppendixD.tla through every operator it is written with. The virtual
+/// machine's own default (a megabyte on 64-bit Linux) overflowed there, and
+/// where it overflows moves with the code the compiler has made of the
+/// evaluator, so the same run held once and failed once. The stacks are
+/// part of the overhead [`Memory::of_total`] keeps back.
+pub const THREAD_STACK_MB: u64 = 16;
+
 /// What one run of TLC answered.
 #[derive(Debug, Clone)]
 pub struct Answer {
@@ -567,8 +577,9 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// `-XX:ActiveProcessorCount` makes it the processors the virtual machine
 /// sees, which sizes the collector's threads and any pool TLC sizes by them.
 /// `-Xmx` and `-XX:MaxDirectMemorySize` are the heap and the memory off the
-/// heap of the judge's [`Memory`], so the virtual machine never sizes either
-/// by the machine it runs on.
+/// heap of the judge's [`Memory`], and `-Xss` each thread's stack
+/// ([`THREAD_STACK_MB`]), so the virtual machine never sizes any of them by
+/// the machine it runs on.
 /// The program is the pinned runtime's `java`, never one a search path finds.
 /// `java.io.tmpdir` is [`TEMPORARY_DIR`] and `-metadir` [`META_DIR`], both in
 /// `work`, and `-XX:-UsePerfData` keeps the virtual machine out of the
@@ -586,6 +597,7 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
         .arg(format!("-XX:ActiveProcessorCount={workers}"))
         .arg(format!("-Xmx{}m", memory.heap_mb()))
         .arg(format!("-XX:MaxDirectMemorySize={}m", memory.direct_mb()))
+        .arg(format!("-Xss{THREAD_STACK_MB}m"))
         .arg(temporary);
     if let Some(library) = run.tools.library {
         let mut property = std::ffi::OsString::from("-DTLA-Library=");
@@ -1014,6 +1026,13 @@ Finished in 00s at (2026-12-05 02:30:00)";
         };
         assert_eq!(after("-fp").as_deref(), Some("0"), "{args:?}");
         assert_eq!(after("-seed").as_deref(), Some("0"), "{args:?}");
+        // Turns red if a thread's stack is left to the virtual machine's
+        // default, which a refinement of Appendix D overflows.
+        assert!(
+            args.iter()
+                .any(|arg| arg == &format!("-Xss{THREAD_STACK_MB}m")),
+            "{args:?}"
+        );
     }
 
     #[test]
