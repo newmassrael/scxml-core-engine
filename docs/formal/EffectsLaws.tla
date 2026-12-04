@@ -74,8 +74,10 @@ PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n]
 \* cancel of its id in one block leave nothing pending; a cancel of an id no
 \* send holds changes nothing; a cancel removes every send of its id and
 \* keeps the others in their order; a send cancelled and made again in one
-\* step takes a mark no send pending as the step began holds; and a
-\* generated id is the least one nothing holds.
+\* step takes a mark no send pending as the step began holds; the most
+\* sends pending at once counts a place a cancel freed before a send took
+\* it once; a generated id is the least one nothing holds; and a count
+\* joined to its unit is a time where it is not negative.
 TimerContract ==
     LET once == <<PendingOf("e", IdA, 1)>>
         three == <<PendingOf("e", IdA, 1), PendingOf("f", IdB, 2), PendingOf("g", IdA, 3)>>
@@ -93,10 +95,18 @@ TimerContract ==
        /\ FreeMark(<<PendingOf("e", IdA, 2)>>, <<>>) = 1
        /\ DecimalText(0) = <<48>>
        /\ DecimalText(305) = <<51, 48, 53>>
+       /\ TimedPeak(once, <<Variant("Cancel", IdA),
+                            Variant("Delay", [event |-> "e", id |-> Present(IdA)])>>, once) = 1
+       /\ TimedPeak(<<>>, <<Variant("Delay", [event |-> "e", id |-> Absent]),
+                           Variant("Delay", [event |-> "f", id |-> Absent])>>, <<>>) = 2
        /\ FreshId(<<95>>, <<>>, <<>>, <<>>) = <<95, 49>>
        /\ FreshId(<<95>>, <<PendingOf("e", <<95, 49>>, 1)>>,
                   <<Variant("Delay", [event |-> "f", id |-> Present(<<95, 51>>)])>>,
                   <<<<95, 50>>>>)
               = <<95, 52>>
+       /\ CountIsTime(5, <<109, 115>>)
+       /\ CountIsTime(0, <<115>>)
+       /\ ~CountIsTime(-1, <<109, 115>>)
+       /\ ~CountIsTime(5, <<104>>)
 
 =============================================================================
