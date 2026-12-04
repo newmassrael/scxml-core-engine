@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! `generate --timings <FILE>` says where a generation's time went, by phase,
-//! with the forge documents it parsed and the reads a parse already made
-//! answered (`sce_build::timings`), and changes nothing it writes: a timing
+//! with each kind of fact about its documents computed and given again
+//! (`sce_build::timings`, `sce_build::query`), and changes nothing it writes: a timing
 //! is a fact about one run, and the bytes of a generated file are a function of
 //! the inputs alone (docs/SCE_CODEGEN_DETERMINISM.md).
 
@@ -63,10 +63,10 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// One JSON line for the document, naming the phases a statechart's
-/// generation runs and the forge documents it parsed, and the same files as a
-/// run that did not ask. Turns red if the report stops being written, a phase
-/// stops being named, the parses stop being counted, or a timed run writes
-/// other bytes.
+/// generation runs and the parses of the forge documents it made and gave
+/// again, and the same files as a run that did not ask. Turns red if the report
+/// stops being written, a phase stops being named, the parse fact stops being
+/// counted, or a timed run writes other bytes.
 #[test]
 fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
     let timed = tempdir().expect("tempdir");
@@ -84,7 +84,7 @@ fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
     let lines: Vec<&str> = written.lines().collect();
     assert_eq!(lines.len(), 1, "one line per document:\n{written}");
     let line: serde_json::Value = serde_json::from_str(lines[0]).expect("a JSON line");
-    assert_eq!(line["v"], 1);
+    assert_eq!(line["v"], 2);
     assert_eq!(line["kind"], "timings");
     assert!(
         line["document"]
@@ -101,10 +101,21 @@ fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
     for phase in ["read", "input-closure", "parse", "analyze", "emit", "write"] {
         assert!(phases.contains(&phase), "{phase} in {phases:?}");
     }
-    let parses = &line["forge_parses"];
+    let parses = line["queries"]
+        .as_array()
+        .expect("queries")
+        .iter()
+        .find(|query| query["kind"] == "parse")
+        .unwrap_or_else(|| panic!("the parse fact is reported: {line}"));
     assert!(
-        parses["parsed"].as_u64().is_some_and(|n| n >= 1),
+        parses["computed"].as_u64().is_some_and(|n| n >= 1),
         "{parses}"
     );
     assert!(parses["reused"].as_u64().is_some(), "{parses}");
+    assert!(
+        line["slowest_parses"]
+            .as_array()
+            .is_some_and(|slowest| !slowest.is_empty()),
+        "{line}"
+    );
 }

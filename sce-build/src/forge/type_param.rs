@@ -884,12 +884,37 @@ pub fn scope(arguments: &Arguments) -> Scope {
     }
 }
 
+/// The arguments the command line gives the root document, read as an input of
+/// the generation (docs/adr/0189, D1): the read is recorded in the recordings
+/// open on the thread ([`crate::query::Read::RootArguments`]), so a fact
+/// computed from them is given again only while they are the same. The one way
+/// the root's arguments are read.
+pub(crate) fn root_arguments() -> Arguments {
+    let arguments = ROOT.with(|root| root.borrow().clone());
+    crate::query::record_with(|| crate::query::Read::RootArguments {
+        arguments: arguments_text(&arguments),
+    });
+    arguments
+}
+
+/// The root document's arguments as [`root_arguments`] records them, read
+/// without recording anything: how a kept fact's read of them is verified.
+pub(crate) fn root_arguments_text() -> String {
+    ROOT.with(|root| arguments_text(&root.borrow()))
+}
+
+/// `arguments` written out field by field, each argument's line and a bound's
+/// limit name included, so two texts are equal exactly when the arguments are.
+fn arguments_text(arguments: &Arguments) -> String {
+    format!("{arguments:?}")
+}
+
 /// The root document, `parsed`, held to the arguments the command line gives
 /// it (D6), read as an import's are: a written document given none is
 /// generated as it always was, and a generic, given every argument, is refused
 /// where it would be generated, since no instance is made ([`no_instance`]).
 pub fn hold_root(parsed: &ParsedForge, doc_name: &str) -> Result<(), Located<ForgeError>> {
-    let arguments = ROOT.with(|root| root.borrow().clone());
+    let arguments = root_arguments();
     if parsed.parameters.is_empty() && arguments.is_empty() {
         return Ok(());
     }

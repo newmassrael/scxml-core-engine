@@ -286,6 +286,9 @@ pub mod product_line;
 /// report, unresolved-placeholder report, and provenance emit would
 /// fragment into incompatible representations if each grew its own.
 pub mod provenance;
+/// The facts a generation computes about its documents, each kept with the
+/// inputs it read and given again only while they hold (docs/adr/0189).
+pub mod query;
 /// The linearizability checker for queue histories and the JSON form a
 /// backend's stress run writes one in (RFC §synth-5-P, verification layer 2).
 /// Here, and not in a backend's tests, so `sce-codegen check-queue-history`

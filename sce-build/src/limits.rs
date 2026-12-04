@@ -32,6 +32,11 @@
 //! parameter to each would be a second way to say what one scope says; and a
 //! test that builds a document larger runs beside tests that build it as
 //! written.
+//!
+//! A limit is an input of the generation (docs/adr/0189, D1): [`resolve`] is
+//! the one accessor that reads it, and records each read in the recordings
+//! open on the thread ([`crate::query`]), so a fact computed from a bound is
+//! given again only while the name resolves to the number it got.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,8 +172,6 @@ struct Active {
     declared: BTreeSet<String>,
     /// Names the deployment gave a number that an element took.
     applied: BTreeSet<String>,
-    /// The reads of each open [`reads_of`], innermost last.
-    reading: Vec<Vec<Read>>,
 }
 
 thread_local! {
@@ -204,103 +207,42 @@ pub fn scope(limits: &Limits) -> Scope {
 /// The number a deployment gave `name`, or `written` when it gave none.
 ///
 /// Called by the readers of a bound, which have the number the element wrote and
-/// the name it carries. Records that the name was asked about, and that it was
-/// taken when it was.
+/// the name it carries. Records that the name was asked about, that it was
+/// taken when it was, and the read in the recordings open on the thread
+/// ([`crate::query::Read::Limit`]).
 pub fn resolve(name: &str, written: u32) -> u32 {
-    ACTIVE.with(|active| {
+    let value = ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
         active.declared.insert(name.to_string());
-        let value = match active.limits.values.get(name).copied() {
+        match active.limits.values.get(name).copied() {
             Some(value) => {
                 active.applied.insert(name.to_string());
                 value
             }
             None => written,
-        };
-        for reads in &mut active.reading {
-            reads.push(Read {
-                name: name.to_string(),
-                written,
-                value,
-            });
         }
-        value
-    })
-}
-
-/// One [`resolve`]: the name asked about, the number its element wrote, and
-/// the number it got.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Read {
-    name: String,
-    written: u32,
-    value: u32,
-}
-
-/// What `body` read of this thread's limits, beside what it returned: each
-/// [`resolve`] it made, in order, including those of a `reads_of` inside it.
-///
-/// A computation that reads the limits is a function of the numbers it got as
-/// well as of its arguments. A caller that keeps its answer to give it again
-/// keeps these reads with it, and gives it again only while [`Reads::hold`]:
-/// while every name it read resolves to the number it got then. It then makes
-/// the same reads ([`Reads::replay`]), so what the thread reports of the
-/// names ([`unused`], [`declared`]) is what it would be had the answer been
-/// computed again.
-pub fn reads_of<T>(body: impl FnOnce() -> T) -> (T, Reads) {
-    struct Open;
-    impl Drop for Open {
-        fn drop(&mut self) {
-            ACTIVE.with(|active| {
-                active.borrow_mut().reading.pop();
-            });
-        }
-    }
-    ACTIVE.with(|active| active.borrow_mut().reading.push(Vec::new()));
-    let open = Open;
-    let value = body();
-    let reads = ACTIVE.with(|active| {
-        active
-            .borrow_mut()
-            .reading
-            .last_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
     });
-    drop(open);
-    (value, Reads(reads))
+    crate::query::record(crate::query::Read::Limit {
+        name: name.to_string(),
+        written,
+        value,
+    });
+    value
 }
 
-/// The reads of this thread's limits one computation made ([`reads_of`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Reads(Vec<Read>);
-
-impl Reads {
-    /// Whether every name read resolves now to the number it got then: an
-    /// answer computed under those reads is the answer under the limits now.
-    /// Asks without reading, so nothing is recorded.
-    pub fn hold(&self) -> bool {
-        ACTIVE.with(|active| {
-            let active = active.borrow();
-            self.0.iter().all(|read| {
-                active
-                    .limits
-                    .values
-                    .get(&read.name)
-                    .copied()
-                    .unwrap_or(read.written)
-                    == read.value
-            })
-        })
-    }
-
-    /// Make the same reads again: what a caller does when it gives an answer
-    /// it kept instead of computing it.
-    pub fn replay(&self) {
-        for read in &self.0 {
-            resolve(&read.name, read.written);
-        }
-    }
+/// The number `name` resolves to now, the element having written `written`,
+/// read without recording anything: how a kept fact's read of it is verified
+/// ([`crate::query::Reads::hold`]).
+pub(crate) fn value_of(name: &str, written: u32) -> u32 {
+    ACTIVE.with(|active| {
+        active
+            .borrow()
+            .limits
+            .values
+            .get(name)
+            .copied()
+            .unwrap_or(written)
+    })
 }
 
 /// What this thread's limits are now: for the `source-hash`, which folds them in.
@@ -332,6 +274,7 @@ pub fn declared() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::query::reads_of;
 
     #[test]
     fn a_name_without_a_deployment_is_the_number_written() {

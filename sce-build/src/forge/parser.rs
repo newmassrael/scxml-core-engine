@@ -453,80 +453,34 @@ pub fn parse_forge_with_imports(
     content: &str,
     label: DocumentLabel<'_>,
 ) -> Result<Option<ParsedForge>, Located<ForgeError>> {
-    parsed_once(content, label, || {
-        parse_forge_with_imports_and_plugin(content, label, &[])
-    })
-}
-
-/// What `parse` returns for `content` under `label`, parsed once per thread
-/// for as long as the limits it read are unchanged.
-///
-/// A parse is a function of the text, its label and the numbers it resolved
-/// of the deployment's limits (`crate::limits`): the schema it is validated
-/// against and the registry it reads are fixed for a process, and it opens no
-/// file. Each of the walks that read a statechart's imports reads every
-/// document it reaches, and one generation runs many of them, so without this
-/// a document was parsed hundreds of times in one run (sce-licensing claim
-/// 20). The text and label are the key; the limits are not, as a parse reads
-/// only the names its document carries, so the parse keeps what it read
-/// (`crate::limits::reads_of`) and is given again only while those reads
-/// hold, replaying them so the run reports the names as a parse would. A
-/// parse whose reads no longer hold is made again and replaces it. A refusal
-/// is not kept: it ends the run that meets it, and its diagnostics are made by
-/// the parse that reports them. The memo is cleared when it holds
-/// [`PARSE_MEMO_ENTRIES`] documents, which bounds it for a process that reads
-/// many texts.
-fn parsed_once(
-    content: &str,
-    label: DocumentLabel<'_>,
-    parse: impl FnOnce() -> Result<Option<ParsedForge>, Located<ForgeError>>,
-) -> Result<Option<ParsedForge>, Located<ForgeError>> {
-    type Key = (String, String, String);
-    type Kept = (Option<ParsedForge>, crate::limits::Reads);
-    thread_local! {
-        static PARSED: std::cell::RefCell<std::collections::HashMap<Key, Kept>> =
-            std::cell::RefCell::new(std::collections::HashMap::new());
-    }
-    let key: Key = (
+    // The fact `parse` of docs/adr/0189 (D3): keyed by the text and its label,
+    // verified by the inputs the parse read. A parse resolves each named bound
+    // its document writes (`crate::limits`) and reads any file through
+    // `crate::confine`, which record those reads; the schema it is validated
+    // against and the registry it reads are fixed for the process. So a parse
+    // is made once per thread for as long as what it read holds, given again
+    // with its reads replayed, and made again when one of them changed. Each
+    // walk of a statechart's imports parses every document it reaches, and
+    // one generation runs many of them.
+    let key = (
         label.identifier.to_string(),
         label.diagnostic_label.to_string(),
         content.to_string(),
     );
-    let kept = PARSED.with(|memo| {
-        memo.borrow()
-            .get(&key)
-            .filter(|(_, reads)| reads.hold())
-            .cloned()
-    });
-    if let Some((parsed, reads)) = kept {
-        reads.replay();
-        crate::timings::reused();
-        return Ok(parsed);
-    }
-    let started = crate::timings::is_recording().then(std::time::Instant::now);
-    let (parsed, reads) = crate::limits::reads_of(parse);
-    let parsed = parsed?;
-    if let Some(started) = started {
-        crate::timings::parsed(label.diagnostic_label, started.elapsed());
-    }
-    PARSED.with(|memo| {
-        let mut memo = memo.borrow_mut();
-        if memo.len() >= PARSE_MEMO_ENTRIES {
-            memo.clear();
+    crate::query::get("parse", key, || {
+        let started = crate::timings::is_recording().then(std::time::Instant::now);
+        let parsed = parse_forge_with_imports_and_plugin(content, label, &[]);
+        if let Some(started) = started {
+            crate::timings::parsed(label.diagnostic_label, started.elapsed());
         }
-        memo.insert(key, (parsed.clone(), reads));
-    });
-    Ok(parsed)
+        parsed
+    })
 }
-
-/// The most documents [`parsed_once`] keeps per thread: far more than the
-/// closure of any statechart's imports, so one generation never clears it.
-const PARSE_MEMO_ENTRIES: usize = 16_384;
 
 /// A document parsed again is the parse made under the limits it read, and
 /// the run reports those limits as read either way.
 #[cfg(test)]
-mod parsed_once_tests {
+mod parse_query_tests {
     use super::*;
     use crate::limits::{self, Limits};
 

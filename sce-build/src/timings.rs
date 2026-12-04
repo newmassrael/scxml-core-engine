@@ -4,11 +4,12 @@
 //! Where a generation's time goes: `sce-codegen generate --timings <FILE>`.
 //!
 //! A run that asks records, for each document it generates, how long each
-//! phase of the generation took and how many forge documents it parsed or
-//! answered from the parse it already made
-//! ([`crate::forge::parser::parse_forge_with_imports`]), and appends one JSON
-//! line per document to the file it names. A run that does not ask records
-//! nothing: a phase is then one check of a thread-local flag.
+//! phase of the generation took, how many times each kind of fact about its
+//! documents was computed and how many times it was given again
+//! ([`crate::query::get`], docs/adr/0189, D6), and which forge documents took
+//! longest to parse ([`crate::forge::parser::parse_forge_with_imports`]), and
+//! appends one JSON line per document to the file it names. A run that does
+//! not ask records nothing: a phase is then one check of a thread-local flag.
 //!
 //! A timing is a fact about one run on one machine, so it is written only to
 //! the file the caller names: never into a generated file, whose bytes are a
@@ -18,9 +19,11 @@
 //!
 //! Phases do not nest: each is a stretch of the generation, named where the
 //! generation runs it, and a phase met twice (a document's children are
-//! emitted as it is) adds to its first entry. The forge parses are counted
-//! inside whichever phase reads the document, so their time is part of the
-//! phases' and is not added to the total a second time.
+//! emitted as it is) adds to its first entry. A fact is computed inside
+//! whichever phase asks for it, so its time is part of the phases' and is not
+//! added to the total a second time; and a fact computed inside another's
+//! computation is timed in both kinds. A fact whose kept value no longer held
+//! is counted as computed, as it was.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -29,8 +32,30 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Recording {
     phases: Vec<(&'static str, Duration, u32)>,
+    queries: Vec<(&'static str, Queried)>,
     parsed: Vec<(String, Duration)>,
+}
+
+/// What one kind of fact cost one document's generation.
+#[derive(Default)]
+struct Queried {
+    computed: u64,
     reused: u64,
+    took: Duration,
+}
+
+impl Recording {
+    /// The counts of `kind`, kept in the order each kind was first met.
+    fn kind(&mut self, kind: &'static str) -> &mut Queried {
+        let at = match self.queries.iter().position(|(name, _)| *name == kind) {
+            Some(at) => at,
+            None => {
+                self.queries.push((kind, Queried::default()));
+                self.queries.len() - 1
+            }
+        };
+        &mut self.queries[at].1
+    }
 }
 
 thread_local! {
@@ -134,7 +159,28 @@ impl Drop for Phase {
     }
 }
 
-/// Note that the forge document labelled `label` was parsed, in `took`.
+/// Note that a fact of the kind `kind` was computed, in `took`.
+pub fn computed(kind: &'static str, took: Duration) {
+    RECORDING.with(|r| {
+        if let Some(recording) = r.borrow_mut().as_mut() {
+            let queried = recording.kind(kind);
+            queried.computed += 1;
+            queried.took += took;
+        }
+    });
+}
+
+/// Note that a fact of the kind `kind` was given again, its reads holding.
+pub fn reused(kind: &'static str) {
+    RECORDING.with(|r| {
+        if let Some(recording) = r.borrow_mut().as_mut() {
+            recording.kind(kind).reused += 1;
+        }
+    });
+}
+
+/// Note that the forge document labelled `label` was parsed, in `took`: what
+/// names the slowest parses beside the counts of the `parse` fact.
 pub fn parsed(label: &str, took: Duration) {
     RECORDING.with(|r| {
         if let Some(recording) = r.borrow_mut().as_mut() {
@@ -143,16 +189,7 @@ pub fn parsed(label: &str, took: Duration) {
     });
 }
 
-/// Note that a forge document was answered from the parse already made of it.
-pub fn reused() {
-    RECORDING.with(|r| {
-        if let Some(recording) = r.borrow_mut().as_mut() {
-            recording.reused += 1;
-        }
-    });
-}
-
-/// Whether a run is recording timings: a parse is timed only then.
+/// Whether a run is recording timings: a fact is timed only then.
 pub fn is_recording() -> bool {
     recording()
 }
@@ -168,7 +205,10 @@ struct Report {
     document: String,
     total_ms: f64,
     phases: Vec<PhaseTime>,
-    forge_parses: ForgeParses,
+    /// Each kind of fact, in the order first met.
+    queries: Vec<QueryTime>,
+    /// The forge documents whose parse took longest, longest first.
+    slowest_parses: Vec<DocumentTime>,
 }
 
 #[derive(serde::Serialize)]
@@ -179,15 +219,14 @@ struct PhaseTime {
 }
 
 #[derive(serde::Serialize)]
-struct ForgeParses {
-    /// Documents parsed.
-    parsed: usize,
-    /// Reads answered by a parse already made.
+struct QueryTime {
+    kind: &'static str,
+    /// Times the fact was computed, a kept value that no longer held included.
+    computed: u64,
+    /// Times a kept value was given again.
     reused: u64,
-    /// The time the parses took, inside the phases that made them.
+    /// The time computing took, inside the phases that asked.
     ms: f64,
-    /// The documents whose parse took longest, longest first.
-    slowest: Vec<DocumentTime>,
 }
 
 #[derive(serde::Serialize)]
@@ -202,12 +241,11 @@ fn ms(duration: Duration) -> f64 {
 
 impl Report {
     fn of(document: &str, total: Duration, mut recording: Recording) -> Self {
-        let parse_time: Duration = recording.parsed.iter().map(|(_, took)| *took).sum();
         recording
             .parsed
             .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         Self {
-            v: 1,
+            v: 2,
             kind: "timings",
             document: document.to_string(),
             total_ms: ms(total),
@@ -220,20 +258,25 @@ impl Report {
                     count: *count,
                 })
                 .collect(),
-            forge_parses: ForgeParses {
-                parsed: recording.parsed.len(),
-                reused: recording.reused,
-                ms: ms(parse_time),
-                slowest: recording
-                    .parsed
-                    .iter()
-                    .take(SLOWEST)
-                    .map(|(document, took)| DocumentTime {
-                        document: document.clone(),
-                        ms: ms(*took),
-                    })
-                    .collect(),
-            },
+            queries: recording
+                .queries
+                .iter()
+                .map(|(kind, queried)| QueryTime {
+                    kind,
+                    computed: queried.computed,
+                    reused: queried.reused,
+                    ms: ms(queried.took),
+                })
+                .collect(),
+            slowest_parses: recording
+                .parsed
+                .iter()
+                .take(SLOWEST)
+                .map(|(document, took)| DocumentTime {
+                    document: document.clone(),
+                    ms: ms(*took),
+                })
+                .collect(),
         }
     }
 }
@@ -250,9 +293,10 @@ mod tests {
     }
 
     /// Each phase is reported once, in the order it was first met, with every
-    /// stretch of it added; parses are counted beside the phases.
+    /// stretch of it added; each kind of fact is counted beside the phases, in
+    /// the order it was first met, and the slowest parses are named.
     #[test]
-    fn a_report_adds_a_phase_met_twice_and_counts_the_parses() {
+    fn a_report_adds_a_phase_met_twice_and_counts_each_kind_of_fact() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let file = dir.path().join("timings.jsonl");
         {
@@ -260,10 +304,14 @@ mod tests {
             drop(phase("parse"));
             drop(phase("emit"));
             drop(phase("parse"));
+            computed("parse", Duration::from_millis(3));
             parsed("a.scxml", Duration::from_millis(3));
+            computed("imports", Duration::from_millis(1));
+            computed("parse", Duration::from_millis(5));
             parsed("b.scxml", Duration::from_millis(5));
-            reused();
-            reused();
+            reused("parse");
+            reused("parse");
+            reused("imports");
         }
         let written = std::fs::read_to_string(&file).expect("the report is written");
         let report: serde_json::Value =
@@ -277,9 +325,22 @@ mod tests {
             .map(|p| (p["phase"].as_str().unwrap(), p["count"].as_u64().unwrap()))
             .collect();
         assert_eq!(phases, [("parse", 2), ("emit", 1)]);
-        assert_eq!(report["forge_parses"]["parsed"], 2);
-        assert_eq!(report["forge_parses"]["reused"], 2);
-        assert_eq!(report["forge_parses"]["slowest"][0]["document"], "b.scxml");
+        let queries: Vec<(&str, u64, u64, f64)> = report["queries"]
+            .as_array()
+            .expect("queries")
+            .iter()
+            .map(|q| {
+                (
+                    q["kind"].as_str().unwrap(),
+                    q["computed"].as_u64().unwrap(),
+                    q["reused"].as_u64().unwrap(),
+                    q["ms"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(queries, [("parse", 2, 2, 8.0), ("imports", 1, 1, 1.0)]);
+        assert_eq!(report["slowest_parses"][0]["document"], "b.scxml");
+        assert_eq!(report["slowest_parses"][1]["document"], "a.scxml");
         assert!(!recording(), "the recording ends with its document");
     }
 }

@@ -28,6 +28,14 @@
 //! the paths they were given under and nothing else, so a held document widens nothing: a path
 //! that is not one of them is still the disk's, and still confined.
 
+//! Every file a document names is an input of the generation (docs/adr/0189, D1), so the readers
+//! here record each read in the recordings open on the thread ([`crate::query`]): [`read_to_string`]
+//! and [`read`] by the digest of the bytes they found (none when there were none), and [`exists`] by
+//! what it answered. A fact computed from a file is given again only while the file, read again as
+//! these read it (a held document before the disk), answers the same (`digest_now`,
+//! `exists_now`). [`canonicalize`] reads no file: it spells a path, and the reads made under that
+//! spelling are recorded by the others.
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -166,8 +174,19 @@ pub fn permits(path: &Path) -> bool {
 }
 
 /// Whether the file a document names is there, for a place that looks before it opens. A file
-/// that may not be opened is not.
+/// that may not be opened is not. Recorded as a read ([`crate::query::Read::Exists`]).
 pub fn exists(path: &Path) -> bool {
+    let there = exists_now(path);
+    crate::query::record_with(|| crate::query::Read::Exists {
+        path: path.to_path_buf(),
+        there,
+    });
+    there
+}
+
+/// What [`exists`] answers for `path` now, recording nothing: how a kept fact's read of it is
+/// verified.
+pub(crate) fn exists_now(path: &Path) -> bool {
     held(path).is_some() || (permits(path) && path.exists())
 }
 
@@ -245,20 +264,40 @@ fn not_there() -> io::Error {
 }
 
 /// The text of the file a document names. A file that may not be opened is answered as one that
-/// is not there.
+/// is not there. Recorded as a read ([`crate::query::Read::File`]): the digest of the text, or,
+/// when it is not text, of the bytes there are.
 pub fn read_to_string(path: &Path) -> io::Result<String> {
-    if let Some(text) = held(path) {
+    let text = if let Some(text) = held(path) {
         Ok(text)
     } else if permits(path) {
         fs::read_to_string(path)
     } else {
         Err(not_there())
-    }
+    };
+    crate::query::record_with(|| crate::query::Read::File {
+        path: path.to_path_buf(),
+        digest: match &text {
+            Ok(text) => Some(crate::query::digest(text.as_bytes())),
+            Err(_) => digest_now(path),
+        },
+    });
+    text
 }
 
 /// The bytes of the file a document names, for a place that copies it and does not read it as
-/// text. A file that may not be opened is answered as one that is not there.
+/// text. A file that may not be opened is answered as one that is not there. Recorded as a read
+/// ([`crate::query::Read::File`]).
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let bytes = bytes_now(path);
+    crate::query::record_with(|| crate::query::Read::File {
+        path: path.to_path_buf(),
+        digest: bytes.as_deref().ok().map(crate::query::digest),
+    });
+    bytes
+}
+
+/// The bytes [`read`] answers for `path`, recording nothing.
+fn bytes_now(path: &Path) -> io::Result<Vec<u8>> {
     if let Some(text) = held(path) {
         Ok(text.into_bytes())
     } else if permits(path) {
@@ -266,6 +305,14 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     } else {
         Err(not_there())
     }
+}
+
+/// The digest of the bytes [`read`] answers for `path` now, or `None` when it answers none,
+/// recording nothing: how a kept fact's read of the file is verified.
+pub(crate) fn digest_now(path: &Path) -> Option<crate::query::Digest> {
+    bytes_now(path)
+        .ok()
+        .map(|bytes| crate::query::digest(&bytes))
 }
 
 #[cfg(test)]
