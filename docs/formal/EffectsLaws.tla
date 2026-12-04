@@ -70,6 +70,16 @@ IdB == <<98>>
 \* A send pending of the event ev, the id id and the mark n.
 PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n]
 
+\* The delays "1s" and "3s", as code points.
+OneSecond == <<49, 115>>
+ThreeSeconds == <<51, 115>>
+
+\* Nineteen nines, a count past every integer TLC reads, as code points.
+Nines == <<57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57>>
+
+\* A send made of the delay t under the mark n (TimedMade).
+MadeOf(n, t) == [mark |-> n, delay |-> t]
+
 \* The timers of a block run on the sends pending in its order: a send and a
 \* cancel of its id in one block leave nothing pending; a cancel of an id no
 \* send holds changes nothing; a cancel removes every send of its id and
@@ -77,19 +87,25 @@ PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n]
 \* step takes a mark no send pending as the step began holds; the most
 \* sends pending at once counts a place a cancel freed before a send took
 \* it once; a generated id is the least one nothing holds; a count joined
-\* to its unit is a time where it is not negative; and a send after a
-\* statement that failed is not made, the failure ending its block.
+\* to its unit is a time where it is not negative; a send after a
+\* statement that failed is not made, the failure ending its block; the
+\* sends a block made are listed by the mark each took and the delay it was
+\* given, one cancelled in the same block among them; and a delay is read
+\* as a whole number of units no more than a horizon, of seconds and of
+\* milliseconds, its case, its spaces and the digits of a fraction past
+\* the third as every lane reads them, and as none past the horizon.
 TimerContract ==
     LET once == <<PendingOf("e", IdA, 1)>>
         three == <<PendingOf("e", IdA, 1), PendingOf("f", IdB, 2), PendingOf("g", IdA, 3)>>
-        sentThenCancelled == Then(SentLater(d, "e", Present(IdA)), LAMBDA e : Cancelled(e, IdA))
+        sentThenCancelled ==
+            Then(SentLater(d, "e", Present(IdA), OneSecond), LAMBDA e : Cancelled(e, IdA))
+        cancelledThenSent ==
+            Then(Cancelled(d, IdA), LAMBDA e : SentLater(e, "e", Present(IdA), OneSecond))
     IN /\ Timed(<<>>, sentThenCancelled.timers, <<>>) = <<>>
        /\ Timed(once, <<Variant("Cancel", IdB)>>, once) = once
        /\ Timed(three, <<Variant("Cancel", IdA)>>, three) = <<PendingOf("f", IdB, 2)>>
-       /\ Timed(once, Then(Cancelled(d, IdA), LAMBDA e : SentLater(e, "e", Present(IdA))).timers,
-                once)
-              = <<PendingOf("e", IdA, 2)>>
-       /\ Timed(<<>>, SentLater(d, "e", Absent).timers, <<>>)
+       /\ Timed(once, cancelledThenSent.timers, once) = <<PendingOf("e", IdA, 2)>>
+       /\ Timed(<<>>, SentLater(d, "e", Absent, OneSecond).timers, <<>>)
               = <<[event |-> "e", id |-> Absent, mark |-> 1]>>
        /\ FreeMark(<<>>, <<>>) = 1
        /\ FreeMark(<<PendingOf("e", IdA, 2)>>, <<PendingOf("f", IdB, 1)>>) = 3
@@ -97,18 +113,44 @@ TimerContract ==
        /\ DecimalText(0) = <<48>>
        /\ DecimalText(305) = <<51, 48, 53>>
        /\ TimedPeak(once, <<Variant("Cancel", IdA),
-                            Variant("Delay", [event |-> "e", id |-> Present(IdA)])>>, once) = 1
-       /\ TimedPeak(<<>>, <<Variant("Delay", [event |-> "e", id |-> Absent]),
-                           Variant("Delay", [event |-> "f", id |-> Absent])>>, <<>>) = 2
+                            Variant("Delay", [event |-> "e", id |-> Present(IdA),
+                                              delay |-> OneSecond])>>, once) = 1
+       /\ TimedPeak(<<>>, <<Variant("Delay", [event |-> "e", id |-> Absent, delay |-> OneSecond]),
+                           Variant("Delay", [event |-> "f", id |-> Absent, delay |-> OneSecond])>>,
+                     <<>>) = 2
        /\ FreshId(<<95>>, <<>>, <<>>, <<>>) = <<95, 49>>
        /\ FreshId(<<95>>, <<PendingOf("e", <<95, 49>>, 1)>>,
-                  <<Variant("Delay", [event |-> "f", id |-> Present(<<95, 51>>)])>>,
+                  <<Variant("Delay", [event |-> "f", id |-> Present(<<95, 51>>),
+                                      delay |-> OneSecond])>>,
                   <<<<95, 50>>>>)
               = <<95, 52>>
        /\ CountIsTime(5, <<109, 115>>)
        /\ CountIsTime(0, <<115>>)
        /\ ~CountIsTime(-1, <<109, 115>>)
        /\ ~CountIsTime(5, <<104>>)
-       /\ Then(Failed(d, <<Error>>), LAMBDA e : SentLater(e, "e", Absent)).timers = <<>>
+       /\ Then(Failed(d, <<Error>>), LAMBDA e : SentLater(e, "e", Absent, OneSecond)).timers = <<>>
+       /\ TimedMade(<<>>, SentLater(d, "e", Absent, OneSecond).timers, <<>>)
+              = <<MadeOf(1, OneSecond)>>
+       /\ TimedMade(<<>>, sentThenCancelled.timers, <<>>) = <<MadeOf(1, OneSecond)>>
+       /\ TimedMade(once, cancelledThenSent.timers, once) = <<MadeOf(2, OneSecond)>>
+       /\ TimedMade(<<>>, <<Variant("Delay", [event |-> "e", id |-> Absent, delay |-> OneSecond]),
+                           Variant("Delay", [event |-> "f", id |-> Absent, delay |-> ThreeSeconds])>>,
+                     <<>>)
+              = <<MadeOf(1, OneSecond), MadeOf(2, ThreeSeconds)>>
+       /\ TimedMade(once, <<Variant("Cancel", IdA)>>, once) = <<>>
+       /\ DelayIn(OneSecond, 1000, 3) = 1
+       /\ DelayIn(ThreeSeconds, 1000, 3) = 3
+       /\ DelayIn(ThreeSeconds, 1000, 2) = -1
+       /\ DelayIn(<<48, 115>>, 1000, 5) = 0
+       /\ DelayIn(<<49, 53, 48, 48, 109, 115>>, 500, 5) = 3
+       /\ DelayIn(<<49, 46, 53, 115>>, 1000, 5) = -1
+       /\ DelayIn(<<49, 46, 53, 115>>, 500, 5) = 3
+       /\ DelayIn(<<46, 53, 115>>, 500, 5) = 1
+       /\ DelayIn(<<49, 46, 53, 109, 115>>, 1, 5) = 1
+       /\ DelayIn(<<49, 46, 50, 51, 52, 53, 115>>, 1, 2000) = 1234
+       /\ DelayIn(<<32, 50, 83, 32>>, 1000, 5) = 2
+       /\ DelayIn(<<50, 77, 83>>, 1, 5) = 2
+       /\ DelayIn(Nines \o <<115>>, 1000, 3) = -1
+       /\ DelayIn(Nines \o <<109, 115>>, 1, 3) = -1
 
 =============================================================================
