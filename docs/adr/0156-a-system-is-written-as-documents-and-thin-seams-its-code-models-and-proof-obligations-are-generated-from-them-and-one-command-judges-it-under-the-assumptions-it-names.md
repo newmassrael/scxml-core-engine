@@ -34,7 +34,8 @@
   its foundations, cost ignored): "Amended on acceptance (D17)".
 - Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
   textbook in its foundations, cost ignored), at a consumer's report: a delayed send, its id and its cancellation are
-  translated in order step 2b ("Amended for delayed sends and their cancellation").
+  translated in order step 2b ("Amended for delayed sends and their cancellation"), one to `#_internal` among them
+  (its item 7).
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -1209,6 +1210,16 @@ amendment of the same day decides time.
    `error.execution`; a keep-alive armed forever is explored whole with no cut; a liveness property that needs a timer
    to fire holds under item 5 and is violated without it. Red without it: a document with a `delayexpr` or a
    `<cancel>` is refused as `Construct::Send` or `Construct::Action`.
+7. **A delayed send to `#_internal` is covered the same way.** Its entry is the same `[event, id, mark]` with a
+   tag of the queue it comes due onto (`internal`): `Effects.tla`'s `RaisedLater` sets a `DelayInternal` timer
+   beside `SentLater`'s `Delay`, so the entry waits under its id, a `<cancel>` of that id removes it, it takes a
+   mark and is owed its coming due by it (item 5) as any other. `Due` stays one action of the environment: it puts
+   the event of a tagged entry on the internal queue, and only between macrosteps (`DueReady`: the macrostep done),
+   which is when the Rust runtime takes a due entry in: as a turn begins, running the macrostep it starts at once.
+   The bare-metal Rust profile raised such a send at once, losing its delay and its id; it keeps it pending now, as
+   the hosted profile does, so the model judges the machine every profile runs. Red without it: the static model
+   refuses the send as `Construct::Send("a delay to the internal queue")`; and a properties run whose document needs
+   the event before an external one it sent later finds no such run when the send goes to the external queue.
 
 ## Sources
 

@@ -99,15 +99,17 @@
 (* raises; the datamodel is bound early, every <data> in document order    *)
 (* before the first state is entered (BindData); a delayed send is due at  *)
 (* any moment after it is made, since time is D15's, unless a <cancel> of  *)
-(* its id removes it first, and each send pending is owed its coming due   *)
-(* on its own (the mark FreeMark gives it in Effects.tla, which a fairness *)
-(* of the properties reads); an event from outside is any of Outside, at   *)
-(* most MaxOutside of them; or, where ArriveSettled holds, any number of   *)
-(* them, each given only when the machine is Settled (running, its         *)
-(* macrostep done and its external queue empty), which is then also the    *)
-(* only moment a delayed send comes due, so time does not pass within a    *)
-(* macrostep and arrived stays 0 (docs/adr/0115, D15, the environment that *)
-(* waits); a call of the host, an <sce:action>, is an output with no       *)
+(* its id removes it first, onto the queue it was sent to (one sent to the *)
+(* internal queue only between macrosteps, as the processor takes it in    *)
+(* before the next macrostep), and each send pending is owed its coming    *)
+(* due on its own (the mark FreeMark gives it in Effects.tla, which a      *)
+(* fairness of the properties reads); an event from outside is any of      *)
+(* Outside, at most MaxOutside of them; or, where ArriveSettled holds, any *)
+(* number of them, each given only when the machine is Settled (running,   *)
+(* its macrostep done and its external queue empty), which is then also    *)
+(* the only moment a delayed send comes due, so time does not pass within  *)
+(* a macrostep and arrived stays 0 (docs/adr/0115, D15, the environment    *)
+(* that waits); a call of the host, an <sce:action>, is an output with no  *)
 (* answer, which the host performs (docs/adr/0156, D17). Not modelled, and *)
 (* refused by name where a document has one: invoke, finalize and          *)
 (* autoforward, the cancel event of a parent session, late binding, and a  *)
@@ -247,8 +249,8 @@ VARIABLES
     internalQueue,
     \* @type: Seq($event);
     externalQueue,
-    \* the delayed sends not yet due, in the order made, each with its id and
-    \* its mark (Effects.tla's Timed)
+    \* the delayed sends not yet due, in the order made, each with its id, its
+    \* mark and the queue it comes due onto (Effects.tla's Timed)
     \* @type: Seq($pending);
     delayed,
     \* datamodel["_event"]: the event being processed
@@ -880,16 +882,29 @@ External == CanExternal /\ ~CutHere /\ Becomes(ExternalResult) /\ UNCHANGED <<ar
 Stop ==
     CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* The environment: the i-th delayed send comes due, its event onto the
-\* external queue; only to a settled machine where ArriveSettled holds.
+\* The i-th delayed send may come due: the machine is running, settled where
+\* ArriveSettled holds, and, for a send to the internal queue, between
+\* macrosteps, where the processor takes it in before the next macrostep
+\* begins.
 \* @type: Int => Bool;
-Due(i) ==
+DueReady(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
-    /\ externalQueue' = Append(externalQueue, delayed[i].event)
+    /\ delayed[i].internal => MacrostepDone(Machine)
+
+\* The environment: the i-th delayed send comes due, its event onto the
+\* internal queue where the send was made to it, else onto the external
+\* queue.
+\* @type: Int => Bool;
+Due(i) ==
+    /\ DueReady(i)
+    /\ internalQueue' = IF delayed[i].internal THEN Append(internalQueue, delayed[i].event)
+                        ELSE internalQueue
+    /\ externalQueue' = IF delayed[i].internal THEN externalQueue
+                        ELSE Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
-    /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, currentEvent,
+    /\ UNCHANGED <<configuration, historyValue, datamodel, currentEvent,
                    phase, arrived, outcome>>
 
 \* The environment: the event e comes from outside, while fewer than
