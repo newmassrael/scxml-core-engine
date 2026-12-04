@@ -499,6 +499,17 @@ impl Computation {
             part.literals_past_tlc(found);
         }
     }
+
+    /// Each text it writes as a literal, which no id the machine generates
+    /// may begin as (docs/adr/0156, D17).
+    pub fn text_literals(&self, found: &mut BTreeSet<String>) {
+        if let Computation::Text(text) = self {
+            found.insert(text.clone());
+        }
+        for part in self.parts() {
+            part.text_literals(found);
+        }
+    }
 }
 
 /// The type of a text, as Snowcat writes it: its code points.

@@ -54,7 +54,7 @@ use serde_json::{json, Map, Value as Json};
 use super::document_flat::{ACTIVE, RECORDED};
 use super::document_index::Doc;
 use super::document_model::{
-    self, state_field, Arithmetic, Capacities, Comparison, Held, ModelTables, Term, Ty,
+    self, state_field, Arithmetic, Capacities, Comparison, Held, ModelTables, Term, Timer, Ty,
 };
 use super::tla_value::{State, Value};
 use super::FormalError;
@@ -96,6 +96,16 @@ const LESS_OR_EQUAL: &str = "\u{2264}";
 
 /// An event's name as the sequence of its tokens; the empty one is no event.
 pub type Event = Vec<String>;
+
+/// A delayed send pending (Effects.tla's `$pending`): its event, the id it
+/// was made under or none, and the mark that tells it apart from every other
+/// send pending.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Pending {
+    pub event: Event,
+    pub id: Option<String>,
+    pub mark: u32,
+}
 
 /// The variable of the model a `<data>` is held in.
 pub fn data_variable(name: &str) -> String {
@@ -143,7 +153,10 @@ pub struct Control {
     pub history: BTreeMap<usize, BTreeSet<usize>>,
     pub internal: Vec<Event>,
     pub external: Vec<Event>,
-    pub delayed: Vec<Event>,
+    pub delayed: Vec<Pending>,
+    /// Whether the delayed sends were ever more than their capacity at once
+    /// (the flat module's `over`), which no state the module checks holds.
+    pub delayed_over: bool,
     pub event: Event,
     pub phase: Phase,
     pub told: Told,
@@ -339,10 +352,12 @@ impl Encoding {
             "externalQueue".to_string(),
             slots(&c.external, events, "the external queue")?,
         );
-        state.insert(
-            "delayed".to_string(),
-            slots(&c.delayed, delayed, "the delayed sends")?,
-        );
+        if c.delayed_over {
+            return Err(format!(
+                "the delayed sends were more than their capacity of {delayed} at once"
+            ));
+        }
+        state.insert("delayed".to_string(), pending_slots(&c.delayed, delayed)?);
         state.insert("currentEvent".to_string(), event(&c.event));
         state.insert("phase".to_string(), Value::string(c.phase.name()));
         state.insert(
@@ -399,6 +414,67 @@ fn slots(events: &[Event], capacity: usize, queue: &str) -> Result<Value, String
     Ok(Value::function(fields))
 }
 
+/// `pending` as the TLA+ module holds the delayed sends in `capacity` slots
+/// (docs/adr/0156, D17): their count, that they were never more than the
+/// capacity, and a slot a send pending, past the count the one of the event
+/// of no name, of no id and of the mark 0; or why the module holds no such
+/// state.
+fn pending_slots(pending: &[Pending], capacity: usize) -> Result<Value, String> {
+    if pending.len() > capacity {
+        return Err(format!(
+            "the delayed sends hold {} sends, past their capacity of {capacity}",
+            pending.len()
+        ));
+    }
+    let absent = || Value::record([("Absent", Value::string(document_model::UNIT_VALUE))]);
+    let held = |send: Option<&Pending>| match send {
+        Some(send) => Value::record([
+            ("event", document_model::event_state(&send.event.join("."))),
+            (
+                "id",
+                send.id.as_ref().map_or_else(absent, |id| {
+                    Value::record([(
+                        "Present",
+                        Value::Seq(
+                            id.chars()
+                                .map(|c| Value::Int(i64::from(u32::from(c))))
+                                .collect(),
+                        ),
+                    )])
+                }),
+            ),
+            ("mark", Value::Int(i64::from(send.mark))),
+        ]),
+        None => Value::record([
+            ("event", document_model::event_state("")),
+            ("id", absent()),
+            ("mark", Value::Int(0)),
+        ]),
+    };
+    let mut fields = BTreeMap::new();
+    fields.insert(
+        Value::string("len"),
+        Value::Int(i64::try_from(pending.len()).unwrap_or(i64::MAX)),
+    );
+    fields.insert(Value::string("over"), Value::Bool(false));
+    for slot in 1..=capacity {
+        fields.insert(
+            Value::string(&format!("s{slot}")),
+            held(pending.get(slot - 1)),
+        );
+    }
+    Ok(Value::function(fields))
+}
+
+/// The least mark from 1 that no send of `armed`, the marks of the sends
+/// pending as the step began, and none of `now` holds (Effects.tla's
+/// `FreeMark`).
+fn free_mark(armed: &[u32], now: &[Pending]) -> u32 {
+    (1..)
+        .find(|mark| !armed.contains(mark) && !now.iter().any(|send| send.mark == *mark))
+        .unwrap_or(u32::MAX)
+}
+
 /// The interpreter's global variables as one value, as AppendixD.tla's
 /// `Machine` holds them, the datamodel as a term over the data of the state
 /// the step starts from.
@@ -409,7 +485,10 @@ struct Machine {
     data: BTreeMap<String, Term>,
     intq: Vec<Event>,
     extq: Vec<Event>,
-    delayed: Vec<Event>,
+    delayed: Vec<Pending>,
+    /// The marks of the sends pending as the step began.
+    armed: Vec<u32>,
+    delayed_over: bool,
     event: Event,
     phase: Phase,
 }
@@ -504,7 +583,22 @@ impl Doc<'_> {
         }
         m.intq.extend(effect.raised.iter().cloned());
         m.extq.extend(effect.sent.iter().cloned());
-        m.delayed.extend(effect.later.iter().cloned());
+        // Effects.tla's Timed, each timer in the order set, and the most
+        // sends pending at once held to the capacity (TimedPeak).
+        for timer in &effect.timers {
+            match timer {
+                Timer::Delay { event, id } => {
+                    let mark = free_mark(&m.armed, &m.delayed);
+                    m.delayed.push(Pending {
+                        event: event.clone(),
+                        id: id.clone(),
+                        mark,
+                    });
+                    m.delayed_over |= m.delayed.len() > self.tables.capacities.delayed.slots;
+                }
+                Timer::Cancel(id) => m.delayed.retain(|send| send.id.as_ref() != Some(id)),
+            }
+        }
     }
 
     /// Whether the row `t` is enabled by `event`, as `FirstEnabled` tests each
@@ -850,6 +944,8 @@ impl Doc<'_> {
             intq: c.internal.clone(),
             extq: c.external.clone(),
             delayed: c.delayed.clone(),
+            armed: c.delayed.iter().map(|send| send.mark).collect(),
+            delayed_over: c.delayed_over,
             event: c.event.clone(),
             phase: c.phase,
         }
@@ -933,7 +1029,7 @@ impl Doc<'_> {
         for at in 0..c.delayed.len() {
             let mut next = c.clone();
             let due = next.delayed.remove(at);
-            next.external.push(due);
+            next.external.push(due.event);
             next.told = Told::default();
             steps.push((Action::Due, next));
         }
@@ -968,6 +1064,7 @@ impl Doc<'_> {
             internal: m.intq,
             external: m.extq,
             delayed: m.delayed,
+            delayed_over: m.delayed_over,
             event: m.event,
             phase: m.phase,
             told: moved.told,
@@ -989,6 +1086,7 @@ impl Doc<'_> {
             internal: Vec::new(),
             external: Vec::new(),
             delayed: Vec::new(),
+            delayed_over: false,
             event: Vec::new(),
             phase: Phase::Start,
             told: Told::default(),
@@ -1502,7 +1600,16 @@ mod tests {
             format!("[{}]", fields.join(", "))
         };
         let events = empty(sce_rust_runtime::MAX_EVENT_QUEUE_DEPTH);
-        let delayed = empty(sce_rust_runtime::MAX_SCHEDULED_EVENTS);
+        let delayed = {
+            let mut fields = vec!["len |-> 0".to_string(), "over |-> FALSE".to_string()];
+            fields.extend((1..=sce_rust_runtime::MAX_SCHEDULED_EVENTS).map(|k| {
+                format!(
+                    "s{k} |-> [event |-> [Ev_ |-> \"U_OF_UNIT\"], \
+                     id |-> [Absent |-> \"U_OF_UNIT\"], mark |-> 0]"
+                )
+            }));
+            format!("[{}]", fields.join(", "))
+        };
         let parsed = super::super::tla_value::parse_state(&format!(
             r#"/\ active = [s_a |-> FALSE, s_pass |-> TRUE, s_fail |-> FALSE]
                /\ recorded = <<>>
@@ -1544,6 +1651,83 @@ mod tests {
         assert_eq!(
             slots(&[go.clone(), go], 1, "the external queue"),
             Err("the external queue holds 2 events, past its capacity of 1".to_string())
+        );
+    }
+
+    /// docs/adr/0156, D17: a send made takes the least mark that no send
+    /// pending as the step began holds and none made since does (Effects.tla's
+    /// `FreeMark`), so a send cancelled and made again in one step is a new
+    /// entry. Turns red if a mark of a send pending as the step began is taken
+    /// again, or one past the least free one is.
+    #[test]
+    fn a_send_takes_the_least_mark_nothing_holds() {
+        let pending = |mark: u32| Pending {
+            event: vec!["e".to_string()],
+            id: None,
+            mark,
+        };
+        assert_eq!(free_mark(&[], &[]), 1);
+        assert_eq!(free_mark(&[2], &[pending(1)]), 3);
+        assert_eq!(free_mark(&[2], &[]), 1);
+        assert_eq!(free_mark(&[1], &[pending(2)]), 3);
+    }
+
+    /// docs/adr/0156, D17: the delayed sends read as the record of slots the
+    /// TLA+ module holds them as, each send its event, its id and its mark,
+    /// a slot past the count the event of no name, no id and the mark 0, and
+    /// more sends than the capacity as no state of the module. Turns red if a
+    /// send is read without its id or its mark, an id is read as other than
+    /// its code points, or sends past the capacity are cut to it.
+    #[test]
+    fn a_send_pending_reads_as_its_event_its_id_and_its_mark() {
+        let parse = |text: &str| super::super::tla_value::parse_value(text).expect("a value");
+        let sends = [
+            Pending {
+                event: vec!["tick".to_string()],
+                id: Some("ab".to_string()),
+                mark: 2,
+            },
+            Pending {
+                event: vec!["tock".to_string()],
+                id: None,
+                mark: 1,
+            },
+        ];
+        let held = pending_slots(&sends, 3).expect("the sends");
+        assert_eq!(held.field("len"), Some(&Value::Int(2)));
+        assert_eq!(held.field("over"), Some(&Value::Bool(false)));
+        let slot = |at: &str| held.field(at).expect("a slot");
+        assert_eq!(
+            slot("s1").field("event"),
+            Some(&document_model::event_state("tick"))
+        );
+        assert_eq!(
+            slot("s1").field("id"),
+            Some(&parse("[Present |-> <<97, 98>>]"))
+        );
+        assert_eq!(slot("s1").field("mark"), Some(&Value::Int(2)));
+        assert_eq!(
+            slot("s2").field("event"),
+            Some(&document_model::event_state("tock"))
+        );
+        assert_eq!(
+            slot("s2").field("id"),
+            Some(&parse("[Absent |-> \"U_OF_UNIT\"]"))
+        );
+        assert_eq!(slot("s2").field("mark"), Some(&Value::Int(1)));
+        assert_eq!(
+            slot("s3").field("event"),
+            Some(&document_model::event_state(""))
+        );
+        assert_eq!(
+            slot("s3").field("id"),
+            Some(&parse("[Absent |-> \"U_OF_UNIT\"]"))
+        );
+        assert_eq!(slot("s3").field("mark"), Some(&Value::Int(0)));
+        assert_eq!(held.field("s4"), None);
+        assert_eq!(
+            pending_slots(&sends, 1),
+            Err("the delayed sends hold 2 sends, past their capacity of 1".to_string())
         );
     }
 

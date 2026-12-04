@@ -87,6 +87,10 @@ pub(crate) const QUEUE_CAPACITY: &str = "QueueCapacity";
 /// The constant a run gives the capacity of the delayed sends in.
 pub(crate) const DELAYED_CAPACITY: &str = "DelayedCapacity";
 
+/// The type of a send pending, a slot of the delayed sends (Effects.tla's
+/// `$pending`): its event, its id or none, and its mark.
+const PENDING: &str = "$pending";
+
 /// The lines of a configuration's CONSTANTS that run a document's flat module
 /// at `capacities`, each queue's capacity its slots.
 pub(crate) fn capacity_constants(capacities: Capacities) -> String {
@@ -1450,7 +1454,7 @@ impl<'a> Flat<'a> {
         }
         for queue in self.queue_kinds() {
             let mut fields = vec!["len: Int".to_string(), "over: Bool".to_string()];
-            fields.extend((1..=queue.slots).map(|k| format!("s{k}: $event")));
+            fields.extend((1..=queue.slots).map(|k| format!("s{k}: {}", queue.element)));
             text.push_str(&wrapped(
                 &format!("  @typeAlias: {} = {{", queue.alias),
                 &fields,
@@ -1473,12 +1477,14 @@ impl<'a> Flat<'a> {
                 alias: "fqueue",
                 capacity: QUEUE_CAPACITY,
                 slots: capacities.events.slots,
+                element: "$event",
             },
             QueueKind {
                 prefix: "Delayed",
                 alias: "fdelayed",
                 capacity: DELAYED_CAPACITY,
                 slots: capacities.delayed.slots,
+                element: PENDING,
             },
         ]
     }
@@ -1615,7 +1621,7 @@ impl<'a> Flat<'a> {
         text.push_str(&events.tail());
         text.push_str(&events.sequence());
         text.push_str(&delayed.empty());
-        text.push_str(&delayed.cat());
+        text.push_str(&delayed.of());
         text.push_str(&delayed.at());
         text.push_str(&delayed.remove());
         text.push_str(&delayed.sequence());
@@ -1900,6 +1906,9 @@ struct QueueKind {
     alias: &'static str,
     capacity: &'static str,
     slots: usize,
+    /// The type of what a slot holds: an event, or a send pending
+    /// (Effects.tla's `$pending`).
+    element: &'static str,
 }
 
 impl QueueKind {
@@ -1908,9 +1917,15 @@ impl QueueKind {
         self.capacity.to_string()
     }
 
-    /// The event of no name, which a slot past the count holds.
-    fn none() -> String {
-        format!("{DOCUMENT_PREFIX}NoEvent")
+    /// What a slot past the count holds: the event of no name, or a send
+    /// pending of it, of no id and of the mark no send pending holds.
+    fn none(&self) -> String {
+        let event = format!("{DOCUMENT_PREFIX}NoEvent");
+        if self.element == PENDING {
+            format!("[event |-> {event}, id |-> Absent, mark |-> 0]")
+        } else {
+            event
+        }
     }
 
     /// A record of `fields`, one a line.
@@ -1921,7 +1936,7 @@ impl QueueKind {
     /// `prefixEmpty`: the queue of no event.
     fn empty(&self) -> String {
         let mut fields = vec!["len |-> 0".to_string(), "over |-> FALSE".to_string()];
-        fields.extend((1..=self.slots).map(|k| format!("s{k} |-> {}", Self::none())));
+        fields.extend((1..=self.slots).map(|k| format!("s{k} |-> {}", self.none())));
         format!(
             "\\* The queue of no event.\n\\* @type: ${};\n{}Empty ==\n{}\n\n",
             self.alias,
@@ -1943,16 +1958,43 @@ impl QueueKind {
             format!(
                 "s{k} |-> IF {k} <= q.len THEN q.s{k} ELSE IF {k} - q.len <= Len(s) THEN s[{k} - q.len] \
                  ELSE {}",
-                Self::none()
+                self.none()
             )
         }));
         format!(
             "\\* The events of q, then those of s (AppendixD.tla's \\o), with over where\n\
              \\* they are more than the capacity.\n\
-             \\* @type: (${alias}, Seq($event)) => ${alias};\n{}Cat(q, s) ==\n{}\n\n",
+             \\* @type: (${alias}, Seq({element})) => ${alias};\n{}Cat(q, s) ==\n{}\n\n",
             self.prefix,
             Self::record(&fields),
             alias = self.alias,
+            element = self.element,
+        )
+    }
+
+    /// `prefixOf(q, s, peak)`: the sends `s` in the slots of `q`, with
+    /// `over` where `q` was or where the most held at once while they were
+    /// made, `peak`, are more than the capacity (Effects.tla's `Timed` and
+    /// `TimedPeak`).
+    fn of(&self) -> String {
+        let capacity = self.capacity();
+        let mut fields = vec![
+            "len |-> Len(s)".to_string(),
+            format!("over |-> q.over \\/ peak > {capacity}"),
+        ];
+        fields.extend(
+            (1..=self.slots)
+                .map(|k| format!("s{k} |-> IF {k} <= Len(s) THEN s[{k}] ELSE {}", self.none())),
+        );
+        format!(
+            "\\* The sends s in the slots of q, with over where q was or where the most\n\
+             \\* held at once while they were made, peak, are more than the capacity\n\
+             \\* (Effects.tla's Timed and TimedPeak).\n\
+             \\* @type: (${alias}, Seq({element}), Int) => ${alias};\n{}Of(q, s, peak) ==\n{}\n\n",
+            self.prefix,
+            Self::record(&fields),
+            alias = self.alias,
+            element = self.element,
         )
     }
 
@@ -1967,7 +2009,7 @@ impl QueueKind {
             if k < self.slots {
                 format!("s{k} |-> q.s{}", k + 1)
             } else {
-                format!("s{k} |-> {}", Self::none())
+                format!("s{k} |-> {}", self.none())
             }
         }));
         format!(
@@ -1989,11 +2031,12 @@ impl QueueKind {
             .collect();
         format!(
             "\\* The event at the place i of q.\n\
-             \\* @type: (${}, Int) => $event;\n{}At(q, i) ==\n{}\n      [] OTHER -> {}\n\n",
+             \\* @type: (${}, Int) => {};\n{}At(q, i) ==\n{}\n      [] OTHER -> {}\n\n",
             self.alias,
+            self.element,
             self.prefix,
             arms.join("\n"),
-            Self::none()
+            self.none()
         )
     }
 
@@ -2008,7 +2051,7 @@ impl QueueKind {
             let after = if k < self.slots {
                 format!("q.s{}", k + 1)
             } else {
-                Self::none()
+                self.none()
             };
             format!("s{k} |-> IF {k} < i THEN q.s{k} ELSE {after}")
         }));
@@ -2028,8 +2071,9 @@ impl QueueKind {
         let slots: Vec<String> = (1..=self.slots).map(|k| format!("q.s{k}")).collect();
         format!(
             "\\* The events q holds, as the sequence AppendixD.tla holds.\n\
-             \\* @type: ${} => Seq($event);\n{}\n\n",
+             \\* @type: ${} => Seq({});\n{}\n\n",
             self.alias,
+            self.element,
             wrapped(
                 &format!("{}Seq(q) == SubSeq(<<", self.prefix),
                 &slots,
@@ -2044,7 +2088,7 @@ impl QueueKind {
 /// machine; what a step tells; a step's result; and a selection, a row or 0
 /// of each slot.
 const FLAT_TYPES: &str = r##"  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
-                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed,
+                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
@@ -2117,7 +2161,8 @@ const MACHINE: &str = r##"\* AppendixD.tla's Machine.
 \* @type: $fmachine;
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase, calls |-> <<>>, cut |-> FALSE]
+            armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
+            cut |-> FALSE]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -2126,19 +2171,24 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 \* @type: $fmachine;
 Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
               data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
-              delayed |-> DelayedEmpty,
+              delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
               event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* @type: $fmachine => $fmachine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 
-\* AppendixD.tla's RunBlock, of a block the document writes.
+\* AppendixD.tla's RunBlock, of a block the document writes: the block's
+\* timers run on the sends pending as it begins (Effects.tla's Timed), and
+\* the most held at once while they ran is held to the capacity.
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
-    LET blockEffect == DocExecute(b, m.data, m.event, m.conf)
+    LET blockPending == DelayedSeq(m.delayed)
+        blockArmed == DelayedSeq(m.armed)
+        blockEffect == DocExecute(b, m.data, m.event, m.conf, blockPending)
     IN  [m EXCEPT !.data = blockEffect.data, !.intq = QueueCat(@, blockEffect.raise),
                   !.extq = QueueCat(@, blockEffect.send),
-                  !.delayed = DelayedCat(@, blockEffect.delay),
+                  !.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),
+                                        TimedPeak(blockPending, blockEffect.timers, blockArmed)),
                   !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 "##;
@@ -2304,7 +2354,7 @@ Due(i) ==
     /\ phase = "loop"
     /\ i <= delayed.len
     /\ ArriveSettled => Settled
-    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i)>>)
+    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i).event>>)
     /\ delayed' = DelayedRemove(delayed, i)
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
@@ -2690,7 +2740,7 @@ mod tests {
             "DocData0",
             "DocNoEvent",
             "DocGuard(cond, data, event, conf)",
-            "DocExecute(block, data, event, conf)",
+            "DocExecute(block, data, event, conf, pending)",
         ] {
             assert!(flat.contains(&format!("\n{name} ==")), "{name} in\n{flat}");
         }
@@ -2764,11 +2814,13 @@ mod tests {
     /// Each queue is a record of as many slots as its capacity, and putting
     /// events on it past the capacity sets its `over`, which `NoOverflow`
     /// forbids, so a queue that would overflow is a violation and no event is
-    /// dropped. Turns red if `QueueCat` stops setting `over` where the count
-    /// passes the capacity (the line `over |-> q.over \/ q.len + Len(s) >
-    /// {capacity}` of `QueueKind::cat`), a queue is put on otherwise than by
-    /// it, the capacity is not the one the document declares, or
-    /// `NoOverflow` stops reading a queue.
+    /// dropped; the delayed sends set it where the most pending at once while
+    /// a block's timers ran passes the capacity. Turns red if `QueueCat` stops
+    /// setting `over` where the count passes the capacity (the line `over |->
+    /// q.over \/ q.len + Len(s) > {capacity}` of `QueueKind::cat`),
+    /// `DelayedOf` stops setting it by the peak (the line of `QueueKind::of`),
+    /// a queue is put on otherwise than by it, the capacity is not the one the
+    /// document declares, or `NoOverflow` stops reading a queue.
     #[test]
     fn a_push_past_capacity_sets_over_and_no_overflow_forbids_it() {
         let flat = written(DECLARED).flat;
@@ -2784,9 +2836,11 @@ mod tests {
         );
         assert!(
             flat.contains(
-                "over |-> q.over \\/ q.len + Len(s) > DelayedCapacity,\n     \
-                 s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] \
-                 ELSE DocNoEvent]"
+                "DelayedOf(q, s, peak) ==\n    \
+                 [len |-> Len(s),\n     \
+                 over |-> q.over \\/ peak > DelayedCapacity,\n     \
+                 s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, \
+                 mark |-> 0]]"
             ),
             "{flat}"
         );
@@ -2808,7 +2862,7 @@ mod tests {
         assert!(
             flat.contains(
                 "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event};\n  \
-                 @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};\n"
+                 @typeAlias: fdelayed = {len: Int, over: Bool, s1: $pending};\n"
             ),
             "{flat}"
         );
@@ -2835,7 +2889,7 @@ mod tests {
             ("RunBlock(b, m)", "!.extq = QueueCat(@, blockEffect.send)"),
             (
                 "RunBlock(b, m)",
-                "!.delayed = DelayedCat(@, blockEffect.delay)",
+                "!.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),",
             ),
             (
                 "Arrive(e)",
@@ -2843,7 +2897,7 @@ mod tests {
             ),
             (
                 "Due(i)",
-                "externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i)>>)",
+                "externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i).event>>)",
             ),
         ] {
             assert!(definition(&flat, step).contains(put), "{put} in\n{flat}");
@@ -2890,7 +2944,7 @@ mod tests {
         assert!(
             flat.contains(
                 "  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event, s2: $event,\n                        \
-                 s3: $event};\n  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};\n"
+                 s3: $event};\n  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $pending};\n"
             ),
             "{flat}"
         );
