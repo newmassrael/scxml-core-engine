@@ -16,8 +16,9 @@
 //! facts and not read off the document again: the events a caller can deliver
 //! ([`SCXMLModel::externally_drivable_events`], the set §2.16 closes an interface
 //! on), the events it sends out of the session (the same `<send>` the closed
-//! interface calls "leaving the session", [`sends_to_itself`] false), its states
-//! and its data items. It rides in the generate manifest, and a driver copies it
+//! interface calls "leaving the session", [`sends_to_itself`] false), the
+//! operations it calls of its host (its `<sce:action>` elements, listed apart
+//! from the outputs and compared with nothing), its states and its data items. It rides in the generate manifest, and a driver copies it
 //! into the observation trace, so the judge compares two things the product
 //! produced and no driver re-derives either.
 //!
@@ -57,6 +58,14 @@ pub struct Surface {
     /// `outputs` may be missing a name it sends. Omitted when none does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub computed_outputs: bool,
+    /// The operations the chart calls of its host, an `<sce:action>` each, by
+    /// name (docs/adr/0190, D8). A call is not an output: an output is an
+    /// event the chart sends out, which an interface names and compares, and
+    /// a call is an operation the host performs for the chart, so it is
+    /// listed apart and compared with nothing an interface names. Omitted when
+    /// the chart calls none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
     /// Every state id, the compound and final ones included.
     pub states: Vec<String>,
     /// Every `<data>` id the document declares.
@@ -118,7 +127,12 @@ impl Surface {
     pub fn of(model: &SCXMLModel) -> Self {
         let mut outputs: BTreeSet<String> = BTreeSet::new();
         let mut computed_outputs = false;
+        let mut calls: BTreeSet<String> = BTreeSet::new();
         walk_model_actions(model, &mut |_state, action| {
+            if action.action_type == "native_action" && !action.native_action_name.is_empty() {
+                calls.insert(action.native_action_name.clone());
+                return;
+            }
             if action.action_type != "send" || sends_to_itself(action) {
                 return;
             }
@@ -145,6 +159,7 @@ impl Surface {
             takes_any_input,
             outputs: outputs.into_iter().collect(),
             computed_outputs,
+            calls: calls.into_iter().collect(),
             states: model.states.keys().cloned().collect(),
             data: model
                 .variables
@@ -438,6 +453,33 @@ mod tests {
             );
         }
         assert_eq!(found.data, ["credit"]);
+        assert!(found.calls.is_empty(), "{found:?}");
+    }
+
+    /// docs/adr/0190, D8: the operations a chart calls of its host, each once
+    /// and sorted, a call nested in an `<if>` included, listed apart from the
+    /// outputs. Turns red if a call is dropped, listed twice, or counted as an
+    /// output, or an output as a call.
+    #[test]
+    fn a_call_of_the_host_is_listed_apart_from_the_outputs() {
+        let found = Surface::of(&model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="ecmascript" initial="a">
+                <datamodel><data id="n" expr="0"/></datamodel>
+                <state id="a">
+                  <onentry><sce:action name="open" effect="duty"/></onentry>
+                  <onexit><sce:action name="close" effect="duty"/></onexit>
+                  <transition event="go" target="b">
+                    <if cond="n == 0"><sce:action name="note" effect="notice"/></if>
+                    <sce:action name="open" effect="duty"/>
+                    <send event="done" type="x-sce-host"/>
+                  </transition>
+                </state>
+                <final id="b"/>
+              </scxml>"#,
+        ));
+        assert_eq!(found.calls, ["close", "note", "open"], "{found:?}");
+        assert_eq!(found.outputs, ["done"], "{found:?}");
     }
 
     #[test]
@@ -543,6 +585,8 @@ mod tests {
         let mut full = surface(&["coin"], &["dispense"], &["idle"], &["credit"]);
         full.takes_any_input = true;
         full.computed_outputs = true;
+        // docs/adr/0190, D8: the operations it calls of its host.
+        full.calls = vec!["open".to_string()];
         // docs/adr/0109, D12: a value the deployment supplies, with its type.
         full.deployment = vec![DeploymentValue {
             id: "limits".to_string(),
@@ -578,6 +622,7 @@ mod tests {
         let line = serde_json::to_string(&design).expect("serialises");
         assert!(!line.contains("takes_any_input"), "{line}");
         assert!(!line.contains("computed_outputs"), "{line}");
+        assert!(!line.contains("calls"), "{line}");
         let back: Surface = serde_json::from_str(&line).expect("reads back");
         assert_eq!(back, design);
     }

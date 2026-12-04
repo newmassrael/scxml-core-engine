@@ -332,6 +332,12 @@
           "description": "A <send> outside the session names its event by expression, so `outputs` may lack a name it sends and the outputs a design never sends cannot be listed. Omitted when none does.",
           "type": "boolean"
         },
+        "calls": {
+          "description": "The operations the chart calls of its host, an <sce:action> each, by name (docs/adr/0190, D8). A call is not an output: an output is an event the chart sends out, which an interface names and compares, and a call is an operation the host performs for the chart. Omitted when it calls none.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "states": {
           "description": "Every state id, the compound and final ones included.",
           "type": "array",

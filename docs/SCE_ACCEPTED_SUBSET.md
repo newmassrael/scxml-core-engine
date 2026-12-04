@@ -10652,7 +10652,10 @@ set), the events a `<send>` puts outside the session by their literal names, its
 states and its data. Each is the analyzer's own fact, not a second reading of the
 document; `computed_outputs` says a send names its event by expression, so the
 outputs a design never sends cannot be listed, and `takes_any_input` says a
-transition takes `*`. A driver copies the surface into the trace (`surface`, the
+transition takes `*`. `calls` names the operations the design calls of its host,
+its `<sce:action>` elements, each once (docs/adr/0190, D8); a call is not an
+output, so it is listed apart and the judge compares it with nothing the
+`interface` names. A driver copies the surface into the trace (`surface`, the
 same shape), and the judge compares it with the set's `interface` in both
 directions, as one `interface` record after the summary:
 
