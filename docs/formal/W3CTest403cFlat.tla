@@ -327,7 +327,7 @@ QueueSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > QueueCapacity THEN QueueCapacity E
 DelayedEmpty ==
     [len |-> 0,
      over |-> FALSE,
-     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0]]
+     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
 
 \* The sends s in the slots of q, with over where q was or where the most
 \* held at once while they were made, peak, are more than the capacity
@@ -336,20 +336,20 @@ DelayedEmpty ==
 DelayedOf(q, s, peak) ==
     [len |-> Len(s),
      over |-> q.over \/ peak > DelayedCapacity,
-     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0]]
+     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
 
 \* The event at the place i of q.
 \* @type: ($fdelayed, Int) => $pending;
 DelayedAt(q, i) ==
     CASE i = 1 -> q.s1
-      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0]
+      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]
 
 \* The events of q but the one at the place i.
 \* @type: ($fdelayed, Int) => $fdelayed;
 DelayedRemove(q, i) ==
     [len |-> q.len - 1,
      over |-> q.over,
-     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0]]
+     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
 
 \* The events q holds, as the sequence AppendixD.tla holds.
 \* @type: $fdelayed => Seq($pending);
@@ -771,17 +771,23 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* AppendixD.tla's Due, of a place i the delayed sends hold.
+\* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
+\* the internal queue, between macrosteps, where the send was made to it,
+\* else onto the external queue.
 \* @type: Int => Bool;
 Due(i) ==
-    /\ phase = "loop"
-    /\ i <= delayed.len
-    /\ ArriveSettled => Settled
-    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i).event>>)
-    /\ delayed' = DelayedRemove(delayed, i)
-    /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
-                   phase, arrived, outcome>>
+    LET du_send == DelayedAt(delayed, i)
+    IN  /\ phase = "loop"
+        /\ i <= delayed.len
+        /\ ArriveSettled => Settled
+        /\ du_send.internal => MacrostepDone(Machine)
+        /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
+                            ELSE internalQueue
+        /\ externalQueue' = IF du_send.internal THEN externalQueue
+                            ELSE QueueCat(externalQueue, <<du_send.event>>)
+        /\ delayed' = DelayedRemove(delayed, i)
+        /\ told' = NoTold
+        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
