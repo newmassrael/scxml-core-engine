@@ -93,18 +93,21 @@
 (* Beyond is not taken (CutHere): TLC cannot hold what it computes.        *)
 (*                                                                         *)
 (* Taken as given: a condition and a block are functions of the datamodel, *)
-(* the current event and the configuration, named by the document (Guard,  *)
-(* Execute) over a finite domain it names, so a block that fails raises   *)
-(* what the document says it raises; the datamodel is bound early, every   *)
-(* <data> in document order before the first state is entered (BindData);  *)
-(* a delayed send is due at any moment after it is made, since time is    *)
-(* D15's, and no send is cancelled; an event from outside is any of        *)
-(* Outside, at most MaxOutside of them; or, where ArriveSettled holds, any *)
-(* number of them, each given only when the machine is Settled (running,   *)
-(* its macrostep done and its external queue empty), which is then also    *)
-(* the only moment a delayed send comes due, so time does not pass within  *)
-(* a macrostep and arrived stays 0 (docs/adr/0115, D15, the environment    *)
-(* that waits); a call of the host, an <sce:action>, is an output with no  *)
+(* the current event, the configuration and, for a block, the delayed      *)
+(* sends pending, named by the document (Guard, Execute) over a finite     *)
+(* domain it names, so a block that fails raises what the document says it *)
+(* raises; the datamodel is bound early, every <data> in document order    *)
+(* before the first state is entered (BindData); a delayed send is due at  *)
+(* any moment after it is made, since time is D15's, unless a <cancel> of  *)
+(* its id removes it first, and each send pending is owed its coming due   *)
+(* on its own (the mark FreeMark gives it in Effects.tla, which a fairness *)
+(* of the properties reads); an event from outside is any of Outside, at   *)
+(* most MaxOutside of them; or, where ArriveSettled holds, any number of   *)
+(* them, each given only when the machine is Settled (running, its         *)
+(* macrostep done and its external queue empty), which is then also the    *)
+(* only moment a delayed send comes due, so time does not pass within a    *)
+(* macrostep and arrived stays 0 (docs/adr/0115, D15, the environment that *)
+(* waits); a call of the host, an <sce:action>, is an output with no       *)
 (* answer, which the host performs (docs/adr/0156, D17). Not modelled, and *)
 (* refused by name where a document has one: invoke, finalize and          *)
 (* autoforward, the cancel event of a parent session, late binding, and a  *)
@@ -114,10 +117,11 @@
 (*
   @typeAlias: condition = {holds: Bool, raise: Seq($event), cut: Bool};
   @typeAlias: effect = {data: $data, raise: Seq($event), send: Seq($event),
-                        delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+                        timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
   @typeAlias: machine = {conf: Set(Str), hist: Str -> Set(Str), data: $data,
-                         intq: Seq($event), extq: Seq($event), delayed: Seq($event),
-                         event: $event, phase: Str, calls: Seq($call), cut: Bool};
+                         intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
+                         armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
+                         cut: Bool};
   @typeAlias: told = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: result = {m: $machine, told: $told};
   @typeAlias: selection = {ts: Seq(Int), raise: Seq($event), cut: Bool};
@@ -165,9 +169,10 @@ CONSTANTS
     \* Guard(cond, datamodel, event, configuration): a condition's answer
     \* @type: (Str, $data, $event, Set(Str)) => $condition;
     Guard(_, _, _, _),
-    \* Execute(block, datamodel, event, configuration): an Effect
-    \* @type: (Str, $data, $event, Set(Str)) => $effect;
-    Execute(_, _, _, _),
+    \* Execute(block, datamodel, event, configuration, pending): an Effect,
+    \* pending the delayed sends pending as the block begins
+    \* @type: (Str, $data, $event, Set(Str), Seq($pending)) => $effect;
+    Execute(_, _, _, _, _),
     \* [the tag of each event -> the sequence of its name's tokens]
     \* @type: Str -> Seq(Str);
     EventName,
@@ -242,8 +247,9 @@ VARIABLES
     internalQueue,
     \* @type: Seq($event);
     externalQueue,
-    \* the delayed sends not yet due, in the order made
-    \* @type: Seq($event);
+    \* the delayed sends not yet due, in the order made, each with its id and
+    \* its mark (Effects.tla's Timed)
+    \* @type: Seq($pending);
     delayed,
     \* datamodel["_event"]: the event being processed
     \* @type: $event;
@@ -385,11 +391,14 @@ TablesHold ==
 \* below takes and gives (§scxml-D-GlobalVariables); running is phase = "loop".
 \* calls is no variable: the calls of the host the step has made so far, in
 \* the order made, which each step starts without and tells; cut, whether it
-\* computed Beyond, is no variable either.
+\* computed Beyond, is no variable either; nor is armed, the delayed sends
+\* pending as the step began, whose marks no send the step makes takes
+\* (Effects.tla's FreeMark).
 \* @type: $machine;
 Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase, calls |-> <<>>, cut |-> FALSE]
+            armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
+            cut |-> FALSE]
 
 \* @type: $told;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -400,22 +409,25 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 \* from (an observer, docs/adr/0115, D15). It has every field Machine has.
 \* @type: $machine;
 Unstarted == [conf |-> {}, hist |-> [h \in Histories |-> {}], data |-> Data0,
-              intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
+              intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>, armed |-> <<>>,
               event |-> NoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* m as the variables keep it: the calls a step made are told, never kept.
 \* @type: $machine => $machine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 
-\* executeContent of one block: it reads the datamodel, the event and the
-\* configuration at this moment; the queues take what it raises and sends,
-\* and the step's calls the calls it makes, in the order it makes them.
+\* executeContent of one block: it reads the datamodel, the event, the
+\* configuration and the delayed sends pending at this moment; the queues
+\* take what it raises and sends, the delayed sends its timers in the order
+\* set (Effects.tla's Timed), and the step's calls the calls it makes, in
+\* the order it makes them.
 \* @type: (Str, $machine) => $machine;
 RunBlock(b, m) ==
     IF b = NoContent THEN m
-    ELSE LET blockEffect == Execute(b, m.data, m.event, m.conf)
+    ELSE LET blockEffect == Execute(b, m.data, m.event, m.conf, m.delayed)
          IN [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
-                      !.extq = @ \o blockEffect.send, !.delayed = @ \o blockEffect.delay,
+                      !.extq = @ \o blockEffect.send,
+                      !.delayed = Timed(@, blockEffect.timers, m.armed),
                       !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 \* Each block of bs in turn, each a separate executeContent.
@@ -862,13 +874,13 @@ External == CanExternal /\ ~CutHere /\ Becomes(ExternalResult) /\ UNCHANGED <<ar
 Stop ==
     CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* The environment: the i-th delayed send comes due, onto the external queue;
-\* only to a settled machine where ArriveSettled holds.
+\* The environment: the i-th delayed send comes due, its event onto the
+\* external queue; only to a settled machine where ArriveSettled holds.
 \* @type: Int => Bool;
 Due(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
-    /\ externalQueue' = Append(externalQueue, delayed[i])
+    /\ externalQueue' = Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, currentEvent,
