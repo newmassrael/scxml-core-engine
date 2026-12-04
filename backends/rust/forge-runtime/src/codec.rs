@@ -216,7 +216,7 @@ pub enum CodecError {
 /// `|_e| Ok(...)`.
 ///
 /// The inverse direction (borrowed→owned) is
-/// [`crate::storage::try_collect_list`], whose destination container is the
+/// [`crate::storage::try_project_list`], whose destination container is the
 /// profile's rather than always inline.
 pub fn try_project_bounded<'s, L, T, U, const N: usize>(
     src: &'s L,

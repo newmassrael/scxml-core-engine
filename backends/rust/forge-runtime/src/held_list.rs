@@ -10,7 +10,7 @@
 //! No other list is one: a list whose drain indexes its slots, as
 //! `heapless::Vec`'s drop does, would put a bounds check, and the panic it
 //! calls, in every owned projection of a codec, whose
-//! [`crate::storage::try_collect_list`] drops the drain of a source with
+//! [`crate::storage::try_project_list`] drops the drain of a source with
 //! entries left where an entry's projection fails.
 //!
 //! The tests below are run under Miri by `scripts/gates/forge-rust.sh`, which
@@ -23,7 +23,7 @@ use core::{mem, ptr};
 
 use crate::bounded::{try_collect_bounded, Bounded};
 use crate::codec::{push_keeping, CodecError, EntryKinds, NoKinds};
-use crate::storage::{try_collect_list, BoundedList, SceList};
+use crate::storage::{try_project_list, BoundedList, SceList};
 
 /// A list of at most `N` entries held in the value, the inline profile's.
 type List<T, const N: usize> = BoundedList<T, N, sce_portable_bytes::Inline>;
@@ -296,7 +296,7 @@ fn a_projection_that_fails_part_way_drops_every_entry_once() {
     fn failing<S: sce_portable_bytes::ListStorage>() {
         let drops = Cell::new(0);
         let mut reached = 0;
-        let out: Result<List<u8, 4>, _> = try_collect_list(four::<S>(&drops), |entry| {
+        let out: Result<List<u8, 4>, _> = try_project_list(four::<S>(&drops), |entry| {
             reached += 1;
             if entry.id == 1 {
                 Err(CodecError::InvalidUtf8)
@@ -365,7 +365,7 @@ fn a_bounded_projection_that_reaches_the_end_holds_every_entry() {
 fn a_projection_into_a_list_too_short_drops_every_entry_once() {
     fn too_short<S: sce_portable_bytes::ListStorage>() {
         let drops = Cell::new(0);
-        let out: Result<List<Counted<'_>, 2>, _> = try_collect_list(four::<S>(&drops), Ok);
+        let out: Result<List<Counted<'_>, 2>, _> = try_project_list(four::<S>(&drops), Ok);
         assert!(matches!(out, Err(CodecError::CapacityExceeded)));
         assert_eq!(drops.get(), 4, "each entry is dropped once");
     }
@@ -379,7 +379,7 @@ fn a_projection_into_a_list_too_short_drops_every_entry_once() {
 fn a_projection_that_reaches_the_end_holds_every_entry() {
     fn whole<S: sce_portable_bytes::ListStorage>() {
         let drops = Cell::new(0);
-        let out: Result<List<Counted<'_>, 4>, _> = try_collect_list(four::<S>(&drops), Ok);
+        let out: Result<List<Counted<'_>, 4>, _> = try_project_list(four::<S>(&drops), Ok);
         let held = out.expect("four fit four");
         assert_eq!(ids(&held), &[0u8, 1, 2, 3]);
         assert_eq!(drops.get(), 0);

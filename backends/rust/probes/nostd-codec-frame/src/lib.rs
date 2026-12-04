@@ -396,7 +396,7 @@ pub unsafe extern "C" fn sce_codec_frame_maybe_set(out: *mut c_void) {
 }
 
 /// Take the lent `codec_chain_has_envelope` value at `value` into an owned one
-/// at [`Owner`], written to `out`: `try_collect_list` drains the chain's list
+/// at [`Owner`], written to `out`: `try_project_list` drains the chain's list
 /// where it stands, and where an entry's projection fails or the owned list is full
 /// it stops and drops the entries it did not reach. Answers 0, or 1 where the
 /// projection refused the value.

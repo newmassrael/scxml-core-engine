@@ -1282,12 +1282,12 @@ impl<'s, T, const N: usize, S: sce_portable_bytes::ListStorage, const MAX: usize
 ///
 /// The owned list's own capacity may still refuse an entry, on a profile whose
 /// capacity is below the decoded list's, which is
-/// [`crate::storage::try_collect_list`]'s error.
+/// [`crate::storage::try_project_list`]'s error.
 ///
 /// The decoded list is a `Bounded` of whatever list its profile holds it in, a
 /// growable one or an inline one (docs/adr/0077 §7); the projection keeps its
 /// count, so the owned list keeps both bounds. Its entries are taken out of it
-/// where it stands, in the argument (`crate::storage::try_collect_list` says
+/// where it stands, in the argument (`crate::storage::try_project_list` says
 /// why), so the decoded list is not moved out of its `Bounded` first.
 pub fn try_collect_bounded<K, L, T, U, const MAX: usize, const MIN: usize>(
     mut src: Bounded<K, MAX, MIN>,
@@ -1313,7 +1313,7 @@ where
     K: HeldList<Entry = T>,
     L: SceList<U>,
 {
-    crate::storage::try_collect_drained(&mut src.0, f).map(Bounded)
+    crate::storage::try_project_drained(&mut src.0, f).map(Bounded)
 }
 
 impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {

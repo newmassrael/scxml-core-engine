@@ -13697,22 +13697,22 @@ fn rust_group_storage(
                         // which keep each entry's identifier (docs/adr/0065 §6
                         // R6a).
                         let (_, elem) = rust_owned_list_entry(f, &m.name, imports, l, origin)?;
-                        let collect = |list: &str| {
+                        let project = |list: &str| {
                             format!(
-                                "::sce_forge_runtime::storage::try_collect_list({list}, {elem})?"
+                                "::sce_forge_runtime::storage::try_project_list({list}, {elem})?"
                             )
                         };
                         let a = acc(f);
                         let expr = if group.member_is_bare() && arm.values == [true] {
                             format!(
                                 "{{ let (_r, _p) = {a}.into_parts(); {RUNTIME_CODEC}::Placed::from_list({}, _p).expect(\"the projection keeps each entry's identifier\") }}",
-                                collect("_r")
+                                project("_r")
                             )
                         } else {
                             let refined = |list: &str| {
                                 format!(
                                     "{RUNTIME_CODEC}::Chain::from_list({}).expect(\"the projection keeps each entry's identifier\")",
-                                    collect(list)
+                                    project(list)
                                 )
                             };
                             if chain_optional_in(group, f, arm) {

@@ -1774,7 +1774,7 @@ mod tests {
     // element once and drops each one it did not hand out once, wherever its
     // walk stops: what a caller that stops at the first error relies on when it
     // drops the walk with elements left (the codec runtime's
-    // `try_collect_list`, which drains). Run under Miri by the `forge-rust`
+    // `try_project_list`, which drains). Run under Miri by the `forge-rust`
     // gate, which sees a slot read twice, read uninitialised, or dropped twice
     // where a count of drops does not.
     mod taken_by_value {

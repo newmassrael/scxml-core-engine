@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! A decoded list held in the value is projected into a list on the heap with
-//! one copy of it on the stack, the one its call is handed: the projection
-//! (`try_collect_list`, which `try_collect_bounded` and every generated
-//! `try_into_owned_in` reach) takes the entries out of the list where it
-//! stands, one at a time, through a borrow of it. A walk by value of the list
-//! carries the whole of its slots instead, and a debug build holds each move of
-//! that walk in a frame of its own, three or more copies of the list deep.
+//! one copy of it on the stack, the one its call is handed, by each call a
+//! generated `try_into_owned_in` makes: `try_collect_bounded` for a list held
+//! to its bound, and `try_project_list` for the list a chain refines. Each
+//! takes the entries out of the list where it stands, one at a time, through a
+//! borrow of it. A walk by value of the list carries the whole of its slots
+//! instead, and a debug build holds each move of that walk in a frame of its
+//! own, three or more copies of the list deep.
 //!
 //! The list is built in a place of its own on the heap
 //! (`BoundedList::write_empty`), so the thread's stack holds no copy of it but
@@ -18,22 +19,57 @@
 //! thread that overflows its stack ends the process, so this is a binary of its
 //! own.
 
-use sce_forge_runtime::codec::CodecError;
+use sce_forge_runtime::codec::{try_collect_bounded, Bounded, CodecError};
 use sce_forge_runtime::portable::{BoundedList, Heap, Inline};
-use sce_forge_runtime::storage::try_collect_list;
+use sce_forge_runtime::storage::{try_project_list, SceList};
 
 /// The bytes of one entry.
 const ENTRY: usize = 4096;
 /// The entries of the list.
 const COUNT: usize = 64;
 
-type Entry = [u8; ENTRY];
-type Decoded = BoundedList<Entry, COUNT, Inline>;
-type Owned = BoundedList<Entry, COUNT, Heap>;
+/// One entry: its bytes, each the entry's place in the list.
+struct Block([u8; ENTRY]);
 
-/// The decoded list of `COUNT` entries, each filled with its place, built
-/// where it lives on the heap: a list built by value is copied through the
-/// stack of the thread that builds it.
+impl Block {
+    /// The entry at `at`.
+    fn at(at: usize) -> Self {
+        Self([u8::try_from(at).expect("fewer entries than a byte counts"); ENTRY])
+    }
+}
+
+/// The entry a list held to its bound is refilled from (`Bounded::refill`).
+impl Default for Block {
+    fn default() -> Self {
+        Self([0; ENTRY])
+    }
+}
+
+type Decoded = BoundedList<Block, COUNT, Inline>;
+type Owned = BoundedList<Block, COUNT, Heap>;
+
+/// Run `project` on a thread whose stack is twice the decoded list's size.
+fn on_a_stack_of_twice_the_list(project: impl FnOnce() -> Owned + Send + 'static) -> Owned {
+    std::thread::Builder::new()
+        .stack_size(2 * core::mem::size_of::<Decoded>())
+        .spawn(project)
+        .expect("a thread of the stack asked for")
+        .join()
+        .expect("the projection returns")
+}
+
+/// Whether `owned` holds every entry, in order.
+fn whole(owned: &Owned) -> bool {
+    owned.len() == COUNT
+        && owned
+            .iter()
+            .zip(0u8..)
+            .all(|(entry, at)| entry.0.iter().all(|&byte| byte == at))
+}
+
+/// The decoded list of `COUNT` entries, built where it lives on the heap: a
+/// list built by value is copied through the stack of the thread that builds
+/// it.
 fn decoded() -> Box<Decoded> {
     let mut place = Box::<Decoded>::new_uninit();
     // SAFETY: the box's own place, valid and aligned for the list; the empty
@@ -43,29 +79,49 @@ fn decoded() -> Box<Decoded> {
         place.assume_init()
     };
     for at in 0..COUNT {
-        let byte = u8::try_from(at).expect("fewer entries than a byte counts");
-        assert!(list.push([byte; ENTRY]).is_ok(), "the entries fit the list");
+        assert!(list.push(Block::at(at)).is_ok(), "the entries fit the list");
     }
     list
 }
 
+/// The decoded list of `COUNT` entries held to its bound, built where it lives
+/// on the heap and filled there (`Bounded::refill`), as a decode fills it.
+fn decoded_bounded() -> Box<Bounded<Decoded, COUNT>> {
+    let mut place = Box::<Bounded<Decoded, COUNT>>::new_uninit();
+    // SAFETY: `Bounded` is `#[repr(transparent)]` over its list, so the box's
+    // place is the list's, valid and aligned for it. The empty list written
+    // there holds no entry, which the bounds `0..=COUNT` admit, so it is the
+    // bounded list the box then holds.
+    let mut held = unsafe {
+        Decoded::write_empty(place.as_mut_ptr().cast::<Decoded>());
+        place.assume_init()
+    };
+    held.refill::<Block>(|list| {
+        for at in 0..COUNT {
+            SceList::try_push(list, Block::at(at))?;
+        }
+        Ok(())
+    })
+    .expect("the entries fit the bounds");
+    held
+}
+
 #[test]
-fn an_inline_list_is_projected_onto_the_heap_in_a_stack_of_twice_its_size() {
-    let stack = 2 * core::mem::size_of::<Decoded>();
-    let whole = std::thread::Builder::new()
-        .stack_size(stack)
-        .spawn(|| {
-            let list = decoded();
-            let owned: Result<Owned, CodecError> = try_collect_list(*list, Ok);
-            let owned = owned.expect("the heap list holds the bound");
-            owned.len() == COUNT
-                && owned
-                    .iter()
-                    .zip(0u8..)
-                    .all(|(entry, at)| entry.iter().all(|&byte| byte == at))
-        })
-        .expect("a thread of the stack asked for")
-        .join()
-        .expect("the projection returns");
-    assert!(whole, "every entry is projected, in order");
+fn a_list_a_chain_refines_is_projected_onto_the_heap_in_a_stack_of_twice_its_size() {
+    let owned = on_a_stack_of_twice_the_list(|| {
+        let list = decoded();
+        let owned: Result<Owned, CodecError> = try_project_list(*list, Ok);
+        owned.expect("the heap list holds the bound")
+    });
+    assert!(whole(&owned), "every entry is projected, in order");
+}
+
+#[test]
+fn a_list_held_to_its_bound_is_projected_onto_the_heap_in_a_stack_of_twice_its_size() {
+    let owned = on_a_stack_of_twice_the_list(|| {
+        let held = decoded_bounded();
+        let owned: Result<Bounded<Owned, COUNT>, CodecError> = try_collect_bounded(*held, Ok);
+        owned.expect("the heap list holds the bound").into_inner()
+    });
+    assert!(whole(&owned), "every entry is projected, in order");
 }
