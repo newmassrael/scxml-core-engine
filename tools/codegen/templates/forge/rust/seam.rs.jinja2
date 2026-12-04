@@ -16,7 +16,11 @@
 {% endfor %}
 {% for b in byte_strings %}
 
-/// A byte string of at most {{ b.bound }} bytes, held in place: every `bytes[{{ b.bound }}]` of the seam.
+/// A byte string of at most {{ b.bound }} bytes, held in place: every `bytes[{{ b.written }}]` of the seam.
+{% if b.limit %}
+/// It is named by the limit `{{ b.limit }}`, not by its number, so code that names it compiles
+/// unchanged at every number a deployment gives the limit.
+{% endif %}
 pub type {{ b.ident }} = ::sce_portable_bytes::SceBytes<{{ b.bound }}, ::sce_portable_bytes::Inline>;
 {% endfor %}
 

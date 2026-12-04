@@ -449,7 +449,7 @@ fn a_seam_above_another_holds_the_checked_caller_of_the_seam_below() {
         "    fn link(&mut self) -> &mut dyn super::link_tx::LinkTxCalls;",
         "pub trait Transport<W: TransportWorld>: Sized {",
         "    fn start(&mut self, world: &mut W);",
-        "    fn send(&mut self, world: &mut W, frame: &TransportBytes64) -> tx_result::TxResult;",
+        "    fn send(&mut self, world: &mut W, frame: &TransportBytesFrameMax) -> tx_result::TxResult;",
         "pub struct TransportState {",
         "    pub ready: bool,",
     ] {
@@ -472,4 +472,84 @@ fn c11_refuses_a_seam_above_another_by_name() {
             && why.contains("a seam above another is generated for Rust"),
         "{why}"
     );
+}
+
+/// The unit `language` generates from link_tx where the deployment gives
+/// `frame_max` the number `frame_max`.
+fn link_tx_unit_at(frame_max: u32, language: Language) -> String {
+    let _limits = sce_build::limits::scope(
+        &sce_build::limits::Limits::parse([format!("frame_max={frame_max}")]).expect("a limit"),
+    );
+    let content = std::fs::read_to_string(link_tx()).expect("read link_tx");
+    let base_dir = link_tx().parent().expect("a directory").to_path_buf();
+    generate(&content, "link_tx", language, &base_dir)
+        .unwrap_or_else(|why| panic!("link_tx ({language:?}) is refused: {why}"))
+        .1
+}
+
+/// A byte string whose bound the document names is a type named by the limit
+/// (docs/adr/0170, the amendment for the first seam written above another,
+/// item 4): where the deployment gives `frame_max` 2048, link_tx's frame is
+/// still `LinkTxBytesFrameMax` in Rust and `link_tx_bytes_frame_max_t` in C11,
+/// now of 2048 bytes, so a body and a world that name it compile unchanged.
+/// Turns red if the alias is named by its number again.
+#[test]
+fn a_named_bound_names_the_type_at_every_number_the_deployment_gives() {
+    let rust = link_tx_unit_at(2048, Language::Rust);
+    for line in [
+        "pub type LinkTxBytesFrameMax = ::sce_portable_bytes::SceBytes<2048, ::sce_portable_bytes::Inline>;",
+        "    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> tx_result::TxResult;",
+        "    fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> tx_result::TxResult;",
+    ] {
+        assert!(rust.contains(line), "missing `{line}` in:\n{rust}");
+    }
+    assert!(
+        !rust.contains("LinkTxBytes2048") && !rust.contains("LinkTxBytes64"),
+        "a type named by its number:\n{rust}"
+    );
+    let c11 = link_tx_unit_at(2048, Language::C11);
+    for line in [
+        "} sce_static_bytes_2048_t;",
+        "typedef sce_static_bytes_2048_t link_tx_bytes_frame_max_t;",
+        "static inline link_tx_bytes_frame_max_t link_tx_bytes_frame_max_of(sce_forge_bytes_view_t bytes) {",
+        "    return sce_static_bytes_2048_of(bytes);",
+        "TxResult_t link_tx_world_transmit(link_tx_world_t *world, const link_tx_bytes_frame_max_t *bytes);",
+    ] {
+        assert!(c11.contains(line), "missing `{line}` in:\n{c11}");
+    }
+}
+
+/// A bound written as a number keeps the type of its number, `<Seam>Bytes<N>`
+/// and the buffer every C11 unit shares, beside a named bound of the same
+/// number, which is a type of its own over the same buffer: C11 declares the
+/// buffer once. Turns red if a named bound and a numbered one of one number
+/// are taken for one type, or the buffer is declared once per bound.
+#[test]
+fn a_numbered_bound_and_a_named_one_of_one_number_are_two_names_of_one_buffer() {
+    let body = r#"  <sce:operation name="put" result="enum:tx_result">
+    <sce:param name="head" type="bytes[16]"/>
+    <sce:param name="frame" type="bytes[frame_max=16]"/>
+  </sce:operation>"#;
+    let rust = probe(body, Language::Rust).expect("probe generates its Rust unit");
+    for line in [
+        "pub type ProbeBytes16 = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;",
+        "pub type ProbeBytesFrameMax = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;",
+        "    fn put(&mut self, world: &mut W, head: &ProbeBytes16, frame: &ProbeBytesFrameMax) \
+         -> tx_result::TxResult;",
+    ] {
+        assert!(rust.contains(line), "missing `{line}` in:\n{rust}");
+    }
+    let c11 = probe(body, Language::C11).expect("probe generates its C11 header");
+    assert_eq!(
+        c11.matches("#define SCE_STATIC_BYTES_16\n").count(),
+        1,
+        "one buffer of 16 bytes:\n{c11}"
+    );
+    for line in [
+        "typedef sce_static_bytes_16_t probe_bytes_frame_max_t;",
+        "TxResult_t probe_put(probe_t *self, probe_world_t *world, \
+         const sce_static_bytes_16_t *head, const probe_bytes_frame_max_t *frame);",
+    ] {
+        assert!(c11.contains(line), "missing `{line}` in:\n{c11}");
+    }
 }

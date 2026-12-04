@@ -1352,7 +1352,7 @@ mod tests {
             operations: vec!["init".into(), "tx".into()],
             world_calls: vec!["transmit".into()],
             handles: vec!["FrameBuffer".into()],
-            byte_strings: vec!["LinkTxBytes64".into()],
+            byte_strings: vec!["LinkTxBytesFrameMax".into()],
             enumerations: vec!["TxResult".into(), "InitOutcome".into()],
             below: Vec::new(),
         }
@@ -1394,7 +1394,7 @@ mod tests {
         let items = "pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(PassThroughLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult { world.transmit(frame) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult { world.transmit(frame) }\n\
             }";
         assert_eq!(
             judged(items, "", "PassThroughLinkTx"),
@@ -1407,10 +1407,10 @@ mod tests {
 
     #[test]
     fn a_copying_body_is_admitted_with_its_field() {
-        let items = "pub struct CopyingLinkTx { staged: LinkTxBytes64 }\n\
+        let items = "pub struct CopyingLinkTx { staged: LinkTxBytesFrameMax }\n\
             impl<W: LinkTxWorld> LinkTx<W> for CopyingLinkTx {\n\
-                fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(CopyingLinkTx { staged: LinkTxBytes64::new() }) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(CopyingLinkTx { staged: LinkTxBytesFrameMax::new() }) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     self.staged = frame.clone();\n\
                     world.transmit(&self.staged)\n\
                 }\n\
@@ -1446,7 +1446,7 @@ mod tests {
         let items = "pub struct Relay;\n\
             impl<W: LinkTxWorld> LinkTx<W> for Relay {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(Relay) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     match world.link().tx(frame) { Ok(TxResult::Sent) => TxResult::Sent, _ => TxResult::Dropped }\n\
                 }\n\
             }";
@@ -1484,7 +1484,7 @@ mod tests {
         let items = "pub struct BlockingLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for BlockingLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(BlockingLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     for _ in 0..BLOCKING_ATTEMPTS {\n\
                         if let TxResult::Sent = world.transmit(frame) { return TxResult::Sent; }\n\
                     }\n\
@@ -1502,7 +1502,7 @@ mod tests {
         let items = "pub struct BlockingLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for BlockingLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(BlockingLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     loop { if let TxResult::Sent = world.transmit(frame) { return TxResult::Sent; } }\n\
                 }\n\
             }";
@@ -1518,7 +1518,7 @@ mod tests {
         let items = "pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(PassThroughLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult { self.tx(world, frame) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult { self.tx(world, frame) }\n\
             }";
         let why = refused(items, "PassThroughLinkTx");
         assert!(
@@ -1529,10 +1529,10 @@ mod tests {
 
     #[test]
     fn a_decision_on_the_frame_is_refused_by_clause_3() {
-        let items = "pub struct CopyingLinkTx { staged: LinkTxBytes64 }\n\
+        let items = "pub struct CopyingLinkTx { staged: LinkTxBytesFrameMax }\n\
             impl<W: LinkTxWorld> LinkTx<W> for CopyingLinkTx {\n\
-                fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(CopyingLinkTx { staged: LinkTxBytes64::new() }) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(CopyingLinkTx { staged: LinkTxBytesFrameMax::new() }) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     if frame.is_empty() { return TxResult::Dropped; }\n\
                     world.transmit(frame)\n\
                 }\n\
@@ -1552,7 +1552,7 @@ mod tests {
         let items = "pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(PassThroughLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     let answer = world.transmit(frame);\n\
                     match answer { TxResult::Sent => TxResult::Sent, TxResult::Dropped => TxResult::Dropped }\n\
                 }\n\
@@ -1565,7 +1565,7 @@ mod tests {
         let items = "pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(PassThroughLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     let mut answer = world.transmit(frame);\n\
                     answer = TxResult::Sent;\n\
                     let answer = frame.len();\n\
@@ -1584,7 +1584,7 @@ mod tests {
         let items = "pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(PassThroughLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     if !(frame.len() <= 64) { ::core::panicking::panic(\"assertion failed: frame.len() <= 64\") }\n\
                     if frame.is_empty() { ::core::panicking::panic_fmt(format_args!(\"empty {0}\", 1)); }\n\
                     world.transmit(frame)\n\
@@ -1599,7 +1599,7 @@ mod tests {
             fn helper() {}\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
                 fn init(world: &mut W) -> Result<Self, InitOutcome> { Ok(PassThroughLinkTx) }\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     let f = |x: u8| x;\n\
                     helper();\n\
                     let v = frame.to_vec();\n\
@@ -1624,7 +1624,7 @@ mod tests {
         let items = "pub struct Wide<W: LinkTxWorld> { lent: W::FrameBuffer, maybe: Option<W::FrameBuffer>, \
                 marks: [u8; 3], last: tx_result::TxResult, world: PhantomData<W>, log: Vec<u8> }\n\
             impl<W: LinkTxWorld> LinkTx<W> for Wide<W> {\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult { world.transmit(frame) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult { world.transmit(frame) }\n\
             }";
         let why = refused(items, "Wide<W>");
         assert_eq!(
@@ -1639,7 +1639,7 @@ mod tests {
         let items = "static mut SENT: u32 = 0;\n\
             pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {\n\
                     unsafe { SENT += 1; }\n\
                     world.transmit(frame)\n\
                 }\n\
@@ -1657,7 +1657,7 @@ mod tests {
         let items = "pub struct PassThroughLinkTx;\n\
             unsafe impl Sync for PassThroughLinkTx {}\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult { world.transmit(frame) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult { world.transmit(frame) }\n\
             }";
         let why = refused(items, "PassThroughLinkTx");
         assert!(
@@ -1670,7 +1670,7 @@ mod tests {
     fn d3_admits_the_abstraction_alone_under_cfg_kani_and_no_assume() {
         let items = "pub struct PassThroughLinkTx;\n\
             impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {\n\
-                fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult { world.transmit(frame) }\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult { world.transmit(frame) }\n\
             }";
         let kept = "#[cfg(kani)]\nimpl LinkTxAbstraction for PassThroughLinkTx {}\n";
         assert!(judged(items, kept, "PassThroughLinkTx").is_ok());

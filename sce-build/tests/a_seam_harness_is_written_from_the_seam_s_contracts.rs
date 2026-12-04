@@ -117,7 +117,7 @@ fn the_world_of_link_tx_assumes_what_transmit_ensures() {
             "use crate::generated::init_outcome;",
             "impl LinkTxWorld for HarnessWorld {",
             "    type FrameBuffer = FrameBufferHandle;",
-            "    fn transmit(&mut self, bytes: &LinkTxBytes64) -> tx_result::TxResult {",
+            "    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> tx_result::TxResult {",
             "        let old = self.state.clone();",
             "        self.state.sent = Any::any();",
             "        let result: tx_result::TxResult = Any::any();",
@@ -127,7 +127,7 @@ fn the_world_of_link_tx_assumes_what_transmit_ensures() {
             "impl Any for tx_result::TxResult {",
             "            tx_result::TxResult::Dropped,",
             "pub struct FrameBufferHandle(u32);",
-            "            sent: LinkTxBytes64::new(),",
+            "            sent: LinkTxBytesFrameMax::new(),",
             // The count of the frames sent: chosen by the call, one more on
             // `sent` and as it was on `dropped`.
             "        self.state.frames = Any::any();",
@@ -189,7 +189,7 @@ fn the_operation_of_link_tx_starts_from_any_state_inv_admits() {
             "    let mut world = HarnessWorld { state: Any::any() };",
             "    kani::assume(<Body as LinkTxAbstraction>::invariant(&body));",
             "    let before = <Body as LinkTxAbstraction>::abstract_state(&body);",
-            "    let frame: LinkTxBytes64 = Any::any();",
+            "    let frame: LinkTxBytesFrameMax = Any::any();",
             "    kani::assume(before.open);",
             "    kani::cover!(true, \"tx reached\");",
             "    let result = <Body as LinkTx<W>>::tx(&mut body, &mut world, &frame);",
@@ -358,17 +358,17 @@ fn the_world_above_a_seam_answers_each_operation_below_by_its_contract() {
             "    pub open: bool,",
             "    pub world: BelowLinkWorld,",
             "pub struct BelowLinkWorld {",
-            "    pub sent: link_tx::LinkTxBytes64,",
-            "            sent: link_tx::LinkTxBytes64::new(),",
+            "    pub sent: link_tx::LinkTxBytesFrameMax,",
+            "            sent: link_tx::LinkTxBytesFrameMax::new(),",
             "            open: true,",
             "        let result: init_outcome::InitOutcome = init_outcome::InitOutcome::Ready;",
             "pub struct BelowLinkUnused;",
             "impl link_tx::LinkTxWorld for BelowLinkUnused {",
             "    type FrameBuffer = ();",
-            "    fn transmit(&mut self, bytes: &link_tx::LinkTxBytes64) -> tx_result::TxResult {",
+            "    fn transmit(&mut self, bytes: &link_tx::LinkTxBytesFrameMax) -> tx_result::TxResult {",
             "impl link_tx::LinkTx<BelowLinkUnused> for BelowLink {",
             "    fn init(world: &mut BelowLinkUnused) -> Result<Self, init_outcome::InitOutcome> {",
-            "    fn tx(&mut self, world: &mut BelowLinkUnused, frame: &link_tx::LinkTxBytes64) \
+            "    fn tx(&mut self, world: &mut BelowLinkUnused, frame: &link_tx::LinkTxBytesFrameMax) \
              -> tx_result::TxResult {",
             "        assert!(self.open, \"the operation `tx` of the seam below `link` requires `open`\");",
             "        let old = self.clone();",
@@ -446,9 +446,10 @@ fn the_harness_of_a_body_above_calls_the_seam_below_through_its_contract() {
 /// by one name, `frame_max` (docs/adr/0170, the amendment for the first seam
 /// written above another, item 4): the harness of a body above, written where
 /// the deployment gives it 2048, holds the frame it is handed, the bytes the
-/// world below last sent and the frame it hands below at 2048 bytes, and
-/// unwinds one past them. Turns red if `link_tx`'s frame is written as a number
-/// again, which leaves the state below at `LinkTxBytes64`.
+/// world below last sent and the frame it hands below by the types named by
+/// that limit, now of 2048 bytes, and unwinds one past them. Turns red if
+/// `link_tx`'s frame is written as a number again, which leaves the state
+/// below at `LinkTxBytes64`, or if a type is named by its number.
 #[test]
 fn the_harness_above_holds_the_frame_below_at_the_bound_the_deployment_gives() {
     let _limits = sce_build::limits::scope(
@@ -462,16 +463,18 @@ fn the_harness_above_holds_the_frame_below_at_the_bound_the_deployment_gives() {
     holds(
         &written,
         &[
-            "    pub sent: link_tx::LinkTxBytes2048,",
-            "            sent: link_tx::LinkTxBytes2048::new(),",
-            "    fn tx(&mut self, world: &mut BelowLinkUnused, frame: &link_tx::LinkTxBytes2048) \
+            "    pub sent: link_tx::LinkTxBytesFrameMax,",
+            "            sent: link_tx::LinkTxBytesFrameMax::new(),",
+            "    fn tx(&mut self, world: &mut BelowLinkUnused, frame: &link_tx::LinkTxBytesFrameMax) \
              -> tx_result::TxResult {",
-            "    let frame: TransportBytes2048 = Any::any();",
+            "    let frame: TransportBytesFrameMax = Any::any();",
             "#[kani::unwind(2049)]",
         ],
     );
-    assert!(
-        !written.contains("Bytes64"),
-        "a byte string at the written width under frame_max=2048:\n{written}"
-    );
+    for numbered in ["Bytes64", "Bytes2048", "#[kani::unwind(65)]"] {
+        assert!(
+            !written.contains(numbered),
+            "`{numbered}` under frame_max=2048:\n{written}"
+        );
+    }
 }

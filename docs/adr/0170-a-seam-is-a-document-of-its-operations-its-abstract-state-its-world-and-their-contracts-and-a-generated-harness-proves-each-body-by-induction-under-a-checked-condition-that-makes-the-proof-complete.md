@@ -611,8 +611,8 @@ step 2, with the source each rests on.
    `impl <Seam><W> for <type>`. A text it cannot read (an expansion that fails, a module it cannot find, a text `syn`
    cannot parse) is a refusal.
    - Clause 1: each field is of D2's types as written (`bool`, a fixed-width integer, an enumeration of the seam, a
-     `<Seam>Bytes<N>`, a handle `W::<Handle>`, an `Option` of one, a fixed array of these); no body names a
-     `static` of the crate or declares one, and none holds `unsafe`.
+     `<Seam>Bytes<N>` or `<Seam>Bytes<Limit>`, a handle `W::<Handle>`, an `Option` of one, a fixed array of these);
+     no body names a `static` of the crate or declares one, and none holds `unsafe`.
    - Clause 2: a `for` over a range whose ends are integer literals or constants of the crate written as integer
      literals is allowed, its bound their difference; any other loop is refused, and so is a cycle of calls among
      the operations.
@@ -650,7 +650,7 @@ step 2, with the source each rests on.
     (`tools/codegen/trees/link-runtime.toml`), which the regeneration step of its name writes and
     `regen-reproduces` holds. `Link` keeps `rx` and `poll`, the receive side of the world below a link, until the
     seam `link_rx` declares them, and `tx` leaves it. `Driver<T, W>` is the one place a body meets its world:
-    `Driver::new(world)` is `T::init`, and `Driver::tx` hands a frame to `T::tx` as a `LinkTxBytes64`, a longer
+    `Driver::new(world)` is `T::init`, and `Driver::tx` hands a frame to `T::tx` as a `LinkTxBytesFrameMax`, a longer
     frame refused before the body (`LinkError::Oversize`) and `dropped` answered as `LinkError::Backpressure`. A
     generated link holds a `Driver<T, W>` for `T: LinkTx<W>` and `W: LinkTxWorld + Link`.
 13. **The first bodies** are `sce_link_runtime::link_tx_bodies`: `PassThroughLinkTx` (`StubLink`'s transmit, which
@@ -798,6 +798,17 @@ amendments of order steps 2, 3 and 6, with the source it rests on. Item 1 amends
      `sce-codegen formal seams` reads the seam under them, records them among the digests of the verdict (D6), so a
      verdict reached at 64 is never reported for 2048, and generates the interface again under them to compare with
      the one the body compiles against: a difference is `formal/declaration`, the manifest not as the tree.
+   - **The name.** A type the build makes of a named bound is named by the name, not by its number:
+     `bytes[frame_max=64]` is `<Seam>BytesFrameMax` in Rust and `<seam>_bytes_frame_max_t`, filled by
+     `<seam>_bytes_frame_max_of`, in C11, over the buffer of the resolved number every C11 unit shares
+     (`sce_static_bytes_<N>_t`). A body, a world or a driver that names the type then compiles unchanged at every
+     number a deployment gives the name, which is what moving a bound by its name promises; a type named by its
+     number (`LinkTxBytes64`) breaks every such use the day a deployment moves it. A bound written as a number keeps
+     `<Seam>Bytes<N>` and the shared buffer, its number being its name. The name keeps the prefix of the family,
+     `<Seam>Bytes`, rather than standing alone (`<Seam>FrameMax`), so that it never meets another name the unit
+     derives from the seam's (`<Seam>World`, for a limit named `world`), and a named bound and a written one of the
+     same number are two names of one type, which a value crosses between as it is. The contract module and the
+     harness's unwinding keep the number: each is written again at every number, and nothing outside names them.
    - **The cost.** The contract module explores `bytes[N]` to `min(N, MaxBytesLength)` (the amendment of order step
      2, item 10, by data independence, Wolper 1986), so a larger `N` adds no state to TLC's run. The harness holds
      `N` bytes, a fixed array Kani and CBMC model as one.

@@ -36,6 +36,14 @@ static inline sce_static_bytes_64_t sce_static_bytes_64_of(sce_forge_bytes_view_
 }
 #endif
 
+/* A `bytes[frame_max=64]`, named by the limit `frame_max`, not by its number, so code
+ * that names it compiles unchanged at every number a deployment gives the limit. */
+typedef sce_static_bytes_64_t link_tx_bytes_frame_max_t;
+
+static inline link_tx_bytes_frame_max_t link_tx_bytes_frame_max_of(sce_forge_bytes_view_t bytes) {
+    return sce_static_bytes_64_of(bytes);
+}
+
 /* The world below the seam `link_tx` (docs/adr/0170, D1 and D2): the calls an
  * implementation makes, each a precondition it keeps and a postcondition it may
  * assume. A deployment completes `struct link_tx_world` and defines each call, an
@@ -57,7 +65,7 @@ typedef struct link_tx_frame_buffer *link_tx_frame_buffer_t;
  * Ensures `result === tx_result.sent ? sent === bytes : sent === old(sent)`.
  * Ensures `result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)`.
  */
-TxResult_t link_tx_world_transmit(link_tx_world_t *world, const sce_static_bytes_64_t *bytes);
+TxResult_t link_tx_world_transmit(link_tx_world_t *world, const link_tx_bytes_frame_max_t *bytes);
 
 /* The implementation of the seam `link_tx` (docs/adr/0170, D1 and D2), which a
  * deployment completes as `struct link_tx`: its fields are handles, NULL for none,
@@ -77,7 +85,7 @@ InitOutcome_t link_tx_init(link_tx_t *self, link_tx_world_t *world);
  * Ensures `result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)`.
  * Ensures `result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)`.
  */
-TxResult_t link_tx_tx(link_tx_t *self, link_tx_world_t *world, const sce_static_bytes_64_t *frame);
+TxResult_t link_tx_tx(link_tx_t *self, link_tx_world_t *world, const link_tx_bytes_frame_max_t *frame);
 
 /* The abstract state of the seam `link_tx` (docs/adr/0170, D1), what its
  * contracts read of an implementation's state:
