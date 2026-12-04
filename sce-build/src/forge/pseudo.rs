@@ -3977,10 +3977,10 @@ fn render_scxml_action(a: &crate::model::Action, out: &mut Out<'_>) {
         provenance: &a.provenance,
         unresolved: &a.unresolved,
     };
-    out.traced_block(&traced, |out| render_scxml_action_body(a, out));
+    out.traced_block(&traced, |out| render_scxml_action_body(a, &traced, out));
 }
 
-fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
+fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: &mut Out<'_>) {
     match a.action_type.as_str() {
         "assign" => {
             // The common shape is one line with the expression last. An
@@ -3992,7 +3992,12 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
             // omitted it, and rendering that as ` = 1` produces a line
             // starting with the operator — which reads as nothing and
             // cannot be read back. Two fixtures in this tree do it.
-            if a.content.is_empty() && !a.location.is_empty() {
+            // ⚠ And it is what an assign with a traceability family gets.
+            // The family goes under the head line, so the head opens a
+            // block, and a block's head names the word that opened it:
+            // the endmark shape closes the block by that word, and
+            // `x = 1` names none.
+            if a.content.is_empty() && !a.location.is_empty() && traced.is_empty() {
                 out.line_of(vec![
                     Part::Text(text(&a.location).into_owned()),
                     Part::Text("=".into()),
@@ -4013,10 +4018,12 @@ fn render_scxml_action_body(a: &crate::model::Action, out: &mut Out<'_>) {
                             Part::Text(text(&a.expr).into_owned()),
                         ]);
                     }
-                    out.line_of(vec![
-                        Part::Word(Word::Content),
-                        Part::Text(text(&a.content).into_owned()),
-                    ]);
+                    if !a.content.is_empty() {
+                        out.line_of(vec![
+                            Part::Word(Word::Content),
+                            Part::Text(text(&a.content).into_owned()),
+                        ]);
+                    }
                 });
             }
         }
@@ -5514,5 +5521,45 @@ mod block_heads_carry_their_words_tests {
                 "{line:?} is not on the page:\n{page}"
             );
         }
+    }
+
+    /// An assign whose block carries a requirement takes the block form:
+    /// `x = 2` opens no block by name, so its family under it could not
+    /// be closed.
+    #[test]
+    fn an_assign_with_a_family_opens_its_block_by_name() {
+        let model = crate::parser::SCXMLParser::new()
+            .parse_string(
+                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="ecmascript">
+  <datamodel><data id="x" expr="0"/></datamodel>
+  <state id="a">
+    <onentry sce:req="REQ_SET">
+      <assign location="x" expr="2"/>
+    </onentry>
+  </state>
+</scxml>"##,
+                "assigned",
+            )
+            .expect("the probe statechart parses");
+        let nodes = render_nodes(&ForgeDocument::Statechart(Box::new(model)), &NO_DEPLOYMENT)
+            .expect("renders");
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        let lines: Vec<&str> = page.lines().map(str::trim).collect();
+        let head = lines
+            .iter()
+            .position(|&l| l == "assign x:")
+            .unwrap_or_else(|| panic!("no assign block on the page:\n{page}"));
+        assert_eq!(
+            ["req REQ_SET", "expr 2"],
+            lines[head + 1..head + 3],
+            "the family comes first under the head, then the expression:\n{page}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.starts_with("content")),
+            "an assign with no content writes no content line:\n{page}"
+        );
     }
 }
