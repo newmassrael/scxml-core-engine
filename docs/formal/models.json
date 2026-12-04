@@ -1412,6 +1412,26 @@
       ]
     },
     {
+      "module": "TimerFairness",
+      "decision": "docs/adr/0156",
+      "progress": [
+        "Expires"
+      ],
+      "runs": [
+        {
+          "config": "TimerFairness.cfg",
+          "expect": "holds",
+          "states": 8
+        },
+        {
+          "config": "TimerFairness_any_send.cfg",
+          "expect": "violates",
+          "property": "Expires",
+          "against": "the fairness of LiveSpec to each send pending by its mark"
+        }
+      ]
+    },
+    {
       "module": "CheckpointService",
       "decision": "docs/adr/0115",
       "abstract": true,

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the machine searched with nothing from outside: the
+     whole space of what its timers do alone. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="timer_errors_exploration">
+  <sce:machine src="timer_errors.scxml"/>
+</scxml>

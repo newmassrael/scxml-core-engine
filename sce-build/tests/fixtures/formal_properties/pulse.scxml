@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a keep-alive armed for ever beside a deadline. A
+     `start` from outside enters `beating`, whose entry sends `beat` under
+     the id `pulse` and `deadline` under none, and sends `ghost` and cancels
+     it in the same block, which leaves it pending nowhere. Each `beat`
+     cancels an id no send holds, which changes nothing, and arms `beat`
+     again under its id; `deadline` ends the machine. A send takes the least
+     mark free of those pending, so the keep-alive armed for ever takes the
+     same one each time and its space is finite. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="pulse" initial="idle">
+  <datamodel>
+    <data id="started" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="start" target="beating">
+      <assign location="started" expr="true"/>
+    </transition>
+  </state>
+  <state id="beating">
+    <onentry>
+      <send event="beat" id="pulse" delay="1s"/>
+      <send event="deadline" delay="5s"/>
+      <send event="ghost" id="ghost" delay="1s"/>
+      <cancel sendid="ghost"/>
+    </onentry>
+    <transition event="beat" type="internal">
+      <cancel sendid="never"/>
+      <send event="beat" id="pulse" delay="1s"/>
+    </transition>
+    <transition event="ghost" target="haunted"/>
+    <transition event="deadline" target="expired"/>
+  </state>
+  <final id="haunted"/>
+  <final id="expired"/>
+</scxml>
