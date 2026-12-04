@@ -269,6 +269,13 @@ pub(crate) fn belows(
 pub(crate) struct ReadSeam {
     pub(crate) parsed: ParsedForge,
     pub(crate) base_dir: PathBuf,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "read where a seam harness is generated, which wasm32 does not build"
+        )
+    )]
     pub(crate) label: String,
     pub(crate) below: Vec<Below>,
 }
@@ -336,6 +343,13 @@ pub(crate) struct Below {
     /// The seam below, and the seams below it.
     pub(crate) seam: ReadSeam,
     /// The enumerations the seam below imports, by its aliases.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "read by the seam harness and the formal model, which wasm32 does not build"
+        )
+    )]
     pub(crate) enums: BTreeMap<String, Enumeration>,
     /// Each enumeration a field of the seam below is of, by its alias there,
     /// and the alias the seam at the top of the tree imports the same
@@ -343,6 +357,13 @@ pub(crate) struct Below {
     pub(crate) above_aliases: BTreeMap<String, String>,
     /// The seam's imports as the Rust lane resolves them; empty until a
     /// reader of that lane fills them.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "filled and read by the seam harness, which wasm32 does not build"
+        )
+    )]
     pub(crate) imports: Vec<ImportContext>,
 }
 
