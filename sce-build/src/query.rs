@@ -6,10 +6,10 @@
 //!
 //! **Inputs.** The inputs of a generation that are not fixed for the process are read through
 //! accessors that record each read ([`Read`]) in every recording open on the thread: a file
-//! through `crate::confine` (its text, its bytes, or whether it is there), a named bound through
-//! `crate::limits::resolve`, and the arguments the command line gives the root document through
-//! `crate::forge::type_param`. What is fixed for the process (the generator, its schemas and its
-//! registry) is read freely, as it cannot change between two asks.
+//! through `crate::confine` (its text, its bytes, whether it is there, or the one spelling of its
+//! path), a named bound through `crate::limits::resolve`, and the arguments the command line gives
+//! the root document through `crate::forge::type_param`. What is fixed for the process (the
+//! generator, its schemas and its registry) is read freely, as it cannot change between two asks.
 //!
 //! **Recordings.** [`reads_of`] opens a recording for the length of a body and answers what the
 //! body read beside what it returned. Recordings nest, one stack per thread, and a read is made in
@@ -75,6 +75,13 @@ pub enum Read {
     /// Whether the file a document names is there (`crate::confine::exists`), by the path it was
     /// asked under.
     Exists { path: PathBuf, there: bool },
+    /// The one spelling of a path (`crate::confine::canonicalize`), by the path it was asked
+    /// under: the spelling it got, or `None` when it got none. It reads the disk (whether the file
+    /// is there, the links on the way to it) and the working directory.
+    Canonical {
+        path: PathBuf,
+        canonical: Option<PathBuf>,
+    },
     /// The arguments the command line gives the root document
     /// (`crate::forge::type_param::root_arguments`), written out field by field.
     RootArguments { arguments: String },
@@ -92,6 +99,9 @@ impl Read {
             } => crate::limits::value_of(name, *written) == *value,
             Read::File { path, digest } => crate::confine::digest_now(path) == *digest,
             Read::Exists { path, there } => crate::confine::exists_now(path) == *there,
+            Read::Canonical { path, canonical } => {
+                crate::confine::canonical_now(path).ok() == *canonical
+            }
             Read::RootArguments { arguments } => {
                 crate::forge::type_param::root_arguments_text() == *arguments
             }
@@ -106,7 +116,10 @@ impl Read {
             Read::Limit { name, written, .. } => {
                 crate::limits::resolve(name, *written);
             }
-            Read::File { .. } | Read::Exists { .. } | Read::RootArguments { .. } => {
+            Read::File { .. }
+            | Read::Exists { .. }
+            | Read::Canonical { .. }
+            | Read::RootArguments { .. } => {
                 record(self.clone());
             }
         }
@@ -370,6 +383,32 @@ mod tests {
         assert_eq!(computed.get(), 1);
         std::fs::write(&path, "now").expect("written");
         assert!(there());
+        assert_eq!(computed.get(), 2);
+    }
+
+    /// Turns red if the spelling of a path stops being an input of the fact that asked for it: a
+    /// fact that keys a document by its spelling would keep the answer it got before the file was
+    /// written.
+    #[test]
+    fn a_path_spelled_once_the_file_is_written_is_seen_by_a_fact_that_got_no_spelling() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("c.txt");
+        let computed = Cell::new(0);
+        let spelled = || {
+            ask("test-canonical", path.clone(), || {
+                computed.set(computed.get() + 1);
+                confine::canonicalize(&path).ok()
+            })
+        };
+
+        assert_eq!(spelled(), None);
+        assert_eq!(spelled(), None);
+        assert_eq!(computed.get(), 1);
+        std::fs::write(&path, "now").expect("written");
+        assert_eq!(
+            spelled(),
+            Some(std::fs::canonicalize(&path).expect("resolves"))
+        );
         assert_eq!(computed.get(), 2);
     }
 

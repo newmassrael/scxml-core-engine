@@ -201,7 +201,23 @@ pub(crate) fn exists_now(path: &Path) -> bool {
 /// Like `fs::canonicalize`, which the places that call it called before, it is not held to the
 /// folder a caller confined the generator to: it is a key (a cycle, a set of files already read,
 /// two spellings of one source), and a file is opened or looked for by the others.
+///
+/// What it answers is read from the disk (whether the file is there, the links on the way to it)
+/// and from the working directory a relative path is resolved in, so it is recorded as a read
+/// ([`crate::query::Read::Canonical`]): a fact that keys or keeps a file by its spelling is
+/// computed again when the spelling would change.
 pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    let canonical = canonical_now(path);
+    crate::query::record_with(|| crate::query::Read::Canonical {
+        path: path.to_path_buf(),
+        canonical: canonical.as_ref().ok().cloned(),
+    });
+    canonical
+}
+
+/// What [`canonicalize`] answers for `path` now, recording nothing: how a kept fact's read of it
+/// is verified.
+pub(crate) fn canonical_now(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(real) => Ok(real),
         Err(error) if !holds_at_or_under(path) => Err(error),
