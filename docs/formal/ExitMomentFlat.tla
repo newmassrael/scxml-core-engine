@@ -483,11 +483,14 @@ Stop ==
 Due(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
-    /\ externalQueue' = Append(externalQueue, delayed[i].event)
+    /\ delayed[i].internal => MacrostepDone(Machine)
+    /\ internalQueue' = IF delayed[i].internal THEN Append(internalQueue, delayed[i].event)
+                        ELSE internalQueue
+    /\ externalQueue' = IF delayed[i].internal THEN externalQueue
+                        ELSE Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
-                   phase, arrived, outcome>>
+    /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;

@@ -142,13 +142,12 @@ CameDue(n) == \E i \in DOMAIN delayed : delayed[i].mark = n /\ Due(i)
 TimedCameDue(n) == \E i \in DOMAIN delayed : delayed[i].mark = n /\ TimedDue(i)
 
 \* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
-\* mark n is pending, and the environment may give it; and ENABLED
-\* <<TimedCameDue(n)>>_timedVars: the clock allows it too.
+\* mark n is pending, and the environment may give it (Appendix D's
+\* DueReady, which holds a send to the internal queue to the end of a
+\* macrostep); and ENABLED <<TimedCameDue(n)>>_timedVars: the clock allows
+\* it too.
 \* @type: Int => Bool;
-DueEnabled(n) ==
-    /\ phase = "loop"
-    /\ ArriveSettled => Settled
-    /\ n \in Clocked!PendingMarks(delayed)
+DueEnabled(n) == \E i \in DOMAIN delayed : delayed[i].mark = n /\ DueReady(i)
 \* @type: Int => Bool;
 DueNowEnabled(n) == DueEnabled(n) /\ Clocked!DueNow(n)
 
