@@ -5360,3 +5360,25 @@ is now handed to its projection once and drained where it stands.
   entries no longer say the kinds its arm names is `Err(CodecError::PresentIfMismatch)` where it panicked; a
   projection keeps each entry's identifier, so no generated projection reaches it. Code that compiled against the old
   tree compiles against the new one.
+
+## A Rust `Maybe` needs a drop only where its value does
+
+Landing: the commit that adds this section. `sce_forge_runtime::table::Maybe<T>` had a `Drop` of its own, so every
+view and every lent value that held a gated field needed a drop, whatever the field held. Where such a value was a
+temporary of a block's tail expression and borrowed a buffer the block owned, Rust 2021 dropped it after the buffer,
+and the build refused the block (E0597, the buffer does not live long enough) where the same field held as an
+`Option` compiled. A `Maybe` now drops its value as an enum drops its arm, and has no `Drop` of its own.
+
+- **Nothing is removed or changed in the API**, and the size, the alignment and the place of the flag and the value
+  are as before, so a table states a `Maybe` as it did and no generated tree changes. Code that compiled against
+  the old runtime compiles against the new one.
+- **`core::mem::needs_drop::<Maybe<T>>()` is `needs_drop::<T>()`.** A view whose fields need no drop, a gated
+  number, a frame's byte string or text and a list read as the frame it lies in, needs none, and a block may end in a
+  `match` on a `Result<Option<View<'f>>, _>` that borrows a buffer of the block. A consumer that bound such a
+  temporary to a `let` before the block ended, or moved the buffer out of the block, only to satisfy the borrow
+  checker may write the block back as it read.
+- **A value that holds an inline list still needs a drop where the list's entries do**: `BoundedList<T, N, Inline>`
+  drops the entries it counts, so its drop reads them and is checked against what they borrow. A value at the lent
+  profile whose inline list holds entries that borrow from the frame is still dropped after a buffer of the block
+  whose tail made it; bind it to a `let` inside the block, or read the frame as the codec's view, whose lists hold no
+  entry.

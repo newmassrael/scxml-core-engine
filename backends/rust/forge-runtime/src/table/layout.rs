@@ -7,7 +7,8 @@
 //! - [`Maybe`]: a field that may be absent, its presence flag first and its
 //!   value initialised exactly where the flag is set. `core`'s `Option<T>` has
 //!   a layout the compiler chooses, so no table could state where its presence
-//!   lies.
+//!   lies; a `#[repr(u8)]` enum has the layout RFC 2195 states, which a
+//!   `Maybe` is.
 //! - [`FrameSlice`], [`FrameBytes`] and [`FrameText`]: a run lent by the
 //!   frame a view is read from, or by the sender that fills a codec's parts, as
 //!   a pointer and a count with the lifetime of what they borrow, since a Rust
@@ -19,7 +20,6 @@
 
 use core::fmt;
 use core::marker::PhantomData;
-use core::mem::{ManuallyDrop, MaybeUninit};
 use core::ptr::NonNull;
 
 #[cfg(feature = "alloc")]
@@ -30,84 +30,95 @@ use super::rows::{CodecTable, Held, Scalar, StringHeld};
 use crate::bounded::Bounded;
 use crate::storage::{HoldsBytes, HoldsList, HoldsStr};
 
-/// A field that may be absent: its flag first, `#[repr(C)]`, and its value
-/// initialised exactly where the flag is set (docs/adr/0180, D2). The has-bit
-/// and value of a table-driven runtime, read and written as an `Option`
-/// through [`Self::as_option`], [`Self::into_option`], [`Self::set`] and
+/// A field that may be absent: its flag first and its value initialised
+/// exactly where the flag is set (docs/adr/0180, D2). The has-bit and value of
+/// a table-driven runtime, read and written as an `Option` through
+/// [`Self::as_option`], [`Self::into_option`], [`Self::set`] and
 /// [`Self::take`], and dropped, cloned, compared and formatted as one.
+///
+/// It is `#[repr(transparent)]` over a `#[repr(u8)]` enum, whose layout the
+/// language states (RFC 2195): a union of `#[repr(C)]` structs, each its tag
+/// byte first, so the flag is the tag, `0` absent and `1` present, and the
+/// value lies where a `#[repr(C)]` struct of a byte and the value holds it
+/// ([`Self::VALUE_OFFSET`]). A walk writes the flag as a `bool` and the
+/// value at that offset. Being an enum, it drops its value where it is present
+/// and only there, with no `Drop` of its own: a `Maybe` of a value that owns
+/// nothing owns nothing either (`core::mem::needs_drop` is false), so a view
+/// that holds one is dropped as the borrows it holds are, and its frame may
+/// end first.
+#[repr(transparent)]
+pub struct Maybe<T>(Flagged<T>);
+
+/// The representation of a [`Maybe`]: its tag is the flag.
+#[repr(u8)]
+enum Flagged<T> {
+    Absent = 0,
+    Present(T) = 1,
+}
+
+/// The present arm of [`Flagged`] as RFC 2195 lays it out, a `#[repr(C)]`
+/// struct of the tag and the value: what states [`Maybe::VALUE_OFFSET`].
+/// Never made; only its layout is read.
+#[allow(dead_code, reason = "only its layout is read, by offset_of!")]
 #[repr(C)]
-pub struct Maybe<T> {
-    present: bool,
-    value: MaybeUninit<T>,
+struct PresentLayout<T> {
+    flag: u8,
+    value: T,
 }
 
 impl<T> Maybe<T> {
     /// The offset of the value from the flag: what a table's gated row states
     /// as its `value_at`.
-    pub const VALUE_OFFSET: usize = core::mem::offset_of!(Self, value);
+    pub const VALUE_OFFSET: usize = core::mem::offset_of!(PresentLayout<T>, value);
 
     /// No value.
     #[inline]
     pub const fn none() -> Self {
-        Self {
-            present: false,
-            value: MaybeUninit::uninit(),
-        }
+        Self(Flagged::Absent)
     }
 
     /// `value`.
     #[inline]
     pub const fn some(value: T) -> Self {
-        Self {
-            present: true,
-            value: MaybeUninit::new(value),
-        }
+        Self(Flagged::Present(value))
     }
 
     /// Whether it holds a value.
     #[inline]
     pub const fn is_some(&self) -> bool {
-        self.present
+        matches!(self.0, Flagged::Present(_))
     }
 
     /// Whether it holds none.
     #[inline]
     pub const fn is_none(&self) -> bool {
-        !self.present
+        !self.is_some()
     }
 
     /// The value, read as an `Option`.
     #[inline]
     pub fn as_option(&self) -> Option<&T> {
-        if self.present {
-            // SAFETY: the value is initialised where the flag is set.
-            Some(unsafe { self.value.assume_init_ref() })
-        } else {
-            None
+        match &self.0 {
+            Flagged::Present(value) => Some(value),
+            Flagged::Absent => None,
         }
     }
 
     /// The value, written as an `Option`.
     #[inline]
     pub fn as_option_mut(&mut self) -> Option<&mut T> {
-        if self.present {
-            // SAFETY: the value is initialised where the flag is set.
-            Some(unsafe { self.value.assume_init_mut() })
-        } else {
-            None
+        match &mut self.0 {
+            Flagged::Present(value) => Some(value),
+            Flagged::Absent => None,
         }
     }
 
     /// The value, taken as an `Option`.
     #[inline]
     pub fn into_option(self) -> Option<T> {
-        let held = ManuallyDrop::new(self);
-        if held.present {
-            // SAFETY: the value is initialised where the flag is set, and the
-            // `Maybe` is not dropped, so the value moves out once.
-            Some(unsafe { held.value.assume_init_read() })
-        } else {
-            None
+        match self.0 {
+            Flagged::Present(value) => Some(value),
+            Flagged::Absent => None,
         }
     }
 
@@ -117,12 +128,12 @@ impl<T> Maybe<T> {
     /// where it lies, as `Option`'s does once inlined, and is inlined as
     /// `Option`'s is: a generated read fills a gated list through it, and a
     /// frame that held the value on its way in or out would hold a whole list
-    /// (`scripts/codec_frame_probe.sh`).
+    /// (`scripts/codec_frame_probe.sh`). An assignment drops the value it
+    /// replaces where it lies, and leaves the new one there though that drop
+    /// unwinds, so nothing is dropped twice.
     #[inline]
     pub fn set(&mut self, value: T) {
-        self.clear();
-        self.value.write(value);
-        self.present = true;
+        self.0 = Flagged::Present(value);
     }
 
     /// Hold `value`, the value held before dropped, and lend it, as
@@ -131,8 +142,7 @@ impl<T> Maybe<T> {
     #[inline]
     pub fn insert(&mut self, value: T) -> &mut T {
         self.set(value);
-        // SAFETY: `set` initialised the value and set the flag.
-        unsafe { self.value.assume_init_mut() }
+        self.present_mut()
     }
 
     /// The value held, or `make()` held where none is, lent, as
@@ -140,45 +150,27 @@ impl<T> Maybe<T> {
     /// place, as [`Self::set`] writes.
     #[inline]
     pub fn get_or_insert_with(&mut self, make: impl FnOnce() -> T) -> &mut T {
-        if !self.present {
-            self.value.write(make());
-            self.present = true;
+        if self.is_none() {
+            self.set(make());
         }
-        // SAFETY: the value is initialised where the flag is set, which it now
-        // is.
-        unsafe { self.value.assume_init_mut() }
+        self.present_mut()
     }
 
     /// The value, taken, none left.
     #[inline]
     pub fn take(&mut self) -> Option<T> {
-        if self.present {
-            self.present = false;
-            // SAFETY: the value was initialised where the flag was set, and the
-            // flag is cleared, so it moves out once.
-            Some(unsafe { self.value.assume_init_read() })
-        } else {
-            None
-        }
+        core::mem::replace(self, Self::none()).into_option()
     }
 
-    /// Drop the value held, where it is held, none left.
+    /// The value of a `Maybe` that holds one, lent.
     #[inline]
-    fn clear(&mut self) {
-        if self.present {
-            // The flag is cleared first, so a drop that unwinds leaves none.
-            self.present = false;
-            // SAFETY: the value was initialised where the flag was set, and the
-            // flag is cleared, so it is dropped once.
-            unsafe { self.value.assume_init_drop() }
+    fn present_mut(&mut self) -> &mut T {
+        match &mut self.0 {
+            Flagged::Present(value) => value,
+            // SAFETY: every caller has just made it hold a value, as
+            // `Option::insert` has.
+            Flagged::Absent => unsafe { core::hint::unreachable_unchecked() },
         }
-    }
-}
-
-impl<T> Drop for Maybe<T> {
-    #[inline]
-    fn drop(&mut self) {
-        self.clear();
     }
 }
 
@@ -884,6 +876,118 @@ mod tests {
             at,
             "the Maybe did not drop its value where it held it"
         );
+    }
+
+    /// Counts the drops of its values.
+    struct Counted<'c>(&'c Cell<usize>);
+
+    impl Drop for Counted<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    /// A `Maybe` drops a value it holds once and none where it holds none,
+    /// whichever way the value leaves it: dropped with it, taken, read out or
+    /// replaced.
+    #[test]
+    fn a_maybe_drops_a_present_value_once_and_an_absent_one_never() {
+        let drops = Cell::new(0);
+        drop(Maybe::some(Counted(&drops)));
+        assert_eq!(drops.get(), 1, "a present value was not dropped once");
+        drop(Maybe::<Counted<'_>>::none());
+        assert_eq!(drops.get(), 1, "an absent value was dropped");
+
+        let mut held = Maybe::some(Counted(&drops));
+        let taken = held.take();
+        assert!(held.is_none());
+        drop(held);
+        assert_eq!(drops.get(), 1, "a taken value was dropped by the Maybe");
+        drop(taken);
+        assert_eq!(drops.get(), 2);
+
+        let read_out = Maybe::some(Counted(&drops)).into_option();
+        assert_eq!(drops.get(), 2, "a value read out was dropped by the Maybe");
+        drop(read_out);
+        assert_eq!(drops.get(), 3);
+
+        let mut held = Maybe::some(Counted(&drops));
+        held.set(Counted(&drops));
+        assert_eq!(
+            drops.get(),
+            4,
+            "set did not drop the value it replaced once"
+        );
+        held.insert(Counted(&drops));
+        assert_eq!(
+            drops.get(),
+            5,
+            "insert did not drop the value it replaced once"
+        );
+        drop(held);
+        assert_eq!(drops.get(), 6);
+    }
+
+    /// A `Maybe` owns what its value owns and nothing more: of a value that
+    /// needs no drop it needs none, so a view holding one is dropped as the
+    /// borrows it holds are, after the frame they borrow has ended.
+    #[test]
+    fn a_maybe_needs_a_drop_exactly_where_its_value_does() {
+        use super::FrameText;
+        use core::mem::needs_drop;
+
+        assert!(!needs_drop::<Maybe<u32>>());
+        assert!(!needs_drop::<Maybe<&'static [u8]>>());
+        assert!(!needs_drop::<Maybe<FrameText<'static>>>());
+        assert!(needs_drop::<Maybe<Counted<'static>>>());
+        #[cfg(feature = "alloc")]
+        {
+            assert!(needs_drop::<Maybe<alloc::vec::Vec<u8>>>());
+        }
+    }
+
+    /// The layout a table states of a `Maybe`, whatever its value: its flag
+    /// first, `0` absent and `1` present, its value `VALUE_OFFSET` past it,
+    /// and the size and alignment of a `#[repr(C)]` struct of a `bool` and
+    /// the value's place, which is how the walker writes and reads it.
+    #[test]
+    fn a_maybe_is_laid_out_as_its_flag_then_its_value() {
+        use super::FrameText;
+        use core::mem::{align_of, offset_of, size_of, MaybeUninit};
+
+        #[allow(dead_code, reason = "only its layout is read")]
+        #[repr(C)]
+        struct Stated<T> {
+            present: bool,
+            value: MaybeUninit<T>,
+        }
+
+        fn flag<T>(held: &Maybe<T>) -> u8 {
+            // SAFETY: the flag is the first byte of a `Maybe`, always set.
+            unsafe { (held as *const Maybe<T>).cast::<u8>().read() }
+        }
+
+        fn holds<T>(value: T) {
+            assert_eq!(size_of::<Maybe<T>>(), size_of::<Stated<T>>());
+            assert_eq!(align_of::<Maybe<T>>(), align_of::<Stated<T>>());
+            assert_eq!(Maybe::<T>::VALUE_OFFSET, offset_of!(Stated<T>, value));
+            assert_eq!(flag(&Maybe::<T>::none()), 0);
+            let present = Maybe::some(value);
+            assert_eq!(flag(&present), 1);
+            assert_eq!(
+                present.as_option().map(|value| value as *const T as usize),
+                Some(&present as *const Maybe<T> as usize + Maybe::<T>::VALUE_OFFSET),
+                "the value is not VALUE_OFFSET past the flag"
+            );
+        }
+
+        holds(7u8);
+        holds(7u16);
+        holds(7u64);
+        holds((1u8, 2u32));
+        holds([0u8; 0]);
+        holds([0u64; 0]);
+        holds(FrameText::new("abc"));
     }
 
     /// A byte string and a text are held as the list of their bytes at their

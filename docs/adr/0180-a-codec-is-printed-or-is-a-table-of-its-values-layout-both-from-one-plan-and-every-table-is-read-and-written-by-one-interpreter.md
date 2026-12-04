@@ -260,12 +260,17 @@ The walker writes only places whose representation is stated, by the language or
 - an unsigned or signed integer of 1, 2, 4 or 8 bytes, a `bool`, and an IEEE float as the bits of its width;
 - a declared enum, `#[repr(uN)]` with explicit discriminants, which the walker writes only after testing the value
   against the set the row holds (`UndeclaredEnumValue` past it, ADR 0099); an open set is its carrier's integer;
-- a field that may be absent: the runtime's `Maybe<T>`, `#[repr(C)]`, its presence flag first and its value a
-  `MaybeUninit<T>` that is initialised exactly where the flag is set. `core`'s `Option<T>` has a layout the
-  compiler chooses for every `T` but a few pointer types, so no table can state where its presence lies; `Maybe<T>`
-  is the has-bit and value of the table-driven runtimes, with the conversions a reader and a writer need
-  (`as_option`, `into_option`, `From<Option<T>>`, `set`, `take`) and `Drop`, `Clone`, `PartialEq` and
-  `Debug` by its `Option` reading;
+- a field that may be absent: the runtime's `Maybe<T>`, its presence flag first and its value initialised exactly
+  where the flag is set: `#[repr(transparent)]` over a `#[repr(u8)]` enum of an absent and a present arm, which the
+  language lays out (RFC 2195) as a union of `#[repr(C)]` structs each led by the tag, so the flag is the tag, 0 or
+  1, and the value lies where a `#[repr(C)]` struct of a byte and the value holds it. `core`'s `Option<T>` has a
+  layout the compiler chooses for every `T` but a few pointer types, so no table can state where its presence lies;
+  `Maybe<T>` is the has-bit and value of the table-driven runtimes, with the conversions a reader and a writer need
+  (`as_option`, `into_option`, `From<Option<T>>`, `set`, `take`) and `Clone`, `PartialEq` and `Debug` by
+  its `Option` reading. It has no `Drop` of its own: it drops its value as an enum drops its arm, so it needs a drop
+  exactly where `T` does, and a view whose fields need none is no borrow its frame must outlive at its drop (amended
+  2026-12-05: it was `#[repr(C)]` over a flag and a `MaybeUninit<T>`, with a `Drop` that every view holding one
+  carried);
 - a byte string and a text of a view, or of a value at the lent profile: the runtime's `FrameBytes<'f>` and
   `FrameText<'f>`, `#[repr(C)]` pairs of a pointer and a length with the lifetime of the frame they borrow, since a
   Rust slice's layout is not stable. `Bounded<L, MAX, MIN>` and the aliases `Bytes<'a, MAX, MIN>` and
