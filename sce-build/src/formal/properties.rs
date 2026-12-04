@@ -1176,7 +1176,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     };
     let kept = format!("{kept}{meet}");
     let (meeting, met_at_start) = meeting_text(parts.met);
-    text.push_str(
+    text.push_str(&format!(
         "\\* The interpreter is at rest: about to leave, or with no eventless\n\
          \\* transition enabled and nothing on its internal queue. A step that brings\n\
          \\* it to rest ends a macrostep. (Appendix D's Settled asks besides that\n\
@@ -1192,7 +1192,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          data |-> datamodel']\n         \
          /\\ observers' = ObserversTaking(observers, taking')\n    \
          ELSE UNCHANGED <<obs, before, observers>>\n\n",
-    );
+    ));
     text.push_str(&meeting);
     if let Some(written) = parts.refinement {
         text.push_str(&written.prophecies);
@@ -2966,6 +2966,24 @@ mod tests {
             [fired("locked", 0), fired("unlocked", 0), None],
             "the written transitions by state, then the document's own"
         );
+    }
+
+    /// The event a macrostep took is the document's event with no name where
+    /// the interpreter starts, written out. Turns red if a part of the module
+    /// is written as a plain string again, which leaves the name of the
+    /// prefix in braces where TLC reads a set (`{DOCUMENT_PREFIX}NoEvent`).
+    #[test]
+    fn the_event_a_start_takes_is_the_documents_event_with_no_name() {
+        let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
+        let text = &written.text;
+        assert!(
+            text.contains(
+                "Taking == IF CanStart THEN DocNoEvent ELSE IF CanExternal THEN \
+                 externalQueue.s1 ELSE taking\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("DOCUMENT_PREFIX"), "{text}");
     }
 
     /// Turns red if the observer stops being a statechart of its own over
