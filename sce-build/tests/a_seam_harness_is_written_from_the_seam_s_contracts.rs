@@ -128,6 +128,12 @@ fn the_world_of_link_tx_assumes_what_transmit_ensures() {
             "            tx_result::TxResult::Dropped,",
             "pub struct FrameBufferHandle(u32);",
             "            sent: LinkTxBytes64::new(),",
+            // The count of the frames sent: chosen by the call, one more on
+            // `sent` and as it was on `dropped`.
+            "        self.state.frames = Any::any();",
+            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
+             ((self.state.frames as i128) == ((old.frames as i128) + 1i128)) } else { \
+             ((self.state.frames as i128) == (old.frames as i128)) }));",
         ],
     );
 }
@@ -193,16 +199,23 @@ fn the_operation_of_link_tx_starts_from_any_state_inv_admits() {
             "    assert!((if (result == tx_result::TxResult::Sent) { \
              (world.state.sent.as_slice() == frame.as_slice()) } else { \
              (world.state.sent.as_slice() == world_before.sent.as_slice()) }), ",
+            "    assert!((if (result == tx_result::TxResult::Sent) { \
+             ((world.state.frames as i128) == ((world_before.frames as i128) + 1i128)) } else { \
+             ((world.state.frames as i128) == (world_before.frames as i128)) }), ",
             "    assert!(after.open == before.open, \
              \"the operation `tx` leaves `open` as it was\");",
             "    kani::cover!(result == tx_result::TxResult::Sent, \"tx answers `sent`\");",
             "    kani::cover!(result == tx_result::TxResult::Dropped, \"tx answers `dropped`\");",
         ],
     );
-    assert!(
-        !written.contains("world.state.sent == world_before.sent, \"the operation"),
-        "tx names world.sent, so its frame leaves it out:\n{written}"
-    );
+    for named in ["sent", "frames"] {
+        assert!(
+            !written.contains(&format!(
+                "world.state.{named} == world_before.{named}, \"the operation"
+            )),
+            "tx names world.{named}, so its frame leaves it out:\n{written}"
+        );
+    }
 }
 
 #[test]
@@ -363,6 +376,10 @@ fn the_world_above_a_seam_answers_each_operation_below_by_its_contract() {
             "        kani::assume((if (result == tx_result::TxResult::Sent) { \
              (self.world.sent.as_slice() == frame.as_slice()) } else { \
              (self.world.sent.as_slice() == old.world.sent.as_slice()) }));",
+            "        self.world.frames = Any::any();",
+            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
+             ((self.world.frames as i128) == ((old.world.frames as i128) + 1i128)) } else { \
+             ((self.world.frames as i128) == (old.world.frames as i128)) }));",
         ],
     );
 }
@@ -405,11 +422,56 @@ fn the_harness_of_a_body_above_calls_the_seam_below_through_its_contract() {
              \"the operation `start` leaves `world.link.world.sent` as it was\");",
             "    assert!(below_after.link.open == below_before.link.open, \
              \"the init leaves `world.link.open` as it was\");",
+            "    assert!((if (result == tx_result::TxResult::Sent) { \
+             ((below_after.link.world.frames as i128) == \
+             ((below_before.link.world.frames as i128) + 1i128)) } else { \
+             ((below_after.link.world.frames as i128) == \
+             (below_before.link.world.frames as i128)) }), ",
+            "    assert!(below_after.link.world.frames == below_before.link.world.frames, \
+             \"the operation `start` leaves `world.link.world.frames` as it was\");",
             "#[kani::unwind(65)]",
         ],
     );
+    for named in ["sent", "frames"] {
+        assert!(
+            !written.contains(&format!(
+                "\"the operation `send` leaves `world.link.world.{named}` as it was\""
+            )),
+            "send names world.link.world.{named}, so its frame leaves it out:\n{written}"
+        );
+    }
+}
+
+/// The frame of `transport` and the frame of `link_tx` below it are bounded
+/// by one name, `frame_max` (docs/adr/0170, the amendment for the first seam
+/// written above another, item 4): the harness of a body above, written where
+/// the deployment gives it 2048, holds the frame it is handed, the bytes the
+/// world below last sent and the frame it hands below at 2048 bytes, and
+/// unwinds one past them. Turns red if `link_tx`'s frame is written as a number
+/// again, which leaves the state below at `LinkTxBytes64`.
+#[test]
+fn the_harness_above_holds_the_frame_below_at_the_bound_the_deployment_gives() {
+    let _limits = sce_build::limits::scope(
+        &sce_build::limits::Limits::parse(["frame_max=2048"]).expect("a limit"),
+    );
+    let written = harness(
+        &transport(),
+        &target("transport", "Sender", BodyFields::Unit, 0),
+    )
+    .expect("transport has a harness");
+    holds(
+        &written,
+        &[
+            "    pub sent: link_tx::LinkTxBytes2048,",
+            "            sent: link_tx::LinkTxBytes2048::new(),",
+            "    fn tx(&mut self, world: &mut BelowLinkUnused, frame: &link_tx::LinkTxBytes2048) \
+             -> tx_result::TxResult {",
+            "    let frame: TransportBytes2048 = Any::any();",
+            "#[kani::unwind(2049)]",
+        ],
+    );
     assert!(
-        !written.contains("\"the operation `send` leaves `world.link.world.sent` as it was\""),
-        "send names world.link.world.sent, so its frame leaves it out:\n{written}"
+        !written.contains("Bytes64"),
+        "a byte string at the written width under frame_max=2048:\n{written}"
     );
 }

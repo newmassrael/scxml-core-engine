@@ -10,8 +10,10 @@
   state as world.link.<field> and its world state as world.link.world.<field>,
   and each operation of it is a world call of this seam, link.<operation>,
   whose precondition a body keeps and whose postcondition it may assume. Only
-  those operations change the state below: send names what tx sent, and every
-  other field below is as it was.
+  those operations change the state below: send names what tx sent and the
+  one frame it moved the count below by, and every other field below is as it
+  was. Its frame is bounded by frame_max, the name the frame below is bounded
+  by, so a deployment that moves it moves both.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="seam" name="transport">
@@ -28,8 +30,9 @@
     <sce:ensure cond="ready"/>
   </sce:operation>
   <sce:operation name="send" result="enum:tx_result">
-    <sce:param name="frame" type="bytes[64]"/>
+    <sce:param name="frame" type="bytes[frame_max=64]"/>
     <sce:require cond="ready &amp;&amp; world.link.open"/>
     <sce:ensure cond="result === tx_result.sent ? world.link.world.sent === frame : world.link.world.sent === old(world.link.world.sent)"/>
+    <sce:ensure cond="result === tx_result.sent ? world.link.world.frames === old(world.link.world.frames) + 1 : world.link.world.frames === old(world.link.world.frames)"/>
   </sce:operation>
 </scxml>

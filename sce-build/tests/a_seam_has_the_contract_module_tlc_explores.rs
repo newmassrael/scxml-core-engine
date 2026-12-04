@@ -30,10 +30,14 @@
 //!   state of the seam below in its world's record, starts it as the init below
 //!   leaves it, and frames each field below an action does not name; it has a
 //!   module even with no state of its own.
+//! - The frame of `transport` and the frame below it are bounded by one name,
+//!   `frame_max`: a deployment that gives it 2048 reads both at 2048, above and
+//!   below, and one that gives it none reads both at the 64 written.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use sce_build::limits::Limits;
 use sce_build::{seam_contract_module_file, ForgeCompileOptions};
 
 fn codegen_bin() -> PathBuf {
@@ -350,12 +354,13 @@ fn a_seam_above_another_composes_the_module_below_as_its_world() {
         &text,
         &[
             "VARIABLES state, world",
-            "LinkWorlds == [sent : Bytes64]",
+            "LinkWorlds == [sent : Bytes64, frames : Uint64Values]",
             "LinkStates == [open : BOOLEAN, world : LinkWorlds]",
             "LinkStart(Below) ==",
             "/\\ Below.open = TRUE",
             "/\\ \\E WorldBefore \\in LinkWorlds :",
             "/\\ WorldBefore.sent = <<>>",
+            "/\\ WorldBefore.frames = 0",
             "/\\ Below.world = WorldBefore",
             "Worlds == [link : LinkStates]",
             "StateInitial == [ready |-> FALSE]",
@@ -367,9 +372,15 @@ fn a_seam_above_another_composes_the_module_below_as_its_world() {
             // `send`: what it reads and names below, by its path.
             "\\E frame \\in Bytes64 :",
             "/\\ state.ready /\\ world.link.open",
-            "/\\ world' \\in [link : [open : {world.link.open}, world : [sent : Bytes64]]]",
+            "/\\ world' \\in [link : [open : {world.link.open}, \
+             world : [sent : Bytes64, frames : Uint64Values]]]",
             "/\\ IF (result = \"sent\") THEN (world'.link.world.sent = frame) \
              ELSE (world'.link.world.sent = world.link.world.sent)",
+            // The count below: one frame more on `sent`, as it was on
+            // `dropped`.
+            "/\\ IF (result = \"sent\") \
+             THEN (world'.link.world.frames = (world.link.world.frames + 1)) \
+             ELSE (world'.link.world.frames = world.link.world.frames)",
             // `start` names nothing below.
             "/\\ UNCHANGED world",
         ],
@@ -377,6 +388,54 @@ fn a_seam_above_another_composes_the_module_below_as_its_world() {
     assert!(
         !text.contains("WorldInitial"),
         "a world that holds a seam below starts in Worlds:\n{text}"
+    );
+}
+
+/// The module of `transport` read under `limits`.
+fn transport_module(limits: &Limits) -> String {
+    let _limits = sce_build::limits::scope(limits);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/transport.scxml");
+    module_of(&path).0
+}
+
+/// A frame below takes the bound the deployment gives the frame above, since
+/// both are bounded by one name (docs/adr/0170, the amendment for the first
+/// seam written above another, item 4): `transport` and `link_tx` below it
+/// write their frames `bytes[frame_max=64]`, so a deployment that gives
+/// `frame_max` 2048 explores the frame `send` takes and the bytes the world
+/// below last sent over one set, `Bytes2048`, and no byte string of another
+/// width. Turns red if a seam's frame below is written as a number again
+/// (`stdlib/link/link_tx.scxml` back to `bytes[64]`), which leaves the world
+/// below at `Bytes64` under any limit, or if a seam below is read without the
+/// deployment's limits.
+#[test]
+fn a_frame_below_takes_the_bound_the_deployment_gives_the_frame_above() {
+    let moved = transport_module(&Limits::parse(["frame_max=2048"]).expect("a limit"));
+    holds_lines(
+        &moved,
+        &[
+            "Bytes2048 == BytesUpTo(2048)",
+            "LinkWorlds == [sent : Bytes2048, frames : Uint64Values]",
+            "\\E frame \\in Bytes2048 :",
+            "/\\ world' \\in [link : [open : {world.link.open}, \
+             world : [sent : Bytes2048, frames : Uint64Values]]]",
+        ],
+    );
+    assert!(
+        !moved.contains("Bytes64"),
+        "a byte string below at the written width under frame_max=2048:\n{moved}"
+    );
+    let written = transport_module(&Limits::none());
+    holds_lines(
+        &written,
+        &[
+            "LinkWorlds == [sent : Bytes64, frames : Uint64Values]",
+            "\\E frame \\in Bytes64 :",
+        ],
+    );
+    assert!(
+        !written.contains("Bytes2048"),
+        "a limit of no deployment moved a bound:\n{written}"
     );
 }
 
