@@ -13,15 +13,17 @@
 (*                                                                         *)
 (* What this module refines is Appendix D: forget left, and each step is   *)
 (* one of Appendix D's, a tick one that changes nothing of it. Its         *)
-(* fairness (UntimedFair), that the interpreter is not starved and that    *)
-(* each send pending comes due, is earned here and not assumed: the        *)
-(* interpreter is owed its steps, the clock its ticks and each send its    *)
-(* coming due once no tick is left to it (TimedLiveSpec). A document's     *)
-(* module checks that TimedLiveSpec implies Spec and UntimedFair over its  *)
-(* tables (TimedLease.tla); the timed module the generator writes of a     *)
-(* document puts the same clock beside its flat module's steps. Each       *)
-(* fairness is written as WF by its definition, with a predicate of the    *)
-(* state for the enabledness, as AppendixD.tla's LiveSpec is.              *)
+(* fairness (UntimedFair), that the interpreter is not starved, that the   *)
+(* calls of seams a macrostep left are made (Call, which takes no time),   *)
+(* and that each send pending comes due, is earned here and not assumed:   *)
+(* the interpreter is owed its steps and its calls, the clock its ticks    *)
+(* and each send its coming due once no tick is left to it                 *)
+(* (TimedLiveSpec). A document's module checks that TimedLiveSpec implies  *)
+(* Spec and UntimedFair over its tables (TimedLease.tla); the timed module *)
+(* the generator writes of a document puts the same clock beside its flat  *)
+(* module's steps. Each fairness is written as WF by its definition, with  *)
+(* a predicate of the state for the enabledness, as AppendixD.tla's        *)
+(* LiveSpec is.                                                            *)
 (***************************************************************************)
 EXTENDS AppendixD
 
@@ -109,6 +111,11 @@ TimedDue(i) ==
     /\ Clocked!DueNow(delayed[i].mark)
     /\ left' = Clocked!LeftWithout(delayed[i].mark)
 
+\* The calls a macrostep left to make are made (Appendix D's Call), which
+\* takes no time and makes no send.
+\* @type: Bool;
+TimedCall == Call /\ UNCHANGED left
+
 \* An event comes from outside (Appendix D's Arrive), which takes no time.
 \* @type: $event => Bool;
 TimedArrive(e) == Arrive(e) /\ UNCHANGED left
@@ -128,6 +135,7 @@ TimedInit == Init /\ left = NothingLeft
 \* @type: Bool;
 TimedNext ==
     \/ TimedStep
+    \/ TimedCall
     \/ \E i \in DOMAIN delayed : TimedDue(i)
     \/ \E e \in Outside : TimedArrive(e)
     \/ Tick
@@ -157,6 +165,11 @@ DueNowEnabled(n) == DueEnabled(n) /\ Clocked!DueNow(n)
 \* @type: Bool;
 InterpreterFair == []<>(~StepEnabled) \/ []<><<TimedStep>>_timedVars
 
+\* The calls a macrostep left to make are made: WF of TimedCall, as
+\* Appendix D's LiveSpec owes Call.
+\* @type: Bool;
+CallFair == []<>(~CanInvoke) \/ []<><<TimedCall>>_timedVars
+
 \* The clock is not stopped: WF of Tick.
 \* @type: Bool;
 TickFair == []<>(~TickReady) \/ []<><<Tick>>_timedVars
@@ -166,14 +179,18 @@ TickFair == []<>(~TickReady) \/ []<><<Tick>>_timedVars
 DueFair == \A n \in Marks : []<>(~DueNowEnabled(n)) \/ []<><<TimedCameDue(n)>>_timedVars
 
 \* @type: Bool;
-TimedLiveSpec == TimedSpec /\ InterpreterFair /\ TickFair /\ DueFair
+TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ TickFair /\ DueFair
 
 \* What the timed module earns of Appendix D's: each send pending comes due,
-\* WF of CameDue(n) for each mark, and the interpreter is not starved.
+\* WF of CameDue(n) for each mark, the interpreter is not starved, and the
+\* calls a macrostep left to make are made.
 \* @type: Bool;
 SendsComeDue == \A n \in Marks : []<>(~DueEnabled(n)) \/ []<><<CameDue(n)>>_vars
 \* @type: Bool;
-UntimedFair == ([]<>(~StepEnabled) \/ []<><<Step>>_vars) /\ SendsComeDue
+UntimedFair ==
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ SendsComeDue
 
 \* Some send waits for time to pass, on a running machine.
 \* @type: Bool;

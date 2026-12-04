@@ -10,6 +10,8 @@
 - Amended 2026-12-02: ten decisions order step 2 needed, D1's example among them (section "Amended in order step 2").
 - Amended 2026-12-04: twelve decisions order step 6 needed, D8's third bullet replaced by the caller's `sce:operation`
   (section "Amended in order step 6").
+- Amended 2026-12-04: six decisions order step 8 needed, a machine's model composed with the contracts of the seams it
+  calls (section "Amended in order step 8").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -816,3 +818,52 @@ amendments of order steps 2, 3 and 6, with the source it rests on. Item 1 amends
 These join order step 6, in the order a consumer needs them: item 1, which the first seam's caller needs to handle a
 declared failure; item 4, which its frame needs; then item 2, whose ownership rule item 3 rests on. Item 3 is a rule of
 how a seam is written and adds no code beyond item 2's.
+
+## Amended in order step 8 (2026-12-04)
+
+Order step 8 composes a machine's model with the seams it calls (ADR 0156 D8), which item 12 of the amendment of order
+step 6 left to it. Its decisions are taken here by the standing rule of the amendments before it, each with the source
+it rests on. Item 1 amends `docs/formal/AppendixD.tla`; items 2 to 5 are the generator's (`formal::document_model`,
+`formal::document_flat`, `formal::seam_model`); item 6 is what stays refused.
+
+1. **An invocation is a step of the semantics.** Appendix D gains the states to invoke (`statesToInvoke`, the variable
+   `invoking`, the field `inv` of a machine): a state of `Invokers` joins it as it is entered and leaves it as it is
+   exited, and once a macrostep is done (§scxml-D-mainEventLoop) the states in it invoke in entry order, in one step
+   of their own, `Call`, before an external event is taken (`CanExternal` and `Settled` wait for it). The step takes
+   one answer of `Invoke(state, datamodel, event, configuration, services)`, the operator a document gives beside
+   `Guard` and `Execute`: the events the calls answer, onto the queues, the state the seams are left in
+   (`services`, a variable no other step moves, which starts in `ServicesStart`), whether the chart kept each
+   precondition (`kept`) and whether a computation of the call was Beyond (`cut`). The chart is composed with each
+   seam's contract as its environment (Abadi and Lamport, "Conjoining specifications", TOPLAS 1995; Jones's
+   rely/guarantee, 1983): the call is one step that takes any answer the contract allows from the state the seam is
+   in, ADR 0169 D10's havoc within the contract, and `LiveSpec` adds, apart from the interpreter's, the fairness that
+   a call returns (D10's separate assumption).
+2. **The precondition is the chart's obligation.** `CallsKeepPreconditions` holds where every answer the calls may
+   give kept every `<sce:require>` of its operation, read over the arguments and the state the seam is in: the
+   assumption a seam makes of its caller is checked as an invariant at each call. A clause the caller checks at run
+   time (one that reads only the parameters, item 5 of the amendment of order step 6) answers `error.seam.contract`
+   on the external queue and leaves the seam as it was, as the checked caller does; a clause it does not check leaves
+   the contract no guarantee to give.
+3. **The answers of a call.** The arguments are computed as every `sce-static` expression is, each held to its
+   parameter's type: one that fails raises `error.execution` and calls nothing (§scxml-6.4). Then every result of the
+   operation's type and every state of the seam within the frame of its postcondition (D1: a field no postcondition
+   names outside `old` is unchanged) is an outcome, and the outcomes are those its checked postconditions admit and,
+   under the part `SeamsKeepContracts` (the seam's guarantee), its unchecked ones too. Each is `done.invoke.<id>`
+   with `[result |-> r]`. Beside them, ADR 0169 D12's events are outcomes of every call that can raise them:
+   `error.seam.contract` where a postcondition is checked at the call, and `error.seam.timeout` where the operation
+   declares `<sce:returns within>`, each with the seam in a state the body may leave it in. Every property of the
+   chart is then judged under the guarantee, and a run that takes `SeamsKeepContracts` out shows what it rests on.
+4. **The contract is the contract module's.** A clause is translated by the one translation of a contract into TLA+,
+   the contract module's (`formal::seam_model`, D4), read over the arguments, the result and the seam's state before
+   and after the call; an integer is explored over `IntValues` within its type's range, as the contract module
+   explores one, and the run gives it.
+5. **The document's model.** The flat module holds `invoking` and `services` for every document, the empty set and
+   the function of no field where it calls no seam, so every model is one form; the document's module substitutes
+   `Invokers`, `ServicesStart` and `Invoke` and checks that `CanInvoke`, the answers and
+   `CallsKeepPreconditions` are the reference's (`Agrees`).
+6. **What stays refused** by name, `formal/no-translation`: an `<invoke>` of another type than `sce:seam` ("an
+   `<invoke>`: the model runs one session"); an `<sce:action>` of a statechart that imports a seam, whose breach ends
+   its block (item 8 of the amendment of order step 6), so its effect is a choice of the environment's that a block's
+   one `Effect` does not hold; a seam whose state, world state or contract reads a byte string, a fixed array or a seam
+   below, which the calls of a statechart do not carry (item 3 of that amendment); and a statechart a properties
+   document observes, whose scenarios replay inputs the seam does not answer.

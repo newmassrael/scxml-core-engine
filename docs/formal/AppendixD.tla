@@ -41,17 +41,19 @@
 (* <onentry> and <onexit> handlers, its datamodel and the block that binds *)
 (* it, the table of its events' names (EventName), its event of no name    *)
 (* (NoEvent), the done event of each state (Done), and the structure       *)
-(* StructureOf derives from them (Structure); and two operators, its       *)
-(* conditions (Guard) and its blocks (Execute). A module of one document   *)
-(* extends DocumentTables.tla and Effects.tla, writes its tables and its   *)
-(* operators, declares each table as a constant of its own, which its      *)
-(* configuration gives by the definition the module writes                 *)
-(* (Kind <- DocKind), and instantiates this module with its operators      *)
-(* alone: INSTANCE AppendixD WITH Guard <- DocGuard,                       *)
-(* Execute <- DocExecute. A definition substituted here would be written   *)
-(* out wherever this module reads it, as Apalache inlines it, and a        *)
-(* constant is read by its name. Its types are the document's: the aliases *)
-(* $data, $event and $call, which the document's module defines.           *)
+(* StructureOf derives from them (Structure); the states that invoke a     *)
+(* seam (Invokers) and the states its seams may start in (ServicesStart);  *)
+(* and three operators, its conditions (Guard), its blocks (Execute) and   *)
+(* its calls (Invoke). A module of one document extends DocumentTables.tla *)
+(* and Effects.tla, writes its tables and its operators, declares each     *)
+(* table as a constant of its own, which its configuration gives by the    *)
+(* definition the module writes (Kind <- DocKind), and instantiates this   *)
+(* module with its operators alone: INSTANCE AppendixD WITH Guard <-       *)
+(* DocGuard, Execute <- DocExecute, Invoke <- DocInvoke. A definition      *)
+(* substituted here would be written out wherever this module reads it, as *)
+(* Apalache inlines it, and a constant is read by its name. Its types are  *)
+(* the document's: the aliases $data, $event, $call and $services, which   *)
+(* the document's module defines.                                          *)
 (*                                                                         *)
 (* An event is a variant of Variants.tla, its tag the event's name as the  *)
 (* document's table of names gives it and its value its data, UNIT where   *)
@@ -77,7 +79,7 @@
 (*   DoneParallel     the last final region raises done.state of the       *)
 (*                    parallel state                                       *)
 (*   RunToCompletion  an external event is taken only when the macrostep   *)
-(*                    is done                                              *)
+(*                    is done and its calls are made                       *)
 (*   ExitOneByOne     exitStates and exitInterpreter remove each state     *)
 (*                    from the configuration right after its own <onexit>, *)
 (*                    else the exit set after every <onexit> has run       *)
@@ -85,12 +87,13 @@
 (* as these are (Values.tla, Checked.tla, Map.tla, Effects.tla).           *)
 (*                                                                         *)
 (* One step is a microstep, the taking of an event that enables nothing,   *)
-(* the start or the exit of the interpreter, or a step of the environment. *)
-(* told is a history variable: what the last step exited, which rows it    *)
-(* took and what it entered, in order, as a trace of a run tells it, and   *)
-(* the calls of the host its blocks made, in the order they ran (called),  *)
-(* which no step reads. A step of the interpreter that would compute       *)
-(* Beyond is not taken (CutHere): TLC cannot hold what it computes.        *)
+(* the start or the exit of the interpreter, the calls a macrostep leaves  *)
+(* to make (Call), or a step of the environment. told is a history         *)
+(* variable: what the last step exited, which rows it took and what it     *)
+(* entered, in order, as a trace of a run tells it, and the calls of the   *)
+(* host its blocks made, in the order they ran (called), which no step     *)
+(* reads. A step of the interpreter that would compute Beyond is not taken *)
+(* (CutHere): TLC cannot hold what it computes.                            *)
 (*                                                                         *)
 (* Taken as given: a condition and a block are functions of the datamodel, *)
 (* the current event, the configuration and, for a block, the delayed      *)
@@ -101,19 +104,28 @@
 (* any moment after it is made, since time is D15's, unless a <cancel> of  *)
 (* its id removes it first, onto the queue it was sent to (one sent to the *)
 (* internal queue only between macrosteps, as the processor takes it in    *)
-(* before the next macrostep), and each send pending is owed its coming    *)
-(* due on its own (the mark FreeMark gives it in Effects.tla, which a      *)
-(* fairness of the properties reads); an event from outside is any of      *)
-(* Outside, at most MaxOutside of them; or, where ArriveSettled holds, any *)
-(* number of them, each given only when the machine is Settled (running,   *)
-(* its macrostep done and its external queue empty), which is then also    *)
-(* the only moment a delayed send comes due, so time does not pass within  *)
-(* a macrostep and arrived stays 0 (docs/adr/0115, D15, the environment    *)
-(* that waits); a call of the host, an <sce:action>, is an output with no  *)
-(* answer, which the host performs (docs/adr/0156, D17). Not modelled, and *)
-(* refused by name where a document has one: invoke, finalize and          *)
-(* autoforward, the cancel event of a parent session, late binding, and a  *)
-(* send to another session.                                                *)
+(* before the next macrostep, after the calls the macrostep left to make), *)
+(* and each send pending is owed its coming due on its own (the mark       *)
+(* FreeMark gives it in Effects.tla, which a fairness of the properties    *)
+(* reads); an event from outside is any of Outside, at most MaxOutside of  *)
+(* them; or, where ArriveSettled holds, any number of them, each given     *)
+(* only when the machine is Settled (running, its macrostep done, its      *)
+(* calls made and its external queue empty), which is then also the only   *)
+(* moment a delayed send comes due, so time does not pass within a         *)
+(* macrostep and arrived stays 0 (docs/adr/0115, D15, the environment that *)
+(* waits); a call of the host, an <sce:action>, is an output with no       *)
+(* answer, which the host performs (docs/adr/0156, D17). An invocation is  *)
+(* a call of a seam (docs/adr/0170, order step 8): the states a macrostep  *)
+(* entered and did not exit are invoked once it is done, in entry order,   *)
+(* in one step of their own (Call) that takes any answer Invoke allows     *)
+(* from the state the seams are in (services), the seam's contract read as *)
+(* the chart's environment (assume-guarantee, Abadi and Lamport 1995): the *)
+(* events each answers go onto the queues, and whether the chart kept the  *)
+(* precondition of each call is told (kept), which CallsKeepPreconditions  *)
+(* asks of every call. Not modelled, and refused by name where a document  *)
+(* has one: an invocation of any other type, finalize and autoforward, the *)
+(* cancel event of a parent session, late binding, and a send to another   *)
+(* session.                                                                *)
 (***************************************************************************)
 
 (*
@@ -123,7 +135,9 @@
   @typeAlias: machine = {conf: Set(Str), hist: Str -> Set(Str), data: $data,
                          intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
                          armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
-                         cut: Bool, made: Seq($made)};
+                         cut: Bool, made: Seq($made), inv: Set(Str)};
+  @typeAlias: answer = {intq: Seq($event), extq: Seq($event), services: $services,
+                        kept: Bool, cut: Bool};
   @typeAlias: told = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: result = {m: $machine, told: $told};
   @typeAlias: selection = {ts: Seq(Int), raise: Seq($event), cut: Bool};
@@ -175,6 +189,18 @@ CONSTANTS
     \* pending the delayed sends pending as the block begins
     \* @type: (Str, $data, $event, Set(Str), Seq($pending)) => $effect;
     Execute(_, _, _, _, _),
+    \* the states that invoke a seam: each <invoke type="sce:seam"> of theirs
+    \* is a call of it (docs/adr/0170, order step 8)
+    \* @type: Set(Str);
+    Invokers,
+    \* the states the seams the document calls may start in
+    \* @type: Set($services);
+    ServicesStart,
+    \* Invoke(state, datamodel, event, configuration, services): every answer
+    \* the invocations of the state, in document order, may give, from the
+    \* state the seams are in, as their contracts allow
+    \* @type: (Str, $data, $event, Set(Str), $services) => Set($answer);
+    Invoke(_, _, _, _, _),
     \* [the tag of each event -> the sequence of its name's tokens]
     \* @type: Str -> Seq(Str);
     EventName,
@@ -267,10 +293,17 @@ VARIABLES
     arrived,
     \* the top-level final state the session ended in
     \* @type: Str;
-    outcome
+    outcome,
+    \* the states entered and not exited since the last calls were made, whose
+    \* invocations are made once the macrostep is done (statesToInvoke)
+    \* @type: Set(Str);
+    invoking,
+    \* the state of the seams the document calls, which only a call moves
+    \* @type: $services;
+    services
 
 vars == <<configuration, historyValue, datamodel, internalQueue, externalQueue,
-          delayed, currentEvent, phase, told, arrived, outcome>>
+          delayed, currentEvent, phase, told, arrived, outcome, invoking, services>>
 
 \* @type: Set(Str);
 Histories == {s \in States : Kind[s] = "history"}
@@ -380,6 +413,8 @@ TablesHold ==
     /\ DOMAIN OnEntry = States
     /\ DOMAIN OnExit = States
     /\ DOMAIN Done = States
+    /\ Invokers \subseteq States
+    /\ ServicesStart # {}
     /\ \A r \in Rows : Transitions[r].source \in States \cup {Root}
     /\ Structure = StructureOf(States, Parent, DocumentOrder, Transitions, Root)
     /\ \A s \in Compounds \cup {Root} : InitialOf[s] # 0
@@ -398,12 +433,12 @@ TablesHold ==
 \* (Effects.tla's FreeMark); nor is made, the sends the step made, each by
 \* its mark and its delay (Effects.tla's TimedMade), which no step here
 \* reads and a timed module reads to give each its time (docs/adr/0115,
-\* D15).
+\* D15). inv is statesToInvoke.
 \* @type: $machine;
 Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE, made |-> <<>>]
+            cut |-> FALSE, made |-> <<>>, inv |-> invoking]
 
 \* @type: $told;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -416,7 +451,7 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 Unstarted == [conf |-> {}, hist |-> [h \in Histories |-> {}], data |-> Data0,
               intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>, armed |-> <<>>,
               event |-> NoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
-              made |-> <<>>]
+              made |-> <<>>, inv |-> {}]
 
 \* m as the variables keep it: the calls a step made are told, never kept,
 \* and the sends it made are kept only as they are pending.
@@ -609,7 +644,8 @@ ExitEach(order, m) ==
     IN ApaFoldSeqLeft(Leave, m, order)
 
 \* §scxml-D-exitStates: the history of each exited state is recorded from the
-\* configuration before any is exited; then each runs its <onexit> and leaves.
+\* configuration before any is exited; then each runs its <onexit> and leaves,
+\* and is invoked no more.
 \* @type: (Seq(Int), $machine) => {m: $machine, exited: Seq(Str)};
 ExitStates(ts, m) ==
     LET toExit == ComputeExitSet(ts, m)
@@ -617,7 +653,7 @@ ExitStates(ts, m) ==
         hist == [h \in Histories |->
                    IF RecordHistory /\ Parent[h] \in toExit THEN Recorded(h, m.conf) ELSE m.hist[h]]
         exitedAll == ExitEach(exitSeq, [m EXCEPT !.hist = hist])
-    IN [m |-> [exitedAll EXCEPT !.conf = @ \ toExit], exited |-> exitSeq]
+    IN [m |-> [exitedAll EXCEPT !.conf = @ \ toExit, !.inv = @ \ toExit], exited |-> exitSeq]
 
 \* The content written by the later of two, state by state.
 \* @type: (Str -> Str, Str -> Str) => Str -> Str;
@@ -701,16 +737,18 @@ EnteredFinal(s, m) ==
             ELSE withDone
 
 \* §scxml-D-enterStates: each state in entry order joins the configuration,
-\* then runs its <onentry> handlers, its initial transition's content where
-\* it is entered by default, and the content of a history's default
-\* transition run at it.
+\* and the states to invoke where it invokes, then runs its <onentry>
+\* handlers, its initial transition's content where it is entered by default,
+\* and the content of a history's default transition run at it.
 \* @type: (Seq(Int), $machine) => {m: $machine, entered: Seq(Str)};
 EnterStates(ts, m) ==
     LET entry == ComputeEntrySet(ts, m)
         entrySeq == EntrySequence(entry.enter)
         \* @type: ($machine, Str) => $machine;
         EnterOne(acc, s) ==
-            LET afterOnEntry == RunBlocks(OnEntry[s], [acc EXCEPT !.conf = @ \cup {s}])
+            LET joined == [acc EXCEPT !.conf = @ \cup {s},
+                                      !.inv = IF s \in Invokers THEN @ \cup {s} ELSE @]
+                afterOnEntry == RunBlocks(OnEntry[s], joined)
                 m2 == IF s \in entry.defaultEntry
                       THEN RunBlock(Transitions[InitialOf[s]].content, afterOnEntry)
                       ELSE afterOnEntry
@@ -758,12 +796,12 @@ MacrostepDone(m) ==
     LET doneSel == SelectEventlessTransitions(m)
     IN doneSel.ts = <<>> /\ m.intq \o doneSel.raise = <<>>
 
-\* The machine is settled: running, its macrostep done, and nothing from
-\* outside waiting on its external queue. Where ArriveSettled holds, the
-\* environment gives an event and a delayed send comes due only then
-\* (docs/adr/0115, D15).
+\* The machine is settled: running, its macrostep done, its calls made, and
+\* nothing from outside waiting on its external queue. Where ArriveSettled
+\* holds, the environment gives an event and a delayed send comes due only
+\* then (docs/adr/0115, D15).
 \* @type: Bool;
-Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue = <<>>
 
 \* @type: $result => Bool;
 Becomes(r) ==
@@ -776,6 +814,8 @@ Becomes(r) ==
     /\ currentEvent' = r.m.event
     /\ phase' = r.m.phase
     /\ told' = r.told
+    /\ invoking' = r.m.inv
+    /\ services' = services
 
 \* §scxml-D-interpret, before the datamodel is bound.
 \* @type: Bool;
@@ -791,6 +831,8 @@ Init ==
     /\ told = NoTold
     /\ arrived = 0
     /\ outcome = None
+    /\ invoking = Unstarted.inv
+    /\ services \in ServicesStart
 
 \* Each kind of step the interpreter takes is a guard, a predicate of the
 \* current state, and its result, a function of the current state; the
@@ -830,12 +872,13 @@ CanInternal ==
 \* @type: $result;
 InternalResult == NextInMacrostep(Machine)
 
-\* §scxml-D-mainEventLoop: an external event once the macrostep is done.
+\* §scxml-D-mainEventLoop: an external event once the macrostep is done and
+\* its calls are made.
 \* @type: Bool;
 CanExternal ==
     /\ phase = "loop"
     /\ externalQueue # <<>>
-    /\ RunToCompletion => MacrostepDone(Machine)
+    /\ RunToCompletion => (MacrostepDone(Machine) /\ invoking = {})
 \* @type: $result;
 ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(externalQueue)])
 
@@ -848,7 +891,7 @@ CanStop == phase = "exit"
 StopResult ==
     LET stopSeq == ExitSequence(configuration)
         stopped == ExitEach(stopSeq, Machine)
-    IN [m |-> [stopped EXCEPT !.conf = {}, !.phase = "end"],
+    IN [m |-> [stopped EXCEPT !.conf = {}, !.phase = "end", !.inv = {}],
         told |-> [NoTold EXCEPT !.exited = stopSeq, !.called = stopped.calls]]
 \* @type: Str;
 StopOutcome ==
@@ -857,6 +900,36 @@ StopOutcome ==
             IF found = None /\ s \in configuration /\ IsFinal(s) /\ Parent[s] = Root
             THEN s ELSE found
     IN ApaFoldSeqLeft(Top, None, DocumentOrder)
+
+\* The answer of no call: nothing queued, the seams as they are, the
+\* precondition kept and nothing cut.
+\* @type: $services => $answer;
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+
+\* The answer b of a call made after the calls that answered a: its events
+\* after theirs, the seams as b leaves them.
+\* @type: ($answer, $answer) => $answer;
+AnswerAfter(a, b) ==
+    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, services |-> b.services,
+     kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
+
+\* §scxml-D-mainEventLoop, once the macrostep is done: every state of m.inv
+\* in entry order invokes, each from the state the seams are in after the
+\* calls before it; every answer the calls may give together.
+\* @type: ($machine, $services) => Set($answer);
+Invoked(m, sv) ==
+    LET \* @type: (Set($answer), Str) => Set($answer);
+        StartOne(acc, s) ==
+            UNION {{AnswerAfter(a, b) : b \in Invoke(s, m.data, m.event, m.conf, a.services)} :
+                   a \in acc}
+    IN ApaFoldSeqLeft(StartOne, {NoAnswer(sv)}, InDocumentOrder(m.inv))
+
+\* The macrostep is done and states are left to invoke: the calls are made
+\* before an external event is taken.
+\* @type: Bool;
+CanInvoke == phase = "loop" /\ invoking # {} /\ MacrostepDone(Machine)
+\* @type: Set($answer);
+InvokeAnswers == Invoked(Machine, services)
 
 \* The step Appendix D would take next computes Beyond (Checked.tla): what it
 \* computes is past TLC's range, so no step of the interpreter is taken. Never
@@ -869,6 +942,7 @@ CutHere ==
     \/ CanInternal /\ InternalResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
     \/ CanStop /\ StopResult.m.cut
+    \/ CanInvoke /\ \E a \in InvokeAnswers : a.cut
 
 \* @type: Bool;
 Start == CanStart /\ ~CutHere /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
@@ -882,15 +956,32 @@ External == CanExternal /\ ~CutHere /\ Becomes(ExternalResult) /\ UNCHANGED <<ar
 Stop ==
     CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
+\* The calls the macrostep left to make, made: one answer of them, its events
+\* onto the queues and the seams in the state it leaves them in. What a seam
+\* answers is its contract's to choose, so the step is the environment's
+\* choice of an answer, taken where the interpreter makes the calls.
+\* @type: Bool;
+Call ==
+    /\ CanInvoke
+    /\ ~CutHere
+    /\ \E a \in InvokeAnswers :
+           /\ internalQueue' = internalQueue \o a.intq
+           /\ externalQueue' = externalQueue \o a.extq
+           /\ services' = a.services
+    /\ invoking' = {}
+    /\ told' = NoTold
+    /\ UNCHANGED <<configuration, historyValue, datamodel, delayed, currentEvent, phase,
+                   arrived, outcome>>
+
 \* The i-th delayed send may come due: the machine is running, settled where
 \* ArriveSettled holds, and, for a send to the internal queue, between
 \* macrosteps, where the processor takes it in before the next macrostep
-\* begins.
+\* begins, once the calls the last one left to make are made.
 \* @type: Int => Bool;
 DueReady(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
-    /\ delayed[i].internal => MacrostepDone(Machine)
+    /\ delayed[i].internal => (MacrostepDone(Machine) /\ invoking = {})
 
 \* The environment: the i-th delayed send comes due, its event onto the
 \* internal queue where the send was made to it, else onto the external
@@ -905,7 +996,7 @@ Due(i) ==
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, datamodel, currentEvent,
-                   phase, arrived, outcome>>
+                   phase, arrived, outcome, invoking, services>>
 
 \* The environment: the event e comes from outside, while fewer than
 \* MaxOutside have; where ArriveSettled holds, to a settled machine, and
@@ -918,7 +1009,7 @@ Arrive(e) ==
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, delayed,
-                   currentEvent, phase, outcome>>
+                   currentEvent, phase, outcome, invoking, services>>
 
 \* What the interpreter does, as against its environment.
 \* @type: Bool;
@@ -927,6 +1018,7 @@ Step == Start \/ Eventless \/ Internal \/ External \/ Stop
 \* @type: Bool;
 Next ==
     \/ Step
+    \/ Call
     \/ \E i \in DOMAIN delayed : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
@@ -950,13 +1042,27 @@ StepEnabled ==
     \/ CanExternal /\ Moves(ExternalResult)
     \/ CanStop /\ (Moves(StopResult) \/ StopOutcome # outcome)
 
-\* The interpreter is not starved; the environment is owed nothing. This is
-\* WF_vars(Step) by its definition, []<>~ENABLED <<Step>>_vars \/ []<><<Step>>_vars
-\* (Lamport, Specifying Systems, 8.4), with StepEnabled for the enabledness:
-\* TLC evaluates ENABLED without the caching of its other evaluation, and
-\* through the folds of the algorithm that does not end in time.
+\* The interpreter is not starved, and a call it makes returns; the rest of
+\* the environment is owed nothing. The first is WF_vars(Step) by its
+\* definition, []<>~ENABLED <<Step>>_vars \/ []<><<Step>>_vars (Lamport,
+\* Specifying Systems, 8.4), with StepEnabled for the enabledness: TLC
+\* evaluates ENABLED without the caching of its other evaluation, and through
+\* the folds of the algorithm that does not end in time. The second is the
+\* seams' own assumption, apart from the interpreter's (docs/adr/0169, D10):
+\* WF_vars(Call) with CanInvoke for the enabledness, so a call withheld by
+\* CutHere, or one no answer is allowed, is unfair, as a cut step is.
 \* @type: Bool;
-LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
+LiveSpec ==
+    /\ Spec
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+
+\* The chart keeps what each seam it calls assumes of it: wherever the calls
+\* are made, every answer they may give kept every precondition. The
+\* obligation of the assume-guarantee composition (Abadi and Lamport 1995,
+\* "Conjoining specifications"), checked at each call.
+\* @type: Bool;
+CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
 \* A legal configuration: the scxml element and each active compound state
 \* have exactly one active child, an active parallel state has every child

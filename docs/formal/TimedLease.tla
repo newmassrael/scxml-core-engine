@@ -44,6 +44,7 @@ EXTENDS DocumentTables, Effects
         | Ev_lease(UNIT);
   @typeAlias: call =
           Str;
+  @typeAlias: services = Str -> Int;
 *)
 TimedLeaseTypes == TRUE
 
@@ -121,6 +122,10 @@ VARIABLES
     arrived,
     \* @type: Str;
     outcome,
+    \* @type: Set(Str);
+    invoking,
+    \* @type: $services;
+    services,
     \* @type: Int -> Int;
     left
 
@@ -209,6 +214,16 @@ DocExecute(block, data, event, conf, pending) ==
              Effect(data, <<>>, <<>>, <<Variant("Cancel", LeaseId), LeaseSent, BeatSent>>, <<>>)
       [] OTHER -> Unchanged(data)
 
+\* The document calls no seam.
+\* @type: Set(Str);
+DocInvokers == {}
+
+\* @type: Set($services);
+DocServicesStart == {[v \in {} |-> 0]}
+
+\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+DocInvoke(state, data, event, conf, sv) == {}
+
 \* Appendix D with a clock over the tables.
 Lease == INSTANCE AppendixDTimed WITH
     States <- DocStates,
@@ -225,8 +240,11 @@ Lease == INSTANCE AppendixDTimed WITH
     NoEvent <- DocNoEvent,
     Done <- DocDone,
     Structure <- DocStructure,
+    Invokers <- DocInvokers,
+    ServicesStart <- DocServicesStart,
     Guard <- DocGuard,
-    Execute <- DocExecute
+    Execute <- DocExecute,
+    Invoke <- DocInvoke
 
 ASSUME Lease!TablesHold
 

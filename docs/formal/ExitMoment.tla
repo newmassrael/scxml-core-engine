@@ -33,8 +33,8 @@ EXTENDS ExitMomentFlat
 \* @type: $structure;
 DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)
 
-\* Appendix D's Guard and Execute, which read the configuration as a set,
-\* over the document's, which read it as the flat module holds it.
+\* Appendix D's Guard, Execute and Invoke, which read the configuration as a
+\* set, over the document's, which read it as the flat module holds it.
 \* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
     DocGuard(cond, data, event, [s \in FlatStates |-> s \in conf])
@@ -42,6 +42,10 @@ RefGuard(cond, data, event, conf) ==
 \* @type: (Str, $data, $event, Set(Str), Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 RefExecute(block, data, event, conf, pending) ==
     DocExecute(block, data, event, [s \in FlatStates |-> s \in conf], pending)
+
+\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+RefInvoke(state, data, event, conf, sv) ==
+    DocInvoke(state, data, event, [s \in FlatStates |-> s \in conf], sv)
 
 \* Appendix D over the tables (docs/adr/0156, D17): the reference each step
 \* of the flat module is checked against.
@@ -60,8 +64,11 @@ Ref == INSTANCE AppendixD WITH
     NoEvent <- DocNoEvent,
     Done <- DocDone,
     Structure <- DocStructure,
+    Invokers <- DocInvokers,
+    ServicesStart <- DocServicesStart,
     Guard <- RefGuard,
-    Execute <- RefExecute
+    Execute <- RefExecute,
+    Invoke <- RefInvoke
 
 ASSUME Ref!TablesHold
 
@@ -82,8 +89,11 @@ Promise == INSTANCE AppendixD WITH
     NoEvent <- DocNoEvent,
     Done <- DocDone,
     Structure <- DocStructure,
+    Invokers <- DocInvokers,
+    ServicesStart <- DocServicesStart,
     Guard <- RefGuard,
     Execute <- RefExecute,
+    Invoke <- RefInvoke,
     ExitOrder <- TRUE,
     EntryOrder <- TRUE,
     RemoveConflicts <- TRUE,
@@ -127,6 +137,9 @@ Agrees ==
     /\ CanExternal => LiftResult(ExternalResult) = Ref!ExternalResult
     /\ CanStop => LiftResult(StopResult) = Ref!StopResult
     /\ CanStop => StopOutcome = Ref!StopOutcome
+    /\ CanInvoke = Ref!CanInvoke
+    /\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
+    /\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
     /\ Settled = Ref!Settled
     /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\ StepEnabled = Ref!StepEnabled
