@@ -48,7 +48,8 @@ DocTypes == TRUE
   @typeAlias: fdelayed = {len: Int, over: Bool, s1: $pending};
   @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
                           intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
-                          event: $event, phase: Str, calls: Seq($call), cut: Bool};
+                          event: $event, phase: Str, calls: Seq($call), cut: Bool,
+                          made: Seq($made)};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -277,7 +278,7 @@ DocGuard(cond, data, event, conf) ==
 DocExecute(block, data, event, conf, pending) ==
     CASE block = "states.p0s2.transitions[0]" -> Effect(data, <<Variant("Ev_event2", UNIT)>>, <<>>, <<>>, <<>>)
       [] block = "states.p0s4.transitions[0]" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)
-      [] block = "onentry s0" -> Effect(data, <<Variant("Ev_event1", UNIT)>>, <<>>, <<Variant("Delay", [event |-> Variant("Ev_timeout", UNIT), id |-> Absent])>>, <<>>)
+      [] block = "onentry s0" -> Effect(data, <<Variant("Ev_event1", UNIT)>>, <<>>, <<Variant("Delay", [event |-> Variant("Ev_timeout", UNIT), id |-> Absent, delay |-> <<49, 115>>])>>, <<>>)
       [] OTHER -> Unchanged(data)
 
 \* The capacity of the external queue, which the internal queue takes too
@@ -389,7 +390,7 @@ DescendantPairs == {<<"p0", "s0">>,
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE]
+            cut |-> FALSE, made |-> <<>>]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -399,14 +400,16 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
               data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
               delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
-              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
+              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
+              made |-> <<>>]
 
 \* @type: $fmachine => $fmachine;
-Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
 
 \* AppendixD.tla's RunBlock, of a block the document writes: the block's
-\* timers run on the sends pending as it begins (Effects.tla's Timed), and
-\* the most held at once while they ran is held to the capacity.
+\* timers run on the sends pending as it begins (Effects.tla's Timed), the
+\* most held at once while they ran is held to the capacity, and the sends
+\* they made are told by mark and delay (Effects.tla's TimedMade).
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
     LET blockPending == DelayedSeq(m.delayed)
@@ -416,7 +419,8 @@ RunBlock(b, m) ==
                   !.extq = QueueCat(@, blockEffect.send),
                   !.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),
                                         TimedPeak(blockPending, blockEffect.timers, blockArmed)),
-                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
+                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut,
+                  !.made = @ \o TimedMade(blockPending, blockEffect.timers, blockArmed)]
 
 \* AppendixD.tla's SelectEventlessTransitions.
 \* @type: $fmachine => $fselection;
