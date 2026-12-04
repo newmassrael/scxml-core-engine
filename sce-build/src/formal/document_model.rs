@@ -1672,9 +1672,9 @@ struct EventData<'a> {
 enum Step {
     /// The field of a record.
     Field(String),
-    /// The field of the record the case of a union's variant holds: the
-    /// variant and the field.
-    Case(String, String),
+    /// The field of the record the case of a union holds, in each of the
+    /// variants the union may be in there: those variants and the field.
+    Case(Vec<String>, String),
     /// The value of an optional value proven present.
     Present,
 }
@@ -1690,13 +1690,29 @@ fn rebuilt(current: &str, steps: &[Step], value: &str) -> String {
             "[{current} EXCEPT !.{field} = {}]",
             rebuilt(&format!("{current}.{field}"), rest, value)
         ),
-        Some((Step::Case(variant, field), rest)) => {
-            let tag = tla_string(&case_tag(variant));
-            let carried = format!("VariantGetUnsafe({tag}, {current})");
-            format!(
-                "Variant({tag}, [{carried} EXCEPT !.{field} = {}])",
-                rebuilt(&format!("{carried}.{field}"), rest, value)
-            )
+        Some((Step::Case(variants, field), rest)) => {
+            let in_case = |variant: &String| {
+                let tag = tla_string(&case_tag(variant));
+                let carried = format!("VariantGetUnsafe({tag}, {current})");
+                let written = format!(
+                    "Variant({tag}, [{carried} EXCEPT !.{field} = {}])",
+                    rebuilt(&format!("{carried}.{field}"), rest, value)
+                );
+                (tag, written)
+            };
+            match variants.as_slice() {
+                [only] => in_case(only).1,
+                _ => {
+                    let arms: Vec<String> = variants
+                        .iter()
+                        .map(|variant| {
+                            let (tag, written) = in_case(variant);
+                            format!("VariantTag({current}) = {tag} -> {written}")
+                        })
+                        .collect();
+                    format!("(CASE {})", arms.join(" [] "))
+                }
+            }
         }
         Some((Step::Present, rest)) => {
             let present = format!("VariantGetUnsafe(\"Present\", {current})");
@@ -3527,10 +3543,14 @@ impl<'m> Writer<'m> {
 
     /// The place `location` names below the `<data>` `root`, of kind `held`:
     /// the steps that reach it and the kind it holds (docs/adr/0133, D1). A
-    /// field of a record at any depth; a field of a union's case, where the
-    /// tests that hold here prove the union in that one case (docs/adr/0092,
-    /// section 6.1 item 6); and the value of an optional value, where they
-    /// prove it present. Why not, for any other place.
+    /// field of a record at any depth; a field of a union's case, in each case
+    /// that declares it the tests that hold here leave the union in; and a
+    /// field of the present value of an optional record. The data model's
+    /// judge has refused, as the document was read, a write of a union's tag,
+    /// of a case's field where no test proves the case, and of an optional
+    /// value's `.value` but for a field of a record proven present
+    /// (docs/adr/0092, section 6.1 item 6; docs/adr/0055, step 9). Why not,
+    /// for a place the model holds no form of.
     fn place_below(
         &self,
         root: &str,
@@ -3563,44 +3583,50 @@ impl<'m> Writer<'m> {
                 Held::Union {
                     alias, tag, cases, ..
                 } => {
-                    if segment == tag {
+                    let declaring: Vec<(&HeldCase, &Held)> = cases
+                        .iter()
+                        .filter_map(|case| case.field(segment).map(|field| (case, field)))
+                        .collect();
+                    let Some(&(_, field)) = declaring.first() else {
                         return Err(format!(
-                            "writes the tag of the union `{alias}`, whose case only a value \
-                             written whole changes"
+                            "`{segment}` is no field of a case of the union `{alias}`"
+                        ));
+                    };
+                    if declaring
+                        .iter()
+                        .any(|(_, other)| other.snowcat() != field.snowcat())
+                    {
+                        return Err(format!(
+                            "`{segment}` is a field the cases of the union `{alias}` declare \
+                             of two kinds"
                         ));
                     }
+                    // The cases the tests that hold here leave the union in:
+                    // the value keeps its case, whichever of them it is.
                     let fact = self.proven.cases_of(&format!("{path}.{tag}"));
-                    let proven: Vec<&HeldCase> = cases
-                        .iter()
-                        .filter(|case| case.field(segment).is_some())
-                        .filter(|case| {
-                            fact.is_some_and(|fact| {
-                                fact.within.as_ref().is_none_or(|within| {
-                                    within.iter().any(|variant| variant.name == case.variant)
-                                }) && !fact.not.iter().any(|variant| variant.name == case.variant)
-                            })
+                    let admitted = |case: &HeldCase| {
+                        fact.is_none_or(|fact| {
+                            fact.within.as_ref().is_none_or(|within| {
+                                within.iter().any(|variant| variant.name == case.variant)
+                            }) && !fact.not.iter().any(|variant| variant.name == case.variant)
                         })
+                    };
+                    let proven: Vec<String> = declaring
+                        .iter()
+                        .filter(|(case, _)| admitted(case))
+                        .map(|(case, _)| case.variant.clone())
                         .collect();
-                    let [case] = proven.as_slice() else {
-                        return Err(format!(
-                            "writes the field `{segment}` of the union `{alias}` where no test \
-                             proves it in one case that declares it"
-                        ));
+                    let variants = if proven.is_empty() {
+                        declaring
+                            .iter()
+                            .map(|(case, _)| case.variant.clone())
+                            .collect()
+                    } else {
+                        proven
                     };
-                    let Some(field) = case.field(segment) else {
-                        return Err(format!("`{segment}` is no field of the union `{alias}`"));
-                    };
-                    (
-                        Step::Case(case.variant.clone(), segment.to_string()),
-                        field.clone(),
-                    )
+                    (Step::Case(variants, segment.to_string()), field.clone())
                 }
                 Held::Optional(inner) if segment == crate::forge::expr::OPTIONAL_VALUE => {
-                    if !self.proven.holds(&path) {
-                        return Err(format!(
-                            "writes the value of `{path}` where no test proves it present"
-                        ));
-                    }
                     (Step::Present, (**inner).clone())
                 }
                 other => {
@@ -6815,35 +6841,44 @@ mod tests {
         );
     }
 
-    /// docs/adr/0156, D17 and docs/adr/0092, section 6.1: a union's case is
-    /// changed only by a value written whole, so an `<assign>` to its tag is
-    /// refused by name, and so is one to a field of its case where no test
-    /// proves the union in the one case that declares it. Turns red if either
-    /// is written, which would leave the variant's tag and its record apart.
+    /// docs/adr/0156, D17: a place below a `<data>` is written by rebuilding
+    /// each value around it: a record with the field replaced, a union in the
+    /// case it is in with that case's field replaced, read through a `CASE`
+    /// where the tests leave it in more than one case that declares the field,
+    /// and an optional record present with its value so replaced. Turns red
+    /// if a step replaces a whole value, a union written in place changes its
+    /// case, or one of several cases is dropped.
     #[test]
-    fn a_unions_tag_and_an_unproven_field_of_its_case_are_not_written() {
-        let text = COMPOSITE.replace(
-            r#"<transition event="grow" type="internal">"#,
-            r#"<transition event="retag" type="internal">
-                <assign location="took.kind" expr="TakeKind.taken"/>
-            </transition>
-            <transition event="blind" type="internal">
-                <assign location="took.last" expr="5"/>
-            </transition>
-            <transition event="grow" type="internal">"#,
+    fn a_place_below_a_data_is_written_by_rebuilding_what_holds_it() {
+        let case = |variants: &[&str]| {
+            Step::Case(
+                variants.iter().map(ToString::to_string).collect(),
+                "last".to_string(),
+            )
+        };
+        assert_eq!(
+            rebuilt("d.r", &[Step::Field("width".to_string())], "4"),
+            "[d.r EXCEPT !.width = 4]"
         );
-        let found = refused(&static_fixture(&text), Options::default());
-        for expected in [
-            "transition 0 of state `a`: `took.kind`: writes the tag of the union \
-             `TakeResult`, whose case only a value written whole changes",
-            "transition 1 of state `a`: `took.last`: writes the field `last` of the union \
-             `TakeResult` where no test proves it in one case that declares it",
-        ] {
-            assert!(
-                found.iter().any(|refusal| refusal == expected),
-                "missing {expected:?} in {found:#?}"
-            );
-        }
+        assert_eq!(
+            rebuilt("d.u", &[case(&["late"])], "5"),
+            "Variant(\"Case_late\", [VariantGetUnsafe(\"Case_late\", d.u) EXCEPT !.last = 5])"
+        );
+        assert_eq!(
+            rebuilt("d.u", &[case(&["late", "early"])], "5"),
+            "(CASE VariantTag(d.u) = \"Case_late\" -> Variant(\"Case_late\", \
+             [VariantGetUnsafe(\"Case_late\", d.u) EXCEPT !.last = 5]) [] \
+             VariantTag(d.u) = \"Case_early\" -> Variant(\"Case_early\", \
+             [VariantGetUnsafe(\"Case_early\", d.u) EXCEPT !.last = 5]))"
+        );
+        assert_eq!(
+            rebuilt(
+                "d.o",
+                &[Step::Present, Step::Field("width".to_string())],
+                "4"
+            ),
+            "Present([VariantGetUnsafe(\"Present\", d.o) EXCEPT !.width = 4])"
+        );
     }
 
     /// docs/adr/0156, D17: a record is held where each of its fields is, so a
