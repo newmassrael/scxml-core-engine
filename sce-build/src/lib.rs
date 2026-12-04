@@ -265,6 +265,10 @@ pub mod model;
 // How far a misspelling is from what the author meant — the one edit
 // distance every "did you mean" in this crate is measured with.
 pub mod near_miss;
+// The observed run: what was seen of a chart at its boundary, the events it
+// was given, the calls it made and the events it sent out (docs/adr/0190),
+// which `sce-codegen formal traces` judges against the document's model.
+pub mod observed_run;
 // What a design the product accepts still leaves to a person — open
 // questions, assumed values, a parent it needs, a processor the host must
 // serve — written once for the acceptance report, the manifest's `open`

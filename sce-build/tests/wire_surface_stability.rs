@@ -64,6 +64,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-proofs.v1.schema.json",
     "schemas/sce-formal-seams.v1.schema.json",
     "schemas/sce-formal-traces.v1.schema.json",
+    "schemas/sce-observed-run.v1.schema.json",
     "schemas/sce-formal-toolchain.v1.schema.json",
     "schemas/sce-formal-verdicts.v1.schema.json",
     "schemas/sce-formal-quantities.v1.schema.json",
@@ -347,6 +348,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
     ),
     (
+        "schemas/sce-observed-run.v1.schema.json",
+        "every_observed_run_the_reader_reads_validates_against_the_wire_schema",
+        "sce-build/src/observed_run.rs",
+    ),
+    (
         "schemas/sce-formal-toolchain.v1.schema.json",
         "the_pinned_toolchain_validates_against_the_wire_schema",
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
@@ -520,6 +526,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-formal-traces.v1.schema.json",
         "the_traces_schema_rejects_what_the_judge_refuses",
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
+    ),
+    (
+        "schemas/sce-observed-run.v1.schema.json",
+        "the_observed_run_schema_rejects_what_the_reader_refuses",
+        "sce-build/src/observed_run.rs",
     ),
     (
         "schemas/sce-formal-toolchain.v1.schema.json",
@@ -753,6 +764,14 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          run of SCE, so there is no SCE run to stamp; the judge that reads it \
          is named by the revision the repository pins.",
         "formal traces manifest deliberately does",
+    ),
+    (
+        "schemas/sce-observed-run.v1.schema.json",
+        "written by whatever stands at a chart's boundary, a host, a log or a \
+         person, never by a run of SCE, so there is no SCE run to stamp; who \
+         observed the run is named in `observer`, and the judge that reads it \
+         is named by the revision the repository pins.",
+        "observed run deliberately does",
     ),
     (
         "schemas/sce-formal-toolchain.v1.schema.json",

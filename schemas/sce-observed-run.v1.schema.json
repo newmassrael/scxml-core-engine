@@ -1,0 +1,143 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-observed-run.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE observed run (wire schema v1)",
+  "description": "What was seen of one run of a chart at its boundary (docs/adr/0190, D1): the events it was given from outside, the calls it made of its host and the events it sent out of its session, in the order they were seen, each perhaps with the milliseconds from the start of the session it was seen at. Written by whatever stands at the boundary (a host, a log, a lane, a person), never by SCE, and judged by `sce-codegen formal traces`, which asks whether some behaviour of the document's model makes exactly these observations in this order, the interpreter's steps, the delayed sends that come due and the internal events between them being whichever the checker finds (trace validation). It is not the run trace (`tests/forge/conformance/run_trace.schema.json`), which a lane's trace port writes from inside and which states every step, nor the observation trace of a scenario set (`sce-observation-trace.v1`). The times of a run never go back, which the reader checks and this schema cannot state. Authoritative reader is sce-build/src/observed_run.rs, which refuses a field it does not know. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "record",
+    "v",
+    "observer",
+    "observations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "record": {
+      "const": "sce-observed-run",
+      "description": "What the record names itself."
+    },
+    "v": {
+      "const": 1,
+      "description": "The version of this format."
+    },
+    "observer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Who observed the run: a host, a lane, a log, or a person who wrote it."
+    },
+    "observations": {
+      "type": "array",
+      "minItems": 1,
+      "description": "What was seen, in the order it was seen. A run of no observation shows nothing.",
+      "items": {
+        "$ref": "#/definitions/observation"
+      }
+    }
+  },
+  "definitions": {
+    "eventName": {
+      "type": "string",
+      "pattern": "^[^.]+(\\.[^.]+)*$",
+      "description": "An event's name, as `_event.name` holds it once it is taken: tokens separated by `.`, none empty."
+    },
+    "fields": {
+      "type": "object",
+      "propertyNames": {
+        "minLength": 1
+      },
+      "description": "Values by their names: an event's data or a call's arguments. A value is held to the type the model gives it (docs/adr/0190, D4): an integer, a boolean, a text as a string, a byte string as an array of integers, a list as an array, a record as an object of exactly its fields, an optional value as null or its value, a value of an enumeration as the name of its case."
+    },
+    "at": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The milliseconds from the start of the session to the moment the observation was made. A model with a clock judges it at the tick it falls in, at divided by the model's DelayUnit (docs/adr/0190, D6); a model without one refuses a run that states one."
+    },
+    "observation": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/receive"
+        },
+        {
+          "$ref": "#/definitions/call"
+        },
+        {
+          "$ref": "#/definitions/send"
+        }
+      ]
+    },
+    "receive": {
+      "type": "object",
+      "required": [
+        "kind",
+        "event"
+      ],
+      "additionalProperties": false,
+      "description": "An event the chart was given from outside.",
+      "properties": {
+        "kind": {
+          "const": "receive"
+        },
+        "event": {
+          "$ref": "#/definitions/eventName"
+        },
+        "data": {
+          "$ref": "#/definitions/fields"
+        },
+        "at": {
+          "$ref": "#/definitions/at"
+        }
+      }
+    },
+    "call": {
+      "type": "object",
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A call the chart made of its host: the operation an <sce:action> names, a seam's or the host's own.",
+      "properties": {
+        "kind": {
+          "const": "call"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {
+          "$ref": "#/definitions/fields"
+        },
+        "result": {
+          "description": "What the call answered, where it answered; null is an answer. A call of the host is an output with no answer in the model (docs/adr/0156, D17), so the judge refuses a run that states one until the model gives calls answers."
+        },
+        "at": {
+          "$ref": "#/definitions/at"
+        }
+      }
+    },
+    "send": {
+      "type": "object",
+      "required": [
+        "kind",
+        "event"
+      ],
+      "additionalProperties": false,
+      "description": "An event the chart sent out of its session. The model sends no event out of the session (a send to another session is not modelled), so the judge refuses a run at an observed send until it does.",
+      "properties": {
+        "kind": {
+          "const": "send"
+        },
+        "event": {
+          "$ref": "#/definitions/eventName"
+        },
+        "data": {
+          "$ref": "#/definitions/fields"
+        },
+        "at": {
+          "$ref": "#/definitions/at"
+        }
+      }
+    }
+  }
+}
