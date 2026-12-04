@@ -527,6 +527,7 @@ Microstep(sel, m) ==
         ms_xo11 == IF ms_ex12 THEN [ms_xo10 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo10
         ms_exited == IF ExitOrder THEN ms_xr11 ELSE ms_xo11
         ms_left == [ms_exited EXCEPT !.conf.s_s0 = @ /\ ~ms_ex0, !.conf.s_s01 = @ /\ ~ms_ex3, !.conf.s_s011 = @ /\ ~ms_ex4, !.conf.s_s012 = @ /\ ~ms_ex5, !.conf.s_s02 = @ /\ ~ms_ex6, !.conf.s_s021 = @ /\ ~ms_ex7, !.conf.s_s022 = @ /\ ~ms_ex8, !.conf.s_s1 = @ /\ ~ms_ex9, !.conf.s_s2 = @ /\ ~ms_ex10, !.conf.s_pass = @ /\ ~ms_ex11, !.conf.s_fail = @ /\ ~ms_ex12]
+        \* @type: Seq(Str);
         ms_exitSeq == IF ExitOrder THEN (IF ms_ex12 THEN <<"fail">> ELSE <<>>) \o (IF ms_ex11 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex10 THEN <<"s2">> ELSE <<>>) \o (IF ms_ex9 THEN <<"s1">> ELSE <<>>) \o (IF ms_ex8 THEN <<"s022">> ELSE <<>>) \o (IF ms_ex7 THEN <<"s021">> ELSE <<>>) \o (IF ms_ex6 THEN <<"s02">> ELSE <<>>) \o (IF ms_ex5 THEN <<"s012">> ELSE <<>>) \o (IF ms_ex4 THEN <<"s011">> ELSE <<>>) \o (IF ms_ex3 THEN <<"s01">> ELSE <<>>) \o (IF ms_ex0 THEN <<"s0">> ELSE <<>>) ELSE (IF ms_ex0 THEN <<"s0">> ELSE <<>>) \o (IF ms_ex3 THEN <<"s01">> ELSE <<>>) \o (IF ms_ex4 THEN <<"s011">> ELSE <<>>) \o (IF ms_ex5 THEN <<"s012">> ELSE <<>>) \o (IF ms_ex6 THEN <<"s02">> ELSE <<>>) \o (IF ms_ex7 THEN <<"s021">> ELSE <<>>) \o (IF ms_ex8 THEN <<"s022">> ELSE <<>>) \o (IF ms_ex9 THEN <<"s1">> ELSE <<>>) \o (IF ms_ex10 THEN <<"s2">> ELSE <<>>) \o (IF ms_ex11 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex12 THEN <<"fail">> ELSE <<>>)
         ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.s0.transitions[0]", ms_left) ELSE ms_left
         ms_c2 == IF sel.pick[2] = 1 THEN RunBlock("states.s0.transitions[0]", ms_c1) ELSE ms_c1
@@ -609,6 +610,7 @@ Microstep(sel, m) ==
         ms_nr11b == RunBlock("onentry s0", ms_nr11a)
         ms_nr11 == IF ms_fp0 THEN ms_nr11b ELSE ms_nr10
         ms_entered == IF EntryOrder THEN ms_nd11 ELSE ms_nr11
+        \* @type: Seq(Str);
         ms_entrySeq == IF EntryOrder THEN (IF ms_fp0 THEN <<"s0">> ELSE <<>>) \o (IF ms_in3 THEN <<"s01">> ELSE <<>>) \o (IF ms_in4 THEN <<"s011">> ELSE <<>>) \o (IF ms_fr5 THEN <<"s012">> ELSE <<>>) \o (IF ms_in6 THEN <<"s02">> ELSE <<>>) \o (IF ms_in7 THEN <<"s021">> ELSE <<>>) \o (IF ms_fr8 THEN <<"s022">> ELSE <<>>) \o (IF ms_fr9 THEN <<"s1">> ELSE <<>>) \o (IF ms_fr10 THEN <<"s2">> ELSE <<>>) \o (IF ms_fr11 THEN <<"pass">> ELSE <<>>) \o (IF ms_fr12 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr12 THEN <<"fail">> ELSE <<>>) \o (IF ms_fr11 THEN <<"pass">> ELSE <<>>) \o (IF ms_fr10 THEN <<"s2">> ELSE <<>>) \o (IF ms_fr9 THEN <<"s1">> ELSE <<>>) \o (IF ms_fr8 THEN <<"s022">> ELSE <<>>) \o (IF ms_in7 THEN <<"s021">> ELSE <<>>) \o (IF ms_in6 THEN <<"s02">> ELSE <<>>) \o (IF ms_fr5 THEN <<"s012">> ELSE <<>>) \o (IF ms_in4 THEN <<"s011">> ELSE <<>>) \o (IF ms_in3 THEN <<"s01">> ELSE <<>>) \o (IF ms_fp0 THEN <<"s0">> ELSE <<>>)
     IN  [m |-> ms_entered,
         told |-> [exited |-> ms_exitSeq, fired |-> Fired(sel), entered |-> ms_entrySeq,
@@ -700,6 +702,7 @@ StartFrom(m) ==
         st_nr11b == RunBlock("onentry s0", st_nr11a)
         st_nr11 == IF EnterAncestors THEN st_nr11b ELSE st_nr10
         st_entered == IF EntryOrder THEN st_nd4 ELSE st_nr11
+        \* @type: Seq(Str);
         st_entrySeq == IF EntryOrder THEN (IF EnterAncestors THEN <<"s0">> ELSE <<>>) \o (IF EnterAncestors THEN <<"s01">> ELSE <<>>) \o <<"s012">> ELSE <<"s012">> \o (IF EnterAncestors THEN <<"s01">> ELSE <<>>) \o (IF EnterAncestors THEN <<"s0">> ELSE <<>>)
     IN  [m |-> st_entered,
         told |-> [NoTold EXCEPT !.fired = <<14>>, !.entered = st_entrySeq,
@@ -763,6 +766,7 @@ StopResult ==
         sp_xo10 == IF active.s_pass THEN [sp_xo9 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo9
         sp_xo11 == IF active.s_fail THEN [sp_xo10 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo10
         sp_stopped == IF ExitOrder THEN sp_xr11 ELSE sp_xo11
+        \* @type: Seq(Str);
         sp_seq == IF ExitOrder THEN (IF active.s_fail THEN <<"fail">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_s2 THEN <<"s2">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_s022 THEN <<"s022">> ELSE <<>>) \o (IF active.s_s021 THEN <<"s021">> ELSE <<>>) \o (IF active.s_s02 THEN <<"s02">> ELSE <<>>) \o (IF active.s_s012 THEN <<"s012">> ELSE <<>>) \o (IF active.s_s011 THEN <<"s011">> ELSE <<>>) \o (IF active.s_s01 THEN <<"s01">> ELSE <<>>) \o (IF active.s_s0 THEN <<"s0">> ELSE <<>>) ELSE (IF active.s_s0 THEN <<"s0">> ELSE <<>>) \o (IF active.s_s01 THEN <<"s01">> ELSE <<>>) \o (IF active.s_s011 THEN <<"s011">> ELSE <<>>) \o (IF active.s_s012 THEN <<"s012">> ELSE <<>>) \o (IF active.s_s02 THEN <<"s02">> ELSE <<>>) \o (IF active.s_s021 THEN <<"s021">> ELSE <<>>) \o (IF active.s_s022 THEN <<"s022">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_s2 THEN <<"s2">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_fail THEN <<"fail">> ELSE <<>>)
     IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end"],
         told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]

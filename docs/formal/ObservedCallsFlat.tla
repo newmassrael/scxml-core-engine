@@ -365,6 +365,7 @@ Microstep(sel, m) ==
         ms_xo3 == IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_b = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
         ms_exited == IF ExitOrder THEN ms_xr3 ELSE ms_xo3
         ms_left == [ms_exited EXCEPT !.conf.s_a = @ /\ ~ms_ex0, !.conf.s_a1 = @ /\ ~ms_ex1, !.conf.s_b = @ /\ ~ms_ex2]
+        \* @type: Seq(Str);
         ms_exitSeq == IF ExitOrder THEN (IF ms_ex2 THEN <<"b">> ELSE <<>>) \o (IF ms_ex1 THEN <<"a1">> ELSE <<>>) \o (IF ms_ex0 THEN <<"a">> ELSE <<>>) ELSE (IF ms_ex0 THEN <<"a">> ELSE <<>>) \o (IF ms_ex1 THEN <<"a1">> ELSE <<>>) \o (IF ms_ex2 THEN <<"b">> ELSE <<>>)
         ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.a.transitions[0]", ms_left) ELSE ms_left
         ms_fired == ms_c1
@@ -377,6 +378,7 @@ Microstep(sel, m) ==
         ms_nr1e == [ms_nr1b EXCEPT !.phase = "exit"]
         ms_nr1 == IF (sel.pick[1] = 1) THEN ms_nr1e ELSE ms_fired
         ms_entered == IF EntryOrder THEN ms_nd3 ELSE ms_nr1
+        \* @type: Seq(Str);
         ms_entrySeq == (IF (sel.pick[1] = 1) THEN <<"b">> ELSE <<>>)
     IN  [m |-> ms_entered,
         told |-> [exited |-> ms_exitSeq, fired |-> Fired(sel), entered |-> ms_entrySeq,
@@ -462,6 +464,7 @@ StartFrom(m) ==
         st_nr3b == RunBlock("onentry a", st_nr3a)
         st_nr3 == st_nr3b
         st_entered == IF EntryOrder THEN st_nd2 ELSE st_nr3
+        \* @type: Seq(Str);
         st_entrySeq == IF EntryOrder THEN <<"a">> \o <<"a1">> ELSE <<"a1">> \o <<"a">>
     IN  [m |-> st_entered,
         told |-> [NoTold EXCEPT !.fired = <<3>>, !.entered = st_entrySeq,
@@ -509,6 +512,7 @@ StopResult ==
         sp_xo2 == IF active.s_a1 THEN [RunBlock("onexit a1", sp_xo1) EXCEPT !.conf.s_a1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
         sp_xo3 == IF active.s_b THEN [sp_xo2 EXCEPT !.conf.s_b = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
         sp_stopped == IF ExitOrder THEN sp_xr3 ELSE sp_xo3
+        \* @type: Seq(Str);
         sp_seq == IF ExitOrder THEN (IF active.s_b THEN <<"b">> ELSE <<>>) \o (IF active.s_a1 THEN <<"a1">> ELSE <<>>) \o (IF active.s_a THEN <<"a">> ELSE <<>>) ELSE (IF active.s_a THEN <<"a">> ELSE <<>>) \o (IF active.s_a1 THEN <<"a1">> ELSE <<>>) \o (IF active.s_b THEN <<"b">> ELSE <<>>)
     IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end"],
         told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]
