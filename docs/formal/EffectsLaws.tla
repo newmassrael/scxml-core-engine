@@ -4,9 +4,9 @@
 (* blocks of two statements over a datamodel of one integer, each          *)
 (* statement an assignment of what an expression answered, a raise or a   *)
 (* call, and a loop over a list of them; and the timers of a block, sends *)
-(* with a delay and cancels, run on the sends pending. Its types are those *)
-(* Effects.tla reads of the module that extends it: a datamodel of one     *)
-(* integer, and an event and a call each a string.                         *)
+(* with a delay to either queue and cancels, run on the sends pending. Its *)
+(* types are those Effects.tla reads of the module that extends it: a      *)
+(* datamodel of one integer, and an event and a call each a string.        *)
 (***************************************************************************)
 EXTENDS Effects
 
@@ -67,8 +67,13 @@ BlockContract ==
 IdA == <<97>>
 IdB == <<98>>
 
-\* A send pending of the event ev, the id id and the mark n.
-PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n]
+\* A send pending of the event ev, the id id and the mark n, due onto the
+\* external queue.
+PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> FALSE]
+
+\* A send pending of the event ev, the id id and the mark n, due onto the
+\* internal queue.
+InternalOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> TRUE]
 
 \* The delays "1s" and "3s", as code points.
 OneSecond == <<49, 115>>
@@ -90,7 +95,10 @@ MadeOf(n, t) == [mark |-> n, delay |-> t]
 \* to its unit is a time where it is not negative; a send after a
 \* statement that failed is not made, the failure ending its block; the
 \* sends a block made are listed by the mark each took and the delay it was
-\* given, one cancelled in the same block among them; and a delay is read
+\* given, one cancelled in the same block among them; a send to the
+\* internal queue is pending, cancelled, counted, made and given an id as
+\* one to the external queue is, and is told apart by the queue it comes
+\* due onto; and a delay is read
 \* as a whole number of units no more than a horizon, of seconds and of
 \* milliseconds, its case, its spaces and the digits of a fraction past
 \* the third as every lane reads them, and as none past the horizon.
@@ -106,7 +114,21 @@ TimerContract ==
        /\ Timed(three, <<Variant("Cancel", IdA)>>, three) = <<PendingOf("f", IdB, 2)>>
        /\ Timed(once, cancelledThenSent.timers, once) = <<PendingOf("e", IdA, 2)>>
        /\ Timed(<<>>, SentLater(d, "e", Absent, OneSecond).timers, <<>>)
-              = <<[event |-> "e", id |-> Absent, mark |-> 1]>>
+              = <<[event |-> "e", id |-> Absent, mark |-> 1, internal |-> FALSE]>>
+       /\ Timed(<<>>, RaisedLater(d, "e", Present(IdA), OneSecond).timers, <<>>)
+              = <<InternalOf("e", IdA, 1)>>
+       /\ Timed(once, RaisedLater(d, "f", Present(IdB), OneSecond).timers, once)
+              = <<PendingOf("e", IdA, 1), InternalOf("f", IdB, 2)>>
+       /\ Timed(<<InternalOf("e", IdA, 1), PendingOf("f", IdB, 2)>>, <<Variant("Cancel", IdA)>>,
+                <<InternalOf("e", IdA, 1), PendingOf("f", IdB, 2)>>)
+              = <<PendingOf("f", IdB, 2)>>
+       /\ TimedPeak(<<>>, Then(SentLater(d, "e", Absent, OneSecond),
+                                LAMBDA e : RaisedLater(e, "f", Absent, OneSecond)).timers,
+                     <<>>) = 2
+       /\ TimedMade(<<>>, RaisedLater(d, "e", Absent, ThreeSeconds).timers, <<>>)
+              = <<MadeOf(1, ThreeSeconds)>>
+       /\ FreshId(<<95>>, <<>>, RaisedLater(d, "e", Present(<<95, 49>>), OneSecond).timers, <<>>)
+              = <<95, 50>>
        /\ FreeMark(<<>>, <<>>) = 1
        /\ FreeMark(<<PendingOf("e", IdA, 2)>>, <<PendingOf("f", IdB, 1)>>) = 3
        /\ FreeMark(<<PendingOf("e", IdA, 2)>>, <<>>) = 1
