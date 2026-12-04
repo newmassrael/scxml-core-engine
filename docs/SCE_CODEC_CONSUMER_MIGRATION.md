@@ -5342,3 +5342,21 @@ list where it stands.
   calls `storage::try_collect_list`, which still collects any sequence, and then builds the `Bounded` from the result.
 - Regenerate: the generated `try_into_owned_in` of a chain calls `try_project_list` where it called
   `try_collect_list`. Code that compiled against the old tree compiles against the new one.
+
+## A held list is projected where what holds it stands: a gated list, a chain, two lists of one count
+
+Landing: the commits that add this section. `try_into_owned_in` read a list that may be absent out of its `Maybe`
+(`into_option`), a chain out of its refinement (`into_inner`, `into_parts`) and two lists of one count out of their
+pair (`into_parts`) before it projected the list, each read a copy of the whole list in a frame of a debug build. Each
+is now handed to its projection once and drained where it stands.
+
+- **`codec::try_collect_optional`, `codec::try_collect_held` and `codec::try_collect_aligned` are new**, with the
+  traits they are generic over, `codec::HoldsDecoded`, `codec::ProjectsInPlace` and `codec::MayHold` (the module
+  `project`). Only the runtime's holders implement `ProjectsInPlace`: a consumer names it in a bound and does not
+  implement it.
+- Nothing is removed or changed: `try_collect_bounded`, `try_collect_lawful`, `try_project_list`, `into_option`,
+  `into_inner` and `into_parts` behave as before.
+- Regenerate: the generated `try_into_owned_in` calls the three where it read the list out first. A chain whose owned
+  entries no longer say the kinds its arm names is `Err(CodecError::PresentIfMismatch)` where it panicked; a
+  projection keeps each entry's identifier, so no generated projection reaches it. Code that compiled against the old
+  tree compiles against the new one.

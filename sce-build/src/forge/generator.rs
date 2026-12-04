@@ -13300,6 +13300,13 @@ fn rust_owned_field_keys(
                 // An absent or present scalar, or a body already owned, moves
                 // whole: no per-element map.
                 Conv::Move => self_ref,
+                // A list is projected where its place holds it, and held as the
+                // place held it: the place is handed over once, where reading
+                // the value out of it first (`into_option`) copies the whole
+                // list, an inline profile's bound with it (docs/adr/0077 §7).
+                Conv::List(elem) => {
+                    format!("{RUNTIME_CODEC}::try_collect_optional({self_ref}, {elem})?")
+                }
                 _ => {
                     let (inner_expr, fallible) = apply("_v");
                     if fallible {
@@ -13695,35 +13702,20 @@ fn rust_group_storage(
                         // The chain of the memberships: its list projected, and
                         // the refinement made again over the owned entries,
                         // which keep each entry's identifier (docs/adr/0065 §6
-                        // R6a).
+                        // R6a). It is projected where the arm holds it, the
+                        // chain handed over once (`try_collect_held`), or the
+                        // place that may hold it (`try_collect_optional`):
+                        // reading the list out first (`into_inner`,
+                        // `into_parts`) copies it whole.
                         let (_, elem) = rust_owned_list_entry(f, &m.name, imports, l, origin)?;
-                        let project = |list: &str| {
-                            format!(
-                                "::sce_forge_runtime::storage::try_project_list({list}, {elem})?"
-                            )
-                        };
                         let a = acc(f);
-                        let expr = if group.member_is_bare() && arm.values == [true] {
-                            format!(
-                                "{{ let (_r, _p) = {a}.into_parts(); {RUNTIME_CODEC}::Placed::from_list({}, _p).expect(\"the projection keeps each entry's identifier\") }}",
-                                project("_r")
-                            )
+                        let placed = group.member_is_bare() && arm.values == [true];
+                        let call = if !placed && chain_optional_in(group, f, arm) {
+                            "try_collect_optional"
                         } else {
-                            let refined = |list: &str| {
-                                format!(
-                                    "{RUNTIME_CODEC}::Chain::from_list({}).expect(\"the projection keeps each entry's identifier\")",
-                                    project(list)
-                                )
-                            };
-                            if chain_optional_in(group, f, arm) {
-                                format!(
-                                    "match {a} {{ Some(_l) => Some({}), None => None }}",
-                                    refined("_l.into_inner()")
-                                )
-                            } else {
-                                refined(&format!("{a}.into_inner()"))
-                            }
+                            "try_collect_held"
                         };
+                        let expr = format!("{RUNTIME_CODEC}::{call}({a}, {elem})?");
                         fallible = true;
                         convs.push(format!("{a}: {expr}"));
                         continue;
@@ -13736,14 +13728,17 @@ fn rust_group_storage(
                     };
                     if let Some(second) = second_in(arm, f) {
                         // Two lists of one count: each projected as a list is,
-                        // which keeps its count (docs/adr/0065 §6 R5).
-                        let (first_expr, second_expr) = (projected(f)?, projected(second)?);
-                        fallible |= first_expr.contains('?') || second_expr.contains('?');
+                        // which keeps its count (docs/adr/0065 §6 R5), where the
+                        // pair holds it, the pair handed over once: reading the
+                        // two out first (`into_parts`) copies both whole.
+                        let (_, first_elem) =
+                            rust_owned_list_entry(f, &m.name, imports, l, origin)?;
+                        let (_, second_elem) =
+                            rust_owned_list_entry(second, &m.name, imports, l, origin)?;
+                        fallible = true;
                         let name = held_name(arm, f);
                         convs.push(format!(
-                            "{name}: {{ let ({}, {}) = {name}.into_parts(); {RUNTIME_CODEC}::Aligned::new({first_expr}, {second_expr}).expect(\"a projection keeps a list's count\") }}",
-                            acc(f),
-                            acc(second),
+                            "{name}: {RUNTIME_CODEC}::try_collect_aligned({name}, {first_elem}, {second_elem})?"
                         ));
                         continue;
                     }
