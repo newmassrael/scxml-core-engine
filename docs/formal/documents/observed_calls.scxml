@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A chart that calls its host and takes one event from outside, the document
+  whose runs seen from outside docs/formal/traces.json declares (docs/adr/0190,
+  D9). Its model is written by sce-codegen model, given go as an event from
+  outside.
+
+  On start it enters a and its child a1, and calls open. On go from outside it
+  exits a1 (leave) and then a (close), runs the transition's content (note,
+  then mark) and enters b (arrive), a top-level final state, so the session
+  ends. What a host sees of a run is those calls and that event, in that
+  order; the steps between them it does not see.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="ecmascript" initial="a">
+  <datamodel>
+    <data id="n" expr="0"/>
+  </datamodel>
+  <state id="a" initial="a1">
+    <onentry><sce:action name="open" effect="duty"/></onentry>
+    <onexit><sce:action name="close" effect="duty"/></onexit>
+    <state id="a1">
+      <onexit><sce:action name="leave" effect="notice"/></onexit>
+    </state>
+    <transition event="go" target="b">
+      <sce:action name="note" effect="notice"/>
+      <assign location="n" expr="n + 1"/>
+      <sce:action name="mark" effect="notice"/>
+    </transition>
+  </state>
+  <final id="b">
+    <onentry><sce:action name="arrive" effect="notice"/></onentry>
+  </final>
+</scxml>

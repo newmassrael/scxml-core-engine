@@ -2553,10 +2553,11 @@ outputs = [
 ]
 
 # The models of three W3C documents over Appendix D (docs/adr/0115, D7), each its module, its flat
-# module and its timed module (D15), which the step writes beside the modules of docs/formal
-# written by hand, and the JANI model of one of them (docs/adr/0119, D2): its outputs name the
-# files it writes, and its inputs the generator's block and the documents' directories of
-# resources/.
+# module, the assumptions module the flat module extends (docs/adr/0156, D4) and its timed module
+# (D15), which the step writes beside the modules of docs/formal written by hand, the JANI model of
+# one of them (docs/adr/0119, D2), and the model of the document whose runs are judged as seen from
+# outside (docs/adr/0190, D9): its outputs name the files, and its inputs the generator's block,
+# the documents' directories of resources/ and docs/formal/documents.
 [actions.regen-formal-models]
 run = 'scripts/regen_all_committed_trees.sh formal-models'
 inputs = [
@@ -2615,6 +2616,7 @@ inputs = [
     "resources/388/**",
     "resources/570/**",
     "resources/403/**",
+    "docs/formal/documents/**",
 ]
 outputs = [
     "docs/formal/W3CTest388.tla",
@@ -2630,6 +2632,9 @@ outputs = [
     "docs/formal/W3CTest403cFlat.tla",
     "docs/formal/W3CTest403cTimed.tla",
     "docs/formal/W3CTest403cAssumptions.tla",
+    "docs/formal/ObservedCalls.tla",
+    "docs/formal/ObservedCallsFlat.tla",
+    "docs/formal/ObservedCallsAssumptions.tla",
 ]
 
 # THE CBOR PIN (docs/adr/0101, Landing order step 0 and section 8.3), the one action that is no step

@@ -433,6 +433,16 @@ FORMAL_MODELS=(
     "W3CTest403c resources/403/test403c.scxml 1 1"
 )
 
+# The models of the documents of docs/formal/documents, written as a W3C
+# document's are but with no verdict of the corpus, and with the events each
+# takes from outside in its table of names (`--outside`, the fields after the
+# slots): their runs are judged as seen from outside, by what a host sees of
+# them (docs/adr/0190, D9). observed_calls.scxml raises nothing and sends
+# nothing, so one slot holds each queue, as the W3C documents' do.
+FORMAL_SEEN_MODELS=(
+    "ObservedCalls docs/formal/documents/observed_calls.scxml 1 1 go"
+)
+
 # The second encoding of one of them, the JANI model Storm reads, written by
 # `sce-codegen model --jani` from the same tables (docs/adr/0119, D2), in the
 # environment its configuration gives the module (nothing from outside, as
@@ -445,6 +455,43 @@ FORMAL_JANI=(
     "W3CTest403c resources/403/test403c.scxml 1 1"
 )
 
+# Write the module of DOCUMENT as MODULE into docs/formal, its flat module and
+# the assumptions module the flat module extends (docs/adr/0156, D4),
+# its queues held in QUEUE_SLOTS and its delayed sends in DELAYED_SLOTS, each
+# with the flags of `sce-codegen model` that follow. Each is written into a
+# file outside the tree first: a refused document leaves the committed module
+# as it was rather than an empty one.
+write_formal_model() {
+    local module="$1" document="$2" queue_slots="$3" delayed_slots="$4"
+    shift 4
+    local suffix
+    for suffix in "" Flat Assumptions; do
+        write_formal_module "$suffix" "$module" "$document" "$queue_slots" \
+            "$delayed_slots" "$@" || return 1
+    done
+}
+
+# One module of a document's model: the module, or with a suffix (Flat,
+# Assumptions, Timed) the module `sce-codegen model` writes with the flag of
+# that name, as write_formal_model writes each.
+write_formal_module() {
+    local suffix="$1" module="$2" document="$3" queue_slots="$4" delayed_slots="$5"
+    shift 5
+    local flag="" written
+    if [ -n "$suffix" ]; then
+        flag="--$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]')"
+    fi
+    written="$(mktemp)"
+    if ! "$CODEGEN" model "$document" --module "$module" "$@" ${flag:+"$flag"} \
+        --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
+        rm -f "$written"
+        echo "regen_all_committed_trees.sh: sce-codegen model ${flag:+$flag }refused $document" >&2
+        return 1
+    fi
+    cp "$written" "docs/formal/${module}${suffix}.tla"
+    rm -f "$written"
+}
+
 step_formal_models() {
     require_codegen
 
@@ -452,44 +499,23 @@ step_formal_models() {
     local entry module document queue_slots delayed_slots written
     for entry in "${FORMAL_MODELS[@]}"; do
         read -r module document queue_slots delayed_slots <<<"$entry"
-        # Into a file outside the tree first: a refused document leaves the
-        # committed module as it was rather than an empty one.
-        written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict \
-            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
-            rm -f "$written"
-            echo "regen_all_committed_trees.sh: sce-codegen model refused $document" >&2
-            return 1
-        fi
-        cp "$written" "docs/formal/$module.tla"
-        rm -f "$written"
-        written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --flat \
-            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
-            rm -f "$written"
-            echo "regen_all_committed_trees.sh: sce-codegen model --flat refused $document" >&2
-            return 1
-        fi
-        cp "$written" "docs/formal/${module}Flat.tla"
-        rm -f "$written"
-        written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --assumptions \
-            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
-            rm -f "$written"
-            echo "regen_all_committed_trees.sh: sce-codegen model --assumptions refused $document" >&2
-            return 1
-        fi
-        cp "$written" "docs/formal/${module}Assumptions.tla"
-        rm -f "$written"
-        written="$(mktemp)"
-        if ! "$CODEGEN" model "$document" --module "$module" --w3c-verdict --timed \
-            --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
-            rm -f "$written"
-            echo "regen_all_committed_trees.sh: sce-codegen model --timed refused $document" >&2
-            return 1
-        fi
-        cp "$written" "docs/formal/${module}Timed.tla"
-        rm -f "$written"
+        write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
+            --w3c-verdict || return 1
+        write_formal_module Timed "$module" "$document" "$queue_slots" "$delayed_slots" \
+            --w3c-verdict || return 1
+    done
+
+    stage "Models of the documents whose runs are judged as seen from outside"
+    local outside event
+    local -a flags
+    for entry in "${FORMAL_SEEN_MODELS[@]}"; do
+        read -r module document queue_slots delayed_slots outside <<<"$entry"
+        flags=()
+        for event in $outside; do
+            flags+=(--outside "$event")
+        done
+        write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
+            "${flags[@]}" || return 1
     done
 
     stage "The JANI models of documents over Appendix D"
