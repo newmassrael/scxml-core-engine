@@ -418,7 +418,10 @@ fn slots(events: &[Event], capacity: usize, queue: &str) -> Result<Value, String
 /// (docs/adr/0156, D17): their count, that they were never more than the
 /// capacity, and a slot a send pending, past the count the one of the event
 /// of no name, of no id and of the mark 0; or why the module holds no such
-/// state.
+/// state. Every send is due onto the external queue: the second encoding
+/// reads no document of a typed datamodel, and only such a document's
+/// `<send>` is made to `#_internal` (`document_model::write` refuses the
+/// target of any other).
 fn pending_slots(pending: &[Pending], capacity: usize) -> Result<Value, String> {
     if pending.len() > capacity {
         return Err(format!(
@@ -444,11 +447,13 @@ fn pending_slots(pending: &[Pending], capacity: usize) -> Result<Value, String> 
                 }),
             ),
             ("mark", Value::Int(i64::from(send.mark))),
+            ("internal", Value::Bool(false)),
         ]),
         None => Value::record([
             ("event", document_model::event_state("")),
             ("id", absent()),
             ("mark", Value::Int(0)),
+            ("internal", Value::Bool(false)),
         ]),
     };
     let mut fields = BTreeMap::new();
@@ -1605,7 +1610,7 @@ mod tests {
             fields.extend((1..=sce_rust_runtime::MAX_SCHEDULED_EVENTS).map(|k| {
                 format!(
                     "s{k} |-> [event |-> [Ev_ |-> \"U_OF_UNIT\"], \
-                     id |-> [Absent |-> \"U_OF_UNIT\"], mark |-> 0]"
+                     id |-> [Absent |-> \"U_OF_UNIT\"], mark |-> 0, internal |-> FALSE]"
                 )
             }));
             format!("[{}]", fields.join(", "))
@@ -1673,11 +1678,12 @@ mod tests {
     }
 
     /// docs/adr/0156, D17: the delayed sends read as the record of slots the
-    /// TLA+ module holds them as, each send its event, its id and its mark,
-    /// a slot past the count the event of no name, no id and the mark 0, and
-    /// more sends than the capacity as no state of the module. Turns red if a
-    /// send is read without its id or its mark, an id is read as other than
-    /// its code points, or sends past the capacity are cut to it.
+    /// TLA+ module holds them as, each send its event, its id, its mark and
+    /// the external queue it comes due onto, a slot past the count the event
+    /// of no name, no id and the mark 0, and more sends than the capacity as
+    /// no state of the module. Turns red if a send is read without its id,
+    /// its mark or its queue, an id is read as other than its code points,
+    /// or sends past the capacity are cut to it.
     #[test]
     fn a_send_pending_reads_as_its_event_its_id_and_its_mark() {
         let parse = |text: &str| super::super::tla_value::parse_value(text).expect("a value");
@@ -1706,6 +1712,7 @@ mod tests {
             Some(&parse("[Present |-> <<97, 98>>]"))
         );
         assert_eq!(slot("s1").field("mark"), Some(&Value::Int(2)));
+        assert_eq!(slot("s1").field("internal"), Some(&Value::Bool(false)));
         assert_eq!(
             slot("s2").field("event"),
             Some(&document_model::event_state("tock"))
@@ -1724,6 +1731,7 @@ mod tests {
             Some(&parse("[Absent |-> \"U_OF_UNIT\"]"))
         );
         assert_eq!(slot("s3").field("mark"), Some(&Value::Int(0)));
+        assert_eq!(slot("s3").field("internal"), Some(&Value::Bool(false)));
         assert_eq!(held.field("s4"), None);
         assert_eq!(
             pending_slots(&sends, 1),

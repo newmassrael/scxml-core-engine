@@ -1918,11 +1918,12 @@ impl QueueKind {
     }
 
     /// What a slot past the count holds: the event of no name, or a send
-    /// pending of it, of no id and of the mark no send pending holds.
+    /// pending of it, of no id, of the mark no send pending holds and due
+    /// onto the external queue.
     fn none(&self) -> String {
         let event = format!("{DOCUMENT_PREFIX}NoEvent");
         if self.element == PENDING {
-            format!("[event |-> {event}, id |-> Absent, mark |-> 0]")
+            format!("[event |-> {event}, id |-> Absent, mark |-> 0, internal |-> FALSE]")
         } else {
             event
         }
@@ -2352,17 +2353,23 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* AppendixD.tla's Due, of a place i the delayed sends hold.
+\* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
+\* the internal queue, between macrosteps, where the send was made to it,
+\* else onto the external queue.
 \* @type: Int => Bool;
 Due(i) ==
-    /\ phase = "loop"
-    /\ i <= delayed.len
-    /\ ArriveSettled => Settled
-    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i).event>>)
-    /\ delayed' = DelayedRemove(delayed, i)
-    /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
-                   phase, arrived, outcome>>
+    LET du_send == DelayedAt(delayed, i)
+    IN  /\ phase = "loop"
+        /\ i <= delayed.len
+        /\ ArriveSettled => Settled
+        /\ du_send.internal => MacrostepDone(Machine)
+        /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
+                            ELSE internalQueue
+        /\ externalQueue' = IF du_send.internal THEN externalQueue
+                            ELSE QueueCat(externalQueue, <<du_send.event>>)
+        /\ delayed' = DelayedRemove(delayed, i)
+        /\ told' = NoTold
+        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -2863,7 +2870,7 @@ mod tests {
                  [len |-> Len(s),\n     \
                  over |-> q.over \\/ peak > DelayedCapacity,\n     \
                  s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, \
-                 mark |-> 0]]"
+                 mark |-> 0, internal |-> FALSE]]"
             ),
             "{flat}"
         );
@@ -2918,10 +2925,13 @@ mod tests {
                 "Arrive(e)",
                 "externalQueue' = QueueCat(externalQueue, <<e>>)",
             ),
+            ("Due(i)", "du_send.internal => MacrostepDone(Machine)"),
             (
                 "Due(i)",
-                "externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i).event>>)",
+                "internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, \
+                 <<du_send.event>>)",
             ),
+            ("Due(i)", "ELSE QueueCat(externalQueue, <<du_send.event>>)"),
         ] {
             assert!(definition(&flat, step).contains(put), "{put} in\n{flat}");
         }

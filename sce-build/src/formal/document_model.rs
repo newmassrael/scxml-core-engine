@@ -1806,8 +1806,11 @@ struct Branch<'a> {
 /// The queue a `<send>` puts its event on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Queue {
-    /// `#_internal`, the internal queue.
+    /// `#_internal`, the internal queue, at once.
     Internal,
+    /// `#_internal`, the internal queue, after a delay: pending under its id
+    /// as a send to the external queue is, and due onto the internal queue.
+    InternalLater,
     /// The session's own external queue, at once.
     External,
     /// The session's own external queue, after a delay.
@@ -1819,18 +1822,25 @@ impl Queue {
     fn operator(self) -> &'static str {
         match self {
             Queue::Internal => "Raised",
+            Queue::InternalLater => "RaisedLater",
             Queue::External => "Sent",
             Queue::Later => "SentLater",
         }
     }
 
+    /// Whether a send waits for its delay before its event is on it.
+    fn delayed(self) -> bool {
+        matches!(self, Queue::InternalLater | Queue::Later)
+    }
+
     /// The effect of putting `event` on it over the datamodel `d`: a send
-    /// with the delay `delay`, a text, made under `id` (Effects.tla's
-    /// `SentLater`).
+    /// with the delay `delay`, a text, made under `id` where it waits
+    /// (Effects.tla's `SentLater` and `RaisedLater`).
     fn made(self, d: &str, event: &str, id: &str, delay: &str) -> String {
-        match self {
-            Queue::Later => format!("SentLater({d}, {event}, {id}, {delay})"),
-            Queue::Internal | Queue::External => format!("{}({d}, {event})", self.operator()),
+        if self.delayed() {
+            format!("{}({d}, {event}, {id}, {delay})", self.operator())
+        } else {
+            format!("{}({d}, {event})", self.operator())
         }
     }
 }
@@ -4151,8 +4161,8 @@ impl<'m> Writer<'m> {
         Some(format!("Raised({d}, {event})"))
     }
 
-    /// A `<send>` to the session's own external queue, at once or after a
-    /// delay, or to `#_internal`, its `<param>`s and its `namelist` the
+    /// A `<send>` to the session's own external queue or to `#_internal`, at
+    /// once or after a delay, its `<param>`s and its `namelist` the
     /// event's data: the record of the fields its schema declares, each the
     /// value of the pair of its name. A delayed send is made under its `id`,
     /// under the id the machine generates for its `idlocation`, or under none
@@ -4164,12 +4174,9 @@ impl<'m> Writer<'m> {
         trigger: Option<&str>,
         d: &str,
     ) -> Option<String> {
-        let mut refused = untranslated_send_parts(action, true);
+        let refused = untranslated_send_parts(action, true);
         let internal = action.target.trim() == INTERNAL_TARGET;
         let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
-        if internal && delayed {
-            refused.push("a delay to the internal queue");
-        }
         if !refused.is_empty() {
             for part in refused {
                 self.refuse(place, Construct::Send(part));
@@ -4177,7 +4184,8 @@ impl<'m> Writer<'m> {
             return None;
         }
         let queue = match (internal, delayed) {
-            (true, _) => Queue::Internal,
+            (true, false) => Queue::Internal,
+            (true, true) => Queue::InternalLater,
             (false, true) => Queue::Later,
             (false, false) => Queue::External,
         };
@@ -4377,7 +4385,7 @@ impl<'m> Writer<'m> {
         d: &str,
         queue: Queue,
     ) -> Option<DelayRead> {
-        if queue != Queue::Later {
+        if !queue.delayed() {
             return Some(DelayRead::Now);
         }
         let text = action.delayexpr.trim();
@@ -7988,23 +7996,40 @@ mod tests {
     }
 
     /// docs/adr/0156, D17: every delayed send of the fixtures, its id written
-    /// or generated, and every `<cancel>`, by a literal id or by the one a
-    /// `sendidexpr` computes, has its model; the one refusal left is a delay
-    /// to the internal queue. A generated id is the least free one under a
-    /// prefix no text of the document begins with, past the sends pending and
-    /// those the block made before it. Turns red if a `delayexpr`, an
-    /// `idlocation` or a `<cancel>` is refused again, a delay to the internal
-    /// queue is let through, or a generated id is chosen without the sends the
-    /// block made before it.
+    /// or generated, to the external queue or to the internal one, and every
+    /// `<cancel>`, by a literal id or by the one a `sendidexpr` computes, has
+    /// its model. A delayed send to `#_internal` is a `RaisedLater`, pending
+    /// under its id as a `SentLater` is and due onto the internal queue. A
+    /// generated id is the least free one under a prefix no text of the
+    /// document begins with, past the sends pending and those the block made
+    /// before it. Turns red if a `delayexpr`, an `idlocation`, a `<cancel>` or
+    /// a delay to the internal queue is refused again, such a delay is written
+    /// as a send to the external queue or as a raise at once, or a generated
+    /// id is chosen without the sends the block made before it.
     #[test]
     fn delayed_sends_their_ids_and_their_cancels_have_their_model() {
-        assert_eq!(
-            refused(&static_file("static_timers.scxml"), Options::default()),
-            [format!(
-                "the <onentry> of state `waiting`: {}",
-                Construct::Send("a delay to the internal queue")
-            )]
+        let timers = both(&static_file("static_timers.scxml"));
+        let inner = "Variant(\"Ev_inner\", UNIT), Absent, <<49, 115>>)";
+        let at = timers
+            .find(inner)
+            .unwrap_or_else(|| panic!("missing {inner:?} in\n{timers}"));
+        assert!(
+            timers[..at]
+                .rsplit(": ")
+                .next()
+                .is_some_and(|made| made.starts_with("RaisedLater(")),
+            "the delayed send to #_internal is no RaisedLater in\n{timers}"
         );
+        for expected in [
+            "Variant(\"Ev_timeout\", UNIT), Present(<<116, 105, 109, 101, 114>>), \
+             <<53, 115>>)",
+            "Variant(\"Ev_beat\", UNIT), Absent, <<50, 115>>)",
+        ] {
+            assert!(
+                timers.contains(expected),
+                "missing {expected:?} in\n{timers}"
+            );
+        }
         let ids = both(&static_file("static_send_idlocation.scxml"));
         for expected in [
             "DocIdPrefix == <<95, 115, 99, 101, 95>>",
