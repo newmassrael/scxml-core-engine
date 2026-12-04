@@ -2,7 +2,7 @@
 <!-- docs/adr/0156, D17: a delayed send to the internal queue that a cancel
      removed never comes (ITIM-1), and one that waits comes onto the internal
      queue, ahead of an event on the external one (ITIM-2), and may come
-     after it too (ITIM-3). -->
+     after it too (ITIM-3), from every state the machine reaches. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="properties" name="internal_timer_properties">

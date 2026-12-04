@@ -4,7 +4,8 @@
      external queue first, and `tock` comes due behind it, so `tick` is
      always taken first and `early` is never entered: what the model of
      internal_timer.scxml would judge if it put a delayed send to the
-     internal queue on the external one. -->
+     internal queue on the external one. `early` and `late` go back to
+     `arming` as they do there. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="internal_timer_external" initial="arming">
   <datamodel>
@@ -27,7 +28,14 @@
     <transition event="tock" target="late"/>
     <transition event="ghost" target="haunted"/>
   </state>
-  <final id="early"/>
-  <final id="late"/>
+  <state id="early">
+    <transition event="tick" target="arming"/>
+  </state>
+  <state id="late">
+    <onentry>
+      <send event="again"/>
+    </onentry>
+    <transition event="again" target="arming"/>
+  </state>
   <final id="haunted"/>
 </scxml>

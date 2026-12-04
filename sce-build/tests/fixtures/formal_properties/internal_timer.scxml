@@ -6,7 +6,10 @@
      `haunted` is never entered. `tock` waits under its id and comes due
      onto the internal queue between macrosteps, where it is taken before
      `tick`, which waits on the external queue, if it comes before `tick`
-     is taken: so `early` can be entered, and `late` too.
+     is taken: so `early` can be entered, and `late` too. Each of them goes
+     back to `arming` on the next event from the external queue (`early`
+     takes the `tick` it overtook, `late` an `again` it sends), so the machine never ends and either outcome can be
+     reached again from wherever it is: what `<sce:possible>` (AG EF) asks.
      internal_timer_external.scxml is the same machine with `tock` sent to
      the external queue, behind `tick`, where `early` cannot be. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -31,7 +34,14 @@
     <transition event="tock" target="late"/>
     <transition event="ghost" target="haunted"/>
   </state>
-  <final id="early"/>
-  <final id="late"/>
+  <state id="early">
+    <transition event="tick" target="arming"/>
+  </state>
+  <state id="late">
+    <onentry>
+      <send event="again"/>
+    </onentry>
+    <transition event="again" target="arming"/>
+  </state>
   <final id="haunted"/>
 </scxml>
