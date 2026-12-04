@@ -251,9 +251,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[
             ("read", 1),
             ("unshown", 1),
-            // `declared` also reads each model's module for the events from outside it the
-            // manifest states.
-            ("declared", 3),
+            ("declared", 2),
             ("files_with", 2),
             ("check", 1),
         ],
@@ -295,10 +293,46 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/formal/quantities.rs",
         Why::Operator,
-        // `declared` also reads a model's module for the events from outside it a declaration
-        // states.
-        &[("runs_of", 1), ("declared", 5), ("check", 1)],
+        &[("runs_of", 1), ("declared", 4), ("check", 1)],
     ),
+    // The module a models, quantities or traces manifest declares beside it, and each module it
+    // extends there, read for the events from outside it a declaration states: the one reader
+    // those judges share.
+    (
+        "src/formal/outside.rs",
+        Why::Operator,
+        &[("module_text", 1)],
+    ),
+    // The modules and configurations of the symbolic runs a models manifest declares beside it
+    // (docs/adr/0156, D17).
+    ("src/formal/symbolic.rs", Why::Operator, &[("declared", 4)]),
+    // The deployments and the schedules the operator names on the command line
+    // (`formal schedules`).
+    ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
+    // The seams manifest the operator names (docs/adr/0170, D6), and what it declares in the
+    // operator's work tree: the statecharts and seam documents it names, each implementation's
+    // crate and the file of its body.
+    (
+        "src/formal/seams.rs",
+        Why::Operator,
+        &[("read_manifest", 1), ("declared", 4), ("implementation", 1)],
+    ),
+    // The work tree a seams manifest is read in: the seam documents among the files git tracks
+    // (`--list`), the entries linked into the copy an implementation is judged in, and the files
+    // cargo says a crate is built from with the work tree's lock, hashed into the key its
+    // discharge is kept under.
+    (
+        "src/formal/seams.rs",
+        Why::Repository,
+        &[
+            ("seam_documents", 1),
+            ("stage", 1),
+            ("link", 1),
+            ("built_from", 2),
+        ],
+    ),
+    // The `cargo-kani` beside the pinned Kani the toolchain admitted.
+    ("src/formal/kani.rs", Why::Installation, &[("admitted", 1)]),
     // The state space Storm exported into the judge's own scratch (ADR 0119, D4.1).
     ("src/formal/storm.rs", Why::Operator, &[("build", 1)]),
     // The recorded runs of each lane beside the scenarios the operator names (D15).
@@ -344,7 +378,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("admitted_tlaps", 1),
             ("admitted_kani", 3),
             ("admitted_cbmc", 1),
-            ("admitted_apalache_modules", 1),
+            // Whether each module of the library the pinned Apalache carries is in its
+            // directory of standard modules.
+            ("missing_library", 1),
             // Whether the tool is there already; the installer it runs otherwise is a
             // script of its own, which this scan does not read.
             ("install_tlc", 1),
@@ -363,12 +399,15 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("descriptor_is_open", 1)],
     ),
     // The traces manifest the operator names, the recorded runs and the models it declares
-    // beside it.
+    // beside it, and the module and configurations of a symbolic run it declares.
     (
         "src/formal/traces.rs",
         Why::Operator,
-        &[("declared", 3), ("check", 3)],
+        &[("declared", 3), ("check", 4), ("symbolic_problems", 3)],
     ),
+    // The file `generate --timings` names, which the run appends its report to: the operator
+    // chose it, and a timing is never written into the output tree.
+    ("src/timings.rs", Why::Operator, &[("drop", 1)]),
     // The command-line program: what it is given to read, what it writes, and where it is run.
     (
         "src/cli/mod.rs",
