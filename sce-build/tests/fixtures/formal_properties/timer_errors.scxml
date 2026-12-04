@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a delay and an id that fail to compute. `scale`
+     times three passes a uint8, so the delay of `early` fails: the send
+     raises error.execution and sends nothing, and `wrong` is never entered.
+     In `keeping`, `kept` is sent under the id `k`, and the cancel whose
+     id fails raises error.execution and removes nothing, so `kept` comes
+     due and `done` is entered. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="timer_errors" initial="arming">
+  <datamodel>
+    <data id="scale" sce:type="uint8" expr="100"/>
+  </datamodel>
+  <state id="arming">
+    <onentry>
+      <send event="early" delayexpr="(scale * 3) &gt; 1 ? '1s' : '2s'"/>
+    </onentry>
+    <transition event="early" target="wrong"/>
+    <transition event="error.execution" target="keeping"/>
+  </state>
+  <state id="keeping">
+    <onentry>
+      <send event="kept" id="k" delay="1s"/>
+      <cancel sendidexpr="(scale * 3) &gt; 1 ? 'k' : 'j'"/>
+    </onentry>
+    <transition event="kept" target="done"/>
+    <transition event="error.execution" type="internal"/>
+  </state>
+  <final id="wrong"/>
+  <final id="done"/>
+</scxml>

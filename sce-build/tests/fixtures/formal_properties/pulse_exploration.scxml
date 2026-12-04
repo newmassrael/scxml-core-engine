@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the keep-alive searched with one `start` from
+     outside: the keep-alive armed again and again, the deadline beside it,
+     each send pending coming due in any order. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="pulse_exploration">
+  <sce:machine src="pulse.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="start"/>
+  </sce:outside>
+</scxml>

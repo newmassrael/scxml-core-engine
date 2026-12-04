@@ -300,6 +300,16 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "SHAPES-1 (<sce:always>): holds within: the most events from outside (4) reached" \
         "SHAPES-2 (<sce:always>): holds within: the most events from outside (4) reached" \
         "every property holds as judged"
+    judge_properties pulse_properties.scxml pulse_exploration.scxml 0 \
+        "every macrostep ends: holds within: the most events from outside (1) reached" \
+        "PULSE-1 (<sce:always>): holds within: the most events from outside (1) reached" \
+        "PULSE-2 (<sce:leads-to>): holds within: the most events from outside (1) reached" \
+        "every property holds as judged"
+    judge_properties timer_errors_properties.scxml timer_errors_exploration.scxml 0 \
+        "every macrostep ends: holds of the whole space" \
+        "TERR-1 (<sce:always>): holds of the whole space" \
+        "TERR-2 (<sce:possible>): holds of the whole space" \
+        "every property holds as judged"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a send and a cancel of its id in one block leave
+     nothing pending, so `ghost` never comes (PULSE-1); and the deadline
+     comes however often the keep-alive does, the environment fair to each
+     send pending by its mark (PULSE-2). Fair only to some send coming due,
+     it would let the keep-alive come again and again while the deadline is
+     passed over for ever. A machine left idle is not started, so PULSE-2
+     holds for its start. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="pulse_properties">
+  <sce:machine src="pulse.scxml"/>
+  <sce:guarantee>
+    <sce:always req="PULSE-1" cond="!In('haunted')"/>
+    <sce:leads-to req="PULSE-2" from="In('beating')" to="In('expired')"/>
+  </sce:guarantee>
+</scxml>

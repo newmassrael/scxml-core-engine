@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a delay that fails sends nothing (TERR-1), and a
+     cancel whose id fails removes nothing, so the send it would have named
+     still comes (TERR-2). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="timer_errors_properties">
+  <sce:machine src="timer_errors.scxml"/>
+  <sce:guarantee>
+    <sce:always req="TERR-1" cond="!In('wrong')"/>
+    <sce:possible req="TERR-2" cond="In('done')"/>
+  </sce:guarantee>
+</scxml>
