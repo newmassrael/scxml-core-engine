@@ -1329,6 +1329,8 @@
         {
           "config": "ObservedCalls.cfg",
           "expect": "holds",
+          "states": 5,
+          "depth": 5,
           "outside": [
             "go"
           ]
