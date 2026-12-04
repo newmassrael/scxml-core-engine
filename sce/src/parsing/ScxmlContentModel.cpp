@@ -348,6 +348,9 @@ std::vector<std::string> ScxmlContentModel::takenBy(std::string_view name) const
     return out;
 }
 
+// §scxml-3.2: a statechart's <scxml> and every element below it held to the
+// children the Recommendation admits for it, each element by the table of its
+// own section (scxml_content_model.json); what returns is each breach.
 std::vector<SemanticOutsideContentModel> outsideContentModel(const std::shared_ptr<IXMLElement> &root,
                                                              const PositionMap &positions) {
     std::vector<SemanticOutsideContentModel> out;
