@@ -38,6 +38,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # generator's Rust for each forge kind. Without the feature they compile to
 # nothing, and 89 lints in generated procedure, filter, timer, lookup and
 # validator code went unseen until a sweep with every feature found them.
-sce_gate_tested -- cargo clippy --workspace --all-targets \
-    --features cli,sce-rust-mesh/wss,sce-forge-conformance/alloc -- -D warnings \
-    || sce_gate_fail "cargo clippy --workspace --all-targets --features cli,sce-rust-mesh/wss,sce-forge-conformance/alloc"
+#
+# `sce-build/remote-cache` and `sce-build/ffi` once more: the fleet's action
+# cache client and the C-callable lowering are off by default, and on
+# 2026-12-04 a sweep with every feature found a `result_large_err` in the
+# cache client that had been there since the day it landed (2026-11-17).
+features=cli,sce-rust-mesh/wss,sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi
+sce_gate_tested -- cargo clippy --workspace --all-targets --features "$features" -- -D warnings \
+    || sce_gate_fail "cargo clippy --workspace --all-targets --features $features"
