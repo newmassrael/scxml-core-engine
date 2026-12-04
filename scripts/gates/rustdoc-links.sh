@@ -43,10 +43,13 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# `name<TAB>features<TAB>default<TAB>fewest<TAB>private` for every workspace
+# `name<US>features<US>default<US>fewest<US>private` for every workspace
 # library: how many features it declares besides `default`, the ones
 # `default` turns on and the fewest it builds with, each list
 # comma-separated, and 1 when it is documented with its private items.
+# The fields are split at the ASCII unit separator (US, 0x1f), not at a tab:
+# `read` folds a run of IFS whitespace into one split, so an empty list
+# between two tabs vanished and the fields after it moved one place left.
 libraries="$(cargo metadata --no-deps --format-version 1 | python3 -I -c '
 import json, sys
 metadata = json.load(sys.stdin)
@@ -60,7 +63,7 @@ for package in metadata["packages"]:
     sce = (package.get("metadata") or {}).get("sce") or {}
     fewest = sce.get("fewest-features", [])
     private = 1 if sce.get("document-private-items", False) else 0
-    print("%s\t%d\t%s\t%s\t%d" % (package["name"], len([f for f in features if f != "default"]),
+    print("%s\x1f%d\x1f%s\x1f%s\x1f%d" % (package["name"], len([f for f in features if f != "default"]),
                                    ",".join(sorted(features.get("default", []))), ",".join(sorted(fewest)),
                                    private))
 ')" || sce_gate_fail "cargo metadata did not list the workspace"
@@ -69,7 +72,7 @@ for package in metadata["packages"]:
 # The libraries documented with their private items leave the unified run,
 # which documents public items only, and take their own largest profile.
 exclude_args=()
-while IFS=$'\t' read -r name _ _ _ private; do
+while IFS=$'\x1f' read -r name _ _ _ private; do
     if (( private )); then
         exclude_args+=(--exclude "$name")
     fi
@@ -81,7 +84,7 @@ sce_gate_step "the workspace, its features unified"
 sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc --workspace "${exclude_args[@]}" --no-deps --lib --keep-going \
     || failed+=("the workspace, its features unified")
 
-while IFS=$'\t' read -r name features defaults fewest private; do
+while IFS=$'\x1f' read -r name features defaults fewest private; do
     private_args=()
     if (( private )); then
         private_args=(--document-private-items)
