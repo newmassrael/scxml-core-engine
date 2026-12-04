@@ -5,12 +5,13 @@
 (* fails does (docs/SCE_ACCEPTED_SUBSET.md section 2.15, "Integer          *)
 (* operations", "List variables"), written once for every document.        *)
 (*                                                                         *)
-(* An effect is the datamodel after the block, the events it raises, sends *)
-(* to the external queue and sends with a delay, the calls of the host it  *)
-(* makes, each in the order made, whether a failure ended it, and whether  *)
-(* it computed Beyond (Checked.tla), which withholds the step that runs    *)
-(* it. An effect carries the datamodel, never a list of writes, whose      *)
-(* places would mix types.                                                 *)
+(* An effect is the datamodel after the block, the events it raises and   *)
+(* sends to the external queue, its timers (each a send with a delay, with *)
+(* the id it is made under or none, or the cancel of every pending send   *)
+(* of an id), and the calls of the host it makes, each in the order made,  *)
+(* whether a failure ended it, and whether it computed Beyond              *)
+(* (Checked.tla), which withholds the step that runs it. An effect carries *)
+(* the datamodel, never a list of writes, whose places would mix types.    *)
 (*                                                                         *)
 (* An <assign>, a <log>, an <sce:append> or a host action whose expression *)
 (* fails does nothing; a condition that fails is false; error.execution is *)
@@ -20,10 +21,11 @@
 (*                                                                         *)
 (* Its types are the document's: the aliases $data, $event and $call,      *)
 (* which a module that extends or instantiates this one defines, as        *)
-(* AppendixD reads them. Apalache inlines an operator by substituting its  *)
-(* type variables, and operators that call one another with the same       *)
-(* variables loop that substitution, so no operator of this module but     *)
-(* Computed and ForEach takes one.                                         *)
+(* AppendixD reads them; and $timer and $pending, which this one defines   *)
+(* over $event. Apalache inlines an operator by substituting its type      *)
+(* variables, and operators that call one another with the same variables  *)
+(* loop that substitution, so no operator of this module but Computed and  *)
+(* ForEach takes one.                                                      *)
 (*                                                                         *)
 (* The part, a constant that is TRUE in what this module formalises, and   *)
 (* that a run of EffectsLaws takes out:                                    *)
@@ -36,67 +38,148 @@ CONSTANTS
     \* @type: Bool;
     FailureEndsBlock
 
+(*
+  A timer of a block: a send with a delay, its event and the id it is made
+  under (sendid, or the one generated for it) or none, or the cancel of
+  every pending send of an id. A send pending: its event and id, with the
+  mark that tells it apart from every other send pending (Timed).
+
+  @typeAlias: timer = Delay({event: $event, id: Absent(UNIT) | Present(Seq(Int))})
+                    | Cancel(Seq(Int));
+  @typeAlias: pending = {event: $event, id: Absent(UNIT) | Present(Seq(Int)), mark: Int};
+*)
+EffectsTypes == TRUE
+
 \* The effect of a block: d the datamodel after it, then what it raised,
-\* sent, sent with a delay and called, in the order made, neither ended by a
-\* failure nor cut.
-\* @type: ($data, Seq($event), Seq($event), Seq($event), Seq($call)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-Effect(data, raised, sent, later, calls) ==
-    [data |-> data, raise |-> raised, send |-> sent, delay |-> later, call |-> calls,
+\* sent, set and cancelled as timers, and called, in the order made, neither
+\* ended by a failure nor cut.
+\* @type: ($data, Seq($event), Seq($event), Seq($timer), Seq($call)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+Effect(data, raised, sent, timers, calls) ==
+    [data |-> data, raise |-> raised, send |-> sent, timers |-> timers, call |-> calls,
      ended |-> FALSE, cut |-> FALSE]
 
 \* A block that does nothing.
-\* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Unchanged(data) == Effect(data, <<>>, <<>>, <<>>, <<>>)
 
 \* A statement that failed: it does nothing but raise errors, the sequence
 \* the document declares for it (error.execution, or none), and ends the
 \* block.
-\* @type: ($data, Seq($event)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ($data, Seq($event)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Failed(data, errors) == [Effect(data, errors, <<>>, <<>>, <<>>) EXCEPT !.ended = TRUE]
 
 \* A statement that computed Beyond: the step that runs it is not taken.
-\* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Cut(data) == [Effect(data, <<>>, <<>>, <<>>, <<>>) EXCEPT !.cut = TRUE]
 
 \* The effect f of a statement after the effect e of the statements before
 \* it: f is S of the datamodel e leaves, and runs only where e neither ended
 \* nor was cut.
-\* @type: ({data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ({data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Then(e, S(_)) ==
     IF e.cut \/ (FailureEndsBlock /\ e.ended) THEN e
     ELSE LET f == S(e.data)
          IN [data |-> f.data, raise |-> e.raise \o f.raise, send |-> e.send \o f.send,
-             delay |-> e.delay \o f.delay, call |-> e.call \o f.call,
+             timers |-> e.timers \o f.timers, call |-> e.call \o f.call,
              ended |-> e.ended \/ f.ended, cut |-> f.cut]
 
 \* A statement whose expression answered r: OnOk of its value, the failure
 \* where it failed, the cut where it is Beyond.
-\* @type: ($data, Ok(a) | Fail(Str) | Beyond(UNIT), a => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}, Seq($event)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ($data, Ok(a) | Fail(Str) | Beyond(UNIT), a => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, Seq($event)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Computed(data, r, OnOk(_), errors) ==
     IF IsOk(r) THEN OnOk(ValueOf(r))
     ELSE IF IsFail(r) THEN Failed(data, errors)
     ELSE Cut(data)
 
 \* <raise>, and a <send> to the internal queue.
-\* @type: ($data, $event) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ($data, $event) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Raised(data, event) == Effect(data, <<event>>, <<>>, <<>>, <<>>)
 
-\* A <send> to the session's own external queue, with no delay and with one.
-\* @type: ($data, $event) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* A <send> to the session's own external queue with no delay.
+\* @type: ($data, $event) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Sent(data, event) == Effect(data, <<>>, <<event>>, <<>>, <<>>)
 
-\* @type: ($data, $event) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-SentLater(data, event) == Effect(data, <<>>, <<>>, <<event>>, <<>>)
+\* A <send> to the session's own external queue with a delay, made
+\* under the id id, or under none.
+\* @type: ($data, $event, Absent(UNIT) | Present(Seq(Int))) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+SentLater(data, event, id) ==
+    Effect(data, <<>>, <<>>, <<Variant("Delay", [event |-> event, id |-> id])>>, <<>>)
+
+\* A <cancel> of the id id.
+\* @type: ($data, Seq(Int)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+Cancelled(data, id) == Effect(data, <<>>, <<>>, <<Variant("Cancel", id)>>, <<>>)
 
 \* A call of the host, an output with no answer (docs/adr/0156, D17).
-\* @type: ($data, $call) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ($data, $call) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Called(data, call) == Effect(data, <<>>, <<>>, <<>>, <<call>>)
+
+\* The least mark no send of armed, the sends pending when the step began,
+\* and none of now, the sends pending at this point of it, holds, counting
+\* from 1. Marks are told apart within the step and across it, so a mark a
+\* send holds in two states in a row is that send's alone: a send cancelled
+\* and made again in one step gets a mark of its own (docs/adr/0156, D17,
+\* the fairness of each send pending). Each pass moves past one mark held,
+\* so as many passes as sends reach the least one free.
+\* @type: (Seq($pending), Seq($pending)) => Int;
+FreeMark(armed, now) ==
+    LET held == armed \o now
+        \* @type: (Int, $pending) => Int;
+        Past(n, p) == IF \E i \in DOMAIN held : held[i].mark = n THEN n + 1 ELSE n
+    IN ApaFoldSeqLeft(Past, 1, held)
+
+\* The sends pending after the timers of a block ran, in the order set, on
+\* the sends pending before it: a Delay appends its send under FreeMark of
+\* armed and of the sends pending at that point; a Cancel removes every
+\* send pending of its id, and of an id no send holds removes none.
+\* @type: (Seq($pending), Seq($timer), Seq($pending)) => Seq($pending);
+Timed(pending, timers, armed) ==
+    LET \* @type: (Seq($pending), $timer) => Seq($pending);
+        RunTimer(now, t) ==
+            IF VariantTag(t) = "Delay"
+            THEN LET made == VariantGetUnsafe("Delay", t)
+                 IN Append(now, [event |-> made.event, id |-> made.id,
+                                 mark |-> FreeMark(armed, now)])
+            ELSE LET gone == Variant("Present", VariantGetUnsafe("Cancel", t))
+                     \* @type: (Seq($pending), $pending) => Seq($pending);
+                     Keep(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
+                 IN ApaFoldSeqLeft(Keep, <<>>, now)
+    IN ApaFoldSeqLeft(RunTimer, pending, timers)
+
+\* The id the machine gives a send that names none of its own and has an
+\* idlocation: prefix, which no text the document writes begins with,
+\* followed by the digits of the least n from 1 that no send of pending
+\* (pending when the block began), no Delay of timers (set by the block
+\* before this send) and no text of places (each the document holds) is
+\* the id of, or holds. Each pass moves past one id held, so as many passes
+\* as there are sends, timers and places reach the least one free: an id
+\* is unique among those that can be told apart, and taken again once
+\* nothing holds it (docs/adr/0156, D17).
+\* @type: (Seq(Int), Seq($pending), Seq($timer), Seq(Seq(Int))) => Seq(Int);
+FreshId(prefix, pending, timers, places) ==
+    LET \* @type: Int => Bool;
+        Taken(n) ==
+            LET id == prefix \o DecimalText(n)
+                some == Variant("Present", id)
+            IN \/ \E i \in DOMAIN pending : pending[i].id = some
+               \/ \E i \in DOMAIN timers :
+                      VariantTag(timers[i]) = "Delay" /\ VariantGetUnsafe("Delay", timers[i]).id = some
+               \/ \E i \in DOMAIN places : places[i] = id
+        \* @type: (Int, $pending) => Int;
+        PastPending(n, p) == IF Taken(n) THEN n + 1 ELSE n
+        \* @type: (Int, $timer) => Int;
+        PastTimer(n, t) == IF Taken(n) THEN n + 1 ELSE n
+        \* @type: (Int, Seq(Int)) => Int;
+        PastPlace(n, t) == IF Taken(n) THEN n + 1 ELSE n
+        free == ApaFoldSeqLeft(PastPlace,
+                               ApaFoldSeqLeft(PastTimer, ApaFoldSeqLeft(PastPending, 1, pending), timers),
+                               places)
+    IN prefix \o DecimalText(free)
 
 \* <if>, <elseif> and <else> as one condition and its two branches: a
 \* condition that fails ends the block at the element that raised.
-\* @type: ($data, Ok(Bool) | Fail(Str) | Beyond(UNIT), $data => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}, Seq($event)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ($data, Ok(Bool) | Fail(Str) | Beyond(UNIT), $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, Seq($event)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Branched(data, cond, Yes(_), No(_), errors) ==
-    LET \* @type: Bool => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+    LET \* @type: Bool => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
         Chosen(holds) == IF holds THEN Yes(data) ELSE No(data)
     IN Computed(data, cond, Chosen, errors)
 
@@ -104,11 +187,11 @@ Branched(data, cond, Yes(_), No(_), errors) ==
 \* the copy the loop began with holds them: a fold whose each pass is the
 \* body of the datamodel the pass before left, the item and its index from
 \* 0, composed onto the passes before it.
-\* @type: ($data, Seq(i), ($data, i, Int) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+\* @type: ($data, Seq(i), ($data, i, Int) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 ForEach(data, items, Body(_, _, _)) ==
-    LET \* @type: ({effect: {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}, index: Int}, i) => {effect: {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool}, index: Int};
+    LET \* @type: ({effect: {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, index: Int}, i) => {effect: {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, index: Int};
         PassItem(acc, item) ==
-            LET \* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+            LET \* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
                 BodyOfItem(d0) == Body(d0, item, acc.index)
             IN [effect |-> Then(acc.effect, BodyOfItem), index |-> acc.index + 1]
     IN ApaFoldSeqLeft(PassItem, [effect |-> Unchanged(data), index |-> 0], items).effect

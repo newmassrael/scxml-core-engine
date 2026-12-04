@@ -258,6 +258,17 @@ IsDurationRead(t, unitNamed) ==
 \* @type: Seq(Int) => Bool;
 IsDuration(t) == IsDurationRead(t, TRUE)
 
+\* The decimal digits of the natural number n, at most ten of them, as the
+\* code points of a text: what a generated send id ends with
+\* (Effects.tla's FreshId).
+\* @type: Int => Seq(Int);
+DecimalText(n) ==
+    LET \* @type: ({rest: Int, text: Seq(Int)}, Int) => {rest: Int, text: Seq(Int)};
+        Digit(acc, i) ==
+            IF acc.rest = 0 /\ i > 1 THEN acc
+            ELSE [rest |-> acc.rest \div 10, text |-> <<48 + acc.rest % 10>> \o acc.text]
+    IN Repeat(Digit, 10, [rest |-> n, text |-> <<>>]).text
+
 \* The predicate of a byte string bytes[n].
 \* @type: (Seq(Int), Int) => Bool;
 IsBytes(b, n) == (\A i \in DOMAIN b : 0 <= b[i] /\ b[i] <= 255) /\ Len(b) <= n

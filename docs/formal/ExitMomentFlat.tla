@@ -36,8 +36,9 @@ DocTypes == TRUE
 
 (*
   @typeAlias: fmachine = {conf: Str -> Bool, hist: Str -> (Str -> Bool), data: $data,
-                          intq: Seq($event), extq: Seq($event), delayed: Seq($event),
-                          event: $event, phase: Str, calls: Seq($call), cut: Bool};
+                          intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
+                          armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
+                          cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -93,7 +94,7 @@ VARIABLES
     internalQueue,
     \* @type: Seq($event);
     externalQueue,
-    \* @type: Seq($event);
+    \* @type: Seq($pending);
     delayed,
     \* @type: $event;
     currentEvent,
@@ -198,8 +199,8 @@ DocGuard(cond, data, event, conf) == Holds(FALSE)
 \* The <onexit> of p reads In('c') in the configuration it is handed, as the
 \* characteristic function of the states active, and _event.data.n in the
 \* event it is handed, as they are when it runs.
-\* @type: (Str, $data, $event, Str -> Bool) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-DocExecute(block, data, event, conf) ==
+\* @type: (Str, $data, $event, Str -> Bool, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+DocExecute(block, data, event, conf, pending) ==
     CASE block = "onentry p" -> Raised(data, Variant("Ev_go", [n |-> 7]))
       [] block = "onexit c" -> Unchanged([data EXCEPT !.wrote = 1])
       [] block = "onexit p" ->
@@ -222,7 +223,8 @@ DescendantPairs == {<<"c", "p">>}
 \* @type: $fmachine;
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase, calls |-> <<>>, cut |-> FALSE]
+            armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
+            cut |-> FALSE]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -232,7 +234,7 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 Unstarted == [conf |-> [s \in FlatStates |-> FALSE],
               hist |-> [h \in FlatHistories |-> [s \in FlatStates |-> FALSE]],
               data |-> DocData0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
-              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
+              armed |-> <<>>, event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* @type: $fmachine => $fmachine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
@@ -240,9 +242,10 @@ Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 \* AppendixD.tla's RunBlock, of a block the document writes.
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
-    LET blockEffect == DocExecute(b, m.data, m.event, m.conf)
+    LET blockEffect == DocExecute(b, m.data, m.event, m.conf, m.delayed)
     IN  [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
-                  !.extq = @ \o blockEffect.send, !.delayed = @ \o blockEffect.delay,
+                  !.extq = @ \o blockEffect.send,
+                  !.delayed = Timed(@, blockEffect.timers, m.armed),
                   !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 \* AppendixD.tla's SelectEventlessTransitions.
@@ -478,7 +481,7 @@ Stop ==
 Due(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
-    /\ externalQueue' = Append(externalQueue, delayed[i])
+    /\ externalQueue' = Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
