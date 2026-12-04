@@ -15,7 +15,7 @@
 //! seam has no abstract state, so the abstraction holds the invariant alone,
 //! true, and is compiled for the proof alone.
 
-use crate::generated::sender::{Sender, SenderBytes64, SenderWorld};
+use crate::generated::sender::{Sender, SenderBytesFrameMax, SenderWorld};
 use crate::generated::tx_result::TxResult;
 
 /// A sender that relays its frame to the link below: sent when the link
@@ -24,7 +24,7 @@ use crate::generated::tx_result::TxResult;
 pub struct RelaySender;
 
 impl<W: SenderWorld> Sender<W> for RelaySender {
-    fn send(&mut self, world: &mut W, frame: &SenderBytes64) -> TxResult {
+    fn send(&mut self, world: &mut W, frame: &SenderBytesFrameMax) -> TxResult {
         match world.link().tx(frame) {
             Ok(TxResult::Sent) => TxResult::Sent,
             _ => TxResult::Dropped,

@@ -58,7 +58,9 @@ use link_modules::link_events_pooled::{
 use link_modules::link_events_query::LinkEventsQuery;
 use link_modules::link_events_tx_pool::{LinkEventsTxPool, SLOT_COUNT};
 use sce_link_runtime::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, BLOCKING_TRIES};
-use sce_link_runtime::{Driver, Link, LinkError, LinkTxBytes64, LinkTxWorld, RxFrame, TxResult};
+use sce_link_runtime::{
+    Driver, Link, LinkError, LinkTxBytesFrameMax, LinkTxWorld, RxFrame, TxResult,
+};
 
 /// The wire a [`Loopback`] world stands on: the frames waiting to be read,
 /// every frame sent, and the deadline of the last tick; and, when no peer
@@ -104,7 +106,7 @@ impl LinkTxWorld for Loopback {
     type FrameBuffer = std::convert::Infallible;
 
     /// Sends the frame onto the wire, or, with no peer, drops it.
-    fn transmit(&mut self, bytes: &LinkTxBytes64) -> TxResult {
+    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> TxResult {
         let mut wire = self.wire.borrow_mut();
         if wire.unheard {
             wire.dropped += 1;
@@ -255,11 +257,11 @@ fn a_frame_longer_than_the_seam_s_bytes_is_refused_before_the_body() {
     let mut link = LinkEventsDirect::new(copying(&wire));
 
     assert_eq!(
-        link.tx(&[0u8; LinkTxBytes64::CAPACITY + 1]),
+        link.tx(&[0u8; LinkTxBytesFrameMax::CAPACITY + 1]),
         Err(LinkError::Oversize)
     );
     assert!(wire.borrow().sent.is_empty(), "no body saw the frame");
-    link.tx(&[0x05u8; LinkTxBytes64::CAPACITY])
+    link.tx(&[0x05u8; LinkTxBytesFrameMax::CAPACITY])
         .expect("a frame of the seam's whole length is sent");
     assert_eq!(wire.borrow().sent, [vec![0x05u8; 64]]);
 }

@@ -17,7 +17,7 @@
 //! the proof alone.
 
 use crate::generated::init_outcome::InitOutcome;
-use crate::generated::link_tx::{LinkTx, LinkTxBytes64, LinkTxWorld};
+use crate::generated::link_tx::{LinkTx, LinkTxBytesFrameMax, LinkTxWorld};
 use crate::generated::tx_result::TxResult;
 
 /// How many times [`BlockingLinkTx`] hands the world a frame before it
@@ -34,7 +34,7 @@ impl<W: LinkTxWorld> LinkTx<W> for PassThroughLinkTx {
         Ok(Self)
     }
 
-    fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {
+    fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {
         world.transmit(frame)
     }
 }
@@ -51,17 +51,17 @@ impl crate::generated::link_tx::LinkTxAbstraction for PassThroughLinkTx {
 /// free again whatever the world does with what it was handed.
 #[derive(Debug)]
 pub struct CopyingLinkTx {
-    staged: LinkTxBytes64,
+    staged: LinkTxBytesFrameMax,
 }
 
 impl<W: LinkTxWorld> LinkTx<W> for CopyingLinkTx {
     fn init(_world: &mut W) -> Result<Self, InitOutcome> {
         Ok(Self {
-            staged: LinkTxBytes64::new(),
+            staged: LinkTxBytesFrameMax::new(),
         })
     }
 
-    fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {
+    fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {
         self.staged.clone_from(frame);
         world.transmit(&self.staged)
     }
@@ -86,7 +86,7 @@ impl<W: LinkTxWorld> LinkTx<W> for BlockingLinkTx {
         Ok(Self)
     }
 
-    fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {
+    fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {
         for _ in 0..BLOCKING_TRIES {
             if world.transmit(frame) == TxResult::Sent {
                 return TxResult::Sent;

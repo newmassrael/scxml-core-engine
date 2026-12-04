@@ -65,7 +65,7 @@ pub enum LinkError {
     /// policy.
     Backpressure,
     /// The frame is longer than the seam's byte string
-    /// ([`LinkTxBytes64`]), so it was refused before any body saw it.
+    /// ([`LinkTxBytesFrameMax`]), so it was refused before any body saw it.
     Oversize,
 }
 
@@ -120,7 +120,7 @@ pub mod generated;
 pub mod link_tx_bodies;
 
 pub use generated::init_outcome::InitOutcome;
-pub use generated::link_tx::{LinkTx, LinkTxBytes64, LinkTxWorld};
+pub use generated::link_tx::{LinkTx, LinkTxBytesFrameMax, LinkTxWorld};
 pub use generated::tx_result::TxResult;
 
 /// The one place a body of the seam `link_tx` meets its world (docs/adr/0170,
@@ -150,12 +150,12 @@ impl<T: LinkTx<W>, W: LinkTxWorld> Driver<T, W> {
     }
 
     /// Hand `frame` to the body as the seam's byte string. A frame longer
-    /// than [`LinkTxBytes64`] holds is refused before the body
+    /// than [`LinkTxBytesFrameMax`] holds is refused before the body
     /// ([`LinkError::Oversize`]), and `dropped` is answered as
     /// [`LinkError::Backpressure`]. The body copies what it keeps, so
     /// `frame` is free again when this returns, sent or not.
     pub fn tx(&mut self, frame: &[u8]) -> Result<(), LinkError> {
-        let frame = LinkTxBytes64::from_slice(frame).map_err(|_| LinkError::Oversize)?;
+        let frame = LinkTxBytesFrameMax::from_slice(frame).map_err(|_| LinkError::Oversize)?;
         match T::tx(&mut self.body, &mut self.world, &frame) {
             TxResult::Sent => Ok(()),
             TxResult::Dropped => Err(LinkError::Backpressure),
@@ -486,7 +486,7 @@ impl LinkTxWorld for StubLink {
 
     /// Sends every frame: what the world sent is `bytes`, as the call
     /// ensures of `sent`.
-    fn transmit(&mut self, bytes: &LinkTxBytes64) -> TxResult {
+    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> TxResult {
         self.tx_log.push(bytes.as_slice().to_vec());
         TxResult::Sent
     }
@@ -535,7 +535,7 @@ mod tests {
     impl LinkTxWorld for Scripted {
         type FrameBuffer = core::convert::Infallible;
 
-        fn transmit(&mut self, bytes: &LinkTxBytes64) -> TxResult {
+        fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> TxResult {
             let answer = self
                 .answers
                 .get(self.tries)
@@ -558,7 +558,7 @@ mod tests {
             Err(InitOutcome::Refused)
         }
 
-        fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {
+        fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult {
             world.transmit(frame)
         }
     }
@@ -569,11 +569,11 @@ mod tests {
             Driver::<PassThroughLinkTx, Scripted>::new(Scripted::answering(&[TxResult::Sent]))
                 .expect("init");
         assert_eq!(
-            link.tx(&[0u8; LinkTxBytes64::CAPACITY + 1]),
+            link.tx(&[0u8; LinkTxBytesFrameMax::CAPACITY + 1]),
             Err(LinkError::Oversize)
         );
         assert_eq!(link.world().tries, 0, "no body saw the longer frame");
-        assert_eq!(link.tx(&[7u8; LinkTxBytes64::CAPACITY]), Ok(()));
+        assert_eq!(link.tx(&[7u8; LinkTxBytesFrameMax::CAPACITY]), Ok(()));
         assert_eq!(link.world().sent, [std::vec![7u8; 64]]);
     }
 

@@ -24,7 +24,7 @@ default = ["std"]
 std = []
 
 [dependencies]
-# The byte string of the seam `link_tx` (`LinkTxBytes64`, an Inline `SceBytes`),
+# The byte string of the seam `link_tx` (`LinkTxBytesFrameMax`, an Inline `SceBytes`),
 # which its generated interface names by this crate's own name. No allocator:
 # an Inline collection holds its bound in the value.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }

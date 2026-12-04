@@ -17,8 +17,8 @@ name = "sce_seam_conformance"
 path = "src/lib.rs"
 
 [dependencies]
-# The byte strings of the seams `sender` and `link_tx` (`SenderBytes64`,
-# `LinkTxBytes64`, an Inline `SceBytes`), which their generated units and the
+# The byte strings of the seams `sender` and `link_tx` (`SenderBytesFrameMax`,
+# `LinkTxBytesFrameMax`, an Inline `SceBytes`), which their generated units and the
 # harness `formal seams` writes name by this crate's own name. No allocator:
 # an Inline collection holds its bound in the value.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
