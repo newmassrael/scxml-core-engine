@@ -159,7 +159,7 @@ impl<T> Maybe<T> {
     /// The value, taken, none left.
     #[inline]
     pub fn take(&mut self) -> Option<T> {
-        core::mem::replace(self, Self::none()).into_option()
+        core::mem::take(self).into_option()
     }
 
     /// The value of a `Maybe` that holds one, lent.
