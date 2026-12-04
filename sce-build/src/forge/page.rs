@@ -228,6 +228,13 @@ pub enum Word {
     /// and operations are nested under it, so the line names the word a shape
     /// closes the block with.
     Seam,
+    /// The blocks of a seam document (docs/adr/0170, D1): its world, its init
+    /// and each operation. Each opens the block of what it declares, so its
+    /// line names the word a shape closes it with. A call of the world is
+    /// [`Word::Call`]: the grammar spends one word for both.
+    World,
+    Init,
+    Operation,
     /// The heads of the declaration kinds of the test profile
     /// (docs/SCE_TEST_PROFILE.md §11). What each declares is nested under
     /// it, so the line names the word a shape closes the block with.
@@ -307,6 +314,14 @@ pub enum Word {
     Guarantee,
     Recurs,
     LeadsTo,
+    /// The refinement a properties document declares, each map of it, each
+    /// case of a map and each prophecy (docs/adr/0156, D6). Each opens a
+    /// block, so its line names the word a shape closes it with. A case's
+    /// condition follows [`Word::When`].
+    Refines,
+    Map,
+    Case,
+    Prophecy,
     /// An exploration document's head and the events that come from outside
     /// it (docs/adr/0115, D15), each opening the block of what it holds.
     Exploration,
@@ -459,6 +474,9 @@ impl Word {
         Word::Inductive,
         Word::Record,
         Word::Seam,
+        Word::World,
+        Word::Init,
+        Word::Operation,
         Word::TestTemplate,
         Word::TestPortType,
         Word::TestConfiguration,
@@ -495,6 +513,10 @@ impl Word {
         Word::Guarantee,
         Word::Recurs,
         Word::LeadsTo,
+        Word::Refines,
+        Word::Map,
+        Word::Case,
+        Word::Prophecy,
         Word::Exploration,
         Word::Outside,
         Word::View,
@@ -669,6 +691,9 @@ fn en_word(w: Word) -> &'static str {
         Word::Inductive => "inductive",
         Word::Record => "record",
         Word::Seam => "seam",
+        Word::World => "world",
+        Word::Init => "init",
+        Word::Operation => "operation",
         Word::TestTemplate => "test-template",
         Word::TestPortType => "test-port-type",
         Word::TestConfiguration => "test-configuration",
@@ -705,6 +730,10 @@ fn en_word(w: Word) -> &'static str {
         Word::Guarantee => "guarantee",
         Word::Recurs => "recurs",
         Word::LeadsTo => "leads-to",
+        Word::Refines => "refines",
+        Word::Map => "map",
+        Word::Case => "case",
+        Word::Prophecy => "prophecy",
         Word::Exploration => "exploration",
         Word::Outside => "outside",
         Word::View => "view",
@@ -1229,6 +1258,12 @@ fn ko_word(w: Word) -> &'static str {
         Word::Inductive => "귀납형",
         Word::Record => "레코드",
         Word::Seam => "이음매",
+        // `초기화` rather than `초기`: `initial` already spends `초기` for the
+        // state a machine starts in, and a seam's init is the call that sets
+        // its state up, so the two must read apart.
+        Word::World => "세계",
+        Word::Init => "초기화",
+        Word::Operation => "연산",
         Word::TestTemplate => "시험템플릿",
         Word::TestPortType => "시험포트형",
         Word::TestConfiguration => "시험구성",
@@ -1270,6 +1305,10 @@ fn ko_word(w: Word) -> &'static str {
         Word::Guarantee => "보장",
         Word::Recurs => "되풀이",
         Word::LeadsTo => "이어짐",
+        Word::Refines => "정제",
+        Word::Map => "대응",
+        Word::Case => "경우",
+        Word::Prophecy => "예언",
         Word::Exploration => "탐색",
         Word::Outside => "외부",
         Word::View => "뷰",

@@ -2293,12 +2293,15 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
 /// and its specification, one line per map with each case under it, then
 /// each prophecy and each clause. A value is the last of its line.
 fn render_refinement(out: &mut Out<'_>, refinement: &PropertyRefinement) {
-    out.line(&format!(
-        "refines {} {} spec {}",
-        text(&refinement.req),
-        text(&refinement.src),
-        text(&refinement.spec)
-    ));
+    out.line_of(vec![
+        Part::Word(Word::Refines),
+        Part::Text(format!(
+            "{} {} spec {}",
+            text(&refinement.req),
+            text(&refinement.src),
+            text(&refinement.spec)
+        )),
+    ]);
     let value = |value: &RefinementValue| match value {
         RefinementValue::Expr(expr) => format!("expr {}", text(expr)),
         RefinementValue::Text(written) => format!("value {}", text(written)),
@@ -2306,24 +2309,33 @@ fn render_refinement(out: &mut Out<'_>, refinement: &PropertyRefinement) {
     out.nested(|out| {
         for map in &refinement.maps {
             if map.cases.is_empty() {
-                out.line(&format!(
-                    "map {} {}",
-                    text(&map.name),
-                    value(&map.otherwise)
-                ));
+                out.line_of(vec![
+                    Part::Word(Word::Map),
+                    Part::Text(format!("{} {}", text(&map.name), value(&map.otherwise))),
+                ]);
                 continue;
             }
-            out.line(&format!("map {}", text(&map.name)));
+            out.line_of(vec![
+                Part::Word(Word::Map),
+                Part::Text(text(&map.name).into_owned()),
+            ]);
             out.nested(|out| {
                 for case in &map.cases {
-                    out.line(&format!("case when {}", text(&case.when)));
+                    out.line_of(vec![
+                        Part::Word(Word::Case),
+                        Part::Word(Word::When),
+                        Part::Text(text(&case.when).into_owned()),
+                    ]);
                     out.nested(|out| out.line(&value(&case.then)));
                 }
                 out.line(&format!("otherwise {}", value(&map.otherwise)));
             });
         }
         for prophecy in &refinement.prophecies {
-            out.line(&format!("prophecy {}", text(&prophecy.id)));
+            out.line_of(vec![
+                Part::Word(Word::Prophecy),
+                Part::Text(text(&prophecy.id).into_owned()),
+            ]);
             out.nested(|out| {
                 out.line(&format!("predicts {}", text(&prophecy.predicts)));
                 if let Some(when) = &prophecy.when {
@@ -2730,7 +2742,7 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
     out.nested(|out| {
         let world = &m.world;
         if !world.handles.is_empty() || !world.state.is_empty() || !world.calls.is_empty() {
-            out.line("world");
+            out.line_of(vec![Part::Word(Word::World)]);
             out.nested(|out| {
                 for handle in &world.handles {
                     out.line(&format!("handle {}", text(&handle.name)));
@@ -2739,8 +2751,8 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
                     out.line(&seam_field_line(field));
                 }
                 for call in &world.calls {
-                    out.line(&seam_signature(
-                        "call",
+                    out.line_of(seam_signature(
+                        Word::Call,
                         &call.name,
                         &call.params,
                         call.result.as_ref(),
@@ -2753,8 +2765,8 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
             out.line(&seam_field_line(field));
         }
         if let Some(init) = &m.init {
-            out.line(&seam_signature(
-                "init",
+            out.line_of(seam_signature(
+                Word::Init,
                 "",
                 &init.params,
                 Some(&init.result),
@@ -2767,8 +2779,8 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
             });
         }
         for op in &m.operations {
-            out.line(&seam_signature(
-                "operation",
+            out.line_of(seam_signature(
+                Word::Operation,
                 &op.name,
                 &op.params,
                 op.result.as_ref(),
@@ -2810,22 +2822,23 @@ fn seam_literal(literal: &SeamLiteral) -> String {
 }
 
 /// `<word> <name>(<p>: <t>, …) [-> <t>]`, as an algorithm's head writes its
-/// parameters and its return.
+/// parameters and its return. The word is a part of its own: the line opens
+/// the block of its contract, so a shape closes that block with it.
 fn seam_signature(
-    word: &str,
+    word: Word,
     name: &str,
     params: &[SeamParam],
     result: Option<&SeamType>,
-) -> String {
+) -> Vec<Part> {
     let params: Vec<String> = params
         .iter()
         .map(|p| format!("{}: {}", text(&p.name), p.sce_type))
         .collect();
-    let mut line = format!("{word} {}({})", text(name), params.join(", "));
+    let mut signature = format!("{}({})", text(name), params.join(", "));
     if let Some(result) = result {
-        let _ = write!(line, " -> {result}");
+        let _ = write!(signature, " -> {result}");
     }
-    line
+    vec![Part::Word(word), Part::Text(signature)]
 }
 
 /// One `require <cond>` line per precondition, then one `ensure <cond>` line
@@ -5237,5 +5250,129 @@ mod root_claims_tests {
             with_root_claims(plain.clone(), "condition", &[]).expect("nothing to write"),
             plain
         );
+    }
+}
+
+#[cfg(test)]
+mod seam_and_refinement_page_tests {
+    use super::*;
+    use crate::forge::page::{canonical, normalise_page, write_page, LEXICONS, SHAPES};
+
+    const SEAM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="counter_clock">
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="ticks" type="uint32" initial="0"/>
+    </sce:world-state>
+    <sce:call name="read_counter" result="uint32">
+      <sce:ensure cond="result &gt;= old(ticks) &amp;&amp; ticks === result"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="last" type="uint32" initial="0"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+  </sce:init>
+  <sce:operation name="now" result="uint32">
+    <sce:returns within="1ms"/>
+    <sce:ensure cond="result &gt;= old(last) &amp;&amp; last === result"/>
+  </sce:operation>
+</scxml>"#;
+
+    const REFINES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="turnstile_refines_properties">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:refines req="REF-1" src="TurnstileService.tla" spec="Spec">
+    <sce:map name="open">
+      <sce:case when="In('unlocked')" expr="true"/>
+      <sce:otherwise expr="false"/>
+    </sce:map>
+    <sce:map name="paid" expr="coins"/>
+    <sce:prophecy id="closing" predicts="In('locked')" when="_event.name == 'push'"/>
+    <sce:clause action="Pay"/>
+  </sce:refines>
+</scxml>"#;
+
+    fn nodes_of(src: &str, name: &str) -> Vec<Node> {
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            src,
+            crate::DocumentLabel {
+                identifier: name,
+                diagnostic_label: name,
+            },
+        )
+        .expect("the probe document parses")
+        .expect("the probe document is a forge document");
+        render_nodes(&parsed.document, &Deployment::default()).expect("renders")
+    }
+
+    /// Every line that opens a block leads with the word that opened it, so
+    /// a shape that closes blocks can write the close, and the page in every
+    /// shape and lexicon reads back as the canonical one.
+    fn assert_every_block_is_closable(nodes: &[Node]) {
+        for (i, node) in nodes.iter().enumerate() {
+            let opens = nodes.get(i + 1).is_some_and(|next| next.depth > node.depth);
+            if opens {
+                assert!(
+                    matches!(node.parts.first(), Some(Part::Word(_))),
+                    "{node:?} opens a block and names no word"
+                );
+            }
+        }
+        let want = canonical(nodes);
+        for shape in SHAPES {
+            for lexicon in LEXICONS {
+                let page = write_page(nodes, *shape, lexicon).expect("the shape writes the page");
+                let back = normalise_page(&page).expect("the page reads back");
+                assert_eq!(back, want, "{} x {}:\n{page}", shape.name(), lexicon.name);
+            }
+        }
+    }
+
+    /// The seam's world, its calls, its init and its operations open blocks by
+    /// name, and the canonical page says what it said before they did.
+    #[test]
+    fn a_seams_blocks_carry_their_words() {
+        let nodes = nodes_of(SEAM, "counter_clock");
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        for line in [
+            "  world",
+            "    call read_counter() -> uint32",
+            "  init () -> enum:init_outcome",
+            "  operation now() -> uint32",
+        ] {
+            assert!(
+                page.lines().any(|l| l == line),
+                "{line:?} is not on the page:\n{page}"
+            );
+        }
+    }
+
+    /// A refinement, a map with cases, a case and a prophecy open blocks by
+    /// name; a map with no case is one line led by the same word.
+    #[test]
+    fn a_refinements_blocks_carry_their_words() {
+        let nodes = nodes_of(REFINES, "turnstile_refines_properties");
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        for line in [
+            "  refines REF-1 TurnstileService.tla spec Spec",
+            "    map open",
+            "      case when In('unlocked')",
+            "    map paid expr coins",
+            "    prophecy closing",
+        ] {
+            assert!(
+                page.lines().any(|l| l == line),
+                "{line:?} is not on the page:\n{page}"
+            );
+        }
     }
 }
