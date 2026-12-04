@@ -8656,4 +8656,60 @@ mod tests {
             "the laws hold a case the table does not"
         );
     }
+
+    /// No module a document's model writes (its module, its flat module, its
+    /// timed module and the module of its assumptions) holds the name of a
+    /// constant in braces: the placeholder of a format string that a part
+    /// pushed as a plain string left as it is, which TLC reads as a set and
+    /// SANY refuses where the name is defined nowhere. Turns red if a part of
+    /// any of them is written so, as a properties module's `Taking` once was
+    /// (`{DOCUMENT_PREFIX}NoEvent`), of every document the tests here write
+    /// whole, and of the corpus's verdict and a module given its name.
+    #[test]
+    fn no_module_of_a_document_holds_a_name_left_in_braces() {
+        let static_model = |text: &str| {
+            write(&static_fixture(text), "doc.scxml", Options::default()).expect("a model")
+        };
+        let models = [
+            ("BARE", modelled(BARE)),
+            (
+                "BARE, with the verdict and a name",
+                write(
+                    &model_of(BARE),
+                    "doc.scxml",
+                    Options {
+                        module: Some("W3CTestBare"),
+                        w3c_verdict: true,
+                        ..Options::default()
+                    },
+                )
+                .expect("a model"),
+            ),
+            ("HISTORY", modelled(HISTORY)),
+            ("PARALLEL", modelled(PARALLEL)),
+            ("NESTED_DATA", modelled(NESTED_DATA)),
+            ("PREFIXED", modelled(PREFIXED)),
+            ("HOST_CALLS", modelled(HOST_CALLS)),
+            ("STATIC_LEVEL", modelled(STATIC_LEVEL)),
+            ("MEMBER", static_model(MEMBER)),
+            ("COMPOSITE", static_model(COMPOSITE)),
+            ("TIMED", modelled(TIMED)),
+            ("FAILING", modelled(FAILING)),
+            ("LEASE", modelled(LEASE)),
+        ];
+        for (document, model) in &models {
+            for (what, text) in [
+                ("module", &model.text),
+                ("flat module", &model.flat),
+                ("timed module", &model.timed),
+                ("assumptions", &model.assumptions),
+            ] {
+                let left = crate::formal::unsubstituted_placeholders(text);
+                assert!(
+                    left.is_empty(),
+                    "{document}: its {what} holds {left:?}:\n{text}"
+                );
+            }
+        }
+    }
 }

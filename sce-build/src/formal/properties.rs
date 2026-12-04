@@ -2986,6 +2986,83 @@ mod tests {
         assert!(!text.contains("DOCUMENT_PREFIX"), "{text}");
     }
 
+    /// No module the properties judge writes, and no configuration of its
+    /// runs, holds the name of a constant in braces: the placeholder of a
+    /// format string that a part pushed as a plain string left as it is.
+    /// Turns red if a part of any of them is written so again, as `Taking` was
+    /// (`{DOCUMENT_PREFIX}NoEvent`, which SANY refused), of the documents the
+    /// tests here read: the turnstile with every form, with and without the
+    /// paths' history, and the door, the counter and the shapes of the
+    /// fixture.
+    #[test]
+    fn no_module_the_properties_judge_writes_holds_a_name_left_in_braces() {
+        let every_form = documents(EVERY_FORM, true, EXPLORATION);
+        let mut written = vec![
+            (
+                "every form".to_string(),
+                write(&every_form).expect("a module"),
+            ),
+            (
+                "every form, with the paths' history".to_string(),
+                write_meeting(&every_form, &[Met::Rows]).expect("the paths' module"),
+            ),
+        ];
+        for (properties, exploration) in [
+            ("door_properties.scxml", "door_exploration.scxml"),
+            ("door_properties.scxml", "door_alarm_exploration.scxml"),
+            (
+                "static_counter_properties.scxml",
+                "static_counter_exploration.scxml",
+            ),
+            (
+                "static_shapes_properties.scxml",
+                "static_shapes_exploration.scxml",
+            ),
+        ] {
+            let documents =
+                read(&fixture(properties), &fixture(exploration)).expect("the documents");
+            written.push((
+                format!("{properties} with {exploration}"),
+                write(&documents).expect("a module"),
+            ));
+        }
+        for (document, module) in &written {
+            let mut texts: Vec<(String, String)> = [
+                ("the properties module", &module.text),
+                ("the machine's module", &module.machine.text),
+                ("the machine's flat module", &module.machine.flat),
+                ("the machine's timed module", &module.machine.timed),
+                ("the machine's assumptions", &module.machine.assumptions),
+            ]
+            .into_iter()
+            .map(|(what, text)| (what.to_string(), text.clone()))
+            .collect();
+            for guarantee in &module.guarantees {
+                texts.push(module.possible_module(&guarantee.operator));
+            }
+            for (name, text) in module
+                .refinement
+                .iter()
+                .flat_map(|refinement| &refinement.modules)
+            {
+                texts.push((name.clone(), text.clone()));
+            }
+            for spec in [Spec::Safe, Spec::Live, Spec::Possible, Spec::Refine] {
+                texts.push((
+                    format!("the configuration of {spec:?}"),
+                    module.config(spec, Check::Nothing),
+                ));
+            }
+            for (what, text) in &texts {
+                let left = crate::formal::unsubstituted_placeholders(text);
+                assert!(
+                    left.is_empty(),
+                    "{document}: {what} holds {left:?}:\n{text}"
+                );
+            }
+        }
+    }
+
     /// Turns red if the observer stops being a statechart of its own over
     /// Appendix D, taken a macrostep at a time.
     #[test]

@@ -361,9 +361,52 @@ impl Drop for WorkDir {
     }
 }
 
+/// Each `{NAME}` of `text` whose NAME is spelt as a Rust constant is (a
+/// capital, then capitals, digits and underscores): the placeholder of a
+/// format string that a part of a generated module pushed as a plain string
+/// left unsubstituted, which TLC reads as the set of whatever NAME is, and
+/// SANY refuses where NAME is defined nowhere. A set TLA+ writes (`{}`,
+/// `{"a"}`, `{x}`, `{<<"go">>}`) is never one.
+#[cfg(test)]
+pub(crate) fn unsubstituted_placeholders(text: &str) -> Vec<&str> {
+    let placeholder = regex::Regex::new(r"\{[A-Z][A-Z0-9_]*\}").expect("a valid expression");
+    placeholder
+        .find_iter(text)
+        .map(|found| found.as_str())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Turns red if a placeholder left in a generated module is not found
+    /// (the one `Taking` once held among them), or a set TLA+ writes is
+    /// taken for one.
+    #[test]
+    fn a_placeholder_left_in_braces_is_found_and_a_set_is_not() {
+        assert_eq!(
+            unsubstituted_placeholders(
+                "Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE taking\n\
+                 Capacity == {QUEUE_CAPACITY2} \\cup {A}"
+            ),
+            ["{DOCUMENT_PREFIX}", "{QUEUE_CAPACITY2}", "{A}"]
+        );
+        for set in [
+            "{}",
+            "{\"a\"}",
+            "{x}",
+            "{<<\"tamper\">>}",
+            "{NoEvent}",
+            "{TRUE, FALSE}",
+            "{ A }",
+            "{_A}",
+            "{1}",
+            "[a |-> {}]",
+        ] {
+            assert!(unsubstituted_placeholders(set).is_empty(), "{set}");
+        }
+    }
 
     /// Turns red if a run whose sources hold no module of the semantics is
     /// staged without the judge's own copy of each, or loses the modules of
