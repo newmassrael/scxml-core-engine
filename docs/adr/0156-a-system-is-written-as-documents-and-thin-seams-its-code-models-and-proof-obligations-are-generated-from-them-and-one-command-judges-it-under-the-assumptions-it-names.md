@@ -24,6 +24,9 @@
   textbook in its foundations, cost ignored), in building order step 2a: the symbolic runs are judged in a lane of
   their own, since a symbolic run's cost is the solver's at its bound and one ran past a part of the models lane
   ("Decided in order step 2a (D17)", item 15).
+- Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), in building order step 4: D4 as built, its assumptions module, its
+  per-action `Next` and its type invariant ("Amended: D4 as built (2026-12-04)").
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -224,8 +227,10 @@ the first reference case.
 
 ### D4. The proof obligations of a document are generated
 
-- **Status.** None is generated. `AppendixD.tla` states a legal configuration once (`LegalConfiguration`); the three
-  inductive invariants are hand-written.
+- **Status.** Generated for every document with a flat module, and checked by TLC for the three W3C models
+  ("Amended: D4 as built (2026-12-04)"): `TypeOK`, one bound invariant per bounded structure, and `Next` written one
+  disjunct a named action; the constants' types are assumed in a generated assumptions module the flat module
+  extends. The run that proves them inductive per action is D9's.
 - **Decision.** For every document with a model the generator writes: `TypeOK`, each variable in the type and bounds
   the document declares, which it already must (ADR 0050, ADR 0077); one bound invariant per bounded structure (each
   queue's and list's length at most its bound, each counter in its range); the configuration invariants instantiated
@@ -1220,6 +1225,45 @@ amendment of the same day decides time.
    the hosted profile does, so the model judges the machine every profile runs. Red without it: the static model
    refuses the send as `Construct::Send("a delay to the internal queue")`; and a properties run whose document needs
    the event before an external one it sent later finds no such run when the send goes to the external queue.
+
+## Amended: D4 as built (2026-12-04)
+
+Decided by the main session under the owner's standing rule (the most long-term correct structure, textbook in its
+foundations, cost ignored), in building order step 4 for the generated models of `docs/formal`.
+
+1. **"Per row" is per action of the flat module.** A row of the transition table is no action of its own: its step is
+   an instance of `Macrostep` or `External` at the selection the tables fix. The generator writes `Next` one
+   top-level disjunct a named action (`Start`, `Macrostep`, `External`, `Stop`, `Due(i)`, `Arrive(e)`), so the
+   obligation "action A keeps `TypeOK` and the bounds" is one inductive-step obligation per action, and a proof
+   (ADR 0179's skeleton, one module per action) reads them apart. `Step` stays defined, the machine's own steps,
+   which `LiveSpec`'s fairness reads; `Next` does not nest it.
+2. **The assumptions of a document are a module of their own.** `<Doc>Assumptions.tla`, written by
+   `sce-codegen model --assumptions`, declares the constants a run gives the flat module but `Root` and `Outside`
+   (whose types name the flat module's aliases): `MaxOutside`, `ArriveSettled`, each part of Appendix D, and the two
+   capacities; it assumes the type of each and the capacities' range (at most the slots each queue is held in). The
+   flat module extends it and assumes nothing itself, so ADR 0179's rule of one assumptions module a theorem rests on
+   stands for a generated model with no module a person writes. `ASSUME Ref!TablesHold` stays in the document's
+   module beside `Ref`: it is a checked fact of the reference instance, not an assumption of the flat module. A
+   module a declared module reads is declared by it, so the manifest needs no entry for the assumptions module.
+3. **`TypeOK` types every variable and holds every bound.** `VariablesTyped` puts each variable of `vars` in its
+   type: the configuration and each history's value are records of a flag a state (`FlatConfigurations`,
+   `FlatHistoryValues`), the datamodel is the document's (`DocDataOK`: each `<data>` at its type, a `sce-static`
+   one at its kind), each slot of a queue holds an event of the document's table of names (`DocEventOK`, with the
+   fields a payload's schema declares at their kinds), each send pending one too (`PendingTyped`), what a step tells
+   names states, rows and calls the document has (`DocCallOK`), `arrived` is in `0..MaxOutside` and the outcome is
+   none or a top-level final state. The bound invariants are one per bounded structure: `QueueBound` (the internal
+   and the external queue at `QueueCapacity`) and `DelayedBound` (the delayed sends at `DelayedCapacity`).
+   `TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound`.
+4. **Each is shown able to fail.** A type alone no honest run violates; the bounds are what a run one below a
+   document's cutoff breaks (item 13 of "Decided in order step 2a (D17)"). So the holding run of each W3C model checks
+   `TypeOK`, `QueueBound` and `DelayedBound`, and three runs below the cutoff show each violated: the queues' bound
+   at a capacity of events one below the cutoff, the delayed sends' at a capacity of 0, and `TypeOK` at the first.
+   No count of states moves, since an invariant takes no state away.
+5. **The inductive run waits for D9.** `TypeOK` with the bounds is no inductive invariant alone: a state it admits
+   with a full queue steps past the bound, and what keeps the reachable states below it is the cutoff and
+   `NoOverflow`, facts of the reachable states. Strengthening the candidates to the largest inductive subset is D9's
+   Houdini; its runs then take each action of item 1 as one obligation. `ExitMomentFlat.tla`, written by hand as the
+   generator writes a flat module, holds none of these until it is generated.
 
 ## Sources
 

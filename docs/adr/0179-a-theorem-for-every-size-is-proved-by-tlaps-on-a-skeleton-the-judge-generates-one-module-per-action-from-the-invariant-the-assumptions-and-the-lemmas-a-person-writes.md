@@ -22,6 +22,10 @@
   `8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0` of `tlaplus/tlapm` and the digest of its archive, with every input of
   its build pinned beside it, since the release 1.5.0 cannot parse `Apalache.tla` ("Amended 2026-12-02: tlapm is
   pinned by its source"). It amends ADR 0156 D13 (TLAPS's row) and ADR 0146 D3 (how TLAPS is pinned and installed).
+- Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), in building ADR 0156 D4 before order step 5: a theorem of a generated
+  model is a theorem of its flat module, whose assumptions module is generated ("Amended 2026-12-04: a generated
+  model's theorem is of its flat module"), and the risk of the folds in that module's closure is an open question.
 
 ## Context
 
@@ -318,6 +322,36 @@ build fetch with the machine's own `wget`: bytes no digest admits, and a rolling
 **Not yet run.** No machine has run this build from the installer: the first `formal install --tool tlaps` on a build
 machine is its first run, and the fixture's proof (`the_theorems_fixture_is_proved_and_needs_its_part`) the first proof
 by it.
+
+## Amended 2026-12-04: a generated model's theorem is of its flat module
+
+1. **The theorem is the flat module's.** A generated model is three modules (ADR 0156 D4, "Amended: D4 as built"):
+   `<Doc>Flat`, Appendix D evaluated over the document's tables, with `Init`, `Next` written one disjunct a named
+   action, `vars`, `TypeOK` and the bounds; `<Doc>Assumptions`, which it extends; and `<Doc>`, which extends it,
+   instantiates `AppendixD.tla` as `Ref` and checks `Refines`. A theorem over the model, and the model entry or the
+   theorem field that names it (D3's `module`), names the flat module: its actions are D2's, and nothing in it is
+   instantiated. The document's module is not proved over: `ASSUME Ref!TablesHold` there is a fact TLC checks of the
+   reference instance, not an assumption of any theorem, and the refinement it checks is ADR 0156 D6's.
+2. **The assumptions module is generated.** D1's row "the assumptions on the constants, their types" is, for a
+   generated model, `<Doc>Assumptions.tla`, written by `sce-codegen model --assumptions`; it is D3's `assumptions`,
+   and the one assumptions module of the theorem, so the rule of one module stands with no module a person writes.
+3. **Order step 5** names the flat module in its entry and `<Doc>Assumptions` as its assumptions; it waits for ADR 0156
+   D9's Houdini, since `TypeOK` with the bounds is not inductive alone.
+
+**Open question: the folds in a flat module's closure.** The flat module holds no fold, filter, choice or `RECURSIVE`
+(`a_flat_module_holds_no_fold_filter_or_choice`), but the modules it extends do: `DocumentTables.tla` calls
+`ApaFoldSeqLeft` three times (`StructureOf`, read by the document's module alone), `Effects.tla` seven times, and
+through `Map.tla` (four), `Checked.tla` and `Values.tla` (two) it extends Apalache's `Apalache.tla` and
+`Variants.tla`; `AppendixD.tla`, which only the document's module instantiates, calls it fifteen times. Apalache's
+`Apalache.tla` defines `ApaFoldSet`, `ApaFoldSeqLeft` and `Repeat` as `RECURSIVE` operators and `Gen(size)` as the
+empty set, a stub only Apalache gives meaning. So tlapm reads a closure that holds recursive operators it cannot
+expand and a stub that would be unsound to unfold in a proof. A step of the flat module does reach a fold: every
+step that runs a block runs `RunBlock`, which calls `Effects.tla`'s `Timed` and `TimedPeak`, each a fold over the
+block's timers, and a block that makes an id for an `idlocation` calls `FreshId`, three nested folds. So a cell `(A, Ci)` whose
+action runs a block either needs a lemma per fold, stated once of the fold and proved by induction on the sequence,
+or a flat form of the timers that holds no fold, as the queues were given a record of slots for Apalache; and the
+stub must be kept out of every `DEF` list the skeleton prints. Which is the textbook choice is not decided here;
+order step 5 meets it on its first generated model.
 
 ## Sources
 
