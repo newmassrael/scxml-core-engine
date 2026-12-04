@@ -17,9 +17,9 @@ DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root
 RefGuard(cond, data, event, conf) ==
     DocGuard(cond, data, event, ConfRecord(conf))
 
-\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-RefExecute(block, data, event, conf) ==
-    DocExecute(block, data, event, ConfRecord(conf))
+\* @type: (Str, $data, $event, Set(Str), Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+RefExecute(block, data, event, conf, pending) ==
+    DocExecute(block, data, event, ConfRecord(conf), pending)
 
 \* Appendix D over the tables (docs/adr/0156, D17): the reference each step
 \* of the flat module is checked against.
@@ -94,7 +94,8 @@ LiftMachine(m) ==
               !.hist = HistSets(m.hist),
               !.intq = QueueSeq(m.intq),
               !.extq = QueueSeq(m.extq),
-              !.delayed = DelayedSeq(m.delayed)]
+              !.delayed = DelayedSeq(m.delayed),
+              !.armed = DelayedSeq(m.armed)]
 
 LiftResult(r) == [r EXCEPT !.m = LiftMachine(r.m)]
 

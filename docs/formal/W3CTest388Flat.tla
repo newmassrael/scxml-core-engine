@@ -50,9 +50,9 @@ DocTypes == TRUE
                        s_s2: Bool, s_pass: Bool, s_fail: Bool};
   @typeAlias: fhist = {s_s0HistShallow: $fconf, s_s0HistDeep: $fconf};
   @typeAlias: fqueue = {len: Int, over: Bool, s1: $event};
-  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $event};
+  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $pending};
   @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
-                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed,
+                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
@@ -308,9 +308,9 @@ DocGuard(cond, data, event, conf) ==
       [] cond = "Var1 == 3" -> Holds(data.Var1 = 3)
       [] OTHER -> Holds(FALSE)
 
-\* @type: (Str, $data, $event, $fconf) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-DocExecute(block, data, event, conf) ==
-    CASE block = "states.s0.transitions[0]" -> Effect(data, <<>>, <<>>, <<Variant("Ev_timeout", UNIT)>>, <<>>)
+\* @type: (Str, $data, $event, $fconf, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+DocExecute(block, data, event, conf, pending) ==
+    CASE block = "states.s0.transitions[0]" -> Effect(data, <<>>, <<>>, <<Variant("Delay", [event |-> Variant("Ev_timeout", UNIT), id |-> Absent])>>, <<>>)
       [] block = "onentry s0" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)
       [] block = "onentry s011" -> Effect(data, <<Variant("Ev_entering_2es011", UNIT)>>, <<>>, <<>>, <<>>)
       [] block = "onentry s012" -> Effect(data, <<Variant("Ev_entering_2es012", UNIT)>>, <<>>, <<>>, <<>>)
@@ -364,31 +364,32 @@ QueueSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > QueueCapacity THEN QueueCapacity E
 DelayedEmpty ==
     [len |-> 0,
      over |-> FALSE,
-     s1 |-> DocNoEvent]
+     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0]]
 
-\* The events of q, then those of s (AppendixD.tla's \o), with over where
-\* they are more than the capacity.
-\* @type: ($fdelayed, Seq($event)) => $fdelayed;
-DelayedCat(q, s) ==
-    [len |-> q.len + Len(s),
-     over |-> q.over \/ q.len + Len(s) > DelayedCapacity,
-     s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] ELSE DocNoEvent]
+\* The sends s in the slots of q, with over where q was or where the most
+\* held at once while they were made, peak, are more than the capacity
+\* (Effects.tla's Timed and TimedPeak).
+\* @type: ($fdelayed, Seq($pending), Int) => $fdelayed;
+DelayedOf(q, s, peak) ==
+    [len |-> Len(s),
+     over |-> q.over \/ peak > DelayedCapacity,
+     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0]]
 
 \* The event at the place i of q.
-\* @type: ($fdelayed, Int) => $event;
+\* @type: ($fdelayed, Int) => $pending;
 DelayedAt(q, i) ==
     CASE i = 1 -> q.s1
-      [] OTHER -> DocNoEvent
+      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0]
 
 \* The events of q but the one at the place i.
 \* @type: ($fdelayed, Int) => $fdelayed;
 DelayedRemove(q, i) ==
     [len |-> q.len - 1,
      over |-> q.over,
-     s1 |-> IF 1 < i THEN q.s1 ELSE DocNoEvent]
+     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0]]
 
 \* The events q holds, as the sequence AppendixD.tla holds.
-\* @type: $fdelayed => Seq($event);
+\* @type: $fdelayed => Seq($pending);
 DelayedSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > DelayedCapacity THEN DelayedCapacity ELSE q.len)
 
 \* No queue was ever given more events than its capacity: past it a queue
@@ -423,7 +424,8 @@ DescendantPairs == {<<"s01", "s0">>,
 \* @type: $fmachine;
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase, calls |-> <<>>, cut |-> FALSE]
+            armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
+            cut |-> FALSE]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -432,19 +434,24 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 \* @type: $fmachine;
 Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
               data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
-              delayed |-> DelayedEmpty,
+              delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
               event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* @type: $fmachine => $fmachine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 
-\* AppendixD.tla's RunBlock, of a block the document writes.
+\* AppendixD.tla's RunBlock, of a block the document writes: the block's
+\* timers run on the sends pending as it begins (Effects.tla's Timed), and
+\* the most held at once while they ran is held to the capacity.
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
-    LET blockEffect == DocExecute(b, m.data, m.event, m.conf)
+    LET blockPending == DelayedSeq(m.delayed)
+        blockArmed == DelayedSeq(m.armed)
+        blockEffect == DocExecute(b, m.data, m.event, m.conf, blockPending)
     IN  [m EXCEPT !.data = blockEffect.data, !.intq = QueueCat(@, blockEffect.raise),
                   !.extq = QueueCat(@, blockEffect.send),
-                  !.delayed = DelayedCat(@, blockEffect.delay),
+                  !.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),
+                                        TimedPeak(blockPending, blockEffect.timers, blockArmed)),
                   !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 \* AppendixD.tla's SelectEventlessTransitions.
@@ -848,7 +855,7 @@ Due(i) ==
     /\ phase = "loop"
     /\ i <= delayed.len
     /\ ArriveSettled => Settled
-    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i)>>)
+    /\ externalQueue' = QueueCat(externalQueue, <<DelayedAt(delayed, i).event>>)
     /\ delayed' = DelayedRemove(delayed, i)
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, currentEvent,
