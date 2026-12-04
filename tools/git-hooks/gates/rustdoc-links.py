@@ -17,10 +17,13 @@
     # the landing queue's own selection of this change), each profile
     # checking the dependencies under its own features. That is past the
     # push budget alone, so by the rule that derives the set it leaves the
-    # push and doc-check.yml judges it after landing.
-    "ci_only": "755s over every library and feature profile. doc-check.yml "
+    # push and doc-check.yml judges it after landing. sce-build joined on
+    # 2026-12-04, documented with its private items in three profiles: 129s
+    # with all its features, 23s and 24s with its defaults and with none
+    # (pc5), so the sum is 755s + 176s.
+    "ci_only": "931s over every library and feature profile. doc-check.yml "
                "runs it on any Rust source or manifest.",
-    "cost_s": 755,
+    "cost_s": 931,
     "summary": "cargo doc, rustdoc warnings denied, every library and feature profile",
     "cache": True,
     "inputs": None,
