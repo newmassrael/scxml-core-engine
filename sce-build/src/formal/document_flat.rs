@@ -373,11 +373,18 @@ fn overlay(
 }
 
 /// The definitions of one operator's `LET`, in the order each is first
-/// needed, so each reads only those before it.
+/// needed, so each reads only those before it, each with the type Apalache
+/// is given for it where its text alone does not decide one.
 struct Lets {
     prefix: &'static str,
-    defs: Vec<(String, String)>,
+    defs: Vec<(String, Option<&'static str>, String)>,
 }
+
+/// The type of a sequence of states' ids, as the record a step tells holds
+/// it (`ftold`'s `exited` and `entered`). A sequence of one id, `<<"a">>`,
+/// is a tuple to Apalache as much as a sequence, and a definition that is
+/// one has no context that decides it, so the definition is given its type.
+const STATE_SEQUENCE: &str = "Seq(Str)";
 
 impl Lets {
     fn new(prefix: &'static str) -> Self {
@@ -390,7 +397,15 @@ impl Lets {
     /// Define `text` under the operator's prefix and `suffix`: its name.
     fn define(&mut self, suffix: &str, text: String) -> String {
         let name = format!("{}{suffix}", self.prefix);
-        self.defs.push((name.clone(), text));
+        self.defs.push((name.clone(), None, text));
+        name
+    }
+
+    /// Define `text` as [`Lets::define`] does, annotated with its type
+    /// `ty` for Apalache.
+    fn define_typed(&mut self, suffix: &str, ty: &'static str, text: String) -> String {
+        let name = format!("{}{suffix}", self.prefix);
+        self.defs.push((name.clone(), Some(ty), text));
         name
     }
 
@@ -412,9 +427,14 @@ impl Lets {
             return format!("    {body}");
         }
         let mut text = String::new();
-        for (at, (name, def)) in self.defs.iter().enumerate() {
+        for (at, (name, ty, def)) in self.defs.iter().enumerate() {
             let lead = if at == 0 { "    LET " } else { "        " };
-            text.push_str(&format!("{lead}{name} == {def}\n"));
+            match ty {
+                Some(ty) => text.push_str(&format!(
+                    "{lead}\\* @type: {ty};\n        {name} == {def}\n"
+                )),
+                None => text.push_str(&format!("{lead}{name} == {def}\n")),
+            }
         }
         text.push_str(&format!("    IN  {body}"));
         text
@@ -1353,7 +1373,7 @@ impl<'a> Flat<'a> {
                 .collect();
             lets.define("left", format!("[{exited} EXCEPT {}]", removed.join(", ")))
         };
-        let exit_sequence = lets.define("exitSeq", exit_sequence);
+        let exit_sequence = lets.define_typed("exitSeq", STATE_SEQUENCE, exit_sequence);
         // AppendixD.tla's Microstep: the content of each row taken, in the
         // order taken.
         let mut prev = left;
@@ -1385,7 +1405,7 @@ impl<'a> Flat<'a> {
         let entry = self.entry(&fired, &hist, &mut lets);
         let (entered, entry_sequence) = self.enter_chain(&mut lets, &fired_machine, &entry);
         let entered = lets.define("entered", entered);
-        let entry_sequence = lets.define("entrySeq", entry_sequence);
+        let entry_sequence = lets.define_typed("entrySeq", STATE_SEQUENCE, entry_sequence);
         lets.block(&format!(
             "[m |-> {entered},\n        told |-> [exited |-> {exit_sequence}, fired |-> Fired(sel), \
              entered |-> {entry_sequence},\n                  called |-> {entered}.calls]]"
@@ -1412,7 +1432,7 @@ impl<'a> Flat<'a> {
         let entry = self.entry(&[(TRUE, first)], "m.hist", &mut lets);
         let (entered, sequence) = self.enter_chain(&mut lets, &begun, &entry);
         let entered = lets.define("entered", entered);
-        let sequence = lets.define("entrySeq", sequence);
+        let sequence = lets.define_typed("entrySeq", STATE_SEQUENCE, sequence);
         lets.block(&format!(
             "[m |-> {entered},\n        told |-> [NoTold EXCEPT !.fired = <<{first}>>, \
              !.entered = {sequence},\n                                !.called = {entered}.calls]]"
@@ -1430,7 +1450,7 @@ impl<'a> Flat<'a> {
             .collect();
         let (stopped, sequence) = self.exit_chain(&mut lets, "Machine", &members);
         let stopped = lets.define("stopped", stopped);
-        let sequence = lets.define("seq", sequence);
+        let sequence = lets.define_typed("seq", STATE_SEQUENCE, sequence);
         lets.block(&format!(
             "[m |-> [{stopped} EXCEPT !.conf = Inactive, \
              !.phase = \"end\"],\n        told |-> [NoTold EXCEPT !.exited = {sequence}, \
@@ -2797,6 +2817,32 @@ mod tests {
                 .contains("    LET ms_ex0 == (m.conf.s_a /\\ (sel.pick[1] = 1))\n"),
             "{flat}"
         );
+    }
+
+    /// A sequence of one state's id is a tuple to Apalache as much as a
+    /// sequence, so each sequence of ids a step tells is defined with its
+    /// type. Turns red if StartFrom's, a microstep's or the stop's sequence
+    /// loses its annotation, where Apalache refuses a document whose initial
+    /// state has no ancestor (`st_entrySeq == <<"a">>`).
+    #[test]
+    fn each_sequence_of_ids_a_step_tells_is_typed_for_apalache() {
+        let flat = written(BARE).flat;
+        let start = definition(&flat, "StartFrom(m)");
+        assert!(
+            start.contains("\\* @type: Seq(Str);\n        st_entrySeq == <<\"a\">>\n"),
+            "{start}"
+        );
+        for (head, name) in [
+            ("Microstep(sel, m)", "ms_exitSeq"),
+            ("Microstep(sel, m)", "ms_entrySeq"),
+            ("StopResult", "sp_seq"),
+        ] {
+            let body = definition(&flat, head);
+            assert!(
+                body.contains(&format!("\\* @type: Seq(Str);\n        {name} == ")),
+                "{name} in {head} is defined without its type:\n{body}"
+            );
+        }
     }
 
     /// Turns red if the exit order or the entry order is decided here, where
