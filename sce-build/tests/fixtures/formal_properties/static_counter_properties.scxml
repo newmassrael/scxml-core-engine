@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the counter never fails within TLC's integers. The
+     step that would compute a value past them is withheld, and a computation
+     that leaves them is never read as a failure, so the guarantee holds
+     within the bound integer-range, and every macrostep ends: a behaviour
+     that ends at the withheld step breaks neither. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="static_counter_properties">
+  <sce:machine src="static_counter.scxml"/>
+  <sce:guarantee>
+    <sce:always req="COUNT-1" cond="!In('failed')"/>
+  </sce:guarantee>
+</scxml>
