@@ -162,8 +162,9 @@ step_link_runtime() {
 
 # ── seam-conformance: the seam a statechart calls ───────────────────────
 #
-# A declared tree (tools/codegen/trees/seam-conformance.toml): the seam
-# backends/rust/seam-conformance/documents/stock.scxml generated for Rust into
+# A declared tree (tools/codegen/trees/seam-conformance.toml): the seams
+# backends/rust/seam-conformance/documents/stock.scxml and sender.scxml, with
+# the link units sender imports, generated for Rust into
 # backends/rust/seam-conformance/src/generated, the interface the crate's body
 # implements, `formal seams` proves it against, and the machine of the
 # statechart that calls it names as its sibling (docs/adr/0170, the amendment
