@@ -181,13 +181,53 @@ pub struct WalkOptions<'a> {
     pub input_root: Option<&'a Path>,
 }
 
+impl WalkOptions<'_> {
+    /// The options as part of the key the fact [`CLOSURE`] is kept under.
+    fn key(&self) -> OptionsKey {
+        OptionsKey {
+            include_dirs: self.include_dirs.to_vec(),
+            input_root: self.input_root.map(Path::to_path_buf),
+        }
+    }
+}
+
+/// [`WalkOptions`], owned: what the fact [`CLOSURE`] is kept by beside the
+/// documents a walk starts from.
+#[derive(PartialEq, Eq, Hash)]
+struct OptionsKey {
+    include_dirs: Vec<PathBuf>,
+    input_root: Option<PathBuf>,
+}
+
+/// The kind of the fact [`walk`] and [`reads`] are (docs/adr/0189, D3), as
+/// `crate::query` keeps it and `--timings` counts it: every document a set of
+/// documents reaches.
+///
+/// Each is kept by the documents it starts from and its options, and given
+/// again while what its walk read holds: each document it loaded and each
+/// fragment its load brought in (`crate::confine`), whether each document a
+/// reference names is there, the spelling of each (`stdlib::identity`), and
+/// the reads of each parse it asked. So a document edited to name another is
+/// walked again. A refusal is not kept.
+pub const CLOSURE: &str = "closure";
+
 /// Every document `named` reaches, each once, in the order the walk reached
 /// it: the named ones first, then each reference of each, breadth first.
 ///
 /// A document named by the caller that a statechart of the run also starts as
 /// a child is generated as that statechart's child only: generated as a
 /// machine of its own as well, it would be a second copy nothing starts.
+///
+/// The fact [`CLOSURE`]: one walk per set of documents and options, while
+/// what it read holds.
 pub fn walk(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>, Refusal> {
+    crate::query::get(CLOSURE, (named.to_vec(), options.key()), || {
+        units_reached(named, options)
+    })
+}
+
+/// What [`walk`] answers, walked.
+fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>, Refusal> {
     let mut pending: VecDeque<Pending> = named
         .iter()
         .map(|document| Pending {
@@ -440,7 +480,18 @@ pub fn walk(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>, Ref
 /// A document is spelled as the generator takes it (a standard one by its
 /// library name, a file with `.` and `..` folded); a fragment as the loader
 /// recorded it, canonical.
+///
+/// The fact [`CLOSURE`]: one walk per set of seeds and options, while what
+/// it read holds.
 pub fn reads(seeds: &[PathBuf], options: WalkOptions<'_>) -> Vec<PathBuf> {
+    let walked = crate::query::get(CLOSURE, (seeds.to_vec(), options.key()), || {
+        Ok::<_, std::convert::Infallible>(files_read(seeds, options))
+    });
+    walked.unwrap_or_else(|never| match never {})
+}
+
+/// What [`reads`] answers, walked.
+fn files_read(seeds: &[PathBuf], options: WalkOptions<'_>) -> Vec<PathBuf> {
     let mut pending: VecDeque<PathBuf> = seeds.iter().cloned().collect();
     let mut walked: BTreeSet<String> = BTreeSet::new();
     let mut listed: BTreeSet<String> = BTreeSet::new();
@@ -1403,5 +1454,140 @@ mod tests {
 
         let read = reads(&[PathBuf::from(&table)], WalkOptions::default());
         assert_eq!(read, [PathBuf::from(&table)]);
+    }
+
+    /// The names of the units `named` reaches, in the order the walk reached
+    /// them.
+    fn unit_names(named: &str) -> Vec<String> {
+        walked(&[named.to_string()])
+            .into_iter()
+            .map(|unit| unit.name)
+            .collect()
+    }
+
+    /// The file names of what the closure of `document` reads.
+    fn read_names(document: &str) -> Vec<String> {
+        reads_of(document)
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// Turns red if the fact [`CLOSURE`] is given again after a document it
+    /// walked was edited to name another (docs/adr/0189, D2): a build script
+    /// that edits an import between two generations would generate without
+    /// the document it now names, and digest a closure without it.
+    #[test]
+    fn a_closure_is_walked_again_when_a_document_it_read_names_another() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        write(dir.path(), "inner.scxml", &algorithm("inner_even", &[]));
+        write(dir.path(), "extra.scxml", &algorithm("extra_even", &[]));
+        write(
+            dir.path(),
+            "outer.scxml",
+            &algorithm("outer_pick", &[("inner.scxml", "inner")]),
+        );
+        let machine = write(
+            dir.path(),
+            "machine.scxml",
+            &statechart(
+                "machine",
+                "  <sce:import kind=\"algorithm\" src=\"outer.scxml\" as=\"Outer\"/>\n",
+            ),
+        );
+
+        assert_eq!(
+            unit_names(&machine),
+            ["machine", "outer_pick", "inner_even"]
+        );
+        assert_eq!(
+            unit_names(&machine),
+            ["machine", "outer_pick", "inner_even"]
+        );
+        assert_eq!(
+            read_names(&machine),
+            ["machine.scxml", "outer.scxml", "inner.scxml"]
+        );
+
+        write(
+            dir.path(),
+            "outer.scxml",
+            &algorithm(
+                "outer_pick",
+                &[("inner.scxml", "inner"), ("extra.scxml", "extra")],
+            ),
+        );
+        assert_eq!(
+            unit_names(&machine),
+            ["machine", "outer_pick", "inner_even", "extra_even"]
+        );
+        assert_eq!(
+            read_names(&machine),
+            ["machine.scxml", "outer.scxml", "inner.scxml", "extra.scxml"]
+        );
+    }
+
+    /// Turns red if the fact [`CLOSURE`], given again, stops making the reads
+    /// its walk made: the documents it loaded, and the limits the parses it
+    /// asked resolved, so a run that reuses a walk reports a deployment's
+    /// name as taken as a run that walked does.
+    #[test]
+    fn a_closure_given_again_makes_the_reads_of_its_walk() {
+        use crate::limits::{self, Limits};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let sealed = write(
+            dir.path(),
+            "sealed.scxml",
+            &format!(
+                "{SCXML_HEAD} version=\"1.0\" sce:kind=\"event-schema\" name=\"sealed\" \
+                 sce:event-name=\"service.request.seal\">\n  <datamodel>\n    <data id=\"cose\" \
+                 sce:type=\"bytes[cose_sealed=4480]\" sce:direction=\"in\"/>\n  </datamodel>\n\
+                 </scxml>\n"
+            ),
+        );
+        let limits = Limits::parse(["cose_sealed=9000"]).unwrap();
+        let walk_sealed = || walked(std::slice::from_ref(&sealed)).len();
+
+        let (units, computed) = {
+            let _scope = limits::scope(&limits);
+            crate::query::reads_of(walk_sealed)
+        };
+        assert_eq!(units, 1);
+        let _scope = limits::scope(&limits);
+        assert_eq!(limits::unused(), ["cose_sealed"]);
+        let (units, given) = crate::query::reads_of(walk_sealed);
+        assert_eq!(units, 1);
+        assert_eq!(given, computed, "given again, the same reads");
+        assert!(
+            given.as_slice().iter().any(|read| matches!(
+                read,
+                crate::query::Read::File { path, digest: Some(_) } if path.ends_with("sealed.scxml")
+            )),
+            "{given:?}"
+        );
+        assert!(limits::unused().is_empty(), "the replay took the limit");
+    }
+
+    /// Turns red if the spelling of a path stops being a read of the closure
+    /// (`crate::confine::canonicalize`, a [`crate::query::Read::Canonical`]):
+    /// a migration's shape file written after the closure was first taken is
+    /// listed only once the closure sees that it now has one.
+    #[test]
+    fn a_shape_file_written_after_the_closure_was_taken_is_read() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let machine = write(
+            dir.path(),
+            "machine.scxml",
+            &migrating("machine", &[("1.shape", "2.shape")], ""),
+        );
+
+        assert_eq!(reads_of(&machine), [PathBuf::from(&machine)]);
+        assert_eq!(reads_of(&machine), [PathBuf::from(&machine)]);
+        let first = shape_file(dir.path(), "1.shape");
+        assert_eq!(reads_of(&machine), [PathBuf::from(&machine), first]);
     }
 }

@@ -65,9 +65,10 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 /// One JSON line for the document, naming the phases a statechart's
 /// generation runs and the facts about the forge documents it made and gave
 /// again (each parse, each import resolved, the scope of types its imports
-/// give), and the same files as a run that did not ask. Turns red if the report
-/// stops being written, a phase stops being named, a kind of fact stops being
-/// counted, or a timed run writes other bytes.
+/// give, the closure of what it reaches), and the same files as a run that did
+/// not ask. Turns red if the report stops being written, a phase stops being
+/// named, a kind of fact stops being counted, or a timed run writes other
+/// bytes.
 #[test]
 fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
     let timed = tempdir().expect("tempdir");
@@ -103,7 +104,7 @@ fn a_timed_generation_reports_its_phases_and_writes_the_same_files() {
         assert!(phases.contains(&phase), "{phase} in {phases:?}");
     }
     let queries = line["queries"].as_array().expect("queries");
-    for kind in ["parse", "imports", "type_scope"] {
+    for kind in ["parse", "imports", "type_scope", "closure"] {
         let query = queries
             .iter()
             .find(|query| query["kind"] == kind)
