@@ -2552,12 +2552,15 @@ outputs = [
     "embed/MANIFEST.inputs",
 ]
 
-# The models of three W3C documents over Appendix D (docs/adr/0115, D7), each its module, its flat
-# module, the assumptions module the flat module extends (docs/adr/0156, D4) and its timed module
-# (D15), which the step writes beside the modules of docs/formal written by hand, the JANI model of
-# one of them (docs/adr/0119, D2), and the model of the document whose runs are judged as seen from
-# outside (docs/adr/0190, D9): its outputs name the files, and its inputs the generator's block,
-# the documents' directories of resources/ and docs/formal/documents.
+# The models of three W3C documents and of a chart that calls a seam over Appendix D (docs/adr/0115,
+# D7; docs/adr/0170, the amendment in order step 8), each its module, its flat module and the
+# assumptions module the flat module extends (docs/adr/0156, D4), and each W3C document's timed
+# module (D15), which the step writes beside the modules of docs/formal written by hand, the JANI
+# model of one of them (docs/adr/0119, D2), and the model of the document whose runs are judged as
+# seen from outside (docs/adr/0190, D9): its outputs name the files, and its inputs the generator's
+# block, whose sce-build/** holds the chart and its seam
+# (sce-build/tests/fixtures/formal_seam_call), the documents' directories of resources/ and
+# docs/formal/documents.
 [actions.regen-formal-models]
 run = 'scripts/regen_all_committed_trees.sh formal-models'
 inputs = [
@@ -2635,6 +2638,9 @@ outputs = [
     "docs/formal/ObservedCalls.tla",
     "docs/formal/ObservedCallsFlat.tla",
     "docs/formal/ObservedCallsAssumptions.tla",
+    "docs/formal/Door.tla",
+    "docs/formal/DoorFlat.tla",
+    "docs/formal/DoorAssumptions.tla",
 ]
 
 # THE CBOR PIN (docs/adr/0101, Landing order step 0 and section 8.3), the one action that is no step

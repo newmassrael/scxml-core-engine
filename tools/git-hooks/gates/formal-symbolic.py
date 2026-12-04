@@ -25,7 +25,7 @@
     # One symbolic run a part when SCE_FORMAL_SYMBOLIC_SHARD names `k/N` with
     # as many parts as runs (`shard_runs` in sce-build/src/formal/models.rs over
     # `Units::Symbolic`, each run weighing one). A plan makes one unit per part
-    # (`shard_count`), read from the lane's four jobs.
+    # (`shard_count`), read from the lane's six jobs.
     "shard_env": "SCE_FORMAL_SYMBOLIC_SHARD",
     # The manifest, the models and their configurations are docs/formal's; the
     # judge, its pins and the writer of Apalache's runs are sce-build's.
@@ -33,7 +33,8 @@
     "ci_only": "Each symbolic run is Apalache's search at its bound, one solver "
                "on one core: measured 2026-12-04 on a build machine, about 95 "
                "minutes for W3CTest388Flat, 30 for W3CTest570Flat, under 10 for "
-               "W3CTest403cFlat and under one for ExitMomentFlat, where a push "
+               "W3CTest403cFlat and under one for ExitMomentFlat (DoorFlat not "
+               "measured yet), where a push "
                "has five for everything. formal-symbolic.yml runs it, one job per "
                "symbolic run, on every change to a model or its judge.",
     # Not timed as a gate yet: the sum of the four runs Apalache took on a

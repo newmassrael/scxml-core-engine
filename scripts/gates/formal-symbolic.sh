@@ -18,9 +18,10 @@
 # Measured 2026-12-04 on a build machine, one core each: the TLC search of each
 # run a symbolic run names took about a second, and Apalache at the bound about
 # 95 minutes for W3CTest388Flat (8 steps), about 30 for W3CTest570Flat (8),
-# under 10 for W3CTest403cFlat (6) and under one for ExitMomentFlat (2). Mixed
-# into formal-models' three parts of 75 minutes, one part held two of them and
-# never ended.
+# under 10 for W3CTest403cFlat (6) and under one for ExitMomentFlat (2);
+# DoorFlat, of a chart that calls a seam (docs/adr/0170), is not measured
+# yet. Mixed into formal-models' three parts of 75 minutes, one part held two
+# of them and never ended.
 #
 # Runs in the host image. The pinned Java runtime, TLC and Apalache are fetched
 # by `sce-codegen formal install` below and admitted by their digests, or found

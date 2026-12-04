@@ -401,7 +401,7 @@ step_embed_manifest() {
     rm -rf "$scratch"
 }
 
-# ── formal-models: the models of three W3C documents over Appendix D ───
+# ── formal-models: the models of documents over Appendix D ───
 #
 # Each a module of docs/formal that instantiates AppendixD.tla, written by
 # `sce-codegen model` from its document of the W3C corpus, the flat module
@@ -431,6 +431,16 @@ FORMAL_MODELS=(
     "W3CTest388 resources/388/test388.scxml 1 1"
     "W3CTest570 resources/570/test570.scxml 3 1"
     "W3CTest403c resources/403/test403c.scxml 1 1"
+)
+
+# The models of the fixtures of charts that call a seam (docs/adr/0170, the
+# amendment in order step 8), written as a W3C document's are, with the
+# corpus's verdict, but with no timed module, since no run of
+# docs/formal/models.json checks one. Door holds the one answer of a call on
+# its external queue at once, and sends nothing: its delayed sends are held in
+# one slot, the fewest a queue is held in.
+FORMAL_SEAM_MODELS=(
+    "Door sce-build/tests/fixtures/formal_seam_call/door.scxml 1 1"
 )
 
 # The models of the documents of docs/formal/documents, written as a W3C
@@ -502,6 +512,13 @@ step_formal_models() {
         write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
             --w3c-verdict || return 1
         write_formal_module Timed "$module" "$document" "$queue_slots" "$delayed_slots" \
+            --w3c-verdict || return 1
+    done
+
+    stage "Models of the charts that call a seam"
+    for entry in "${FORMAL_SEAM_MODELS[@]}"; do
+        read -r module document queue_slots delayed_slots <<<"$entry"
+        write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
             --w3c-verdict || return 1
     done
 
