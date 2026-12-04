@@ -3522,7 +3522,8 @@ pub fn compile_forge_file(
 /// rules are judged before a backend is chosen, so the judgment of the first
 /// lane of a seam is the document's, and the interface it writes is not kept.
 /// `None` for a document that is no seam, and for a seam of no abstract state
-/// and no world state ([`formal::seam_model::write`]).
+/// and no world state, whose world holds no seam below that holds one
+/// (`formal::seam_model::write`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn seam_contract_module_file(
     path: &Path,
@@ -3554,7 +3555,12 @@ pub fn seam_contract_module_file(
         options,
     )
     .map_err(|err| loaded.positions.authored(err))?;
-    formal::seam_model::write(&parsed, base_dir, label.diagnostic_label).map_err(|err| {
+    // The seams below, whose states the world of its module holds
+    // (docs/adr/0170, the amendment for the first seam written above another,
+    // item 2).
+    let below = forge::seam::belows(&parsed, base_dir, label.diagnostic_label)
+        .map_err(|err| loaded.positions.authored(err))?;
+    formal::seam_model::write(&parsed, base_dir, label.diagnostic_label, &below).map_err(|err| {
         loaded
             .positions
             .authored(Located::in_file(err, label.diagnostic_label))

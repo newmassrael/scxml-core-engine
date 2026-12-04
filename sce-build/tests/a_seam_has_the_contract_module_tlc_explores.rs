@@ -26,6 +26,10 @@
 //!   refused by name, and no module is written.
 //! - A seam of no abstract state and no world state, and a document that is
 //!   no seam, has no module, and the command refuses it.
+//! - A seam above another (the fixture `transport`, over `link_tx`) holds the
+//!   state of the seam below in its world's record, starts it as the init below
+//!   leaves it, and frames each field below an action does not name; it has a
+//!   module even with no state of its own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -330,4 +334,75 @@ fn a_seam_of_no_state_and_a_document_of_another_kind_have_no_module() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("is no such seam"), "{stderr}");
     }
+}
+
+/// A seam written above another composes the module of the seam below as its
+/// world (docs/adr/0170, the amendment for the first seam written above
+/// another, item 2): the world's record holds the state of the seam below,
+/// the world starts in a state the init below leaves, and an action names
+/// what it changes below as the frame of any other field of its world.
+#[test]
+fn a_seam_above_another_composes_the_module_below_as_its_world() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/transport.scxml");
+    let (text, _) = module_of(&path);
+    assert!(text.starts_with("---- MODULE Transport ----\n"), "{text}");
+    holds_lines(
+        &text,
+        &[
+            "VARIABLES state, world",
+            "LinkWorlds == [sent : Bytes64]",
+            "LinkStates == [open : BOOLEAN, world : LinkWorlds]",
+            "LinkStart(Below) ==",
+            "/\\ Below.open = TRUE",
+            "/\\ \\E WorldBefore \\in LinkWorlds :",
+            "/\\ WorldBefore.sent = <<>>",
+            "/\\ Below.world = WorldBefore",
+            "Worlds == [link : LinkStates]",
+            "StateInitial == [ready |-> FALSE]",
+            // The init: from a world whose seam below starts as its init
+            // leaves it, a world its own init names nothing of.
+            "/\\ \\E WorldBefore \\in Worlds :",
+            "/\\ LinkStart(WorldBefore.link)",
+            "/\\ world = WorldBefore",
+            // `send`: what it reads and names below, by its path.
+            "\\E frame \\in Bytes64 :",
+            "/\\ state.ready /\\ world.link.open",
+            "/\\ world' \\in [link : [open : {world.link.open}, world : [sent : Bytes64]]]",
+            "/\\ IF (result = \"sent\") THEN (world'.link.world.sent = frame) \
+             ELSE (world'.link.world.sent = world.link.world.sent)",
+            // `start` names nothing below.
+            "/\\ UNCHANGED world",
+        ],
+    );
+    assert!(
+        !text.contains("WorldInitial"),
+        "a world that holds a seam below starts in Worlds:\n{text}"
+    );
+}
+
+/// A contract above reads a field of the seam below through the path its
+/// typing reads it by, `world.link.world.sent`, and a world that holds a seam
+/// below has a module even where the seam has no state of its own.
+#[test]
+fn a_seam_of_no_state_of_its_own_above_another_has_a_module() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = probe(
+        dir.path(),
+        r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="send" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[64]"/>
+    <sce:require cond="world.link.open"/>
+    <sce:ensure cond="result === tx_result.sent ? world.link.world.sent === frame : true"/>
+  </sce:operation>"#,
+    );
+    let (text, _) = module_of(&path);
+    holds_lines(
+        &text,
+        &[
+            "VARIABLES world",
+            "/\\ world \\in Worlds",
+            "/\\ LinkStart(world.link)",
+            "/\\ world.link.open",
+        ],
+    );
 }

@@ -29,14 +29,14 @@ use std::path::Path;
 
 use super::document_model::{is_tla_identifier, tla_string, TAKEN_MODULE_NAMES};
 use crate::filters::to_pascal_case;
-use crate::forge::contract::{fields_named, OLD, RESULT};
+use crate::forge::contract::{fields_named, path_named, OLD, RESULT};
 use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{
-    parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamField, SeamLiteral,
-    SeamModel, SeamParam, SeamType,
+    parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamField, SeamInit,
+    SeamLiteral, SeamModel, SeamParam, SeamType,
 };
-use crate::forge::seam::{enumerations, successes, Enumeration, SLICE, WORLD};
+use crate::forge::seam::{enumerations, realiased, successes, Below, Enumeration, SLICE, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 
 /// The constant of the values one byte is explored over.
@@ -107,24 +107,59 @@ pub struct ContractModule {
     pub config: String,
 }
 
+/// The names a module whose world holds seams below defines (docs/adr/0170,
+/// the amendment for the first seam written above another, item 2): the
+/// world's states, the world before the init, and the state of a seam below a
+/// start of it reads.
+const STACKED_NAMES: [&str; 3] = ["Worlds", "WorldBefore", "Below"];
+
 /// The contract module of the seam `parsed` holds, read from `document` (the
 /// path the module names as its source), its enumerations read from
-/// `base_dir`. `None` for a document that is no seam, and for a seam of no
-/// abstract state and no world state, whose contract is of its arguments alone
-/// and has no state to explore.
-pub fn write(
+/// `base_dir`, over the seams `below` it (`forge::seam::belows`). `None`
+/// for a document that is no seam, and for a seam of no abstract state and no
+/// world state, whose contract is of its arguments alone and has no state to
+/// explore.
+pub(crate) fn write(
     parsed: &ParsedForge,
     base_dir: &Path,
     document: &str,
+    below: &[Below],
 ) -> Result<Option<ContractModule>, ForgeError> {
     let ForgeDocument::Seam(seam) = &parsed.document else {
         return Ok(None);
     };
-    if seam.state.is_empty() && seam.world.state.is_empty() {
+    if seam.state.is_empty() && seam.world.state.is_empty() && !below.iter().any(holds_fields) {
         return Ok(None);
     }
     let enums = enumerations(parsed, base_dir);
-    Writer::new(seam, &enums).module(document).map(Some)
+    Writer::new(seam, &enums, below).module(document).map(Some)
+}
+
+/// Whether the seam `one` below holds a field a contract above reads: of its
+/// abstract state, of its world state, or of a seam below it. A seam below
+/// that holds none is no part of the world's record.
+fn holds_fields(one: &Below) -> bool {
+    !one.model().state.is_empty() || world_holds_fields(one)
+}
+
+/// Whether the world state of the seam `one` below holds a field.
+fn world_holds_fields(one: &Below) -> bool {
+    !one.model().world.state.is_empty() || one.below().iter().any(holds_fields)
+}
+
+/// `name` behind `at`, or `name` alone where `at` is empty.
+fn behind(at: &str, name: &str) -> String {
+    if at.is_empty() {
+        name.to_string()
+    } else {
+        format!("{at}.{name}")
+    }
+}
+
+/// Whether a path of `named` lies inside the record at `path`.
+fn named_inside(named: &BTreeSet<String>, path: &str) -> bool {
+    let inside = format!("{path}.");
+    named.iter().any(|name| name.starts_with(&inside))
 }
 
 /// A formula of the module as it is laid out: a line, a conjunction list, or
@@ -205,6 +240,17 @@ struct Reading<'r> {
 struct Writer<'m> {
     seam: &'m SeamModel,
     enums: &'m BTreeMap<String, Enumeration>,
+    /// The seams below the seam, whose states are part of its world.
+    below: &'m [Below],
+    /// The enumerations of the contract being translated, by the aliases it
+    /// names them by: the seam's, or a seam's below it.
+    vocabulary: &'m BTreeMap<String, Enumeration>,
+    /// Where the contract being translated is a seam's below, the alias of
+    /// this seam each enumeration it names is read by.
+    realias: Option<&'m BTreeMap<String, String>>,
+    /// The operators the seams below define, and the names a module of them
+    /// defines.
+    below_names: BTreeSet<String>,
     /// The domains of scalar types (`Uint8Values`, `TxResultValues`), by name.
     scalars: BTreeMap<String, String>,
     /// The domains of byte strings, by bound.
@@ -221,10 +267,18 @@ struct Writer<'m> {
 }
 
 impl<'m> Writer<'m> {
-    fn new(seam: &'m SeamModel, enums: &'m BTreeMap<String, Enumeration>) -> Self {
+    fn new(
+        seam: &'m SeamModel,
+        enums: &'m BTreeMap<String, Enumeration>,
+        below: &'m [Below],
+    ) -> Self {
         Self {
             seam,
             enums,
+            below,
+            vocabulary: enums,
+            realias: None,
+            below_names: BTreeSet::new(),
             scalars: BTreeMap::new(),
             byte_strings: BTreeSet::new(),
             arrays: BTreeMap::new(),
@@ -318,10 +372,31 @@ impl<'m> Writer<'m> {
     /// The domain of a parameter's or a result's type, which in an operation
     /// and the init is a value type.
     fn value_domain(&mut self, ty: &SeamType) -> Result<String, ForgeError> {
-        match ty.value() {
-            Some(value) => self.domain(value),
-            None => Err(self.refused(format!("has no domain of the type `{ty}`"))),
+        match (ty.value(), self.realias) {
+            (Some(value), Some(aliases)) => self.below_domain(value, aliases),
+            (Some(value), None) => self.domain(value),
+            (None, _) => Err(self.refused(format!("has no domain of the type `{ty}`"))),
         }
+    }
+
+    /// The domain of `ty`, a type of a seam below, its enumerations read by
+    /// the aliases `aliases` gives them in this seam.
+    fn below_domain(
+        &mut self,
+        ty: &ValueType,
+        aliases: &BTreeMap<String, String>,
+    ) -> Result<String, ForgeError> {
+        if let Some(alias) = ty
+            .enum_aliases()
+            .into_iter()
+            .find(|alias| !aliases.contains_key(*alias))
+        {
+            return Err(self.refused(format!(
+                "cannot name the enumeration `{alias}` of a seam below by an alias of this \
+                 seam; import its document here too"
+            )));
+        }
+        self.domain(&realiased(ty, aliases))
     }
 
     /// An integer a TLA+ module TLC runs may write.
@@ -407,6 +482,339 @@ impl<'m> Writer<'m> {
         )))
     }
 
+    /// The step of the world record: `unchanged` where no field is named, and
+    /// otherwise `after` chosen among the records whose named fields are any
+    /// value of their type, and whose every other field, and every field of a
+    /// seam below that no path names, is the one of `before`.
+    fn world_frame(
+        &mut self,
+        after: &str,
+        before: &str,
+        named: &BTreeSet<String>,
+        unchanged: String,
+    ) -> Result<Formula, ForgeError> {
+        if named.is_empty() {
+            return Ok(Formula::Line(unchanged));
+        }
+        let set = self.record_set(before, "", "", None, named)?;
+        Ok(Formula::Line(format!("{after} \\in {set}")))
+    }
+
+    /// The set of records of a world state a step leaves at `before`, the
+    /// record at `at` of the paths `named` names: the world state of this seam
+    /// where `of` is none, else of the seam `of` below, whose operators are
+    /// named by `stem`. A field a path names is any value of its type; a seam
+    /// below that a path names whole is any of its states, one no path names
+    /// inside is as it was, and any other is written field by field.
+    fn record_set(
+        &mut self,
+        before: &str,
+        at: &str,
+        stem: &str,
+        of: Option<&'m Below>,
+        named: &BTreeSet<String>,
+    ) -> Result<String, ForgeError> {
+        let (fields, below, aliases) = match of {
+            Some(one) => (
+                one.model().world.state.as_slice(),
+                one.below(),
+                Some(&one.above_aliases),
+            ),
+            None => (self.seam.world.state.as_slice(), self.below, None),
+        };
+        let mut written = Vec::with_capacity(fields.len() + below.len());
+        for field in fields {
+            let over = if path_named(named, &behind(at, &field.name)) {
+                match aliases {
+                    Some(aliases) => self.below_domain(&field.sce_type, aliases)?,
+                    None => self.domain(&field.sce_type)?,
+                }
+            } else {
+                format!("{{{before}.{}}}", field.name)
+            };
+            written.push(format!("{} : {over}", field.name));
+        }
+        for one in below.iter().filter(|one| holds_fields(one)) {
+            let path = behind(at, &one.alias);
+            let one_stem = format!("{stem}{}", to_pascal_case(one.alias.clone()));
+            let place = format!("{before}.{}", one.alias);
+            let over = if path_named(named, &path) {
+                format!("{one_stem}States")
+            } else if named_inside(named, &path) {
+                self.below_set(one, &place, &path, &one_stem, named)?
+            } else {
+                format!("{{{place}}}")
+            };
+            written.push(format!("{} : {over}", one.alias));
+        }
+        Ok(format!("[{}]", written.join(", ")))
+    }
+
+    /// The set of states of the seam `one` below, at `place` before the step
+    /// and at `path` among the paths `named` names, a path inside it named.
+    fn below_set(
+        &mut self,
+        one: &'m Below,
+        place: &str,
+        path: &str,
+        stem: &str,
+        named: &BTreeSet<String>,
+    ) -> Result<String, ForgeError> {
+        let mut written = Vec::with_capacity(one.model().state.len() + 1);
+        for field in &one.model().state {
+            let over = if path_named(named, &format!("{path}.{}", field.name)) {
+                self.below_domain(&field.sce_type, &one.above_aliases)?
+            } else {
+                format!("{{{place}.{}}}", field.name)
+            };
+            written.push(format!("{} : {over}", field.name));
+        }
+        if world_holds_fields(one) {
+            let world_path = format!("{path}.{WORLD}");
+            let world_place = format!("{place}.{WORLD}");
+            let over = if path_named(named, &world_path) {
+                format!("{stem}Worlds")
+            } else if named_inside(named, &world_path) {
+                self.record_set(&world_place, &world_path, stem, Some(one), named)?
+            } else {
+                format!("{{{world_place}}}")
+            };
+            written.push(format!("{WORLD} : {over}"));
+        }
+        Ok(format!("[{}]", written.join(", ")))
+    }
+
+    /// The record of the world state of this seam where `of` is none, else of
+    /// the seam `of` below, whose operators are named by `stem`: each field
+    /// over its type, each seam below over its states.
+    fn world_domain(&mut self, stem: &str, of: Option<&'m Below>) -> Result<String, ForgeError> {
+        let (fields, below, aliases) = match of {
+            Some(one) => (
+                one.model().world.state.as_slice(),
+                one.below(),
+                Some(&one.above_aliases),
+            ),
+            None => (self.seam.world.state.as_slice(), self.below, None),
+        };
+        let mut written = Vec::with_capacity(fields.len() + below.len());
+        for field in fields {
+            self.hold_field(&field.name)?;
+            let over = match aliases {
+                Some(aliases) => self.below_domain(&field.sce_type, aliases)?,
+                None => self.domain(&field.sce_type)?,
+            };
+            written.push(format!("{} : {over}", field.name));
+        }
+        for one in below.iter().filter(|one| holds_fields(one)) {
+            written.push(format!(
+                "{} : {stem}{}States",
+                one.alias,
+                to_pascal_case(one.alias.clone())
+            ));
+        }
+        Ok(format!("[{}]", written.join(", ")))
+    }
+
+    /// Refuse a field or a seam below a record cannot be named by.
+    fn hold_field(&self, name: &str) -> Result<(), ForgeError> {
+        if is_tla_identifier(name) {
+            Ok(())
+        } else {
+            Err(self.refused(format!("cannot name the field `{name}`, a word TLA+ keeps")))
+        }
+    }
+
+    /// The conditions the world at `place` starts in: the world state of this
+    /// seam where `of` is none, else of the seam `of` below, whose operators
+    /// are named by `stem`. Each field is its declared initial value, and each
+    /// seam below is in a state it starts in.
+    fn world_start(
+        &mut self,
+        place: &str,
+        stem: &str,
+        of: Option<&'m Below>,
+    ) -> Result<Vec<Formula>, ForgeError> {
+        let (fields, below) = match of {
+            Some(one) => (one.model().world.state.as_slice(), one.below()),
+            None => (self.seam.world.state.as_slice(), self.below),
+        };
+        let mut conditions = Vec::with_capacity(fields.len() + below.len());
+        for field in fields {
+            conditions.push(Formula::Line(format!(
+                "{place}.{} = {}",
+                field.name,
+                self.literal(&field.initial)?
+            )));
+        }
+        for one in below.iter().filter(|one| holds_fields(one)) {
+            conditions.push(Formula::Line(format!(
+                "{stem}{}Start({place}.{})",
+                to_pascal_case(one.alias.clone()),
+                one.alias
+            )));
+        }
+        Ok(conditions)
+    }
+
+    /// The definitions of the seams `below` a record whose operators are
+    /// named by `stem` (docs/adr/0170, the amendment for the first seam
+    /// written above another, item 2), each after the seams below it: its
+    /// world states, its states, and the states it starts in.
+    fn below_definitions(
+        &mut self,
+        below: &'m [Below],
+        stem: &str,
+        out: &mut Vec<String>,
+    ) -> Result<(), ForgeError> {
+        for one in below.iter().filter(|one| holds_fields(one)) {
+            self.hold_field(&one.alias)?;
+            let one_stem = format!("{stem}{}", to_pascal_case(one.alias.clone()));
+            self.below_definitions(one.below(), &one_stem, out)?;
+            let has_world = world_holds_fields(one);
+            let mut names = vec![format!("{one_stem}States"), format!("{one_stem}Start")];
+            if has_world {
+                names.push(format!("{one_stem}Worlds"));
+            }
+            for name in names {
+                if !self.below_names.insert(name.clone()) {
+                    return Err(self.refused(format!(
+                        "cannot name the operator `{name}` of the seam below `{}`, a name \
+                         another seam below takes",
+                        one.alias
+                    )));
+                }
+            }
+            let mut lines = vec![format!(
+                "\\* The seam `{}` below, at `{}`: its states, and the states its init leaves.",
+                one.model().name,
+                one.alias
+            )];
+            let mut fields = Vec::with_capacity(one.model().state.len() + 1);
+            for field in &one.model().state {
+                self.hold_field(&field.name)?;
+                fields.push(format!(
+                    "{} : {}",
+                    field.name,
+                    self.below_domain(&field.sce_type, &one.above_aliases)?
+                ));
+            }
+            if has_world {
+                lines.push(format!(
+                    "{one_stem}Worlds == {}",
+                    self.world_domain(&one_stem, Some(one))?
+                ));
+                fields.push(format!("{WORLD} : {one_stem}Worlds"));
+            }
+            lines.push(format!("{one_stem}States == [{}]", fields.join(", ")));
+            let start = self.below_start(one, &one_stem)?;
+            let mut written = Vec::new();
+            start.lines(4, &mut written);
+            lines.push(format!("{one_stem}Start(Below) ==\n{}", written.join("\n")));
+            out.push(lines.join("\n"));
+        }
+        Ok(())
+    }
+
+    /// The states the seam `one` below starts in, a formula of `Below`: each
+    /// field of its abstract state its declared initial value, and its world
+    /// state its declared one, or, where it has an init, one the init's
+    /// contract admits on its success from that.
+    fn below_start(&mut self, one: &'m Below, stem: &str) -> Result<Formula, ForgeError> {
+        let model = one.model();
+        let mut conditions = Vec::with_capacity(model.state.len() + 1);
+        for field in &model.state {
+            conditions.push(Formula::Line(format!(
+                "Below.{} = {}",
+                field.name,
+                self.literal(&field.initial)?
+            )));
+        }
+        let has_world = world_holds_fields(one);
+        let Some(init) = &model.init else {
+            if has_world {
+                let place = format!("Below.{WORLD}");
+                conditions.extend(self.world_start(&place, stem, Some(one))?);
+            }
+            return Ok(Formula::all(conditions));
+        };
+        // The init's contract names the seam below's enumerations by its own
+        // aliases.
+        let vocabulary = self.vocabulary;
+        let realias = self.realias;
+        self.vocabulary = &one.enums;
+        self.realias = Some(&one.above_aliases);
+        let contract = self.below_init(one, init, stem, has_world);
+        self.vocabulary = vocabulary;
+        self.realias = realias;
+        conditions.push(contract?);
+        Ok(Formula::all(conditions))
+    }
+
+    /// The init of the seam `one` below on its success, from a world state it
+    /// starts in where it has one.
+    fn below_init(
+        &mut self,
+        one: &'m Below,
+        init: &'m SeamInit,
+        stem: &str,
+        has_world: bool,
+    ) -> Result<Formula, ForgeError> {
+        let reading = Reading {
+            params: init.params.iter().map(|p| p.name.as_str()).collect(),
+            state: BTreeSet::new(),
+            world_before: "WorldBefore",
+            world_after: "Below.world",
+        };
+        let mut body = Vec::new();
+        for clause in &init.requires {
+            body.push(self.condition(clause, &reading, false)?);
+        }
+        let (_, named_world) = self.named(&init.ensures, &reading)?;
+        let mut after = Vec::new();
+        if has_world {
+            if named_world.is_empty() {
+                after.push(Formula::Line("Below.world = WorldBefore".to_string()));
+            } else {
+                let set = self.record_set("WorldBefore", "", stem, Some(one), &named_world)?;
+                after.push(Formula::Line(format!("Below.world \\in {set}")));
+            }
+        }
+        if init.ensures.is_empty() {
+            body.extend(after);
+        } else {
+            let success = init
+                .result
+                .enum_alias()
+                .and_then(|alias| one.enums.get(alias))
+                .map(|enumeration| successes(init, enumeration))
+                .unwrap_or_default();
+            let [success] = success.as_slice() else {
+                return Err(self.refused(format!(
+                    "cannot name the success of the init of the seam below `{}`",
+                    one.alias
+                )));
+            };
+            for clause in &init.ensures {
+                after.push(self.condition(clause, &reading, true)?);
+            }
+            body.push(Formula::exists(
+                vec![format!("{RESULT} \\in {{{}}}", tla_string(success))],
+                Formula::all(after),
+            ));
+        }
+        let bound = self.bindings(&init.params)?;
+        let contract = Formula::exists(bound, Formula::all(body));
+        if !has_world {
+            return Ok(contract);
+        }
+        let mut start = self.world_start("WorldBefore", stem, Some(one))?;
+        start.push(contract);
+        Ok(Formula::exists(
+            vec![format!("WorldBefore \\in {stem}Worlds")],
+            Formula::all(start),
+        ))
+    }
+
     /// The bindings of `params`, each over its domain.
     fn bindings(&mut self, params: &[SeamParam]) -> Result<Vec<String>, ForgeError> {
         let mut bound = Vec::with_capacity(params.len());
@@ -486,20 +894,31 @@ impl<'m> Writer<'m> {
             ExprKind::Ident(name) if reading.state.contains(name.as_str()) => {
                 Ok(format!("{}.{name}", if after { "state'" } else { "state" }))
             }
-            ExprKind::Member { object, property } => match &object.kind {
-                ExprKind::Ident(name) if name == WORLD => Ok(format!(
-                    "{}.{property}",
-                    if after {
-                        reading.world_after
-                    } else {
-                        reading.world_before
-                    }
-                )),
-                ExprKind::Ident(alias) if self.enums.contains_key(alias) => {
-                    Ok(tla_string(property))
+            ExprKind::Member { object, property } => {
+                // A field of the world, or of a seam below it, by its path:
+                // `world.<field>`, `world.<alias>.world.<field>`.
+                let world_path = dotted_path(node).and_then(|path| {
+                    path.strip_prefix(WORLD)
+                        .and_then(|rest| rest.strip_prefix('.'))
+                        .map(str::to_string)
+                });
+                if let Some(path) = world_path {
+                    return Ok(format!(
+                        "{}.{path}",
+                        if after {
+                            reading.world_after
+                        } else {
+                            reading.world_before
+                        }
+                    ));
                 }
-                _ => Err(untranslated(self, "a member")),
-            },
+                match &object.kind {
+                    ExprKind::Ident(alias) if self.vocabulary.contains_key(alias) => {
+                        Ok(tla_string(property))
+                    }
+                    _ => Err(untranslated(self, "a member")),
+                }
+            }
             ExprKind::Index { object, index } => Ok(format!(
                 "{}[{} + 1]",
                 self.operand(object, reading, after, cond)?,
@@ -600,7 +1019,7 @@ impl<'m> Writer<'m> {
                 &tree,
                 &reading.state,
                 &reading.params,
-                &|alias| self.enums.contains_key(alias),
+                &|alias| self.vocabulary.contains_key(alias),
                 &mut state,
                 &mut world,
             );
@@ -616,9 +1035,21 @@ impl<'m> Writer<'m> {
         if !seam.state.is_empty() {
             conjuncts.push(Formula::Line("state = StateInitial".to_string()));
         }
-        let has_world = !seam.world.state.is_empty();
+        // Where seams are below, the world starts in any state whose fields
+        // are their declared initial values and whose seams below are each in
+        // a state its init leaves.
+        let stacked = self.below.iter().any(holds_fields);
+        let has_world = !seam.world.state.is_empty() || stacked;
+        let before = if stacked {
+            "WorldBefore"
+        } else {
+            "WorldInitial"
+        };
         let Some(init) = &seam.init else {
-            if has_world {
+            if stacked {
+                conjuncts.push(Formula::Line("world \\in Worlds".to_string()));
+                conjuncts.extend(self.world_start("world", "", None)?);
+            } else if has_world {
                 conjuncts.push(Formula::Line("world = WorldInitial".to_string()));
             }
             return Ok(Formula::all(conjuncts));
@@ -626,7 +1057,7 @@ impl<'m> Writer<'m> {
         let reading = Reading {
             params: init.params.iter().map(|p| p.name.as_str()).collect(),
             state: BTreeSet::new(),
-            world_before: "WorldInitial",
+            world_before: before,
             world_after: "world",
         };
         let mut body = Vec::new();
@@ -636,12 +1067,11 @@ impl<'m> Writer<'m> {
         let (_, named_world) = self.named(&init.ensures, &reading)?;
         let mut after = Vec::new();
         if has_world {
-            after.push(self.frame(
+            after.push(self.world_frame(
                 "world",
-                "WorldInitial",
-                &seam.world.state,
+                before,
                 &named_world,
-                "world = WorldInitial".to_string(),
+                format!("world = {before}"),
             )?);
         }
         if init.ensures.is_empty() {
@@ -665,7 +1095,17 @@ impl<'m> Writer<'m> {
             ));
         }
         let bound = self.bindings(&init.params)?;
-        conjuncts.push(Formula::exists(bound, Formula::all(body)));
+        let contract = Formula::exists(bound, Formula::all(body));
+        if stacked {
+            let mut start = self.world_start("WorldBefore", "", None)?;
+            start.push(contract);
+            conjuncts.push(Formula::exists(
+                vec!["WorldBefore \\in Worlds".to_string()],
+                Formula::all(start),
+            ));
+        } else {
+            conjuncts.push(contract);
+        }
         Ok(Formula::all(conjuncts))
     }
 
@@ -694,11 +1134,10 @@ impl<'m> Writer<'m> {
                 "UNCHANGED state".to_string(),
             )?);
         }
-        if !seam.world.state.is_empty() {
-            after.push(self.frame(
+        if !seam.world.state.is_empty() || self.below.iter().any(holds_fields) {
+            after.push(self.world_frame(
                 "world'",
                 "world",
-                &seam.world.state,
                 &named_world,
                 "UNCHANGED world".to_string(),
             )?);
@@ -736,6 +1175,7 @@ impl<'m> Writer<'m> {
                 .map(|bound| format!("Bytes{bound}")),
         );
         defined.extend(self.arrays.keys().cloned());
+        defined.extend(self.below_names.iter().cloned());
         defined
     }
 
@@ -758,7 +1198,7 @@ impl<'m> Writer<'m> {
                 )));
             }
         }
-        let params = self
+        let mut params: Vec<(&SeamParam, String)> = self
             .seam
             .init
             .iter()
@@ -767,7 +1207,9 @@ impl<'m> Writer<'m> {
                 op.params
                     .iter()
                     .map(move |p| (p, format!("the operation `{}`", op.name)))
-            }));
+            }))
+            .collect();
+        below_init_params(self.below, &mut params);
         for (param, of) in params {
             if !is_tla_identifier(&param.name) || defined.contains(&param.name) {
                 return Err(self.refused(format!(
@@ -785,14 +1227,27 @@ impl<'m> Writer<'m> {
         let seam = self.seam;
         let module = to_pascal_case(seam.name.clone());
         let has_state = !seam.state.is_empty();
-        let has_world = !seam.world.state.is_empty();
+        let stacked = self.below.iter().any(holds_fields);
+        let has_world = !seam.world.state.is_empty() || stacked;
         let state_initial = if has_state {
             Some(self.initial(&seam.state)?)
         } else {
             None
         };
-        let world_initial = if has_world {
+        let world_initial = if seam.world.state.is_empty() {
+            None
+        } else {
             Some(self.initial(&seam.world.state)?)
+        };
+        // The seams below (docs/adr/0170, the amendment for the first seam
+        // written above another, item 2): each one's states and the states it
+        // starts in, and the world's states, which hold them.
+        let mut below_paragraphs = Vec::new();
+        let worlds = if stacked {
+            self.below_names
+                .extend(STACKED_NAMES.iter().map(|name| name.to_string()));
+            self.below_definitions(self.below, "", &mut below_paragraphs)?;
+            Some(self.world_domain("", None)?)
         } else {
             None
         };
@@ -871,10 +1326,17 @@ impl<'m> Writer<'m> {
         for (name, definition) in &self.arrays {
             paragraphs.push(format!("{name} == {definition}"));
         }
+        paragraphs.extend(below_paragraphs);
+        if let Some(set) = worlds {
+            paragraphs.push(format!(
+                "\\* The world states: this seam's, and the state of each seam below.\n\
+                 Worlds == {set}"
+            ));
+        }
         if let Some(record) = state_initial {
             paragraphs.push(format!("StateInitial == {record}"));
         }
-        if let Some(record) = world_initial {
+        if let (Some(record), false) = (world_initial, stacked) {
             paragraphs.push(format!("WorldInitial == {record}"));
         }
         let what = if seam.init.is_some() {
@@ -940,6 +1402,23 @@ impl<'m> Writer<'m> {
             text,
             config: format!("{}\n", config.join("\n")),
         })
+    }
+}
+
+/// Push each parameter of the init of each seam of `below`, and of each seam
+/// below it, with what it is a parameter of: a quantifier of the start of the
+/// seam binds it.
+fn below_init_params<'m>(below: &'m [Below], params: &mut Vec<(&'m SeamParam, String)>) {
+    for one in below.iter().filter(|one| holds_fields(one)) {
+        if let Some(init) = &one.model().init {
+            params.extend(init.params.iter().map(|p| {
+                (
+                    p,
+                    format!("the init of the seam `{}` below", one.model().name),
+                )
+            }));
+        }
+        below_init_params(one.below(), params);
     }
 }
 
