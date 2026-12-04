@@ -3,7 +3,8 @@
 (* The values a model of a document holds (docs/adr/0156, D17), one form  *)
 (* per kind, each with its predicate and its type in Apalache's type       *)
 (* system, read by TLC and by Apalache alike: an integer of a width, a     *)
-(* text, a byte string, a bounded sequence, and an optional value.         *)
+(* text, a byte string, a bounded sequence, and an optional value; and     *)
+(* which texts are a time, as every lane reads a delay.                    *)
 (*                                                                         *)
 (* An integer of any width is the mathematical integer, never a wrapped    *)
 (* one: a lane computes the exact result and refuses what leaves the width *)
@@ -148,6 +149,114 @@ TextSize(t) == IF BoundInBytes THEN Utf8Length(t) ELSE Len(t)
 \* codec, so this is an obligation of the model, not an assumption of it.
 \* @type: (Seq(Int), Int) => Bool;
 IsText(t, n) == (\A i \in DOMAIN t : IsScalar(t[i])) /\ TextSize(t) <= n
+
+\* A time, as every lane reads a <send>'s delay (ARCHITECTURE.md, "Durations
+\* (Single Source of Truth)"; tests/durations/css2_time.json holds the cases
+\* every reader is held to, and DurationLaws holds this one to them): ASCII
+\* whitespace aside, a number of digits with an optional fraction of at
+\* least one digit, or a point and digits, with no sign and no exponent,
+\* then the unit ms or s in either case; its milliseconds, the fraction
+\* digits that name no whole millisecond dropped, at most 2^63 - 1. A text is
+\* read a code point at a time, so no count of milliseconds past TLC's
+\* integers is formed: each count is held as how many significant digits it
+\* has and how they compare with those of the largest delay.
+(*
+  @typeAlias: timeReading = {at: Str, unit: Int, msLen: Int, msOrder: Int,
+                             sLen: Int, sOrder: Int, frac: Int};
+*)
+ValuesTypes == TRUE
+
+\* The whitespace a time may have around it: U+0020, U+0009, U+000A, U+000C
+\* and U+000D.
+\* @type: Int => Bool;
+IsTimeSpace(c) == c \in {32, 9, 10, 12, 13}
+
+\* @type: Int => Bool;
+IsDigit(c) == 48 <= c /\ c <= 57
+
+\* The decimal digits of the most milliseconds a delay is, 2^63 - 1, the
+\* most a signed 64-bit integer holds.
+\* @type: Seq(Int);
+LargestDelayDigits == <<9, 2, 2, 3, 3, 7, 2, 0, 3, 6, 8, 5, 4, 7, 7, 5, 8, 0, 7>>
+
+\* A count of len significant digits, which compare with the first len of
+\* LargestDelayDigits as order (-1 below, 0 equal, 1 above), with the digit d
+\* after them. A leading zero is no significant digit.
+\* @type: (Int, Int, Int) => {len: Int, order: Int};
+DigitFed(len, order, d) ==
+    IF len = 0 /\ d = 0 THEN [len |-> 0, order |-> 0]
+    ELSE IF order # 0 \/ len >= Len(LargestDelayDigits) THEN [len |-> len + 1, order |-> order]
+    ELSE LET bound == LargestDelayDigits[len + 1]
+         IN [len |-> len + 1, order |-> IF d < bound THEN -1 ELSE IF d > bound THEN 1 ELSE 0]
+
+\* Whether a count of len significant digits that compares with
+\* LargestDelayDigits as order is at most the largest delay.
+\* @type: (Int, Int) => Bool;
+WithinLargestDelay(len, order) ==
+    \/ len < Len(LargestDelayDigits)
+    \/ len = Len(LargestDelayDigits) /\ order <= 0
+
+\* The reading r of a text, the code point c after it: where the reading is
+\* (spaces before the number, its whole digits, a point after them or with
+\* none before it, its fraction, the m of ms, the unit, spaces after it, or
+\* no time), the milliseconds of the unit it read, the count read as
+\* milliseconds (the whole digits) and as seconds (the whole digits and the
+\* first three of the fraction), and how many fraction digits the seconds
+\* took.
+\* @type: ($timeReading, Int) => $timeReading;
+TimeRead(r, c) ==
+    LET d == c - 48
+        ms == DigitFed(r.msLen, r.msOrder, d)
+        s == DigitFed(r.sLen, r.sOrder, d)
+        whole == [r EXCEPT !.at = "whole", !.msLen = ms.len, !.msOrder = ms.order,
+                           !.sLen = s.len, !.sOrder = s.order]
+        fraction ==
+            IF r.frac < 3
+            THEN [r EXCEPT !.at = "fraction", !.sLen = s.len, !.sOrder = s.order, !.frac = r.frac + 1]
+            ELSE [r EXCEPT !.at = "fraction"]
+        isM == c \in {77, 109}
+        isS == c \in {83, 115}
+    IN CASE r.at = "lead" /\ IsTimeSpace(c) -> r
+         [] r.at \in {"lead", "whole"} /\ IsDigit(c) -> whole
+         [] r.at = "lead" /\ c = 46 -> [r EXCEPT !.at = "bare"]
+         [] r.at = "whole" /\ c = 46 -> [r EXCEPT !.at = "point"]
+         [] r.at \in {"point", "bare", "fraction"} /\ IsDigit(c) -> fraction
+         [] r.at \in {"whole", "fraction"} /\ isM -> [r EXCEPT !.at = "m"]
+         [] r.at \in {"whole", "fraction"} /\ isS -> [r EXCEPT !.at = "unit", !.unit = 1000]
+         [] r.at = "m" /\ isS -> [r EXCEPT !.at = "unit", !.unit = 1]
+         [] r.at \in {"unit", "trail"} /\ IsTimeSpace(c) -> [r EXCEPT !.at = "trail"]
+         [] OTHER -> [r EXCEPT !.at = "none"]
+
+\* The reading of the text t whole.
+\* @type: Seq(Int) => $timeReading;
+TimeReading(t) ==
+    ApaFoldSeqLeft(TimeRead,
+                   [at |-> "lead", unit |-> 0, msLen |-> 0, msOrder |-> 0,
+                    sLen |-> 0, sOrder |-> 0, frac |-> 0],
+                   t)
+
+\* The count of milliseconds a reading in seconds is: its seconds' digits
+\* with the fraction digits it lacks of three read as 0.
+\* @type: $timeReading => {len: Int, order: Int};
+SecondsCount(r) ==
+    LET \* @type: ({len: Int, order: Int}, Int) => {len: Int, order: Int};
+        PadOnce(acc, i) == IF i <= 3 - r.frac THEN DigitFed(acc.len, acc.order, 0) ELSE acc
+    IN Repeat(PadOnce, 3, [len |-> r.sLen, order |-> r.sOrder])
+
+\* Whether the text t is a time. With unitNamed FALSE a bare number is read
+\* too, as milliseconds, as some lanes read one before the table held them
+\* together: the part DurationLaws takes out.
+\* @type: (Seq(Int), Bool) => Bool;
+IsDurationRead(t, unitNamed) ==
+    LET r == TimeReading(t)
+    IN \/ r.at \in {"unit", "trail"} /\ r.unit = 1 /\ WithinLargestDelay(r.msLen, r.msOrder)
+       \/ /\ r.at \in {"unit", "trail"}
+          /\ r.unit = 1000
+          /\ LET seconds == SecondsCount(r) IN WithinLargestDelay(seconds.len, seconds.order)
+       \/ ~unitNamed /\ r.at \in {"whole", "fraction"} /\ WithinLargestDelay(r.msLen, r.msOrder)
+
+\* @type: Seq(Int) => Bool;
+IsDuration(t) == IsDurationRead(t, TRUE)
 
 \* The predicate of a byte string bytes[n].
 \* @type: (Seq(Int), Int) => Bool;
