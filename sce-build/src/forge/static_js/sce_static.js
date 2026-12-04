@@ -1303,6 +1303,17 @@
     mapUpdate: mapUpdate,
     utf8Length: utf8Length,
     utf8Bytes: utf8Bytes,
+    /* A text where a byte string is declared stands as its UTF-8 bytes
+       (SCE_FORGE.md §3.4, "Typing convention"), and a byte string is the text
+       of its bytes here, one character to a byte (docs/adr/0005, decision 2). */
+    textBytes: function (value) {
+      var bytes = utf8Bytes(value);
+      var text = '';
+      for (var i = 0; i < bytes.length; i++) {
+        text += String.fromCharCode(bytes[i]);
+      }
+      return text;
+    },
     bounded: function (value, capacity) {
       var bytes = utf8Length(value);
       if (bytes > capacity) {

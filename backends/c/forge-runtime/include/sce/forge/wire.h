@@ -133,6 +133,17 @@ static inline sce_forge_wire_value_t sce_forge_wire_bytes(sce_forge_bytes_view_t
     return value;
 }
 
+/* A text where a byte string is declared, which stands as its UTF-8 bytes
+ * (SCE_FORGE.md, "Typing convention"): the bytes of its buffer up to its
+ * terminator, crossing as a byte string does, so the receiver reads back those
+ * bytes and not the text's characters one to a byte. */
+static inline sce_forge_wire_value_t sce_forge_wire_text_bytes(const char *v) {
+    sce_forge_bytes_view_t bytes;
+    bytes.data = (const uint8_t *)v;
+    bytes.len = sce_text_length(v);
+    return sce_forge_wire_bytes(bytes);
+}
+
 /* An absent value (docs/adr/0055), which crosses as `null`: a writer always
  * writes the key, so a reader never takes a sender that knows the field for one
  * whose revision does not have it. An optional value crosses as this when it is

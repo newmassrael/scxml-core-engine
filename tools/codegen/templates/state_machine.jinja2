@@ -116,11 +116,13 @@
 #include <sce/forge/optional.h>
 #include <utility>
 #include <vector>
-{% if (static_fields | selectattr('saved_type', 'equalto', 'bytes') | list) or (static_fields | selectattr('holds_bytes') | list) %}
-{# SCE Accepted Subset §2.15: a byte string crosses a `<param>` as its Latin-1
-   text, which this header-only helper spells. #}
-#include "common/Latin1Bytes.h"
 {% endif %}
+{% if (static_fields | selectattr('saved_type', 'equalto', 'bytes') | list) or (static_fields | selectattr('holds_bytes') | list) or static_wires_bytes %}
+{# SCE Accepted Subset §2.15: a byte string crosses a `<param>` as its Latin-1
+   text, which this header-only helper spells, and so does a text that lands in
+   a field of bytes, as the byte string of its UTF-8 (SCE_FORGE.md §3.4,
+   "Typing convention"), whether or not the machine holds a byte string. #}
+#include "common/Latin1Bytes.h"
 {% endif %}
 {# The unit of each document the lowering names, whether or not the machine
    holds a variable: a test component with none still calls the templates its

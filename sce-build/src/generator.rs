@@ -5235,6 +5235,10 @@ fn render_cpp(
         static_imports => &static_lowering.imports,
         static_format2_shape => format2_keys(&static_lowering),
         static_saved_shape => &static_lowering.saved_shape,
+        // SCE_FORGE.md §3.4, "Typing convention": a value crosses as the text
+        // of a byte string, which `SCE::Latin1Bytes` spells, whether or not the
+        // machine holds a byte string.
+        static_wires_bytes => static_lowering.wires_bytes,
         // docs/adr/0109, D12: the values the deployment supplies, which the
         // machine is built from; none for a machine that declares none.
         deployment => minijinja::Value::from_serialize(&static_lowering.deployment),

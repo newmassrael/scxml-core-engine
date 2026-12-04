@@ -16,6 +16,11 @@
 //! `string[B]` or `bytes[B]` of a field of a record the machine holds, the sum
 //! of a join's parts. The cases of a record's fields ask with a record of a
 //! text of 16 bytes and a byte string of 32.
+//!
+//! A text stands where bytes are declared, as its UTF-8 bytes (SCE_FORGE.md
+//! §3.4, "Typing convention"), held to the field's bound by the UTF-8 bytes
+//! its own type bounds it to; a byte string never stands where a text is
+//! declared, since not every byte string is UTF-8.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,7 +61,7 @@ const SIGN_REQUEST: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
 
 /// The record the machine holds: texts of 8, 16 and 17 bytes and byte strings
 /// of 32 and 33, each a field the request's field of 16 or of 32 holds, or
-/// one byte past it.
+/// one byte past it, and a text of 40 bytes, past the byte string of 32.
 const PENDING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        name="pending_held" sce:kind="event-schema" sce:event-name="pending.held">
@@ -66,6 +71,7 @@ const PENDING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
     <data id="over" sce:type="string[17]" sce:direction="in"/>
     <data id="key" sce:type="bytes[32]" sce:direction="in"/>
     <data id="wider" sce:type="bytes[33]" sce:direction="in"/>
+    <data id="long" sce:type="string[40]" sce:direction="in"/>
   </datamodel>
 </scxml>"#;
 
@@ -145,8 +151,9 @@ fn doc(capacity: &str, text: &str, n: &str, flag: &str, ratio: &str) -> String {
     )
 }
 
-/// A statechart holding the record `pending`, whose invoke asks with the
-/// record of a text and a byte string, each supplied by the expression given.
+/// A statechart holding the record `pending` and the text `label` of 24
+/// bytes, whose invoke asks with the record of a text and a byte string, each
+/// supplied by the expression given.
 fn held_doc(text: &str, key: &str) -> String {
     format!(
         r#"<?xml version="1.0"?>
@@ -162,7 +169,9 @@ fn held_doc(text: &str, key: &str) -> String {
       <sce:set name="over" expr="''"/>
       <sce:set name="key" expr="''"/>
       <sce:set name="wider" expr="''"/>
+      <sce:set name="long" expr="''"/>
     </data>
+    <data id="label" sce:type="string[24]" expr="''"/>
     <data id="finished" sce:type="bool" expr="false" sce:direction="out"/>
   </datamodel>
   <state id="a">
@@ -296,4 +305,85 @@ fn a_field_of_a_record_past_the_bound_is_refused_by_the_bound_its_type_declares(
             "the refusal does not say {said:?}: {text}"
         );
     }
+}
+
+/// SCE_FORGE.md §3.4, "Typing convention": a string stands where bytes are
+/// declared, as its UTF-8 bytes, held to the field's bound as a byte string
+/// is. A string variable, a string field of a record, a join of the two and a
+/// literal, one of them past ASCII, each supply the request's byte string of
+/// 32 bytes on every backend. Red if the judge holds a byte-string field to
+/// byte strings alone (`request_scalar_value`), or a backend has no spelling of
+/// a text's bytes (`StaticTarget::wire_text_bytes`).
+#[test]
+fn a_string_stands_as_the_bytes_of_a_byte_string_field_on_every_backend() {
+    for key in [
+        "label",
+        "pending.whole",
+        "label + pending.half",
+        "'license_key'",
+        "'cl\u{e9}'",
+    ] {
+        let accepted = held_doc("pending.whole", key);
+        for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+            let (ok, text) = check(&["-l", language], &accepted);
+            assert!(
+                ok,
+                "{language} refused the string `{key}` for a byte string of 32 bytes: {text}"
+            );
+        }
+    }
+}
+
+/// A string past the bytes its field holds is refused, naming the UTF-8 bytes
+/// its type bounds it to and the bytes the field holds. A literal is counted in
+/// its UTF-8 bytes and not in its characters: seventeen `é` are thirty-four
+/// bytes, which a field of 32 does not hold. Red if a string is held to a
+/// byte-string field by no bound, or a literal by its characters.
+#[test]
+fn a_string_past_the_bytes_of_its_field_is_refused_naming_both_bounds() {
+    let seventeen = format!("'{}'", "\u{e9}".repeat(17));
+    for (key, code, said) in [
+        (
+            "pending.long",
+            "scxml/static-datamodel-rule",
+            "`pending.long` holds up to 40 bytes, past the 32 the field holds",
+        ),
+        (
+            "label + pending.whole",
+            "scxml/static-datamodel-rule",
+            "`label + pending.whole` holds up to 40 bytes, past the 32 the field holds",
+        ),
+        (
+            seventeen.as_str(),
+            "validation/typed-invoke-request",
+            "is 34 UTF-8 bytes, past the 32 bytes 'key' declares",
+        ),
+    ] {
+        let document = held_doc("pending.whole", key);
+        let (ok, text) = check(&[], &document);
+        assert!(
+            !ok,
+            "a string past its field's bytes was accepted: {document}"
+        );
+        assert!(
+            text.contains(code) && text.contains(said),
+            "the refusal of `{key}` is not {code} saying {said:?}: {text}"
+        );
+    }
+}
+
+/// A byte string never stands where a string is declared: not every byte
+/// string is UTF-8 text, so taking one as a text is a narrowing, refused where
+/// it is written whatever its bound. Red if the judge lets bytes into a text
+/// field the way it lets a text into a byte-string field.
+#[test]
+fn a_byte_string_is_refused_where_a_string_is_declared() {
+    let document = held_doc("pending.key", "pending.key");
+    let (ok, text) = check(&[], &document);
+    assert!(!ok, "a byte string was taken for a text: {document}");
+    assert!(
+        text.contains("scxml/static-datamodel-rule")
+            && text.contains("not every byte string is UTF-8 text"),
+        "the refusal does not say why a byte string is no text: {text}"
+    );
 }

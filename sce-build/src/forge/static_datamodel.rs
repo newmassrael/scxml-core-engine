@@ -1858,12 +1858,16 @@ impl SentValue<'_> {
                 let ty = &ty.unwrap_optional();
                 let want = InferredType::from_sce_type(present);
                 // A text or a byte string the sender declares a bound for, past the
-                // bound the field declares: refused unless the sender narrows it.
+                // bound the field declares: refused unless the sender narrows it. A
+                // text that lands in a field of bytes is its UTF-8 bytes, which its
+                // bound counts (SCE_FORGE.md §3.4, "Typing convention").
                 if let (InferredType::Str | InferredType::Bytes, Some(held), Some(max)) =
                     (want, *bound, field.max_size)
                 {
-                    if *ty == want && held > max {
-                        let unit = if want == InferredType::Str {
+                    let held_as_field =
+                        *ty == want || (want == InferredType::Bytes && *ty == InferredType::Str);
+                    if held_as_field && held > max {
+                        let unit = if *ty == InferredType::Str {
                             "UTF-8 bytes"
                         } else {
                             "bytes"
@@ -1883,7 +1887,11 @@ impl SentValue<'_> {
                     (want, got) if want.is_numeric() => got.is_numeric(),
                     (InferredType::Bool, got) => got == InferredType::Bool,
                     (InferredType::Str, got) => got == InferredType::Str,
-                    (InferredType::Bytes, got) => got == InferredType::Bytes,
+                    // A text stands as its UTF-8 bytes; a byte string stands for no
+                    // text, since not every one is UTF-8.
+                    (InferredType::Bytes, got) => {
+                        matches!(got, InferredType::Bytes | InferredType::Str)
+                    }
                     _ => true,
                 };
                 (!fits).then(|| {
@@ -6962,7 +6970,10 @@ impl<'a> Judge<'a> {
     ///   field's `sce:max-size` ([`request_text_within`], docs/adr/0086,
     ///   section 8.6 (c)): a variable's `sce:capacity`, a field's `string[B]`
     ///   or `bytes[B]` of a record it reads, a join's sum of its parts, a
-    ///   call's bound its callee declares;
+    ///   call's bound its callee declares; a string also where the field is
+    ///   `bytes`, which it stands for as its UTF-8 bytes (SCE_FORGE.md §3.4,
+    ///   "Typing convention"), its bound counting those bytes, and never a byte
+    ///   string where the field is `string`;
     /// - a value of the field's own enum, a variant or a variable of it, which
     ///   crosses as the name the enum declares for it
     ///   ([`Self::request_enum_value`]).
@@ -7116,6 +7127,21 @@ impl<'a> Judge<'a> {
             (InferredType::Str, InferredType::Str) | (InferredType::Bytes, InferredType::Bytes) => {
                 request_text_within(written, ctx, want, max_size)
             }
+            // A text stands where bytes are declared, as its UTF-8 bytes
+            // (SCE_FORGE.md §3.4, "Typing convention"), held to the field's
+            // bound by the bound of its own type, which counts those bytes
+            // (docs/adr/0086, section 2).
+            (InferredType::Bytes, InferredType::Str) => {
+                request_text_within(written, ctx, given, max_size)
+            }
+            // Never the other way: not every byte string is UTF-8, so a byte
+            // string is no text.
+            (InferredType::Str, InferredType::Bytes) => Err(format!(
+                "the value is {}, and the field is {}, which a byte string does not stand \
+                 for: not every byte string is UTF-8 text",
+                given.describe(),
+                want.describe()
+            )),
             _ => Err(format!(
                 "the value is {}, and the field is {}",
                 given.describe(),

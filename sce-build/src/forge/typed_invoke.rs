@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{EntrySchema, EventSchemaModel, SceType};
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
-use crate::model::{Invoke, SCXMLModel, UnsupportedInvokeInfo};
+use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
 
 /// Validate every typed host-run `<invoke>` in `model` against
 /// `imported_records`, the alias → schema map its imports resolved to.
@@ -155,7 +155,7 @@ pub fn validate(
             .get(&info.request_schema)
             .map(|schema| schema.entry_schema())
         {
-            check_request(info, &schema, diag_label)?;
+            check_request(info, &schema, model.datamodel, diag_label)?;
         }
     }
     Ok(())
@@ -218,10 +218,12 @@ pub fn is_completion_binding(event: &str) -> bool {
     event.starts_with(DONE_INVOKE_PREFIX)
 }
 
-/// The invoke's `<param>`s against the fields of `schema`, one each.
+/// The invoke's `<param>`s against the fields of `schema`, one each, under
+/// the data model `datamodel` the document declares.
 fn check_request(
     info: &UnsupportedInvokeInfo,
     schema: &EntrySchema,
+    datamodel: Datamodel,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
     let refuse = |at: &Option<SourceLocation>, detail: String, observed: &str| {
@@ -317,7 +319,7 @@ fn check_request(
                 .iter()
                 .find(|f| f.id == param.name)
                 .expect("the field set was built from these fields");
-            if let Some(detail) = literal_misfit(&param.static_value, field) {
+            if let Some(detail) = literal_misfit(&param.static_value, field, datamodel) {
                 return Err(refuse(
                     &param.source_location,
                     format!("<param name=\"{}\"> {detail}", param.name),
@@ -341,14 +343,36 @@ fn check_request(
     Ok(())
 }
 
-/// Why the text literal `value` cannot be `field`'s value, if it cannot —
-/// the judgement the runtimes' start sites make on an evaluated text, made
-/// here on the one text known before run time.
-fn literal_misfit(value: &str, field: &crate::forge::model::EntryField) -> Option<String> {
+/// Why the text literal `value` cannot be `field`'s value under `datamodel`,
+/// if it cannot — the judgement the runtimes' start sites make on an evaluated
+/// text, made here on the one text known before run time.
+fn literal_misfit(
+    value: &str,
+    field: &crate::forge::model::EntryField,
+    datamodel: Datamodel,
+) -> Option<String> {
     // A text is a present value of the field (docs/adr/0055), so it is judged
     // against what a present value is.
     match field.sce_type.present_type() {
         SceType::String => None,
+        // Under `datamodel="sce-static"` a text and a byte string are two types,
+        // and a text stands where bytes are declared as its UTF-8 bytes
+        // (SCE_FORGE.md §3.4, "Typing convention"), whatever characters it
+        // holds; the field's bound counts those bytes, as a text's own bound
+        // does (docs/adr/0086, section 2).
+        SceType::Bytes if datamodel == Datamodel::SceStatic => {
+            let cap = crate::forge::limits::resolve_bytes_max(field.max_size) as usize;
+            (value.len() > cap).then(|| {
+                format!(
+                    "is {} UTF-8 bytes, past the {cap} bytes '{}' declares",
+                    value.len(),
+                    field.id
+                )
+            })
+        }
+        // A script's data model holds a byte string as the text of its bytes,
+        // one character to a byte (docs/adr/0005, decision 2), so a literal is
+        // read as that text.
         SceType::Bytes => {
             let cap = crate::forge::limits::resolve_bytes_max(field.max_size) as usize;
             if value.chars().any(|c| (c as u32) > 0xFF) {

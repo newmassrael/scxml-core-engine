@@ -402,6 +402,13 @@ pub struct StaticLowering {
     /// through a helper of the machine's own file declares the helper for,
     /// whether or not the machine holds a variable.
     pub logs_a_value: bool,
+    /// Whether a value the walk lowered crosses the wire as the text of a byte
+    /// string, one character to a byte (docs/adr/0005, decision 2): a byte
+    /// string, or a text that lands in a field of bytes and stands as its UTF-8
+    /// bytes (SCE_FORGE.md §3.4, "Typing convention"). What a target that
+    /// spells that text through a helper of its own runtime includes the helper
+    /// for, whether or not the machine holds a byte string.
+    pub wires_bytes: bool,
     /// The most bytes of the JSON the data of any `<send>` the walk lowered,
     /// whatever it targets, or of any `<donedata>` is written as
     /// (docs/adr/0086, section 8.6 (c)): an input of a C11 machine's slot of
@@ -4465,6 +4472,18 @@ pub trait StaticTarget {
     fn wire_bytes(&self, _value: &str) -> Option<String> {
         None
     }
+    /// `value`, a lowered expression of a text, as the typed wire value of the
+    /// byte string of its UTF-8 bytes: what a text crosses as where the field it
+    /// lands in holds bytes, which a text stands for as its UTF-8 bytes
+    /// (SCE_FORGE.md §3.4, "Typing convention"), spelled as [`Self::wire_bytes`]
+    /// spells a byte string, so the receiver reads back those bytes and not the
+    /// text's characters one to a byte. `value` is lent on a target that lends
+    /// its byte strings ([`Self::lends_wire_bytes`]) and owned on every other.
+    /// `None` for a backend with no such spelling yet, which refuses the
+    /// `<param>` by name.
+    fn wire_text_bytes(&self, _value: &str) -> Option<String> {
+        None
+    }
     /// Whether [`Self::wire_bytes`] takes its byte string borrowed, as the
     /// helper that writes its text reads it, so the value is lowered borrowed
     /// ([`Rewrites::lent`]) and never copied only to be read: a present one as
@@ -5679,6 +5698,10 @@ impl StaticTarget for KotlinTarget {
             InferredType::Str,
             &format!("com.sce.runtime.EventPayload.bytesAsText({value})"),
         ))
+    }
+    // A Kotlin `String` encoded to the `ByteArray` of its UTF-8.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        self.wire_bytes(&format!("({value}).encodeToByteArray()"))
     }
     // The machine is constructed with the component's runtime context
     // ([`KOTLIN_TEST_CONTEXT`]) by the component the runtime drives
@@ -9060,6 +9083,11 @@ impl StaticTarget for RustTarget {
             &format!("::sce_rust_runtime::event_payload::bytes_as_payload_text({value})"),
         ))
     }
+    // The text is lent as the `&str` it is read as, whose UTF-8 is the slice
+    // `as_bytes` lends: nothing is copied before the writer reads it.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        self.wire_bytes(&format!("({value}).as_bytes()"))
+    }
     fn lends_wire_bytes(&self) -> bool {
         true
     }
@@ -11721,6 +11749,7 @@ pub fn lower(
         printed_defs: Default::default(),
         received_imports: Default::default(),
         logs_a_value: std::cell::Cell::new(false),
+        wires_bytes: std::cell::Cell::new(false),
         marks: crate::forge::sensitivity::Marks::of_statechart(model),
         text_templates,
         text_codecs: model.imported_text_codecs.clone(),
@@ -13232,6 +13261,7 @@ pub fn lower(
         elements: rewrites.elements.into_inner(),
         keyed_loops: rewrites.keyed_loops.into_inner(),
         logs_a_value: rewrites.logs_a_value.get(),
+        wires_bytes: rewrites.wires_bytes.get(),
         seeds_algorithms,
     })
 }
@@ -15751,6 +15781,10 @@ struct Rewrites<'m> {
     /// ([`StaticLowering::logs_a_value`]). Set by the walk where it meets
     /// one, read once it is done.
     logs_a_value: std::cell::Cell<bool>,
+    /// Whether the walk has lowered a value that crosses the wire as the text
+    /// of a byte string ([`StaticLowering::wires_bytes`]). Set by the walk
+    /// where it meets one, read once it is done.
+    wires_bytes: std::cell::Cell<bool>,
     /// The marks (`sce:sensitivity`) of every record the document's types
     /// reach: a `<log>` of a value read from a marked field writes the mark's
     /// marker in its place (docs/adr/0109, Open question 9;
@@ -17997,6 +18031,14 @@ impl StaticTarget for CppTarget {
             &format!("SCE::Latin1Bytes::textOf({value})"),
         ))
     }
+    // A `std::string` holds the UTF-8 of its text, so its bytes are the vector
+    // `SCE::Latin1Bytes` spells, taken from the text read once.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        self.wire_bytes(&format!(
+            "[](const std::string &sceText) {{ return \
+             std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }}({value})"
+        ))
+    }
 }
 
 /// The first name of `namelist` that a `<param>` of `params` or an earlier name of
@@ -19580,6 +19622,10 @@ impl StaticTarget for GoTarget<'_> {
             &format!("sce.BytesAsPayloadText({value})"),
         ))
     }
+    // A Go `string` is the bytes of its UTF-8, which the conversion copies out.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        self.wire_bytes(&format!("[]byte({value})"))
+    }
     // The policy holds the component's runtime context ([`GO_TEST_CONTEXT`]),
     // which the component the runtime drives sets before the machine starts
     // (`go/state_machine.go.jinja2`). A receive branch with a template asks the
@@ -20971,6 +21017,10 @@ impl StaticTarget for PythonTarget {
     // A Python `bytes` read as the Latin-1 text the other engines spell.
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(self.wire_value(InferredType::Str, &format!("({value}).decode(\"latin-1\")")))
+    }
+    // A Python `str` encoded to the `bytes` of its UTF-8.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        self.wire_bytes(&format!("({value}).encode(\"utf-8\")"))
     }
     // The policy holds the component's runtime context ([`PYTHON_TEST_CONTEXT`]),
     // which the component the runtime drives sets before the machine starts
@@ -25195,6 +25245,11 @@ impl StaticTarget for CTarget {
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(format!("sce_forge_wire_bytes({value})"))
     }
+    // A text is the NUL-terminated buffer of its UTF-8, which the runtime's wire
+    // value holds as the view of those bytes (`sce/forge/wire.h`).
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        Some(format!("sce_forge_wire_text_bytes({value})"))
+    }
     // The one struct `sce/forge/optional.h` declares for each element
     // (docs/adr/0055, section 5), named by the type the present value is held in.
     fn optional_type(&self, present: &str) -> Option<String> {
@@ -27380,6 +27435,10 @@ impl StaticTarget for SwiftTarget {
     // The byte string the runtime writes as its Latin-1 text.
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(format!(".bytes({value})"))
+    }
+    // A Swift `String`'s UTF-8 view, as the array of its bytes.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        self.wire_bytes(&format!("Array(({value}).utf8)"))
     }
     // `WireValue.null`, which the runtime writes as JSON `null`, where the value is
     // absent.
@@ -32316,19 +32375,26 @@ fn lower_wire_value(
         // `T` crosses (the rest of this function).
         let slot = elem.present();
         let bytes = slot == InferredType::Bytes;
+        let text_as_bytes =
+            slot == InferredType::Str && landing_holds_bytes(param.name, landing, rewrites);
         let wire = |v: &str| match &enum_alias {
             Some(alias) => target.wire_value(
                 InferredType::Str,
                 &target.enum_wire_name(alias, v).unwrap_or_default(),
             ),
             None if bytes => target.wire_bytes(v).unwrap_or_default(),
+            None if text_as_bytes => target.wire_text_bytes(v).unwrap_or_default(),
             None => target.wire_value(slot, v),
         };
         let spelled = match &enum_alias {
             Some(alias) => target.enum_wire_name(alias, "v").is_some(),
             None if bytes => target.wire_bytes("v").is_some(),
+            None if text_as_bytes => target.wire_text_bytes("v").is_some(),
             None => target.wire_admits(slot),
         };
+        if enum_alias.is_none() && (bytes || text_as_bytes) {
+            rewrites.wires_bytes.set(true);
+        }
         if !spelled {
             return Err(refused(format!(
                 "a present value of {} has no wire spelling here yet",
@@ -32406,17 +32472,27 @@ fn lower_wire_value(
             .ok_or_else(|| refused("its type has no wire spelling".to_string()))?,
     };
     // A byte string crosses as its Latin-1 text, which each backend spells in the
-    // type it carries a string in; one that does not yet is refused by name.
+    // type it carries a string in; one that does not yet is refused by name. A
+    // text that lands in a field of bytes stands as its UTF-8 bytes (SCE_FORGE.md
+    // §3.4, "Typing convention"), as the judge let it, and crosses as the byte
+    // string they are, so the receiver reads back those bytes and not the text's
+    // characters one to a byte.
     let bytes = slot == InferredType::Bytes;
-    if !bytes && !target.wire_admits(slot) {
+    let text_as_bytes =
+        slot == InferredType::Str && landing_holds_bytes(param.name, landing, rewrites);
+    if !bytes && !text_as_bytes && !target.wire_admits(slot) {
         return Err(refused(format!(
             "a value of {slot:?} has no wire spelling here yet"
         )));
     }
+    if bytes || text_as_bytes {
+        rewrites.wires_bytes.set(true);
+    }
     // The value is read once and is its own: an owned string, for the typed
-    // value that carries it. A byte string the wire helper takes lent is read
-    // borrowed whole instead, since the helper writes a text of its own from it.
-    let value = if bytes && target.lends_wire_bytes() {
+    // value that carries it. A byte string, or a text that stands as one, the
+    // wire helper takes lent is read borrowed whole instead, since the helper
+    // writes a text of its own from it.
+    let value = if (bytes || text_as_bytes) && target.lends_wire_bytes() {
         rewrites.lent(written, ctx, renames, slot)
     } else {
         rewrites.owned(written, ctx, renames, slot)
@@ -32434,6 +32510,14 @@ fn lower_wire_value(
         target
             .wire_bytes(&spelled)
             .ok_or_else(|| refused("a byte string has no wire spelling here yet".to_string()))?
+    } else if text_as_bytes {
+        target.wire_text_bytes(&spelled).ok_or_else(|| {
+            refused(
+                "a text that lands in a field of bytes, which it stands for as its UTF-8 \
+                 bytes, has no wire spelling here yet"
+                    .to_string(),
+            )
+        })?
     } else {
         target.wire_value(slot, &spelled)
     };
@@ -32641,15 +32725,14 @@ impl<'a> Landing<'a> {
     }
 }
 
-/// The type of the field `name` of the record `landing` names, as an
-/// expression types a value of it: what a literal written under that name
-/// lands in. `None` where no record reads the value, where the record declares
-/// no such field, and where the field holds no scalar.
-fn landing_field_type(
+/// The type of the field `name` of the record `landing` names: the place a
+/// value written under that name lands in. `None` where no record reads the
+/// value and where the record declares no such field.
+fn landing_field(
     name: &str,
     landing: Option<Landing<'_>>,
     rewrites: &Rewrites<'_>,
-) -> Option<InferredType> {
+) -> Option<crate::forge::value_type::ValueType> {
     use crate::forge::value_path::{walk, Place, Step};
     use crate::forge::value_type::ValueType;
     let alias = match landing? {
@@ -32659,14 +32742,40 @@ fn landing_field_type(
     if alias.is_empty() {
         return None;
     }
-    let field = walk(
+    walk(
         Some(&rewrites.type_scope),
         &Place::of(ValueType::Record {
             alias: alias.to_string(),
         }),
         &[Step::Field(name)],
-    )?;
-    match &field.ty {
+    )
+    .map(|field| field.ty)
+}
+
+/// Whether the field `name` of the record `landing` names holds a byte string,
+/// present or optional: where a text stands as its UTF-8 bytes (SCE_FORGE.md
+/// §3.4, "Typing convention"), which the judge let it
+/// ([`crate::forge::static_datamodel`]), and so crosses as them.
+fn landing_holds_bytes(name: &str, landing: Option<Landing<'_>>, rewrites: &Rewrites<'_>) -> bool {
+    use crate::forge::value_type::ValueType;
+    match landing_field(name, landing, rewrites) {
+        Some(ValueType::Bytes { .. }) => true,
+        Some(ValueType::Optional { elem }) => matches!(*elem, ValueType::Bytes { .. }),
+        _ => false,
+    }
+}
+
+/// The type of the field `name` of the record `landing` names, as an
+/// expression types a value of it: what a literal written under that name
+/// lands in. `None` where no record reads the value, where the record declares
+/// no such field, and where the field holds no scalar.
+fn landing_field_type(
+    name: &str,
+    landing: Option<Landing<'_>>,
+    rewrites: &Rewrites<'_>,
+) -> Option<InferredType> {
+    use crate::forge::value_type::ValueType;
+    match &landing_field(name, landing, rewrites)? {
         ValueType::Scalar(scalar) => Some(InferredType::from_sce_type(scalar)),
         ValueType::Text { .. }
         | ValueType::Bytes { .. }
@@ -32696,6 +32805,9 @@ fn lower_wire_param(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<TextBound, GenerateError> {
+    if param.is_static_literal && landing_holds_bytes(&param.name, landing, rewrites) {
+        literal_text_as_bytes(param, ctx, renames, rewrites)?;
+    }
     let view = crate::forge::static_datamodel::WireParam::of_param(param);
     Ok(
         match lower_wire_value(&view, landing, ctx, renames, rewrites)? {
@@ -32710,6 +32822,52 @@ fn lower_wire_param(
             None => literal_json(param.is_static_literal, &param.static_value),
         },
     )
+}
+
+/// A text literal a `<param>` writes where the field it lands in holds bytes,
+/// which it stands for as its UTF-8 bytes (SCE_FORGE.md §3.4, "Typing
+/// convention"), in place: made the text of those bytes, one character to a
+/// byte, the form a byte string crosses in (docs/adr/0005, decision 2), which
+/// every template writes a literal as it is given; a target that runs the
+/// document's own element (the Interpreter) is noted the expression that
+/// spells it. A literal of ASCII alone is those bytes already and is left as
+/// it was written.
+fn literal_text_as_bytes(
+    param: &mut crate::model::Param,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<(), GenerateError> {
+    if param.static_value.is_ascii() {
+        return Ok(());
+    }
+    let target = rewrites.target;
+    if target.lowers_host_action_arguments() {
+        let view = crate::forge::static_datamodel::WireParam::of_param(param);
+        let refused = |why: String| {
+            GenerateError::unsupported_at(
+                format!(
+                    "{} has no {} lowering: {why}",
+                    view.described(),
+                    target.name()
+                ),
+                view.location(),
+            )
+        };
+        let text = rewrites
+            .owned(view.written, ctx, renames, InferredType::Str)
+            .map_err(|r| refused(r.error.to_string()))?;
+        let wired = target.wire_text_bytes(&text.text).ok_or_else(|| {
+            refused(
+                "a text that lands in a field of bytes, which it stands for as its UTF-8 \
+                 bytes, has no wire spelling here yet"
+                    .to_string(),
+            )
+        })?;
+        rewrites.note(view.written, view.spelling, &wired);
+    }
+    param.static_value = param.static_value.bytes().map(char::from).collect();
+    Ok(())
 }
 
 /// Note, for a backend that runs the document's own element (the Interpreter),

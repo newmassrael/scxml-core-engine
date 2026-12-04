@@ -1673,6 +1673,11 @@ impl StaticTarget for JsTarget {
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(value.to_string())
     }
+    // A text is a string of UTF-16 units there, so the library writes the text
+    // of its UTF-8 bytes, one character to a byte, which is what crosses.
+    fn wire_text_bytes(&self, value: &str) -> Option<String> {
+        Some(format!("{RUNTIME_GLOBAL}.textBytes({value})"))
+    }
     // An enum value is already the name its enum declares: a variant lowers to
     // that string, and a variable holds it.
     fn enum_wire_name(&self, _alias: &str, value: &str) -> Option<String> {

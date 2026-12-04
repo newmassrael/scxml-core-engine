@@ -1759,6 +1759,14 @@ name = "a_typed_host_request_value_is_held_to_its_field"
 path = "tests/a_typed_host_request_value_is_held_to_its_field.rs"
 required-features = ["cli"]
 
+# A text that lands in a field of bytes crosses as its UTF-8 bytes (SCE_FORGE.md
+# §3.4, "Typing convention"), read from what `sce-codegen generate` writes, so the
+# target spawns `sce-codegen` and carries the `cli` gate.
+[[test]]
+name = "a_text_stands_as_the_bytes_of_a_typed_field"
+path = "tests/a_text_stands_as_the_bytes_of_a_typed_field.rs"
+required-features = ["cli"]
+
 # The standard host features' invoke types are served and judged by the binary
 # (docs/SCE_HOST_FEATURES.md), so the target spawns `sce-codegen` and carries the
 # `cli` gate.
