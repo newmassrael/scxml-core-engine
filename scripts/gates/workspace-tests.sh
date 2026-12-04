@@ -52,6 +52,13 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# Every fact a generation gives again is computed again and compared with the
+# value it kept (docs/adr/0189, D4), in every generation the suites make, by
+# the library in a test or by `sce-codegen` a test starts: a fact that reads an
+# input no accessor records refuses the run that meets it, naming the fact and
+# its key, where it would otherwise give a wrong file later.
+export SCE_QUERY_VERIFY=1
+
 sce_gate_require_jdk "$SCE_REPO_ROOT/backends/kotlin/runtime/build.gradle.kts"
 sce_gate_step "building the Kotlin runtime jars and the JVM programs the suites run"
 # One task list per line, so `hook_ci_parity` reads each task as the gate's.
