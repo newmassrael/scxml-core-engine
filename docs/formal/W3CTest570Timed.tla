@@ -90,6 +90,11 @@ TimedDue(i) ==
     /\ DocClock!DueNow(MarkAt(i))
     /\ left' = DocClock!LeftWithout(MarkAt(i))
 
+\* The calls a macrostep left to make are made (the flat module's Call),
+\* which takes no time and makes no send.
+\* @type: Bool;
+TimedCall == Call /\ UNCHANGED left
+
 \* An event comes from outside (the flat module's Arrive), which takes no
 \* time.
 \* @type: $event => Bool;
@@ -111,6 +116,7 @@ TimedInit == Init /\ left = DocClock!NoTicks
 \* @type: Bool;
 TimedNext ==
     \/ TimedStep
+    \/ TimedCall
     \/ \E i \in 1..DelayedCapacity : TimedDue(i)
     \/ \E e \in Outside : TimedArrive(e)
     \/ Tick
@@ -125,13 +131,12 @@ CameDue(n) == \E i \in 1..DelayedCapacity : Due(i) /\ MarkAt(i) = n
 TimedCameDue(n) == \E i \in 1..DelayedCapacity : TimedDue(i) /\ MarkAt(i) = n
 
 \* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
-\* mark n is pending, and the environment may give it; and ENABLED
+\* mark n is pending, and the environment may give it (the flat module's
+\* DueReady, which holds a send to the internal queue to the end of a
+\* macrostep and the calls it left to make); and ENABLED
 \* <<TimedCameDue(n)>>_timedVars: the clock allows it too.
 \* @type: Int => Bool;
-DueEnabled(n) ==
-    /\ phase = "loop"
-    /\ ArriveSettled => Settled
-    /\ n \in DocClock!PendingMarks(DelayedSeq(delayed))
+DueEnabled(n) == \E i \in 1..DelayedCapacity : DueReady(i) /\ MarkAt(i) = n
 \* @type: Int => Bool;
 DueNowEnabled(n) == DueEnabled(n) /\ DocClock!DueNow(n)
 
@@ -140,6 +145,11 @@ DueNowEnabled(n) == DueEnabled(n) /\ DocClock!DueNow(n)
 \* cut, leaves the behaviour unfair.
 \* @type: Bool;
 InterpreterFair == []<>(~StepEnabled) \/ []<><<TimedStep>>_timedVars
+
+\* The calls a macrostep left to make are made: WF of TimedCall, as the
+\* flat module's LiveSpec owes Call.
+\* @type: Bool;
+CallFair == []<>(~CanInvoke) \/ []<><<TimedCall>>_timedVars
 
 \* The clock is not stopped: WF of Tick.
 \* @type: Bool;
@@ -150,15 +160,18 @@ TickFair == []<>(~TickReady) \/ []<><<Tick>>_timedVars
 DueFair == \A n \in Marks : []<>(~DueNowEnabled(n)) \/ []<><<TimedCameDue(n)>>_timedVars
 
 \* @type: Bool;
-TimedLiveSpec == TimedSpec /\ InterpreterFair /\ TickFair /\ DueFair
+TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ TickFair /\ DueFair
 
 \* What the module with the clock earns of the module's fairness: each send
-\* pending comes due, WF of CameDue(n) for each mark, and the interpreter is
-\* not starved.
+\* pending comes due, WF of CameDue(n) for each mark, the interpreter is not
+\* starved, and the calls a macrostep left to make are made.
 \* @type: Bool;
 SendsComeDue == \A n \in Marks : []<>(~DueEnabled(n)) \/ []<><<CameDue(n)>>_vars
 \* @type: Bool;
-UntimedFair == ([]<>(~StepEnabled) \/ []<><<Step>>_vars) /\ SendsComeDue
+UntimedFair ==
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ SendsComeDue
 
 \* With the clock beside its steps, the module still refines Appendix D
 \* (Refines), with the fairness the interpreter and each send are owed,

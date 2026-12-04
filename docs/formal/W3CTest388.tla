@@ -11,7 +11,7 @@ EXTENDS W3CTest388Flat
 \* @type: $structure;
 DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)
 
-\* Appendix D's Guard and Execute, which read the configuration as a set,
+\* Appendix D's Guard, Execute and Invoke, which read the configuration as a set,
 \* over the document's, which read it as the record the flat module holds.
 \* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
@@ -20,6 +20,10 @@ RefGuard(cond, data, event, conf) ==
 \* @type: (Str, $data, $event, Set(Str), Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 RefExecute(block, data, event, conf, pending) ==
     DocExecute(block, data, event, ConfRecord(conf), pending)
+
+\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+RefInvoke(state, data, event, conf, sv) ==
+    DocInvoke(state, data, event, ConfRecord(conf), sv)
 
 \* Appendix D over the tables (docs/adr/0156, D17): the reference each step
 \* of the flat module is checked against.
@@ -38,8 +42,11 @@ Ref == INSTANCE AppendixD WITH
     NoEvent <- DocNoEvent,
     Done <- DocDone,
     Structure <- DocStructure,
+    Invokers <- DocInvokers,
+    ServicesStart <- DocServicesStart,
     Guard <- RefGuard,
     Execute <- RefExecute,
+    Invoke <- RefInvoke,
     internalQueue <- QueueSeq(internalQueue),
     externalQueue <- QueueSeq(externalQueue),
     delayed <- DelayedSeq(delayed)
@@ -63,8 +70,11 @@ Promise == INSTANCE AppendixD WITH
     NoEvent <- DocNoEvent,
     Done <- DocDone,
     Structure <- DocStructure,
+    Invokers <- DocInvokers,
+    ServicesStart <- DocServicesStart,
     Guard <- RefGuard,
     Execute <- RefExecute,
+    Invoke <- RefInvoke,
     internalQueue <- QueueSeq(internalQueue),
     externalQueue <- QueueSeq(externalQueue),
     delayed <- DelayedSeq(delayed),
@@ -115,6 +125,9 @@ Agrees ==
     /\ CanExternal => LiftResult(ExternalResult) = Ref!ExternalResult
     /\ CanStop => LiftResult(StopResult) = Ref!StopResult
     /\ CanStop => StopOutcome = Ref!StopOutcome
+    /\ CanInvoke = Ref!CanInvoke
+    /\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
+    /\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
     /\ Settled = Ref!Settled
     /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\ StepEnabled = Ref!StepEnabled

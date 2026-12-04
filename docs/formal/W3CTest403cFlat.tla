@@ -36,6 +36,7 @@ EXTENDS DocumentTables, Effects, W3CTest403cAssumptions
         | Ev_timeout(UNIT);
   @typeAlias: call =
           Str;
+  @typeAlias: services = Str -> Int;
 *)
 DocTypes == TRUE
 
@@ -49,7 +50,9 @@ DocTypes == TRUE
   @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
                           intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
                           event: $event, phase: Str, calls: Seq($call), cut: Bool,
-                          made: Seq($made)};
+                          made: Seq($made), inv: Set(Str)};
+  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), services: $services,
+                         kept: Bool, cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -88,10 +91,16 @@ VARIABLES
     \* @type: Int;
     arrived,
     \* @type: Str;
-    outcome
+    outcome,
+    \* the states left to invoke once the macrostep is done
+    \* @type: Set(Str);
+    invoking,
+    \* the state of the seams the document calls
+    \* @type: $services;
+    services
 
 vars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,
-          currentEvent, phase, told, arrived, outcome>>
+          currentEvent, phase, told, arrived, outcome, invoking, services>>
 
 \* The states a configuration may hold, and the histories.
 \* @type: Set(Str);
@@ -148,6 +157,16 @@ configuration == ConfSet(active)
 
 \* @type: Str -> Set(Str);
 historyValue == HistSets(recorded)
+
+\* AppendixD.tla's NoAnswer.
+\* @type: $services => $fanswer;
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+
+\* AppendixD.tla's AnswerAfter.
+\* @type: ($fanswer, $fanswer) => $fanswer;
+AnswerAfter(a, b) ==
+    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, services |-> b.services,
+     kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
 
 \* @type: Set(Str);
 DocStates == {"s0", "p0", "p0s1", "p0s2", "p0s3", "p0s4", "s1", "pass", "fail"}
@@ -263,6 +282,19 @@ DocExecute(block, data, event, conf, pending) ==
       [] block = "onentry s0" -> Effect(data, <<Variant("Ev_event1", UNIT)>>, <<>>, <<Variant("Delay", [event |-> Variant("Ev_timeout", UNIT), id |-> Absent, delay |-> <<49, 115>>])>>, <<>>)
       [] OTHER -> Unchanged(data)
 
+\* The document calls no seam.
+\* @type: Set(Str);
+DocInvokers == {}
+
+\* @type: Set($services);
+DocServicesStart == {[v \in {} |-> 0]}
+
+\* @type: Set($services);
+DocServices == {[v \in {} |-> 0]}
+
+\* @type: (Str, $data, $event, $fconf, $services) => Set($fanswer);
+DocInvoke(state, data, event, conf, sv) == {}
+
 \* The queue of no event.
 \* @type: $fqueue;
 QueueEmpty ==
@@ -357,7 +389,7 @@ DescendantPairs == {<<"p0", "s0">>,
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE, made |-> <<>>]
+            cut |-> FALSE, made |-> <<>>, inv |-> invoking]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -368,7 +400,7 @@ Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
               data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
               delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
               event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
-              made |-> <<>>]
+              made |-> <<>>, inv |-> {}]
 
 \* @type: $fmachine => $fmachine;
 Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
@@ -564,7 +596,7 @@ MacrostepDone(m) ==
 
 \* AppendixD.tla's Settled.
 \* @type: Bool;
-Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue.len = 0
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue.len = 0
 
 \* @type: $fresult => Bool;
 Becomes(r) ==
@@ -577,6 +609,8 @@ Becomes(r) ==
     /\ currentEvent' = r.m.event
     /\ phase' = r.m.phase
     /\ told' = r.told
+    /\ invoking' = r.m.inv
+    /\ services' = services
 
 \* AppendixD.tla's Init.
 \* @type: Bool;
@@ -592,6 +626,8 @@ Init ==
     /\ told = NoTold
     /\ arrived = 0
     /\ outcome = None
+    /\ invoking = Unstarted.inv
+    /\ services \in DocServicesStart
 
 \* AppendixD.tla's StartFrom.
 \* @type: $fmachine => $fresult;
@@ -655,7 +691,7 @@ InternalResult == NextInMacrostep(Machine)
 CanExternal ==
     /\ phase = "loop"
     /\ externalQueue.len # 0
-    /\ RunToCompletion => MacrostepDone(Machine)
+    /\ RunToCompletion => (MacrostepDone(Machine) /\ invoking = {})
 \* @type: $fresult;
 ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = externalQueue.s1])
 
@@ -686,12 +722,25 @@ StopResult ==
         sp_stopped == IF ExitOrder THEN sp_xr9 ELSE sp_xo9
         \* @type: Seq(Str);
         sp_seq == IF ExitOrder THEN (IF active.s_fail THEN <<"fail">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_p0s4 THEN <<"p0s4">> ELSE <<>>) \o (IF active.s_p0s3 THEN <<"p0s3">> ELSE <<>>) \o (IF active.s_p0s2 THEN <<"p0s2">> ELSE <<>>) \o (IF active.s_p0s1 THEN <<"p0s1">> ELSE <<>>) \o (IF active.s_p0 THEN <<"p0">> ELSE <<>>) \o (IF active.s_s0 THEN <<"s0">> ELSE <<>>) ELSE (IF active.s_s0 THEN <<"s0">> ELSE <<>>) \o (IF active.s_p0 THEN <<"p0">> ELSE <<>>) \o (IF active.s_p0s1 THEN <<"p0s1">> ELSE <<>>) \o (IF active.s_p0s2 THEN <<"p0s2">> ELSE <<>>) \o (IF active.s_p0s3 THEN <<"p0s3">> ELSE <<>>) \o (IF active.s_p0s4 THEN <<"p0s4">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_fail THEN <<"fail">> ELSE <<>>)
-    IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end"],
+    IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end", !.inv = {}],
         told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]
 
 \* AppendixD.tla's StopOutcome: the first top-level final state active.
 \* @type: Str;
 StopOutcome == IF active.s_pass THEN "pass" ELSE IF active.s_fail THEN "fail" ELSE None
+
+\* AppendixD.tla's CanInvoke.
+\* @type: Bool;
+CanInvoke == phase = "loop" /\ invoking # {} /\ MacrostepDone(Machine)
+
+\* AppendixD.tla's InvokeAnswers.
+\* @type: Set($fanswer);
+InvokeAnswers ==
+    {NoAnswer(services)}
+
+\* A computation of the calls is Beyond.
+\* @type: Bool;
+InvokeCut == \E a \in InvokeAnswers : a.cut
 
 \* AppendixD.tla's CutHere.
 \* @type: Bool;
@@ -702,6 +751,7 @@ CutHere ==
     \/ CanInternal /\ InternalResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
     \/ CanStop /\ StopResult.m.cut
+    \/ CanInvoke /\ InvokeCut
 
 \* The cut a step of the loop can reach. The start, the loop and the exit
 \* are distinct phases, so CutHere under a step's guard is its own phase's
@@ -714,6 +764,7 @@ CutInLoop ==
     \/ EventlessSelection.cut
     \/ (CanEventless \/ CanInternal) /\ EventlessResult.m.cut
     \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanInvoke /\ InvokeCut
 
 \* @type: Bool;
 Start == CanStart /\ ~StartResult.m.cut /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
@@ -742,23 +793,46 @@ External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<
 Stop ==
     CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
+\* AppendixD.tla's Call: the queues are records of slots.
+\* @type: Bool;
+Call ==
+    /\ CanInvoke
+    /\ ~CutInLoop
+    /\ \E a \in InvokeAnswers :
+           /\ internalQueue' = QueueCat(internalQueue, a.intq)
+           /\ externalQueue' = QueueCat(externalQueue, a.extq)
+           /\ services' = a.services
+    /\ invoking' = {}
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, delayed, currentEvent, phase, arrived,
+                   outcome>>
+
+\* AppendixD.tla's DueReady, of a place i the delayed sends hold: the
+\* machine is running, settled where ArriveSettled holds, and, for a send to
+\* the internal queue, between macrosteps, once the calls the macrostep left
+\* to make are made.
+\* @type: Int => Bool;
+DueReady(i) ==
+    /\ phase = "loop"
+    /\ i <= delayed.len
+    /\ ArriveSettled => Settled
+    /\ DelayedAt(delayed, i).internal => (MacrostepDone(Machine) /\ invoking = {})
+
 \* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
-\* the internal queue, between macrosteps, where the send was made to it,
-\* else onto the external queue.
+\* the internal queue where the send was made to it, else onto the external
+\* queue.
 \* @type: Int => Bool;
 Due(i) ==
     LET du_send == DelayedAt(delayed, i)
-    IN  /\ phase = "loop"
-        /\ i <= delayed.len
-        /\ ArriveSettled => Settled
-        /\ du_send.internal => MacrostepDone(Machine)
+    IN  /\ DueReady(i)
         /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
                             ELSE internalQueue
         /\ externalQueue' = IF du_send.internal THEN externalQueue
                             ELSE QueueCat(externalQueue, <<du_send.event>>)
         /\ delayed' = DelayedRemove(delayed, i)
         /\ told' = NoTold
-        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome>>
+        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome,
+                       invoking, services>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -769,7 +843,7 @@ Arrive(e) ==
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
-                   currentEvent, phase, outcome>>
+                   currentEvent, phase, outcome, invoking, services>>
 
 \* The machine's own steps, which LiveSpec's fairness is of.
 \* @type: Bool;
@@ -784,6 +858,7 @@ Next ==
     \/ Macrostep
     \/ External
     \/ Stop
+    \/ Call
     \/ \E i \in 1..DelayedCapacity : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
@@ -805,7 +880,14 @@ StepEnabled ==
 
 \* AppendixD.tla's LiveSpec.
 \* @type: Bool;
-LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
+LiveSpec ==
+    /\ Spec
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+
+\* AppendixD.tla's CallsKeepPreconditions.
+\* @type: Bool;
+CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
 \* AppendixD.tla's LegalConfiguration, of the configuration active holds.
 \* @type: Bool;
@@ -899,6 +981,8 @@ VariablesTyped ==
     /\ \A i \in DOMAIN told.called : DocCallOK(told.called[i])
     /\ arrived \in 0..MaxOutside
     /\ outcome \in {None, "pass", "fail"}
+    /\ invoking \subseteq DocInvokers
+    /\ services \in DocServices
 
 \* No queue of events holds more than its capacity.
 \* @type: Bool;
