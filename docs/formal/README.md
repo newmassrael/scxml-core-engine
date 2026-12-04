@@ -419,10 +419,16 @@ names every seam document of the tree and each implementation of it. The first s
 whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx` the Link runtime gives
 (`backends/rust/link-runtime/src/link_tx_bodies.rs`). The second is `backends/rust/seam-conformance/documents/stock.scxml`,
 whose body `ShelfStock` (`backends/rust/seam-conformance/src/stock_bodies.rs`) the statechart `shop.scxml` beside it
-calls (docs/adr/0170, the amendment of order step 6). The manifest's `statecharts` names the statecharts the repository
-runs, and the judge lists each premise of one that no seam covers: an `<sce:action>` of a statechart that imports no
-seam, a host-run `<invoke>` of another type than `sce:seam`, and a seam imported with no implementation declared. A
-premise is reported, not refused. The gate `formal-seams` runs the judge, in the lane `formal-seams.yml`.
+calls (docs/adr/0170, the amendment of order step 6). The third is
+`backends/rust/seam-conformance/documents/sender.scxml`, written above `link_tx` (the amendment for the first seam
+written above another): its body `RelaySender` (`backends/rust/seam-conformance/src/sender_bodies.rs`) hands the link
+the frame it is given, proved over a stub of `link_tx` that answers within its contract, and the seam promises that
+`frames`, the count of the frames the link has sent, which `link_tx`'s world keeps as a history variable, moves by
+exactly one on each frame sent. A body that hands the link its frame twice sends the right bytes, and the count alone
+refuses it. The manifest's `statecharts` names the statecharts the repository runs, and the judge lists each premise
+of one that no seam covers: an `<sce:action>` of a statechart that imports no seam, a host-run `<invoke>` of another
+type than `sce:seam`, and a seam imported with no implementation declared. A premise is reported, not refused. The gate
+`formal-seams` runs the judge, in the lane `formal-seams.yml`.
 
 What a check says (a promise, a property, a contract, what a run must answer, a seam document an implementation is held
 to, an implementation of `seams.json` and a change of its body it must refuse) is changed by a commit of its own with its

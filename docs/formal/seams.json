@@ -65,6 +65,26 @@
           "to": "world.take(wanted) + 1\n"
         }
       ]
+    },
+    {
+      "seam": "backends/rust/seam-conformance/documents/sender.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/seam-conformance",
+      "type": "RelaySender",
+      "file": "backends/rust/seam-conformance/src/sender_bodies.rs",
+      "interface": "crate::generated::sender",
+      "mutants": [
+        {
+          "breaks": "a send hands the link its frame twice, so the count moves by two",
+          "from": "        match world.link().tx(frame) {\n",
+          "to": "        let _ = world.link().tx(frame);\n        match world.link().tx(frame) {\n"
+        },
+        {
+          "breaks": "a frame the link dropped is answered sent, the count not moved",
+          "from": "            _ => TxResult::Dropped,\n",
+          "to": "            _ => TxResult::Sent,\n"
+        }
+      ]
     }
   ],
   "statecharts": [
