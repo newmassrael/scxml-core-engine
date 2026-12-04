@@ -26,24 +26,42 @@
 //! specifications", 1995). A byte string is any length up to its bound and any
 //! value of each byte, and a handle any value of a type the harness defines.
 //!
-//! A contract is translated into Rust here, each name read where its place
-//! puts it: an integer as `i128`, wide enough for every bounded integer and so
-//! free of the overflow of its own type, a byte string as its bytes, `old(e)`
-//! as the snapshot taken before the call. A form the translation does not know
-//! is refused by name (`generate/unsupported-feature`).
+//! Its contracts are translated into Rust by `seam_contract`, which the
+//! caller a statechart calls a seam through shares.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::seam_contract::{param_shapes, quoted, Named, Reading, Shape, Translator};
 use super::seam_interface::{byte_bounds, refused, snake, variant, RustNames, Scope};
 use super::*;
-use crate::forge::contract::{fields_named, OLD, RESULT};
-use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
-use crate::forge::seam::{successes, Enumeration, SLICE, WORLD};
+use crate::forge::contract::{OLD, RESULT};
+use crate::forge::seam::{successes, Enumeration};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
-/// The name a contract measures a byte string by, `len(b)`.
-const LEN: &str = "len";
+/// A string as a Rust string literal.
+fn literal_text(text: &str) -> String {
+    format!("{text:?}")
+}
+
+/// A condition as an assertion's message: one line, and no brace a format
+/// string would read.
+fn message(text: String) -> String {
+    literal_text(&text.replace('{', "{{").replace('}', "}}"))
+}
+
+/// The fields of `fields` by their document names.
+fn shapes(fields: &[SeamField]) -> BTreeMap<String, Named> {
+    fields
+        .iter()
+        .map(|f| {
+            (
+                f.name.clone(),
+                Named::new(snake(&f.name), Shape::of_value(&f.sce_type)),
+            )
+        })
+        .collect()
+}
 
 /// The module the harness is, appended to the staged copy of the body's file
 /// (docs/adr/0170, the amendment of order step 3, item 1).
@@ -100,401 +118,6 @@ const LOCAL_NAMES: &[(&str, &str)] = &[
     ("result", "the harness's result"),
     ("old", "the harness's world state before the call"),
 ];
-
-/// What a contract's value is in the harness, which decides how a name of it
-/// is read and how two of it are compared.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Shape {
-    Bool,
-    Int,
-    Enum,
-    Bytes,
-    List(Box<Shape>),
-    Handle,
-}
-
-impl Shape {
-    fn of_value(ty: &ValueType) -> Self {
-        match ty {
-            TypeOf::Scalar(SceType::Bool) => Shape::Bool,
-            TypeOf::Scalar(SceType::Enum(_)) => Shape::Enum,
-            TypeOf::Scalar(_) => Shape::Int,
-            TypeOf::Bytes { .. } => Shape::Bytes,
-            TypeOf::List { elem, .. } => Shape::List(Box::new(Shape::of_value(elem))),
-            other => unreachable!(
-                "a seam takes no `{other}`: its reader admits the bounded types alone \
-                 (forge::seam::admits)"
-            ),
-        }
-    }
-
-    pub(super) fn of(ty: &SeamType) -> Self {
-        match ty.value() {
-            Some(value) => Shape::of_value(value),
-            None => Shape::Handle,
-        }
-    }
-
-    /// The place `place` read as a value of this shape.
-    fn read(&self, place: String) -> String {
-        match self {
-            Shape::Int => format!("({place} as i128)"),
-            Shape::Bytes => format!("{place}.as_slice()"),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => place,
-        }
-    }
-}
-
-/// A name a contract reads: its Rust identifier and its shape.
-#[derive(Debug, Clone)]
-pub(super) struct Named {
-    ident: String,
-    shape: Shape,
-}
-
-/// Where the names of one contract are read: the fields it reads bare, after
-/// the call (`now`) and inside `old` (`then`); the world state's fields as
-/// `world.<field>` likewise; its parameters; and its result.
-pub(super) struct Reading<'r> {
-    bare: &'r BTreeMap<String, Named>,
-    bare_now: &'r str,
-    bare_then: &'r str,
-    world: &'r BTreeMap<String, Named>,
-    world_now: &'r str,
-    world_then: &'r str,
-    params: BTreeMap<String, Named>,
-    result: Option<Shape>,
-}
-
-impl<'r> Reading<'r> {
-    /// The names a clause checked at a call reads (docs/adr/0170, the amendment
-    /// of order step 6, item 5): the operation's parameters, as `params` holds
-    /// them, and its result, of `result`'s shape where it answers one. No field
-    /// is read, so `none`, the empty map, stands for both kinds of field.
-    pub(super) fn at_the_call(
-        params: BTreeMap<String, Named>,
-        result: Option<Shape>,
-        none: &'r BTreeMap<String, Named>,
-    ) -> Self {
-        Self {
-            bare: none,
-            bare_now: "",
-            bare_then: "",
-            world: none,
-            world_now: "",
-            world_then: "",
-            params,
-            result,
-        }
-    }
-}
-
-/// The translation of a contract's condition into Rust. `enums` are the
-/// aliases of the seam's enumerations, whose variants a condition names.
-pub(super) struct Translator<'t> {
-    m: &'t SeamModel,
-    l: &'t LangCtx,
-    enums: &'t BTreeSet<String>,
-}
-
-/// A translated expression: its Rust text and its shape.
-struct Term {
-    code: String,
-    shape: Shape,
-}
-
-impl<'t> Translator<'t> {
-    /// The translation of the contracts of `m`, its enumerations' variants
-    /// named as `l` names them.
-    pub(super) fn new(m: &'t SeamModel, l: &'t LangCtx, enums: &'t BTreeSet<String>) -> Self {
-        Self { m, l, enums }
-    }
-
-    /// `clause` as one Rust condition.
-    pub(super) fn condition(
-        &self,
-        clause: &ContractClause,
-        reading: &Reading<'_>,
-    ) -> Result<String, ForgeError> {
-        let tree = parse_to_ast(&clause.cond).map_err(|_| {
-            refused(
-                self.m,
-                format!("the harness cannot read the condition `{}`", clause.cond),
-            )
-        })?;
-        Ok(self.term(&tree, reading, true, &clause.cond)?.code)
-    }
-
-    fn untranslated(&self, node: &TypedExpr, cond: &str, what: &str) -> ForgeError {
-        let written = node
-            .span
-            .clone()
-            .and_then(|span| cond.get(span))
-            .unwrap_or(cond);
-        refused(
-            self.m,
-            format!(
-                "the harness has no translation of {what} in `{}`",
-                written.split_whitespace().collect::<Vec<_>>().join(" ")
-            ),
-        )
-    }
-
-    /// `node` in Rust, the values the call changes read after it where `now`
-    /// says so, and before it inside `old`.
-    fn term(
-        &self,
-        node: &TypedExpr,
-        reading: &Reading<'_>,
-        now: bool,
-        cond: &str,
-    ) -> Result<Term, ForgeError> {
-        let named = |prefix: &str, name: &Named| Term {
-            code: name.shape.read(format!("{prefix}.{}", name.ident)),
-            shape: name.shape.clone(),
-        };
-        match &node.kind {
-            ExprKind::BoolLit(value) => Ok(Term {
-                code: value.to_string(),
-                shape: Shape::Bool,
-            }),
-            ExprKind::NumberLit(text) => match parse_int_literal(text) {
-                Some(value) => Ok(Term {
-                    code: format!("{value}i128"),
-                    shape: Shape::Int,
-                }),
-                None => Err(self.untranslated(node, cond, "a number that is no integer")),
-            },
-            ExprKind::Ident(name) if name == RESULT => match &reading.result {
-                Some(shape) => Ok(Term {
-                    code: shape.read(RESULT.to_string()),
-                    shape: shape.clone(),
-                }),
-                None => {
-                    Err(self.untranslated(node, cond, "`result` of a call that answers nothing"))
-                }
-            },
-            ExprKind::Ident(name) => {
-                if let Some(param) = reading.params.get(name) {
-                    return Ok(Term {
-                        code: param.shape.read(param.ident.clone()),
-                        shape: param.shape.clone(),
-                    });
-                }
-                match reading.bare.get(name) {
-                    Some(field) => Ok(named(
-                        if now {
-                            reading.bare_now
-                        } else {
-                            reading.bare_then
-                        },
-                        field,
-                    )),
-                    None => Err(self.untranslated(node, cond, &format!("the name `{name}`"))),
-                }
-            }
-            ExprKind::Member { object, property } => match &object.kind {
-                ExprKind::Ident(name) if name == WORLD => match reading.world.get(property) {
-                    Some(field) => Ok(named(
-                        if now {
-                            reading.world_now
-                        } else {
-                            reading.world_then
-                        },
-                        field,
-                    )),
-                    None => Err(self.untranslated(node, cond, &format!("`world.{property}`"))),
-                },
-                ExprKind::Ident(alias) if self.enums.contains(alias) => Ok(Term {
-                    code: variant(self.l, alias, property),
-                    shape: Shape::Enum,
-                }),
-                _ => Err(self.untranslated(node, cond, "a member")),
-            },
-            ExprKind::Index { object, index } => {
-                let list = self.term(object, reading, now, cond)?;
-                let Shape::List(element) = list.shape else {
-                    return Err(self.untranslated(node, cond, "the reading of one byte"));
-                };
-                let index = self.term(index, reading, now, cond)?;
-                Ok(Term {
-                    code: element.read(format!("{}[({}) as usize]", list.code, index.code)),
-                    shape: *element,
-                })
-            }
-            ExprKind::Call { callee, args, .. } => {
-                let ExprKind::Ident(function) = &callee.kind else {
-                    return Err(self.untranslated(node, cond, "a call"));
-                };
-                match (function.as_str(), args.as_slice()) {
-                    (OLD, [value]) => self.term(value, reading, false, cond),
-                    (LEN, [value]) => Ok(Term {
-                        code: format!(
-                            "({}.len() as i128)",
-                            self.term(value, reading, now, cond)?.code
-                        ),
-                        shape: Shape::Int,
-                    }),
-                    (SLICE, [bytes, from, to]) => Ok(Term {
-                        code: format!(
-                            "(&{}[({}) as usize..({}) as usize])",
-                            self.term(bytes, reading, now, cond)?.code,
-                            self.term(from, reading, now, cond)?.code,
-                            self.term(to, reading, now, cond)?.code
-                        ),
-                        shape: Shape::Bytes,
-                    }),
-                    _ => Err(self.untranslated(node, cond, &format!("the call `{function}`"))),
-                }
-            }
-            ExprKind::Unary { op, operand } => {
-                let inner = self.term(operand, reading, now, cond)?;
-                let code = match op {
-                    UnaryOp::Pos => return Ok(inner),
-                    UnaryOp::Neg => format!("(-{})", inner.code),
-                    UnaryOp::Not => format!("(!{})", inner.code),
-                    UnaryOp::BitNot => return Err(self.untranslated(node, cond, "`~`")),
-                };
-                Ok(Term {
-                    code,
-                    shape: inner.shape,
-                })
-            }
-            ExprKind::Binary { op, left, right } => {
-                let (symbol, shape) = match op {
-                    BinOp::Add => ("+", Shape::Int),
-                    BinOp::Sub => ("-", Shape::Int),
-                    BinOp::Mul => ("*", Shape::Int),
-                    // The expression language's quotient and remainder are
-                    // truncated toward zero, as Rust's are.
-                    BinOp::Div => ("/", Shape::Int),
-                    BinOp::Mod => ("%", Shape::Int),
-                    BinOp::StrictEq => ("==", Shape::Bool),
-                    BinOp::StrictNeq => ("!=", Shape::Bool),
-                    BinOp::Lt => ("<", Shape::Bool),
-                    BinOp::Gt => (">", Shape::Bool),
-                    BinOp::LtEq => ("<=", Shape::Bool),
-                    BinOp::GtEq => (">=", Shape::Bool),
-                    BinOp::And => ("&&", Shape::Bool),
-                    BinOp::Or => ("||", Shape::Bool),
-                    other => {
-                        return Err(self.untranslated(node, cond, &format!("`{}`", other.token())));
-                    }
-                };
-                Ok(Term {
-                    code: format!(
-                        "({} {symbol} {})",
-                        self.term(left, reading, now, cond)?.code,
-                        self.term(right, reading, now, cond)?.code
-                    ),
-                    shape,
-                })
-            }
-            ExprKind::Conditional {
-                condition,
-                consequent,
-                alternate,
-            } => {
-                let condition = self.term(condition, reading, now, cond)?;
-                let consequent = self.term(consequent, reading, now, cond)?;
-                let alternate = self.term(alternate, reading, now, cond)?;
-                Ok(Term {
-                    code: format!(
-                        "(if {} {{ {} }} else {{ {} }})",
-                        condition.code, consequent.code, alternate.code
-                    ),
-                    shape: consequent.shape,
-                })
-            }
-            _ => Err(self.untranslated(node, cond, "a construct")),
-        }
-    }
-
-    /// The fields `clauses` name outside `old`, of `fields` read bare and of
-    /// the world: what a world call chooses anew, and what an operation's frame
-    /// leaves out.
-    pub(super) fn named(
-        &self,
-        clauses: &[ContractClause],
-        fields: &BTreeSet<&str>,
-        params: &[SeamParam],
-    ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
-        let params: BTreeSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
-        let mut bare = BTreeSet::new();
-        let mut world = BTreeSet::new();
-        for clause in clauses {
-            let tree = parse_to_ast(&clause.cond).map_err(|_| {
-                refused(
-                    self.m,
-                    format!("the harness cannot read the condition `{}`", clause.cond),
-                )
-            })?;
-            fields_named(
-                &tree,
-                fields,
-                &params,
-                &|alias| self.enums.contains(alias),
-                &mut bare,
-                &mut world,
-            );
-        }
-        Ok((bare, world))
-    }
-}
-
-/// A string as a Rust string literal.
-fn literal_text(text: &str) -> String {
-    format!("{text:?}")
-}
-
-/// A condition as an assertion's message: one line, and no brace a format
-/// string would read.
-fn message(text: String) -> String {
-    literal_text(&text.replace('{', "{{").replace('}', "}}"))
-}
-
-/// A contract's condition on one line, as a message quotes it.
-pub(super) fn quoted(clause: &ContractClause) -> String {
-    clause.cond.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The fields of `fields` by their document names.
-fn shapes(fields: &[SeamField]) -> BTreeMap<String, Named> {
-    fields
-        .iter()
-        .map(|f| {
-            (
-                f.name.clone(),
-                Named {
-                    ident: snake(&f.name),
-                    shape: Shape::of_value(&f.sce_type),
-                },
-            )
-        })
-        .collect()
-}
-
-/// The parameters `params` by their document names, each taken in `scope`.
-pub(super) fn param_shapes(
-    params: &[SeamParam],
-    scope: &mut Scope<'_>,
-    of: &str,
-) -> Result<BTreeMap<String, Named>, ForgeError> {
-    let mut named = BTreeMap::new();
-    for p in params {
-        let ident = snake(&p.name);
-        scope.take(&ident, format!("the parameter `{}` of {of}", p.name))?;
-        named.insert(
-            p.name.clone(),
-            Named {
-                ident,
-                shape: Shape::of(&p.sce_type),
-            },
-        );
-    }
-    Ok(named)
-}
-
 /// A scope of a harness function, its locals held.
 fn function_scope(m: &SeamModel) -> Scope<'_> {
     let mut scope = Scope::new(m, Language::Rust);

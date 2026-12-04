@@ -51,6 +51,7 @@ mod rust_view;
 // A seam's Kani harness and the names its reader reads a body by are written
 // only for the native `formal` reader (`sce_build::formal`), which no wasm
 // build holds.
+mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;
 mod seam_interface;

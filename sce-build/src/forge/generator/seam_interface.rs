@@ -505,7 +505,7 @@ fn caller_items(
     l: &LangCtx,
     names: &RustNames,
 ) -> Result<Vec<serde_json::Value>, ForgeError> {
-    use super::seam_harness::{param_shapes, quoted, Reading, Shape, Translator};
+    use super::seam_contract::{param_shapes, quoted, Reading, Shape, Translator};
     let enum_aliases: std::collections::BTreeSet<String> =
         m.enum_aliases().into_iter().map(str::to_string).collect();
     let translator = Translator::new(m, l, &enum_aliases);
