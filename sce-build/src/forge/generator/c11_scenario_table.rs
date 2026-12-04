@@ -57,7 +57,7 @@ use serde_json::{Map, Value};
 use super::c11_test_template::c_literal;
 use crate::filters;
 use crate::forge::composed_lowering::{c11_case_ident, C11_UNION_CASES, C11_UNION_TAG};
-use crate::forge::model::{Direction, EnumModel, SceType};
+use crate::forge::model::{EnumModel, SceType};
 use crate::forge::value_type::{ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope};
 use crate::model::{SCXMLModel, Variable};
 
@@ -614,7 +614,11 @@ impl Table<'_> {
                 self.names.sm
             )
         })?;
-        let (Some(Direction::Out), Some(ty)) = (&declared.direction, &declared.value_type) else {
+        let Some(ty) = declared
+            .value_type
+            .as_ref()
+            .filter(|_| declared.is_published())
+        else {
             // No reader: the machine does not publish it.
             self.unjudged
                 .push(format!("step {number}: variable `{name}`"));

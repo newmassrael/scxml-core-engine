@@ -10349,7 +10349,7 @@ fn union_variable_field(
         name: target.field_name(&var.id),
         ty: field_ty.clone(),
         init,
-        published: var.direction == Some(crate::forge::model::Direction::Out),
+        published: var.is_published(),
         // Owned and compared whole: a host is lent it, and the snapshot clones
         // it, as a record that owns a buffer is.
         view: target.whole_value_view(&field_ty),
@@ -10610,7 +10610,7 @@ fn composed_record_variable_field(
         name: target.field_name(&var.id),
         ty: field_ty.clone(),
         init,
-        published: var.direction == Some(crate::forge::model::Direction::Out),
+        published: var.is_published(),
         // Owned and compared whole: a host is lent it, and the snapshot clones
         // it, as a union variable is; a target whose reader answers it by value
         // (C11's plain data) names no view.
@@ -11841,7 +11841,7 @@ pub fn lower(
                 }
                 continue;
             }
-            let published = var.direction == Some(crate::forge::model::Direction::Out);
+            let published = var.is_published();
             let name = target.field_name(&var.id);
             // A module parameter is of a scalar, `string[N]` or `bytes[N]` type,
             // the types a suite declares one of (§11.8). It has no `expr`, so

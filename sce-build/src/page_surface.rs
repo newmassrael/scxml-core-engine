@@ -41,7 +41,6 @@ use serde_json::{Map, Value};
 
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::error::GenerateError;
-use crate::forge::model::Direction;
 use crate::forge::value_type::{json_schema_object, Keyword, SchemaDefs, ScopedRecord, ValueType};
 use crate::model::{Datamodel, SCXMLModel};
 use crate::template_lexing::Syntax;
@@ -223,7 +222,7 @@ fn published_schema(model: &SCXMLModel) -> Result<Value, GenerateError> {
         .iter()
         .chain(states.iter().flat_map(|state| state.datamodel.iter()))
     {
-        if variable.direction != Some(Direction::Out) {
+        if !variable.is_published() {
             continue;
         }
         let ty = variable
