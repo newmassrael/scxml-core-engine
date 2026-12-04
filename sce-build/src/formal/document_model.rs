@@ -2049,7 +2049,7 @@ struct Writer<'m> {
     before: Vec<Option<String>>,
     /// Every text the document writes as a literal: the strings of its
     /// expressions and the ids of its sends and cancels, which no id the
-    /// machine generates may begin as ([`Self::id_prefix`]).
+    /// machine generates may begin as ([`id_prefix`]).
     texts: BTreeSet<String>,
     /// Whether a send has the machine generate its id (`idlocation`).
     generates_ids: bool,
