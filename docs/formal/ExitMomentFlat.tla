@@ -38,7 +38,7 @@ DocTypes == TRUE
   @typeAlias: fmachine = {conf: Str -> Bool, hist: Str -> (Str -> Bool), data: $data,
                           intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
                           armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
-                          cut: Bool};
+                          cut: Bool, made: Seq($made)};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -224,7 +224,7 @@ DescendantPairs == {<<"c", "p">>}
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE]
+            cut |-> FALSE, made |-> <<>>]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -234,10 +234,11 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 Unstarted == [conf |-> [s \in FlatStates |-> FALSE],
               hist |-> [h \in FlatHistories |-> [s \in FlatStates |-> FALSE]],
               data |-> DocData0, intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
-              armed |-> <<>>, event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
+              armed |-> <<>>, event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
+              made |-> <<>>]
 
 \* @type: $fmachine => $fmachine;
-Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
 
 \* AppendixD.tla's RunBlock, of a block the document writes.
 \* @type: (Str, $fmachine) => $fmachine;
@@ -246,7 +247,8 @@ RunBlock(b, m) ==
     IN  [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
                   !.extq = @ \o blockEffect.send,
                   !.delayed = Timed(@, blockEffect.timers, m.armed),
-                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
+                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut,
+                  !.made = @ \o TimedMade(m.delayed, blockEffect.timers, m.armed)]
 
 \* AppendixD.tla's SelectEventlessTransitions.
 \* @type: $fmachine => $fselection;

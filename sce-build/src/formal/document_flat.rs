@@ -2089,7 +2089,8 @@ impl QueueKind {
 /// of each slot.
 const FLAT_TYPES: &str = r##"  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
                           intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
-                          event: $event, phase: Str, calls: Seq($call), cut: Bool};
+                          event: $event, phase: Str, calls: Seq($call), cut: Bool,
+                          made: Seq($made)};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -2162,7 +2163,7 @@ const MACHINE: &str = r##"\* AppendixD.tla's Machine.
 Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
             armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
-            cut |-> FALSE]
+            cut |-> FALSE, made |-> <<>>]
 
 \* @type: $ftold;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
@@ -2172,14 +2173,16 @@ NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
               data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
               delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
-              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
+              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
+              made |-> <<>>]
 
 \* @type: $fmachine => $fmachine;
-Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
 
 \* AppendixD.tla's RunBlock, of a block the document writes: the block's
-\* timers run on the sends pending as it begins (Effects.tla's Timed), and
-\* the most held at once while they ran is held to the capacity.
+\* timers run on the sends pending as it begins (Effects.tla's Timed), the
+\* most held at once while they ran is held to the capacity, and the sends
+\* they made are told by mark and delay (Effects.tla's TimedMade).
 \* @type: (Str, $fmachine) => $fmachine;
 RunBlock(b, m) ==
     LET blockPending == DelayedSeq(m.delayed)
@@ -2189,7 +2192,8 @@ RunBlock(b, m) ==
                   !.extq = QueueCat(@, blockEffect.send),
                   !.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),
                                         TimedPeak(blockPending, blockEffect.timers, blockArmed)),
-                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
+                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut,
+                  !.made = @ \o TimedMade(blockPending, blockEffect.timers, blockArmed)]
 
 "##;
 
@@ -2750,6 +2754,25 @@ mod tests {
             "{flat}"
         );
         assert!(flat.ends_with("====\n"), "{flat}");
+    }
+
+    /// docs/adr/0115, D15: a step of the flat module tells the sends its
+    /// blocks made, each by its mark and its delay, as Appendix D's step
+    /// does, and the variables keep none of them. Turns red if RunBlock
+    /// drops what its timers made or reads it of other sends pending, or if
+    /// Machine, Unstarted or Kept holds a send made.
+    #[test]
+    fn a_flat_step_tells_the_sends_it_made_and_keeps_none() {
+        let flat = written(PARALLEL).flat;
+        for expected in [
+            "!.made = @ \\o TimedMade(blockPending, blockEffect.timers, blockArmed)]",
+            "Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]",
+            "phase |-> phase, calls |-> <<>>,\n            cut |-> FALSE, made |-> <<>>]",
+            "calls |-> <<>>, cut |-> FALSE,\n              made |-> <<>>]",
+            "cut: Bool,\n                          made: Seq($made)};",
+        ] {
+            assert!(flat.contains(expected), "missing {expected:?} in\n{flat}");
+        }
     }
 
     /// A step builds its result once and reads only the cut its own phase
