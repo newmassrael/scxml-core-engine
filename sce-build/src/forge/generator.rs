@@ -54252,7 +54252,16 @@ fn render_algorithm(
             .iter()
             .find(|(_, decl)| decl.output)
             .map(|(name, decl)| (name.clone(), decl.cap)),
-        _ => None,
+        (
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift,
+            _,
+        ) => None,
     };
     if let Some((name, cap)) = &rust_text_buffer {
         let parameter = format!(
@@ -54292,7 +54301,16 @@ fn render_algorithm(
             };
             Some(RUST_TEXT_DESTINATION)
         }
-        _ => None,
+        (
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift,
+            _,
+        ) => None,
     };
     // Whether the text the algorithm returns is written into its caller's
     // destination, whole by a return or built there in a text buffer.

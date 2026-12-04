@@ -144,7 +144,16 @@ impl Guard {
                     literal(hi)
                 )
             }
-            _ => format!("{value} > {}", literal(hi)),
+            (
+                Language::C11
+                | Language::Cpp
+                | Language::Rust
+                | Language::Kotlin
+                | Language::Go
+                | Language::Python
+                | Language::Swift,
+                Held::Unsigned(_) | Held::HostInt,
+            ) => format!("{value} > {}", literal(hi)),
         });
         match (below, above) {
             (None, None) => None,
