@@ -1006,7 +1006,7 @@ mod tests {
             "TimedDue(i)",
             "    /\\ UNCHANGED <<timedVars, traceTicks>>\n",
             "    /\\ traceTicks = 0",
-            "            /\\ traceTicks < TraceNextAt(traceCursor)\n",
+            "       ELSE /\\ traceTicks < TraceNextAt(traceCursor)\n",
             "    \\/ TraceTick\n",
         ] {
             assert!(module.contains(named), "{named}\n{module}");
