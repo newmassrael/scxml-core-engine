@@ -13,110 +13,23 @@
 //! The documents are judged where every reader reads one
 //! (`parse_forge_with_imports`); an import's arguments where the importer's
 //! imports are read for generation (`check_once::check_imports`), from
-//! documents written beside each other in a directory of their own.
+//! documents written beside each other in a directory of their own. The
+//! documents are those of `common::generic_documents`, which the condition
+//! of data independence (D7) is read of too.
+
+mod common;
 
 use std::path::Path;
 
+use common::generic_documents::{
+    algorithm, codec, importer_of, parse, schema, union, write_record_and_codec, LABEL,
+};
 use sce_build::forge::check_once::{check_imports, rule, Site};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
 use sce_build::forge::model::ParsedForge;
 use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::DocumentLabel;
 use tempfile::tempdir;
-
-const LABEL: DocumentLabel<'static> = DocumentLabel {
-    identifier: "probe",
-    diagnostic_label: "probe.scxml",
-};
-
-/// An algorithm `probe` whose root holds `declarations`, whose signature holds
-/// `signature` and whose body holds `body`.
-fn algorithm(declarations: &str, signature: &str, body: &str) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="algorithm" name="probe">
-{declarations}
-  <sce:signature>
-{signature}
-  </sce:signature>
-  <sce:body>
-{body}
-  </sce:body>
-</scxml>
-"#
-    )
-}
-
-/// An event schema `entry` of revision `revision` whose root holds
-/// `declarations` and whose datamodel holds `fields`.
-fn schema(revision: u32, declarations: &str, fields: &str) -> String {
-    let revision = if revision > 1 {
-        format!(r#" sce:revision="{revision}""#)
-    } else {
-        String::new()
-    };
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="event-schema" name="entry" sce:event-name="probe.entry"{revision}>
-{declarations}
-  <datamodel>
-{fields}
-  </datamodel>
-</scxml>
-"#
-    )
-}
-
-/// A union `choice` over the enum `Kind` whose case `full` is the type
-/// parameter `R`, declared of `classes`.
-fn union(classes: &str) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="union" name="choice">
-  <sce:type-param name="R" of="{classes}"/>
-  <sce:import kind="enum" src="kind.scxml" as="Kind"/>
-  <datamodel>
-    <data id="kind" sce:type="enum:Kind">
-      <sce:case variant="empty"/>
-      <sce:case variant="full" record="$R"/>
-    </data>
-  </datamodel>
-</scxml>
-"#
-    )
-}
-
-/// A CBOR codec `wrap` whose one entry is the type parameter `V`, declared of
-/// `classes`, and whose root says `may_fail` of its encode.
-fn codec(classes: &str, may_fail: bool) -> String {
-    let may_fail = if may_fail {
-        r#" sce:encode-may-fail="true""#
-    } else {
-        ""
-    };
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="wrap" version="1.0"{may_fail}>
-  <sce:type-param name="V" of="{classes}"/>
-  <datamodel>
-    <data id="raw" sce:type="bytes" sce:direction="in"/>
-    <data id="value" sce:type="$V" sce:key="0" sce:direction="out"/>
-  </datamodel>
-</scxml>
-"#
-    )
-}
-
-fn parse(text: &str) -> ParsedForge {
-    parse_forge_with_imports(text, LABEL)
-        .unwrap_or_else(|e| panic!("the generic is accepted: {e:?}"))
-        .expect("a forge document")
-}
 
 fn refused(text: &str) -> Located<ForgeError> {
     match parse_forge_with_imports(text, LABEL) {
@@ -697,48 +610,4 @@ fn a_statechart_refuses_an_instance_as_an_events_schema() {
         "{}: {err}",
         code_of(&err).as_str()
     );
-}
-
-// ── Documents an import judges ──────────────────────────────────────────────
-
-/// Into `dir`: a generic event schema `entry.scxml` whose field is its type
-/// parameter `E` of `record_classes`, and a generic CBOR codec `wrap.scxml`
-/// whose entry is its type parameter `V` of `codec_classes`.
-fn write_record_and_codec(dir: &Path, record_classes: &str, codec_classes: &str) {
-    std::fs::write(
-        dir.join("entry.scxml"),
-        schema(
-            1,
-            &format!(r#"  <sce:type-param name="E" of="{record_classes}"/>"#),
-            r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
-        ),
-    )
-    .expect("write the record");
-    std::fs::write(dir.join("wrap.scxml"), codec(codec_classes, true)).expect("write the codec");
-}
-
-/// A generic algorithm of `$T` of `classes` that imports the record and the
-/// codec `write_record_and_codec` writes, each at `$T`.
-fn importer_of(classes: &str) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="algorithm" name="reader">
-  <sce:type-param name="T" of="{classes}"/>
-  <sce:import kind="event-schema" src="entry.scxml" as="Entry">
-    <sce:type-arg name="E" type="$T"/>
-  </sce:import>
-  <sce:import kind="codec" src="wrap.scxml" as="wrap">
-    <sce:type-arg name="V" type="$T"/>
-  </sce:import>
-  <sce:signature>
-    <sce:param name="e" type="record:Entry"/>
-    <sce:return type="bool"/>
-  </sce:signature>
-  <sce:body>
-    <sce:return expr="true"/>
-  </sce:body>
-</scxml>
-"#
-    )
 }

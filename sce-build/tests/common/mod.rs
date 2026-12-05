@@ -30,6 +30,7 @@ pub mod corpus;
 pub mod cpp_engine;
 pub mod executable;
 pub mod gate_selectors;
+pub mod generic_documents;
 pub mod hostile_document;
 pub mod integration_channels;
 pub mod journal_machine;
