@@ -75,6 +75,16 @@
   Rust reference host; section 7 names the lanes, section 9 the host's setter
   of its policy and the lanes that do not serve it
   (`docs/adr/0183-a-password-a-person-chooses-is-kept-by-its-document-as-an-argon2id-hash-its-host-makes-and-verifies-within-a-bound-and-outside-the-hosts-lock.md`).
+- Amended by: ADR 0193 (D1 to D7): section 13, `sce-host-key-import`, a MAC
+  key a document gives its host once, kept under the algorithm of the
+  library's enum `key_algorithm` and served by the Rust reference host;
+  section 12, a tag is the whole tag of its key's algorithm, HMAC-SHA-1 for a
+  key imported for it and HMAC-SHA-256 for every other; section 11, a draw
+  answers bytes marked secret; section 10, no configured key's id begins
+  `imported:`; section 7, a request field the library marks secret is handed
+  from a place that marks it, and the lanes; section 9, the lanes that do not
+  serve the import
+  (`docs/adr/0193-a-document-imports-a-mac-key-into-its-hosts-key-ring-under-the-algorithm-it-names-from-a-field-it-marks-secret-and-sha-1-serves-only-as-the-hash-of-hmac.md`).
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -485,7 +495,8 @@ once. Not provided here: any binding to a real provider.
   `<invoke>`, naming the type, the lane and the lanes that serve it; a child the
   document carries is held to the same lane. Every type of sections 2 to 6 is
   served on every lane; the types of sections 10 to 15 are served on Rust and
-  C++ (docs/adr/0109, D0), and those of sections 16 and 17 on Rust
+  C++ (docs/adr/0109, D0), but for the import of a key of section 13, which is
+  served on Rust (docs/adr/0193, D7), as those of sections 16 and 17 are
   (docs/adr/0114, D5; docs/adr/0183, D1).
   That every lane serves every type stays the goal, and is
   not a precondition of adding one: a type is added with the lanes whose
@@ -513,6 +524,17 @@ once. Not provided here: any binding to a real provider.
   `error.execution`, and nothing starts. Before this, a typed request could carry
   literals only under `sce-static`, and every backend's template had no path for a
   computed value of a typed request.
+- **A secret is handed from a place that marks it** (docs/adr/0193, D6). Under
+  `sce-static`, the `<param>` of a request field the library marks
+  `sce:sensitivity="secret"` (an import's `material`, a derivation's
+  `secret`, a password and a stored hash) is a read whose last step is a field
+  an event schema marks `secret` (`_event.data.f`, `v.f`, `v.r.f` at any
+  depth), or the empty literal, which holds nothing. Anything else, a literal, a
+  plain variable or a value computed from marked places, is refused where it is
+  written as `validation/secret-request-field-unmarked`, on every lane, since
+  the rule is the build's: a value is kept in a field of a record whose schema
+  marks it from the moment it exists to the moment the host takes it. The rule
+  checks that one boundary and follows no mark through an expression.
 - **A guard reads the payload of an event that declares one.** Under `sce-static`
   a `cond` that reads `_event.data` on an event with no schema is refused
   (`scxml/static-datamodel-rule`). It was accepted before, and written into the
@@ -811,6 +833,13 @@ These are not built, and nothing here stands in for them:
   gains the operations in the change that lands its host (libsodium's
   `crypto_pwhash` for C++) and the test that holds it, and until then a build
   for it refuses a machine that asks for either, by name (section 7).
+- **The import of a key on the lanes other than Rust** (section 13;
+  docs/adr/0193, D7). The one consumer verifies a second factor on its server
+  alone. C++ joins in the change that lands its HMAC-SHA-1, which libsodium does
+  not compute, and the test that holds it; until then a build for any other lane
+  refuses a machine that imports a key, by name (section 7). Every key of the
+  C++ host's ring is HMAC-SHA-256, so its tags and verifications are those of
+  section 12 as before.
 - **Signing and sealing, random bytes, keyed digests, keys, credentials and the
   audit log on the lanes other than Rust and C++** (sections 10 to 15). Each is a later step
   of docs/adr/0107 and docs/adr/0109 (D0), taken when a consumer needs it; until
@@ -1114,7 +1143,7 @@ keeps one key under it; a `derived:` id a saved session holds names the same
 key in any process that shares the key store. A derivation that is refused or
 fails keeps nothing. A derived key is a symmetric key from then on: sealing,
 opening and a further derivation take it by its id, and no configured key has an
-id beginning `derived:` or `generated:`.
+id beginning `derived:`, `generated:` or `imported:`.
 
 Signing, verifying and opening change nothing, and repeated give the same
 answer. A seal draws a new nonce each time, so two seals of one plaintext are two
@@ -1176,9 +1205,14 @@ Refusal (`invalid_argument`): a `length` of 0, or past the bound of `bytes`.
   is in its saved state and one it did not take was seen by nothing.
 - The bound of `bytes` is the named bound `random_bytes`, which `--limit` moves;
   a reference host judges `length` by the number its build gave it (section 8).
+- `bytes` is marked `sce:sensitivity="secret"` (docs/adr/0193, D6): a draw may
+  be a key's material. A document that draws one keeps it in a field of its own
+  record that marks it until it imports it (section 13); one that draws a nonce,
+  a salt or an id assigns it to a place of no mark, the downgrade written where
+  the reader sees it.
 
 The same source gives the host's other draws: the id and the material of a
-generated key, the naming key of the key ring, and, unless the embedding gives a
+generated key, the id of an imported key, the naming key of the key ring, and, unless the embedding gives a
 source of nonces of its own, a seal's nonce (section 10). The reference hosts
 are Rust's `ReferenceHost::set_random_source` (a `RandomSource` of
 `sce_rust_crypto::random`; `SystemRandom` is the operating system's,
@@ -1204,13 +1238,27 @@ verifies), and `unavailable`.
 Refusal (`invalid_argument`): an empty `key_id`, or a value past its field's
 bound.
 
-- The digest is HMAC-SHA-256 (RFC 2104, FIPS 198-1), the whole 32-byte tag; no
-  truncated tag is made or verified.
-- `valid` is true when `tag` is the tag of `message` under the key. A tag that
-  does not verify, a tag of another length included, is an answer, `valid`
-  false, as a signature that does not verify is in section 10.
+- The digest is the key's algorithm, and the tag its whole tag (docs/adr/0193,
+  D3): HMAC-SHA-256 (RFC 2104, FIPS 198-1) and its 32 bytes for every key but
+  one imported for HMAC-SHA-1 (section 13), whose tag is the 20 bytes of
+  HMAC-SHA-1 (RFC 2104, RFC 2202). `tag` stays `bytes[32]`, a bound the longer
+  tag fills, so a document reads its length. No request names an algorithm: the
+  host reads it from the key. No truncated tag is made or verified; RFC 4226's
+  dynamic truncation is a step of the document's over the whole tag.
+- `valid` is true when `tag` is the whole tag of `message` under the key's
+  algorithm. A tag that does not verify, a tag of another length or of the other
+  algorithm included, is an answer, `valid` false, as a signature that does not
+  verify is in section 10.
 - A MAC key is a configured one, an HMAC key of any length, or a key of the key
-  ring of use `mac` (section 13). A sealing or a signing key does not tag.
+  ring of use `mac`, generated or imported (section 13). A sealing or a signing
+  key does not tag. Every MAC key a host makes, the issuing key and the audit's
+  pseudonym key among them, is HMAC-SHA-256.
+- **SHA-1 is the hash of HMAC under an imported key, and nothing else**
+  (docs/adr/0193, D4). `hmac_sha1` of `key_algorithm` is the one way a document
+  names it; no host operation, COSE algorithm, derivation, credential, audit
+  digest or algorithm of the standard library computes it, and no host makes a
+  SHA-1 key. The Rust tree names `sha1::Sha1` in `sce_rust_crypto::mac` alone,
+  which the workspace's `clippy.toml` holds (`disallowed-types`).
 - Both operations change nothing, and repeated give the same answer.
 - An unkeyed digest is a pure function, and belongs to the standard library,
   not here.
@@ -1220,19 +1268,22 @@ one helper of each language: Rust's `sce_rust_crypto::equal::same_secret` (on
 `subtle`'s `ConstantTimeEq`), C++'s `CoseCrypto::sameSecret` (on libsodium's
 `sodium_memcmp`). The two hosts are held to RFC 4231's test cases 1 to 4, 6
 and 7 (case 5 truncates its tag, which this operation does not) by
-`tests/host_features/keys_cross_language.json`.
+`tests/host_features/keys_cross_language.json`. Rust's HMAC-SHA-1 is held to
+RFC 2202's seven cases and to RFC 4226 Appendix D (`sce_rust_crypto::mac`).
 
 ## 13. Keys
 
-A host generates keys, exports a signing key's public key, and retires a key,
-for the statechart that names it (docs/adr/0109, D7). The keys a host generates
-and derives are its **key ring**'s; the keys of its configuration (section 10)
-are not, and keep their meaning. Served by the Rust and C++ reference hosts
-(section 7).
+A host generates keys, imports a MAC key a document gives it, exports a signing
+key's public key, and retires a key, for the statechart that names it
+(docs/adr/0109, D7; docs/adr/0193). The keys a host generates, imports and
+derives are its **key ring**'s; the keys of its configuration (section 10) are
+not, and keep their meaning. Served by the Rust and C++ reference hosts, the
+import by the Rust host alone (section 7).
 
 | Operation | `type` | Request | Result |
 |---|---|---|---|
 | Generate | `sce-host-key-generate` | `key_generate_request`: `key_use` enum `key_use`, `label` (64) | `key_generate_result`: `key_id` string (64) |
+| Import | `sce-host-key-import` | `key_import_request`: `algorithm` enum `key_algorithm`, `material` bytes (64), secret, `label` (64) | `key_import_result`: `key_id` string (64) |
 | Export | `sce-host-key-public` | `key_public_request`: `key_id` (64) | `key_public_result`: `cose_key` bytes (128) |
 | Retire | `sce-host-key-retire` | `key_retire_request`: `key_id` (64) | `key_retire_result`: `retired` bool |
 
@@ -1242,8 +1293,9 @@ retire: the key is no key of the key ring, a configured key included) and
 not be used).
 
 Refusal (`invalid_argument`): a `key_use` that is not `sign`, `seal`, `mac` or
-`derive` (which a typed request cannot carry, see below); an empty `key_id`; a
-value past its field's bound.
+`derive`, or an `algorithm` that is not `hmac_sha256` or `hmac_sha1` (which a
+typed request cannot carry, see below); a `material` of fewer than 16 bytes; an
+empty `key_id`; a value past its field's bound.
 
 **`key_use` is an enum, refused where it is written.** The field is a value of
 the library's enum `key_use` (`sce:std/host/key_use.scxml`, beside the record),
@@ -1261,14 +1313,20 @@ hand the host the variant itself. Since the operation is served by the Rust and
 C++ reference hosts alone, which are the lanes that read an enum field of a
 request, no lane serves the operation and refuses the field. It is named
 `key_use`, not `use`, so that every target language can spell it as a field
-(`use` is a keyword of Rust).
+(`use` is a keyword of Rust). An import's `algorithm` is a value of the
+library's enum `key_algorithm` (`sce:std/host/key_algorithm.scxml`:
+`hmac_sha256`, `hmac_sha1`), held where it is written and read by the host by
+its declared name the same way (docs/adr/0193, D2); the name a store writes for
+an algorithm (`HMAC-SHA-1`) is refused as any other text is.
 
 **One use.** A generated key has the one use it was generated for (key
 separation, NIST SP 800-57 Part 1): a `sign` key signs and exports (section 10),
 a `seal` key seals and opens, a `mac` key tags and verifies (section 12), a
 `derive` key is the input of a derivation. A key of the key ring asked for
 another use is `unknown_key`, as a signing key is when it is asked to seal. A
-derived key seals, opens and derives (section 10).
+derived key seals, opens and derives (section 10). An imported key is a `mac`
+key of the algorithm it was imported for: the algorithm fixes the use, so no
+request names a pair that disagrees (docs/adr/0193, D2).
 
 **Generate.** The host draws, in one draw from its random source (section 11),
 16 bytes and then 32: the id is `generated:` and the 16 in lowercase hexadecimal,
@@ -1278,6 +1336,22 @@ algorithm, the `label`, the moment it was made and its state, and keeps the
 identity of the invocation (section 1) with it in one transaction: a generation
 repeated under one identity, as a restore starts it again, answers the id of the
 key it generated the first time and draws nothing.
+
+**Import.** The host keeps the `material` it is given, 16 to 64 bytes, as a
+`mac` key of the request's `algorithm`, and answers its id: `imported:` and 16
+bytes drawn from its random source (section 11) in lowercase hexadecimal
+(docs/adr/0193, D1 and D5). At least 16 bytes is the 128 bits RFC 4226 asks of
+a shared secret; at most 64 is the block of either hash, past which HMAC hashes
+the key first (RFC 2104). The material is never answered again, by this
+operation or any other. The key ring keeps the key with its use, its algorithm,
+the `label`, the moment of the import and its state, and the identity of the
+invocation (section 1) with it in one transaction: an import repeated under one
+identity, as a restore starts it again, answers the id it answered the first
+time and keeps nothing more. Two imports of the same bytes under two identities
+are two keys, and nothing in the ring tells that their material is equal. An
+import refused or failed keeps nothing. The host records the start with
+`material` written `sce-secret` (`ReferenceHost::take_starts`), and a document
+hands it from a field that marks it (section 7).
 
 **Export.** `cose_key` is the public key of the signing key `key_id` names,
 configured or generated, retired or not, as a `COSE_Key` (RFC 9052 section 7;
@@ -1298,8 +1372,10 @@ a debugger prints of the host's types. The Rust host keeps its key ring
 another with `ReferenceHost::set_keyring`; the reference durable store is the
 session store's SQLite file (`SqliteStore`, layout 8). Each key's material is
 kept wrapped under a key-encryption key the store never holds, bound to the
-key's id and use, so a file read without that key holds no key and a row's
-material moved to another row does not unwrap. The program supplies the
+key's id and use, and an imported key's to its algorithm too (docs/adr/0193,
+D5), so a file read without that key holds no key, a row's material moved to
+another row does not unwrap, and an imported row whose algorithm was changed
+serves nothing. The program supplies the
 key-encryption key through `KeyWrap`, whose reference adapter
 (`KeyEncryptionKey`) reads 32 bytes from a file or a variable the operator names
 and wraps with XChaCha20-Poly1305 under a 192-bit random nonce; rotating it
@@ -1314,7 +1390,7 @@ of the id `issuing:credentials`, 32 bytes drawn from the host's random source
 at the first issue and kept as any key of the ring is, wrapped under the
 key-encryption key, so that every process that shares the store issues the same
 token for the same invocation. No statechart names it: an id a statechart gives
-reaches the key ring only when it is `generated:` or `derived:`. Retired by the
+reaches the key ring only when it is `generated:`, `derived:` or `imported:`. Retired by the
 operator, it issues nothing more (`key_retired`).
 
 The two hosts agree byte for byte on `tests/host_features/keys_cross_language.json`:
@@ -1324,7 +1400,13 @@ random bytes, and every configured signing key's `COSE_Key`: Rust in
 `backends/rust/host-features/tests/keys_cross_language.rs`, C++ in
 `AStandardHostKeys.KeysAndTagsCrossBetweenTheHosts`
 (`tests/integration/AStandardHostKeysTest.cpp`). `static_host_cose` and its
-scenario hold both hosts to sections 10 to 15 through a machine.
+scenario hold both hosts to sections 10 to 15 through a machine. The import is
+held by `backends/rust/crypto/tests/keyring.rs` and
+`backends/rust/host-features/tests/keys.rs`, and through a machine by
+`a_machine_accepts_the_codes_of_rfc_6238_within_one_step_and_each_step_once`
+(`backends/rust/scenarios/tests/host_features.rs`, the fixture
+`static_host_totp`), which imports RFC 6238 Appendix B's seed and computes its
+codes through `sce-host-mac` and its own truncation (docs/adr/0193, D8).
 
 ## 14. Credentials
 
