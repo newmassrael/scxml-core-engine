@@ -42,12 +42,19 @@ mod link_modules {
     pub mod link_events_direct {
         include!(concat!(env!("OUT_DIR"), "/link_events_direct.rs"));
     }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_batching {
+        include!(concat!(env!("OUT_DIR"), "/link_events_batching.rs"));
+    }
 }
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use link_modules::link_events_batching::{
+    event_name, LinkEventsBatchingLend, LinkEventsBatchingOutbound,
+};
 use link_modules::link_events_direct::{
     LinkEventsDirect, LinkEventsDirectInbound, LinkEventsDirectOutbound, LinkEventsDirectSendError,
 };
@@ -56,10 +63,13 @@ use link_modules::link_events_pooled::{
     LinkEventsPooled, LinkEventsPooledInbound, LinkEventsPooledOutbound,
 };
 use link_modules::link_events_query::LinkEventsQuery;
-use link_modules::link_events_tx_pool::{LinkEventsTxPool, SLOT_COUNT};
+use link_modules::link_events_tx_pool::{LinkEventsTxPool, SlotIndex, SLOT_COUNT};
+use sce_link_runtime::batch::{Lending, LinkEvent, LinkLend, Opened, Stage};
+use sce_link_runtime::contract::{Counting, Violation};
 use sce_link_runtime::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, BLOCKING_TRIES};
 use sce_link_runtime::{
-    Driver, Link, LinkError, LinkTxBytesFrameMax, LinkTxWorld, RxFrame, TxResult,
+    CloseCause, CloseReason, ClosedPayload, Driver, Link, LinkError, LinkTxBytesFrameMax,
+    LinkTxWorld, RxFrame, TxOutcome, TxResult,
 };
 
 /// The wire a [`Loopback`] world stands on: the frames waiting to be read,
@@ -291,4 +301,218 @@ fn a_blocking_send_with_no_peer_answers_backpressure_after_its_tries() {
     );
     assert_eq!(wire.borrow().dropped, BLOCKING_TRIES as usize);
     assert!(wire.borrow().sent.is_empty());
+}
+
+// ─── A batching link (docs/adr/0111, D3 and D4) ─────────────────────────
+
+/// Storage the caller holds for the transmit pool `link_events_tx_pool`: its
+/// two slots of 64 bytes, on the pool's alignment of 32.
+#[repr(C, align(32))]
+struct Arena([u8; 128]);
+
+impl Arena {
+    fn new() -> Self {
+        Self([0; 128])
+    }
+}
+
+/// A lending world: each frame it is lent goes onto the wire as it lies in
+/// its slot, and the world holds the slot until the test says the medium is
+/// done with it.
+#[derive(Default)]
+struct Lender {
+    sent: Vec<Vec<u8>>,
+    held: Vec<SlotIndex>,
+    done: Vec<SlotIndex>,
+}
+
+impl LinkLend<SlotIndex> for Lender {
+    fn tx_ready(&mut self) -> bool {
+        true
+    }
+
+    fn tx_lend(&mut self, ticket: SlotIndex, frame: &[u8]) -> Result<Lending, LinkError> {
+        self.sent.push(frame.to_vec());
+        self.held.push(ticket);
+        Ok(Lending::Held)
+    }
+
+    fn tx_completed(&mut self) -> Option<SlotIndex> {
+        self.done.pop()
+    }
+}
+
+/// A streamed instance whose frames are at most 32 bytes, in slots of 64.
+fn streamed() -> Opened {
+    Opened {
+        slot_len: 64,
+        frame_limit: 32,
+        streamed: true,
+    }
+}
+
+fn header() -> LinkEventsBatchingOutbound {
+    LinkEventsBatchingOutbound::ScoutFrameSend(LinkEventsFrame {
+        msg_id: 1,
+        payload_len: 2,
+    })
+}
+
+fn query() -> LinkEventsBatchingOutbound {
+    LinkEventsBatchingOutbound::ScoutQuerySend(LinkEventsQuery {
+        query_id: 9,
+        window: 4,
+    })
+}
+
+/// The fixture that ends explicitly: an instance's batches, built in slots
+/// the pool lends, are taken by a lending world in strict priority of their
+/// stage with the stream's length in front, the slots return when the world
+/// is done, and the close the machine asked is completed by the host's.
+#[test]
+fn a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close() {
+    let mut arena = Arena::new();
+    let pool = LinkEventsTxPool::over(&mut arena.0, 2, 64).expect("two slots of 64 bytes");
+    let counting = Counting::default();
+    let channel = LinkEventsBatchingLend::channel::<1, _>(&pool, &counting);
+    let instance = channel.open(streamed()).expect("a place");
+    let key = instance.key();
+    let (first, second) = (
+        Stage::new(0).expect("stage 0"),
+        Stage::new(1).expect("stage 1"),
+    );
+    let (header, query) = (header(), query());
+
+    assert_eq!(
+        channel.open_batch(key, second, |room| header.encode_into(room)),
+        TxOutcome::Ok
+    );
+    assert_eq!(
+        channel.append(key, second, |room| query.encode_into(room)),
+        TxOutcome::Ok
+    );
+    assert_eq!(channel.arm(key, second), TxOutcome::Ok);
+    assert_eq!(
+        channel.open_batch(key, first, |room| header.encode_into(room)),
+        TxOutcome::Ok
+    );
+    assert_eq!(channel.arm(key, first), TxOutcome::Ok);
+    assert_eq!(pool.free_count(), 0);
+
+    let mut world = Lender::default();
+    let pumped = instance.pump(&mut world);
+    assert_eq!((pumped.taken, pumped.completed), (2, 0));
+    assert_eq!(
+        world.sent,
+        [vec![3, 0, 1, 2, 0], vec![5, 0, 1, 2, 0, 9, 4]],
+        "the lower stage first, each frame behind its length"
+    );
+    assert_eq!(pool.free_count(), 0, "a held frame keeps its slot");
+    world.done = std::mem::take(&mut world.held);
+    assert_eq!(instance.pump(&mut world).completed, 2);
+    assert_eq!(pool.free_count(), 2);
+
+    assert_eq!(channel.ask_close(key, false), TxOutcome::Ok);
+    assert!(instance.close_due());
+    instance.close(CloseCause::Host);
+    let (closed, event) = channel.next_event().expect("the instance's closed record");
+    assert_eq!(closed, key);
+    assert_eq!(
+        event,
+        LinkEvent::Closed(ClosedPayload {
+            reason: CloseReason::Asked,
+            unsent: 0,
+        })
+    );
+    assert_eq!(event_name(&event), Some("link.closed"));
+    assert_eq!(channel.next_event(), None);
+    assert_eq!(counting.count(Violation::LinkDropped), 0);
+    assert_eq!(pool.ownership_violations(), 0);
+}
+
+/// The fixture that drops: the host's value goes without its close. The
+/// instance ends all the same, what it lent and armed returned to the pool,
+/// marked dropped, and the drop is reported as `link/dropped`.
+#[test]
+fn a_batching_instance_dropped_without_its_close_ends_dropped_and_is_reported() {
+    let mut arena = Arena::new();
+    let pool = LinkEventsTxPool::over(&mut arena.0, 2, 64).expect("two slots of 64 bytes");
+    let counting = Counting::default();
+    let channel = LinkEventsBatchingLend::channel::<1, _>(&pool, &counting);
+    let instance = channel.open(streamed()).expect("a place");
+    let key = instance.key();
+    let (first, second) = (
+        Stage::new(0).expect("stage 0"),
+        Stage::new(1).expect("stage 1"),
+    );
+    let header = header();
+    assert_eq!(
+        channel.open_batch(key, first, |room| header.encode_into(room)),
+        TxOutcome::Ok
+    );
+    assert_eq!(channel.arm(key, first), TxOutcome::Ok);
+    assert_eq!(
+        channel.open_batch(key, second, |room| header.encode_into(room)),
+        TxOutcome::Ok
+    );
+
+    drop(instance);
+
+    assert_eq!(
+        channel.next_event(),
+        Some((
+            key,
+            LinkEvent::Closed(ClosedPayload {
+                reason: CloseReason::Dropped,
+                unsent: 1,
+            })
+        ))
+    );
+    assert_eq!(pool.free_count(), 2);
+    assert_eq!(counting.count(Violation::LinkDropped), 1);
+}
+
+/// The copying driver lends as it sends: a frame is done when `tx` returns.
+/// Its slot's return tells the instance whose open found the pool exhausted,
+/// and the instance whose armed slots were all taken while it holds an open
+/// batch is told it is idle.
+#[test]
+fn a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle() {
+    let mut arena = Arena::new();
+    let pool = LinkEventsTxPool::over(&mut arena.0, 2, 64).expect("two slots of 64 bytes");
+    let channel = LinkEventsBatchingLend::channel::<2, _>(&pool, Counting::default());
+    let busy = channel.open(streamed()).expect("a place");
+    let waiting = channel.open(streamed()).expect("a place");
+    let (first, second) = (
+        Stage::new(0).expect("stage 0"),
+        Stage::new(1).expect("stage 1"),
+    );
+    let header = header();
+    assert_eq!(
+        channel.open_batch(busy.key(), first, |room| header.encode_into(room)),
+        TxOutcome::Ok
+    );
+    assert_eq!(
+        channel.open_batch(busy.key(), second, |room| header.encode_into(room)),
+        TxOutcome::Ok
+    );
+    assert_eq!(
+        channel.open_batch(waiting.key(), first, |room| header.encode_into(room)),
+        TxOutcome::PoolExhausted
+    );
+    assert_eq!(channel.arm(busy.key(), first), TxOutcome::Ok);
+
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let mut driver = copying(&wire);
+    let pumped = busy.pump(&mut driver);
+    assert_eq!((pumped.taken, pumped.completed), (1, 1));
+    assert_eq!(wire.borrow().sent, [vec![3, 0, 1, 2, 0]]);
+
+    assert_eq!(channel.next_event(), Some((busy.key(), LinkEvent::Idle)));
+    assert_eq!(channel.next_event(), Some((waiting.key(), LinkEvent::Room)));
+    assert_eq!(channel.next_event(), None);
+    assert_eq!(event_name(&LinkEvent::Idle), Some("link.idle"));
+    assert_eq!(event_name(&LinkEvent::Room), Some("link.room"));
+    busy.close(CloseCause::Host);
+    waiting.close(CloseCause::Peer);
 }

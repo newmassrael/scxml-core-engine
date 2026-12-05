@@ -587,6 +587,7 @@ fn main() {
             "link_events_tx_pool",
             "link_events_pooled",
             "link_events_direct",
+            "link_events_batching",
         ],
         &link_fixtures,
         &out_dir,

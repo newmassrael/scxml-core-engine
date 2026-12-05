@@ -127,6 +127,25 @@ pub(super) struct LinkEvents {
     tx_bytes: u64,
     /// The pool the transmit path encodes into, when the link names one.
     tx_pool: Option<LinkTxPool>,
+    /// The batching transmit side, when the link declares its stages.
+    batching: Option<LinkBatching>,
+}
+
+/// A link's batching transmit side (docs/adr/0111, D3 and D4): its stages,
+/// the headroom each lent slot keeps in front of its frame, and the events
+/// its instances are posted, each `None` where the link declares none.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct LinkBatching {
+    /// `<sce:stages count>`.
+    stages: u8,
+    /// `<sce:tx-pool headroom>`.
+    headroom: u32,
+    /// `<sce:tx-room event>`.
+    room: Option<LinkEventName>,
+    /// `<sce:tx-idle event>`.
+    idle: Option<LinkEventName>,
+    /// `<sce:closed event>`.
+    closed: Option<LinkEventName>,
 }
 
 impl LinkEvents {
@@ -277,6 +296,26 @@ pub(super) fn resolve(
             .map(|pool| tx_pool_of(pool, imports, lang, options))
     };
 
+    let batching = match m.tx.stages {
+        Some(stages) => {
+            // The events an instance is posted are the machine's, as an
+            // inbound row's are, and spelled as one.
+            let mut posted = |event: Option<&str>| {
+                event
+                    .map(|event| names.name(event, Side::Inbound))
+                    .transpose()
+            };
+            Some(LinkBatching {
+                stages,
+                headroom: m.tx.headroom,
+                room: posted(m.tx.tx_room.as_deref())?,
+                idle: posted(m.tx.tx_idle.as_deref())?,
+                closed: posted(m.tx.closed.as_deref())?,
+            })
+        }
+        None => None,
+    };
+
     let outbound_borrowed = outbound.iter().any(|row| row.codec_borrowed);
     Ok(Some(LinkEvents {
         framer_include: framer.include_stmt.clone(),
@@ -290,6 +329,7 @@ pub(super) fn resolve(
         includes,
         tx_bytes,
         tx_pool,
+        batching,
     }))
 }
 

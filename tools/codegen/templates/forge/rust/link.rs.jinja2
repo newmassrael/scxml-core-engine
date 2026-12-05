@@ -41,6 +41,10 @@
 use sce_link_runtime::{Driver, Link, LinkError, LinkTx, LinkTxWorld, RxFrame};
 {% if events %}
 use sce_forge_runtime::codec::{CodecError, SceCursor, SliceSink};
+{% if events.batching %}
+use sce_link_runtime::batch::{Encoding, LendRefusal, LinkChannel, LinkEvent, Posts, TxLend};
+use sce_link_runtime::contract::{ContractObserver, Unobserved};
+{% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}
 {{ line }}
@@ -202,6 +206,139 @@ pub enum {{ pascal_name }}SendError {
     /// (`<sce:backpressure>`), or the frame is longer than the seam's byte
     /// string.
     Link(LinkError),
+}
+{% endif %}
+
+{% if events and events.batching %}
+{% set batching = events.batching %}
+{% set pool = events.tx_pool %}
+{% set blifetime = "<'a>" if events.outbound_borrowed else "" %}
+
+impl{{ blifetime }} {{ pascal_name }}Outbound{{ blifetime }} {
+    /// Encode the value with its row's codec into `room`, the rest of a
+    /// batch's frame (docs/adr/0111, D3): the bytes written, or `Short` when
+    /// the room cannot hold them and `Refused` when the codec cannot write
+    /// the value.
+    pub fn encode_into(&self, room: &mut [u8]) -> Result<usize, Encoding> {
+        let mut sink = SliceSink::new(room);
+        let written = match self {
+{% for row in events.outbound %}
+            Self::{{ row.variant }}(value) => value.encode(&mut sink),
+{% endfor %}
+        };
+        match written {
+            Ok(()) => Ok(sink.position()),
+            Err(CodecError::BufferOverflow) => Err(Encoding::Short),
+            Err(_) => Err(Encoding::Refused),
+        }
+    }
+}
+
+/// The transmit pool `{{ tx_pool }}` as the instances of this link lend from it
+/// (docs/adr/0111, D3 and D4): a pool that lends at run time, by its own
+/// operations, whatever storage it holds.
+pub struct {{ pascal_name }}Lend<'p, St: {{ pool.rust_module }}::SlotStore>(&'p {{ pool.rust_type }}<St>);
+
+/// The instances of `{{ name }}` over its transmit pool, at most `N` at once,
+/// each with {{ batching.stages }} stage(s) and at most every slot of the pool armed, reporting
+/// a host's violations of its contract to `O`.
+pub type {{ pascal_name }}Channel<'p, St, const N: usize, O = Unobserved> = LinkChannel<
+    {{ pascal_name }}Lend<'p, St>,
+    N,
+    {{ batching.stages }},
+    { {{ pool.rust_module }}::SLOT_COUNT },
+    O,
+>;
+
+/// `<sce:stages count="{{ batching.stages }}"/>`: the stages an instance holds a batch open on.
+pub const STAGES: usize = {{ batching.stages }};
+
+/// `<sce:tx-pool headroom="{{ batching.headroom }}"/>`: the bytes each lent slot keeps in front
+/// of its frame, into which the driver writes a streamed frame's length,
+/// little-endian.
+pub const HEADROOM: usize = {{ batching.headroom }};
+
+/// The events the link declares for its instances.
+pub const POSTS: Posts = Posts {
+    room: {{ "true" if batching.room else "false" }},
+    idle: {{ "true" if batching.idle else "false" }},
+    closed: {{ "true" if batching.closed else "false" }},
+};
+
+/// The name the link declares for an event posted for its instance; `None`
+/// for one it declares no name for, which is never posted.
+pub fn event_name(event: &LinkEvent) -> Option<&'static str> {
+    match event {
+        LinkEvent::Room => {% if batching.room %}Some("{{ batching.room.event }}"){% else %}None{% endif %},
+        LinkEvent::Idle => {% if batching.idle %}Some("{{ batching.idle.event }}"){% else %}None{% endif %},
+        LinkEvent::Closed(_) => {% if batching.closed %}Some("{{ batching.closed.event }}"){% else %}None{% endif %},
+    }
+}
+
+impl<'p, St: {{ pool.rust_module }}::SlotStore> {{ pascal_name }}Lend<'p, St> {
+    /// The instances of `{{ name }}` over `pool`, at most `N` at once, reporting
+    /// a host's violations of its contract to `observer`.
+    pub fn channel<const N: usize, O: ContractObserver>(
+        pool: &'p {{ pool.rust_type }}<St>,
+        observer: O,
+    ) -> {{ pascal_name }}Channel<'p, St, N, O> {
+        LinkChannel::new(Self(pool), HEADROOM, POSTS, observer)
+    }
+}
+
+impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend<'p, St> {
+    type Lent = <&'p {{ pool.rust_type }}<St> as {{ pool.rust_module }}::TxPool>::Slot;
+    type Index = {{ pool.rust_module }}::SlotIndex;
+
+    fn slot_len(&self) -> usize {
+        self.0.slot_len()
+    }
+
+    fn lend(&self, len: usize, headroom: usize) -> Result<Self::Lent, LendRefusal> {
+        self.0
+            .pool_acquire_for_encode(len, headroom)
+            .map_err(|refused| match refused {
+                {{ pool.rust_module }}::LendRefused::Exhausted => LendRefusal::Exhausted,
+                {{ pool.rust_module }}::LendRefused::Length | {{ pool.rust_module }}::LendRefused::Headroom => LendRefusal::Short,
+            })
+    }
+
+    fn room<'s>(&'s self, slot: &'s mut Self::Lent) -> &'s mut [u8] {
+        slot.write(self.0)
+    }
+
+    fn arm(&self, slot: Self::Lent, frame: usize) -> Result<Self::Index, Self::Lent> {
+        slot.link_arm_tx(self.0, frame)
+    }
+
+    fn give_back(&self, slot: Self::Lent) {
+        slot.pool_return(self.0);
+    }
+
+    fn unarm(&self, index: Self::Index) -> bool {
+        // SAFETY: the instance armed the slot and no driver has taken it, so
+        // no transfer of it has started.
+        match unsafe { self.0.un_arm_tx(index.slot as usize) } {
+            Some(slot) => {
+                slot.pool_return(self.0);
+                true
+            }
+            None => false,
+        }
+    }
+
+    unsafe fn take(&self, index: Self::Index, prefix: &[u8]) -> Option<&[u8]> {
+        // SAFETY: the caller is the driver, as `take_prefixed` asks.
+        let span = unsafe { self.0.take_prefixed(index, prefix) }.ok()?;
+        // SAFETY: the span is the slot's, which nothing writes while it is
+        // busy, and the caller reads it only until `complete`.
+        Some(unsafe { core::slice::from_raw_parts(span.ptr, span.len) })
+    }
+
+    unsafe fn complete(&self, index: Self::Index) -> bool {
+        // SAFETY: the world is done with the slot, as the caller states.
+        unsafe { self.0.tx_complete(index.slot as usize) }
+    }
 }
 {% endif %}
 
