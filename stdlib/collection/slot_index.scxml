@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/collection/slot_index.scxml - the index of an entry of a lent pool or
+  table where it crosses an interface (docs/adr/0111, D4): `slot`, the entry's
+  number, and `generation`, how many times the entry has been free again since
+  its storage was zero. An index whose generation is not its entry's names an
+  entry that has since been reused, and is refused where it is read.
+
+  It is the record of the runtime's `SlotIndex` (Rust) and `sce_slot_index_t`
+  (C11), field for field.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="slot_index"
+       sce:event-name="collection.slot-index">
+  <datamodel>
+    <data id="slot" sce:type="uint32" sce:direction="in"/>
+    <data id="generation" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/handle_end.scxml - the record a host handle's `released` and
+  `delivery-ended` events carry (docs/adr/0111, D3), each posted at most once
+  per handle, whichever way the end was made.
+
+  `handle` is the handle's index (sce:std/collection/slot_index.scxml), stale
+  once the machine has taken its `released`; `how` is how the end was made
+  (sce:std/host/handle_end_how.scxml); and `scoped` is how many handles taken
+  in this one, at any depth, ended with it in the same step, for which no event
+  of their own is posted. A `delivery-ended` event's `scoped` is 0.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="handle_end"
+       sce:event-name="host.handle-end">
+  <sce:import kind="event-schema" src="sce:std/collection/slot_index.scxml" as="slot_index"/>
+  <sce:import kind="enum" src="sce:std/host/handle_end_how.scxml" as="handle_end_how"/>
+  <datamodel>
+    <data id="handle" sce:type="record:slot_index" sce:direction="in"/>
+    <data id="how" sce:type="enum:handle_end_how" sce:direction="in"/>
+    <data id="scoped" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

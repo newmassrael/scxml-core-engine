@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/handle_end_how.scxml - how a host handle's end was made
+  (docs/adr/0111, D3), the `how` of sce:std/host/handle_end.scxml:
+
+  - `explicit`: the host's `release` or `end_delivery`, or the end of the
+    handle's scope that one of them made;
+  - `dropped`: the host dropped its value without its end, which the runtime
+    ended as the end would and reported as `handle/dropped`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="handle_end_how" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="explicit" value="0"/>
+      <sce:variant name="dropped" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
