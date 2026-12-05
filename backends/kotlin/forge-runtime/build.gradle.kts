@@ -313,6 +313,8 @@ val generateQueueFixtures by tasks.registering(GenerateFixtures::class) {
             "queue_conformance_scq",
             "queue_conformance_segmented",
             "queue_conformance_segmented_many",
+            "queue_conformance_locked",
+            "queue_conformance_sequential",
         ),
     )
     outputDir.set(layout.buildDirectory.dir("generated/queue/kotlin"))
