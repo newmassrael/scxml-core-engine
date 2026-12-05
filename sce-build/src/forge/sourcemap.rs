@@ -146,6 +146,12 @@ pub struct SourceSymbol {
     /// in canonical form. Absent on an element that writes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<crate::presence_condition::CanonicalCondition>,
+    /// The instance whose unit the symbol belongs to (docs/adr/0166, D6): the
+    /// generic, which [`Self::scxml_file`] and [`Self::line_range`] name
+    /// the rows of, its canonical arguments and its unit. Absent on every
+    /// symbol of a document that is no instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<crate::forge::instance::InstanceRecord>,
 }
 
 /// Build a [`Sourcemap`] from a symbol table and the `source-hash`. The
@@ -178,6 +184,7 @@ pub fn build(symbols: &BTreeMap<String, SymbolEntry>, source_hash_hex: String) -
                 wcet_us: None,
                 presence: entry.presence.clone(),
                 requires: entry.requires.clone(),
+                instance: entry.instance.clone(),
             },
         );
     }
@@ -681,6 +688,7 @@ pub(crate) fn synth_symbol(loc: &SourceLocation, state_path: &str, kind: &str) -
         wcet_us: None,
         presence: None,
         requires: None,
+        instance: None,
     }
 }
 
