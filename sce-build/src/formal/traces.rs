@@ -108,8 +108,9 @@ use super::apalache;
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{self, CUT_TO_TLC, DATA_SAVED, DOCUMENT_PREFIX};
 use super::models::{constants_of, files_with, listed, unknown_keys, Report};
-use super::observed::{self, Snowcat};
+use super::observed;
 use super::properties::ARRIVAL_SETTLED;
+use super::snowcat::{self, Snowcat};
 use super::tlc;
 use super::toolchain;
 use super::FormalError;
@@ -521,7 +522,7 @@ pub fn recorded_model(dir: &Path, module: &str) -> Result<RecordedModel, String>
     let module_text = super::outside::module_text(dir, module)
         .ok_or_else(|| format!("its model {module} has no .tla"))?;
     let types = observed::ModelTypes::of(module, &module_text)?;
-    let data = observed::alias_text(&module_text, "data")
+    let data = snowcat::alias_text(&module_text, "data")
         .ok_or_else(|| {
             format!(
                 "{module} declares no type of its datamodel (`@typeAlias: data`), so no step's \
@@ -529,7 +530,7 @@ pub fn recorded_model(dir: &Path, module: &str) -> Result<RecordedModel, String>
             )
         })
         .and_then(|text| {
-            observed::parse_type(text).map_err(|why| {
+            snowcat::parse_type(text).map_err(|why| {
                 format!("the type of the datamodel of {module} cannot be read: {why}")
             })
         })?;
@@ -550,7 +551,7 @@ fn datamodel_value(
     fields: &serde_json::Map<String, Value>,
 ) -> Option<(String, observed::Found)> {
     match ty {
-        Snowcat::Other(_) if fields.is_empty() => {
+        Snowcat::Fun(..) if fields.is_empty() => {
             Some(("[v \\in {} |-> 0]".to_string(), observed::Found::default()))
         }
         _ => observed::saved_written(ty, &Value::Object(fields.clone())),
@@ -580,7 +581,7 @@ pub fn step_values(model: &RecordedModel, trace: &RunTrace) -> Result<Written, S
         }
         (true, true) => observed::saved_writable(&model.data)
             .or_else(|why| match &model.data {
-                Snowcat::Other(_) => Ok(()),
+                Snowcat::Fun(..) => Ok(()),
                 _ => Err(why),
             })
             .map_err(|why| format!("the type of the model's datamodel holds {why}"))?,
@@ -2643,7 +2644,7 @@ mod tests {
     /// lane writes.
     fn plain_model() -> RecordedModel {
         RecordedModel {
-            data: Snowcat::Other("a function".to_string()),
+            data: Snowcat::Fun(Box::new(Snowcat::Str), Box::new(Snowcat::Int)),
             types: observed::ModelTypes {
                 call: Snowcat::Str,
                 event: Snowcat::Variants(vec![
@@ -3134,7 +3135,7 @@ mod tests {
     /// The types a saved model's tests give their datamodel, their events and
     /// their calls.
     fn saved_model() -> RecordedModel {
-        let read = |text: &str| observed::parse_type(text).expect("a type");
+        let read = |text: &str| snowcat::parse_type(text).expect("a type");
         RecordedModel {
             data: read("{count: Int, big: Int}"),
             types: observed::ModelTypes {
