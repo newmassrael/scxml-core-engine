@@ -135,6 +135,10 @@
         "outside": {
           "$ref": "#/definitions/outside"
         },
+        "arrival": {
+          "const": "settled",
+          "description": "How the run's host gave it each event from outside, a fact of the run (docs/adr/0115, D8 and D15): `settled` where each was given to a settled machine (running, its macrostep done, its calls made, its external queue empty), as a lane's driver of a scenario gives it. The judge then gives the model `ArriveSettled` TRUE in the configuration TLC judges the run under and in the one Apalache reads, as it gives `MaxOutside`, and judges a run refused there again with events arriving at any moment, to tell an arrival the environment that waits does not let come from a step the model does not have. Absent, events arrive as the configuration gives them. A configuration that gives no `ArriveSettled` is refused as `formal/declaration`, as is a run declared with `without` in another environment than the same run declared holding (docs/adr/0156, D17)."
+        },
         "symbolic": {
           "$ref": "#/definitions/symbolic"
         },
