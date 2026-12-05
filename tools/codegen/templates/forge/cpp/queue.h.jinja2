@@ -46,7 +46,8 @@
 {% elif ring_row %}
 {% if runtime_type == "LockedRing" %}
 // The queue runs the table of ADR 0157 D1 under one lock (`std::mutex`), so any
-// number of execution contexts may push and pop.
+// number of execution contexts may push and pop, and none of them may be an
+// interrupt handler.
 {% else %}
 // The queue runs the table of ADR 0157 D1 in the one execution context that owns
 // it (`<sce:sharing>owner</sce:sharing>`), with no lock and no atomic access.
@@ -101,6 +102,9 @@
 {% endif %}
 #include <cstddef>
 #include <cstdint>
+{% if runtime_type == "LockedRing" %}
+#include <mutex>
+{% endif %}
 #include <string_view>
 
 #include "sce/forge/queue.h"
@@ -226,7 +230,7 @@ inline constexpr std::string_view ALGORITHM = "{{ algorithm }}";
 /// The queue. It holds its `CAPACITY` slots itself and allocates nothing, so
 /// it may be a static; elements still in it when it is destroyed are destroyed
 /// with it.
-using {{ pascal }} = ::SCE::Forge::Queue::{{ runtime_type }}<{{ element_pascal }}Type, CAPACITY, ON_FULL, CLOSABLE>;
+using {{ pascal }} = ::SCE::Forge::Queue::{{ runtime_type }}<{{ element_pascal }}Type, CAPACITY, ON_FULL, CLOSABLE{{ ring_lock }}>;
 
 /// The bytes of storage the queue occupies, for a target that budgets them.
 inline constexpr std::size_t STORAGE_BYTES = sizeof({{ pascal }});
@@ -238,7 +242,7 @@ using {{ pascal }}Slot = ::SCE::Forge::Queue::RingSlot<{{ element_pascal }}Type>
 /// `{{ pascal }}Over::over(slots, slot_count, capacity)` is the queue, or nothing
 /// for a capacity that is not from one to `slot_count`. The slots outlive the
 /// queue.
-using {{ pascal }}Over = ::SCE::Forge::Queue::{{ runtime_type }}Over<{{ element_pascal }}Type, ON_FULL, CLOSABLE>;
+using {{ pascal }}Over = ::SCE::Forge::Queue::{{ runtime_type }}Over<{{ element_pascal }}Type, ON_FULL, CLOSABLE{{ ring_lock }}>;
 {% else %}
 
 /// The most elements the queue holds (`<sce:bounded>`).
