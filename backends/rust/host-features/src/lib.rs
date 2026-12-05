@@ -111,7 +111,7 @@ impl Invocation {
 
 /// Every operation type of the standard host features, in the order the
 /// specification lists them.
-pub const TYPES: [&str; 30] = [
+pub const TYPES: [&str; 31] = [
     "sce-host-clock-now",
     "sce-host-clock-zone",
     "sce-host-kv-get",
@@ -142,7 +142,33 @@ pub const TYPES: [&str; 30] = [
     journal::JOURNAL_READ,
     password::PASSWORD_HASH,
     password::PASSWORD_VERIFY,
+    keys::KEY_IMPORT,
 ];
+
+/// The fields of each request the library marks `sce:sensitivity="secret"`
+/// (`sce:std/host/*_request.scxml`), by operation: what the host records of a
+/// start as `sce-secret` (`ReferenceHost::take_starts`), so that it keeps none
+/// of them past the start (docs/adr/0183, D8; docs/adr/0193, D6).
+const SECRET_FIELDS: [(&str, &[&str]); 4] = [
+    (cose::KEY_DERIVE, &["secret"]),
+    (password::PASSWORD_HASH, &["password"]),
+    (password::PASSWORD_VERIFY, &["password", "hash"]),
+    (keys::KEY_IMPORT, &["material"]),
+];
+
+/// `params` as the host records a start of `operation`: each field
+/// `SECRET_FIELDS` names for it as `sce-secret`, every other as given.
+fn recorded(operation: &str, params: &Params) -> Params {
+    let mut recorded = params.clone();
+    if let Some((_, fields)) = SECRET_FIELDS.iter().find(|(of, _)| *of == operation) {
+        for name in *fields {
+            if let Some(value) = recorded.get_mut(*name) {
+                *value = audit::SECRET_MARKER.to_string();
+            }
+        }
+    }
+    recorded
+}
 
 /// What a host answers a start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,7 +498,9 @@ impl<T: Transport> ReferenceHost<T> {
     }
 
     /// The starts the host was given since this was last called, oldest first.
-    /// A password and a hash a start carried are recorded as `sce-secret`.
+    /// Each field of a start its request marks secret (a password, a hash, a
+    /// derivation's secret, a key's material to import) is recorded as
+    /// `sce-secret`.
     pub fn take_starts(&mut self) -> Vec<Start> {
         std::mem::take(&mut self.starts)
     }
@@ -634,7 +662,7 @@ impl<T: Transport> ReferenceHost<T> {
             id: id.to_string(),
             session_id: invocation.session_id.clone(),
             start: invocation.start,
-            params: password::recorded(operation, params),
+            params: recorded(operation, params),
         });
         if operation == kv::PUT_IF {
             if let Some(first) = kv::first(self, invocation) {
@@ -847,7 +875,9 @@ pub(crate) fn failure(operation: &str, code: &str) -> Outcome {
         cose::SIGN1 | cose::ENCRYPT0 => serde_json::json!({ "cose": "" }),
         cose::VERIFY1 => serde_json::json!({ "valid": false, "key_id": "", "payload": "" }),
         cose::DECRYPT0 => serde_json::json!({ "opened": false, "plaintext": "" }),
-        cose::KEY_DERIVE | keys::KEY_GENERATE => serde_json::json!({ "key_id": "" }),
+        cose::KEY_DERIVE | keys::KEY_GENERATE | keys::KEY_IMPORT => {
+            serde_json::json!({ "key_id": "" })
+        }
         keys::RANDOM_BYTES => serde_json::json!({ "bytes": "" }),
         keys::MAC => serde_json::json!({ "tag": "" }),
         keys::MAC_VERIFY => serde_json::json!({ "valid": false }),
