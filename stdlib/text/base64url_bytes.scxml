@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/text/base64url_bytes.scxml: the byte string a base64url text of at
+  most M characters stands for (RFC 4648 section 5, "Base 64 Encoding with URL
+  and Filename Safe Alphabet"), the text written without padding, as
+  sce:std/text/base64url writes it: each group of four characters is three
+  bytes, six bits each, most significant first; a last group of two or three
+  characters is one or two bytes.
+
+  The text is refused, failing `precondition` with no byte string, where it is
+  no such text:
+    * a character outside A-Z a-z 0-9 '-' '_', a '=' of padding and every
+      byte of a character past U+007F among them (RFC 4648 section 3.3);
+    * a length of 1 modulo 4, six bits that make no byte;
+    * a last character whose bits past the last byte are not zero, so each
+      byte string has one text and a text that differs from it in those bits
+      is not read as the same bytes (RFC 4648 section 3.5).
+
+  Generic over the bound M of the text it takes (docs/adr/0166, docs/adr/0192,
+  D5): an import names M with <sce:bound-arg name="M"/>, the parameter takes
+  only a text of at most M bytes, and a text of M characters stands for at
+  most floor(3M / 4) bytes, (3 * M) / 4, the bound of the return. M is at
+  least 2: a text of one character stands for no byte, so the instance at
+  M = 1 would return a byte string of no bytes, a bound no type states
+  (docs/adr/0192). The tag of 43 characters sce:std/text/base64url writes for
+  32 bytes is read back by the instance at M = 43, whose return holds 32.
+
+  A character is read as a byte of the text (`text[i]`, the byte at i of its
+  UTF-8), and the byte string is built forward in a byte buffer of the return's
+  bound. The document declares `may-fail`, so each operation is checked
+  where it runs.
+
+  Vectors of RFC 4648 section 10, padding left off: "" -> "" · "Zg" -> "f" ·
+  "Zm8" -> "fo" · "Zm9v" -> "foo" · "Zm9vYg" -> "foob" · "Zm9vYmE" -> "fooba" ·
+  "Zm9vYmFy" -> "foobar". Refused: "Z", "Zh", "Zm9", "Zg==", "Zm9v+A".
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="base64url_bytes" version="1.0">
+  <sce:bound-param name="M" min="2"/>
+  <sce:signature>
+    <sce:param name="text" type="string[$M]"/>
+    <sce:return type="bytes[(3 * $M) / 4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[(3 * $M) / 4]"/>
+    <sce:var name="n" type="uint32" init="len(text)"/>
+    <sce:require cond="n % 4 !== 1"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n">
+      <!-- Up to four characters in the 24 bits of `group`, the first one
+           highest, six bits each. -->
+      <sce:var name="group" type="uint32" init="0"/>
+      <sce:var name="chars" type="uint32" init="0"/>
+      <sce:while cond="chars &lt; 4 &amp;&amp; i &lt; n">
+        <sce:var name="c" type="uint32" init="text[i]"/>
+        <!-- A-Z are 0-25, a-z 26-51, 0-9 52-61, '-' 62 and '_' 63; every
+             other byte is 64, no value of six bits. -->
+        <sce:var name="v" type="uint32" init="c &gt;= 65 &amp;&amp; c &lt;= 90 ? c - 65 : (c &gt;= 97 &amp;&amp; c &lt;= 122 ? c - 71 : (c &gt;= 48 &amp;&amp; c &lt;= 57 ? c + 4 : (c === 45 ? 62 : (c === 95 ? 63 : 64))))"/>
+        <sce:require cond="v &lt; 64"/>
+        <sce:assign target="group" expr="group | (v &lt;&lt; (18 - 6 * chars))"/>
+        <sce:assign target="chars" expr="chars + 1"/>
+        <sce:assign target="i" expr="i + 1"/>
+      </sce:while>
+      <!-- The bits past the last byte of a last group of two or three
+           characters are zero: four of two characters, two of three. -->
+      <sce:require cond="(group &amp; (chars === 4 ? 0 : (chars === 3 ? 255 : 65535))) === 0"/>
+      <!-- Each byte, most significant first: chars - 1 of them. -->
+      <sce:var name="k" type="uint32" init="1"/>
+      <sce:while cond="k &lt; chars">
+        <sce:var name="b" type="uint8" init="(group &gt;&gt; (24 - 8 * k)) &amp; 255"/>
+        <sce:append target="out" expr="b"/>
+        <sce:assign target="k" expr="k + 1"/>
+      </sce:while>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
