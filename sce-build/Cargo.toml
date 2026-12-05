@@ -2426,6 +2426,12 @@ name = "a_byte_string_is_written_as_base64url_and_hex_text"
 path = "tests/a_byte_string_is_written_as_base64url_and_hex_text.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` on a machine that holds a view, so it carries the `cli` gate.
+[[test]]
+name = "a_machine_holds_a_view"
+path = "tests/a_machine_holds_a_view.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen check` on a record a schema imports, so it carries the `cli` gate.
 [[test]]
 name = "a_record_a_schema_imports_is_held_through_that_schema"
