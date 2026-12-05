@@ -480,6 +480,40 @@ fn a_may_fail_go_body_records_a_code_point_that_is_no_scalar_value() {
     }
 }
 
+/// Kotlin builds the text in the `SceByteBuf` a byte buffer is, imported as a
+/// byte string's return imports it, appends a code point through the buffer,
+/// and returns the text its bytes encode.
+#[test]
+fn kotlin_builds_the_text_in_a_byte_buffer_of_its_own() {
+    let code = compact(&unit("key_of", &key_of(), Language::Kotlin, ".kt"));
+    for held in [
+        "importcom.sce.forge.runtime.SceByteBuf",
+        "valout=SceByteBuf(8)",
+        "out.addAll((",
+        "out.addCodePoint(",
+        "returnout.toText()",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
+    }
+    assert!(
+        !code.contains("SceChecked.addCodePoint"),
+        "a body that is not may-fail checks no code point:\n{code}"
+    );
+}
+
+/// A `may-fail` Kotlin body checks the code point it appends through the
+/// runtime, whose failure the body's boundary answers.
+#[test]
+fn a_may_fail_kotlin_body_checks_the_code_point_it_appends() {
+    let code = compact(&unit("point_of", &point_of(), Language::Kotlin, ".kt"));
+    for held in [
+        "com.sce.forge.runtime.SceChecked.addCodePoint(out,",
+        "com.sce.forge.runtime.AlgorithmResult.Ok(out.toText())",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
+    }
+}
+
 /// A body that does not declare `may-fail` appends only a code point the range
 /// analysis proves a scalar value: a `uint32` it does not bound is refused as
 /// an undeclared failure, as an index it does not prove in bounds is.

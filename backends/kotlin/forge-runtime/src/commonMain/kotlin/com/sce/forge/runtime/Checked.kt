@@ -46,7 +46,10 @@ public enum class AlgorithmError(
      */
     Precondition("precondition"),
 
-    /** An index below 0 or not below its collection's length. */
+    /**
+     * An index below 0 or not below its collection's length, or a code point
+     * appended to a text that is no Unicode scalar value (docs/adr/0184, D3).
+     */
     OutOfRange("out-of-range"),
 }
 
@@ -330,6 +333,14 @@ public object SceChecked {
     // out-of-range failure. For a `SceListBuf`, whose element type picks its
     // reader (`getUInt`, …) rather than an overload of `at`.
     public fun index(i: Long, size: Int): Int = inside(i, size)
+
+    // The append of a `may-fail` body to a text buffer (docs/adr/0184, D3),
+    // which checks the code point: one that is no Unicode scalar value fails out
+    // of range, with nothing appended.
+    public fun addCodePoint(buf: SceByteBuf, c: UInt) {
+        if (!SceByteBuf.isScalar(c)) fail(AlgorithmError.OutOfRange)
+        buf.addCodePoint(c)
+    }
 
     public fun at(xs: ByteArray, i: Long): Byte = xs[inside(i, xs.size)]
     @OptIn(ExperimentalUnsignedTypes::class)

@@ -5,6 +5,7 @@ package com.sce.forge.runtime
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -115,6 +116,47 @@ class SmokeTests {
         b.addAll(byteArrayOf(0x01, 0x02))
         b.add(0x03)
         assertTrue(byteArrayOf(0x01, 0x02, 0x03).contentEquals(b.toByteArray()))
+    }
+
+    @Test
+    fun byteBufAppendsACodePointAsItsUtf8Bytes() {
+        // docs/adr/0184, D3: one to four bytes, read back as the text they encode.
+        val b = SceByteBuf(0)
+        b.addCodePoint(0x41u)
+        b.addCodePoint(0xE9u)
+        b.addCodePoint(0x20ACu)
+        b.addCodePoint(0x10FFFFu)
+        val expected = byteArrayOf(
+            0x41, 0xC3.toByte(), 0xA9.toByte(), 0xE2.toByte(), 0x82.toByte(), 0xAC.toByte(),
+            0xF4.toByte(), 0x8F.toByte(), 0xBF.toByte(), 0xBF.toByte(),
+        )
+        assertTrue(expected.contentEquals(b.toByteArray()))
+        val text = b.toText()
+        // A, e-acute and the euro sign one UTF-16 unit each, U+10FFFF a pair.
+        assertEquals(5, text.length)
+        assertTrue(expected.contentEquals(text.encodeToByteArray()))
+    }
+
+    @Test
+    fun byteBufAppendsTheReplacementCharacterForANonScalar() {
+        val b = SceByteBuf(0)
+        b.addCodePoint(0xD800u)
+        b.addCodePoint(0x110000u)
+        val replacement = byteArrayOf(0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte())
+        assertTrue((replacement + replacement).contentEquals(b.toByteArray()))
+    }
+
+    @Test
+    fun checkedCodePointFailsOutOfRangeAndAppendsNothing() {
+        val b = SceByteBuf(0)
+        for (c in listOf(0xD800u, 0xDFFFu, 0x110000u, UInt.MAX_VALUE)) {
+            val failure = assertFailsWith<AlgorithmFailure> { SceChecked.addCodePoint(b, c) }
+            assertEquals(AlgorithmError.OutOfRange, failure.error)
+        }
+        assertEquals(0, b.size)
+        SceChecked.addCodePoint(b, 0xD7FFu)
+        SceChecked.addCodePoint(b, 0xE000u)
+        assertEquals(6, b.size)
     }
 
     @Test

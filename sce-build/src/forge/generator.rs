@@ -48549,8 +48549,8 @@ fn lower_algorithm_stmt(
                     }
                     // The byte buffer the backend declares, whose bytes the
                     // return reads as a text ([`text_buffer_returned`]).
-                    Language::Go => byte_buffer_declared(lang, pad, &local, cap),
-                    Language::Kotlin | Language::Python | Language::Swift => {
+                    Language::Go | Language::Kotlin => byte_buffer_declared(lang, pad, &local, cap),
+                    Language::Python | Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "algorithm text buffer '{name}' reached the {} lowering, which \
                              refuses an algorithm that builds a text in a buffer before its \
@@ -49527,8 +49527,16 @@ fn lower_algorithm_stmt(
                     Language::Go if code_point => {
                         format!("{pad}{local} = scealgorithm.AppendCodePoint({local}, {e})\n")
                     }
-                    Language::Go => text_bytes_appended(lang, pad, &local, &e, cap_n, &channel),
-                    Language::Kotlin | Language::Python | Language::Swift => {
+                    Language::Kotlin if code_point && channel.may_fail => format!(
+                        "{pad}com.sce.forge.runtime.SceChecked.addCodePoint({local}, {e})\n"
+                    ),
+                    Language::Kotlin if code_point => {
+                        format!("{pad}{local}.addCodePoint({e})\n")
+                    }
+                    Language::Go | Language::Kotlin => {
+                        text_bytes_appended(lang, pad, &local, &e, cap_n, &channel)
+                    }
+                    Language::Python | Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "an append to the text buffer '{target_key}' reached the {} \
                              lowering, which refuses an algorithm that builds a text in a \
@@ -52218,7 +52226,8 @@ fn text_buffer_returned(lang: crate::generator::Language, local: &str) -> Option
         Language::Rust | Language::C11 => None,
         Language::Cpp => Some(local.to_string()),
         Language::Go => Some(format!("string({local})")),
-        Language::Kotlin | Language::Python | Language::Swift => None,
+        Language::Kotlin => Some(format!("{local}.toText()")),
+        Language::Python | Language::Swift => None,
     }
 }
 
@@ -54728,7 +54737,11 @@ fn render_algorithm(
                 vec!["use sce_portable_bytes::CapacityExceeded;".to_string()]
             }
         }
-        (Some(SceType::Bytes), Language::Kotlin) => {
+        // A byte string returned is built in a `SceByteBuf`, and so is a text
+        // built in a text buffer (docs/adr/0184, D3).
+        (_, Language::Kotlin)
+            if matches!(return_scalar, Some(SceType::Bytes)) || text_buffer.is_some() =>
+        {
             std::iter::once("import com.sce.forge.runtime.SceByteBuf")
                 .chain(kotlin_list_buffer_import(&append_buffers))
                 .map(str::to_string)

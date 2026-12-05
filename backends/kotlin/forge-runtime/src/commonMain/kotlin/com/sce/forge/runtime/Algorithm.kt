@@ -64,6 +64,46 @@ public class SceByteBuf(initialCapacity: Int = 0) {
     public fun toByteArray(): ByteArray = buf.copyOf(len)
 
     /**
+     * Append the UTF-8 encoding of the code point [c], one to four bytes: what an
+     * append of a code point to a text buffer writes (docs/adr/0184, D3), the
+     * buffer this one, which grows past its bound as every buffer of this backend
+     * does. A code point that is no scalar value ([isScalar]) is appended as
+     * U+FFFD, the replacement character: a body that does not declare
+     * `may-fail` appends only a code point the build proved a scalar value, so
+     * the fallback is never reached, as on every backend, and one that does
+     * checks it first ([SceChecked.addCodePoint]).
+     */
+    public fun addCodePoint(c: UInt) {
+        val p = if (isScalar(c)) c else 0xFFFDu
+        when {
+            p < 0x80u -> add(p.toByte())
+            p < 0x800u -> {
+                add((0xC0u or (p shr 6)).toByte())
+                add((0x80u or (p and 0x3Fu)).toByte())
+            }
+            p < 0x10000u -> {
+                add((0xE0u or (p shr 12)).toByte())
+                add((0x80u or ((p shr 6) and 0x3Fu)).toByte())
+                add((0x80u or (p and 0x3Fu)).toByte())
+            }
+            else -> {
+                add((0xF0u or (p shr 18)).toByte())
+                add((0x80u or ((p shr 12) and 0x3Fu)).toByte())
+                add((0x80u or ((p shr 6) and 0x3Fu)).toByte())
+                add((0x80u or (p and 0x3Fu)).toByte())
+            }
+        }
+    }
+
+    /**
+     * The bytes appended so far read as UTF-8: the text a text buffer built
+     * (docs/adr/0184, D3). Each append to one is a whole text or one encoded
+     * scalar value, so the bytes are well formed and the reading replaces
+     * nothing.
+     */
+    public fun toText(): String = buf.decodeToString(0, len)
+
+    /**
      * Grow the backing array to hold at least [needed] bytes. Doubling keeps
      * append amortized O(1); the `needed` seed covers a buffer declared with
      * capacity 0, where doubling alone would never leave zero.
@@ -73,6 +113,14 @@ public class SceByteBuf(initialCapacity: Int = 0) {
         var next = if (buf.size == 0) needed else buf.size
         while (next < needed) next *= 2
         buf = buf.copyOf(next)
+    }
+
+    public companion object {
+        /**
+         * Whether [c] is a Unicode scalar value: no surrogate (U+D800..U+DFFF)
+         * and not past U+10FFFF (The Unicode Standard, chapter 3, D76).
+         */
+        public fun isScalar(c: UInt): Boolean = c < 0xD800u || (c > 0xDFFFu && c <= 0x10FFFFu)
     }
 }
 
