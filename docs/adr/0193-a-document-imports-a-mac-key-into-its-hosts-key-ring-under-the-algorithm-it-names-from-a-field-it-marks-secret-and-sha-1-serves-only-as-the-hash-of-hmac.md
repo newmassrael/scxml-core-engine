@@ -98,22 +98,25 @@ Read from the tree on 2026-12-05:
   Secure Information Flow", CACM 1976) labels a value by the class of what it was computed from; a sink of a lower
   class takes a value of a higher one only by an explicit downgrade. A random value drawn for a key is the most
   sensitive thing a random generator gives, and a generator does not know what its output is for, so its output is
-  labelled as the most sensitive use would need it (NIST SP 800-133 Rev. 2: the output of a random bit generator
-  that becomes a key is protected as the key is).
+  labelled as the most sensitive use would need it (NIST SP 800-133 Rev. 2, section 3.3: the output of a random
+  bit generator used for keys and other secret values is given confidentiality and integrity protection of the
+  strength the key needs).
   A secret written in a program's text is no secret (CWE-798).
 - **HMAC does not rest on the collision resistance of its hash.** HMAC (RFC 2104, FIPS 198-1) is a PRF when the
   hash's compression function is one (Bellare, "New Proofs for NMAC and HMAC: Security without
   Collision-Resistance", CRYPTO 2006). RFC 6194 finds that the attacks on SHA-1's collision resistance do not carry
   over to HMAC-SHA-1; NIST SP 800-107 Rev. 1 (section 5.3) states HMAC's security strength from its key and its tag
-  length, not from collision resistance; NIST SP 800-131A Rev. 2 lists SHA-1 as
-  disallowed for generating digital signatures and acceptable for applications that are not digital signatures,
-  HMAC among them (section 9), and HMAC acceptable with a key of at least 112 bits (section 10). SP 800-57 Part 1
-  (Table 3) gives HMAC-SHA-1 a security strength of at least 128 bits.
+  length, not from collision resistance; NIST SP 800-131A Rev. 2 disallows SHA-1
+  for generating digital signatures and finds it acceptable for applications that are not digital signatures and
+  do not require collision resistance (section 9), names HMAC over SHA-1 among the MACs, and finds HMAC generation
+  acceptable with a key of at least 112 bits (section 10, Table 9). SP 800-57 Part 1 Rev. 5 (Table 3) gives
+  HMAC-SHA-1 a maximum security strength of 128 bits, reached with a key of at least that length.
 - **SHA-1 as a hash is broken.** Collisions were found in practice (Stevens et al., "The first collision for full
   SHA-1", CRYPTO 2017) and chosen-prefix collisions after them (Leurent and Peyrin, "SHA-1 is a Shambles", USENIX
   Security 2020). Anything that relies on two inputs never sharing a SHA-1 (a signature, a content address, a
-  fingerprint, a commitment) does not get it. Even its last naming use defers to SHA-256 (RFC 9562 section 5.5:
-  where compatibility allows, a name-based UUID is version 8 over SHA-256, not version 5 over SHA-1). NIST announced
+  fingerprint, a commitment) does not get it. Even its last naming use makes room for SHA-256 (RFC 9562 section 5.5:
+  where SHA-1 is unavailable or deemed unsafe, a name-based UUID over SHA-256 is a version 8 UUID, never a version 5
+  one). NIST announced
   in December 2022 that SHA-1 is to be retired from every use by 31 December 2030.
 - **HMAC keys.** A key longer than the hash's block (64 bytes for SHA-1 and SHA-256) is hashed first and adds nothing
   (RFC 2104 section 2); a key shorter than the tag weakens the MAC to the key's length (section 3).
