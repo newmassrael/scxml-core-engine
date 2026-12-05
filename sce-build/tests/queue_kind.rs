@@ -1772,6 +1772,59 @@ fn a_python_ring_row_names_the_runtimes_ring_and_an_owner_queue_is_wait_free() {
     assert!(!code.contains("compare-and-swap"), "{code}");
 }
 
+// ─── Swift emit of a ring ───
+
+/// A Swift ring row names the runtime's ring, builds it with the document's
+/// policy, and offers lent slots only for the sequential ring.
+#[test]
+fn a_swift_ring_row_names_the_runtimes_ring_and_lends_slots_only_to_the_sequential_one() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let code = compile_for(Language::Swift, &xml, "frame_queue.scxml")
+        .expect("a locked ring emits on Swift");
+    for line in [
+        "    public static let capacity: Int = 4\n",
+        "    public static let onFull: QueueOnFull = .evictOldest\n",
+        "    public static let onFullWord: String = \"evict-oldest\"\n",
+        "    public static let closable: Bool = true\n",
+        "public typealias FrameQueue = LockedRing<RxEvent>\n",
+        "    LockedRing<RxEvent>(capacity: FrameQueueContract.capacity, onFull: FrameQueueContract.onFull)\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    for absent in ["(over slots:", "producer()", "ringSlots"] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:on-full>drop-newest</sce:on-full><sce:sharing>owner</sce:sharing>"#,
+    );
+    let code = compile_for(Language::Swift, &xml, "frame_queue.scxml")
+        .expect("an owner queue emits on Swift");
+    for line in [
+        "public typealias FrameQueue = SequentialRing<RxEvent>\n",
+        "    public static let onFull: QueueOnFull = .dropNewest\n",
+        "    public static let closable: Bool = false\n",
+        "    public static let pushProgress: String = \"wait-free\"\n",
+        "public func makeFrameQueue(over slots: UnsafeMutableBufferPointer<RxEvent?>, capacity: Int) -> FrameQueue? {\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    assert!(
+        !code.contains("close()"),
+        "a queue with no close names none: {code}"
+    );
+}
+
 // ─── Python emit of a segmented queue ───
 
 #[test]
