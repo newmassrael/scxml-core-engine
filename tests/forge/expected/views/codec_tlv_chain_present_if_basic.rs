@@ -695,7 +695,7 @@ impl<'a> CodecTlvChainPresentIfBasicView<'a> {
         let entries: Option<Bounded<ListView<'a, super::codec_tlv_entry::CodecTlvEntryWalk, 0>, 4>>;
         if (carrier & 0x01u8) != 0 {
             let _rest = cursor.rest();
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, _, _, 0>(cursor, &CODEC_TLV_CHAIN_PRESENT_IF_BASIC_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, &mut ());
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, _, 0>(cursor, &CODEC_TLV_CHAIN_PRESENT_IF_BASIC_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, None);
             entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             entries = None;

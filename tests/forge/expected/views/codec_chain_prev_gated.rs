@@ -792,7 +792,7 @@ impl<'a> CodecChainPrevGatedView<'a> {
             }
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecChainPrevGatedEntriesLaw, _>::new(((head & 0x1) != 0, (),));
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevGatedEntriesWalk, CodecChainPrevGatedEntriesChain, _, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0, head & 0x1] }, &mut Noted { law: &mut _law });
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevGatedEntriesWalk, CodecChainPrevGatedEntriesChain, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0, head & 0x1] }, Some(&mut Noted { law: &mut _law }));
             entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [0, head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)).map(Some));
         } else {
             entries = None;

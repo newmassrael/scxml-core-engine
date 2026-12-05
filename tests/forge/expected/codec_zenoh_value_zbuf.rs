@@ -725,18 +725,15 @@ impl<'a> CodecZenohValueZbufView<'a> {
     /// with what the frame says, and no arm's body is installed before it is
     /// read. Every read is total, each refusal is recorded in the reader and the
     /// first of them is the frame's verdict.
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry: the
+    /// body is read here, one function whatever hook [`Self::read_with`] is
+    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
+    /// this one reads it through this one function, out of line where the set
+    /// reads it from two sites or more so that no site holds a copy
+    /// (docs/adr/0136, docs/adr/0137).
     pub fn read(cursor: &mut SceReader<'a>, after_shm: u8) -> Self {
-        Self::read_with(cursor, after_shm, &mut ())
-    }
-
-    /// [`Self::read`], each entry of every chain the frame holds, this view's
-    /// and those of every body it reads, shown to `_hook` right after the entry
-    /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
-    /// The hook is generic, so a read with `()` is [`Self::read`] itself. A
-    /// view that embeds, dispatches to or lists this one reads it through this
-    /// one function, out of line where the set reads it from two sites or more
-    /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: CodecZenohValueZbufHook<'a>>(cursor: &mut SceReader<'a>, after_shm: u8, _hook: &mut H) -> Self {
+        let _hook = &mut ();
         // Declared-but-unconsumed flag inputs: defensive suppress per declared
         // `<sce:flag-input>` so codecs that haven't (yet) consumed an
         // input via `present-if` compile cleanly. The validator enforces
@@ -808,6 +805,15 @@ impl<'a> CodecZenohValueZbufView<'a> {
             slice_count: slice_count.into(),
         }
 
+    }
+
+    /// [`Self::read`], under the name every view reads with a chain hook
+    /// (docs/adr/0130): no read of this view reaches a chain, so `_hook` is
+    /// shown nothing and the read is one body whatever the hook
+    /// (docs/adr/0195).
+    #[inline(always)]
+    pub fn read_with<H: CodecZenohValueZbufHook<'a>>(cursor: &mut SceReader<'a>, after_shm: u8, _hook: &mut H) -> Self {
+        Self::read(cursor, after_shm)
     }
 
     /// [`Self::decode_into`] with each chain entry shown to `hook`

@@ -703,7 +703,7 @@ impl<'a> CodecZenohQueryValueView<'a> {
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecZenohQueryValueExtsLaw, _>::new(());
             let mut _first = None;
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, &mut Noted { law: &mut _law, first: &mut _first });
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, Some(&mut Noted { law: &mut _law, first: &mut _first }));
             exts = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
         }
         Self {
