@@ -8569,47 +8569,21 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// The most bytes the text or byte string `written` can hold, where a declaration
-/// states it: a literal's own length; the bound of the `string[B]` or `bytes[B]` a
-/// place holds, or of the present value of an `optional<…>` one; the larger of a
-/// conditional's two values; and the sum of a join's two. A place is typed by the one
-/// walk of its value type in `ctx` ([`TypeCtx::value_of`]), whatever it is read
-/// through: a variable, a field of a record variable at any depth, an element of a
-/// list, the present value of an optional record, the item of a `<foreach>` or the
-/// payload of the event the transition is on. A field of a record that holds a list,
-/// a record or a union is bounded by its declaration as any other field is. `None`
-/// for any other value (a call, a value whose length nothing declares), which a field
-/// holds to its bound where it arrives.
+/// The most bytes the text or byte string `written` can hold where it is present, where
+/// a declaration states it: the one analysis of text bounds every lowering reads
+/// ([`crate::forge::text_bound::present_bound_of`]). A literal's own length; the
+/// bound of the `string[B]` or `bytes[B]` a place holds, typed by the one walk of
+/// its value type in `ctx` ([`TypeCtx::value_of`]) whatever it is read through (a
+/// variable, a field at any depth of a record that holds a list, a record or a union,
+/// an element of a list, the item of a `<foreach>`, the payload of the event the
+/// transition is on); the bound of the element of an optional value, an absent value
+/// carrying no bytes (docs/adr/0055, section 1); the larger of a conditional's two
+/// values, the sum of a join's, a number's longest text, and the bound a call's callee
+/// declares on what it returns. `None` for a value whose length nothing declares,
+/// which a field holds to its bound where it arrives.
 fn declared_text_bound(ctx: &TypeCtx<'_>, written: &str) -> Option<u32> {
-    let ast = crate::forge::expr::parse_to_ast(written).ok()?;
-    node_text_bound(ctx, &ast)
-}
-
-/// [`declared_text_bound`] of one node of a parsed value.
-fn node_text_bound(ctx: &TypeCtx<'_>, node: &crate::forge::expr::TypedExpr) -> Option<u32> {
-    use crate::forge::expr::{BinOp, ExprKind};
-    match &node.kind {
-        ExprKind::StringLit { value, .. } => u32::try_from(value.len()).ok(),
-        // A text or a byte string a place holds, or the present value of an
-        // optional one (docs/adr/0055), is bounded as its type states; any other
-        // place holds no text.
-        ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Index { .. } => {
-            let place = ctx.value_of(&crate::forge::expr::place_path(node)?)?;
-            let (_, bound) = place.ty.entry().ok()?;
-            bound.map(|bound| bound.max)
-        }
-        ExprKind::Conditional {
-            consequent,
-            alternate,
-            ..
-        } => Some(node_text_bound(ctx, consequent)?.max(node_text_bound(ctx, alternate)?)),
-        ExprKind::Binary {
-            op: BinOp::Add,
-            left,
-            right,
-        } => node_text_bound(ctx, left)?.checked_add(node_text_bound(ctx, right)?),
-        _ => None,
-    }
+    let bound = crate::forge::text_bound::present_bound_of(written, ctx).ok()?;
+    u32::try_from(bound.bounded()?).ok()
 }
 
 /// Why the text of the `delayexpr` `written` has no bound the data model

@@ -219,7 +219,7 @@ fn text_of_a_string(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
             op: BinOp::Coalesce,
             left,
             right,
-        } => present_text_bound(left, ctx).larger(text_bound(right, ctx)),
+        } => present_bound(left, ctx).larger(text_bound(right, ctx)),
         // A normal form grows its operand's text by its factor at most
         // (docs/adr/0188, D6).
         ExprKind::Call { callee, args, .. } => match (normal_form_growth(callee), args.first()) {
@@ -233,21 +233,27 @@ fn text_of_a_string(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     }
 }
 
-/// The bound of the text the present value of `node` is, for the left side of
-/// `node ?? d`: the `B` of the `optional<string[B]>` a place declares. A value
-/// that is no optional one is its own present value.
-fn present_text_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
-    if !matches!(node.ty, InferredType::Optional(_)) {
-        return text_bound(node, ctx);
+/// The bound of the text or byte string the present value of `node` is: the `B`
+/// of the `optional<string[B]>` or `optional<bytes[B]>` a place declares, or the
+/// bound a call's callee declares on what it returns. An absent value carries no
+/// bytes, so an optional value is bounded by its element (docs/adr/0055, section
+/// 1). A value that is no optional one is its own present value: a byte string is
+/// bounded as [`byte_string_bound`] bounds it, and anything else as
+/// [`text_bound`] does.
+fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
+    match node.ty {
+        InferredType::Optional(_) => {}
+        InferredType::Bytes => return byte_string_bound(node, ctx),
+        _ => return text_bound(node, ctx),
     }
-    // A call's present text is bounded by what its callee returns.
+    // A call's present value is bounded by what its callee returns.
     if let ExprKind::Call { callee, .. } = &node.kind {
         return call_bound(node, callee, ctx);
     }
     let held = expr::place_path(node).and_then(|path| ctx.value_of(&path));
     if let Some(place) = held {
         if let ValueType::Optional { elem } = &place.ty {
-            if let ValueType::Text { max } = elem.as_ref() {
+            if let ValueType::Text { max } | ValueType::Bytes { max } = elem.as_ref() {
                 return TextBound::Bounded(u64::from(max.max));
             }
         }
@@ -371,6 +377,16 @@ pub fn byte_string_bound_of(written: &str, ctx: &TypeCtx<'_>) -> Result<TextBoun
 pub fn text_bound_of(written: &str, ctx: &TypeCtx<'_>) -> Result<TextBound, Refusal> {
     let tree = expr::resolve(written, ctx)?;
     Ok(text_bound(&tree, ctx))
+}
+
+/// The most bytes the value of the expression `written` holds where it is
+/// present, read against `ctx` as [`text_bound_of`] reads it: a text's bound, a
+/// byte string's, or the bound of the element of an optional value of either, an
+/// absent value carrying no bytes. What a field that reads a sent value, a hole of
+/// a render and a lift hold a value to.
+pub fn present_bound_of(written: &str, ctx: &TypeCtx<'_>) -> Result<TextBound, Refusal> {
+    let tree = expr::resolve(written, ctx)?;
+    Ok(present_bound(&tree, ctx))
 }
 
 /// The most bytes a literal text takes as a JSON string, its quotes included,
@@ -671,6 +687,37 @@ mod tests {
         assert!(at("on ? Raw() : blob").bounded().is_none());
         // A text is no byte string, whatever bounds it.
         assert!(at("name").bounded().is_none());
+    }
+
+    #[test]
+    fn a_present_value_takes_the_bound_of_its_element_and_a_value_its_own() {
+        use crate::forge::types::OptionalElem;
+        let mut ctx = calling_ctx();
+        ctx.insert_value(
+            "maybe",
+            Place::of(ValueType::Optional {
+                elem: Box::new(ValueType::Text { max: Bound::of(9) }),
+            }),
+        );
+        ctx.insert_var("framed", InferredType::Optional(OptionalElem::Bytes));
+        ctx.insert_value(
+            "framed",
+            Place::of(ValueType::Optional {
+                elem: Box::new(ValueType::Bytes { max: Bound::of(20) }),
+            }),
+        );
+        let at = |written: &str| present_bound_of(written, &ctx).expect("the expression resolves");
+        // An optional value is bounded by its element: absent, it carries no bytes.
+        assert_eq!(at("maybe"), TextBound::Bounded(9));
+        assert_eq!(at("framed"), TextBound::Bounded(20));
+        assert_eq!(at("Maybe()"), TextBound::Bounded(9));
+        // A text and a byte string are bounded as each is.
+        assert_eq!(at("note + 'x'"), TextBound::Bounded(13));
+        assert_eq!(at("on ? name : 'x'"), TextBound::Bounded(8));
+        assert_eq!(at("blob"), TextBound::Bounded(24));
+        assert_eq!(at("Frame()"), TextBound::Bounded(16));
+        assert!(at("loose").bounded().is_none());
+        assert!(at("Raw()").bounded().is_none());
     }
 
     #[test]

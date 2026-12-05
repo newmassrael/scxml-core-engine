@@ -9,12 +9,20 @@
   (`StaticScope::limits`, `named_limits`) and the algorithm's (`AlgorithmTypes`); the machine's
   declaration of its bounds on the six generated backends (`StaticTarget::limits_def`); the
   event-schema unit's templates; the check of a `<send>` (`forge::static_datamodel`,
-  `SentValue::misfit`, `Judge::text_bound`); docs/SCE_ACCEPTED_SUBSET.md ("A bound a deployment
+  `SentValue::misfit`, `declared_text_bound`); docs/SCE_ACCEPTED_SUBSET.md ("A bound a deployment
   chooses", "A bound is read by its name", "A text is held to the bound of the field that reads
   it", the EventSchema kind)
 - Related: ADR 0046 section 6 (the shared list's bounds, `shared_typed_text` among them),
   ADR 0005 (`sce-static` closes its gaps by bounding and declaring), ADR 0047 (a check hole of the
   same shape, H2), the send rule of 2026-10-21 (a sent value is held to the field that reads it)
+- Amended (2026-12-06): the declared bound of a sent value, a render's hole and a lift's text is
+  read by the one analysis of text bounds every lowering reads (`forge::text_bound`,
+  `present_bound_of`, which `declared_text_bound` in `forge::static_datamodel` calls), where
+  the check kept a reading of its own. Where the two read an optional value apart, the bound is
+  its element's: an absent value carries no bytes (ADR 0055, section 1), so `optional<string[B]>`
+  and `optional<bytes[B]>` are held at `B`. The one analysis also bounds a number joined to a
+  text by its type's longest text, and a call by the bound its callee declares on what it returns;
+  a call whose callee declares none is held where it arrives, as before (section 4)
 
 ## Context
 
@@ -97,8 +105,9 @@ Where the rule of 2026-10-21 holds a `<param>` of a `<send>` to the field that r
 schema the document declares the event by, and the schema each child the send is delivered to
 declares it by), a string or a byte string is also held to the field's `sce:max-size`: a value
 whose declared bound is past it is refused at the `<param>` as `scxml/static-datamodel-rule`,
-naming both bounds. The declared bound of a value (`Judge::text_bound`) is a literal's length, a
-variable's `sce:capacity`, the `sce:max-size` of a field of a record variable, of the element a
+naming both bounds. The declared bound of a value (`declared_text_bound`, which reads
+`forge::text_bound::present_bound_of`) is a literal's length, a variable's `sce:capacity`, the
+`sce:max-size` of a field of a record variable, of the element a
 list of records is indexed at, of a `<foreach>`'s record item or of the payload, the larger of a
 conditional's two values and the sum of a join's two — each as the build resolved it, so a build
 that moves both bounds together keeps a send that fits. A value whose length nothing declares

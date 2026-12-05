@@ -53,6 +53,7 @@ const UPGRADE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <data id="reacher" sce:type="record:Reacher" sce:direction="in"/>
     <data id="held" sce:type="list&lt;string[64]&gt;[4]" sce:direction="in"/>
     <data id="entries" sce:type="list&lt;record:Entry&gt;[4]" sce:direction="in"/>
+    <data id="remark" sce:type="optional&lt;string[32]&gt;" sce:direction="in"/>
   </datamodel>
 </scxml>
 "#;
@@ -78,6 +79,17 @@ const TALLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// The event the statechart sends whose text may be absent, and holds at most eight
+/// bytes where it is present.
+const MEMO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="probe_memo" sce:event-name="memo.sent">
+  <datamodel>
+    <data id="aside" sce:type="optional&lt;string[8]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
 /// The event the statechart sends, whose text holds at most eight bytes.
 const NOTE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -99,6 +111,7 @@ fn statechart(body: &str) -> String {
   <sce:import kind="event-schema" src="probe_entry.scxml" as="Entry"/>
   <sce:import kind="event-schema" src="probe_answer.scxml" as="Answer"/>
   <sce:import kind="event-schema" src="probe_note.scxml" as="Note"/>
+  <sce:import kind="event-schema" src="probe_memo.scxml" as="Memo"/>
   <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
   <datamodel>
     <data id="answer" sce:type="optional&lt;record:Answer&gt;" expr="null"/>
@@ -125,6 +138,7 @@ fn read(document: &str) -> Result<SCXMLModel, Located<ForgeError>> {
         ("probe_answer.scxml", ANSWER),
         ("probe_note.scxml", NOTE),
         ("probe_tally.scxml", TALLY),
+        ("probe_memo.scxml", MEMO),
     ] {
         std::fs::write(dir.path().join(name), text).expect("write a schema");
     }
@@ -214,6 +228,24 @@ fn each_text_is_held_to_the_bound_its_own_declaration_states() {
     refused(
         &over_entries(&send("candidate.semver")),
         &["may hold 128 UTF-8 bytes", "holds at most 8"],
+    );
+}
+
+/// An optional text is held to the bound of its element, an absent value carrying no
+/// bytes (docs/adr/0055, section 1; docs/adr/0050, amended 2026-12-06): the
+/// `optional<string[32]>` of a payload that holds a record and lists, sent where the
+/// field holds an `optional<string[8]>`, may hold 32 bytes where it is present.
+#[test]
+fn an_optional_text_is_held_to_the_bound_of_its_element() {
+    refused(
+        r##"      <send target="#_internal" event="memo.sent">
+        <param name="aside" expr="_event.data.remark"/>
+      </send>"##,
+        &[
+            "reads it as its field `aside`",
+            "may hold 32 UTF-8 bytes",
+            "holds at most 8",
+        ],
     );
 }
 
