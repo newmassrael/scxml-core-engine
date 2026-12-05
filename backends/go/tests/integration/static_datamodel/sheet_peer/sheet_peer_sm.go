@@ -1209,6 +1209,17 @@ func SheetPeerSaveAt(engine *sce.Engine[SheetPeerState, SheetPeerEvent], wallNow
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of SheetPeer")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &SheetPeerSavedShape, variables,
+		sce.SaveHistory[SheetPeerState, SheetPeerEvent](p, SheetPeerHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *SheetPeerPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("node", sce.SavedWriteUint64(p.vNode))
 	variables.Set("hub", sce.SavedWriteBool(p.vHub))
@@ -1230,10 +1241,15 @@ func SheetPeerSaveAt(engine *sce.Engine[SheetPeerState, SheetPeerEvent], wallNow
 	variables.Set("noNumber", sce.SavedWriteInt64(p.vNoNumber))
 	variables.Set("orphans", sce.SavedWriteUint32(p.vOrphans))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &SheetPeerSavedShape, variables,
-		sce.SaveHistory[SheetPeerState, SheetPeerEvent](p, SheetPeerHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *SheetPeerPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // SheetPeerSave is SheetPeerSaveAt at the host's wall clock now.
@@ -2227,6 +2243,39 @@ func (p *SheetPeerPolicy) GetEventFromName(name string) (SheetPeerEvent, bool) {
 		return SheetPeerEventSheetRow, true
 	}
 	return SheetPeerEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *SheetPeerPolicy) TracesEventData(event SheetPeerEvent) bool {
+	switch event {
+	case SheetPeerEventSheetAddCol:
+		return true
+	case SheetPeerEventSheetAddRow:
+		return true
+	case SheetPeerEventSheetCell:
+		return true
+	case SheetPeerEventSheetCol:
+		return true
+	case SheetPeerEventSheetDropCol:
+		return true
+	case SheetPeerEventSheetDropRow:
+		return true
+	case SheetPeerEventSheetEdit:
+		return true
+	case SheetPeerEventSheetFormula:
+		return true
+	case SheetPeerEventSheetGone:
+		return true
+	case SheetPeerEventSheetGoneCol:
+		return true
+	case SheetPeerEventSheetJoin:
+		return true
+	case SheetPeerEventSheetRow:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

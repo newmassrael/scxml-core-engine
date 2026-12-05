@@ -238,6 +238,55 @@ type StatechartNativeActionActions interface {
 	ResetSlot()
 }
 
+// tracedStatechartNativeActionActions is the host a machine whose trace port is on calls in place of its
+// own (docs/adr/0156, D17): each act is told to the step that makes it, by its
+// name with its arguments in the saved form, and handed on to the host; a
+// child's host and an input, which are no acts, are handed on untold.
+type tracedStatechartNativeActionActions struct {
+	host StatechartNativeActionActions
+	tell func(name, arguments string)
+}
+
+func (a *tracedStatechartNativeActionActions) AppendFragmentPayload(payload []byte, offset uint32) {
+	arguments := sce.NewJSONObject()
+	arguments.Set("payload", sce.SavedWriteBytes(payload))
+	arguments.Set("offset", sce.SavedWriteUint32(offset))
+	a.tell("append_fragment_payload", sce.WriteJSON(arguments))
+	a.host.AppendFragmentPayload(payload, offset)
+}
+
+func (a *tracedStatechartNativeActionActions) OnAssemblingExit() {
+	a.tell("on_assembling_exit", "")
+	a.host.OnAssemblingExit()
+}
+
+func (a *tracedStatechartNativeActionActions) OnIdleEntry() {
+	a.tell("on_idle_entry", "")
+	a.host.OnIdleEntry()
+}
+
+func (a *tracedStatechartNativeActionActions) ResetSlot() {
+	a.tell("reset_slot", "")
+	a.host.ResetSlot()
+}
+
+// TellTraceCalls has the machine tell tell each act it hands its host from now
+// on, by the act's name with the JSON object of its arguments in the saved
+// form, empty for an act of none; nil tells none, and the host is called as
+// it was (docs/adr/0156, D17). The engine's SetTracePort asks it.
+func (p *StatechartNativeActionPolicy) TellTraceCalls(tell func(name, arguments string)) {
+	traced, wrapped := p.actions.(*tracedStatechartNativeActionActions)
+	switch {
+	case tell == nil && wrapped:
+		p.actions = traced.host
+	case tell == nil:
+	case wrapped:
+		traced.tell = tell
+	default:
+		p.actions = &tracedStatechartNativeActionActions{host: p.actions, tell: tell}
+	}
+}
+
 // ======================================================================
 // Policy struct
 // ======================================================================

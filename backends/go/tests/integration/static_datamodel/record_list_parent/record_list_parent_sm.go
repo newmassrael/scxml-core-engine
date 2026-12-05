@@ -1524,6 +1524,21 @@ func RecordListParentSaveAt(engine *sce.Engine[RecordListParentState, RecordList
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of RecordListParent")
 	}
+	variables := p.savedVariables()
+	// docs/adr/0045: each running child, with its whole state.
+	children, err := p.savedChildren(wallNowMs)
+	if err != nil {
+		return nil, err
+	}
+	return sce.SaveSession(engine, &RecordListParentSavedShape, variables,
+		sce.SaveHistory[RecordListParentState, RecordListParentEvent](p, RecordListParentHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *RecordListParentPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("told", sce.SavedWriteUint32(p.vTold))
 	variables.Set("shown", p.vShown.ToSaved())
@@ -1533,14 +1548,15 @@ func RecordListParentSaveAt(engine *sce.Engine[RecordListParentState, RecordList
 	variables.Set("refusedCount", sce.SavedWriteUint32(p.vRefusedCount))
 	variables.Set("pendingCount", sce.SavedWriteUint32(p.vPendingCount))
 	variables.Set("confirmedCount", sce.SavedWriteUint32(p.vConfirmedCount))
-	// docs/adr/0045: each running child, with its whole state.
-	children, err := p.savedChildren(wallNowMs)
-	if err != nil {
-		return nil, err
-	}
-	return sce.SaveSession(engine, &RecordListParentSavedShape, variables,
-		sce.SaveHistory[RecordListParentState, RecordListParentEvent](p, RecordListParentHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *RecordListParentPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // RecordListParentSave is RecordListParentSaveAt at the host's wall clock now.
@@ -2504,6 +2520,39 @@ func (p *RecordListParentPolicy) GetEventFromName(name string) (RecordListParent
 		return RecordListParentEventRecordListWithdraw, true
 	}
 	return RecordListParentEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *RecordListParentPolicy) TracesEventData(event RecordListParentEvent) bool {
+	switch event {
+	case RecordListParentEventRecordListClear:
+		return true
+	case RecordListParentEventRecordListConfirm:
+		return true
+	case RecordListParentEventRecordListConfirmed:
+		return true
+	case RecordListParentEventRecordListEdit:
+		return true
+	case RecordListParentEventRecordListJoin:
+		return true
+	case RecordListParentEventRecordListPending:
+		return true
+	case RecordListParentEventRecordListRegister:
+		return true
+	case RecordListParentEventRecordListRetire:
+		return true
+	case RecordListParentEventRecordListRole:
+		return true
+	case RecordListParentEventRecordListRoom:
+		return true
+	case RecordListParentEventRecordListValue:
+		return true
+	case RecordListParentEventRecordListWithdraw:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

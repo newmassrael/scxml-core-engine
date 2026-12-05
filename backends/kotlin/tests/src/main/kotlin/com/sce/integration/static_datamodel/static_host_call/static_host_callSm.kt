@@ -70,6 +70,47 @@ class RecordingStaticHostCallActions : StaticHostCallActions {
     }
 }
 
+
+/**
+ * The host a machine whose trace port is on calls in place of its own
+ * (docs/adr/0156, D17): each act is told to the step that makes it, by its
+ * name with its arguments in the saved form, and handed on to the host; a
+ * child's host and an input, which are no acts, are handed on untold.
+ */
+private class TracedStaticHostCallActions(
+    val sceHost: StaticHostCallActions,
+    private val sceTell: (String, String?) -> Unit,
+) : StaticHostCallActions {
+
+    override fun showAttempts(count: UInt, exhausted: Boolean) {
+        val arguments = LinkedHashMap<String, Any?>()
+        arguments["count"] = SavedValues.of(count)
+        arguments["exhausted"] = SavedValues.of(exhausted)
+        sceTell("showAttempts", Json.write(arguments))
+        sceHost.showAttempts(count, exhausted)
+    }
+
+    override fun showDue(day: Int?, urgent: Boolean?) {
+        val arguments = LinkedHashMap<String, Any?>()
+        arguments["day"] = SavedValues.optional(day) { SavedValues.of(it) }
+        arguments["urgent"] = SavedValues.optional(urgent) { SavedValues.of(it) }
+        sceTell("showDue", Json.write(arguments))
+        sceHost.showDue(day, urgent)
+    }
+
+    companion object {
+        /**
+         * The host a machine calls from now on: one that tells [tell] each act
+         * and hands it on to [actions], or, for [tell] `null`, the host
+         * [actions] stands in for (docs/adr/0156, D17).
+         */
+        fun told(actions: StaticHostCallActions, tell: ((String, String?) -> Unit)?): StaticHostCallActions {
+            val host = if (actions is TracedStaticHostCallActions) actions.sceHost else actions
+            return if (tell == null) host else TracedStaticHostCallActions(host, tell)
+        }
+    }
+}
+
 class StaticHostCallStateMachine(
     /**
      * W3C SCXML G.7: the host implementation every `<sce:action>` in this
@@ -82,7 +123,7 @@ class StaticHostCallStateMachine(
      * so it stays in the same position whether or not this machine also
      * takes a script engine.
      */
-    private val actions: StaticHostCallActions,
+    actions: StaticHostCallActions,
     /**
      * docs/adr/0045: the id of this machine's session (`_sessionid`), which a
      * saved state names it by and a peer addresses it by (`#_scxml_<id>`), given
@@ -95,6 +136,17 @@ class StaticHostCallStateMachine(
 
     init {
         bindRootSessionId(sessionId)
+    }
+
+    /**
+     * The host every act is handed to: the one this machine was built with, or,
+     * while a trace port is set, one that tells each act to the step that makes
+     * it and hands it on (docs/adr/0156, D17).
+     */
+    private var actions: StaticHostCallActions = actions
+
+    override fun tellTraceCalls(tell: ((String, String?) -> Unit)?) {
+        actions = TracedStaticHostCallActions.told(actions, tell)
     }
 
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ─────
@@ -192,11 +244,20 @@ class StaticHostCallStateMachine(
      * @throws StateRefusal for a machine that is not running, or whose last
      *   macrostep stopped at the microstep ceiling.
      */
-    fun save(wallNowMs: Long): SavedState {
+    fun save(wallNowMs: Long): SavedState = savedState(savedShape, savedVariables(), wallNowMs)
+
+    /**
+     * Each `<data>` by its id with its value in the saved form, in declaration
+     * order: what a saved state holds of the variables, and what a run trace says
+     * of them once a step is over (docs/adr/0156, D17).
+     */
+    private fun savedVariables(): LinkedHashMap<String, Any?> {
         val variables = LinkedHashMap<String, Any?>()
         saveVariablesPart0(variables)
-        return savedState(savedShape, variables, wallNowMs)
+        return variables
     }
+
+    override fun traceDatamodel(): String? = Json.write(savedVariables())
 
     private fun saveVariablesPart0(variables: MutableMap<String, Any?>) {
         variables += "attempts" to SavedValues.of(vAttempts)

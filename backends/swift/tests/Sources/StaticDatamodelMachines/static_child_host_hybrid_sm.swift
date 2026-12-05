@@ -162,7 +162,9 @@ public final class StaticChildHostHybridPolicy: InvocablePolicy {
     /// W3C SCXML G.7: the host every `<sce:action>` of this document calls directly
     /// (`actions.<op>(...)`) in place of a script engine. Given at construction, since
     /// the initial state's `<onentry>` can already perform an act: a host installed
-    /// afterwards would arrive one act too late.
+    /// afterwards would arrive one act too late. While a trace port is set, the host the machine
+    /// calls in its place tells each act to the step that makes it and hands it on
+    /// (docs/adr/0156, D17).
     private let actions: any StaticChildHostHybridActions
 
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ──
@@ -800,6 +802,12 @@ extension StaticChildHostHybridPolicy: SavedPolicy {
             SavedEntry("pick", SavedValues.of(vPick)),
             SavedEntry("completed", SavedValues.of(vCompleted)),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

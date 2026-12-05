@@ -483,6 +483,17 @@ public final class StaticInvokeTreeSceSynthInvokeWorkerPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: StaticInvokeTreeSceSynthInvokeWorkerEvent) -> Bool {
+        switch event {
+        case .doneInvokeClock:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -1153,6 +1164,12 @@ extension StaticInvokeTreeSceSynthInvokeWorkerPolicy: SavedPolicy {
             SavedEntry("steps", SavedValues.of(vSteps)),
             SavedEntry("helper_id", SavedValues.of(vHelperId)),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

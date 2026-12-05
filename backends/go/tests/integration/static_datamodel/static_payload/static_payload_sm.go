@@ -259,15 +259,31 @@ func StaticPayloadSaveAt(engine *sce.Engine[StaticPayloadState, StaticPayloadEve
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticPayload")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticPayloadSavedShape, variables,
+		sce.SaveHistory[StaticPayloadState, StaticPayloadEvent](p, StaticPayloadHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticPayloadPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("day", sce.SavedWriteUint8(p.vDay))
 	variables.Set("late", sce.SavedWriteBool(p.vLate))
 	variables.Set("sinceEpoch", sce.SavedWriteUint16(p.vSinceEpoch))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticPayloadSavedShape, variables,
-		sce.SaveHistory[StaticPayloadState, StaticPayloadEvent](p, StaticPayloadHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticPayloadPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticPayloadSave is StaticPayloadSaveAt at the host's wall clock now.
@@ -713,6 +729,17 @@ func (p *StaticPayloadPolicy) GetEventFromName(name string) (StaticPayloadEvent,
 		return StaticPayloadEventErrorExecution, true
 	}
 	return StaticPayloadEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticPayloadPolicy) TracesEventData(event StaticPayloadEvent) bool {
+	switch event {
+	case StaticPayloadEventDayPicked:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

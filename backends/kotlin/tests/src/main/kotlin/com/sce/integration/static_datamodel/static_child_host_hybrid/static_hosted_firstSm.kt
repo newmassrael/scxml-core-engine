@@ -63,6 +63,36 @@ class RecordingStaticHostedFirstActions : StaticHostedFirstActions {
     }
 }
 
+
+/**
+ * The host a machine whose trace port is on calls in place of its own
+ * (docs/adr/0156, D17): each act is told to the step that makes it, by its
+ * name with its arguments in the saved form, and handed on to the host; a
+ * child's host and an input, which are no acts, are handed on untold.
+ */
+private class TracedStaticHostedFirstActions(
+    val sceHost: StaticHostedFirstActions,
+    private val sceTell: (String, String?) -> Unit,
+) : StaticHostedFirstActions {
+
+    override fun firstRan() {
+        sceTell("first_ran", null)
+        sceHost.firstRan()
+    }
+
+    companion object {
+        /**
+         * The host a machine calls from now on: one that tells [tell] each act
+         * and hands it on to [actions], or, for [tell] `null`, the host
+         * [actions] stands in for (docs/adr/0156, D17).
+         */
+        fun told(actions: StaticHostedFirstActions, tell: ((String, String?) -> Unit)?): StaticHostedFirstActions {
+            val host = if (actions is TracedStaticHostedFirstActions) actions.sceHost else actions
+            return if (tell == null) host else TracedStaticHostedFirstActions(host, tell)
+        }
+    }
+}
+
 class StaticHostedFirstStateMachine(
     /**
      * W3C SCXML G.7: the host implementation every `<sce:action>` in this
@@ -75,7 +105,7 @@ class StaticHostedFirstStateMachine(
      * so it stays in the same position whether or not this machine also
      * takes a script engine.
      */
-    private val actions: StaticHostedFirstActions,
+    actions: StaticHostedFirstActions,
     /**
      * docs/adr/0045: the id of this machine's session (`_sessionid`), which a
      * saved state names it by and a peer addresses it by (`#_scxml_<id>`), given
@@ -88,6 +118,17 @@ class StaticHostedFirstStateMachine(
 
     init {
         bindRootSessionId(sessionId)
+    }
+
+    /**
+     * The host every act is handed to: the one this machine was built with, or,
+     * while a trace port is set, one that tells each act to the step that makes
+     * it and hands it on (docs/adr/0156, D17).
+     */
+    private var actions: StaticHostedFirstActions = actions
+
+    override fun tellTraceCalls(tell: ((String, String?) -> Unit)?) {
+        actions = TracedStaticHostedFirstActions.told(actions, tell)
     }
 
     // ── SCE Accepted Subset §2.15: saving this machine, restoring it ─────────
@@ -121,10 +162,19 @@ class StaticHostedFirstStateMachine(
      * @throws StateRefusal for a machine that is not running, or whose last
      *   macrostep stopped at the microstep ceiling.
      */
-    fun save(wallNowMs: Long): SavedState {
+    fun save(wallNowMs: Long): SavedState = savedState(savedShape, savedVariables(), wallNowMs)
+
+    /**
+     * Each `<data>` by its id with its value in the saved form, in declaration
+     * order: what a saved state holds of the variables, and what a run trace says
+     * of them once a step is over (docs/adr/0156, D17).
+     */
+    private fun savedVariables(): LinkedHashMap<String, Any?> {
         val variables = LinkedHashMap<String, Any?>()
-        return savedState(savedShape, variables, wallNowMs)
+        return variables
     }
+
+    override fun traceDatamodel(): String? = Json.write(savedVariables())
 
     /** [save] at the host's wall clock now. */
     fun save(): SavedState = save(SavedState.wallClockMs())

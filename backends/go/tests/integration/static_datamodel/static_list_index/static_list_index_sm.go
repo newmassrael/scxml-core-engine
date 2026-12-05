@@ -283,6 +283,17 @@ func StaticListIndexSaveAt(engine *sce.Engine[StaticListIndexState, StaticListIn
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticListIndex")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticListIndexSavedShape, variables,
+		sce.SaveHistory[StaticListIndexState, StaticListIndexEvent](p, StaticListIndexHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticListIndexPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("picked", sce.SavedWriteList(p.vPicked, sce.SavedWriteUint8))
 	variables.Set("cursor", sce.SavedWriteInt32(p.vCursor))
@@ -293,10 +304,15 @@ func StaticListIndexSaveAt(engine *sce.Engine[StaticListIndexState, StaticListIn
 	variables.Set("room", sce.SavedWriteBool(p.vRoom))
 	variables.Set("count", sce.SavedWriteUint32(p.vCount))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticListIndexSavedShape, variables,
-		sce.SaveHistory[StaticListIndexState, StaticListIndexEvent](p, StaticListIndexHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticListIndexPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticListIndexSave is StaticListIndexSaveAt at the host's wall clock now.
@@ -912,6 +928,17 @@ func (p *StaticListIndexPolicy) GetEventFromName(name string) (StaticListIndexEv
 		return StaticListIndexEventShrink, true
 	}
 	return StaticListIndexEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticListIndexPolicy) TracesEventData(event StaticListIndexEvent) bool {
+	switch event {
+	case StaticListIndexEventDayPicked:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

@@ -669,16 +669,32 @@ func StaticGrow1SaveAt(engine *sce.Engine[StaticGrow1State, StaticGrow1Event], w
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticGrow1")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticGrow1SavedShape, variables,
+		sce.SaveHistory[StaticGrow1State, StaticGrow1Event](p, StaticGrow1Histories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticGrow1Policy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("outer", optional.Wire(p.vOuter, func(v StaticGrow1OuterRecord) any { return v.ToSaved() }))
 	variables.Set("kept", p.vKept.ToSaved())
 	variables.Set("many", sce.SavedWriteList(p.vMany, func(r StaticGrow1ItemRecord) any { return r.ToSaved() }))
 	variables.Set("maybe", optional.Wire(p.vMaybe, func(v StaticGrow1InnerRecord) any { return v.ToSaved() }))
 	variables.Set("shape", p.vShape.ToSaved())
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticGrow1SavedShape, variables,
-		sce.SaveHistory[StaticGrow1State, StaticGrow1Event](p, StaticGrow1Histories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticGrow1Policy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticGrow1Save is StaticGrow1SaveAt at the host's wall clock now.
@@ -1112,6 +1128,23 @@ func (p *StaticGrow1Policy) GetEventFromName(name string) (StaticGrow1Event, boo
 		return StaticGrow1EventGrowShaped, true
 	}
 	return StaticGrow1EventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticGrow1Policy) TracesEventData(event StaticGrow1Event) bool {
+	switch event {
+	case StaticGrow1EventGrowInner:
+		return true
+	case StaticGrow1EventGrowItem:
+		return true
+	case StaticGrow1EventGrowMaybe:
+		return true
+	case StaticGrow1EventGrowShaped:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

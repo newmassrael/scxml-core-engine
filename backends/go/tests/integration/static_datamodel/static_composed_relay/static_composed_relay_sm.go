@@ -369,6 +369,17 @@ func StaticComposedRelaySaveAt(engine *sce.Engine[StaticComposedRelayState, Stat
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticComposedRelay")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticComposedRelaySavedShape, variables,
+		sce.SaveHistory[StaticComposedRelayState, StaticComposedRelayEvent](p, StaticComposedRelayHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticComposedRelayPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("deliveries", sce.SavedWriteUint32(p.vDeliveries))
 	variables.Set("item_count", sce.SavedWriteUint32(p.vItemCount))
@@ -376,10 +387,15 @@ func StaticComposedRelaySaveAt(engine *sce.Engine[StaticComposedRelayState, Stat
 	variables.Set("id_sum", sce.SavedWriteUint32(p.vIdSum))
 	variables.Set("level_count", sce.SavedWriteUint32(p.vLevelCount))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticComposedRelaySavedShape, variables,
-		sce.SaveHistory[StaticComposedRelayState, StaticComposedRelayEvent](p, StaticComposedRelayHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticComposedRelayPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticComposedRelaySave is StaticComposedRelaySaveAt at the host's wall clock now.

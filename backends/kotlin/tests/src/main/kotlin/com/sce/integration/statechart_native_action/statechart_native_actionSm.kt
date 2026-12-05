@@ -99,6 +99,54 @@ class RecordingStatechartNativeActionActions : StatechartNativeActionActions {
     }
 }
 
+
+/**
+ * The host a machine whose trace port is on calls in place of its own
+ * (docs/adr/0156, D17): each act is told to the step that makes it, by its
+ * name with its arguments in the saved form, and handed on to the host; a
+ * child's host and an input, which are no acts, are handed on untold.
+ */
+private class TracedStatechartNativeActionActions(
+    val sceHost: StatechartNativeActionActions,
+    private val sceTell: (String, String?) -> Unit,
+) : StatechartNativeActionActions {
+
+    override fun appendFragmentPayload(payload: ByteArray, offset: UInt) {
+        val arguments = LinkedHashMap<String, Any?>()
+        arguments["payload"] = SavedValues.of(payload)
+        arguments["offset"] = SavedValues.of(offset)
+        sceTell("append_fragment_payload", Json.write(arguments))
+        sceHost.appendFragmentPayload(payload, offset)
+    }
+
+    override fun onAssemblingExit() {
+        sceTell("on_assembling_exit", null)
+        sceHost.onAssemblingExit()
+    }
+
+    override fun onIdleEntry() {
+        sceTell("on_idle_entry", null)
+        sceHost.onIdleEntry()
+    }
+
+    override fun resetSlot() {
+        sceTell("reset_slot", null)
+        sceHost.resetSlot()
+    }
+
+    companion object {
+        /**
+         * The host a machine calls from now on: one that tells [tell] each act
+         * and hands it on to [actions], or, for [tell] `null`, the host
+         * [actions] stands in for (docs/adr/0156, D17).
+         */
+        fun told(actions: StatechartNativeActionActions, tell: ((String, String?) -> Unit)?): StatechartNativeActionActions {
+            val host = if (actions is TracedStatechartNativeActionActions) actions.sceHost else actions
+            return if (tell == null) host else TracedStatechartNativeActionActions(host, tell)
+        }
+    }
+}
+
 class StatechartNativeActionStateMachine(
     /**
      * W3C SCXML G.7: the host implementation every `<sce:action>` in this
@@ -111,8 +159,19 @@ class StatechartNativeActionStateMachine(
      * so it stays in the same position whether or not this machine also
      * takes a script engine.
      */
-    private val actions: StatechartNativeActionActions,
+    actions: StatechartNativeActionActions,
 ) : StateMachineEngine<StatechartNativeActionState, StatechartNativeActionEvent>() {
+
+    /**
+     * The host every act is handed to: the one this machine was built with, or,
+     * while a trace port is set, one that tells each act to the step that makes
+     * it and hands it on (docs/adr/0156, D17).
+     */
+    private var actions: StatechartNativeActionActions = actions
+
+    override fun tellTraceCalls(tell: ((String, String?) -> Unit)?) {
+        actions = TracedStatechartNativeActionActions.told(actions, tell)
+    }
 
     // NL→IR Item C1 Path A: the current event's typed `_event.data` payload(s),
     // lifted from the dequeued event by populateTypedPayload and read by the

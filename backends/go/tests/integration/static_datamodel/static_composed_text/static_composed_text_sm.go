@@ -369,6 +369,17 @@ func StaticComposedTextSaveAt(engine *sce.Engine[StaticComposedTextState, Static
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticComposedText")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticComposedTextSavedShape, variables,
+		sce.SaveHistory[StaticComposedTextState, StaticComposedTextEvent](p, StaticComposedTextHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticComposedTextPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("note_is_ab", sce.SavedWriteBool(p.vNoteIsAb))
 	variables.Set("note_len", sce.SavedWriteUint32(p.vNoteLen))
@@ -380,10 +391,15 @@ func StaticComposedTextSaveAt(engine *sce.Engine[StaticComposedTextState, Static
 	variables.Set("blob_bytes", sce.SavedWriteUint32(p.vBlobBytes))
 	variables.Set("blobs_ab", sce.SavedWriteUint32(p.vBlobsAb))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticComposedTextSavedShape, variables,
-		sce.SaveHistory[StaticComposedTextState, StaticComposedTextEvent](p, StaticComposedTextHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticComposedTextPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticComposedTextSave is StaticComposedTextSaveAt at the host's wall clock now.

@@ -221,11 +221,27 @@ func HelperSaveAt(engine *sce.Engine[HelperState, HelperEvent], wallNowMs int64)
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of Helper")
 	}
-	variables := sce.NewJSONObject()
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &HelperSavedShape, variables,
 		sce.SaveHistory[HelperState, HelperEvent](p, HelperHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *HelperPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *HelperPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // HelperSave is HelperSaveAt at the host's wall clock now.
