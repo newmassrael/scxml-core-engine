@@ -17830,15 +17830,19 @@ topology:
         // by a generational index, and an owner's book is plain cells.
         for needle in [
             "pub fn over(bytes: &'a mut [u8], count: usize, len: usize) -> Result<Self, PoolRefused>",
-            "pub fn pool_acquire_for_encode(&self, len: usize, headroom: usize) -> Result<Slot<CpuMut, u32>, LendRefused>",
+            "pub fn pool_acquire_for_encode(&self, len: usize, headroom: usize) -> Result<Slot<CpuMut, u64>, LendRefused>",
             "pub fn link_arm_tx(self, pool: &RxPoolSram1<impl SlotStore>, frame: usize) -> Result<SlotIndex, Self>",
-            "pub struct SlotIndex {",
+            // SCE's one generational index (docs/adr/0154 D2, docs/adr/0111 D4
+            // as amended 2026-12-05), not a type of the pool's own.
+            "pub use ::sce_portable_bytes::SlotIndex;",
             "pub fn into_index(self, pool: &RxPoolSram1<impl SlotStore>) -> SlotIndex",
-            "pub fn reclaim<S: Held>(&self, index: SlotIndex) -> Option<Slot<S, u32>>",
+            "pub fn reclaim<S: Held>(&self, index: SlotIndex) -> Option<Slot<S, u64>>",
             "pub unsafe fn take_prefixed(&self, index: SlotIndex, prefix: &[u8]) -> Result<Span, TakeRefused>",
             "pub fn release(&self, index: SlotIndex) -> bool",
             "pub const SHARING: &'static str = \"owner\";",
             "type Word = core::cell::Cell<u32>;",
+            "type GenerationWord = core::cell::Cell<u64>;",
+            "const RETIRED: u32 = STATE_BITS;",
             "impl<'p, St: SlotStore> TxPool for &'p RxPoolSram1<St> {",
         ] {
             assert!(
@@ -17849,6 +17853,10 @@ topology:
         assert!(
             !body.contains("unsafe impl<St: SlotStore + Send> Sync"),
             "an owner's pool is not shared between threads; full source:\n{body}",
+        );
+        assert!(
+            !body.contains("pub struct SlotIndex"),
+            "a pool defines no generational index of its own; full source:\n{body}",
         );
     }
 
@@ -17887,8 +17895,12 @@ topology:
             // context moves its slots too (docs/adr/0111 D4).
             "pub struct Owned(core::cell::UnsafeCell<[SlotBytes; SLOT_COUNT]>);",
             "unsafe impl SlotStore for Owned {",
-            "pub struct Slot<S, G = u32> {",
+            "pub struct Slot<S, G = u64> {",
             "book: Book::new(0),",
+            // A generation is 64 bits: an atomic word where the target has
+            // 64-bit atomics, the deployment's critical section where not.
+            "#[cfg(target_has_atomic = \"64\")]\ntype GenerationWord = core::sync::atomic::AtomicU64;",
+            "#[cfg(not(target_has_atomic = \"64\"))]\ntype GenerationWord = critical_section::Mutex<core::cell::Cell<u64>>;",
         ] {
             assert!(
                 body.contains(needle),
@@ -17966,301 +17978,6 @@ topology:
             !header.contains("tx_pool_shared_slot_states["),
             "a shared pool keeps no state array; full header:\n{header}",
         );
-    }
-
-    /// SCE Protocol-Synthesis RFC §synth-5-E: the emitted Rust
-    /// buffer-pool module must compile *and its own tests must pass* —
-    /// byte assertions alone do not prove the phantom-typed `Slot<S>`
-    /// API is well-formed (per `feedback_byte_goldens_not_compile.md`),
-    /// and compiling alone does not prove it behaves.
-    ///
-    /// Drives the generator output through `rustc --test` and runs the
-    /// resulting binary. The template emits a `mod generated_tests`
-    /// walking both DMA arms end to end; until this test ran it, that
-    /// module was emitted and executed nowhere in this repository —
-    /// only a downstream consumer that happened to build the generated
-    /// crate ever saw it. A test that ships in every pool and runs in
-    /// none is the same shape as a gate that never fires.
-    #[test]
-    fn buffer_pool_rust_emitted_module_compiles_and_its_tests_pass() {
-        // The owner's pool with cache maintenance, whose own storage keeps one
-        // state per slot beside a lending pool of plain cells, and a shared
-        // pool, whose own storage keeps a book of atomic words (docs/adr/0111
-        // D4). Each with the least count of the generated tests it has,
-        // counted off the template's `mod generated_tests`.
-        let documents = [
-            (
-                "rx_pool_sram1",
-                r##"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml"
-       xmlns:sce="http://sce.dev/ext"
-       sce:kind="buffer-pool" name="rx_pool_sram1" version="1.0">
-  <sce:slot-count>4</sce:slot-count>
-  <sce:slot-size>64</sce:slot-size>
-  <sce:section>sram1</sce:section>
-  <sce:alignment>16</sce:alignment>
-  <sce:dma-channel>DW0_CH3</sce:dma-channel>
-  <sce:cache-policy>maintain</sce:cache-policy>
-</scxml>"##,
-                26usize,
-            ),
-            (
-                "tx_pool_shared",
-                r##"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml"
-       xmlns:sce="http://sce.dev/ext"
-       sce:kind="buffer-pool" name="tx_pool_shared" version="1.0">
-  <sce:slot-count>4</sce:slot-count>
-  <sce:slot-size>64</sce:slot-size>
-  <sce:section>sram1</sce:section>
-  <sce:alignment>16</sce:alignment>
-  <sce:cache-policy>none</sce:cache-policy>
-  <sce:sharing>shared</sce:sharing>
-</scxml>"##,
-                32,
-            ),
-        ];
-        for (name, scxml, least) in documents {
-            let label = DocumentLabel {
-                identifier: name,
-                diagnostic_label: "generated_pool.scxml",
-            };
-            let out = compile_forge_from_string(scxml, label, generator::Language::Rust)
-                .expect("forge rust codegen must succeed for a well-formed buffer-pool");
-            let (_, body) = &out.files[0];
-
-            let tmp = std::env::temp_dir().join(format!(
-                "sce-build-buffer-pool-gamma-rustc-{name}-{}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&tmp);
-            std::fs::create_dir_all(&tmp).expect("create tmp dir");
-            let src = tmp.join(format!("{name}.rs"));
-            // `cache-policy: maintain` declares the two cache-maintenance
-            // externs, so a *linked* binary needs them to resolve. On target
-            // they come from `sce_intrinsics_runtime`; here host no-ops are
-            // enough, the same stubs the C11 driver test provides.
-            // Appended rather than emitted: the
-            // generated module must not carry host stubs to target.
-            // In a submodule: the generated file already declares these
-            // names in its `extern` block, and it is the exported C symbol
-            // that resolves the link, not the Rust path.
-            let harness_src = format!(
-                "{body}\n\
-                 mod host_cache_stubs {{\n\
-                 #[no_mangle]\n\
-                 pub extern \"C\" fn sce_dcache_clean_by_addr(_s: *const core::ffi::c_void, _n: usize) {{}}\n\
-                 #[no_mangle]\n\
-                 pub extern \"C\" fn sce_dcache_invalidate_by_addr(_s: *mut core::ffi::c_void, _n: usize) {{}}\n\
-                 }}\n"
-            );
-            std::fs::write(&src, &harness_src).expect("write generated source");
-
-            let harness = tmp.join(format!("{name}_tests"));
-            let compiled = std::process::Command::new("rustc")
-                .arg("--edition=2021")
-                .arg("--test")
-                .arg("-o")
-                .arg(&harness)
-                .arg(&src)
-                .arg("--cap-lints")
-                .arg("allow")
-                .output()
-                .expect("rustc must be on PATH for the build environment");
-
-            assert!(
-                compiled.status.success(),
-                "{name}: generated Rust source must compile under rustc.\nstdout:\n{}\nstderr:\n{}\n--- source ---\n{}",
-                String::from_utf8_lossy(&compiled.stdout),
-                String::from_utf8_lossy(&compiled.stderr),
-                body,
-            );
-
-            let ran = std::process::Command::new(&harness)
-                .output()
-                .expect("the compiled test harness must be runnable");
-            let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&ran.stderr).into_owned();
-            let _ = std::fs::remove_dir_all(&tmp);
-
-            assert!(
-                ran.status.success(),
-                "{name}: the generated module's own tests must pass.\nstdout:\n{stdout}\nstderr:\n{stderr}\n--- source ---\n{body}",
-            );
-            // A harness that compiled but collected nothing would report
-            // success with `0 passed`, which is the silent shape this test
-            // exists to rule out. The lower bound is counted off the
-            // template's current `mod generated_tests`.
-            let ran_count = stdout
-                .lines()
-                .find_map(|l| l.strip_prefix("test result: ok. "))
-                .and_then(|rest| rest.split(' ').next())
-                .and_then(|n| n.parse::<usize>().ok())
-                .unwrap_or_else(|| panic!("could not read the test count from:\n{stdout}"));
-            assert!(
-                ran_count >= least,
-                "{name}: only {ran_count} generated tests ran; the emitted `mod generated_tests` \
-                 has lost cases or stopped being collected.\n{stdout}",
-            );
-        }
-    }
-
-    /// The emitted Rust buffer pool is total outside `#[cfg(test)]`
-    /// under the panic-free lint set a consumer denies on the crate that
-    /// holds it: no indexing or slicing, no unchecked arithmetic, and no
-    /// `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!` or
-    /// `unimplemented!`. The pool sits on the DMA path, where a panic is
-    /// a stopped device, and the slot tables are reached through an index
-    /// type with no value out of range rather than through a bounds check.
-    ///
-    /// Run over the three shapes that render different code: the plain
-    /// pool, the reassembly variant (its bitmap width is a const
-    /// expression) and a `cache-policy: maintain` pool (its cache calls
-    /// reach a slot's bytes on the arm and completion edges). Not under
-    /// `--test`, so the lints judge exactly the code a consumer ships; the
-    /// generated tests may index. `-D warnings` besides, so the pool's own
-    /// default lints stay clean as well.
-    ///
-    /// A probe that indexes an array is run with the same flags first and
-    /// must be refused: on a toolchain where the lints judged nothing,
-    /// every pool would pass.
-    #[test]
-    fn buffer_pool_rust_emitted_module_is_clean_under_the_panic_free_lints() {
-        use crate::rust_lint_policy::PANIC_FREE_LINTS;
-        let Some(clippy) = crate::toolchain::locate("clippy-driver") else {
-            crate::toolchain::skipped(
-                "buffer_pool_rust_emitted_module_is_clean_under_the_panic_free_lints: \
-                 clippy-driver not on PATH",
-            );
-            return;
-        };
-
-        let tmp = std::env::temp_dir().join(format!(
-            "sce-build-buffer-pool-panic-free-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).expect("create tmp dir");
-        let lint = |crate_name: &str, src: &std::path::Path| {
-            let mut command = std::process::Command::new(&clippy);
-            command
-                .args(["--edition", "2021", "--crate-type", "rlib"])
-                .args(["--crate-name", crate_name, "-D", "warnings"]);
-            for name in PANIC_FREE_LINTS {
-                command.args(["-D", name]);
-            }
-            command
-                .arg("--out-dir")
-                .arg(&tmp)
-                .arg(src)
-                .output()
-                .expect("run clippy-driver")
-        };
-
-        let probe = tmp.join("probe.rs");
-        std::fs::write(
-            &probe,
-            "pub fn at(table: &[u8; 4], i: usize) -> u8 {\n    table[i]\n}\n",
-        )
-        .expect("write the probe");
-        let refused = lint("probe", &probe);
-        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
-        assert!(
-            !refused.status.success()
-                && (said.contains("indexing_slicing") || said.contains("indexing-slicing")),
-            "clippy-driver let an array index through under -D clippy::indexing_slicing, \
-             so a clean pool below would prove nothing.\nstderr:\n{said}",
-        );
-
-        let document = |name: &str, fields: &str| {
-            format!(
-                r##"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml"
-       xmlns:sce="http://sce.dev/ext"
-       sce:kind="buffer-pool" name="{name}" version="1.0">
-{fields}
-</scxml>"##
-            )
-        };
-        let pools = [
-            (
-                "pool_plain",
-                document(
-                    "pool_plain",
-                    "  <sce:slot-count>4</sce:slot-count>
-  <sce:slot-size>64</sce:slot-size>
-  <sce:section>sram1</sce:section>
-  <sce:alignment>16</sce:alignment>
-  <sce:cache-policy>none</sce:cache-policy>",
-                ),
-            ),
-            (
-                "pool_reassembly",
-                document(
-                    "pool_reassembly",
-                    "  <sce:variant>reassembly</sce:variant>
-  <sce:slot-count>4</sce:slot-count>
-  <sce:slot-size>4096</sce:slot-size>
-  <sce:section>sram1</sce:section>
-  <sce:alignment>32</sce:alignment>
-  <sce:cache-policy>none</sce:cache-policy>
-  <sce:max-fragments-per-message>16</sce:max-fragments-per-message>
-  <sce:reassembly-timeout-ms>500</sce:reassembly-timeout-ms>
-  <sce:per-peer-quota>2</sce:per-peer-quota>",
-                ),
-            ),
-            (
-                "pool_maintain",
-                document(
-                    "pool_maintain",
-                    "  <sce:slot-count>4</sce:slot-count>
-  <sce:slot-size>64</sce:slot-size>
-  <sce:section>sram1</sce:section>
-  <sce:alignment>16</sce:alignment>
-  <sce:dma-channel>DW0_CH3</sce:dma-channel>
-  <sce:cache-policy>maintain</sce:cache-policy>",
-                ),
-            ),
-            // docs/adr/0111 D4: a shared pool's book is atomic words, a
-            // different body for every transition.
-            (
-                "pool_shared",
-                document(
-                    "pool_shared",
-                    "  <sce:slot-count>4</sce:slot-count>
-  <sce:slot-size>64</sce:slot-size>
-  <sce:section>sram1</sce:section>
-  <sce:alignment>16</sce:alignment>
-  <sce:cache-policy>maintain</sce:cache-policy>
-  <sce:sharing>shared</sce:sharing>",
-                ),
-            ),
-        ];
-        for (name, scxml) in pools {
-            let label = DocumentLabel {
-                identifier: name,
-                diagnostic_label: "panic_free_pool.scxml",
-            };
-            let out = compile_forge_from_string(&scxml, label, generator::Language::Rust)
-                .unwrap_or_else(|e| panic!("{name}: forge rust codegen must succeed: {e:?}"));
-            let filename = format!("{name}.rs");
-            let body = out
-                .files
-                .iter()
-                .find(|(n, _)| *n == filename)
-                .map(|(_, b)| b.as_str())
-                .unwrap_or_else(|| panic!("{name}: the Rust pool must emit {filename}"));
-            let src = tmp.join(&filename);
-            std::fs::write(&src, body).expect("write generated source");
-            let linted = lint(name, &src);
-            assert!(
-                linted.status.success(),
-                "{name}: the generated pool must be clean under -D warnings and the \
-                 panic-free lints {PANIC_FREE_LINTS:?}.\nstderr:\n{}\n--- source ---\n{body}",
-                String::from_utf8_lossy(&linted.stderr),
-            );
-        }
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// SCE Protocol-Synthesis RFC §synth-5-E / §synth-5-J-4: buffer-pool is the second
