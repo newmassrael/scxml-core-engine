@@ -2643,8 +2643,14 @@ on when its entry is removed or evicted, so a stale handle names nothing
 (use-after-remove detection); a slot whose generation would reach the
 retired one is retired instead, never taken again and counted as taken
 toward the capacity, so no slot is named twice by one generation. Under
-`oldest-wins` an eviction that retires its slot evicts the next oldest, and
-only a collection whose every slot is retired refuses an insert.
+`oldest-wins` a full collection evicts its oldest entry, the one inserted
+longest ago and still held, whatever slot it sits in: the collection keeps its
+entries' insertion order as an intrusive doubly linked list over its slots (the
+head the oldest, the tail the newest), which an insert links at the tail and a
+remove or an eviction unlinks, each in O(1). No count orders the slots, so
+nothing wraps, and a retired slot is never linked. An eviction that retires its
+slot evicts the next oldest, and only a collection whose every slot is retired
+refuses an insert.
 
 **MCU codegen shape (C):**
 
