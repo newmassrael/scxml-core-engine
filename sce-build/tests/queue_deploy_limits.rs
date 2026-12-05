@@ -782,6 +782,54 @@ fn the_interrupt_masked_ring_is_the_one_blocking_queue_an_isr_may_use() {
     assert!(code.contains("sce_queue_irq_t core;"), "{code}");
 }
 
+/// ADR 0157 D3, "Interrupt handlers": the locked ring serves an interrupt
+/// handler only where its lock is the masked section of a single core with no
+/// read-modify-write atomic; where its lock is the deployment's section or a
+/// mutex, a handler would wait for the thread it preempted.
+#[test]
+fn a_locked_ring_serves_an_interrupt_handler_only_where_its_lock_masks_interrupts() {
+    let scxml = queue_doc(
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="6"/><sce:on-full>evict-oldest</sce:on-full>"#,
+    );
+    let masked = platform_deploy_yaml(
+        "          atomic_rmw_width: 0\n          core_count: 1",
+        &placement_block("isr", "thread", ""),
+    );
+    let code = compile_for_language(Language::C11, &scxml, &masked)
+        .expect("the masked section serves an ISR on one core");
+    assert!(code.contains("#include <sce/forge/queue_irq.h>"), "{code}");
+    assert!(code.contains("sce_queue_locked_irq_push("), "{code}");
+    assert!(!code.contains("_sce_critical_enter"), "{code}");
+    let with_atomics = platform_deploy_yaml(
+        "          atomic_rmw_width: 64",
+        &placement_block("isr", "thread", ""),
+    );
+    for language in [Language::C11, Language::Rust] {
+        let err = compile_for_language(language, &scxml, &with_atomics)
+            .expect_err("a locked ring whose lock is not the masked section is not for an ISR");
+        match generate(err) {
+            GenerateError::QueueProgressInsufficientForIsr {
+                side,
+                operation,
+                reachable,
+                algorithm,
+                ..
+            } => {
+                assert_eq!(side, "producer", "{language:?}");
+                assert_eq!(operation, "push", "{language:?}");
+                assert_eq!(reachable, "blocking", "{language:?}");
+                assert_eq!(algorithm, "locked ring", "{language:?}");
+            }
+            other => {
+                panic!("{language:?}: expected QueueProgressInsufficientForIsr, got {other:?}")
+            }
+        }
+    }
+}
+
 #[test]
 fn a_deploy_that_places_nothing_asks_nothing_about_placement() {
     let scxml = queue_doc(

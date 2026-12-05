@@ -5,10 +5,11 @@
 //
 // Every generated C header opens `extern "C"` because a C++ consumer includes it,
 // and the runtime headers they include (sce/forge/queue.h, queue_irq.h,
-// atomics.h) are written to be valid C++ as well. `_Static_assert`, designated
-// initialisers, a `void *` converted without a cast: any of them would turn the
-// header into a parse error on one of the two languages, and no C compiler would
-// say so. This file includes all five lowerings and runs each once.
+// atomics.h, and the rings' queue_ring.h and queue_locked.h) are written to be
+// valid C++ as well. `_Static_assert`, designated initialisers, a `void *`
+// converted without a cast: any of them would turn the header into a parse error
+// on one of the two languages, and no C compiler would say so. This file includes
+// every lowering and runs each once.
 
 #include <cstddef>
 #include <cstdint>
@@ -21,10 +22,14 @@
 #include "queue_c_intrusive_irq.h"
 #include "queue_c_irq_many.h"
 #include "queue_c_irq_one.h"
+#include "queue_c_locked.h"
+#include "queue_c_locked_irq.h"
 #include "queue_c_scq32.h"
 #include "queue_c_scq64.h"
 #include "queue_c_segmented.h"
 #include "queue_c_segmented_many.h"
+#include "queue_c_sequential.h"
+#include "queue_c_sequential_no_atomics.h"
 #include "queue_c_spsc.h"
 
 namespace {
@@ -138,6 +143,70 @@ int nodeRoundTrip(Queue &queue, Init init, Push push, TryPop tryPop) {
     return tryPop(&queue, &index) ? 1 : 0;
 }
 
+// The rings of ADR 0157 D3. A locked ring that evicts: a push past the capacity
+// hands the oldest event back, and the loss count says so. The answers are each
+// queue's own enumerations, passed in, since a push and a pop answer the arms
+// the queue's policy and close can produce.
+template <typename Queue, typename Init, typename TryPush, typename TryPop, typename Lost, typename PushAnswer,
+          typename PopAnswer>
+int evictingRoundTrip(Queue &queue, Init init, TryPush tryPush, TryPop tryPop, Lost lost, PushAnswer pushed,
+                      PushAnswer evictedAnswer, PopAnswer popped, std::uint32_t capacity) {
+    queue_conformance_event_t in{};
+    queue_conformance_event_t out{};
+    queue_conformance_event_t evicted{};
+    if (!init(&queue)) {
+        return 1;
+    }
+    for (std::uint32_t i = 0; i <= capacity; ++i) {
+        in.sensor_id = 7;
+        in.value = static_cast<std::uint16_t>(i);
+        if (tryPush(&queue, &in, &evicted) != (i < capacity ? pushed : evictedAnswer)) {
+            return 1;
+        }
+    }
+    if (evicted.value != 0 || lost(&queue) != 1u) {
+        return 1;
+    }
+    for (std::uint32_t i = 1; i <= capacity; ++i) {
+        if (tryPop(&queue, &out) != popped || out.value != i) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// A sequential ring that drops: a push past the capacity leaves the event with
+// its caller, and the loss count says so.
+template <typename Queue, typename Init, typename TryPush, typename TryPop, typename Lost, typename PushAnswer>
+int droppingRoundTrip(Queue &queue, Init init, TryPush tryPush, TryPop tryPop, Lost lost, PushAnswer pushed,
+                      PushAnswer dropped, std::uint32_t capacity) {
+    queue_conformance_event_t in{};
+    queue_conformance_event_t out{};
+    if (!init(&queue)) {
+        return 1;
+    }
+    for (std::uint32_t i = 0; i <= capacity; ++i) {
+        in.sensor_id = 8;
+        in.value = static_cast<std::uint16_t>(i);
+        if (tryPush(&queue, &in) != (i < capacity ? pushed : dropped)) {
+            return 1;
+        }
+    }
+    if (lost(&queue) != 1u) {
+        return 1;
+    }
+    for (std::uint32_t i = 0; i < capacity; ++i) {
+        if (!tryPop(&queue, &out) || out.value != i) {
+            return 1;
+        }
+    }
+    return tryPop(&queue, &out) ? 1 : 0;
+}
+
+queue_c_locked_t g_locked;
+queue_c_locked_irq_t g_locked_irq;
+queue_c_sequential_t g_sequential;
+queue_c_sequential_no_atomics_t g_sequential_no_atomics;
 queue_c_intrusive_t g_intrusive;
 queue_c_intrusive_irq_t g_intrusive_irq;
 queue_c_spsc_t g_spsc;
@@ -165,6 +234,20 @@ int main() {
     failures += roundTrip(g_irq_many, queue_c_irq_many_try_push, queue_c_irq_many_try_pop,
                           queue_c_irq_many_producer_acquire, queue_c_irq_many_consumer_acquire);
     failures += segmentedRoundTrip();
+    failures += evictingRoundTrip(g_locked, queue_c_locked_init, queue_c_locked_try_push, queue_c_locked_try_pop,
+                                  queue_c_locked_lost, QUEUE_C_LOCKED_PUSH_PUSHED, QUEUE_C_LOCKED_PUSH_EVICTED,
+                                  QUEUE_C_LOCKED_POP_POPPED, QUEUE_C_LOCKED_CAPACITY);
+    failures +=
+        evictingRoundTrip(g_locked_irq, queue_c_locked_irq_init, queue_c_locked_irq_try_push,
+                          queue_c_locked_irq_try_pop, queue_c_locked_irq_lost, QUEUE_C_LOCKED_IRQ_PUSH_PUSHED,
+                          QUEUE_C_LOCKED_IRQ_PUSH_EVICTED, QUEUE_C_LOCKED_IRQ_POP_POPPED, QUEUE_C_LOCKED_IRQ_CAPACITY);
+    failures += droppingRoundTrip(g_sequential, queue_c_sequential_init, queue_c_sequential_try_push,
+                                  queue_c_sequential_try_pop, queue_c_sequential_lost, QUEUE_C_SEQUENTIAL_PUSH_PUSHED,
+                                  QUEUE_C_SEQUENTIAL_PUSH_DROPPED, QUEUE_C_SEQUENTIAL_CAPACITY);
+    failures += droppingRoundTrip(g_sequential_no_atomics, queue_c_sequential_no_atomics_init,
+                                  queue_c_sequential_no_atomics_try_push, queue_c_sequential_no_atomics_try_pop,
+                                  queue_c_sequential_no_atomics_lost, QUEUE_C_SEQUENTIAL_NO_ATOMICS_PUSH_PUSHED,
+                                  QUEUE_C_SEQUENTIAL_NO_ATOMICS_PUSH_DROPPED, QUEUE_C_SEQUENTIAL_NO_ATOMICS_CAPACITY);
     failures += nodeRoundTrip(g_intrusive, queue_c_intrusive_init, queue_c_intrusive_push, queue_c_intrusive_try_pop);
     failures += nodeRoundTrip(g_intrusive_irq, queue_c_intrusive_irq_init, queue_c_intrusive_irq_push,
                               queue_c_intrusive_irq_try_pop);
