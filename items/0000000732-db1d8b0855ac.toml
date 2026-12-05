@@ -6,3 +6,9 @@ commit = "fcc2d01eea6d9fc29264ad737f9744a27333f34e"
 base = "1db797eebfceb91a288bb7e5c36f45955b2b6895"
 machine = "mf977c53d872e"
 at = 1796485278
+
+[return]
+reason = "conflict"
+detail = ".github/workflows/formal-isolation.yml backends/rust/seam-conformance/src/lib.rs tools/codegen/trees/seam-conformance.toml tools/git-hooks/gates/formal-isolation.py"
+report = "mb2af4e1c456c:0000000732-db1d8b0855ac/attempt-1.log"
+at = 1796489692
