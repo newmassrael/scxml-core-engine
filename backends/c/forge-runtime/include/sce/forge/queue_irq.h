@@ -32,6 +32,7 @@
 #include <stdint.h>
 
 #include <sce/forge/queue.h>
+#include <sce/forge/queue_ring.h>
 #include <sce/text.h>
 
 #ifndef SCE_IRQ_STATE_T_DEFINED
@@ -226,6 +227,46 @@ static inline int sce_queue_intrusive_irq_try_pop(sce_queue_intrusive_irq_t *q, 
     }
     sce_irq_restore(state);
     return popped;
+}
+
+/* The locked ring of ADR 0157 D3 for the same target: the table of
+ * sce/forge/queue_ring.h with the critical section as its lock, which is the
+ * RFC's rule for every row here (ADR 0157 D3, "A core without compare-and-swap").
+ * An interrupt handler cannot preempt the section on the single core the row is
+ * supported on, so either side may be one. The drain takes no section: it is the
+ * last operation on the object. */
+static inline sce_queue_ring_push_t sce_queue_locked_irq_push(sce_queue_ring_t *q, unsigned char *slots,
+                                                              uint32_t slot_count, size_t element_size,
+                                                              sce_queue_on_full_t on_full, const void *value,
+                                                              void *evicted) {
+    sce_queue_ring_push_t answer;
+    const irq_state_t state = sce_irq_save();
+    answer = sce_queue_ring_push(q, slots, slot_count, element_size, on_full, value, evicted);
+    sce_irq_restore(state);
+    return answer;
+}
+
+static inline sce_queue_ring_pop_t sce_queue_locked_irq_pop(sce_queue_ring_t *q, unsigned char *slots,
+                                                            uint32_t slot_count, size_t element_size, void *out) {
+    sce_queue_ring_pop_t answer;
+    const irq_state_t state = sce_irq_save();
+    answer = sce_queue_ring_pop(q, slots, slot_count, element_size, out);
+    sce_irq_restore(state);
+    return answer;
+}
+
+static inline void sce_queue_locked_irq_close(sce_queue_ring_t *q) {
+    const irq_state_t state = sce_irq_save();
+    sce_queue_ring_close(q);
+    sce_irq_restore(state);
+}
+
+static inline uint64_t sce_queue_locked_irq_lost(sce_queue_ring_t *q) {
+    uint64_t lost;
+    const irq_state_t state = sce_irq_save();
+    lost = sce_queue_ring_lost(q);
+    sce_irq_restore(state);
+    return lost;
 }
 
 #ifdef __cplusplus
