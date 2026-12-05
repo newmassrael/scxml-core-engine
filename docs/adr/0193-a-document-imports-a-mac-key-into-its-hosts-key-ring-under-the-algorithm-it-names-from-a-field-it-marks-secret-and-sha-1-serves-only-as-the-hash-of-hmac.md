@@ -406,3 +406,21 @@ Step 5, the Rust host (2026-12-05).
     operations are positional, and no label of a type that exists moves.
 14. **The request's `algorithm` is read by its variant's declared name** (`hmac_sha256`, `hmac_sha1`); the name a
     store writes (`HMAC-SHA-1`) is refused, as any other text is.
+
+Step 6, the fixture (2026-12-05).
+
+15. **The counter and the truncation are algorithms beside the fixture** (`algorithm_totp_counter.scxml`,
+    `algorithm_hotp_truncate.scxml`), not documents of the standard library: D8 makes them the document's rules,
+    and the record names no library algorithm. The truncation answers RFC 4226's 31-bit number and the statechart
+    takes it modulo `10^8`, so one truncation serves the six digits of D8 and the eight of RFC 6238's appendix.
+    Neither declares a failure: every shift count, byte and index is proved.
+16. **A step is a `uint64`, as RFC 4226's counter is**, and the machine keeps `next_step`, the first step it still
+    accepts, 0 before it accepted any, so no value stands for "none". The step of `utc_ms / 30000` is an `int64`
+    stored into it, the checked narrowing of a store: a time before 1970 is `error.execution`, never a step.
+17. **The window is probed T - 1, T, T + 1, one tag each, and the first equal code decides**: accepted when its step
+    is at least `next_step`, used when it is not. A code that equals no step's is rejected, whether it is two steps
+    away or of no step.
+18. **The scenario is a Rust test** (`a_machine_accepts_the_codes_of_rfc_6238_within_one_step_and_each_step_once`
+    in `backends/rust/scenarios/tests/host_features.rs`), not a scenario of `tests/host_features/scenarios`, which
+    every lane replays: the import is Rust's alone (D7). The codes of the appendix's six times are its own; the
+    codes of the steps beside them were computed apart from SCE, as HMAC-SHA-1 under the appendix's seed.

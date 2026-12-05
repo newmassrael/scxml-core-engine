@@ -266,12 +266,17 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         "the effect and the release are carried as written: {duty}"
     );
     // Signing and sealing are served on the generated Rust and C++ lanes and not
-    // on the Interpreter's (docs/adr/0107, D7 and D8), and passwords on the
-    // generated Rust lane alone (docs/adr/0183, D1), so their machines are the
-    // ones refused as a type the lane does not serve.
+    // on the Interpreter's (docs/adr/0107, D7 and D8), and passwords and the
+    // import of a key on the generated Rust lane alone (docs/adr/0183, D1;
+    // docs/adr/0193, D7), so their machines are the ones refused as a type the
+    // lane does not serve.
     assert_eq!(
         unserved,
-        ["static_host_cose", "static_host_password"],
+        [
+            "static_host_cose",
+            "static_host_password",
+            "static_host_totp"
+        ],
         "the machines refused a standard host type the Interpreter does not serve"
     );
     // A print and a lift by the grammar of a text codec are served on Rust alone
