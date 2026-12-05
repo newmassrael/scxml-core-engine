@@ -627,6 +627,15 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          same resolution runs",
     ),
     f(
+        "--timings",
+        Reach::Emission,
+        Some(&["--timings", "{probe_file}"]),
+        "rust",
+        "writes where the generation's time went into the file it names and \
+         nothing else (sce_build::timings): the generated files, the manifest \
+         and the exit status are the same with it or without it",
+    ),
+    f(
         "--transport-only",
         Reach::DeployRoute,
         None,
