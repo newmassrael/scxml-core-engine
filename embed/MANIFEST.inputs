@@ -21,6 +21,7 @@ f90a6703548dfa558d7559f82b5001233ab27405 backends/cpp/forge-runtime/include/sce/
 b6e65473391ec239645eb88adc1b15abf40281ea backends/cpp/forge-runtime/include/sce/forge/observer.h
 d914e3350530ca96c4cefa610d5efdf0affde329 backends/cpp/forge-runtime/include/sce/forge/optional.h
 6f32658f83897e0ca37c3b17eac19aef3bac1cd5 backends/cpp/forge-runtime/include/sce/forge/queue.h
+c9af46bd5d89c92025d82186248cded304315929 backends/cpp/forge-runtime/include/sce/forge/queue_rings.h
 54680d7b5381e58048e06d100bf09d9c0506adc2 backends/cpp/forge-runtime/include/sce/forge/queue_segmented.h
 16b142dc01fc16b3c3fed6d8912d9900e3c9f01e backends/cpp/forge-runtime/include/sce/forge/ranged.h
 2156b46029b4d68a18fa2c48314bee9b748bdfca backends/cpp/forge-runtime/include/sce/forge/span.h
