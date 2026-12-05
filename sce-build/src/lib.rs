@@ -4358,7 +4358,6 @@ pub fn compile_forge_from_string(
         Path::new(label.diagnostic_label)
             .parent()
             .unwrap_or_else(|| Path::new(".")),
-        forge::standard_host::HostLane::Generated(language),
     )? {
         Some(instance) => instance.parsed.document,
         None => parsed.document,
@@ -4476,7 +4475,6 @@ pub fn compile_forge_with_deploy(
         Path::new(label.diagnostic_label)
             .parent()
             .unwrap_or_else(|| Path::new(".")),
-        forge::standard_host::HostLane::Generated(language),
     )? {
         Some(instance) => instance.parsed,
         None => parsed,
@@ -5946,13 +5944,7 @@ pub fn compile_forge_root(
     base_dir: &Path,
     options: &ForgeCompileOptions,
 ) -> Result<CompiledRoot, forge::error::Located<forge::error::ForgeError>> {
-    let instance = forge::type_param::hold_root(
-        parsed,
-        content,
-        label.diagnostic_label,
-        base_dir,
-        forge::standard_host::HostLane::Generated(language),
-    )?;
+    let instance = forge::type_param::hold_root(parsed, content, label.diagnostic_label, base_dir)?;
     let output = match &instance {
         Some(instance) => compile_forge_from_parsed(
             &instance.parsed,
@@ -9130,17 +9122,8 @@ fn validate_and_enrich_imports(
             })?;
         // docs/adr/0166, D5 and D6: an import that passes a generic its
         // arguments has its instance read and judged above, named for its
-        // unit, which the importer generated here calls by that name. A lane
-        // that does not generate an instance's unit refuses the import.
-        let lane = forge::standard_host::HostLane::Generated(*language);
-        if source.instance.is_some() && !forge::instance::generates_instances(lane) {
-            return Err(Located::new(
-                forge::instance::unit_not_generated(&imp.src, lane).into(),
-                importing_doc,
-                imp.line,
-                None,
-            ));
-        }
+        // unit, which the importer generated here calls by that name on
+        // every lane.
         if let Some(parsed) = parsed {
             // A union this one imports is held to the rules that read its own
             // imports here, at the import, and refused in its own words

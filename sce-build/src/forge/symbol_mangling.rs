@@ -513,9 +513,22 @@ fn forge_doc_name(doc: &ForgeDocument) -> &str {
 
 /// The name of the unit of the instance of the generic document named
 /// `generic` at `arguments` (docs/adr/0166, D6): the generic's name, `_`, and
-/// the injective encoding of the arguments ([`encode_arguments`]).
+/// the injective encoding of the arguments ([`encode_arguments`]) without the
+/// `_` that ends it where one does.
+///
+/// Every lane spells a name of its own from the unit's by adding to it (a
+/// `_t` type, an `_H` guard, a `_test` module), and a `_` at the end would
+/// make those names hold `__`, which C++ reserves to the implementation
+/// (ISO/IEC 14882:2020, 5.10) and Rust's snake case refuses. Leaving it out
+/// keeps the name injective: no encoding is another encoding and a `_`,
+/// since every element of one is delimited by what it holds and `_` starts
+/// none ([`decode_arguments`]).
 pub fn instance_unit_name(generic: &str, arguments: &[CanonicalArgument]) -> String {
-    format!("{generic}_{}", encode_arguments(arguments))
+    let encoded = encode_arguments(arguments);
+    format!(
+        "{generic}_{}",
+        encoded.strip_suffix('_').unwrap_or(&encoded)
+    )
 }
 
 /// The significant initial characters C11 keeps of an internal identifier
@@ -1230,8 +1243,20 @@ mod tests {
         let arguments = &every_shape()[0];
         assert_eq!(
             instance_unit_name("orset_union", arguments),
-            "orset_union_T1_En6_uint64B13_merge_entries1024_"
+            "orset_union_T1_En6_uint64B13_merge_entries1024"
         );
+    }
+
+    #[test]
+    fn an_instance_unit_name_ends_in_no_underscore_and_names_one_instance() {
+        for arguments in every_shape() {
+            let unit = instance_unit_name("g", &arguments);
+            assert!(!unit.ends_with('_'), "{unit}");
+            // No encoding is another one with a `_` after it, so leaving the
+            // last `_` out names one instance still.
+            let encoded = encode_arguments(&arguments);
+            assert_eq!(decode_arguments(&format!("{encoded}_")), None, "{encoded}");
+        }
     }
 
     #[test]
@@ -1294,7 +1319,7 @@ mod tests {
         // A name with the same first characters is held to another name.
         assert_ne!(unit_name_within_limit(&format!("{long}x"), true), held);
         // A name that fits is left as it is.
-        let fits = "orset_union_T1_En6_uint64B13_merge_entries1024_";
+        let fits = "orset_union_T1_En6_uint64B13_merge_entries1024";
         assert_eq!(unit_name_within_limit(fits, true), fits);
     }
 
