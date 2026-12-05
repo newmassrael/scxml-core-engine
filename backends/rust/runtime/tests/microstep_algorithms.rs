@@ -244,8 +244,10 @@ fn row_tables_of(doc: &Plain) -> &'static DocumentTables<'static> {
             internal: row.internal(),
             has_content: row.has_content(),
         };
-        // No `<history>`, so nothing recorded is read.
-        let entry = reference::entry_set_of(doc, &[], &written);
+        // No `<history>`, so nothing recorded is read. The path starts below
+        // the domain, which with its ancestors is what the step leaves active.
+        let kept = reference::domain_and_ancestors(doc, &[], &written);
+        let entry = reference::entry_set_of(doc, &[], &kept, &written);
         if initials.contains(&transition) || entry.states_to_enter.is_empty() {
             rows.push(EntryRow::NONE);
             continue;
@@ -404,7 +406,7 @@ struct Tr {
 //       -> hb
 //   b1: E -> b2, G -> b2, K -> b2, R -> b2
 //   t:  -> "a2 b2", -> hs, -> m
-static WRITTEN: [Tr; 21] = [
+static WRITTEN: [Tr; 22] = [
     Tr {
         source: St::S,
         event: None,
@@ -487,6 +489,14 @@ static WRITTEN: [Tr; 21] = [
         source: St::A1,
         event: None,
         targets: &[Tg::H(H::Hb)],
+        internal: false,
+    },
+    // Shadowed by `a1`'s first transition on `e`, so no selection takes it:
+    // its entry set is asked of directly.
+    Tr {
+        source: St::A1,
+        event: Some(Ev::E),
+        targets: &[Tg::H(H::Hs)],
         internal: false,
     },
     Tr {
@@ -1066,7 +1076,7 @@ fn a_target_set_enters_every_target_and_defaults_the_region_no_target_reaches() 
 
 #[test]
 fn an_unrecorded_shallow_history_takes_its_default_and_owes_its_content_to_its_parent() {
-    let entry = entry_set(&Chart::default(), &[row(St::A1, 5)]);
+    let entry = entry_set(&Chart::at(&[St::S]), &[row(St::A1, 5)]);
 
     // The domain is `s`: the history stands for `b2`, and the least compound
     // ancestor of `a1` and `b2` walks past the `<parallel>`.
@@ -1084,7 +1094,7 @@ fn an_unrecorded_shallow_history_takes_its_default_and_owes_its_content_to_its_p
 
 #[test]
 fn a_recorded_shallow_history_restores_what_it_recorded_and_owes_no_content() {
-    let chart = Chart::default().recording(H::Hb, &[St::B1]);
+    let chart = Chart::at(&[St::S]).recording(H::Hb, &[St::B1]);
     let entry = entry_set(&chart, &[row(St::A1, 5)]);
 
     assert_eq!(
@@ -1123,7 +1133,7 @@ fn an_unrecorded_deep_history_with_a_multi_state_default_enters_the_whole_set() 
 
 #[test]
 fn an_internal_transition_to_a_descendant_leaves_its_source_out_of_the_set() {
-    let entry = entry_set(&Chart::default(), &[row(St::S, 0)]);
+    let entry = entry_set(&Chart::at(&[St::S]), &[row(St::S, 0)]);
 
     assert_eq!(entry.states_to_enter, vec![St::Q, St::Q1]);
     assert!(entry.states_for_default_entry.is_empty());
@@ -1139,7 +1149,7 @@ fn an_external_transition_to_a_descendant_reenters_its_source() {
 
 #[test]
 fn an_external_transition_on_a_region_root_reenters_every_sibling_region() {
-    let entry = entry_set(&Chart::default(), &[row(St::R1, 0)]);
+    let entry = entry_set(&Chart::at(&[St::S]), &[row(St::R1, 0)]);
 
     // A `<parallel>` is never a domain, so the domain is `s`, and the sibling
     // regions are exited and entered again at their defaults.
@@ -1152,7 +1162,10 @@ fn an_external_transition_on_a_region_root_reenters_every_sibling_region() {
 
 #[test]
 fn an_internal_transition_on_a_region_root_stays_inside_its_region() {
-    let entry = entry_set(&Chart::default(), &[row(St::R1, 1)]);
+    // Only `a1` is exited; `p` stays active, so its regions are not filled
+    // again.
+    let chart = Chart::at(&[St::S, St::P, St::R1, St::R2, St::B1, St::R3, St::C1]);
+    let entry = entry_set(&chart, &[row(St::R1, 1)]);
 
     assert_eq!(entry.states_to_enter, vec![St::A2]);
 }
@@ -1161,7 +1174,8 @@ fn an_internal_transition_on_a_region_root_stays_inside_its_region() {
 fn transitions_of_one_microstep_enter_in_document_order() {
     // Selected second-region first, as a set is free to be; entry order is
     // document order all the same.
-    let entry = entry_set(&Chart::default(), &[row(St::B1, 0), row(St::A1, 0)]);
+    let chart = Chart::at(&[St::S, St::P, St::R1, St::R2, St::R3, St::C1]);
+    let entry = entry_set(&chart, &[row(St::B1, 0), row(St::A1, 0)]);
 
     assert_eq!(entry.states_to_enter, vec![St::A2, St::B2]);
 }
@@ -1181,10 +1195,44 @@ fn a_deep_multi_target_initial_defaults_only_the_state_that_names_it() {
 
 #[test]
 fn a_targetless_transition_enters_nothing() {
-    let entry = entry_set(&Chart::default(), &[row(St::A1, 2)]);
+    let entry = entry_set(&Chart::at_initial_configuration(), &[row(St::A1, 2)]);
 
     assert!(entry.states_to_enter.is_empty());
     assert!(entry.states_for_default_entry.is_empty());
+}
+
+#[test]
+fn a_history_taken_below_its_parent_enters_none_of_its_active_ancestors() {
+    // docs/adr/0191: `a1 -> hs`, `hs` having recorded `a2`, has the domain
+    // `r1`, so only `a1` is exited. As the recommendation writes it, `a2` is
+    // entered with its ancestors up to `hs`'s parent `s`, `r1` and `p`, which
+    // are active, and `p`'s other regions are filled again: `r2` at its
+    // default `b1`, beside the `b2` it holds. Amended, an active state is no
+    // state to enter.
+    let chart = Chart::at(&[St::S, St::P, St::R1, St::R2, St::B2, St::R3, St::C1])
+        .recording(H::Hs, &[St::A2]);
+    let entry = entry_set(&chart, &[row(St::A1, 6)]);
+
+    assert_eq!(entry.states_to_enter, vec![St::A2]);
+    assert!(entry.states_for_default_entry.is_empty());
+    assert!(entry.default_history_content.is_empty());
+}
+
+#[test]
+fn the_ancestors_entered_end_where_the_configuration_begins() {
+    // docs/adr/0191: the ancestors of a target that are not active, up to the
+    // `<scxml>` element. With `s` left active by the step, `a2` is entered
+    // with `p` and `r1` and `p`'s regions; with nothing active, with `s` too.
+    let left_in_s = entry_set(&Chart::at(&[St::S]), &[row(St::A1, 0)]);
+    assert_eq!(
+        left_in_s.states_to_enter,
+        vec![St::P, St::R1, St::A2, St::R2, St::B1, St::R3, St::C1]
+    );
+    let from_nothing = entry_set(&Chart::default(), &[row(St::A1, 0)]);
+    assert_eq!(
+        from_nothing.states_to_enter,
+        vec![St::S, St::P, St::R1, St::A2, St::R2, St::B1, St::R3, St::C1]
+    );
 }
 
 #[test]
@@ -2291,10 +2339,13 @@ mod reference {
             .collect()
     }
 
+    /// computeEntrySet, as docs/adr/0191 amends it, over `active`: the
+    /// configuration exitStates left.
     pub fn compute_entry_set(
         doc: &Plain,
         records: &Records,
         transitions: &[TransitionId],
+        active: &[StateId],
     ) -> EntrySet {
         let mut entry = EntrySet {
             states_to_enter: Vec::new(),
@@ -2302,7 +2353,13 @@ mod reference {
             default_history_content: Vec::new(),
         };
         for &transition in transitions {
-            add_transition(doc, records, &doc.written[transition.index()], &mut entry);
+            add_transition(
+                doc,
+                records,
+                active,
+                &doc.written[transition.index()],
+                &mut entry,
+            );
         }
         // Document order is the order of the ids.
         entry.states_to_enter.sort();
@@ -2312,35 +2369,59 @@ mod reference {
     /// computeEntrySet of the one transition `written`, which need not be a
     /// written row of the document: its own initial transition is asked this
     /// way.
-    pub fn entry_set_of(doc: &Plain, records: &Records, written: &Written) -> EntrySet {
+    pub fn entry_set_of(
+        doc: &Plain,
+        records: &Records,
+        active: &[StateId],
+        written: &Written,
+    ) -> EntrySet {
         let mut entry = EntrySet {
             states_to_enter: Vec::new(),
             states_for_default_entry: Vec::new(),
             default_history_content: Vec::new(),
         };
-        add_transition(doc, records, written, &mut entry);
+        add_transition(doc, records, active, written, &mut entry);
         entry.states_to_enter.sort();
         entry
     }
 
-    /// One transition's part of computeEntrySet.
-    fn add_transition(doc: &Plain, records: &Records, written: &Written, entry: &mut EntrySet) {
-        for &target in &written.targets {
-            add_descendant_states_to_enter(doc, records, target, entry);
-        }
+    /// What a transition's exit set leaves active of a configuration that is
+    /// one path down the tree through its source: its domain and the
+    /// domain's ancestors, nothing for a domain of the `<scxml>` element.
+    pub fn domain_and_ancestors(doc: &Plain, records: &Records, written: &Written) -> Vec<StateId> {
         let effective = effective_target_states(doc, records, &written.targets);
-        if effective.is_empty() {
-            return;
+        let mut kept = Vec::new();
+        let mut current = transition_domain(doc, written.source, &effective, written.internal);
+        while let Some(state) = current {
+            kept.push(state);
+            current = doc.parent[state.index()];
         }
-        let domain = transition_domain(doc, written.source, &effective, written.internal);
-        for &state in &effective {
-            add_ancestor_states_to_enter(doc, records, Target::state(state), domain, entry);
+        kept.sort();
+        kept
+    }
+
+    /// One transition's part of computeEntrySet.
+    fn add_transition(
+        doc: &Plain,
+        records: &Records,
+        active: &[StateId],
+        written: &Written,
+        entry: &mut EntrySet,
+    ) {
+        for &target in &written.targets {
+            add_descendant_states_to_enter(doc, records, active, target, entry);
+        }
+        // docs/adr/0191, D2: the ancestors of each effective target that are
+        // not active, up to the `<scxml>` element.
+        for state in effective_target_states(doc, records, &written.targets) {
+            add_ancestor_states_to_enter(doc, records, active, Target::state(state), None, entry);
         }
     }
 
     fn add_descendant_states_to_enter(
         doc: &Plain,
         records: &Records,
+        active: &[StateId],
         target: Target,
         entry: &mut EntrySet,
     ) {
@@ -2354,6 +2435,7 @@ mod reference {
                             add_descendant_states_to_enter(
                                 doc,
                                 records,
+                                active,
                                 Target::state(state),
                                 entry,
                             );
@@ -2362,6 +2444,7 @@ mod reference {
                             add_ancestor_states_to_enter(
                                 doc,
                                 records,
+                                active,
                                 Target::state(state),
                                 Some(parent),
                                 entry,
@@ -2379,12 +2462,13 @@ mod reference {
                         }
                         let defaults = &doc.history_defaults[history.index()];
                         for &default in defaults {
-                            add_descendant_states_to_enter(doc, records, default, entry);
+                            add_descendant_states_to_enter(doc, records, active, default, entry);
                         }
                         for &default in defaults {
                             add_ancestor_states_to_enter(
                                 doc,
                                 records,
+                                active,
                                 default,
                                 Some(parent),
                                 entry,
@@ -2402,28 +2486,34 @@ mod reference {
                 add_once(&mut entry.states_for_default_entry, state);
                 let initial = &doc.initial[state.index()];
                 for &child in initial {
-                    add_descendant_states_to_enter(doc, records, child, entry);
+                    add_descendant_states_to_enter(doc, records, active, child, entry);
                 }
                 for &child in initial {
-                    add_ancestor_states_to_enter(doc, records, child, Some(state), entry);
+                    add_ancestor_states_to_enter(doc, records, active, child, Some(state), entry);
                 }
             }
-            StateKind::Parallel => add_region_defaults(doc, records, state, entry),
+            StateKind::Parallel => add_region_defaults(doc, records, active, state, entry),
             StateKind::Atomic | StateKind::Final => {}
         }
     }
 
+    /// addAncestorStatesToEnter, as docs/adr/0191 amends it: an active
+    /// ancestor is skipped, and its regions are not filled.
     fn add_ancestor_states_to_enter(
         doc: &Plain,
         records: &Records,
+        active: &[StateId],
         target: Target,
         ancestor: Option<StateId>,
         entry: &mut EntrySet,
     ) {
         for anc in proper_ancestors(doc, target, ancestor) {
+            if active.contains(&anc) {
+                continue;
+            }
             add_once(&mut entry.states_to_enter, anc);
             if doc.kind[anc.index()] == StateKind::Parallel {
-                add_region_defaults(doc, records, anc, entry);
+                add_region_defaults(doc, records, active, anc, entry);
             }
         }
     }
@@ -2452,6 +2542,7 @@ mod reference {
     fn add_region_defaults(
         doc: &Plain,
         records: &Records,
+        active: &[StateId],
         parallel: StateId,
         entry: &mut EntrySet,
     ) {
@@ -2461,7 +2552,7 @@ mod reference {
                 .iter()
                 .any(|&state| is_descendant(doc, state, child));
             if !taken {
-                add_descendant_states_to_enter(doc, records, Target::state(child), entry);
+                add_descendant_states_to_enter(doc, records, active, Target::state(child), entry);
             }
         }
     }
@@ -2867,6 +2958,26 @@ impl Lent {
     }
 }
 
+/// A configuration drawn for `doc` as exitStates leaves one: some states,
+/// each with every ancestor, in document order.
+fn upward_closed(doc: &Plain, rng: &mut Rng) -> Vec<StateId> {
+    let mut closed = Vec::new();
+    for state in 0..doc.parent.len() {
+        if !rng.chance(3) {
+            continue;
+        }
+        let mut current = Some(StateId(state as u16));
+        while let Some(held) = current {
+            if !closed.contains(&held) {
+                closed.push(held);
+            }
+            current = doc.parent[held.index()];
+        }
+    }
+    closed.sort();
+    closed
+}
+
 #[test]
 fn the_stack_walks_answer_as_the_recursion_they_replace_for_any_document() {
     let mut deepest_walk = 0;
@@ -2885,12 +2996,20 @@ fn the_stack_walks_answer_as_the_recursion_they_replace_for_any_document() {
             let first = TransitionId(2 * round);
             let second = TransitionId(2 * round + 1);
 
+            // The configuration exitStates leaves is every ancestor of a state
+            // it holds: the empty one as the machine starts, and one drawn.
+            let drawn = upward_closed(&doc.plain, &mut rng);
             // One transition, then two, so the walks also run one after another
             // over the stack the entry set lends them.
-            for transitions in [&[first][..], &[first, second][..]] {
+            for (transitions, active) in [
+                (&[first][..], &[][..]),
+                (&[first, second][..], &[][..]),
+                (&[first][..], &drawn[..]),
+                (&[first, second][..], &drawn[..]),
+            ] {
                 let (states_to_enter, mut states_for_default_entry, mut default_history_content) = {
-                    let entry =
-                        compute_entry_set(doc.tables, recorded.view(), transitions, lent.scratch());
+                    let store = recorded.with_configuration(active).view();
+                    let entry = compute_entry_set(doc.tables, store, transitions, lent.scratch());
                     (
                         entry.states_to_enter.as_ref().iter().collect::<Vec<_>>(),
                         entry
@@ -2902,11 +3021,11 @@ fn the_stack_walks_answer_as_the_recursion_they_replace_for_any_document() {
                     )
                 };
                 let mut expected =
-                    reference::compute_entry_set(&doc.plain, &doc.records, transitions);
+                    reference::compute_entry_set(&doc.plain, &doc.records, transitions, active);
                 assert_eq!(
                     states_to_enter,
                     expected.states_to_enter,
-                    "seed {seed}: states to enter, for {:?}",
+                    "seed {seed}: states to enter, for {:?} over {active:?}",
                     doc.written(transitions)
                 );
                 states_for_default_entry.sort();
@@ -2914,7 +3033,7 @@ fn the_stack_walks_answer_as_the_recursion_they_replace_for_any_document() {
                 assert_eq!(
                     states_for_default_entry,
                     expected.states_for_default_entry,
-                    "seed {seed}: states entered by default, for {:?}",
+                    "seed {seed}: states entered by default, for {:?} over {active:?}",
                     doc.written(transitions)
                 );
                 // Keyed by parent, a later history replacing an earlier one's, so
@@ -3374,7 +3493,14 @@ fn the_row_walk_takes_every_microstep_as_the_general_walk_does_for_any_document_
             // is still active; the entries its entry set, in document order.
             let mut exits = reference::exit_set(&doc, &[], transition, &before);
             exits.reverse();
-            let entry = reference::compute_entry_set(&doc, &[], &[transition]);
+            let after_exit: Vec<StateId> = before
+                .iter()
+                .copied()
+                .filter(|state| !exits.contains(state))
+                .collect();
+            // docs/adr/0191: the entry set holds no state the configuration
+            // exitStates left does, so every state of it is entered.
+            let entry = reference::compute_entry_set(&doc, &[], &[transition], &after_exit);
             let mut expected: Vec<String> = exits
                 .iter()
                 .map(|state| format!("exit {} (active true)", state.0))
@@ -3382,16 +3508,9 @@ fn the_row_walk_takes_every_microstep_as_the_general_walk_does_for_any_document_
             if written.has_content {
                 expected.push(format!("content {}", transition.0));
             }
-            let after_exit: Vec<StateId> = before
-                .iter()
-                .copied()
-                .filter(|state| !exits.contains(state))
-                .collect();
             for state in &entry.states_to_enter {
-                if !after_exit.contains(state) {
-                    let default = entry.states_for_default_entry.contains(state);
-                    expected.push(format!("enter {} (default {default})", state.0));
-                }
+                let default = entry.states_for_default_entry.contains(state);
+                expected.push(format!("enter {} (default {default})", state.0));
             }
             assert_eq!(by_rows.log[logged..], expected[..], "{}", at());
 

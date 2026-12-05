@@ -39,7 +39,7 @@ use sce_rust_runtime::helpers::microstep::{
     compute_entry_set, compute_exit_set, ExitScope, Scratch, WalkStep,
 };
 use sce_rust_runtime::helpers::run_store::RunStoreRef;
-use sce_rust_runtime::helpers::state_set::Word;
+use sce_rust_runtime::helpers::state_set::{StateSet, Word};
 use sce_rust_runtime::helpers::tables as rt;
 use sce_rust_runtime::{state_scratch, state_words};
 
@@ -423,8 +423,8 @@ fn holds(name: &str, model: &SCXMLModel, tables: &DocumentTables) {
 fn paths_hold(name: &str, tables: &DocumentTables, paths: &[Vec<PathStep>]) {
     let general = runtime_tables::general(tables, None, 0);
     let states = tables.states.len();
-    // No `<history>`, so no record; the sets the procedures compute read none
-    // of the configuration.
+    // No `<history>`, so no record; computeExitSet reads none of the
+    // configuration.
     let configuration: Vec<Word> = vec![0; state_words(states)];
     let store = RunStoreRef::new(&configuration, &[], &[]);
     let mut sets: Vec<Word> = vec![0; state_scratch(states)];
@@ -442,10 +442,32 @@ fn paths_hold(name: &str, tables: &DocumentTables, paths: &[Vec<PathStep>]) {
             continue;
         }
         let transition = rt::TransitionId(index as u16);
+        let scope = compute_exit_set(
+            &general,
+            store,
+            transition,
+            Scratch {
+                sets: &mut sets,
+                walk: &mut walk,
+                history_defaults: &mut defaults,
+            },
+        );
+        // docs/adr/0191: computeEntrySet reads the configuration exitStates
+        // left, which of a configuration that is one path through the source
+        // is the domain and its ancestors.
+        let mut kept: Vec<Word> = vec![0; state_words(states)];
+        if let ExitScope::Below(domain) = scope {
+            let mut left = StateSet::new(&mut kept);
+            let mut current = Some(domain.0);
+            while let Some(state) = current {
+                left.insert(rt::StateId(state));
+                current = tables.states[usize::from(state)].parent;
+            }
+        }
         let computed: Vec<PathStep> = {
             let entry = compute_entry_set(
                 &general,
-                store,
+                RunStoreRef::new(&kept, &[], &[]),
                 &[transition],
                 Scratch {
                     sets: &mut sets,
@@ -466,16 +488,6 @@ fn paths_hold(name: &str, tables: &DocumentTables, paths: &[Vec<PathStep>]) {
         assert_eq!(
             &computed, path,
             "{name}: transition {index}: the entry path is computeEntrySet's"
-        );
-        let scope = compute_exit_set(
-            &general,
-            store,
-            transition,
-            Scratch {
-                sets: &mut sets,
-                walk: &mut walk,
-                history_defaults: &mut defaults,
-            },
         );
         let expected = match path.first() {
             None => ExitScope::Nothing,

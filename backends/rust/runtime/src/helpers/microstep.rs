@@ -1500,10 +1500,12 @@ impl EntrySet<'_> {
     }
 }
 
-/// Appendix D's computeEntrySet.
+/// Appendix D's computeEntrySet, as docs/adr/0191 amends it.
 ///
 /// `transitions` are the microstep's, in the order they were selected; a
-/// transition without targets enters nothing. Returns the entry set.
+/// transition without targets enters nothing. `store`'s configuration is
+/// the one enterStates reads: the microstep's exit set gone, empty as the
+/// machine starts. Returns the entry set.
 ///
 /// §scxml-D-enterStates enters the set in entryOrder — ancestors before
 /// descendants, document order between the rest, which is exactly document
@@ -1556,14 +1558,12 @@ fn add_transition_to_entry_set(
     effective: &mut StateSet<'_>,
     entry: &mut EntrySet<'_>,
 ) {
-    let row = tables.transition(transition);
     let targets = tables.targets(transition);
     // §scxml-D-computeEntrySet: first every target with its default
-    // descendants, then the ancestors that are entered inside the domain —
-    // ancestors outside it were never exited. The order matters for a
-    // target SET: the regions of a `<parallel>` that another target already
-    // descends into must be seen as taken before the ancestor walk fills
-    // the rest with defaults.
+    // descendants, then the ancestors that are not active. The order matters
+    // for a target SET: the regions of a `<parallel>` that another target
+    // already descends into must be seen as taken before the ancestor walk
+    // fills the rest with defaults.
     for &target in targets {
         walk_entry(tables, store, WalkStep::Descendants(target), stack, entry);
     }
@@ -1573,7 +1573,10 @@ fn add_transition_to_entry_set(
         return;
     };
     entry.last_target = Some(first);
-    let domain = transition_domain(tables, row.source(), effective.as_ref(), row.internal());
+    // docs/adr/0191, D2: the ancestors not active, up to the `<scxml>` element,
+    // are those below the domain exitStates exited below; the domain computed
+    // again here would read a history exitStates has just recorded.
+    //
     // Every effective target's own subtree went in with the descendants above,
     // so which ancestor walk runs first changes nothing: a region one of them
     // lies in is already taken. They are walked in document order.
@@ -1581,7 +1584,7 @@ fn add_transition_to_entry_set(
         walk_entry(
             tables,
             store,
-            WalkStep::Ancestors(Target::state(state), domain),
+            WalkStep::Ancestors(Target::state(state), None),
             stack,
             entry,
         );
@@ -1715,6 +1718,13 @@ fn walk_entry(
                 first_proper_ancestor(tables, target, stop)
                     .map(|first| WalkStep::AncestorsFrom { from: first, stop }),
             ),
+            // docs/adr/0191, D2: an active state is no state to enter, nor a
+            // `<parallel>` whose regions to fill again. Every ancestor of an
+            // active state is active too (what exitStates exits is every
+            // active descendant of a state), so the walk up ends at the first.
+            WalkStep::AncestorsFrom { from, .. } if store.configuration().contains(from) => {
+                (None, None)
+            }
             WalkStep::AncestorsFrom { from, stop } => {
                 // §scxml-D-addAncestorStatesToEnter: an ancestor is entered
                 // WITHOUT its default initial state — the set already holds the
