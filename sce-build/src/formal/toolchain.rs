@@ -656,7 +656,25 @@ pub fn admitted_cbmc(pin: &CbmcPin) -> Result<PathBuf, FormalError> {
 /// there, so the modules both tools read are the one release's
 /// (docs/adr/0146, D3).
 pub fn admitted_apalache_modules(pin: &ApalachePin) -> Result<PathBuf, FormalError> {
-    let place = apalache_place(pin)?;
+    apalache_modules_in(&apalache_place(pin)?)
+}
+
+/// The directory of the standard modules of the Apalache unpacked at `place`
+/// ([`admitted_apalache_modules`]), or why there is none to read: no
+/// Apalache installed there, which `formal install` puts there, or a release
+/// installed without every module of [`APALACHE_LIBRARY`], which an earlier
+/// installer left so and the installer refuses to put a tool over.
+fn apalache_modules_in(place: &Path) -> Result<PathBuf, FormalError> {
+    if !place.is_dir() {
+        return Err(unavailable(
+            "Apalache's standard modules",
+            format!(
+                "no Apalache is installed at {}, whose standard modules a model that extends \
+                 them is read with: run sce-codegen formal install",
+                place.display()
+            ),
+        ));
+    }
     let modules = place.join(APALACHE_MODULES);
     let missing = missing_library(&modules);
     if !missing.is_empty() {
@@ -915,6 +933,39 @@ mod tests {
         assert_eq!(missing_library(modules), ["Variants.tla"]);
         std::fs::write(modules.join("Variants.tla"), "").expect("a module");
         assert_eq!(missing_library(modules), Vec::<String>::new());
+    }
+
+    /// Turns red if a place where no Apalache is installed is told to be
+    /// removed, a place that holds a release without the library is not, or
+    /// the directory of a release with the whole library is not found.
+    #[test]
+    fn an_apalache_not_installed_is_to_be_installed_and_not_removed() {
+        let dir = super::super::WorkDir::new("apalache-place").expect("a directory");
+        let place = dir.path().join("0.63.0");
+        let refusal = |error: FormalError| match error {
+            FormalError::ToolUnavailable { tool, detail } => (tool, detail),
+            other => panic!("{other:?}"),
+        };
+        let (tool, absent) = refusal(apalache_modules_in(&place).expect_err("none installed"));
+        assert_eq!(tool, "Apalache's standard modules");
+        assert!(
+            absent.contains(&format!("no Apalache is installed at {}", place.display()))
+                && absent.ends_with("run sce-codegen formal install"),
+            "{absent}"
+        );
+        assert!(!absent.contains("remove"), "{absent}");
+        let modules = place.join(APALACHE_MODULES);
+        std::fs::create_dir_all(&modules).expect("a directory");
+        let (_, partial) = refusal(apalache_modules_in(&place).expect_err("no library"));
+        assert!(
+            partial.contains("no Apalache.tla or Variants.tla in")
+                && partial.contains(&format!("remove {} and", place.display())),
+            "{partial}"
+        );
+        for name in APALACHE_LIBRARY {
+            std::fs::write(modules.join(format!("{name}.tla")), "").expect("a module");
+        }
+        assert_eq!(apalache_modules_in(&place).expect("the modules"), modules);
     }
 
     #[test]
