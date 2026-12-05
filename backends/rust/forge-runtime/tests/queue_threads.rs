@@ -28,11 +28,15 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use sce_forge_runtime::queue::locked::LockedRing;
-use sce_forge_runtime::queue::ring::{Closable, ClosablePop, ClosablePush, EvictOldest, Evicted};
+use sce_forge_runtime::queue::ring::{
+    Closable, ClosablePop, ClosablePush, EvictOldest, Evicted, Open, Refuse,
+};
 use sce_forge_runtime::queue::scq::Scq;
 use sce_forge_runtime::queue::spsc::Spsc;
+use sce_forge_runtime::queue::wait::{EventCount, TimedOut};
 use sce_forge_runtime::queue::PushError;
 
 /// How many values each producer pushes.
@@ -627,5 +631,109 @@ fn a_locked_ring_that_evicts_gives_every_value_exactly_one_owner() {
         owners,
         (0..total).collect::<Vec<_>>(),
         "every value pushed has exactly one owner"
+    );
+}
+
+/// Producers that wait for room and a consumer that waits for values, each
+/// side through its own `EventCount` (ADR 0157 D3, "Waiting"): every value is
+/// delivered once, and no party waits for ever, which a lost wake-up would
+/// make it do.
+#[test]
+fn parties_that_keep_the_waiting_order_deliver_every_value() {
+    const PRODUCERS: u64 = 2;
+    let queue = LockedRing::<u64, 2, Refuse, Open>::new();
+    let (arrived, room) = (EventCount::new(), EventCount::new());
+    let (queue, arrived, room) = (&queue, &arrived, &room);
+    let total = PRODUCERS * PER_PRODUCER;
+    let mut popped: Vec<u64> = thread::scope(|scope| {
+        for who in 0..PRODUCERS {
+            scope.spawn(move || {
+                for k in 0..PER_PRODUCER {
+                    let mut value = Some(who * PER_PRODUCER + k);
+                    room.wait_for(|| {
+                        let pushed = value.take().expect("a refused push hands its value back");
+                        match queue.try_push(pushed) {
+                            Ok(()) => Some(()),
+                            Err(back) => {
+                                value = Some(back.into_inner());
+                                None
+                            }
+                        }
+                    });
+                    arrived.notify_one();
+                }
+            });
+        }
+        let consumer = scope.spawn(move || {
+            (0..total)
+                .map(|_| {
+                    let value = arrived.wait_for(|| queue.try_pop());
+                    room.notify_one();
+                    value
+                })
+                .collect::<Vec<u64>>()
+        });
+        consumer.join().unwrap()
+    });
+    popped.sort_unstable();
+    assert_eq!(
+        popped,
+        (0..total).collect::<Vec<_>>(),
+        "every value pushed is popped once"
+    );
+}
+
+/// Consumers waiting on an empty closable queue, and a close followed by a
+/// notification of every waiter: each wait ends with `Closed`.
+#[test]
+fn a_close_wakes_every_consumer_that_waits() {
+    let queue = LockedRing::<u64, 2, Refuse, Closable>::new();
+    let arrived = EventCount::new();
+    let (queue, arrived) = (&queue, &arrived);
+    thread::scope(|scope| {
+        let waiters: Vec<_> = (0..3)
+            .map(|_| {
+                scope.spawn(move || {
+                    arrived.wait_for(|| match queue.try_pop() {
+                        ClosablePop::Popped(value) => Some(Some(value)),
+                        ClosablePop::Empty => None,
+                        ClosablePop::Closed => Some(None),
+                    })
+                })
+            })
+            .collect();
+        queue.close();
+        arrived.notify_all();
+        for waiter in waiters {
+            assert_eq!(
+                waiter.join().unwrap(),
+                None,
+                "nothing was pushed, so each wait ends at the close"
+            );
+        }
+    });
+}
+
+/// A wait with a deadline on a queue that never answers ends at the deadline
+/// with `TimedOut`; one on a queue that answers ends with the answer, the
+/// deadline unread.
+#[test]
+fn a_wait_with_a_deadline_answers_timed_out_when_nothing_arrives() {
+    let queue = LockedRing::<u64, 1, Refuse, Open>::new();
+    let arrived = EventCount::new();
+    let deadline = Instant::now() + Duration::from_millis(20);
+    assert_eq!(
+        arrived.wait_for_until(deadline, || queue.try_pop()),
+        Err(TimedOut)
+    );
+    assert!(
+        Instant::now() >= deadline,
+        "a wait that timed out lasted until its deadline"
+    );
+    assert!(queue.try_push(5).is_ok());
+    assert_eq!(
+        arrived.wait_for_until(deadline, || queue.try_pop()),
+        Ok(5),
+        "a queue that answers ends the wait whatever the deadline"
     );
 }

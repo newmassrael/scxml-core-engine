@@ -49,6 +49,10 @@
 //! - [`sequential`] — the `bounded` row of an `owner` queue (ADR 0157 D3): the
 //!   ring in one context, wait-free on both sides with no atomic access, and
 //!   not `Sync`, so the compiler keeps it in that context.
+//! - `wait` — the order a party that waits for a queue keeps with it (ADR
+//!   0157 D3, "Waiting"): an `EventCount` per side, registered, tried
+//!   again and then waited on, so that no wake-up is lost. Present under the
+//!   `std` feature, whose condition variable a wait parks on.
 //!
 //! A module that needs a read-modify-write atomic the target lacks is absent
 //! there, as [`scq`] is without 64-bit atomics, and a build for the target
@@ -78,6 +82,8 @@ pub mod ring;
 pub mod scq;
 pub mod sequential;
 pub mod spsc;
+#[cfg(any(loom, feature = "std"))]
+pub mod wait;
 
 // Visible to the crate so the broadcast log (ADR 0062) is written against the
 // same atomics and cells, and so the same `--cfg loom` swap reaches it.

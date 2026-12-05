@@ -134,6 +134,12 @@ name = "loom_queue_locked"
 path = "tests/loom_queue_locked.rs"
 test = false
 
+# The waiting order's models (docs/adr/0157, D3 "Waiting"), run the same way.
+[[test]]
+name = "loom_queue_wait"
+path = "tests/loom_queue_wait.rs"
+test = false
+
 [[test]]
 name = "loom_queue_lscq"
 path = "tests/loom_queue_lscq.rs"
