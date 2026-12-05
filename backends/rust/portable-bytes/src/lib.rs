@@ -56,6 +56,10 @@ extern crate alloc;
 
 pub mod compare;
 pub mod map;
+// The one generational index of SCE: the name a slot of a map a host lends,
+// of a buffer pool, of a link table or of a door's table crosses an interface
+// by (docs/adr/0154, D2, and docs/adr/0111, D4, as amended 2026-12-05).
+pub mod slot_index;
 // The stated layouts of the storages of a list, a byte string and a text, and
 // the operations that write them, generic over nothing but the element's
 // layout (docs/adr/0180, D2).
@@ -77,6 +81,7 @@ pub use map::{
     LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey, MapSeed, MapSeeds,
     MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
 };
+pub use slot_index::SlotIndex;
 
 pub use list_storage::Drain;
 use list_storage::ElementStore;

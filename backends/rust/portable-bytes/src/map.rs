@@ -50,13 +50,16 @@
 //! written once, over what any storage gives it.
 //!
 //! An entry stays in the slot a put took for it until a remove takes it out.
-//! In [`Lent`] and [`LentIndexed`] storage each slot keeps a generation,
-//! which moves each time the slot is freed, and a host reads the slot of an
-//! entry as a [`MapSlot`], its number below the map's limit and its
+//! In [`Lent`] and [`LentIndexed`] storage each slot keeps a 64-bit
+//! generation, which moves each time the slot is freed, and a host reads the
+//! slot of an entry as a [`MapSlot`], SCE's one generational index
+//! ([`crate::SlotIndex`]): its number below the map's limit and its
 //! generation, so a number kept for an entry that was removed finds nothing
-//! once another entry takes the slot (docs/adr/0154, D2). Every other storage
-//! keeps no generation and names no slot, and its slots are as large as they
-//! would be without it.
+//! once another entry takes the slot (docs/adr/0154, D2). A slot whose
+//! generation would reach [`crate::SlotIndex::RETIRED`] is retired, never
+//! taken again, so that holds with no exception. Every other storage keeps no
+//! generation and names no slot, and its slots are as large as they would be
+//! without it.
 //!
 //! A link between slots and a cell of the index name a slot by its number and
 //! one, so the link to no slot and the cell of no key are both 0. A map built
@@ -73,6 +76,7 @@
 //! pointer, which is not zero.
 
 use crate::list_storage::{ElementStore as _, InlineElements};
+use crate::SlotIndex;
 use crate::{BoundedList, SceString};
 use core::marker::PhantomData;
 use storage::{Generation as _, KeyIndex, Lookup, Slot, SlotStore};
@@ -582,7 +586,7 @@ pub trait MapStorage: storage::Sealed {
     /// host lends a run to one map.
     type Owned: MapStorage<Stamp = Self::Stamp>;
     /// What each slot keeps of how many times it was freed (docs/adr/0154,
-    /// D2): `u32` where the map names its slots to its host as [`MapSlot`]s,
+    /// D2): `u64` where the map names its slots to its host as [`MapSlot`]s,
     /// in [`Lent`] and [`LentIndexed`] storage, and `()` in every other, whose
     /// slots and positions ([`MapCursor`]) are then as large as they would be
     /// with no generation.
@@ -718,10 +722,10 @@ impl storage::Sealed for Lent<'_> {}
 
 impl<'a> MapStorage for Lent<'a> {
     type Stamp = ();
-    type Slots<K, V, const N: usize> = storage::LentSlots<'a, K, V, (), u32>;
+    type Slots<K, V, const N: usize> = storage::LentSlots<'a, K, V, (), u64>;
     type Cells<const N: usize> = storage::Scan;
     type Owned = Linear;
-    type Generation = u32;
+    type Generation = u64;
 
     /// Each slot taken copied into the value, at its number, without its
     /// generation, which a copy, naming no slot, does not keep.
@@ -757,10 +761,10 @@ impl storage::Sealed for LentIndexed<'_> {}
 
 impl<'a> MapStorage for LentIndexed<'a> {
     type Stamp = u64;
-    type Slots<K, V, const N: usize> = storage::LentSlots<'a, K, V, u64, u32>;
+    type Slots<K, V, const N: usize> = storage::LentSlots<'a, K, V, u64, u64>;
     type Cells<const N: usize> = storage::Hashed<storage::LentCells<'a>>;
     type Owned = Inline;
-    type Generation = u32;
+    type Generation = u64;
 
     /// Each slot taken copied into the value, at its number, without its
     /// generation, and the index built again at twice the bound from the
@@ -791,7 +795,7 @@ impl<'a> MapStorage for LentIndexed<'a> {
 /// it holds only through the map while the map lives; a map dropped drops the
 /// entries it left in the run.
 #[repr(transparent)]
-pub struct LentSlot<K, V>(Slot<K, V, (), u32>);
+pub struct LentSlot<K, V>(Slot<K, V, (), u64>);
 
 impl<K, V> LentSlot<K, V> {
     /// A slot that holds no entry, which a host fills the run it lends with.
@@ -814,7 +818,7 @@ impl<K, V> LentSlot<K, V> {
 /// host lends, as [`LentSlot`] is in [`Lent`] storage, with the hash of its
 /// key, which a rebuild of the index reads instead of hashing again.
 #[repr(transparent)]
-pub struct LentIndexedSlot<K, V>(Slot<K, V, u64, u32>);
+pub struct LentIndexedSlot<K, V>(Slot<K, V, u64, u64>);
 
 impl<K, V> LentIndexedSlot<K, V> {
     /// A slot that holds no entry, which a host fills the run it lends with.
@@ -966,7 +970,7 @@ mod storage {
     }
 
     /// What a slot keeps of how many times it was freed (docs/adr/0154, D2):
-    /// `u32` in a storage whose map names its slots to its host
+    /// `u64` in a storage whose map names its slots to its host
     /// ([`super::Lent`], [`super::LentIndexed`]), moved each time the slot is
     /// freed and 0 for one never freed, so a map built empty in a const context
     /// is still all zero bytes; and `()` in every other, which costs a slot and
@@ -980,19 +984,33 @@ mod storage {
         const KEPT: bool;
         /// The generation of the slot once it is freed.
         fn moved(self) -> Self;
+        /// Whether a slot of this generation is retired: never taken again,
+        /// and counted as taken toward the map's limit (docs/adr/0154, D2 as
+        /// amended on acceptance). Never, for a slot that keeps no
+        /// generation, since no host names it.
+        fn retired(self) -> bool;
     }
 
     impl Generation for () {
         const FIRST: Self = ();
         const KEPT: bool = false;
         fn moved(self) -> Self {}
+        fn retired(self) -> bool {
+            false
+        }
     }
 
-    impl Generation for u32 {
+    /// SCE's one rule for a generation ([`crate::SlotIndex`]): the next one
+    /// at each free, and a slot whose generation reaches
+    /// [`crate::SlotIndex::RETIRED`] retired.
+    impl Generation for u64 {
         const FIRST: Self = 0;
         const KEPT: bool = true;
         fn moved(self) -> Self {
-            self.wrapping_add(1)
+            crate::SlotIndex::next_generation(self)
+        }
+        fn retired(self) -> bool {
+            crate::SlotIndex::is_retired(self)
         }
     }
 
@@ -1624,12 +1642,12 @@ mod storage {
     /// `Self` is `#[repr(transparent)]` over `T`.
     pub unsafe trait LaidOutAs<T> {}
 
-    // SAFETY: `LentSlot<K, V>` is `#[repr(transparent)]` over `Slot<K, V, (), u32>`.
-    unsafe impl<K, V> LaidOutAs<Slot<K, V, (), u32>> for super::LentSlot<K, V> {}
+    // SAFETY: `LentSlot<K, V>` is `#[repr(transparent)]` over `Slot<K, V, (), u64>`.
+    unsafe impl<K, V> LaidOutAs<Slot<K, V, (), u64>> for super::LentSlot<K, V> {}
 
     // SAFETY: `LentIndexedSlot<K, V>` is `#[repr(transparent)]` over
-    // `Slot<K, V, u64, u32>`.
-    unsafe impl<K, V> LaidOutAs<Slot<K, V, u64, u32>> for super::LentIndexedSlot<K, V> {}
+    // `Slot<K, V, u64, u64>`.
+    unsafe impl<K, V> LaidOutAs<Slot<K, V, u64, u64>> for super::LentIndexedSlot<K, V> {}
 
     // SAFETY: `LentCell` is `#[repr(transparent)]` over `u32`.
     unsafe impl LaidOutAs<u32> for super::LentCell {}
@@ -1786,30 +1804,25 @@ pub enum RemoveOutcome {
 }
 
 /// The slot an entry of a map in [`Lent`] or [`LentIndexed`] storage is held
-/// in (docs/adr/0154, D2): its number, from 0 and
-/// below the map's limit ([`BoundedMap::limit`]), and the generation of the
-/// slot, which moves each time the slot is freed. An entry keeps its slot from
-/// the put that inserts it to the remove that takes it out (no operation of
-/// the map moves an entry, docs/adr/0108, D8), so a host may index a table of
-/// its own by the number; the generation tells a number kept for an entry that
-/// was removed from the entry that took the slot after it, which
-/// [`BoundedMap::at_slot`] does not answer for it. Laid out as two `uint32`s,
-/// the number first, as a pool's slot index is (docs/adr/0111, D4).
+/// in (docs/adr/0154, D2): SCE's one generational index, [`SlotIndex`], its
+/// number (`slot`) from 0 and below the map's limit ([`BoundedMap::limit`]),
+/// and the generation of the slot, which moves each time the slot is freed. An
+/// entry keeps its slot from the put that inserts it to the remove that takes
+/// it out (no operation of the map moves an entry, docs/adr/0108, D8), so a
+/// host may index a table of its own by the number; the generation tells a
+/// number kept for an entry that was removed from the entry that took the slot
+/// after it, which [`BoundedMap::at_slot`] does not answer for it. The name a
+/// pool's slot, a link and a door's handle cross an interface by is the same
+/// type (docs/adr/0111, D4, as amended 2026-12-05).
 ///
 /// A number names a slot of the map that answered it. A copy of the map
 /// ([`BoundedMap::to_owned_storage`]) holds each entry at the same number, in
 /// storage that keeps no generation and names no slot; a map built again from
-/// a saved form holds them at slots of its own. A generation counts a slot's
-/// frees modulo 2^32, so a number kept across 2^32 frees of its slot is read
-/// as current again.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MapSlot {
-    /// The slot's number, from 0.
-    pub index: u32,
-    /// How many times the slot was freed before the entry was put in it.
-    pub generation: u32,
-}
+/// a saved form holds them at slots of its own. A generation is 64 bits, and a
+/// slot whose generation would reach [`SlotIndex::RETIRED`] is retired, never
+/// taken again and counted as taken toward the map's limit, so no slot is named
+/// twice by one generation (docs/adr/0154, D2 as amended on acceptance).
+pub type MapSlot = SlotIndex;
 
 /// A position in a map's order, which a walk of the map steps through
 /// ([`BoundedMap::first`], [`BoundedMap::next_after`]) and reads the entry at
@@ -1820,7 +1833,7 @@ pub struct MapSlot {
 ///
 /// `G` is the generation its map's slots keep (`MapStorage::Generation`):
 /// `()` in every storage but the two a host lends, so a position is one
-/// `u32`, and `u32` in those, where a position read before its slot was
+/// `u32`, and `u64` in those, where a position read before its slot was
 /// freed and taken again names no entry and answers its [`MapSlot`]
 /// (docs/adr/0154, D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1831,13 +1844,10 @@ pub struct MapCursor<G = ()> {
     generation: G,
 }
 
-impl MapCursor<u32> {
+impl MapCursor<u64> {
     /// The slot of the entry at this position (docs/adr/0154, D2).
     pub fn slot(self) -> MapSlot {
-        MapSlot {
-            index: self.link - 1,
-            generation: self.generation,
-        }
+        SlotIndex::new(self.link - 1, self.generation)
     }
 }
 
@@ -2010,7 +2020,8 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
     /// keep a generation ([`Lent`], [`LentIndexed`]) every slot it took is
     /// freed, so a [`MapSlot`] read for an entry it held names no entry
     /// (docs/adr/0154, D2), and the puts after it take the slots from the
-    /// first; in every other its slots are given back.
+    /// first, but a slot retired, which no put takes again; in every other its
+    /// slots are given back.
     pub fn clear(&mut self) {
         let mut free = NIL;
         if <S::Generation as storage::Generation>::KEPT {
@@ -2019,8 +2030,12 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
                     slot.generation = slot.generation.moved();
                 }
                 slot.prev = NIL;
-                slot.next = free;
-                free = link_to(number);
+                if slot.generation.retired() {
+                    slot.next = NIL;
+                } else {
+                    slot.next = free;
+                    free = link_to(number);
+                }
             }
         } else {
             self.slots.give_back();
@@ -2130,8 +2145,8 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
 
     /// Take a slot for an entry, from the free list or past the slots taken so
     /// far, link it last, and give the link to it. `None` when no slot is
-    /// left, which a map that holds fewer than its limit always has. A freed
-    /// slot keeps its generation.
+    /// left, which a map that holds fewer than its limit has but where a slot
+    /// was retired (docs/adr/0154, D2). A freed slot keeps its generation.
     fn store(&mut self, key: K, value: V, stamp: S::Stamp) -> Option<u32> {
         let tail = self.tail;
         let at = if self.free != NIL {
@@ -2169,7 +2184,9 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
     }
 
     /// Take the slot `at` out of the map's order and put it on the free list,
-    /// its entry dropped and its generation moved on (docs/adr/0154, D2).
+    /// its entry dropped and its generation moved on (docs/adr/0154, D2); a
+    /// slot whose generation reaches the retired one goes on no list, never
+    /// taken again.
     fn release(&mut self, at: u32) {
         let (prev, next) = (self.slot(at).prev, self.slot(at).next);
         if prev == NIL {
@@ -2187,8 +2204,12 @@ impl<K, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
         slot.entry = None;
         slot.generation = slot.generation.moved();
         slot.prev = NIL;
-        slot.next = free;
-        self.free = at;
+        if slot.generation.retired() {
+            slot.next = NIL;
+        } else {
+            slot.next = free;
+            self.free = at;
+        }
     }
 }
 
@@ -2368,13 +2389,13 @@ impl<K: MapKey, V, const N: usize, S: MapStorage> BoundedMap<K, V, N, S> {
 /// The slots of a map in storage whose slots keep a generation, [`Lent`] and
 /// [`LentIndexed`] (docs/adr/0154, D2): what a host reads of where each entry
 /// is held. A storage that keeps none names no slot, and costs nothing for it.
-impl<K, V, const N: usize, S: MapStorage<Generation = u32>> BoundedMap<K, V, N, S> {
+impl<K, V, const N: usize, S: MapStorage<Generation = u64>> BoundedMap<K, V, N, S> {
     /// The entry held in `slot`, or `None` where the slot holds none, where
     /// it holds an entry put after the one `slot` was read for (its
     /// generation has moved since), or where the number names no slot the map
     /// took.
     pub fn at_slot(&self, slot: MapSlot) -> Option<(&K, &V)> {
-        let held = self.slots.taken().get(slot.index as usize)?;
+        let held = self.slots.taken().get(slot.slot as usize)?;
         if held.generation != slot.generation {
             return None;
         }
@@ -2383,14 +2404,11 @@ impl<K, V, const N: usize, S: MapStorage<Generation = u32>> BoundedMap<K, V, N, 
 
     /// The [`MapSlot`] of the slot `at` links to.
     fn map_slot(&self, at: u32) -> MapSlot {
-        MapSlot {
-            index: at - 1,
-            generation: self.slot(at).generation,
-        }
+        SlotIndex::new(at - 1, self.slot(at).generation)
     }
 }
 
-impl<K: MapKey, V, const N: usize, S: MapStorage<Generation = u32>> BoundedMap<K, V, N, S> {
+impl<K: MapKey, V, const N: usize, S: MapStorage<Generation = u64>> BoundedMap<K, V, N, S> {
     /// [`Self::put`], answering beside its outcome the slot the key's entry is
     /// held in after it (docs/adr/0154, D2): the slot it was put in, or the
     /// one it stands in where its value was replaced; `None` with
@@ -2764,7 +2782,7 @@ impl<K: MapKey, const N: usize, S: MapStorage> BoundedSet<K, N, S> {
 
 /// The slots of a set in storage whose slots keep a generation, as a map's
 /// (docs/adr/0154, D2).
-impl<K, const N: usize, S: MapStorage<Generation = u32>> BoundedSet<K, N, S> {
+impl<K, const N: usize, S: MapStorage<Generation = u64>> BoundedSet<K, N, S> {
     /// The key held in `slot`, or `None` where the slot holds none or a key
     /// put after the one `slot` was read for ([`BoundedMap::at_slot`]).
     pub fn at_slot(&self, slot: MapSlot) -> Option<&K> {
@@ -2772,7 +2790,7 @@ impl<K, const N: usize, S: MapStorage<Generation = u32>> BoundedSet<K, N, S> {
     }
 }
 
-impl<K: MapKey, const N: usize, S: MapStorage<Generation = u32>> BoundedSet<K, N, S> {
+impl<K: MapKey, const N: usize, S: MapStorage<Generation = u64>> BoundedSet<K, N, S> {
     /// [`Self::put`], answering beside its outcome the slot the key is held in
     /// after it ([`BoundedMap::put_slot`]).
     pub fn put_slot(&mut self, key: K) -> (PutOutcome, Option<MapSlot>) {
@@ -4438,13 +4456,13 @@ mod tests {
 
     /// The puts of `a_lent_map_holds_as_many_entries_as_it_was_lent` on `map`,
     /// empty, bounded by 8 and lent 3 slots.
-    fn holds_its_limit<S: MapStorage<Generation = u32>>(mut map: BoundedMap<u32, u32, 8, S>) {
+    fn holds_its_limit<S: MapStorage<Generation = u64>>(mut map: BoundedMap<u32, u32, 8, S>) {
         assert_eq!(map.limit(), 3);
         assert_eq!(BoundedMap::<u32, u32, 8, S>::CAPACITY, 8);
         for key in 0..3u32 {
             let (outcome, slot) = map.put_slot(key, key * 10);
             assert_eq!(outcome, PutOutcome::Inserted);
-            assert_eq!(slot.map(|slot| slot.index), Some(key));
+            assert_eq!(slot.map(|slot| slot.slot), Some(key));
         }
         assert_eq!(map.put_slot(9, 90), (PutOutcome::Full, None));
         assert!(map
@@ -4455,7 +4473,7 @@ mod tests {
         assert_eq!(map.remove(&0u32), RemoveOutcome::Removed);
         let (outcome, slot) = map.put_slot(9, 90);
         assert_eq!(outcome, PutOutcome::Inserted);
-        assert_eq!(slot.map(|slot| slot.index), Some(0));
+        assert_eq!(slot.map(|slot| slot.slot), Some(0));
         assert_eq!(map.put(10, 100), PutOutcome::Full);
         assert!(map
             .iter()
@@ -4463,7 +4481,7 @@ mod tests {
             .eq([(1, 11), (2, 20), (9, 90)]));
         for key in [1u32, 2, 9] {
             let slot = map.slot_of(&key).expect("held");
-            assert!((slot.index as usize) < map.limit(), "key {key}");
+            assert!((slot.slot as usize) < map.limit(), "key {key}");
         }
         assert_eq!(map.get(&10u32), None);
     }
@@ -4507,19 +4525,13 @@ mod tests {
 
     /// The operations of `a_map_lent_no_slot_borrows_no_byte_and_holds_nothing`
     /// on `map`, lent no slot.
-    fn holds_nothing<S: MapStorage<Generation = u32>>(map: &mut BoundedMap<u64, u64, 4096, S>) {
+    fn holds_nothing<S: MapStorage<Generation = u64>>(map: &mut BoundedMap<u64, u64, 4096, S>) {
         assert_eq!(map.limit(), 0);
         assert_eq!(map.put_slot(1, 1), (PutOutcome::Full, None));
         assert_eq!(map.get(&1u64), None);
         assert_eq!(map.remove(&1u64), RemoveOutcome::Absent);
         assert_eq!(map.slot_of(&1u64), None);
-        assert_eq!(
-            map.at_slot(MapSlot {
-                index: 0,
-                generation: 0
-            }),
-            None
-        );
+        assert_eq!(map.at_slot(SlotIndex::new(0, 0)), None);
         assert!(map.is_empty() && map.first().is_none());
         map.clear();
         assert_eq!(map.put(2, 2), PutOutcome::Full);
@@ -4605,17 +4617,11 @@ mod tests {
 
     /// The operations of `an_entry_keeps_its_slot_until_it_is_removed` on
     /// `map`, empty.
-    fn stays_in_its_slot<S: MapStorage<Generation = u32>>(mut map: BoundedMap<u32, u32, 6, S>) {
+    fn stays_in_its_slot<S: MapStorage<Generation = u64>>(mut map: BoundedMap<u32, u32, 6, S>) {
         let (outcome, kept) = map.put_slot(7, 70);
         assert_eq!(outcome, PutOutcome::Inserted);
         let kept = kept.expect("an empty map takes a key");
-        assert_eq!(
-            kept,
-            MapSlot {
-                index: 0,
-                generation: 0
-            }
-        );
+        assert_eq!(kept, SlotIndex::new(0, 0));
         for key in 0..4u32 {
             assert_eq!(map.put(key, key), PutOutcome::Inserted);
         }
@@ -4661,7 +4667,7 @@ mod tests {
 
     /// The operations of `a_slot_taken_again_does_not_answer_its_old_number`
     /// on `map`, empty.
-    fn answers_none_to_an_old_number<S: MapStorage<Generation = u32>>(
+    fn answers_none_to_an_old_number<S: MapStorage<Generation = u64>>(
         mut map: BoundedMap<u32, u32, 4, S>,
     ) {
         let first = map.put_slot(1, 10).1.expect("room");
@@ -4669,33 +4675,22 @@ mod tests {
         assert_eq!(map.remove(&1u32), RemoveOutcome::Removed);
         assert_eq!(map.at_slot(first), None);
         let again = map.put_slot(3, 30).1.expect("room");
-        assert_eq!(again.index, first.index);
+        assert_eq!(again.slot, first.slot);
         assert_eq!(again.generation, first.generation + 1);
         assert_eq!(map.at_slot(first), None);
         assert_eq!(map.at_slot(again), Some((&3, &30)));
         assert_eq!(map.at_slot(second), Some((&2, &20)));
-        assert_eq!(map.first().map(MapCursor::<u32>::slot), Some(second));
+        assert_eq!(map.first().map(MapCursor::<u64>::slot), Some(second));
         map.clear();
         assert_eq!(map.at_slot(second), None);
         assert_eq!(map.at_slot(again), None);
         let after = map.put_slot(4, 40).1.expect("room");
-        assert_eq!(after.index, 0);
+        assert_eq!(after.slot, 0);
         assert_ne!(after, again);
         assert_eq!(map.at_slot(after), Some((&4, &40)));
-        assert_eq!(
-            map.at_slot(MapSlot {
-                index: 3,
-                generation: 0
-            }),
-            None
-        );
-        assert_eq!(
-            map.at_slot(MapSlot {
-                index: u32::MAX,
-                generation: 0
-            }),
-            None
-        );
+        assert_eq!(map.at_slot(SlotIndex::new(3, 0)), None);
+        assert_eq!(map.at_slot(SlotIndex::new(u32::MAX, 0)), None);
+        assert_eq!(map.at_slot(SlotIndex::NONE), None);
     }
 
     /// docs/adr/0154, D2: a position read before its entry was removed names
@@ -4713,6 +4708,67 @@ mod tests {
         assert_eq!(map.remove(&1u32), RemoveOutcome::Removed);
         assert_eq!(map.put(2, 20), PutOutcome::Inserted);
         let _ = map.key_at(stale);
+    }
+
+    /// docs/adr/0154, D2 as amended on acceptance: a slot whose generation
+    /// would reach the retired one is retired when it is freed, by a remove or
+    /// by a clear, and no put takes it again. It counts as taken toward the
+    /// limit, so a map lent two slots, one of them retired, holds one entry and
+    /// answers `Full` for a second; a number of either generation the retired
+    /// slot had reads nothing, and the slot the map can still take moves on as
+    /// before. In both lent storages. (A slot reaches the last generation here
+    /// by the test writing it, where a map would need 2^64 - 1 frees of it.)
+    #[test]
+    fn a_slot_whose_generation_would_wrap_is_retired_and_never_taken_again() {
+        let mut slots: [LentSlot<u32, u32>; 2] = lent_run();
+        retires_at_the_last_generation(
+            BoundedMap::<u32, u32, 2, Lent<'_>>::over(SEED, &mut slots)
+                .expect("as many slots as the bound"),
+        );
+        let mut slots: [LentIndexedSlot<u32, u32>; 2] = indexed_run();
+        let mut cells = [LentCell::EMPTY; 4];
+        retires_at_the_last_generation(
+            BoundedMap::<u32, u32, 2, LentIndexed<'_>>::over(SEED, &mut slots, &mut cells)
+                .expect("as many slots as the bound"),
+        );
+    }
+
+    /// The operations of
+    /// `a_slot_whose_generation_would_wrap_is_retired_and_never_taken_again` on
+    /// `map`, empty and lent two slots.
+    fn retires_at_the_last_generation<S: MapStorage<Generation = u64>>(
+        mut map: BoundedMap<u32, u32, 2, S>,
+    ) {
+        let last = SlotIndex::RETIRED - 1;
+        let first = map.put_slot(1, 10).1.expect("room");
+        assert_eq!(first, SlotIndex::new(0, 0));
+        map.slots.taken_mut()[0].generation = last;
+        let held = map.slot_of(&1u32).expect("held");
+        assert_eq!(held, SlotIndex::new(0, last));
+        assert_eq!(map.at_slot(first), None);
+        assert_eq!(map.put(2, 20), PutOutcome::Inserted);
+        assert_eq!(map.remove(&1u32), RemoveOutcome::Removed);
+        assert_eq!(map.slots.taken()[0].generation, SlotIndex::RETIRED);
+        assert_eq!(map.at_slot(held), None);
+        assert_eq!(map.at_slot(SlotIndex::new(0, SlotIndex::RETIRED)), None);
+        assert_eq!(map.put_slot(3, 30), (PutOutcome::Full, None));
+        assert_eq!((map.len(), map.limit()), (1, 2));
+        assert_eq!(map.remove(&2u32), RemoveOutcome::Removed);
+        assert_eq!(map.put_slot(3, 30).1, Some(SlotIndex::new(1, 1)));
+        assert_eq!(map.put(4, 40), PutOutcome::Full);
+        map.clear();
+        assert_eq!(map.slots.taken()[0].generation, SlotIndex::RETIRED);
+        assert_eq!(map.put_slot(5, 50).1, Some(SlotIndex::new(1, 2)));
+        assert_eq!(map.put(6, 60), PutOutcome::Full);
+        assert!(map.iter().map(|(k, v)| (*k, *v)).eq([(5, 50)]));
+        // A slot that holds an entry at the last generation is retired by a
+        // clear as by a remove: then the map takes nothing at all.
+        map.slots.taken_mut()[1].generation = last;
+        map.clear();
+        assert_eq!(map.slots.taken()[1].generation, SlotIndex::RETIRED);
+        assert_eq!(map.put_slot(7, 70), (PutOutcome::Full, None));
+        assert!(map.is_empty());
+        assert_eq!(map.at_slot(SlotIndex::new(1, last)), None);
     }
 
     /// docs/adr/0154, D3: a clone of a map that holds its own slots is the
@@ -4755,7 +4811,7 @@ mod tests {
         let mut owned: BoundedMap<u32, u32, 4, Inline> = lent.to_owned_storage();
         for key in [0u32, 2, 3] {
             let slot = lent.slot_of(&key).expect("held");
-            assert_eq!(owned.link_of(&key), Some(slot.index + 1), "key {key}");
+            assert_eq!(owned.link_of(&key), Some(slot.slot + 1), "key {key}");
             assert_eq!(owned.get(&key), Some(&(key * 10)), "key {key}");
         }
         assert_eq!(owned.put(9, 90), PutOutcome::Inserted);
@@ -4807,10 +4863,14 @@ mod tests {
         );
         assert_eq!(core::mem::size_of::<MapCursor>(), 4);
         assert_eq!(core::mem::size_of::<MapCursor<()>>(), 4);
-        assert_eq!(core::mem::size_of::<MapCursor<u32>>(), 8);
+        let wide = core::mem::align_of::<u64>();
+        assert_eq!(
+            core::mem::size_of::<MapCursor<u64>>(),
+            (4 + 8usize).next_multiple_of(wide)
+        );
         assert_eq!(
             core::mem::size_of::<LentSlot<u32, u32>>(),
-            core::mem::size_of::<Slot<u32, u32, (), ()>>() + 4
+            (core::mem::size_of::<Slot<u32, u32, (), ()>>() + 8).next_multiple_of(wide)
         );
     }
 
@@ -4825,19 +4885,19 @@ mod tests {
     fn a_lent_map_reaches_only_the_run_it_was_lent() {
         assert_eq!(
             core::mem::size_of::<LentSlot<u64, u32>>(),
-            core::mem::size_of::<Slot<u64, u32, (), u32>>()
+            core::mem::size_of::<Slot<u64, u32, (), u64>>()
         );
         assert_eq!(
             core::mem::align_of::<LentSlot<u64, u32>>(),
-            core::mem::align_of::<Slot<u64, u32, (), u32>>()
+            core::mem::align_of::<Slot<u64, u32, (), u64>>()
         );
         assert_eq!(
             core::mem::size_of::<LentIndexedSlot<u8, u16>>(),
-            core::mem::size_of::<Slot<u8, u16, u64, u32>>()
+            core::mem::size_of::<Slot<u8, u16, u64, u64>>()
         );
         assert_eq!(
             core::mem::align_of::<LentIndexedSlot<u8, u16>>(),
-            core::mem::align_of::<Slot<u8, u16, u64, u32>>()
+            core::mem::align_of::<Slot<u8, u16, u64, u64>>()
         );
         assert_eq!(
             core::mem::size_of::<LentCell>(),
@@ -4949,7 +5009,7 @@ mod tests {
         for key in [5u32, 6, 7] {
             assert_eq!(again.get(&key), None, "key {key}");
         }
-        assert_eq!(again.put_slot(6, 60).1.map(|slot| slot.index), Some(0));
+        assert_eq!(again.put_slot(6, 60).1.map(|slot| slot.slot), Some(0));
         assert_eq!(again.get(&6u32), Some(&60));
         assert_eq!(again.len(), 1);
     }
@@ -4968,7 +5028,7 @@ mod tests {
             let (outcome, slot) = tags.put_slot(key);
             assert_eq!(outcome, inline.put(key), "key {key}");
             assert_eq!(
-                slot.map(|slot| slot.index + 1),
+                slot.map(|slot| slot.slot + 1),
                 inline.0.link_of(&key),
                 "key {key}"
             );
@@ -4981,7 +5041,7 @@ mod tests {
         assert_eq!(tags.at_slot(held), Some(&7));
         let copy: BoundedSet<u8, 3, Linear> = tags.to_owned_storage();
         assert!(copy == tags);
-        assert_eq!(copy.0.link_of(&7u8), Some(held.index + 1));
+        assert_eq!(copy.0.link_of(&7u8), Some(held.slot + 1));
 
         let mut pair: [LentIndexedSlot<u8, ()>; 2] = indexed_run();
         let mut cells = [LentCell::EMPTY; 4];
