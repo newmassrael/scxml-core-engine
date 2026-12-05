@@ -9465,6 +9465,20 @@ pub struct SeamOperation {
 }
 
 impl SeamModel {
+    /// Whether the seam is pure (docs/adr/0170, D4, and the amendment in order
+    /// step 7): no abstract state and no init to establish one, and no world,
+    /// no handle, no world state, no call and no seam below, so each operation
+    /// is a function of its arguments alone. Its Kani harness is obligation 2
+    /// alone, and its body is verified by Verus against its contracts too.
+    pub fn is_pure(&self) -> bool {
+        self.state.is_empty()
+            && self.init.is_none()
+            && self.world.handles.is_empty()
+            && self.world.state.is_empty()
+            && self.world.calls.is_empty()
+            && self.below.is_empty()
+    }
+
     /// The alias of every enumeration a type of the document names, each
     /// once, in the order the document first names it.
     pub fn enum_aliases(&self) -> Vec<&str> {

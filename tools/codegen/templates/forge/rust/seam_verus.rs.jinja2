@@ -1,0 +1,60 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{# docs/adr/0170, D4, and the amendment in order step 7
+   (forge::generator::seam_verus): the Verus specification of one
+   implementation of a pure seam, a crate root Verus reads alone. Each
+   operation's block is the implementation's, as its file writes it. #}
+// SCE Forge: the Verus specification of an implementation of the pure seam
+// `{{ seam_name }}` (docs/adr/0170, D4), each function the block of
+// `{{ body_type }}` as its file writes it, written by `sce-codegen formal
+// seams`. Do not edit; it is never committed.
+
+#![allow(unused_braces, unused_parens)]
+
+use vstd::prelude::*;
+
+verus! {
+
+/// The quotient of the expression language, truncated toward zero as Rust's
+/// is; Verus's division of its integers is not.
+pub open spec fn {{ quot }}(a: int, b: int) -> int {
+    if b == 0 {
+        0
+    } else if (a >= 0) == (b > 0) {
+        (if a >= 0 { a } else { -a }) / (if b >= 0 { b } else { -b })
+    } else {
+        -((if a >= 0 { a } else { -a }) / (if b >= 0 { b } else { -b }))
+    }
+}
+
+/// The remainder the quotient of `{{ quot }}` leaves.
+pub open spec fn {{ rem }}(a: int, b: int) -> int {
+    a - b * {{ quot }}(a, b)
+}
+{% for op in operations %}
+
+/// The operation `{{ op.name }}`: its precondition and its postcondition are the
+/// seam's, its block the implementation's.
+pub fn {{ op.ident }}({% for p in op.params %}{{ p.ident }}: {{ p.ty }}{% if not loop.last %}, {% endif %}{% endfor %}){% if op.result %} -> (result: {{ op.result }}){% endif %}
+
+{% if op.requires %}
+    requires
+{% for r in op.requires %}
+        {{ r }},
+{% endfor %}
+{% endif %}
+{% if op.ensures %}
+    ensures
+{% for e in op.ensures %}
+        {{ e }},
+{% endfor %}
+{% endif %}
+{
+{% for b in op.bindings %}
+    let {{ b.pattern }} = {{ b.ident }};
+{% endfor %}
+    {{ op.block }}
+}
+{% endfor %}
+
+} // verus!

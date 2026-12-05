@@ -3858,6 +3858,37 @@ pub fn seam_sim_world_name(document_name: &str) -> String {
     )
 }
 
+/// The Verus specification of `target`, an implementation of the pure seam
+/// at `path` (docs/adr/0170, D4, and the amendment in order step 7), the seam
+/// read as `read_seam_rust` reads it for its Kani harness. `None` for a
+/// document that is no seam; a seam that is not pure is refused.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_verus_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::VerusTarget,
+) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    use forge::error::Located;
+
+    read_seam_rust(path, include_dirs, options, |seam| {
+        let template_base = locate_template_base().map_err(|missing| {
+            Located::in_file(
+                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                seam.label,
+            )
+        })?;
+        forge::generator::render_rust_seam_verus(
+            &template_base,
+            options,
+            seam.model,
+            seam.imports,
+            target,
+        )
+        .map_err(|err| Located::in_file(err, seam.label))
+    })
+}
+
 /// The roles of the elements of the codec at `path` — which a value presents and
 /// which the encoding derives (docs/adr/0058 §1) — read as `compile_forge_file`
 /// reads it: expanded, parsed, its imports resolved and enriched, which is what

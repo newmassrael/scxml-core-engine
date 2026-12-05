@@ -12,9 +12,11 @@
 //! A contract is translated into Rust here, each name read where its place
 //! puts it: an integer as `i128`, wide enough for every bounded integer and so
 //! free of the overflow of its own type, a byte string and a text as their
-//! bytes, `old(e)` as the snapshot taken before the call. A form the
-//! translation does not know is refused by name
-//! (`generate/unsupported-feature`).
+//! bytes, `old(e)` as the snapshot taken before the call. The same walk writes
+//! the specification Verus verifies a pure seam's body against (`seam_verus`;
+//! docs/adr/0170, the amendment in order step 7), in Verus's dialect of
+//! specifications ([`Dialect::Verus`]). A form the translation does not know
+//! is refused by name (`generate/unsupported-feature`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +29,30 @@ use crate::forge::value_type::{TypeOf, ValueType};
 
 /// The name a contract measures a byte string by, `len(b)`.
 const LEN: &str = "len";
+
+/// The specification function the Verus dialect writes a quotient by: the
+/// expression language's quotient truncates toward zero, as Rust's does, and
+/// the division of Verus's integers does not.
+pub(super) const VERUS_QUOT: &str = "sce_quot";
+
+/// The specification function the Verus dialect writes a remainder by, the
+/// one [`VERUS_QUOT`]'s quotient leaves.
+pub(super) const VERUS_REM: &str = "sce_rem";
+
+/// The language a contract is translated into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dialect {
+    /// Rust that runs, in a harness or at a call: an integer read as `i128`.
+    Rust,
+    /// Verus's specifications (docs/adr/0170, the amendment in order step 7):
+    /// an integer read as `int`, the mathematical integers, so no operation
+    /// of a contract overflows; a quotient and a remainder as [`VERUS_QUOT`]
+    /// and [`VERUS_REM`]. A byte string and a fixed array have no
+    /// translation: a pure seam's specification holds the truth values and
+    /// the fixed-width integers.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Verus,
+}
 
 /// What a contract's value is in the harness, which decides how a name of it
 /// is read and how two of it are compared.
@@ -64,15 +90,20 @@ impl Shape {
         }
     }
 
-    /// The place `place` read as a value of this shape: a text as its UTF-8
-    /// bytes, so that it is measured, sliced and compared as the contract
-    /// module explores it, a byte string of them.
-    fn read(&self, place: String) -> String {
-        match self {
-            Shape::Int => format!("({place} as i128)"),
-            Shape::Bytes => format!("{place}.as_slice()"),
-            Shape::Text => format!("{place}.as_bytes()"),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => place,
+    /// The place `place` read as a value of this shape in `dialect`: in Rust a
+    /// text as its UTF-8 bytes, so that it is measured, sliced and compared as
+    /// the contract module explores it, a byte string of them. None where the
+    /// dialect has no translation of the shape.
+    fn read(&self, place: String, dialect: Dialect) -> Option<String> {
+        match (self, dialect) {
+            (Shape::Int, Dialect::Rust) => Some(format!("({place} as i128)")),
+            (Shape::Int, Dialect::Verus) => Some(format!("({place} as int)")),
+            (Shape::Bytes, Dialect::Rust) => Some(format!("{place}.as_slice()")),
+            (Shape::Text, Dialect::Rust) => Some(format!("{place}.as_bytes()")),
+            (Shape::Bool | Shape::Enum, _) | (Shape::List(_) | Shape::Handle, Dialect::Rust) => {
+                Some(place)
+            }
+            (Shape::Bytes | Shape::Text | Shape::List(_) | Shape::Handle, Dialect::Verus) => None,
         }
     }
 }
@@ -143,12 +174,14 @@ impl<'r> Reading<'r> {
     }
 }
 
-/// The translation of a contract's condition into Rust. `enums` are the
-/// aliases of the seam's enumerations, whose variants a condition names.
+/// The translation of a contract's condition into Rust, or into Verus's
+/// specifications. `enums` are the aliases of the seam's enumerations, whose
+/// variants a condition names.
 pub(super) struct Translator<'t> {
     m: &'t SeamModel,
     l: &'t LangCtx,
     enums: &'t BTreeSet<String>,
+    dialect: Dialect,
 }
 
 /// A translated expression: its Rust text and its shape.
@@ -161,7 +194,42 @@ impl<'t> Translator<'t> {
     /// The translation of the contracts of `m`, its enumerations' variants
     /// named as `l` names them.
     pub(super) fn new(m: &'t SeamModel, l: &'t LangCtx, enums: &'t BTreeSet<String>) -> Self {
-        Self { m, l, enums }
+        Self {
+            m,
+            l,
+            enums,
+            dialect: Dialect::Rust,
+        }
+    }
+
+    /// The translation of the contracts of `m` into Verus's specifications
+    /// (docs/adr/0170, the amendment in order step 7).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn verus(m: &'t SeamModel, l: &'t LangCtx, enums: &'t BTreeSet<String>) -> Self {
+        Self {
+            m,
+            l,
+            enums,
+            dialect: Dialect::Verus,
+        }
+    }
+
+    /// `place` read as a value of `shape`, or the refusal of `node` where
+    /// the dialect has no translation of the shape.
+    fn read(
+        &self,
+        shape: &Shape,
+        place: String,
+        node: &TypedExpr,
+        cond: &str,
+    ) -> Result<String, ForgeError> {
+        shape.read(place, self.dialect).ok_or_else(|| {
+            self.untranslated(
+                node,
+                cond,
+                "a byte string, a fixed array or a handle in Verus's specification",
+            )
+        })
     }
 
     /// `clause` as one Rust condition.
@@ -203,9 +271,11 @@ impl<'t> Translator<'t> {
         now: bool,
         cond: &str,
     ) -> Result<Term, ForgeError> {
-        let named = |prefix: &str, name: &Named| Term {
-            code: name.shape.read(format!("{prefix}.{}", name.ident)),
-            shape: name.shape.clone(),
+        let named = |prefix: &str, name: &Named| -> Result<Term, ForgeError> {
+            Ok(Term {
+                code: self.read(&name.shape, format!("{prefix}.{}", name.ident), node, cond)?,
+                shape: name.shape.clone(),
+            })
         };
         match &node.kind {
             ExprKind::BoolLit(value) => Ok(Term {
@@ -214,14 +284,17 @@ impl<'t> Translator<'t> {
             }),
             ExprKind::NumberLit(text) => match parse_int_literal(text) {
                 Some(value) => Ok(Term {
-                    code: format!("{value}i128"),
+                    code: match self.dialect {
+                        Dialect::Rust => format!("{value}i128"),
+                        Dialect::Verus => format!("({value} as int)"),
+                    },
                     shape: Shape::Int,
                 }),
                 None => Err(self.untranslated(node, cond, "a number that is no integer")),
             },
             ExprKind::Ident(name) if name == RESULT => match &reading.result {
                 Some(shape) => Ok(Term {
-                    code: shape.read(RESULT.to_string()),
+                    code: self.read(shape, RESULT.to_string(), node, cond)?,
                     shape: shape.clone(),
                 }),
                 None => {
@@ -231,19 +304,19 @@ impl<'t> Translator<'t> {
             ExprKind::Ident(name) => {
                 if let Some(param) = reading.params.get(name) {
                     return Ok(Term {
-                        code: param.shape.read(param.ident.clone()),
+                        code: self.read(&param.shape, param.ident.clone(), node, cond)?,
                         shape: param.shape.clone(),
                     });
                 }
                 match reading.bare.get(name) {
-                    Some(field) => Ok(named(
+                    Some(field) => named(
                         if now {
                             reading.bare_now
                         } else {
                             reading.bare_then
                         },
                         field,
-                    )),
+                    ),
                     None => Err(self.untranslated(node, cond, &format!("the name `{name}`"))),
                 }
             }
@@ -255,24 +328,24 @@ impl<'t> Translator<'t> {
                 });
                 if let Some(path) = world_path {
                     if let Some(field) = reading.world.get(&path) {
-                        return Ok(named(
+                        return named(
                             if now {
                                 reading.world_now
                             } else {
                                 reading.world_then
                             },
                             field,
-                        ));
+                        );
                     }
                     return match reading.below.get(&path) {
-                        Some(field) => Ok(named(
+                        Some(field) => named(
                             if now {
                                 reading.below_now
                             } else {
                                 reading.below_then
                             },
                             field,
-                        )),
+                        ),
                         None => Err(self.untranslated(node, cond, &format!("`world.{path}`"))),
                     };
                 }
@@ -291,7 +364,12 @@ impl<'t> Translator<'t> {
                 };
                 let index = self.term(index, reading, now, cond)?;
                 Ok(Term {
-                    code: element.read(format!("{}[({}) as usize]", list.code, index.code)),
+                    code: self.read(
+                        &element,
+                        format!("{}[({}) as usize]", list.code, index.code),
+                        node,
+                        cond,
+                    )?,
                     shape: *element,
                 })
             }
@@ -301,6 +379,9 @@ impl<'t> Translator<'t> {
                 };
                 match (function.as_str(), args.as_slice()) {
                     (OLD, [value]) => self.term(value, reading, false, cond),
+                    (LEN | SLICE, _) if self.dialect == Dialect::Verus => {
+                        Err(self.untranslated(node, cond, "a byte string in Verus's specification"))
+                    }
                     (LEN, [value]) => Ok(Term {
                         code: format!(
                             "({}.len() as i128)",
@@ -334,6 +415,21 @@ impl<'t> Translator<'t> {
                 })
             }
             ExprKind::Binary { op, left, right } => {
+                if let (Dialect::Verus, BinOp::Div | BinOp::Mod) = (self.dialect, op) {
+                    let function = if matches!(op, BinOp::Div) {
+                        VERUS_QUOT
+                    } else {
+                        VERUS_REM
+                    };
+                    return Ok(Term {
+                        code: format!(
+                            "{function}({}, {})",
+                            self.term(left, reading, now, cond)?.code,
+                            self.term(right, reading, now, cond)?.code
+                        ),
+                        shape: Shape::Int,
+                    });
+                }
                 let (symbol, shape) = match op {
                     BinOp::Add => ("+", Shape::Int),
                     BinOp::Sub => ("-", Shape::Int),
