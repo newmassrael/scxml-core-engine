@@ -5439,6 +5439,16 @@ C11 and Rust of a machine that holds a map compile against the new runtime uncha
   the retired generation retires it, an insert never takes a retired slot, and a retired slot counts as taken toward
   the capacity, so `len` below the capacity can answer `full`; under `oldest-wins` an insert is refused only when
   every slot is retired. The capacity may be any `u32` below `0xFFFFFFFF`, where it had to fit 16 bits.
+- **`oldest-wins` evicts the oldest entry** (ADR 0154 as accepted, item 7). A full bounded collection under
+  `oldest-wins` evicted its lowest occupied slot and now evicts the entry inserted longest ago and still held, on
+  every backend: into two slots, the fourth insert kept the second entry and evicted the third, and now keeps the
+  third and evicts the second. A consumer that relied on the old order sees the other entry evicted; the operations
+  and their signatures do not change, and a collection under `reject` or `diagnostic-event` is unchanged. C11:
+  under `oldest-wins` `<name>_t` gains `order_link[<NAME>_CAPACITY]` (`sce_insertion_link_t`, 8 bytes a slot)
+  and `order` (`sce_insertion_order_t`) at its end and its header includes `<sce/insertion_order.h>` of the C
+  runtime; zeroed storage is still an empty table, so a table in static storage needs no init. Rust: the table holds
+  `::sce_forge_runtime::portable::InsertionOrder<CAPACITY>`, two `u32` a slot. The other backends hold two links
+  a slot privately. The committed Swift static-datamodel tree is generated again, and gains `BcWindowTable`.
 - **The saved link table.** When ADR 0111's link table lands, its saved form writes each entry's generation as the 64
   bits of `SlotIndex`, as a 64-bit integer is saved, and a restore that would advance an entry to the retired
   generation restores it retired. No saved form written before this landing holds one.
