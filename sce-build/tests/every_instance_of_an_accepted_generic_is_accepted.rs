@@ -46,6 +46,7 @@ use sce_build::forge::type_param::TypeClass;
 use sce_build::forge::value_type::{
     fits, MisfitReason, TypeIdentity, TypeOf, TypeScope, ValueType,
 };
+use sce_build::DocumentLabel;
 
 /// The seed a run draws from where `SCE_GENERIC_SEED` names none: fixed, so
 /// every run of the gate draws the same generics.
@@ -1440,6 +1441,24 @@ impl Generic {
     }
 }
 
+/// `text` with its root named `unit` (docs/adr/0166, D6): the root's `name`
+/// written as the unit, or added at the end of the root's tag where the
+/// generic writes none.
+fn named_root(text: &str, unit: &str) -> String {
+    let start = text.find("<scxml").expect("a root");
+    let end = start + text[start..].find('>').expect("the root's tag ends");
+    let tag = &text[start..end];
+    let named = match tag.find(" name=\"") {
+        Some(at) => {
+            let value = at + " name=\"".len();
+            let close = value + tag[value..].find('"').expect("the name ends");
+            format!("{}{unit}{}", &tag[..value], &tag[close..])
+        }
+        None => format!("{tag} name=\"{unit}\""),
+    };
+    format!("{}{named}{}", &text[..start], &text[end..])
+}
+
 /// The arguments of one instance, and how its importer spells them.
 struct Drawn {
     t: Ty,
@@ -1775,8 +1794,33 @@ impl Run {
                 escaped(&identity(&dir.join(&pred)))
             ));
         }
-        let oracle = generic.oracle(&drawn, &Spelling::of_instance(aliases), &added);
-        let written = match parse_forge_with_imports(&oracle, label_of(&generic.path)) {
+        // D6: an instance names its root the unit it is generated under, its
+        // generic's name and the encoding of its arguments, which the identity
+        // of the instance gives (`instance::identify`, as C4 reads it).
+        let unit = identify(
+            GenericDocument {
+                path: &generic.path,
+                text: &generic.text(),
+                parsed,
+            },
+            InstanceImport {
+                src: &import.src,
+                arguments: &import.arguments,
+                base_dir: dir,
+            },
+        )
+        .unwrap_or_else(|refused| panic!("the instance is identified: {refused:?}\n{}", case()))
+        .unit_name(parsed.document.name());
+        let oracle = named_root(
+            &generic.oracle(&drawn, &Spelling::of_instance(aliases), &added),
+            &unit,
+        );
+        // Read as the instance is read: under its unit, in its generic's file.
+        let oracle_label = DocumentLabel {
+            identifier: &unit,
+            diagnostic_label: label_of(&generic.path).diagnostic_label,
+        };
+        let written = match parse_forge_with_imports(&oracle, oracle_label) {
             Ok(Some(written)) => written,
             Ok(None) => panic!("the oracle is a forge document: {}", case()),
             Err(refused) => {
