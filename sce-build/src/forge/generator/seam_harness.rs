@@ -51,7 +51,7 @@ fn message(text: String) -> String {
 }
 
 /// The fields of `fields` by their document names.
-fn shapes(fields: &[SeamField]) -> BTreeMap<String, Named> {
+pub(super) fn shapes(fields: &[SeamField]) -> BTreeMap<String, Named> {
     fields
         .iter()
         .map(|f| {
@@ -1119,7 +1119,7 @@ fn frame(
 
 /// The bounds of the byte strings and the lengths of the fixed arrays a value
 /// of `ty` holds: each a loop of that length in what copies or compares it.
-fn lengths(ty: &ValueType) -> Vec<u32> {
+pub(super) fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
         TypeOf::Bytes { max } => vec![max.max],
         TypeOf::List { elem, max } => {
