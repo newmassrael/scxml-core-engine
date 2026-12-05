@@ -2557,8 +2557,9 @@ outputs = [
 # D7; docs/adr/0170, the amendment in order step 8), each its module, its flat module and the
 # assumptions module the flat module extends (docs/adr/0156, D4), and each W3C document's timed
 # module (D15), which the step writes beside the modules of docs/formal written by hand, the JANI
-# model of one of them (docs/adr/0119, D2), and the model of the document whose runs are judged as
-# seen from outside (docs/adr/0190, D9): its outputs name the files, and its inputs the generator's
+# model of one of them (docs/adr/0119, D2), the model of the document whose runs are judged as
+# seen from outside (docs/adr/0190, D9), and the models of the three charts whose steps enter no
+# active state (docs/adr/0191, D5): its outputs name the files, and its inputs the generator's
 # block, whose sce-build/** holds the chart and its seam
 # (sce-build/tests/fixtures/formal_seam_call), the documents' directories of resources/ and
 # docs/formal/documents.
@@ -2639,6 +2640,15 @@ outputs = [
     "docs/formal/ObservedCalls.tla",
     "docs/formal/ObservedCallsFlat.tla",
     "docs/formal/ObservedCallsAssumptions.tla",
+    "docs/formal/SingleRegionDeepHistory.tla",
+    "docs/formal/SingleRegionDeepHistoryFlat.tla",
+    "docs/formal/SingleRegionDeepHistoryAssumptions.tla",
+    "docs/formal/HistoryBelowDomain.tla",
+    "docs/formal/HistoryBelowDomainFlat.tla",
+    "docs/formal/HistoryBelowDomainAssumptions.tla",
+    "docs/formal/HistoryChainBelowDomain.tla",
+    "docs/formal/HistoryChainBelowDomainFlat.tla",
+    "docs/formal/HistoryChainBelowDomainAssumptions.tla",
     "docs/formal/Door.tla",
     "docs/formal/DoorFlat.tla",
     "docs/formal/DoorAssumptions.tla",

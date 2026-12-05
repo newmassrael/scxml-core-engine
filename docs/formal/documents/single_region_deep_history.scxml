@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A parallel state of one region with a deep history of its own, the first of
+  the three charts docs/adr/0191 amends Appendix D for (Vertep's
+  singleRegionDeepHistory). Its model is written by sce-codegen model, given e
+  as an event from outside.
+
+  On e, a1 takes the history h of p. Before the step h holds nothing, so it
+  stands for its default a, and the transition's domain is the scxml element:
+  a1, a and p are exited, and h records a1. As the recommendation writes it,
+  computeEntrySet then computes the domain again, from what h now holds: a.
+  It enters a and a1 and leaves p out, below which they are active, an illegal
+  configuration (EntryUpToActive taken out). With the amendment the ancestors
+  of a1 that are not active are entered, up to the scxml element: p, a, a1.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" initial="p">
+  <parallel id="p">
+    <history id="h" type="deep">
+      <transition target="a"/>
+    </history>
+    <state id="a" initial="a1">
+      <state id="a1">
+        <transition event="e" target="h"/>
+      </state>
+      <state id="a2"/>
+    </state>
+  </parallel>
+</scxml>
