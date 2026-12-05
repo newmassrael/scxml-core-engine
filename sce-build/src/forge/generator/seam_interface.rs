@@ -526,6 +526,24 @@ pub(crate) fn seam_caller_names(name: &str) -> (String, String) {
     (names.calls_trait(), names.fault_type())
 }
 
+/// The type a statechart that imports the seam whose document is named `name`,
+/// through its unit `unit`, holds a byte string or a text of `ty` in to pass
+/// it to the seam (the amendment of docs/adr/0170 for a call that carries a
+/// byte string and a text): the seam's alias of it, `<unit>::<Seam>Bytes<N>` or
+/// `<unit>::<Seam>Text<N>`, as the seam's unit declares it. `None` for a value
+/// of any other type, which the call passes as it is.
+pub(crate) fn seam_sequence_type(name: &str, unit: &str, ty: &ValueType) -> Option<String> {
+    let names = RustNames {
+        unit: format!("{unit}::"),
+        ..RustNames::named(name)
+    };
+    match ty {
+        TypeOf::Bytes { max } => Some(names.bytes(&ByteBound::of(max))),
+        TypeOf::Text { max } => Some(names.text(&ByteBound::of(max))),
+        _ => None,
+    }
+}
+
 /// The names of the Rust unit of a seam that a reader of a body of it reads
 /// the body by (docs/adr/0170, the amendment of order step 3, item 8): each
 /// spelled here as the unit spells it, so the unit and its reader spell it once.

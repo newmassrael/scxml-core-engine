@@ -6979,7 +6979,9 @@ impl<'a> Judge<'a> {
     ///   ([`Self::request_enum_value`]).
     ///
     /// A literal was held to its field at parse time, and an empty `<param>` is
-    /// judged where it is lowered.
+    /// judged where it is lowered. `text_for_bytes` says whether a text the
+    /// machine computes stands where the field is `bytes`: it does not in the
+    /// request of a call of a seam, which converts nothing between the two.
     fn request_field_value(
         &self,
         ctx: &TypeCtx<'_>,
@@ -6987,6 +6989,7 @@ impl<'a> Judge<'a> {
         request: &crate::forge::model::EntrySchema,
         element: &str,
         state: &str,
+        text_for_bytes: TextForBytes,
     ) -> Result<(), Located<ForgeError>> {
         let wire = WireParam::of_param(param);
         if wire.is_static_literal || wire.written.trim().is_empty() {
@@ -7016,7 +7019,7 @@ impl<'a> Judge<'a> {
                     | (InferredType::UntypedFloat, InferredType::Float { .. }) => want,
                     _ => ty.wire_param_slot().unwrap_or(ty),
                 };
-                self.request_scalar_value(ctx, written, field.max_size, want, given)
+                self.request_scalar_value(ctx, written, field.max_size, want, given, text_for_bytes)
             };
         match verdict {
             Ok(()) => Ok(()),
@@ -7092,6 +7095,7 @@ impl<'a> Judge<'a> {
         max_size: Option<u32>,
         want: InferredType,
         given: InferredType,
+        text_for_bytes: TextForBytes,
     ) -> Result<(), String> {
         match (want, given) {
             (
@@ -7130,10 +7134,19 @@ impl<'a> Judge<'a> {
             // A text stands where bytes are declared, as its UTF-8 bytes
             // (SCE_FORGE.md §3.4, "Typing convention"), held to the field's
             // bound by the bound of its own type, which counts those bytes
-            // (docs/adr/0086, section 2).
-            (InferredType::Bytes, InferredType::Str) => {
+            // (docs/adr/0086, section 2) ...
+            (InferredType::Bytes, InferredType::Str) if text_for_bytes == TextForBytes::Stands => {
                 request_text_within(written, ctx, given, max_size)
             }
+            // ... but in the request of a call of a seam, whose parameter is a
+            // byte string or a text and never the one for the other: the seam
+            // reads the type it declares, and the call converts nothing.
+            (InferredType::Bytes, InferredType::Str) => Err(format!(
+                "the value is {}, and the field is {}, the parameter of a seam a call converts \
+                 no text into: pass a byte string, or declare the parameter a text",
+                given.describe(),
+                want.describe()
+            )),
             // Never the other way: not every byte string is UTF-8, so a byte
             // string is no text.
             (InferredType::Str, InferredType::Bytes) => Err(format!(
@@ -8630,12 +8643,18 @@ impl<'a> Judge<'a> {
                 self.wire_param(ctx, &pair, &element, Carrier::Text, state)?;
             }
             if let Some(request) = self.schemas.get(info.request_record()) {
+                let text_for_bytes =
+                    if info.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE {
+                        TextForBytes::Refused
+                    } else {
+                        TextForBytes::Stands
+                    };
                 for param in base
                     .params
                     .iter()
                     .filter(|p| record_param_of(info, p).is_none())
                 {
-                    self.request_field_value(ctx, param, request, &element, state)?;
+                    self.request_field_value(ctx, param, request, &element, state, text_for_bytes)?;
                 }
             }
             return Ok(());
@@ -8688,6 +8707,20 @@ fn unbounded_delay(written: &str, ctx: &TypeCtx<'_>) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether a text the machine computes stands where a request's field is
+/// `bytes`, as its UTF-8 bytes (SCE_FORGE.md §3.4, "Typing convention").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextForBytes {
+    /// It does: the request of a host-run `<invoke>`.
+    Stands,
+    /// It does not: the request of a call of a seam, whose parameter a seam
+    /// reads in the type it declares, so the call converts nothing between a
+    /// text and a byte string. A quoted literal is the one constant both are
+    /// written with (SCE_FORGE.md §3.4), and was held to its field where it is
+    /// written.
+    Refused,
 }
 
 /// Why the text or byte string `written`, a value of `of` (a string or a byte

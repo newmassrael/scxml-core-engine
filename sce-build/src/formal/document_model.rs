@@ -6343,9 +6343,9 @@ mod tests {
 
     /// docs/adr/0170, the amendment in order step 8, item 6: a call of a seam
     /// whose contract the model cannot read is refused by the seam's name and
-    /// why, here a state of a byte string, which a call does not carry. Turns
-    /// red if the reader's refusal is dropped and the call written without the
-    /// seam's operators.
+    /// why, here a state of a byte string, which the model of a call does not
+    /// hold. Turns red if the reader's refusal is dropped and the call written
+    /// without the seam's operators.
     #[test]
     fn a_call_of_a_seam_whose_contract_is_not_read_is_refused_by_the_seam() {
         let found = refused(
@@ -6370,6 +6370,49 @@ mod tests {
                 .any(|refusal| refusal.starts_with(prefix) && refusal.contains("`data`")),
             "missing {prefix:?} in {found:#?}"
         );
+    }
+
+    /// docs/adr/0170, the amendment for a call that carries a byte string and a
+    /// text: a call whose parameter is a byte string and whose result is a text
+    /// is refused by each of them, by name, as a value the model of a call of a
+    /// seam does not hold. Turns red if `site_text` stops asking the types of
+    /// the call and holds a sequence as a scalar, or refuses it unnamed.
+    #[test]
+    fn a_call_that_carries_a_byte_string_and_a_text_is_refused_by_each() {
+        let found = refused(
+            &fixture_text(
+                "formal_seam_call",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
+                    <datamodel>
+                        <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
+                    </datamodel>
+                    <state id="a">
+                        <invoke type="sce:seam" id="look" sce:operation="stamp.mark">
+                            <param name="frame" expr="raw"/>
+                        </invoke>
+                        <transition event="done.invoke.look" target="b"/>
+                    </state>
+                    <final id="b"/>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        let prefix = "the <invoke> `look` of state `a`: a call of a seam whose contract the \
+                      model cannot read: ";
+        for said in [
+            "the parameter `frame` is `bytes[4]`, a byte string, which the model of a call \
+             of a seam does not hold",
+            "its result is `string[8]`, a text, which the model of a call of a seam does \
+             not hold",
+        ] {
+            let expected = format!("{prefix}{said}");
+            assert!(
+                found.iter().any(|refusal| refusal.starts_with(&expected)),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
     }
 
     /// docs/adr/0170, the amendment in order step 8, item 6: each refusal of a

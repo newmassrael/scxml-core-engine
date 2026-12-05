@@ -1143,6 +1143,20 @@ impl<T: Clone, const N: usize, S: ListStorage> BoundedList<T, N, S> {
         list
     }
 
+    /// The elements of `items`, whose length the build proved is at most `L`
+    /// (docs/adr/0133), `L` judged against `N` when this is compiled
+    /// ([`Fits`]): what a machine passes where it hands a byte string it proved
+    /// fits to a place of a larger bound, a seam's parameter among them, with no
+    /// `Result`. Elements past `N` break the proof the build made, and stop the
+    /// program rather than be cut, as [`SceString::within`] does.
+    pub fn within<const L: usize>(items: &[T]) -> Self {
+        let () = Fits::<L, N>::OK;
+        match Self::from_slice(items) {
+            Ok(list) => list,
+            Err(CapacityExceeded) => bound_proven_at_build_was_not(),
+        }
+    }
+
     /// Append `items`, refused whole where the list would pass `N`: either every
     /// element is appended or none is. What an algorithm that writes a byte
     /// string into its caller's destination appends through (docs/adr/0082).
@@ -1499,12 +1513,13 @@ impl<const N: usize> From<SceString<N, Heap>> for SceString<N, Inline> {
     }
 }
 
-/// The panic of [`SceString::within`], out of line and cold, so that each store
-/// inlines a test and a call that takes no argument.
+/// The panic of [`SceString::within`] and [`BoundedList::within`], out of line
+/// and cold, so that each store inlines a test and a call that takes no
+/// argument.
 #[cold]
 #[inline(never)]
 fn bound_proven_at_build_was_not() -> ! {
-    panic!("a text SCE proved within its place's bound at build time was not (docs/adr/0133)")
+    panic!("a value SCE proved within its place's bound at build time was not (docs/adr/0133)")
 }
 
 impl<const N: usize, S: ListStorage> Default for SceString<N, S> {
@@ -2521,6 +2536,23 @@ mod tests {
     #[should_panic(expected = "proved within its place's bound")]
     fn a_text_that_breaks_its_proof_stops_the_program() {
         let _ = SceString::<2, Inline>::within::<2>("abc");
+    }
+
+    // A byte string the build proved within its place's bound is stored whole
+    // with no `Result`, as a text is: what a machine passes to a seam's
+    // parameter of a larger bound.
+    #[test]
+    fn a_byte_string_proven_to_fit_is_stored_whole() {
+        let proven = SceBytes::<8, Inline>::within::<4>(&[1, 2, 3]);
+        assert_eq!(proven.as_slice(), &[1, 2, 3]);
+        assert!(SceBytes::<4, Inline>::within::<0>(&[]).is_empty());
+    }
+
+    // ... and one that breaks the proof stops the program, never cut to fit.
+    #[test]
+    #[should_panic(expected = "proved within its place's bound")]
+    fn a_byte_string_that_breaks_its_proof_stops_the_program() {
+        let _ = SceBytes::<2, Inline>::within::<2>(&[1, 2, 3]);
     }
 
     // docs/adr/0188, D4: a text is a sink a writer appends to, which refuses a

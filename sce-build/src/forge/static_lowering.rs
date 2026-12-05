@@ -27716,6 +27716,11 @@ pub(crate) struct StaticArgument {
     /// Whether computing it can fail (SCE_FORGE.md §3.4.1), so the call must
     /// sit where the failure is received (E12 D5).
     pub can_fail: bool,
+    /// For a byte string or a text lent to a parameter of a seam
+    /// ([`lower_static_argument_as`]), the bound the build proves of it, under
+    /// which the parameter's own type is made from it with no `Result`
+    /// (docs/adr/0133); `None` for any other argument.
+    pub bound: Option<u64>,
 }
 
 /// Lower one `<sce:action>` argument of a `sce-static` document for `lang`:
@@ -27740,14 +27745,17 @@ pub(crate) fn lower_static_argument(
 /// [`lower_static_argument`] for an argument a parameter of a declared type
 /// receives — an operation of a seam the document imports, whose parameters
 /// its document declares (docs/adr/0170, the amendment of order step 6, item
-/// 8): the argument is lowered into `into`, as validation judged it.
+/// 8): the argument is lowered into `into`, as validation judged it. A byte
+/// string or a text is lowered borrowed, as a place that copies it through its
+/// own constructor takes it ([`crate::forge::expr::transpile_into_copied`]),
+/// with the bound validation proved of it ([`StaticArgument::bound`]).
 pub(crate) fn lower_static_argument_as(
     scope: &StaticScope,
     event: Option<(&str, &EntrySchema)>,
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
-    into: EntryType,
+    into: &crate::forge::value_type::ValueType,
 ) -> Option<StaticArgument> {
     lower_static_argument_into(scope, event, arg, lang, proven, Some(into))
 }
@@ -27760,7 +27768,7 @@ fn lower_static_argument_into(
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
-    into: Option<EntryType>,
+    into: Option<&crate::forge::value_type::ValueType>,
 ) -> Option<StaticArgument> {
     let target = target_for(lang)?;
     let paths = scope.paths(event.map(|(_, schema)| schema.name.as_str()));
@@ -27769,25 +27777,43 @@ fn lower_static_argument_into(
     let accessor = event.map(|(event, _)| target.payload_accessor(event));
     let renames = renames(&names, accessor.as_deref(), target);
     let ty = match into {
-        Some(ty) => ty,
+        Some(into) => into.entry().ok()?.0,
         None => crate::forge::native_action::static_argument_type(&ctx, arg).ok()?,
     };
+    let bound = into
+        .and_then(|into| crate::forge::seam_call::sequence_argument_bound(&arg.expr, into, &ctx));
     // The argument is lowered into a place of its own type: an optional value is
-    // read as it is, and is lifted into nothing.
-    let lowered = transpile_into_receiving(
-        &arg.expr,
-        target.expr_target(),
-        &ctx,
-        &renames,
-        InferredType::of_field(&ty),
-    )
+    // read as it is, and is lifted into nothing; a byte string or a text lent to
+    // a seam is borrowed whole, for the parameter's type to copy.
+    let lowered = if bound.is_some() {
+        crate::forge::expr::transpile_into_copied(
+            &arg.expr,
+            target.expr_target(),
+            &ctx,
+            &renames,
+            InferredType::of_field(&ty),
+        )
+    } else {
+        transpile_into_receiving(
+            &arg.expr,
+            target.expr_target(),
+            &ctx,
+            &renames,
+            InferredType::of_field(&ty),
+        )
+    }
     .ok()?;
+    let bound = match bound {
+        Some((_, proved)) => Some(proved.ok()?.bounded()?),
+        None => None,
+    };
     Some(StaticArgument {
         text: lowered.text,
         ty,
         reads_payload: event.is_some()
             && crate::forge::expr::references_event_data_lexically(&arg.expr),
         can_fail: lowered.can_fail,
+        bound,
     })
 }
 

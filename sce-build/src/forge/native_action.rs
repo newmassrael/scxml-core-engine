@@ -961,14 +961,7 @@ fn check_seam_action(
             .find(|(name, _)| *name == arg.name)
             .map(|(_, ty)| ty)
             .expect("held: every argument names a parameter");
-        let lowered = crate::forge::expr::transpile_into_receiving(
-            &arg.expr,
-            crate::forge::expr::ExprTarget::Rust,
-            ctx,
-            &std::collections::HashMap::new(),
-            crate::forge::types::InferredType::from_sce_type(ty),
-        )
-        .map_err(|refusal| {
+        let place = |refusal: crate::forge::expr::Refusal| {
             crate::forge::error::Located::in_file(
                 crate::forge::expression_site::ExpressionSite::new(
                     &arg.expr,
@@ -977,7 +970,15 @@ fn check_seam_action(
                 .place(refusal),
                 diag_label,
             )
-        })?;
+        };
+        let lowered = crate::forge::expr::transpile_into_receiving(
+            &arg.expr,
+            crate::forge::expr::ExprTarget::Rust,
+            ctx,
+            &std::collections::HashMap::new(),
+            crate::forge::types::InferredType::of_value(ty),
+        )
+        .map_err(&place)?;
         if lowered.can_fail {
             return Err(refuse(
                 at_arg(arg).as_ref(),
@@ -988,6 +989,63 @@ fn check_seam_action(
                     arg.expr
                 ),
             ));
+        }
+        // A byte string or a text is lent to the seam in the type its parameter
+        // declares, made from the argument under the bound the build proves of
+        // it (the amendment for a call that carries a byte string and a text).
+        let Some((max, bound)) =
+            crate::forge::seam_call::sequence_argument_bound(&arg.expr, ty, ctx)
+        else {
+            continue;
+        };
+        let given = crate::forge::expr::judge_into(
+            &arg.expr,
+            ctx,
+            crate::forge::expr::Expected::Hint(crate::forge::types::InferredType::Unknown),
+        )
+        .map_err(&place)?;
+        if matches!(ty, crate::forge::value_type::ValueType::Bytes { .. })
+            && given == crate::forge::types::InferredType::Str
+            && !crate::forge::seam_call::is_quoted_literal(&arg.expr)
+        {
+            return Err(refuse(
+                at_arg(arg).as_ref(),
+                &arg.expr,
+                format!(
+                    "the parameter '{}' is `{ty}`, a byte string, and the argument '{}' is a \
+                     text: a call of a seam converts nothing between a text and a byte string, \
+                     so pass a byte string, or declare the parameter a text",
+                    arg.name, arg.expr
+                ),
+            ));
+        }
+        match bound.map_err(&place)? {
+            crate::forge::text_bound::TextBound::Unbounded(why) => {
+                return Err(refuse(
+                    at_arg(arg).as_ref(),
+                    &arg.expr,
+                    format!(
+                        "the argument '{}' is lent to the seam as its parameter's `{ty}`, made \
+                         where the call is built under a bound the build proves, and {}: \
+                         assign it to a variable of that type first, and pass the variable",
+                        arg.expr,
+                        why.describe(arg.expr.trim())
+                    ),
+                ));
+            }
+            crate::forge::text_bound::TextBound::Bounded(bytes) if bytes > u64::from(max) => {
+                return Err(refuse(
+                    at_arg(arg).as_ref(),
+                    &arg.expr,
+                    format!(
+                        "the argument '{}' holds up to {bytes} bytes, past the {max} of the \
+                         parameter '{}' (`{ty}`): assign it to a variable of that type first, \
+                         whose store is checked, and pass the variable",
+                        arg.expr, arg.name
+                    ),
+                ));
+            }
+            crate::forge::text_bound::TextBound::Bounded(_) => {}
         }
     }
     Ok(())
@@ -2262,11 +2320,25 @@ impl CallRendering<'_> {
                 arg,
                 self.lang,
                 proven,
-                EntryType::Scalar(ty.clone()),
+                ty,
             )
             .expect("validated: the argument is held to its parameter's type");
             reads_payload |= lowered.reads_payload;
             let local = format!("sce_arg_{position}");
+            // A byte string or a text is made in the seam's own type of it from
+            // the argument, under the bound validation proved of it, and lent
+            // (the amendment for a call that carries a byte string and a text).
+            if let Some(held_in) = &act.held_in[position] {
+                let bound = lowered
+                    .bound
+                    .expect("validated: a byte string or a text lent to a seam is bounded");
+                held.push_str(&format!(
+                    "let {local}: {held_in} = {held_in}::within::<{bound}>(&{}); ",
+                    lowered.text
+                ));
+                args.push(format!("&{local}"));
+                continue;
+            }
             held.push_str(&format!("let {local} = {}; ", lowered.text));
             // A value of an enumeration crosses from the machine's own type into
             // the one the seam takes (docs/adr/0170, the amendment for the first

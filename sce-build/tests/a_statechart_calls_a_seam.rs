@@ -37,6 +37,11 @@
 //!   `validation/seam-call`, each part of its name is held to the code
 //!   identifier grammar, and a no_std Rust machine refuses the import (items 5
 //!   and 8).
+//! - A call carries a byte string and a text as a parameter and as the result,
+//!   and converts nothing between the two; the Rust machine lends each to the
+//!   seam in the seam's own type of it, and an action's argument is proved
+//!   within its parameter's bound where it is written (the amendment for a
+//!   call that carries a byte string and a text).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -62,10 +67,10 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// A seam of one world call and four operations: `reserve`, of a value
+/// A seam of one world call and five operations: `reserve`, of a value
 /// parameter and a value result, within 500 microseconds; `release`, an effect
-/// of no result; `label`, whose result is a byte string; and `count`, of no
-/// parameter.
+/// of no result; `label`, whose result is a byte string; `marks`, whose result
+/// is a fixed array; and `count`, of no parameter.
 const STOCK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="seam" name="stock">
@@ -85,6 +90,7 @@ const STOCK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <sce:param name="count" type="uint16"/>
   </sce:operation>
   <sce:operation name="label" result="bytes[8]"/>
+  <sce:operation name="marks" result="list&lt;uint8&gt;[2..2]"/>
   <sce:operation name="count" result="uint8"/>
 </scxml>
 "#;
@@ -506,9 +512,10 @@ fn what_a_call_cannot_be_is_refused_on_the_call() {
             "answers nothing",
         ),
         (
-            r#" type="sce:seam" id="reserve" sce:operation="stock.label""#,
+            r#" type="sce:seam" id="reserve" sce:operation="stock.marks""#,
             "",
-            "a call carries bool, the fixed-width integers and an enumeration",
+            "a call carries bool, the fixed-width integers, an enumeration, a byte string \
+             and a text: a handle is the world's alone, and a fixed array joins",
         ),
         (
             RESERVE,
@@ -826,5 +833,233 @@ fn an_enumeration_of_another_document_of_the_same_name_is_refused() {
     assert!(
         !out.contains("imports 'tx' from `sce:std"),
         "the refusal names the statechart's own source:\n{out}"
+    );
+}
+
+/// A seam whose operations carry a byte string and a text both ways: `tag`
+/// takes a `string[8]` and a `bytes[4]` and answers a `string[16]`; `pack`
+/// takes a `string[8]` and answers a `bytes[4]`; and `note`, an effect, takes
+/// a `string[8]` and a `bytes[4]`.
+const STAMP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stamp">
+  <sce:operation name="tag" result="string[16]">
+    <sce:param name="name" type="string[8]"/>
+    <sce:param name="frame" type="bytes[4]"/>
+  </sce:operation>
+  <sce:operation name="pack" result="bytes[4]">
+    <sce:param name="name" type="string[8]"/>
+  </sce:operation>
+  <sce:operation name="note">
+    <sce:param name="name" type="string[8]"/>
+    <sce:param name="frame" type="bytes[4]"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// The documents every case of [`stamp_caller`] is written beside.
+const BESIDE_STAMP: &[(&str, &str)] = &[("stamp.scxml", STAMP)];
+
+/// The `<param>`s of a call of `stamp.tag` that give each parameter a variable
+/// of its own type and bound.
+const NAME_AND_FRAME: &str = r#"
+      <param name="name" expr="who"/>
+      <param name="frame" expr="raw"/>"#;
+
+/// The `<param>` of a call of `stamp.pack`.
+const NAME_ONLY: &str = r#"
+      <param name="name" expr="who"/>"#;
+
+/// An action that calls `stamp.note` with the arguments `name` and `frame`.
+fn note(name: &str, frame: &str) -> String {
+    format!(
+        r#"<sce:action name="stamp.note" effect="notice"><sce:arg name="name" expr="{name}"/><sce:arg name="frame" expr="{frame}"/></sce:action>"#
+    )
+}
+
+/// A `sce-static` statechart that imports [`STAMP`] as `stamp`, of a
+/// `string[8]` `who`, a `bytes[4]` `raw`, a `string[16]` `title`, a `bytes[4]`
+/// `packed` and a `string[32]` `long`. In its state `asking` it runs `action`
+/// as it enters, calls `stamp.<operation>` with the `<param>`s `params`, and
+/// assigns the result of the completion to `into`.
+fn stamp_caller(operation: &str, params: &str, into: &str, action: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
+  <datamodel>
+    <data id="who" sce:type="string[8]" expr="'ab'"/>
+    <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
+    <data id="title" sce:type="string[16]" expr="''"/>
+    <data id="packed" sce:type="bytes[4]" expr="''"/>
+    <data id="long" sce:type="string[32]" expr="''"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      {action}
+    </onentry>
+    <invoke type="sce:seam" id="call" sce:operation="stamp.{operation}">{params}
+    </invoke>
+    <transition event="done.invoke.call" target="answered">
+      <assign location="{into}" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="answered"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The amendment for a call that carries a byte string and a text: a call
+/// passes a `string[8]` and a `bytes[4]` and takes a `string[16]` or a
+/// `bytes[4]` into a variable of that type, and an action passes both, each
+/// given by a variable of the parameter's own type or by a quoted literal,
+/// which stands for a byte string as it does for a text. Red if
+/// `seam_call::carried` refuses either, or if a literal is refused for a
+/// byte string.
+#[test]
+fn a_call_carries_a_byte_string_and_a_text_both_ways() {
+    for (operation, params, into, action) in [
+        ("tag", NAME_AND_FRAME, "title", note("who", "raw")),
+        ("pack", NAME_ONLY, "packed", note("'abc'", "'ab'")),
+        (
+            "tag",
+            r#"
+      <param name="name" expr="'abc'"/>
+      <param name="frame" expr="'ab'"/>"#,
+            "title",
+            note("who", "raw"),
+        ),
+    ] {
+        let (ok, out) = run_beside(
+            BESIDE_STAMP,
+            &["check", "-l", "rust"],
+            &stamp_caller(operation, params, into, &action),
+        );
+        assert!(
+            ok,
+            "stamp.{operation} into {into} with {action} is read:\n{out}"
+        );
+    }
+}
+
+/// The amendment for a call that carries a byte string and a text: the Rust
+/// start site reads a text and a byte string back from the request into the
+/// seam's own types of them, which it lends to the call, and copies the
+/// result into the completion record's own; an action makes each argument in
+/// the seam's type under the bound the build proved of it, and lends it. Red
+/// if a sequence is passed by value or as the record's type, if the binding
+/// reads it with the other reader, or if the proven bound is not the
+/// argument's.
+#[test]
+fn the_rust_machine_lends_a_byte_string_and_a_text_to_the_seam() {
+    let tag = generated_rust_beside(
+        BESIDE_STAMP,
+        &[],
+        &stamp_caller("tag", NAME_AND_FRAME, "title", &note("who", "raw")),
+    )
+    .expect("the Rust machine is written");
+    for needle in [
+        "let seam_arg_name: super::stamp::StampText8 = \
+         ::sce_rust_runtime::request_text_field(&request, \"name\");",
+        "let seam_arg_frame: super::stamp::StampBytes4 = \
+         ::sce_rust_runtime::request_bytes_field(&request, \"frame\");",
+        "self.actions.stamp().tag(&seam_arg_name, &seam_arg_frame)",
+        "{ result: ::sce_rust_runtime::SceString::from(result.as_str()) }.wire()",
+        "let sce_arg_0: super::stamp::StampText8 = super::stamp::StampText8::within::<8>(&",
+        "let sce_arg_1: super::stamp::StampBytes4 = super::stamp::StampBytes4::within::<4>(&",
+        "match self.actions.stamp().note(&sce_arg_0, &sce_arg_1)",
+    ] {
+        assert!(
+            tag.contains(needle),
+            "the machine writes `{needle}`:\n{tag}"
+        );
+    }
+    let pack = generated_rust_beside(
+        BESIDE_STAMP,
+        &[],
+        &stamp_caller("pack", NAME_ONLY, "packed", &note("'abc'", "'ab'")),
+    )
+    .expect("the Rust machine is written");
+    for needle in [
+        "{ result: result.into_storage() }.wire()",
+        "let sce_arg_0: super::stamp::StampText8 = super::stamp::StampText8::within::<3>(&",
+        "let sce_arg_1: super::stamp::StampBytes4 = super::stamp::StampBytes4::within::<2>(&",
+    ] {
+        assert!(
+            pack.contains(needle),
+            "the machine writes `{needle}`:\n{pack}"
+        );
+    }
+}
+
+/// The amendment for a call that carries a byte string and a text: a call
+/// converts nothing between the two. A text the machine computes is refused
+/// for a byte string, given to a call or to an action; a byte string answered
+/// is refused for a text variable, where the same answer is taken into a byte
+/// string variable (the accepted case above). Red if the start site lets a text
+/// stand for the byte string as a host's typed request does, or if the action's
+/// judge stops asking the argument's type.
+#[test]
+fn a_call_converts_nothing_between_a_text_and_a_byte_string() {
+    let (ok, out) = run_beside(
+        BESIDE_STAMP,
+        &["check", "-l", "rust"],
+        &stamp_caller(
+            "tag",
+            r#"
+      <param name="name" expr="who"/>
+      <param name="frame" expr="who"/>"#,
+            "title",
+            "",
+        ),
+    );
+    assert!(
+        !ok && out.contains("the parameter of a seam a call converts no text into"),
+        "a text was taken for a byte-string parameter of a call:\n{out}"
+    );
+    let (ok, out) = run_beside(
+        BESIDE_STAMP,
+        &["check", "-l", "rust"],
+        &stamp_caller("pack", NAME_ONLY, "title", ""),
+    );
+    assert!(
+        !ok,
+        "a byte string answered was taken into a text variable:\n{out}"
+    );
+    let (ok, out) = run_beside(
+        BESIDE_STAMP,
+        &["check", "-l", "rust"],
+        &stamp_caller("tag", NAME_AND_FRAME, "title", &note("who", "who")),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("converts nothing between a text and a byte string"),
+        "a text was taken for a byte-string parameter of an action:\n{out}"
+    );
+}
+
+/// The amendment for a call that carries a byte string and a text: an action
+/// lends its argument in the parameter's type, made with no `Result` under the
+/// bound the build proves of it, so an argument whose bound is past the
+/// parameter's is refused, saying to assign it to a variable of that type
+/// first. Red if the action's judge stops comparing the two bounds, which the
+/// machine would then break at run time.
+#[test]
+fn an_argument_past_its_parameters_bound_is_refused_on_the_action() {
+    let (ok, out) = run_beside(
+        BESIDE_STAMP,
+        &["check", "-l", "rust"],
+        &stamp_caller("tag", NAME_AND_FRAME, "title", &note("long", "raw")),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("holds up to 32 bytes, past the 8 of the parameter 'name'"),
+        "a string[32] was lent to a string[8] parameter:\n{out}"
     );
 }

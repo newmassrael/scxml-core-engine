@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  stamp.scxml - a seam whose operation takes a byte string and answers a text,
+  which a call of a statechart carries (docs/adr/0170, the amendment for a call
+  that carries a byte string and a text) and the model of a call of a seam does
+  not hold: the model of a chart that calls it refuses the call by its
+  parameter and its result (the amendment in order step 8, item 6).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stamp">
+  <sce:operation name="mark" result="string[8]">
+    <sce:param name="frame" type="bytes[4]"/>
+  </sce:operation>
+</scxml>
