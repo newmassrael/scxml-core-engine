@@ -835,10 +835,13 @@ impl At {
             }
             let ty = WrittenType::read(value).ok()?;
             let written = self.substituted(&ty);
-            // D3: an algorithm's parameter declared `$T` at its top is a view
-            // of its argument, which writes no outermost bound.
-            let viewed = matches!(ty, TypeOf::Param { .. })
-                && check_once::slot_of(kind, node, sce_element) == Some(Slot::Param);
+            // D3: an algorithm's parameter is a view of its argument, which
+            // writes no outermost bound, seen through every `optional<…>` as
+            // the reader reads a parameter: where the generic wrote none
+            // (`$T`, `optional<$T>`), the bound an argument brings is not
+            // written.
+            let viewed = check_once::slot_of(kind, node, sce_element) == Some(Slot::Param)
+                && ty.clone().split_outer_bound().1.is_none();
             let written = if viewed {
                 written.without_outer_bound()
             } else {
