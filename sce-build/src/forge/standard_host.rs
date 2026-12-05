@@ -143,6 +143,16 @@ pub const COSE_REFERENCE_HOSTS: &[HostLane] = &[
 /// asks for either by name.
 pub const PASSWORD_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
+/// The lanes whose reference host imports a MAC key a document hands it
+/// (docs/SCE_HOST_FEATURES.md, section 13; docs/adr/0193, D7): Rust, the
+/// server's host core, whose key ring keeps an imported key under the
+/// algorithm it names, HMAC-SHA-256 or HMAC-SHA-1. A shared key of a second
+/// factor is verified where the server holds it, so no other lane serves the
+/// import yet; a lane joins this list in the change that lands its host's
+/// import, its HMAC-SHA-1 and the test that holds them, and until then a build
+/// for it refuses a machine that imports a key by name.
+pub const KEY_IMPORT_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language::Rust)];
+
 /// The directory of the standard library the records live in.
 const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 
@@ -152,8 +162,9 @@ const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 /// the lanes that serve it: those of sections 2 to 6 every lane
 /// ([`EVERY_REFERENCE_HOST`]), signing and sealing, random bytes, keyed
 /// digests, keys, credentials and the audit log Rust and C++
-/// ([`COSE_REFERENCE_HOSTS`]), and a password's hash and verification Rust
-/// ([`PASSWORD_REFERENCE_HOSTS`]).
+/// ([`COSE_REFERENCE_HOSTS`]), a password's hash and verification Rust
+/// ([`PASSWORD_REFERENCE_HOSTS`]), and a key's import Rust
+/// ([`KEY_IMPORT_REFERENCE_HOSTS`]).
 pub const TYPES: &[StandardHostType] = &[
     StandardHostType {
         invoke_type: "sce-host-clock-now",
@@ -334,6 +345,12 @@ pub const TYPES: &[StandardHostType] = &[
         request: Some("password_verify_request"),
         result: "password_verify_result",
         served_by: PASSWORD_REFERENCE_HOSTS,
+    },
+    StandardHostType {
+        invoke_type: "sce-host-key-import",
+        request: Some("key_import_request"),
+        result: "key_import_result",
+        served_by: KEY_IMPORT_REFERENCE_HOSTS,
     },
 ];
 
