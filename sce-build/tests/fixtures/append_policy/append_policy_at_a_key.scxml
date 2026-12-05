@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0157, D4; docs/adr/0108, D12): an append
+  that declares what it does when its list is full, to a list held at a key of
+  a map, the ring of the latest readings each peer keeps.
+
+  `open` puts the empty list of three at peer 1. `near` takes the next
+  reading and appends it through `nearby[1]` under evict-oldest, writing what
+  it did to `nearResult`: a fourth reading removes the oldest. `stray`
+  appends at peer 2, which is absent, so the append fails before anything is
+  written, as any write through an absent key does.
+
+  The Interpreter's lowering is the reference for what it does; Rust and C11,
+  which hold a list at a key of a map, refuse the append by name, and every
+  other generated lane refuses the map.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="sampling" datamodel="sce-static" name="append_policy_at_a_key">
+  <sce:import kind="enum" src="sce:std/collection/append_outcome.scxml" as="AppendOutcome"/>
+  <datamodel>
+    <data id="nearby" sce:type="map&lt;uint32, list&lt;uint16&gt;[3]&gt;[2]" sce:direction="out"/>
+    <data id="next" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="nearResult" sce:type="enum:AppendOutcome" expr="AppendOutcome.appended" sce:direction="out"/>
+    <data id="errors" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="sampling">
+    <transition event="open" type="internal">
+      <sce:put target="nearby" key="1"/>
+    </transition>
+    <transition event="near" type="internal">
+      <assign location="next" expr="next + 1"/>
+      <sce:append target="nearby[1]" expr="next" on-full="evict-oldest" outcome="nearResult"/>
+    </transition>
+    <transition event="stray" type="internal">
+      <sce:append target="nearby[2]" expr="next" on-full="evict-oldest" outcome="nearResult"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>
