@@ -1004,6 +1004,14 @@ target_include_directories(link_events_test_c PRIVATE
 target_compile_options(link_events_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME link_events_c COMMAND link_events_test_c)
 
+# The door's table of host handles (docs/adr/0111, D3, as amended 2026-12-05):
+# sce/host_handle.h of the C11 runtime, run on the host's atomics and held to
+# what the Rust runtime's module holds its table to.
+add_executable(host_handle_test_c "${CMAKE_CURRENT_SOURCE_DIR}/host_handle_test.c")
+target_compile_options(host_handle_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(host_handle_test_c PRIVATE sce_queue_host_intrinsics)
+add_test(NAME host_handle_c COMMAND host_handle_test_c)
+
 # The buffer-pool kind's lending contract (docs/adr/0111 D4): a run-time count
 # and length, storage the caller holds, the generational index and its reclaim,
 # the headroom and the prefixed take, and a received slot lent to the events of
