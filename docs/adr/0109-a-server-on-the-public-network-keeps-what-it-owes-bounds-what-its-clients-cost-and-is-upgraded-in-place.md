@@ -42,7 +42,7 @@
 - Amended by: ADR 0181 (D2), in D0: "C++, the client side" includes the instance of an open machine under transport
   receipt, and does not include D10's durable receipt, which the generated C++ router refuses by name
   (`mesh/codegen-durable-receipt-unsupported`) until a record of its own.
-- Amended by: ADR 0193 (2026-12-05, accepted, not yet built): D5's draw answers its bytes in a field the library marks
+- Amended by: ADR 0193 (2026-12-05, accepted and built): D5's draw answers its bytes in a field the library marks
   secret; D6's tag is the whole tag of the algorithm of the key that makes it, HMAC-SHA-256 or, for a key a document
   imported, HMAC-SHA-1, and SHA-1 serves nothing else; D7's key ring holds the MAC keys a document imports
   (`sce-host-key-import`, ids `imported:`, served by Rust), each bound to its algorithm, and a derivation's `secret`
