@@ -124,9 +124,11 @@ pub mod link_tx_bodies;
 // batches, and the lending transmit operation of the world that takes them.
 pub mod batch;
 
-// The observer of a host's contract, which a value the host holds reports its
-// drop without an end to (docs/adr/0111, D3).
-pub mod contract;
+// The observer of a host's contract, which a link instance the host holds
+// reports its drop without a close to (docs/adr/0111, D3). It is the crate
+// the door's host handles report to as well, so a deployment gives one
+// observer for both; re-exported, so a host reaches it through this crate.
+pub use sce_contract_observer as contract;
 
 pub use generated::close_cause::CloseCause;
 pub use generated::close_reason::CloseReason;

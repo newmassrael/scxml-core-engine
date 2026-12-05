@@ -2455,6 +2455,7 @@ inputs = [
     "backends/rust/decimal/**",
     "backends/rust/regexp/**",
     "backends/rust/json-text/**",
+    "backends/rust/contract-observer/**",
 ]
 outputs = ["tests/forge/expected/*"]
 
@@ -2737,6 +2738,7 @@ inputs = [
     "backends/rust/decimal/**",
     "backends/rust/regexp/**",
     "backends/rust/json-text/**",
+    "backends/rust/contract-observer/**",
     "backends/swift/forge-runtime/**",
 ]
 outputs = ["tests/forge/cbor_pin/captured.json"]
@@ -2835,6 +2837,7 @@ inputs = [
     "backends/rust/crypto/**",
     "backends/rust/decimal/**",
     "backends/rust/json-text/**",
+    "backends/rust/contract-observer/**",
     "sce-build-wasm/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",

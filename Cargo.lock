@@ -3965,6 +3965,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-contract-observer"
+version = "0.1.0"
+
+[[package]]
 name = "sce-decimal"
 version = "0.1.0"
 
@@ -4022,6 +4026,7 @@ dependencies = [
 name = "sce-link-runtime"
 version = "0.1.0"
 dependencies = [
+ "sce-contract-observer",
  "sce-portable-bytes",
 ]
 
@@ -4265,6 +4270,7 @@ dependencies = [
  "log",
  "loom",
  "portable-atomic",
+ "sce-contract-observer",
  "sce-forge-runtime",
  "sce-json-text",
  "sce-portable-bytes",

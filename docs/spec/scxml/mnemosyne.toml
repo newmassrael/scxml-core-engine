@@ -213,6 +213,11 @@ scan_exclusions = [
     # Measured 2026-12-02 over its 7 Rust sources: not one carries a `§` citation, so
     # excluding them swallows no section from this gate.
     "backends/rust/json-text/",
+    # The observer of what a host does against a runtime's contract (`sce-contract-observer`,
+    # ADR 0111): a link or a host handle dropped while open. It implements no clause of the
+    # Recommendation. Measured 2026-12-05 over its 1 Rust source: not one carries a `§`
+    # citation, so excluding it swallows no section from this gate.
+    "backends/rust/contract-observer/",
     # I-Regexp (RFC 9485) read, built into an automaton and matched (`sce-rust-regexp`, ADR
     # 0149). It implements no clause of the Recommendation. Measured 2026-12-02 over its 19
     # Rust sources: not one carries a `§` citation, so excluding them swallows no section

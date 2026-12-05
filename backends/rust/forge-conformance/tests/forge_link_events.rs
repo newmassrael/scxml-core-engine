@@ -65,7 +65,7 @@ use link_modules::link_events_pooled::{
 use link_modules::link_events_query::LinkEventsQuery;
 use link_modules::link_events_tx_pool::{LinkEventsTxPool, SlotIndex, SLOT_COUNT};
 use sce_link_runtime::batch::{Lending, LinkEvent, LinkLend, Opened, Stage};
-use sce_link_runtime::contract::{Counting, Violation};
+use sce_link_runtime::contract::{Counting, Report};
 use sce_link_runtime::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, BLOCKING_TRIES};
 use sce_link_runtime::{
     CloseCause, CloseReason, ClosedPayload, Driver, Link, LinkError, LinkTxBytesFrameMax,
@@ -426,7 +426,7 @@ fn a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close() {
     );
     assert_eq!(event_name(&event), Some("link.closed"));
     assert_eq!(channel.next_event(), None);
-    assert_eq!(counting.count(Violation::LinkDropped), 0);
+    assert_eq!(counting.count(Report::LinkDropped), 0);
     assert_eq!(pool.ownership_violations(), 0);
 }
 
@@ -469,7 +469,7 @@ fn a_batching_instance_dropped_without_its_close_ends_dropped_and_is_reported() 
         ))
     );
     assert_eq!(pool.free_count(), 2);
-    assert_eq!(counting.count(Violation::LinkDropped), 1);
+    assert_eq!(counting.count(Report::LinkDropped), 1);
 }
 
 /// The copying driver lends as it sends: a frame is done when `tx` returns.

@@ -58,6 +58,11 @@ use sce_build::ForgeCompileOptions;
 /// That is the discriminator for this list: a crate the consumer writes
 /// themselves is a dependency; a crate that appears only inside an
 /// expansion they never see is a leak.
+///
+/// `sce_contract_observer` is not admitted on either ground: both runtimes
+/// re-export it as `contract`, so a machine names its observer through
+/// `sce_rust_runtime::contract` or `sce_link_runtime::contract` and the
+/// consumer's manifest gains no line for it.
 const ALLOWED_CRATE_ROOTS: &[&str] = &[
     "sce_rust_runtime",
     "sce_link_runtime",

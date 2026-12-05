@@ -51,6 +51,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/decimal/Cargo.toml",
     "backends/rust/regexp/Cargo.toml",
     "backends/rust/json-text/Cargo.toml",
+    "backends/rust/contract-observer/Cargo.toml",
     "backends/rust/view-reference/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
@@ -98,7 +99,8 @@ pub const WITNESS_FILES: &[&str] = &[
 /// (`forge::decimal_result`). So are the regular expressions: a literal a
 /// document writes is read, built and printed by them (`forge::regexp_literal`).
 /// So is the JSON text writer the runtime's `json` module delegates its escapes
-/// and its number text to.
+/// and its number text to, and the observer of a host's contract the runtime's
+/// door reports to.
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/kind-examples",
@@ -109,6 +111,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/decimal/src",
     "backends/rust/regexp/src",
     "backends/rust/json-text/src",
+    "backends/rust/contract-observer/src",
     "backends/rust/view-reference/src",
 ];
 
@@ -423,13 +426,14 @@ mod tests {
     }
 
     /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 7] = [
+    const LINKED_PACKAGE_SOURCES: [&str; 8] = [
         "backends/rust/runtime/src/lib.rs",
         "backends/rust/runtime/generated/mod.rs",
         "backends/rust/portable-bytes/src/lib.rs",
         "backends/rust/decimal/src/lib.rs",
         "backends/rust/regexp/src/lib.rs",
         "backends/rust/json-text/src/lib.rs",
+        "backends/rust/contract-observer/src/lib.rs",
         "backends/rust/view-reference/src/lib.rs",
     ];
 

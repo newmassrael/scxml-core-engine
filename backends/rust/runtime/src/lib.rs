@@ -324,6 +324,13 @@ pub use sce_portable_bytes::BoundedList;
 /// this crate's root, whose own `SceString` is the engine's event text.
 pub use sce_portable_bytes as portable;
 
+/// The observer of a host's contract (docs/adr/0111, D3): the report a host
+/// handle makes of its drop without a release, or of an output its delivery
+/// had ended before, goes to the observer a deployment gives, the one a link
+/// instance reports to as well. A crate that holds a generated machine reaches
+/// it through this runtime.
+pub use sce_contract_observer as contract;
+
 /// The value of a `map<K, V>[N]` and of a `set<K>[N]` (docs/adr/0108, D8), in
 /// which a generated machine holds a map variable, with what a put and a remove
 /// answer and the canonical bytes a key hashes and compares by. The reads an

@@ -240,6 +240,9 @@ scan_exclusions = [
     # The one writer of JSON text in the Rust crates (`sce-json-text`, ADR 0163). Measured
     # 2026-12-02 over its 7 Rust sources: no citation of any ledger.
     "backends/rust/json-text/",
+    # The observer of what a host does against a runtime's contract (`sce-contract-observer`,
+    # ADR 0111). Measured 2026-12-05 over its 1 Rust source: no citation of any ledger.
+    "backends/rust/contract-observer/",
     # I-Regexp (RFC 9485) read, built into an automaton and matched (`sce-rust-regexp`, ADR
     # 0149). Measured 2026-12-02 over its 19 Rust sources: no citation of any ledger.
     "backends/rust/regexp/",
