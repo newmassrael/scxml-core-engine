@@ -45,7 +45,8 @@ class AlgorithmError(enum.Enum):
     # A `<sce:require>` precondition that does not hold: an input outside the
     # algorithm's domain.
     PRECONDITION = "precondition"
-    # An index below 0 or not below its collection's length.
+    # An index below 0 or not below its collection's length, or a code point
+    # appended to a text that is no Unicode scalar value (docs/adr/0184, D3).
     OUT_OF_RANGE = "out-of-range"
 
     @property
@@ -203,6 +204,32 @@ def at(xs, i: int):
     if i < 0 or i >= len(xs):
         raise AlgorithmFailure(AlgorithmError.OUT_OF_RANGE)
     return xs[i]
+
+
+def is_scalar(code_point: int) -> bool:
+    """Whether ``code_point`` is a Unicode scalar value: no surrogate
+    (U+D800..U+DFFF) and not past U+10FFFF (The Unicode Standard, chapter 3,
+    D76)."""
+    return 0 <= code_point < 0xD800 or 0xDFFF < code_point <= 0x10FFFF
+
+
+def append_code_point(text: bytearray, code_point: int) -> None:
+    """``code_point`` appended to ``text`` as its UTF-8 bytes, one to four: what
+    an append of a code point to a text buffer writes (docs/adr/0184, D3), the
+    buffer a ``bytearray`` of the body's own that grows past its bound as every
+    buffer of this backend does (SCE_FORGE.md §4.12). A code point that is no
+    scalar value is appended as U+FFFD, the replacement character: a body that
+    does not declare may-fail appends only a code point the build proved a
+    scalar value, so the fallback is never reached, as on every backend."""
+    text.extend(chr(code_point if is_scalar(code_point) else 0xFFFD).encode("utf-8"))
+
+
+def append_scalar(text: bytearray, code_point: int) -> None:
+    """The append of a may-fail body, which checks the code point: one that is
+    no scalar value raises an out-of-range failure with nothing appended."""
+    if not is_scalar(code_point):
+        raise AlgorithmFailure(AlgorithmError.OUT_OF_RANGE)
+    append_code_point(text, code_point)
 
 
 def holds_at_least(held: int, least: int, written):

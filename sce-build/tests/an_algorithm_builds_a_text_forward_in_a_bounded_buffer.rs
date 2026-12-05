@@ -514,6 +514,38 @@ fn a_may_fail_kotlin_body_checks_the_code_point_it_appends() {
     }
 }
 
+/// Python builds the text in the `bytearray` a byte buffer is, appends a code
+/// point through the runtime, which the unit imports for it, and returns the
+/// text its bytes encode.
+#[test]
+fn python_builds_the_text_in_a_bytearray_of_its_own() {
+    let code = compact(&unit("key_of", &key_of(), Language::Python, ".py"));
+    for held in [
+        "fromsce_forge_runtimeimportalgorithmassce_algorithm",
+        "out=bytearray()",
+        "out.extend((",
+        "sce_algorithm.append_code_point(out,",
+        "returnout.decode(\"utf-8\")",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
+    }
+    assert!(
+        !code.contains("sce_algorithm.append_scalar"),
+        "a body that is not may-fail checks no code point:\n{code}"
+    );
+}
+
+/// A `may-fail` Python body checks the code point it appends through the
+/// runtime, which raises the failure.
+#[test]
+fn a_may_fail_python_body_checks_the_code_point_it_appends() {
+    let code = compact(&unit("point_of", &point_of(), Language::Python, ".py"));
+    assert!(
+        code.contains("sce_algorithm.append_scalar(out,"),
+        "no checked append in the unit:\n{code}"
+    );
+}
+
 /// A body that does not declare `may-fail` appends only a code point the range
 /// analysis proves a scalar value: a `uint32` it does not bound is refused as
 /// an undeclared failure, as an index it does not prove in bounds is.

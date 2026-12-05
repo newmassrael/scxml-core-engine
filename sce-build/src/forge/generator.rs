@@ -48549,8 +48549,10 @@ fn lower_algorithm_stmt(
                     }
                     // The byte buffer the backend declares, whose bytes the
                     // return reads as a text ([`text_buffer_returned`]).
-                    Language::Go | Language::Kotlin => byte_buffer_declared(lang, pad, &local, cap),
-                    Language::Python | Language::Swift => {
+                    Language::Go | Language::Kotlin | Language::Python => {
+                        byte_buffer_declared(lang, pad, &local, cap)
+                    }
+                    Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "algorithm text buffer '{name}' reached the {} lowering, which \
                              refuses an algorithm that builds a text in a buffer before its \
@@ -49533,10 +49535,16 @@ fn lower_algorithm_stmt(
                     Language::Kotlin if code_point => {
                         format!("{pad}{local}.addCodePoint({e})\n")
                     }
-                    Language::Go | Language::Kotlin => {
+                    Language::Python if code_point && channel.may_fail => {
+                        format!("{pad}sce_algorithm.append_scalar({local}, {e})\n")
+                    }
+                    Language::Python if code_point => {
+                        format!("{pad}sce_algorithm.append_code_point({local}, {e})\n")
+                    }
+                    Language::Go | Language::Kotlin | Language::Python => {
                         text_bytes_appended(lang, pad, &local, &e, cap_n, &channel)
                     }
-                    Language::Python | Language::Swift => {
+                    Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "an append to the text buffer '{target_key}' reached the {} \
                              lowering, which refuses an algorithm that builds a text in a \
@@ -52227,7 +52235,8 @@ fn text_buffer_returned(lang: crate::generator::Language, local: &str) -> Option
         Language::Cpp => Some(local.to_string()),
         Language::Go => Some(format!("string({local})")),
         Language::Kotlin => Some(format!("{local}.toText()")),
-        Language::Python | Language::Swift => None,
+        Language::Python => Some(format!("{local}.decode(\"utf-8\")")),
+        Language::Swift => None,
     }
 }
 

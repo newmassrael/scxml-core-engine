@@ -653,13 +653,17 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// `scealgorithm.AppendScalar` checks it. Kotlin builds it in the `SceByteBuf`
 /// a byte string is built in and returns it through `SceByteBuf.toText`; the
 /// buffer's `addCodePoint` encodes a code point and
-/// `SceChecked.addCodePoint` checks it.
+/// `SceChecked.addCodePoint` checks it. Python builds it in the `bytearray` a
+/// byte string is built in and returns its bytes decoded; the runtime's
+/// `sce_algorithm.append_code_point` encodes a code point and
+/// `sce_algorithm.append_scalar` checks it.
 pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[
     Language::Rust,
     Language::C11,
     Language::Cpp,
     Language::Go,
     Language::Kotlin,
+    Language::Python,
 ];
 
 /// The backends that lower an algorithm over a list of the values of an enum,
