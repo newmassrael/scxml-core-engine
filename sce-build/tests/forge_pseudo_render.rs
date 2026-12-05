@@ -72,6 +72,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                     type_spelling: None,
                     inout: false,
                     inout_spelling: None,
+                    bound: None,
                 },
                 AlgorithmParam {
                     name: "seed".to_string(),
@@ -79,6 +80,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                     type_spelling: None,
                     inout: false,
                     inout_spelling: None,
+                    bound: None,
                 },
             ],
             return_type: Some(AlgorithmValueType::Bytes {
@@ -663,6 +665,7 @@ fn two_renderings_of_one_model_agree() {
                 type_spelling: None,
                 inout: false,
                 inout_spelling: None,
+                bound: None,
             }],
             return_type: Some(AlgorithmValueType::Scalar(SceType::Uint8)),
             may_fail: false,
