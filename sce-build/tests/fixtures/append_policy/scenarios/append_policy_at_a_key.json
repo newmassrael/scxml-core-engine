@@ -1,0 +1,22 @@
+{
+  "machine": "append_policy_at_a_key",
+  "about": "An append under evict-oldest to a list held at a key of a map (docs/adr/0157, D4; docs/adr/0108, D12): appended while the list has room, the oldest removed to make room once it is full, and an append through a key that is absent failing before anything is written. A map is stated as the array of its entries, each [key, value], the list as its own array. Expected values are derived from the document, not observed from an engine.",
+  "steps": [
+    { "expect": { "state": "sampling", "variables": { "nearby": [], "next": 0, "nearResult": "appended", "errors": 0 } } },
+
+    { "event": "open",
+      "expect": { "variables": { "nearby": [[1, []]] } } },
+    { "event": "near",
+      "expect": { "variables": { "nearby": [[1, [1]]], "next": 1, "nearResult": "appended" } } },
+    { "event": "near",
+      "expect": { "variables": { "nearby": [[1, [1, 2]]], "next": 2 } } },
+    { "event": "near",
+      "expect": { "variables": { "nearby": [[1, [1, 2, 3]]], "next": 3, "nearResult": "appended" } } },
+    { "note": "the list holds its three: the oldest goes and the reading is appended",
+      "event": "near",
+      "expect": { "variables": { "nearby": [[1, [2, 3, 4]]], "next": 4, "nearResult": "evicted", "errors": 0 } } },
+    { "note": "peer 2 is absent: the append through it fails and creates nothing, and the outcome is not written",
+      "event": "stray",
+      "expect": { "variables": { "nearby": [[1, [2, 3, 4]]], "nearResult": "evicted", "errors": 1 } } }
+  ]
+}

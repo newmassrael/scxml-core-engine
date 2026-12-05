@@ -6852,6 +6852,39 @@ measures a list with the `len(…)` builtin — `len(picked) === 3` in a guard,
 a value (in an expression or a host action's argument) and a whole-list
 assignment are both `expression/unsupported-construct`. A list is walked with
 `<foreach>`, below, and read by the host through the snapshot.
+
+**What an append does when its list is full** (docs/adr/0157, D4). An
+`<sce:append>` may declare it, to a list variable or to a list held at a key of a
+map:
+
+```xml
+<sce:import kind="enum" src="sce:std/collection/append_outcome.scxml" as="AppendOutcome"/>
+...
+<sce:append target="held" expr="frame" on-full="evict-oldest" limit="heldMax" outcome="appendResult"/>
+```
+
+`on-full` is `refuse` (the default), which appends nothing, `drop-newest`, which
+drops the value, or `evict-oldest`, which removes as many of the oldest elements
+as leave the list one fewer than its limit and appends the value. `limit`, an
+integer expression read once where the append runs, is the most elements the list
+holds after it; without one the list is full at its bound, and a limit outside one
+to the bound appends nothing, raises `error.execution` and ends the block, whatever
+the outcome. `outcome` names a variable of the standard enum
+`sce:std/collection/append_outcome.scxml` (`appended`, `full`, `dropped`,
+`evicted`), which the append writes what it did to, raising nothing; without one,
+a full list under `refuse` raises `error.execution` and ends the block as above,
+and `drop-newest` and `evict-oldest` raise nothing. The value is computed only
+where it is appended, and an evicted element is not handed back. Another
+`on-full`, a limit that is no integer and an outcome of another type are each
+`scxml/static-datamodel-rule`; the grammar declares the three on `<sce:append>`
+alone, and an algorithm's append, which fills a buffer, refuses them
+(`validation/attribute-rule-violated`). The Interpreter's lowering holds such an
+append, and is the reference for what it does
+(`sce-build/tests/fixtures/append_policy/scenarios/`); every generated lane
+refuses one by name (`generate/unsupported-feature`) until the ring an
+evict-oldest append holds its list in lands on it. An append that declares
+`on-full="refuse"` alone, with no limit and no outcome, is the append above, and
+every lane lowers it.
 A `target` that names no list is `scxml/static-datamodel-rule`, naming the
 lists there are, and so is either statement under any other data model.
 
