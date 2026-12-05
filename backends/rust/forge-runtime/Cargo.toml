@@ -37,6 +37,14 @@ alloc = ["sce-portable-bytes/alloc"]
 # a machine that reads a text by a grammar asks for it, and its build declares
 # the newer Rust.
 grammar-text = ["dep:sce-rust-regexp"]
+# The lock of the queue's locked ring (`queue::locked`, docs/adr/0157 D3): the
+# row of a `shared` queue that drops, evicts or closes runs ADR 0157's table
+# under one lock, and the crate takes it from the standard library under `std`,
+# or from the `critical-section` crate without it, whose implementation the
+# target gives (interrupts masked on a single core). A build with neither has no
+# `locked` module; the other rows need no lock and are in every build.
+std = []
+critical-section = ["dep:critical-section"]
 
 [dependencies]
 # Fixed-capacity storage, `#![no_std]` and heap-free: the backing of a
@@ -60,14 +68,19 @@ sce-json-text = { path = "../json-text" }
 # longest match, and Reps's table taken up from one token to the next. `no_std`
 # with no heap, without the build's operations.
 sce-rust-regexp = { path = "../regexp", optional = true }
+# The critical section the locked ring takes without `std` (feature
+# `critical-section`). `no_std` with no heap; the target, not this crate, says
+# what the section is.
+critical-section = { version = "1.2", optional = true }
 
 [dev-dependencies]
 # The reader the shared tables of tests/json_text are read with in the printer's
 # test. A test's only: the printer under test writes with no heap.
 serde_json = "1"
 # The reader of a text by a grammar under test, and the build's operations its
-# test makes the scanners of a plan with, as the build does.
-sce-forge-runtime = { path = ".", features = ["grammar-text"] }
+# test makes the scanners of a plan with, as the build does; and the lock the
+# queue's locked ring takes, so its tests and its models have the ring.
+sce-forge-runtime = { path = ".", features = ["grammar-text", "std"] }
 sce-rust-regexp = { path = "../regexp", features = ["build"] }
 
 # The `queue` module's memory-model checker (SCE Protocol-Synthesis RFC
@@ -113,6 +126,12 @@ test = false
 [[test]]
 name = "loom_queue_scq"
 path = "tests/loom_queue_scq.rs"
+test = false
+
+# The locked ring's models (docs/adr/0157, D5 item 3), run the same way.
+[[test]]
+name = "loom_queue_locked"
+path = "tests/loom_queue_locked.rs"
 test = false
 
 [[test]]

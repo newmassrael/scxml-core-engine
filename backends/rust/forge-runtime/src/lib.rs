@@ -19,6 +19,11 @@
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
+// The lock of the queue's locked ring (`queue::locked`, docs/adr/0157 D3) under
+// the `std` feature, and loom's mutex, which a `--cfg loom` build takes in its
+// place and which is written against `std`'s poisoning types.
+#[cfg(any(feature = "std", loom))]
+extern crate std;
 
 pub mod algorithm;
 // A write the build proves fits an array, and the bytes it wrote (docs/adr/0065

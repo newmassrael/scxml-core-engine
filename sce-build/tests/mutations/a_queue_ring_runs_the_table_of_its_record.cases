@@ -1,0 +1,87 @@
+# Mutation cases for "a queue ring runs the table of ADR 0157 D1".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_queue_ring_runs_the_table_of_its_record.cases`.
+#
+# The locked ring and the sequential ring (ADR 0157 D3) run one table, the
+# sequential specification of D1, through the steps of
+# `backends/rust/forge-runtime/src/queue/ring.rs`; the rows differ only in what
+# keeps two contexts from running a step at once. The oracle is
+# `backends/rust/forge-runtime/tests/queue_rings.rs`, which holds both rows to
+# every row of the table: each case below takes one row of it away (D5 item 5,
+# the cases for the rows that serve now), and the cases of both rows must turn
+# red.
+#
+# D5 item 5 also asks for `lost` read outside the lock. The Rust ring has no such
+# mutant: the count is a field of the state the lock holds, reachable only
+# inside the section, so a read outside it is not a program that compiles. The
+# loom models (`tests/loom_queue_locked.rs`) check that what the section holds
+# is one step; the C11 ring, whose state a caller can reach, carries the case.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-forge-runtime --test queue_rings
+mutation_targets backends/rust/forge-runtime/src/queue/ring.rs
+mutation_oracles backends/rust/forge-runtime/tests/queue_rings.rs
+
+# ── The close ──────────────────────────────────────────────────────
+
+# D1: a closed queue still delivers what it held, and a pop answers Closed
+# only once it holds nothing.
+mutation_case "a pop answers Closed while the queue still holds an element" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/ring.rs",
+     r'''    pub(crate) fn pop<C: Close>(&mut self) -> C::Pop<T> {
+        match self.take_oldest() {''',
+     r'''    pub(crate) fn pop<C: Close>(&mut self) -> C::Pop<T> {
+        if let Some(shut) = C::shut(self.closed) {
+            return C::nothing(Some(shut));
+        }
+        match self.take_oldest() {''')
+PY
+
+mutation_case "a closed queue takes a push" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/ring.rs",
+     r'''        if let Some(shut) = C::shut(self.closed) {
+            return C::closed_out::<P::Answer<T>, T>(shut, value);
+        }
+''',
+     r'''''')
+PY
+
+# ── The count of what was lost ─────────────────────────────────────
+
+mutation_case "an eviction is not counted as lost" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/ring.rs",
+     r'''        self.start = self.after(oldest);
+        self.count_loss();
+        evicted''',
+     r'''        self.start = self.after(oldest);
+        evicted''')
+PY
+
+mutation_case "a dropped push is not counted as lost" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/ring.rs",
+     r'''        ring.count_loss();
+        Dropped(value)''',
+     r'''        Dropped(value)''')
+PY
+
+# ── The capacity and the eviction ──────────────────────────────────
+
+mutation_case "a full queue takes one element past its capacity" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/ring.rs",
+     r'''        if self.len < self.capacity() {''',
+     r'''        if self.len <= self.capacity() {''')
+PY
+
+# An eviction that writes the new element but leaves the start where it was
+# keeps a slot it already handed back and loses the new element.
+mutation_case "an eviction does not move the start past the element it handed back" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/ring.rs",
+     r'''        self.start = self.after(oldest);
+        self.count_loss();
+        evicted''',
+     r'''        self.count_loss();
+        evicted''')
+PY

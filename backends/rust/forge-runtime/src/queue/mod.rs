@@ -38,6 +38,17 @@
 //! - [`hazard`] — the hazard-pointer domain a `segmented` queue reclaims its
 //!   segments through. It compares and swaps a flag and a pointer and adds to
 //!   a word, so it is absent where those are not atomic.
+//! - [`ring`] — the ring ADR 0157 D1's table runs over: its full policies
+//!   ([`ring::Refuse`], [`ring::DropNewest`], [`ring::EvictOldest`]), its close
+//!   ([`ring::Open`], [`ring::Closable`]) and what a push and a pop answer,
+//!   shared by the two rows below.
+//! - `locked` — the `bounded` row of a `shared` queue that drops, evicts or
+//!   closes (ADR 0157 D3): the ring under one lock, `blocking` on both sides,
+//!   for any number of producers and consumers. Present under the `std` or the
+//!   `critical-section` feature, which gives it its lock.
+//! - [`sequential`] — the `bounded` row of an `owner` queue (ADR 0157 D3): the
+//!   ring in one context, wait-free on both sides with no atomic access, and
+//!   not `Sync`, so the compiler keeps it in that context.
 //!
 //! A module that needs a read-modify-write atomic the target lacks is absent
 //! there, as [`scq`] is without 64-bit atomics, and a build for the target
@@ -58,10 +69,14 @@ pub mod hazard;
 pub mod intrusive;
 #[cfg(target_has_atomic = "8")]
 pub mod linked;
+#[cfg(any(loom, feature = "std", feature = "critical-section"))]
+pub mod locked;
 #[cfg(target_has_atomic = "64")]
 pub mod lscq;
+pub mod ring;
 #[cfg(target_has_atomic = "64")]
 pub mod scq;
+pub mod sequential;
 pub mod spsc;
 
 // Visible to the crate so the broadcast log (ADR 0062) is written against the
