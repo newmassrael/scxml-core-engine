@@ -435,15 +435,31 @@ func StaticSendContentSaveAt(engine *sce.Engine[StaticSendContentState, StaticSe
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticSendContent")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticSendContentSavedShape, variables,
+		sce.SaveHistory[StaticSendContentState, StaticSendContentEvent](p, StaticSendContentHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticSendContentPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("shown", p.vShown.ToSaved())
 	variables.Set("received", p.vReceived.ToSaved())
 	variables.Set("level", sce.SavedWriteUint8(p.vLevel))
 	variables.Set("relays", sce.SavedWriteUint32(p.vRelays))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticSendContentSavedShape, variables,
-		sce.SaveHistory[StaticSendContentState, StaticSendContentEvent](p, StaticSendContentHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticSendContentPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticSendContentSave is StaticSendContentSaveAt at the host's wall clock now.
@@ -884,6 +900,19 @@ func (p *StaticSendContentPolicy) GetEventFromName(name string) (StaticSendConte
 		return StaticSendContentEventViewShown, true
 	}
 	return StaticSendContentEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticSendContentPolicy) TracesEventData(event StaticSendContentEvent) bool {
+	switch event {
+	case StaticSendContentEventViewRelayed:
+		return true
+	case StaticSendContentEventViewShown:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

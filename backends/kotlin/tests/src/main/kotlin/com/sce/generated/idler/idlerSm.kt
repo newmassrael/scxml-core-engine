@@ -159,10 +159,19 @@ class IdlerStateMachine(
      * @throws StateRefusal for a machine that is not running, or whose last
      *   macrostep stopped at the microstep ceiling.
      */
-    fun save(wallNowMs: Long): SavedState {
+    fun save(wallNowMs: Long): SavedState = savedState(savedShape, savedVariables(), wallNowMs)
+
+    /**
+     * Each `<data>` by its id with its value in the saved form, in declaration
+     * order: what a saved state holds of the variables, and what a run trace says
+     * of them once a step is over (docs/adr/0156, D17).
+     */
+    private fun savedVariables(): LinkedHashMap<String, Any?> {
         val variables = LinkedHashMap<String, Any?>()
-        return savedState(savedShape, variables, wallNowMs)
+        return variables
     }
+
+    override fun traceDatamodel(): String? = Json.write(savedVariables())
 
     /** [save] at the host's wall clock now. */
     fun save(): SavedState = save(SavedState.wallClockMs())

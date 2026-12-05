@@ -442,6 +442,17 @@ public final class StaticSchemaPendingPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: StaticSchemaPendingEvent) -> Bool {
+        switch event {
+        case .signalRaised:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -741,6 +752,12 @@ extension StaticSchemaPendingPolicy: SavedPolicy {
             SavedEntry("taken", SavedValues.of(vTaken)),
             SavedEntry("refusals", SavedValues.of(vRefusals)),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

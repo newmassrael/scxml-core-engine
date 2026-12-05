@@ -128,6 +128,57 @@ public final class RecordingStaticHostCallActions: StaticHostCallActions {
     }
 }
 
+
+/// The host a machine whose trace port is on calls in place of its own
+/// (docs/adr/0156, D17): each act is told to the step that makes it, by its name
+/// with its arguments in the saved form, and handed on to the host; a child's
+/// host and an input, which are no acts, are handed on untold.
+private final class TracedStaticHostCallActions: StaticHostCallActions {
+    let sceHost: any StaticHostCallActions
+    private let sceTell: (String, String?) -> Void
+
+    init(_ host: any StaticHostCallActions, _ tell: @escaping (String, String?) -> Void) {
+        sceHost = host
+        sceTell = tell
+    }
+
+    func showAttempts(_ count: UInt32, _ exhausted: Bool) {
+        sceTell(
+            "showAttempts",
+            writeJSON(.object([
+                (key: "count", value: SavedValues.of(count)),
+                (key: "exhausted", value: SavedValues.of(exhausted)),
+            ]))
+        )
+        sceHost.showAttempts(count, exhausted)
+    }
+
+    func showDue(_ day: Int32?, _ urgent: Bool?) {
+        sceTell(
+            "showDue",
+            writeJSON(.object([
+                (key: "day", value: SavedValues.optional(day) { SavedValues.of($0) }),
+                (key: "urgent", value: SavedValues.optional(urgent) { SavedValues.of($0) }),
+            ]))
+        )
+        sceHost.showDue(day, urgent)
+    }
+
+    /// The host a machine calls from now on: one that tells `tell` each act and
+    /// hands it on to `actions`, or, for `tell` nil, the host `actions` stands in
+    /// for (docs/adr/0156, D17).
+    static func told(
+        _ actions: any StaticHostCallActions,
+        _ tell: ((String, String?) -> Void)?
+    ) -> any StaticHostCallActions {
+        let host = (actions as? TracedStaticHostCallActions)?.sceHost ?? actions
+        guard let tell else {
+            return host
+        }
+        return TracedStaticHostCallActions(host, tell)
+    }
+}
+
 // ======================================================================
 // Policy
 // ======================================================================
@@ -149,8 +200,10 @@ public final class StaticHostCallPolicy: InvocablePolicy {
     /// W3C SCXML G.7: the host every `<sce:action>` of this document calls directly
     /// (`actions.<op>(...)`) in place of a script engine. Given at construction, since
     /// the initial state's `<onentry>` can already perform an act: a host installed
-    /// afterwards would arrive one act too late.
-    private let actions: any StaticHostCallActions
+    /// afterwards would arrive one act too late. While a trace port is set, the host the machine
+    /// calls in its place tells each act to the step that makes it and hands it on
+    /// (docs/adr/0156, D17).
+    private var actions: any StaticHostCallActions
 
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ──
     /// W3C SCXML 5.2: the `attempts` datamodel variable.
@@ -389,6 +442,12 @@ public final class StaticHostCallPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: with the trace port set, the machine calls a host that tells `tell`
+    /// each act and hands it on, in place of its own.
+    public func tellTraceCalls(_ tell: ((String, String?) -> Void)?) {
+        actions = TracedStaticHostCallActions.told(actions, tell)
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -604,6 +663,12 @@ extension StaticHostCallPolicy: SavedPolicy {
             SavedEntry("due", SavedValues.optional(vDue) { SavedValues.of($0) }),
             SavedEntry("urgent", SavedValues.optional(vUrgent) { SavedValues.of($0) }),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

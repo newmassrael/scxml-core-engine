@@ -352,6 +352,17 @@ func StaticStateAlgorithmOptionalSaveAt(engine *sce.Engine[StaticStateAlgorithmO
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticStateAlgorithmOptional")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticStateAlgorithmOptionalSavedShape, variables,
+		sce.SaveHistory[StaticStateAlgorithmOptionalState, StaticStateAlgorithmOptionalEvent](p, StaticStateAlgorithmOptionalHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticStateAlgorithmOptionalPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("goals", sce.SavedWriteList(p.vGoals, func(r StaticStateAlgorithmOptionalGoalRecord) any { return r.ToSaved() }))
 	variables.Set("draft", p.vDraft.ToSaved())
@@ -361,10 +372,15 @@ func StaticStateAlgorithmOptionalSaveAt(engine *sce.Engine[StaticStateAlgorithmO
 	variables.Set("undated", sce.SavedWriteUint32(p.vUndated))
 	variables.Set("total", sce.SavedWriteInt64(p.vTotal))
 	variables.Set("errors", sce.SavedWriteUint32(p.vErrors))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticStateAlgorithmOptionalSavedShape, variables,
-		sce.SaveHistory[StaticStateAlgorithmOptionalState, StaticStateAlgorithmOptionalEvent](p, StaticStateAlgorithmOptionalHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticStateAlgorithmOptionalPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticStateAlgorithmOptionalSave is StaticStateAlgorithmOptionalSaveAt at the host's wall clock now.
@@ -947,6 +963,17 @@ func (p *StaticStateAlgorithmOptionalPolicy) GetEventFromName(name string) (Stat
 		return StaticStateAlgorithmOptionalEventUntilNone, true
 	}
 	return StaticStateAlgorithmOptionalEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticStateAlgorithmOptionalPolicy) TracesEventData(event StaticStateAlgorithmOptionalEvent) bool {
+	switch event {
+	case StaticStateAlgorithmOptionalEventGoalAdded:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

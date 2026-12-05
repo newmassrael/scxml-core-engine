@@ -253,8 +253,7 @@ func StaticChildHostSaveAt(engine *sce.Engine[StaticChildHostState, StaticChildH
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticChildHost")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("completed", sce.SavedWriteUint32(p.vCompleted))
+	variables := p.savedVariables()
 	// docs/adr/0045: each running child, with its whole state.
 	children, err := p.savedChildren(wallNowMs)
 	if err != nil {
@@ -263,6 +262,23 @@ func StaticChildHostSaveAt(engine *sce.Engine[StaticChildHostState, StaticChildH
 	return sce.SaveSession(engine, &StaticChildHostSavedShape, variables,
 		sce.SaveHistory[StaticChildHostState, StaticChildHostEvent](p, StaticChildHostHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticChildHostPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("completed", sce.SavedWriteUint32(p.vCompleted))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticChildHostPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticChildHostSave is StaticChildHostSaveAt at the host's wall clock now.

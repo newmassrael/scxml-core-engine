@@ -369,6 +369,17 @@ func StaticComposedPayloadSaveAt(engine *sce.Engine[StaticComposedPayloadState, 
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticComposedPayload")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticComposedPayloadSavedShape, variables,
+		sce.SaveHistory[StaticComposedPayloadState, StaticComposedPayloadEvent](p, StaticComposedPayloadHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticComposedPayloadPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("item_count", sce.SavedWriteUint32(p.vItemCount))
 	variables.Set("tag_count", sce.SavedWriteUint32(p.vTagCount))
@@ -380,10 +391,15 @@ func StaticComposedPayloadSaveAt(engine *sce.Engine[StaticComposedPayloadState, 
 	variables.Set("first_maybe", optional.Wire(p.vFirstMaybe, sce.SavedWriteUint16))
 	variables.Set("late", sce.SavedWriteList(p.vLate, sce.SavedWriteUint8))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticComposedPayloadSavedShape, variables,
-		sce.SaveHistory[StaticComposedPayloadState, StaticComposedPayloadEvent](p, StaticComposedPayloadHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticComposedPayloadPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticComposedPayloadSave is StaticComposedPayloadSaveAt at the host's wall clock now.

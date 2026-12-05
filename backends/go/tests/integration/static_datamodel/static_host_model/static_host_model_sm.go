@@ -764,6 +764,17 @@ func StaticHostModelSaveAt(engine *sce.Engine[StaticHostModelState, StaticHostMo
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticHostModel")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticHostModelSavedShape, variables,
+		sce.SaveHistory[StaticHostModelState, StaticHostModelEvent](p, StaticHostModelHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticHostModelPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("prompt", sce.SavedWriteString(p.vPrompt))
 	variables.Set("max_tokens", sce.SavedWriteUint32(p.vMaxTokens))
@@ -777,10 +788,15 @@ func StaticHostModelSaveAt(engine *sce.Engine[StaticHostModelState, StaticHostMo
 	variables.Set("answer_tokens", sce.SavedWriteUint32(p.vAnswerTokens))
 	variables.Set("answer", optional.Wire(p.vAnswer, func(v StaticHostModelAnswerRecord) any { return v.ToSaved() }))
 	variables.Set("why", optional.Wire(p.vWhy, func(v StaticHostModelLiftRefusalRecord) any { return v.ToSaved() }))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticHostModelSavedShape, variables,
-		sce.SaveHistory[StaticHostModelState, StaticHostModelEvent](p, StaticHostModelHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticHostModelPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticHostModelSave is StaticHostModelSaveAt at the host's wall clock now.
@@ -1688,6 +1704,19 @@ func (p *StaticHostModelPolicy) GetEventFromName(name string) (StaticHostModelEv
 		return StaticHostModelEventModelLeave, true
 	}
 	return StaticHostModelEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticHostModelPolicy) TracesEventData(event StaticHostModelEvent) bool {
+	switch event {
+	case StaticHostModelEventDoneInvokeGen:
+		return true
+	case StaticHostModelEventHostModelGenerateRequest:
+		return true
+	}
+	return false
 }
 
 // HostInvokeIDs lists the invokes the host runs (sce.HostInvokePolicy). W3C

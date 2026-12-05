@@ -460,6 +460,17 @@ public final class StaticHostClockPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: StaticHostClockEvent) -> Bool {
+        switch event {
+        case .doneInvokeNow, .doneInvokeZone:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -1064,6 +1075,12 @@ extension StaticHostClockPolicy: SavedPolicy {
             SavedEntry("zone_id", SavedValues.of(vZoneId)),
             SavedEntry("utc_offset_s", SavedValues.of(vUtcOffsetS)),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

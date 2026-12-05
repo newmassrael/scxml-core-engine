@@ -408,12 +408,7 @@ func StaticInvokeTreeSceSynthInvokeWorkerSaveAt(engine *sce.Engine[StaticInvokeT
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticInvokeTreeSceSynthInvokeWorker")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("last", p.vLast.ToSaved())
-	variables.Set("pick", sce.SavedWriteString(p.vPick))
-	variables.Set("base", sce.SavedWriteUint32(p.vBase))
-	variables.Set("steps", sce.SavedWriteUint32(p.vSteps))
-	variables.Set("helper_id", sce.SavedWriteString(p.vHelperId))
+	variables := p.savedVariables()
 	// docs/adr/0045: each running child, with its whole state.
 	children, err := p.savedChildren(wallNowMs)
 	if err != nil {
@@ -422,6 +417,27 @@ func StaticInvokeTreeSceSynthInvokeWorkerSaveAt(engine *sce.Engine[StaticInvokeT
 	return sce.SaveSession(engine, &StaticInvokeTreeSceSynthInvokeWorkerSavedShape, variables,
 		sce.SaveHistory[StaticInvokeTreeSceSynthInvokeWorkerState, StaticInvokeTreeSceSynthInvokeWorkerEvent](p, StaticInvokeTreeSceSynthInvokeWorkerHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("last", p.vLast.ToSaved())
+	variables.Set("pick", sce.SavedWriteString(p.vPick))
+	variables.Set("base", sce.SavedWriteUint32(p.vBase))
+	variables.Set("steps", sce.SavedWriteUint32(p.vSteps))
+	variables.Set("helper_id", sce.SavedWriteString(p.vHelperId))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticInvokeTreeSceSynthInvokeWorkerSave is StaticInvokeTreeSceSynthInvokeWorkerSaveAt at the host's wall clock now.
@@ -1482,6 +1498,17 @@ func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) GetEventFromName(name strin
 		return StaticInvokeTreeSceSynthInvokeWorkerEventSwap, true
 	}
 	return StaticInvokeTreeSceSynthInvokeWorkerEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) TracesEventData(event StaticInvokeTreeSceSynthInvokeWorkerEvent) bool {
+	switch event {
+	case StaticInvokeTreeSceSynthInvokeWorkerEventDoneInvokeClock:
+		return true
+	}
+	return false
 }
 
 // HostInvokeIDs lists the invokes the host runs (sce.HostInvokePolicy). W3C

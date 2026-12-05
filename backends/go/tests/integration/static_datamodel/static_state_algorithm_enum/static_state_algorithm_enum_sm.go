@@ -437,6 +437,17 @@ func StaticStateAlgorithmEnumSaveAt(engine *sce.Engine[StaticStateAlgorithmEnumS
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticStateAlgorithmEnum")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticStateAlgorithmEnumSavedShape, variables,
+		sce.SaveHistory[StaticStateAlgorithmEnumState, StaticStateAlgorithmEnumEvent](p, StaticStateAlgorithmEnumHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticStateAlgorithmEnumPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("items", sce.SavedWriteList(p.vItems, func(r StaticStateAlgorithmEnumItemRecord) any { return r.ToSaved() }))
 	variables.Set("draft", p.vDraft.ToSaved())
@@ -446,10 +457,15 @@ func StaticStateAlgorithmEnumSaveAt(engine *sce.Engine[StaticStateAlgorithmEnumS
 	variables.Set("doneCount", sce.SavedWriteUint32(p.vDoneCount))
 	variables.Set("checks", sce.SavedWriteUint32(p.vChecks))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticStateAlgorithmEnumSavedShape, variables,
-		sce.SaveHistory[StaticStateAlgorithmEnumState, StaticStateAlgorithmEnumEvent](p, StaticStateAlgorithmEnumHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticStateAlgorithmEnumPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticStateAlgorithmEnumSave is StaticStateAlgorithmEnumSaveAt at the host's wall clock now.
@@ -1042,6 +1058,19 @@ func (p *StaticStateAlgorithmEnumPolicy) GetEventFromName(name string) (StaticSt
 		return StaticStateAlgorithmEnumEventItemMoved, true
 	}
 	return StaticStateAlgorithmEnumEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticStateAlgorithmEnumPolicy) TracesEventData(event StaticStateAlgorithmEnumEvent) bool {
+	switch event {
+	case StaticStateAlgorithmEnumEventItemAdded:
+		return true
+	case StaticStateAlgorithmEnumEventItemMoved:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

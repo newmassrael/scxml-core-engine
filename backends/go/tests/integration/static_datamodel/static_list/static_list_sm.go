@@ -274,14 +274,30 @@ func StaticListSaveAt(engine *sce.Engine[StaticListState, StaticListEvent], wall
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticList")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("picked", sce.SavedWriteList(p.vPicked, sce.SavedWriteUint8))
-	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	variables.Set("count", sce.SavedWriteUint32(p.vCount))
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticListSavedShape, variables,
 		sce.SaveHistory[StaticListState, StaticListEvent](p, StaticListHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticListPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("picked", sce.SavedWriteList(p.vPicked, sce.SavedWriteUint8))
+	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
+	variables.Set("count", sce.SavedWriteUint32(p.vCount))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticListPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticListSave is StaticListSaveAt at the host's wall clock now.
@@ -697,6 +713,17 @@ func (p *StaticListPolicy) GetEventFromName(name string) (StaticListEvent, bool)
 		return StaticListEventReset, true
 	}
 	return StaticListEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticListPolicy) TracesEventData(event StaticListEvent) bool {
+	switch event {
+	case StaticListEventDayPicked:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

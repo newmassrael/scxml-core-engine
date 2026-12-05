@@ -346,16 +346,32 @@ func StaticSendNamelistSaveAt(engine *sce.Engine[StaticSendNamelistState, Static
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticSendNamelist")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticSendNamelistSavedShape, variables,
+		sce.SaveHistory[StaticSendNamelistState, StaticSendNamelistEvent](p, StaticSendNamelistHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticSendNamelistPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("layout", p.vLayout.ToSaved())
 	variables.Set("zoom", sce.SavedWriteUint8(p.vZoom))
 	variables.Set("received", p.vReceived.ToSaved())
 	variables.Set("level", sce.SavedWriteUint8(p.vLevel))
 	variables.Set("deliveries", sce.SavedWriteUint32(p.vDeliveries))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticSendNamelistSavedShape, variables,
-		sce.SaveHistory[StaticSendNamelistState, StaticSendNamelistEvent](p, StaticSendNamelistHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticSendNamelistPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticSendNamelistSave is StaticSendNamelistSaveAt at the host's wall clock now.
@@ -827,6 +843,17 @@ func (p *StaticSendNamelistPolicy) GetEventFromName(name string) (StaticSendName
 		return StaticSendNamelistEventViewShown, true
 	}
 	return StaticSendNamelistEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticSendNamelistPolicy) TracesEventData(event StaticSendNamelistEvent) bool {
+	switch event {
+	case StaticSendNamelistEventViewShown:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

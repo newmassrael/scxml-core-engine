@@ -240,13 +240,29 @@ func StatechartStaticDelayedHostSendSaveAt(engine *sce.Engine[StatechartStaticDe
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StatechartStaticDelayedHostSend")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("job", sce.SavedWriteUint32(p.vJob))
-	variables.Set("label", sce.SavedWriteString(p.vLabel))
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StatechartStaticDelayedHostSendSavedShape, variables,
 		sce.SaveHistory[StatechartStaticDelayedHostSendState, StatechartStaticDelayedHostSendEvent](p, StatechartStaticDelayedHostSendHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StatechartStaticDelayedHostSendPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("job", sce.SavedWriteUint32(p.vJob))
+	variables.Set("label", sce.SavedWriteString(p.vLabel))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StatechartStaticDelayedHostSendPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StatechartStaticDelayedHostSendSave is StatechartStaticDelayedHostSendSaveAt at the host's wall clock now.

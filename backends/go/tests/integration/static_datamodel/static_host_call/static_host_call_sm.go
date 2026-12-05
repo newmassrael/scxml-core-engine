@@ -226,14 +226,30 @@ func StaticHostCallSaveAt(engine *sce.Engine[StaticHostCallState, StaticHostCall
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticHostCall")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("attempts", sce.SavedWriteUint32(p.vAttempts))
-	variables.Set("due", optional.Wire(p.vDue, sce.SavedWriteInt32))
-	variables.Set("urgent", optional.Wire(p.vUrgent, sce.SavedWriteBool))
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticHostCallSavedShape, variables,
 		sce.SaveHistory[StaticHostCallState, StaticHostCallEvent](p, StaticHostCallHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticHostCallPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("attempts", sce.SavedWriteUint32(p.vAttempts))
+	variables.Set("due", optional.Wire(p.vDue, sce.SavedWriteInt32))
+	variables.Set("urgent", optional.Wire(p.vUrgent, sce.SavedWriteBool))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticHostCallPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticHostCallSave is StaticHostCallSaveAt at the host's wall clock now.
@@ -398,6 +414,48 @@ func (p *StaticHostCallPolicy) SetHistoryValue(history sce.HistoryID, states []S
 type StaticHostCallActions interface {
 	ShowAttempts(count uint32, exhausted bool)
 	ShowDue(day optional.Of[int32], urgent optional.Of[bool])
+}
+
+// tracedStaticHostCallActions is the host a machine whose trace port is on calls in place of its
+// own (docs/adr/0156, D17): each act is told to the step that makes it, by its
+// name with its arguments in the saved form, and handed on to the host; a
+// child's host and an input, which are no acts, are handed on untold.
+type tracedStaticHostCallActions struct {
+	host StaticHostCallActions
+	tell func(name, arguments string)
+}
+
+func (a *tracedStaticHostCallActions) ShowAttempts(count uint32, exhausted bool) {
+	arguments := sce.NewJSONObject()
+	arguments.Set("count", sce.SavedWriteUint32(count))
+	arguments.Set("exhausted", sce.SavedWriteBool(exhausted))
+	a.tell("showAttempts", sce.WriteJSON(arguments))
+	a.host.ShowAttempts(count, exhausted)
+}
+
+func (a *tracedStaticHostCallActions) ShowDue(day optional.Of[int32], urgent optional.Of[bool]) {
+	arguments := sce.NewJSONObject()
+	arguments.Set("day", optional.Wire(day, sce.SavedWriteInt32))
+	arguments.Set("urgent", optional.Wire(urgent, sce.SavedWriteBool))
+	a.tell("showDue", sce.WriteJSON(arguments))
+	a.host.ShowDue(day, urgent)
+}
+
+// TellTraceCalls has the machine tell tell each act it hands its host from now
+// on, by the act's name with the JSON object of its arguments in the saved
+// form, empty for an act of none; nil tells none, and the host is called as
+// it was (docs/adr/0156, D17). The engine's SetTracePort asks it.
+func (p *StaticHostCallPolicy) TellTraceCalls(tell func(name, arguments string)) {
+	traced, wrapped := p.actions.(*tracedStaticHostCallActions)
+	switch {
+	case tell == nil && wrapped:
+		p.actions = traced.host
+	case tell == nil:
+	case wrapped:
+		traced.tell = tell
+	default:
+		p.actions = &tracedStaticHostCallActions{host: p.actions, tell: tell}
+	}
 }
 
 // ======================================================================

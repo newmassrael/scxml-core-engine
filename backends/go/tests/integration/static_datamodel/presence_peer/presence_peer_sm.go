@@ -502,6 +502,17 @@ func PresencePeerSaveAt(engine *sce.Engine[PresencePeerState, PresencePeerEvent]
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of PresencePeer")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &PresencePeerSavedShape, variables,
+		sce.SaveHistory[PresencePeerState, PresencePeerEvent](p, PresencePeerHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *PresencePeerPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("node", sce.SavedWriteUint32(p.vNode))
 	variables.Set("hub", sce.SavedWriteBool(p.vHub))
@@ -515,10 +526,15 @@ func PresencePeerSaveAt(engine *sce.Engine[PresencePeerState, PresencePeerEvent]
 	variables.Set("fresh", sce.SavedWriteBool(p.vFresh))
 	variables.Set("lost", sce.SavedWriteUint32(p.vLost))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &PresencePeerSavedShape, variables,
-		sce.SaveHistory[PresencePeerState, PresencePeerEvent](p, PresencePeerHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *PresencePeerPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // PresencePeerSave is PresencePeerSaveAt at the host's wall clock now.
@@ -1196,6 +1212,27 @@ func (p *PresencePeerPolicy) GetEventFromName(name string) (PresencePeerEvent, b
 		return PresencePeerEventPresenceSeen, true
 	}
 	return PresencePeerEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *PresencePeerPolicy) TracesEventData(event PresencePeerEvent) bool {
+	switch event {
+	case PresencePeerEventPresenceAlive:
+		return true
+	case PresencePeerEventPresenceBeat:
+		return true
+	case PresencePeerEventPresenceExpire:
+		return true
+	case PresencePeerEventPresenceJoin:
+		return true
+	case PresencePeerEventPresenceLeft:
+		return true
+	case PresencePeerEventPresenceSeen:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

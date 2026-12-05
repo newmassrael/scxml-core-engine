@@ -401,6 +401,16 @@ class StaticUnionStateMachine(
         bindRootSessionId(sessionId)
     }
 
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    private val sceTracedDataEvents: Set<StaticUnionEvent> = setOf(
+        StaticUnionEvent.Shape.Boarded,
+        StaticUnionEvent.Shape.Held,
+        StaticUnionEvent.Shape.Said,
+    )
+
+    override fun tracesEventData(event: StaticUnionEvent): Boolean = event in sceTracedDataEvents
+
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ─────
     /** W3C SCXML 5.2: the `built` datamodel variable, published (`sce:direction="out"`). */
     private var vBuilt: StaticUnionUnionShapeUnion = StaticUnionUnionShapeUnion.RECT(StaticUnionRectRecord(width = 1.toUShort(), height = 2.toUShort()))
@@ -764,11 +774,20 @@ class StaticUnionStateMachine(
      * @throws StateRefusal for a machine that is not running, or whose last
      *   macrostep stopped at the microstep ceiling.
      */
-    fun save(wallNowMs: Long): SavedState {
+    fun save(wallNowMs: Long): SavedState = savedState(savedShape, savedVariables(), wallNowMs)
+
+    /**
+     * Each `<data>` by its id with its value in the saved form, in declaration
+     * order: what a saved state holds of the variables, and what a run trace says
+     * of them once a step is over (docs/adr/0156, D17).
+     */
+    private fun savedVariables(): LinkedHashMap<String, Any?> {
         val variables = LinkedHashMap<String, Any?>()
         saveVariablesPart0(variables)
-        return savedState(savedShape, variables, wallNowMs)
+        return variables
     }
+
+    override fun traceDatamodel(): String? = Json.write(savedVariables())
 
     private fun saveVariablesPart0(variables: MutableMap<String, Any?>) {
         variables += "built" to vBuilt.toSaved()

@@ -234,6 +234,17 @@ func StaticReal32SaveAt(engine *sce.Engine[StaticReal32State, StaticReal32Event]
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticReal32")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticReal32SavedShape, variables,
+		sce.SaveHistory[StaticReal32State, StaticReal32Event](p, StaticReal32Histories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticReal32Policy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("level", sce.SavedWriteFloat32(p.vLevel))
 	variables.Set("tenth", sce.SavedWriteFloat32(p.vTenth))
@@ -241,10 +252,15 @@ func StaticReal32SaveAt(engine *sce.Engine[StaticReal32State, StaticReal32Event]
 	variables.Set("wide", sce.SavedWriteFloat64(p.vWide))
 	variables.Set("samples", sce.SavedWriteList(p.vSamples, sce.SavedWriteFloat32))
 	variables.Set("total", sce.SavedWriteFloat32(p.vTotal))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticReal32SavedShape, variables,
-		sce.SaveHistory[StaticReal32State, StaticReal32Event](p, StaticReal32Histories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticReal32Policy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticReal32Save is StaticReal32SaveAt at the host's wall clock now.

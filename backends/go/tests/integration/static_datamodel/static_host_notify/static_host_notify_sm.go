@@ -441,6 +441,17 @@ func StaticHostNotifySaveAt(engine *sce.Engine[StaticHostNotifyState, StaticHost
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticHostNotify")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticHostNotifySavedShape, variables,
+		sce.SaveHistory[StaticHostNotifyState, StaticHostNotifyEvent](p, StaticHostNotifyHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticHostNotifyPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("id", sce.SavedWriteString(p.vId))
 	variables.Set("title", sce.SavedWriteString(p.vTitle))
@@ -450,10 +461,15 @@ func StaticHostNotifySaveAt(engine *sce.Engine[StaticHostNotifyState, StaticHost
 	variables.Set("permission", sce.SavedWriteString(p.vPermission))
 	variables.Set("status", sce.SavedWriteString(p.vStatus))
 	variables.Set("existed", sce.SavedWriteBool(p.vExisted))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticHostNotifySavedShape, variables,
-		sce.SaveHistory[StaticHostNotifyState, StaticHostNotifyEvent](p, StaticHostNotifyHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticHostNotifyPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticHostNotifySave is StaticHostNotifySaveAt at the host's wall clock now.
@@ -1698,6 +1714,29 @@ func (p *StaticHostNotifyPolicy) GetEventFromName(name string) (StaticHostNotify
 		return StaticHostNotifyEventHostNotifyRequestPermissionRequest, true
 	}
 	return StaticHostNotifyEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticHostNotifyPolicy) TracesEventData(event StaticHostNotifyEvent) bool {
+	switch event {
+	case StaticHostNotifyEventDoneInvokeAsk:
+		return true
+	case StaticHostNotifyEventDoneInvokeCancel:
+		return true
+	case StaticHostNotifyEventDoneInvokeFar:
+		return true
+	case StaticHostNotifyEventDoneInvokePost:
+		return true
+	case StaticHostNotifyEventDoneInvokePrompt:
+		return true
+	case StaticHostNotifyEventHostNotifyCancelRequest:
+		return true
+	case StaticHostNotifyEventHostNotifyPostRequest:
+		return true
+	}
+	return false
 }
 
 // HostInvokeIDs lists the invokes the host runs (sce.HostInvokePolicy). W3C

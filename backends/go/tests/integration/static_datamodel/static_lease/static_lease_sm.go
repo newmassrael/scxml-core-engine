@@ -229,16 +229,32 @@ func StaticLeaseSaveAt(engine *sce.Engine[StaticLeaseState, StaticLeaseEvent], w
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticLease")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticLeaseSavedShape, variables,
+		sce.SaveHistory[StaticLeaseState, StaticLeaseEvent](p, StaticLeaseHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticLeasePolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("lease_ms", sce.SavedWriteUint64(p.vLeaseMs))
 	variables.Set("rearmed", sce.SavedWriteUint32(p.vRearmed))
 	variables.Set("expired_at", sce.SavedWriteUint64(p.vExpiredAt))
 	variables.Set("before", sce.SavedWriteUint64(p.vBefore))
 	variables.Set("after", sce.SavedWriteUint64(p.vAfter))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticLeaseSavedShape, variables,
-		sce.SaveHistory[StaticLeaseState, StaticLeaseEvent](p, StaticLeaseHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticLeasePolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticLeaseSave is StaticLeaseSaveAt at the host's wall clock now.
@@ -432,6 +448,41 @@ type StaticLeaseActions interface {
 	Hear()
 	// HeardMs answers the input `heard_ms` as the host holds it now (docs/adr/0172, D2).
 	HeardMs() uint64
+}
+
+// tracedStaticLeaseActions is the host a machine whose trace port is on calls in place of its
+// own (docs/adr/0156, D17): each act is told to the step that makes it, by its
+// name with its arguments in the saved form, and handed on to the host; a
+// child's host and an input, which are no acts, are handed on untold.
+type tracedStaticLeaseActions struct {
+	host StaticLeaseActions
+	tell func(name, arguments string)
+}
+
+func (a *tracedStaticLeaseActions) Hear() {
+	a.tell("hear", "")
+	a.host.Hear()
+}
+
+func (a *tracedStaticLeaseActions) HeardMs() uint64 {
+	return a.host.HeardMs()
+}
+
+// TellTraceCalls has the machine tell tell each act it hands its host from now
+// on, by the act's name with the JSON object of its arguments in the saved
+// form, empty for an act of none; nil tells none, and the host is called as
+// it was (docs/adr/0156, D17). The engine's SetTracePort asks it.
+func (p *StaticLeasePolicy) TellTraceCalls(tell func(name, arguments string)) {
+	traced, wrapped := p.actions.(*tracedStaticLeaseActions)
+	switch {
+	case tell == nil && wrapped:
+		p.actions = traced.host
+	case tell == nil:
+	case wrapped:
+		traced.tell = tell
+	default:
+		p.actions = &tracedStaticLeaseActions{host: p.actions, tell: tell}
+	}
 }
 
 // sceInputsStaticLease is what the host provided for each input as the

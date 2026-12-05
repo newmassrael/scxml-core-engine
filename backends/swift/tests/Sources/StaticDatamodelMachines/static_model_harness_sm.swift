@@ -996,6 +996,17 @@ public final class StaticModelHarnessPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: StaticModelHarnessEvent) -> Bool {
+        switch event {
+        case .doneInvokeGen, .harnessOffer, .harnessStart:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -1890,6 +1901,12 @@ extension StaticModelHarnessPolicy: SavedPolicy {
             SavedEntry("answer", SavedValues.optional(vAnswer) { $0.toSaved() }),
             SavedEntry("why", SavedValues.optional(vWhy) { $0.toSaved() }),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

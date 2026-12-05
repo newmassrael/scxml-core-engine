@@ -383,6 +383,17 @@ func StaticRecordCallSaveAt(engine *sce.Engine[StaticRecordCallState, StaticReco
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticRecordCall")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticRecordCallSavedShape, variables,
+		sce.SaveHistory[StaticRecordCallState, StaticRecordCallEvent](p, StaticRecordCallHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticRecordCallPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("best", p.vBest.ToSaved())
 	variables.Set("made", p.vMade.ToSaved())
@@ -390,10 +401,15 @@ func StaticRecordCallSaveAt(engine *sce.Engine[StaticRecordCallState, StaticReco
 	variables.Set("debts", sce.SavedWriteUint32(p.vDebts))
 	variables.Set("peaks", sce.SavedWriteUint32(p.vPeaks))
 	variables.Set("settled", sce.SavedWriteUint32(p.vSettled))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticRecordCallSavedShape, variables,
-		sce.SaveHistory[StaticRecordCallState, StaticRecordCallEvent](p, StaticRecordCallHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticRecordCallPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticRecordCallSave is StaticRecordCallSaveAt at the host's wall clock now.
@@ -914,6 +930,17 @@ func (p *StaticRecordCallPolicy) GetEventFromName(name string) (StaticRecordCall
 		return StaticRecordCallEventLedgerEntry, true
 	}
 	return StaticRecordCallEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticRecordCallPolicy) TracesEventData(event StaticRecordCallEvent) bool {
+	switch event {
+	case StaticRecordCallEventLedgerEntry:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
