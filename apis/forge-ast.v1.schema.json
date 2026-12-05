@@ -4028,6 +4028,14 @@
                 "null"
               ]
             },
+            "tx": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/LinkTransmit"
+                }
+              ],
+              "description": "The link's batching transmit side (docs/adr/0111, D3): its stages, the headroom its framing keeps in front of a frame, and the events its instances post. Empty for a link that sends one message per frame."
+            },
             "tx_pool": {
               "description": "`<sce:tx-pool ref=\"...\">` — TX buffer-pool counterpart. Same shape as `rx_pool`, including the slot-size cross-resolution validation.",
               "type": [
@@ -7066,6 +7074,48 @@
         "encode",
         "event"
       ],
+      "type": "object"
+    },
+    "LinkTransmit": {
+      "description": "What a link declares of its batching transmit side (docs/adr/0111, D3 and D4): a machine builds its batches in slots of the link's transmit pool, one open batch per stage at a time, and the driver takes what it armed in strict priority of the stage.",
+      "properties": {
+        "closed": {
+          "description": "`<sce:closed event=\"E\"/>`: posted when the instance is closed by either side, with the record `sce:std/link/closed.scxml`, as its last event.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headroom": {
+          "description": "`<sce:tx-pool headroom=\"H\">`: the bytes a lent slot keeps in front of its frame, into which the driver writes the link's prefix (a stream's length) when it takes the slot. 0 for a datagram link.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "stages": {
+          "description": "`<sce:stages count=\"N\"/>`: how many stages an instance holds a batch open on, `1..=255`; a stage is a `uint8` below it. `None` for a link that declares none, which batches nothing.",
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tx_idle": {
+          "description": "`<sce:tx-idle event=\"E\"/>`: posted once for an instance when the driver has taken every slot it armed and the instance holds an open batch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tx_room": {
+          "description": "`<sce:tx-room event=\"E\"/>`: posted for an instance once a slot returns to the pool after an operation of it answered `poolExhausted`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LookupEntry": {

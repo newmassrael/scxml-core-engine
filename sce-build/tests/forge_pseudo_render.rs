@@ -20,15 +20,16 @@ use sce_build::forge::model::{
     DecodedField, DecodedFieldValue, DecodedValue, Direction, Endian, EnumModel, EnumVariant,
     EventSchemaModel, FilterModel, FilterType, FlagDef, FlagInput, FoldBody, ForgeDocument,
     ForgeField, InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkInboundEvent, LinkModel, LinkOutboundEvent, LookupEntry, LookupModel, MissPolicy,
-    ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec, PoolSharing, PresentIfPredicate,
-    PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel,
-    ProcedureSendAction, ProcedureState, ProcedureTransition, RangeRule, RateOfChangeRule,
-    ReassemblyConfig, SceType, TestVector, TestVectorValue, ThresholdMonitor, TimerModel,
-    TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvTerminateStrategy,
-    TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
+    LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkTransmit, LookupEntry, LookupModel,
+    MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec, PoolSharing,
+    PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper,
+    ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition, RangeRule,
+    RateOfChangeRule, ReassemblyConfig, SceType, TestVector, TestVectorValue, ThresholdMonitor,
+    TimerModel, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat,
+    TlvTerminateStrategy, TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
+use sce_build::forge::unpseudo;
 use sce_build::forge::value_type::{Bound, ValueType};
 use sce_build::provenance::RequirementId;
 
@@ -1304,6 +1305,7 @@ fn each_mcu_kind_renders_every_field_it_can_carry() {
         tx_pool: Some("tp".to_string()),
         stage_pool: Some("sp".to_string()),
         accept_stage_copy_rate: true,
+        tx: Default::default(),
         source_location: None,
     };
     assert_eq!(
@@ -1312,5 +1314,46 @@ fn each_mcu_kind_renders_every_field_it_can_carry() {
          accept-stage-copy-rate\n  rx-pool rp\n  tx-pool tp\n  \
          stage-pool sp\n  inbound rx when len > 0\n  \
          outbound tx encode enc\n"
+    );
+}
+
+/// A link's batching transmit side (docs/adr/0111, D3 and D4) is on its
+/// page, a line each, and reads back to the same model.
+#[test]
+fn a_batching_link_renders_its_transmit_side_and_reads_back() {
+    let lk = ForgeDocument::Link(LinkModel {
+        name: "batched".to_string(),
+        class: LinkClass::Tcp,
+        framer: "frame".to_string(),
+        backpressure: BackpressurePolicy::Drop,
+        inbound: vec![],
+        outbound: vec![LinkOutboundEvent {
+            event: "send".to_string(),
+            encode: "enc".to_string(),
+        }],
+        rx_pool: None,
+        tx_pool: Some("tp".to_string()),
+        stage_pool: None,
+        accept_stage_copy_rate: false,
+        tx: LinkTransmit {
+            stages: Some(2),
+            headroom: 4,
+            tx_room: Some("link.room".to_string()),
+            tx_idle: Some("link.idle".to_string()),
+            closed: Some("link.closed".to_string()),
+        },
+        source_location: None,
+    });
+    let page = render(&lk).unwrap();
+    assert_eq!(
+        page,
+        "link batched class tcp framer frame backpressure drop\n  \
+         tx-pool tp\n  headroom 4\n  stages 2\n  tx-room link.room\n  \
+         tx-idle link.idle\n  closed link.closed\n  outbound send encode enc\n"
+    );
+    let back = unpseudo::parse(&page).expect("the page reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&back).expect("serializes"),
+        unpseudo::ir_for_comparison(&lk).expect("serializes"),
     );
 }

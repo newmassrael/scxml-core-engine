@@ -6868,6 +6868,48 @@ pub struct LinkOutboundEvent {
     pub encode: String,
 }
 
+/// What a link declares of its batching transmit side (docs/adr/0111, D3 and
+/// D4): a machine builds its batches in slots of the link's transmit pool, one
+/// open batch per stage at a time, and the driver takes what it armed in strict
+/// priority of the stage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct LinkTransmit {
+    /// `<sce:stages count="N"/>`: how many stages an instance holds a batch
+    /// open on, `1..=255`; a stage is a `uint8` below it. `None` for a link
+    /// that declares none, which batches nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stages: Option<u8>,
+    /// `<sce:tx-pool headroom="H">`: the bytes a lent slot keeps in front of
+    /// its frame, into which the driver writes the link's prefix (a stream's
+    /// length) when it takes the slot. 0 for a datagram link.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub headroom: u32,
+    /// `<sce:tx-room event="E"/>`: posted for an instance once a slot returns
+    /// to the pool after an operation of it answered `poolExhausted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_room: Option<String>,
+    /// `<sce:tx-idle event="E"/>`: posted once for an instance when the driver
+    /// has taken every slot it armed and the instance holds an open batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_idle: Option<String>,
+    /// `<sce:closed event="E"/>`: posted when the instance is closed by either
+    /// side, with the record `sce:std/link/closed.scxml`, as its last event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
+}
+
+impl LinkTransmit {
+    /// The link declares nothing of a batching transmit side.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 /// Link document — RFC §synth-5-C byte-stream link endpoint.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -6937,6 +6979,12 @@ pub struct LinkModel {
     /// preserve their prior behavior verbatim.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accept_stage_copy_rate: bool,
+    /// The link's batching transmit side (docs/adr/0111, D3): its stages,
+    /// the headroom its framing keeps in front of a frame, and the events
+    /// its instances post. Empty for a link that sends one message per
+    /// frame.
+    #[serde(default, skip_serializing_if = "LinkTransmit::is_empty")]
+    pub tx: LinkTransmit,
     /// SCE Protocol-Synthesis RFC §synth-5-O: post-preprocessor source
     /// position of the `<scxml sce:kind="link">` root element.
     /// Drives the per-kind body function's SCE-MAP marker.

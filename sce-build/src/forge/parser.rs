@@ -15685,9 +15685,14 @@ fn parse_link(
         Some(node) => Some(require_attr(&node, "ref", "<sce:rx-pool>", doc_name)?),
         None => None,
     };
-    let tx_pool = match find_sce_child(root, "tx-pool") {
-        Some(node) => Some(require_attr(&node, "ref", "<sce:tx-pool>", doc_name)?),
-        None => None,
+    // `headroom="H"` on the same element: the bytes a lent slot keeps in
+    // front of its frame for the link's prefix (docs/adr/0111, D4).
+    let (tx_pool, headroom) = match find_sce_child(root, "tx-pool") {
+        Some(node) => (
+            Some(require_attr(&node, "ref", "<sce:tx-pool>", doc_name)?),
+            parse_tx_headroom(&node, label)?,
+        ),
+        None => (None, 0),
     };
     // RFC §synth-5-E sample-callback stage-pool: link-side `<sce:stage-pool ref="X"/>`
     // names the buffer-pool kind whose slots back `Sample::take()`'s
@@ -15713,6 +15718,8 @@ fn parse_link(
     // is rejected; the deploy-aware validator carries that contract.
     let accept_stage_copy_rate = find_sce_child(root, "accept-stage-copy-rate").is_some();
 
+    let tx = parse_link_transmit(root, label, headroom)?;
+
     Ok(LinkModel {
         name: doc_name.to_string(),
         class,
@@ -15724,7 +15731,82 @@ fn parse_link(
         tx_pool,
         stage_pool,
         accept_stage_copy_rate,
+        tx,
         source_location: forge_source_location_of(root, label.diagnostic_label),
+    })
+}
+
+/// `headroom="H"` of `<sce:tx-pool>`, 0 where it is not written.
+fn parse_tx_headroom(
+    node: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+) -> Result<u32, Located<ForgeError>> {
+    match node.attribute("headroom") {
+        Some(written) => written.trim().parse::<u32>().map_err(|_| {
+            located(
+                node,
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:tx-pool>".into(),
+                    attr: "headroom".into(),
+                    value: written.to_string(),
+                    rule: "a count of bytes from 0 to 4294967295".into(),
+                },
+            )
+        }),
+        None => Ok(0),
+    }
+}
+
+/// A link's batching transmit side (docs/adr/0111, D3 and D4): `<sce:stages
+/// count>`, the headroom of `<sce:tx-pool>` (read with its `ref`), and the
+/// events its instances post, `<sce:tx-room>`, `<sce:tx-idle>` and
+/// `<sce:closed>`. What they need of the rest of the document (a transmit
+/// pool, an outbound row) is judged where the link is generated, against its
+/// imports.
+fn parse_link_transmit(
+    root: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+    headroom: u32,
+) -> Result<LinkTransmit, Located<ForgeError>> {
+    let doc_name = label.identifier;
+    let stages = match find_sce_child(root, "stages") {
+        Some(node) => {
+            let written = require_attr(&node, "count", "<sce:stages>", doc_name)?;
+            let count = written
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|count| *count > 0)
+                .ok_or_else(|| {
+                    located(
+                        &node,
+                        label.diagnostic_label,
+                        ValidationError::AttributeRuleViolated {
+                            element: "<sce:stages>".into(),
+                            attr: "count".into(),
+                            value: written.clone(),
+                            rule: "an integer from 1 to 255: a stage is a uint8 below the count"
+                                .into(),
+                        },
+                    )
+                })?;
+            Some(count)
+        }
+        None => None,
+    };
+    let event_of = |local: &str, element: &str| -> Result<Option<String>, Located<ForgeError>> {
+        match find_sce_child(root, local) {
+            Some(node) => Ok(Some(require_attr(&node, "event", element, doc_name)?)),
+            None => Ok(None),
+        }
+    };
+    Ok(LinkTransmit {
+        stages,
+        headroom,
+        tx_room: event_of("tx-room", "<sce:tx-room>")?,
+        tx_idle: event_of("tx-idle", "<sce:tx-idle>")?,
+        closed: event_of("closed", "<sce:closed>")?,
     })
 }
 
