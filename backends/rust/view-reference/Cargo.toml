@@ -21,7 +21,9 @@ name = "sce_view_reference"
 path = "src/lib.rs"
 
 [dependencies]
-sce-portable-bytes = { path = "../portable-bytes" }
+# The one comparison of every value, and the exact sum of floating numbers
+# (`alloc`), which the runtime that maintains a view reads too.
+sce-portable-bytes = { path = "../portable-bytes", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
