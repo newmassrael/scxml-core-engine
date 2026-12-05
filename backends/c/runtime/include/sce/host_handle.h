@@ -195,7 +195,7 @@ static inline uint32_t sce_host_handle_phase_(uint32_t word) {
 }
 
 static inline uint32_t sce_host_handle_with_host_(uint32_t word, uint32_t value) {
-    return (word & `SCE_HOST_HANDLE_WORD_HOST) | value;
+    return (word & ~SCE_HOST_HANDLE_WORD_HOST) | value;
 }
 
 // The host value of a live entry after an end that came another way.
@@ -228,7 +228,7 @@ static inline bool sce_host_handle_table_init(sce_host_handle_table_t *table, sc
                                               size_t len, size_t count, sce_host_handle_shape_t shape,
                                               sce_host_handle_post_fn post, void *context,
                                               sce_host_handle_table_t *const *scoped_kinds, size_t scoped_kind_count) {
-    if (count == 0u || count > len || count > (size_t)UINT32_MAX) {
+    if (count == 0u || count > len || (uint64_t)count > (uint64_t)UINT32_MAX) {
         return false;
     }
     table->entries = entries;
@@ -441,7 +441,7 @@ static inline void sce_host_handle_machine_let_go_(sce_host_handle_table_t *tabl
     uint32_t seen = sce_atomic_load_seq_cst_u32(&entry->word);
     for (;;) {
         uint32_t next =
-            sce_host_handle_closed_if_let_go_(seen & `(SCE_HOST_HANDLE_WORD_MACHINE | SCE_HOST_HANDLE_WORD_WITH_SCOPE));
+            sce_host_handle_closed_if_let_go_(seen & ~(SCE_HOST_HANDLE_WORD_MACHINE | SCE_HOST_HANDLE_WORD_WITH_SCOPE));
         uint32_t now = sce_atomic_cas_strong_acq_rel_u32(&entry->word, seen, next);
         if (now == seen) {
             sce_host_handle_settle_(table, slot, next);
@@ -745,7 +745,7 @@ static inline bool sce_host_handle_flush(sce_host_handle_table_t *table) {
             }
             uint32_t seen = sce_atomic_load_seq_cst_u32(&entry->word);
             for (;;) {
-                uint32_t next = sce_host_handle_closed_if_let_go_(seen & `posted);
+                uint32_t next = sce_host_handle_closed_if_let_go_(seen & ~posted);
                 uint32_t now = sce_atomic_cas_strong_acq_rel_u32(&entry->word, seen, next);
                 if (now == seen) {
                     sce_host_handle_settle_(table, slot, next);
@@ -770,10 +770,11 @@ static inline void sce_host_handle_end_run(sce_host_handle_table_t *table) {
             if (phase == SCE_HOST_HANDLE_WORD_TAKING) {
                 next = SCE_HOST_HANDLE_WORD_REFUSED;
             } else if (phase == SCE_HOST_HANDLE_WORD_SETTLED && seen != 0u) {
-                next = sce_host_handle_closed_if_let_go_((sce_host_handle_host_ended_(seen) &
-                     `(SCE_HOST_HANDLE_WORD_MACHINE | SCE_HOST_HANDLE_WORD_WITH_SCOPE | SCE_HOST_HANDLE_WORD_HELD_ |
-                                                          SCE_HOST_HANDLE_WORD_HELD_HOW_)) |
-                                                         SCE_HOST_HANDLE_WORD_DELIVERY_ENDED);
+                next = sce_host_handle_closed_if_let_go_(
+                    (sce_host_handle_host_ended_(seen) &
+                     ~(SCE_HOST_HANDLE_WORD_MACHINE | SCE_HOST_HANDLE_WORD_WITH_SCOPE | SCE_HOST_HANDLE_WORD_HELD_ |
+                       SCE_HOST_HANDLE_WORD_HELD_HOW_)) |
+                    SCE_HOST_HANDLE_WORD_DELIVERY_ENDED);
             } else {
                 break;
             }
