@@ -386,8 +386,9 @@ static struct {
 /* Write `request` down as a scenario's `sent` states it. `members` are written
    after the send's own, already spelled with their leading comma: a child
    session's path and start (SCE_MESH.md, Child Sessions in Mesh), NULL for the
-   machine's own send. */
-static void peers_record(const sce_host_send_request_t *request, const char *members) {
+   machine's own send. These four are used by a program that replays a machine with
+   peers, and by no other, which is why each is marked unused. */
+static SCE_C_UNUSED void peers_record(const sce_host_send_request_t *request, const char *members) {
     char send[PEER_SEND_SIZE];
     sce_forge_wire_t wire;
     sce_forge_wire_begin(&wire, send, sizeof(send));
@@ -417,20 +418,21 @@ static void peers_record(const sce_host_send_request_t *request, const char *mem
     peers_heard.len += size;
 }
 
-static void peers_router(void *user_data, const sce_host_send_request_t *request, sce_host_send_response_list_t *out) {
+static SCE_C_UNUSED void peers_router(void *user_data, const sce_host_send_request_t *request,
+                                      sce_host_send_response_list_t *out) {
     (void)user_data;
     (void)out;
     peers_record(request, NULL);
 }
 
-static void peers_forget(void) {
+static SCE_C_UNUSED void peers_forget(void) {
     peers_heard.len = 0u;
     peers_heard.text[0] = '\0';
     peers_heard.lost = false;
 }
 
 /* The sends since it was last asked, or NULL when one of them was lost. */
-static const char *peers_sent(void *sm) {
+static SCE_C_UNUSED const char *peers_sent(void *sm) {
     static char taken[sizeof(peers_heard.text) + 2u];
     (void)sm;
     const bool lost = peers_heard.lost;

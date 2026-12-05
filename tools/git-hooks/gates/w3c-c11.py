@@ -72,8 +72,11 @@
               # The recorded runs of the C11 lane, which the
               # `c11_a_run_of_test_*_is_the_recorded_run_of_its_model`
               # programs hold their runs to at run time (docs/adr/0115, D4
-              # and D8).
+              # and D8), as `c11_a_run_of_a_scenario_is_a_behaviour_of_its_model`
+              # holds its replays of the sce-static scenarios (docs/adr/0156,
+              # D17), whose scenarios it reads at run time too.
               "docs/formal/traces/**",
+              "sce-build/tests/fixtures/static_datamodel/scenarios/**",
               # The turnstile of the properties judge's fixture, which the
               # build generates, and its scenarios with the C11 lane's
               # recorded runs of them, which

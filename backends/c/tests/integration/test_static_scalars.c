@@ -278,7 +278,10 @@
 #include <sce/forge/wire.h>
 
 // The scenario driver, the readers of what a machine publishes and the Mesh router
-// the peered machines send through are shared with `test_static_large.c`.
+// the peered machines send through are shared with `test_static_large.c`, and the
+// bindings of the machines `docs/formal` has a model of with
+// `test_a_run_of_a_scenario_is_a_behaviour_of_its_model.c`.
+#include "static_modeled_scenarios.h"
 #include "static_scenario_harness.h"
 #include "todo_peer_scenario.h"
 
@@ -490,35 +493,6 @@ static const variable_t event_wildcard_variables[] = {
     {"strays", static_event_wildcard_read_strays},
 };
 STATIC_SCENARIO(static_event_wildcard, event_wildcard_states, event_wildcard_variables, NULL, no_lists, no_records)
-
-// static_overflow
-VARIABLE_READER(static_overflow, level)
-VARIABLE_READER(static_overflow, refusals)
-static const name_value_t overflow_states[] = {
-    {"waiting", STATIC_OVERFLOW_STATE_WAITING},
-    {"probed", STATIC_OVERFLOW_STATE_PROBED},
-};
-static const variable_t overflow_variables[] = {
-    {"level", static_overflow_read_level},
-    {"refusals", static_overflow_read_refusals},
-};
-STATIC_SCENARIO(static_overflow, overflow_states, overflow_variables, NULL, no_lists, no_records)
-
-// static_wrapping_counter
-VARIABLE_READER(static_wrapping_counter, ticks)
-VARIABLE_READER(static_wrapping_counter, fuel)
-VARIABLE_READER(static_wrapping_counter, refusals)
-static const name_value_t wrapping_counter_states[] = {
-    {"counting", STATIC_WRAPPING_COUNTER_STATE_COUNTING},
-    {"near", STATIC_WRAPPING_COUNTER_STATE_NEAR},
-};
-static const variable_t wrapping_counter_variables[] = {
-    {"ticks", static_wrapping_counter_read_ticks},
-    {"fuel", static_wrapping_counter_read_fuel},
-    {"refusals", static_wrapping_counter_read_refusals},
-};
-STATIC_SCENARIO(static_wrapping_counter, wrapping_counter_states, wrapping_counter_variables, NULL, no_lists,
-                no_records)
 
 // static_block_ends
 VARIABLE_READER(static_block_ends, a)
@@ -2482,91 +2456,12 @@ static const variable_t history_variables[] = {
 };
 STATIC_SCENARIO(static_history, history_states, history_variables, NULL, no_lists, no_records)
 
-// static_host_call: a native host action takes the machine's variables as typed
-// arguments, each read when the call is made. The machine publishes no variable,
-// so what it holds is read from what it told its host: the host installed here
-// writes each call as the compact JSON a scenario's `host_calls` states, `action`
-// first and then `args`, and hands back what it heard since it was last asked.
-static struct {
-    char text[1024];
-    size_t len;
-} host_heard;
-
-static void host_hears(const char *call) {
-    const size_t size = strlen(call);
-    /* A call that does not fit is left out, which the comparison then reports. */
-    if (host_heard.len + size + 2u >= sizeof(host_heard.text)) {
-        return;
-    }
-    if (host_heard.len > 0u) {
-        host_heard.text[host_heard.len++] = ',';
-    }
-    memcpy(host_heard.text + host_heard.len, call, size + 1u);
-    host_heard.len += size;
-}
-
-static void host_hears_show_attempts(void *user_data, uint32_t count, bool exhausted) {
-    (void)user_data;
-    char call[96];
-    (void)snprintf(call, sizeof(call), "{\"action\":\"showAttempts\",\"args\":[%u,%s]}", (unsigned)count,
-                   exhausted ? "true" : "false");
-    host_hears(call);
-}
-
-/* An argument that may be absent is the struct `sce/forge/optional.h` declares for its
- * element (docs/adr/0055, step 10), which a scenario states as `null` when it is not
- * present and as its value when it is. */
-static void host_hears_show_due(void *user_data, sce_optional_int32_t day, sce_optional_bool_t urgent) {
-    (void)user_data;
-    char day_text[16];
-    if (day.present) {
-        (void)snprintf(day_text, sizeof(day_text), "%d", (int)day.value);
-    } else {
-        (void)snprintf(day_text, sizeof(day_text), "null");
-    }
-    const char *urgent_text = !urgent.present ? "null" : (urgent.value ? "true" : "false");
-    char call[96];
-    (void)snprintf(call, sizeof(call), "{\"action\":\"showDue\",\"args\":[%s,%s]}", day_text, urgent_text);
-    host_hears(call);
-}
-
-static const char *host_call_heard(void *sm) {
-    static char taken[sizeof(host_heard.text) + 2u];
-    (void)sm;
-    (void)snprintf(taken, sizeof(taken), "[%s]", host_heard.text);
-    host_heard.len = 0u;
-    host_heard.text[0] = '\0';
-    return taken;
-}
-
-/* The host is installed with the machine, before its first entry calls it. */
-static void host_call_start(static_host_call_t *sm) {
-    static_host_call_actions_t host;
-    memset(&host, 0, sizeof(host));
-    host.show_attempts = host_hears_show_attempts;
-    host.show_due = host_hears_show_due;
-    host_heard.len = 0u;
-    host_heard.text[0] = '\0';
-    if (static_host_call_init_with_actions(sm, &host) != STATIC_HOST_CALL_START_OK) {
-        (void)fprintf(stderr, "static_host_call: FAIL - a complete vtable was refused\n");
-    }
-}
-
-static const name_value_t host_call_states[] = {
-    {"idle", STATIC_HOST_CALL_STATE_IDLE},
-};
-/* No variable is published; the empty name matches no scenario's. */
-static const variable_t host_call_variables[] = {
-    {"", NULL},
-};
-STATIC_SCENARIO_HOSTED(static_host_call, host_call_states, host_call_variables, host_call_start(&sm), host_call_heard)
-
 // static_host_duty (docs/adr/0038): a duty taken on entering `engaged` beside a
 // notice, and given back on its <onexit>. The host installed here only records, so
 // it says it simulates, and the machine is started through the entry that names a
 // simulated host. What it heard is written as the compact JSON a scenario's
-// `host_calls` states, as the host of `static_host_call` above does, and handed back
-// through the same `host_call_heard`.
+// `host_calls` states, as the host of `static_host_call` in
+// `static_modeled_scenarios.h` does, and handed back through the same `host_call_heard`.
 static void host_hears_start_keepalive(void *user_data) {
     (void)user_data;
     host_hears("{\"action\":\"start_keepalive\",\"args\":[]}");
