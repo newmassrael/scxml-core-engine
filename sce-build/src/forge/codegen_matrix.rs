@@ -273,14 +273,14 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
         },
         // RFC §synth-5-L BoundedCollection: the 6-backend codegen matrix is
         // closed per spec lines 2588-2598. `Rust` ships (heapless::Vec
-        // <T, N> std / no_std + 16/16 packed Handle u32 + insert/remove/
+        // <T, N> std / no_std + SlotIndex Handle + insert/remove/
         // get/find_by_index/iter/len/capacity per spec lines 2626-2639),
-        // `Cpp` (std::array + std::bitset + uint32_t generation
+        // `Cpp` (std::array + std::bitset + uint64_t generation
         // + forward-iterator begin/end per spec line 2593-2594) + `Kotlin`
-        // (Array<T?>(N) + BooleanArray + IntArray generation + Iterable<T>
-        // per spec line 2595), `Go` ([N]T + [N]bool + [N]uint32
+        // (Array<T?>(N) + BooleanArray + LongArray generation + Iterable<T>
+        // per spec line 2595), `Go` ([N]T + [N]bool + [N]uint64
         // + ForEach callback per spec line 2596) + `Python` (list[Optional
-        // [T]] + bytearray mask + bytearray gen + __iter__ + Optional[H]
+        // [T]] + bytearray mask + list[int] gen + __iter__ + Optional[H]
         // overflow per spec lines 2597-2598) + `C11` (struct slots[N] +
         // generation[N] + bitmap[(N+31)/32] + count with snake_case
         // _insert/_remove/_get/_find_by_index/_foreach API per spec

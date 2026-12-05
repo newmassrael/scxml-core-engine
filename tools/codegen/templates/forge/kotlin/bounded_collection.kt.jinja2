@@ -11,10 +11,13 @@
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
 // container whose occupancy varies at runtime. Spec line 2595 emit
 // shape: `Array<T?>(N)` storage + `BooleanArray(N)` occupancy +
-// `IntArray(N)` generation counter + `var len: Int`. The Handle is
-// a `@JvmInline value class` over `UInt` (Kotlin 2.1 stable feature)
-// so the type-safe wrapper costs zero allocation at runtime while
-// preserving ABI-parity with the C11 / Cpp `uint32_t` emit.
+// `LongArray(N)` generation counter + `var len: Int`. The Handle is
+// SCE's one generational index (docs/adr/0154 as accepted, item 3 of its
+// amendment): the slot's number and the 64-bit generation the slot had
+// when the entry was put in it, the two values of the C11 runtime's
+// `sce_slot_index_t` and the Rust runtime's `SlotIndex`. A slot whose
+// generation would reach `GENERATION_RETIRED` is retired: it is never
+// taken again and counts as taken toward CAPACITY.
 //
 // Operations contract (spec lines 2626-2636):
 //   insert / remove / get / findByIndex (if index-by set) / iter
@@ -42,47 +45,23 @@ import {{ element_snake | kotlin_forge_package }}.{{ element_pascal }}
 /// the SCXML.
 const val CAPACITY: Int = {{ capacity }}
 
-/// Slot-index bit width inside the packed `{{ pascal }}Handle.raw`.
-/// 16/16 symmetric split — 65536 slots × 65536
-/// generations, ABI-parity with C11 `uint32_t` / Cpp `std::uint32_t`.
-const val SLOT_BITS: Int = 16
-/// Generation-counter bit width inside the packed `{{ pascal }}Handle.raw`.
-const val GEN_BITS: Int = 16
-{# Kotlin `const val` requires a compile-time-constant initializer; a `shl`
-   derivation (valid in Rust `const` / Cpp `constexpr`) is rejected, so the
-   16-bit mask is emitted as a literal, matching the C11 `((uint32_t)0xFFFFu)`
-   and Go `0xFFFF` form (SLOT_BITS/GEN_BITS are a fixed 16 on every backend). #}
-const val SLOT_MASK: UInt = 0xFFFFu
-const val GEN_MASK: UInt = 0xFFFFu
+/// The generation of a retired slot, which no entry ever has: a slot freed
+/// at the generation before it is retired, never taken again.
+const val GENERATION_RETIRED: ULong = ULong.MAX_VALUE
 
-/// Stable `UInt`-wide handle into `{{ pascal }}` (spec lines
-/// 2638-2639). Inline value class so the type-safe wrapper costs
-/// zero allocation at runtime — Kotlin/JVM lowers it to the
-/// underlying `Int`. ABI-parity with C11 / Cpp `uint32_t` emit.
-/// Each `remove → insert` reuse in the same slot increments the
-/// generation counter so a stale handle's `get()` returns `null`
-/// and `remove()` returns `false`.
-@JvmInline
-value class {{ pascal }}Handle(val raw: UInt) {
-    /// Slot index (low {{ '{' }}SLOT_BITS{{ '}' }} bits).
-    val slot: UInt get() = raw and SLOT_MASK
-
-    /// Generation counter (high {{ '{' }}GEN_BITS{{ '}' }} bits).
-    val generation: UInt get() = (raw shr SLOT_BITS) and GEN_MASK
-
-    companion object {
-        /// Pack a `(slot, generation)` pair into the wire UInt.
-        fun pack(slot: UInt, generation: UInt): {{ pascal }}Handle =
-            {{ pascal }}Handle(((generation and GEN_MASK) shl SLOT_BITS) or (slot and SLOT_MASK))
-    }
-}
+/// The name of an entry of `{{ pascal }}`: SCE's one generational index,
+/// its slot's number and the generation the slot had when the entry was put
+/// in it. A slot's generation moves on each time its entry is removed or
+/// evicted, so a stale handle's `get()` returns `null` and `remove()`
+/// returns `false`.
+data class {{ pascal }}Handle(val slot: UInt, val generation: ULong)
 
 /// `{{ pascal }}` insert result, mirroring the Rust
 /// `Result<Handle, OverflowError>` spec line 2629 shape. Under
 /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` the variant is
-/// always `Ok` (the table evicts the oldest entry to make room);
-/// under `reject` / `diagnostic-event` it surfaces `Err` when the
-/// table is full. The diagnostic-event runtime firing into the
+/// `Ok` unless every slot is retired (the table evicts the oldest entry
+/// to make room); under `reject` / `diagnostic-event` it surfaces `Err`
+/// when no slot is free. The diagnostic-event runtime firing into the
 /// SCXML engine event queue is a separate concern — γ3 emits `Err`
 /// uniformly for both policies per spec line 2629.
 sealed class {{ pascal }}InsertResult {
@@ -98,7 +77,7 @@ sealed class {{ pascal }}InsertResult {
 class {{ pascal }} : Iterable<{{ element_pascal }}> {
     private val slots: Array<{{ element_pascal }}?> = arrayOfNulls(CAPACITY)
     private val occupied: BooleanArray = BooleanArray(CAPACITY)
-    private val generation: IntArray = IntArray(CAPACITY)
+    private val generation: LongArray = LongArray(CAPACITY)
     private var count: Int = 0
 
     /// Occupied slot count (spec line 2634).
@@ -111,53 +90,46 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     fun capacity(): Int = CAPACITY
 
     /// Insert `elem` (spec line 2629). Returns `Ok` with a fresh
-    /// handle when a slot is free; `Err` when the table is full
-    /// under `reject` / `diagnostic-event`. Under `oldest-wins`
-    /// the oldest-occupied slot is evicted and reused — the result
-    /// is always `Ok`.
+    /// handle when a slot is free and not retired; `Err` when none is
+    /// under `reject` / `diagnostic-event`. Under `oldest-wins` the
+    /// oldest entry is evicted and its slot taken; an eviction that
+    /// retires the slot evicts the next oldest, and only a table whose
+    /// every slot is retired answers `Err`.
     fun insert(elem: {{ element_pascal }}): {{ pascal }}InsertResult {
-        val freeSlot = firstFreeSlot()
-        if (freeSlot >= 0) {
-            slots[freeSlot] = elem
-            occupied[freeSlot] = true
-            ++count
-            val gen = generation[freeSlot].toUInt() and GEN_MASK
-            return {{ pascal }}InsertResult.Ok(
-                {{ pascal }}Handle.pack(freeSlot.toUInt(), gen)
-            )
-        }
 {% if overflow_is_oldest_wins %}
-        // <sce:on-overflow>oldest-wins</sce:on-overflow>: evict the
-        // oldest-occupied slot and reuse. The parse-time validator
-        // `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
-        // pins ordering=Insertion under this policy, so the lowest
-        // occupied slot index IS the oldest entry.
-        val evictSlot = oldestOccupiedSlot()
-        slots[evictSlot] = elem
-        generation[evictSlot] = ((generation[evictSlot].toUInt() + 1u) and GEN_MASK).toInt()
-        // count unchanged (1 evict + 1 insert = 0 delta).
-        val gen = generation[evictSlot].toUInt() and GEN_MASK
-        return {{ pascal }}InsertResult.Ok(
-            {{ pascal }}Handle.pack(evictSlot.toUInt(), gen)
-        )
+        var freeSlot = firstFreeSlot()
+        // <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
+        // one entry, moving its slot's generation on so a handle to it
+        // names nothing, so the loop ends within CAPACITY turns.
+        while (freeSlot < 0) {
+            val oldest = oldestOccupiedSlot()
+            if (oldest < 0) break
+            vacate(oldest)
+            freeSlot = firstFreeSlot()
+        }
 {% else %}
-        return {{ pascal }}InsertResult.Err
+        val freeSlot = firstFreeSlot()
 {% endif %}
+        if (freeSlot < 0) return {{ pascal }}InsertResult.Err
+        slots[freeSlot] = elem
+        occupied[freeSlot] = true
+        ++count
+        return {{ pascal }}InsertResult.Ok(
+            {{ pascal }}Handle(freeSlot.toUInt(), generationOf(freeSlot))
+        )
     }
 
     /// Remove the entry referenced by `handle` (spec line 2630).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
-    /// generation (use-after-remove detection).
+    /// generation (use-after-remove detection). The slot's generation
+    /// moves on; a slot it moves to `GENERATION_RETIRED` is retired.
     fun remove(handle: {{ pascal }}Handle): Boolean {
+        if (handle.slot >= CAPACITY.toUInt()) return false
         val slotIdx = handle.slot.toInt()
-        if (slotIdx >= CAPACITY) return false
         if (!occupied[slotIdx]) return false
-        if ((generation[slotIdx].toUInt() and GEN_MASK) != handle.generation) return false
-        slots[slotIdx] = null
-        occupied[slotIdx] = false
-        generation[slotIdx] = ((generation[slotIdx].toUInt() + 1u) and GEN_MASK).toInt()
-        --count
+        if (generationOf(slotIdx) != handle.generation) return false
+        vacate(slotIdx)
         return true
     }
 
@@ -165,10 +137,10 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     /// Returns `null` when the slot is free OR when the handle's
     /// generation does not match (use-after-remove detection).
     fun get(handle: {{ pascal }}Handle): {{ element_pascal }}? {
+        if (handle.slot >= CAPACITY.toUInt()) return null
         val slotIdx = handle.slot.toInt()
-        if (slotIdx >= CAPACITY) return null
         if (!occupied[slotIdx]) return null
-        if ((generation[slotIdx].toUInt() and GEN_MASK) != handle.generation) return null
+        if (generationOf(slotIdx) != handle.generation) return null
         return slots[slotIdx]
     }
 
@@ -181,8 +153,8 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     /// index-loop lowering across all 6 backends.
     /// Locked 2026-05-13.
     fun getBySlot(slot: UInt): {{ element_pascal }}? {
+        if (slot >= CAPACITY.toUInt()) return null
         val slotIdx = slot.toInt()
-        if (slotIdx >= CAPACITY) return null
         if (!occupied[slotIdx]) return null
         return slots[slotIdx]
     }
@@ -197,8 +169,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
             if (!occupied[slotIdx]) continue
             val elem = slots[slotIdx] ?: continue
             if ({{ index_by_match }}) {
-                val gen = generation[slotIdx].toUInt() and GEN_MASK
-                return {{ pascal }}Handle.pack(slotIdx.toUInt(), gen)
+                return {{ pascal }}Handle(slotIdx.toUInt(), generationOf(slotIdx))
             }
         }
         return null
@@ -233,21 +204,39 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
             }
         }
 
+    /// The generation of the slot `slotIdx`, held in a `LongArray` as the
+    /// bits of a `ULong`.
+    private fun generationOf(slotIdx: Int): ULong = generation[slotIdx].toULong()
+
+    /// The lowest slot that holds nothing and is not retired, or `-1`
+    /// when there is none: a retired slot is never taken again.
     private fun firstFreeSlot(): Int {
         for (slotIdx in 0 until CAPACITY) {
-            if (!occupied[slotIdx]) return slotIdx
+            if (!occupied[slotIdx] && generationOf(slotIdx) != GENERATION_RETIRED) return slotIdx
         }
         return -1
     }
+
+    /// Empty the occupied slot `slotIdx` and move its generation on, so
+    /// every handle to what it held names nothing. A slot whose generation
+    /// reaches `GENERATION_RETIRED` is retired by it and stays there.
+    private fun vacate(slotIdx: Int) {
+        slots[slotIdx] = null
+        occupied[slotIdx] = false
+        val gen = generationOf(slotIdx)
+        if (gen != GENERATION_RETIRED) generation[slotIdx] = (gen + 1uL).toLong()
+        --count
+    }
 {% if overflow_is_oldest_wins %}
+    /// The lowest occupied slot, or `-1` when none is: under
+    /// ordering=Insertion (pinned by the parse-time validator
+    /// `collection/overflow-policy-oldest-wins-requires-ordering-insertion`)
+    /// it holds the oldest entry. A retired slot holds nothing.
     private fun oldestOccupiedSlot(): Int {
         for (slotIdx in 0 until CAPACITY) {
             if (occupied[slotIdx]) return slotIdx
         }
-        // Unreachable: caller is `insert()`'s eviction branch, which
-        // is reached only when `count == CAPACITY`, implying at
-        // least one occupied slot exists.
-        return 0
+        return -1
     }
 {% endif %}
 }

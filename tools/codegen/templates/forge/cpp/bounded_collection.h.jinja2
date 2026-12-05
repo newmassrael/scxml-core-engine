@@ -11,7 +11,7 @@
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
 // container whose occupancy varies at runtime. Spec line 2593-2594
 // emit shape: `std::array<T, N>` storage + `std::bitset<N>` occupancy
-// + `uint32_t generation[N]` array + `uint32_t count`. A
+// + `uint64_t generation[N]` array + `uint32_t count`. A
 // forward-iterator class exposes only occupied slots
 // (`begin()`/`end()` walk via the bitset).
 //
@@ -19,9 +19,13 @@
 //   insert / remove / get / find_by_index (if index-by set) / iter
 //   (begin/end) / len / capacity.
 //
-// Handle (spec lines 2638-2639): POD struct over `uint32_t` carrying
-// slot index (low 16 bits) + generation counter (high 16 bits).
-// ABI-parity with the C11 backend (§synth-5-J-5 cross-backend invariant).
+// Handle: SCE's one generational index (docs/adr/0154 as accepted, item 3
+// of its amendment), the slot's number and the generation the slot had when
+// the entry was put in it, laid out as the C11 runtime's `sce_slot_index_t`
+// and the Rust runtime's `SlotIndex` (§synth-5-J-5 cross-backend
+// invariant). A slot's generation is 64 bits and a slot whose generation
+// would reach `GENERATION_RETIRED` is retired: it is never taken again and
+// counts as taken toward CAPACITY.
 
 #pragma once
 #ifndef {{ guard }}
@@ -31,6 +35,7 @@
 #include <bitset>
 #include <cstdint>
 #include <cstddef>
+#include <limits>
 #include <optional>
 
 #include "{{ element_snake }}.h"
@@ -48,47 +53,53 @@ using {{ element_pascal }}Type = ::SCE::Generated::{{ element_pascal }}::{{ elem
 /// the SCXML.
 inline constexpr std::size_t CAPACITY = {{ capacity }};
 
-/// Slot-index bit width inside the packed `{{ pascal }}Handle` u32.
-/// 16/16 symmetric split — 65536 slots × 65536
-/// generations, ABI-parity with C11 `uint32_t`.
-inline constexpr std::uint32_t SLOT_BITS = 16;
-/// Generation-counter bit width inside the packed `{{ pascal }}Handle` u32.
-inline constexpr std::uint32_t GEN_BITS = 16;
-inline constexpr std::uint32_t SLOT_MASK = (std::uint32_t{1} << SLOT_BITS) - 1;
-inline constexpr std::uint32_t GEN_MASK = (std::uint32_t{1} << GEN_BITS) - 1;
+/// The generation of a retired slot, which no entry ever has: a slot freed
+/// at the generation before it is retired, never taken again.
+inline constexpr std::uint64_t GENERATION_RETIRED = std::numeric_limits<std::uint64_t>::max();
 
-static_assert(CAPACITY <= (std::size_t{1} << SLOT_BITS),
-              "CAPACITY exceeds slot-index width — increase SLOT_BITS or lower capacity");
+/// A slot's number is a `uint32_t` below the number of `{{ pascal }}Handle::none()`.
+static_assert(CAPACITY < std::size_t{std::numeric_limits<std::uint32_t>::max()},
+              "CAPACITY exceeds the slot numbers a handle names");
 
-/// Stable `uint32_t`-wide handle into `{{ pascal }}` (spec lines
-/// 2638-2639). POD struct so it's trivially copyable, ABI-parity
-/// with the C11 backend's `uint32_t` emit. Each `remove → insert`
-/// reuse in the same slot increments the generation counter so a
-/// stale handle's `get()` returns `std::nullopt` and `remove()`
-/// returns `false`.
+/// The generation a slot of the generation `generation` has once its entry
+/// is removed or evicted: the next one, or `GENERATION_RETIRED`, which it
+/// stays at once it is there.
+constexpr std::uint64_t next_generation(std::uint64_t generation) noexcept {
+    return generation == GENERATION_RETIRED ? GENERATION_RETIRED : generation + 1;
+}
+
+/// The name of an entry of `{{ pascal }}`: SCE's one generational index,
+/// its slot's number and the generation the slot had when the entry was put
+/// in it, 16 bytes laid out as `sce_slot_index_t` (the number at 0, a word
+/// that is always zero at 4, the generation at 8). A slot's generation moves
+/// on each time its entry is removed or evicted, so a stale handle's `get()`
+/// returns `std::nullopt` and `remove()` returns `false`.
 struct {{ pascal }}Handle {
-    std::uint32_t raw;
+    std::uint32_t slot;
+    std::uint32_t reserved;
+    std::uint64_t generation;
 
-    /// Pack a `(slot, generation)` pair into the wire u32.
-    static constexpr {{ pascal }}Handle make(std::uint32_t slot, std::uint32_t generation) noexcept {
-        return {{ pascal }}Handle{
-            (((generation & GEN_MASK) << SLOT_BITS) | (slot & SLOT_MASK))
-        };
+    /// The name of the slot numbered `number` at the generation `at`.
+    static constexpr {{ pascal }}Handle make(std::uint32_t number, std::uint64_t at) noexcept {
+        return {{ pascal }}Handle{number, 0, at};
     }
-    /// Slot index (low 16 bits).
-    constexpr std::uint32_t slot() const noexcept { return raw & SLOT_MASK; }
-    /// Generation counter (high 16 bits).
-    constexpr std::uint32_t generation() const noexcept {
-        return (raw >> SLOT_BITS) & GEN_MASK;
+    /// The name no slot has: past every number, of the retired generation.
+    static constexpr {{ pascal }}Handle none() noexcept {
+        return make(std::numeric_limits<std::uint32_t>::max(), GENERATION_RETIRED);
     }
 
     constexpr bool operator==(const {{ pascal }}Handle& rhs) const noexcept {
-        return raw == rhs.raw;
+        return slot == rhs.slot && generation == rhs.generation;
     }
     constexpr bool operator!=(const {{ pascal }}Handle& rhs) const noexcept {
-        return raw != rhs.raw;
+        return !(*this == rhs);
     }
 };
+
+static_assert(sizeof({{ pascal }}Handle) == 16, "a slot index is 16 bytes on every target");
+static_assert(offsetof({{ pascal }}Handle, slot) == 0, "a slot index's number is at offset 0");
+static_assert(offsetof({{ pascal }}Handle, reserved) == 4, "a slot index's reserved word is at offset 4");
+static_assert(offsetof({{ pascal }}Handle, generation) == 8, "a slot index's generation is at offset 8");
 
 /// Overflow error returned by `insert()` when the table is full
 /// (spec line 2629). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
@@ -138,60 +149,52 @@ public:
 
     /// Insert `elem` (spec line 2629). Returns an `InsertResult`
     /// whose `is_ok()` indicates a fresh handle; `is_err()` carries
-    /// the OverflowError under `reject` / `diagnostic-event`. Under
-    /// `oldest-wins` the oldest slot is evicted and reused — `is_ok()`
-    /// is always true.
+    /// the OverflowError under `reject` / `diagnostic-event` when no
+    /// slot is free (each holds an entry or is retired). Under
+    /// `oldest-wins` the oldest entry is evicted and its slot taken; an
+    /// eviction that retires the slot evicts the next oldest, and only a
+    /// table whose every slot is retired answers `is_err()`.
     {{ pascal }}InsertResult insert(const {{ element_pascal }}Type& elem) {
-        if (count_ < CAPACITY) {
-            std::size_t slot = first_free_slot();
-            slots_[slot] = elem;
-            bitmap_.set(slot);
-            ++count_;
-            const std::uint32_t gen = generation_[slot];
+        std::size_t slot = first_free_slot();
+{% if overflow_is_oldest_wins %}
+        // <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
+        // one entry, moving its slot's generation on so a handle to it
+        // names nothing, so the loop ends within CAPACITY turns.
+        while (slot == CAPACITY) {
+            const std::size_t oldest = oldest_occupied_slot();
+            if (oldest == CAPACITY) break;
+            vacate(oldest);
+            slot = first_free_slot();
+        }
+{% endif %}
+        if (slot == CAPACITY) {
             return {{ pascal }}InsertResult{
-                true,
-                {{ pascal }}Handle::make(static_cast<std::uint32_t>(slot), gen),
+                false,
+                {{ pascal }}Handle::none(),
                 {{ pascal }}OverflowError{}
             };
         }
-{% if overflow_is_oldest_wins %}
-        // <sce:on-overflow>oldest-wins</sce:on-overflow>: evict the
-        // oldest-occupied slot and reuse. The parse-time validator
-        // `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
-        // pins ordering=Insertion under this policy, so the lowest
-        // occupied slot index IS the oldest entry.
-        std::size_t slot = oldest_occupied_slot();
         slots_[slot] = elem;
-        generation_[slot] = (generation_[slot] + 1) & GEN_MASK;
-        // count_ unchanged (1 evict + 1 insert = 0 delta).
-        const std::uint32_t gen = generation_[slot];
+        bitmap_.set(slot);
+        ++count_;
         return {{ pascal }}InsertResult{
             true,
-            {{ pascal }}Handle::make(static_cast<std::uint32_t>(slot), gen),
+            {{ pascal }}Handle::make(static_cast<std::uint32_t>(slot), generation_[slot]),
             {{ pascal }}OverflowError{}
         };
-{% else %}
-        return {{ pascal }}InsertResult{
-            false,
-            {{ pascal }}Handle{0},
-            {{ pascal }}OverflowError{}
-        };
-{% endif %}
     }
 
     /// Remove the entry referenced by `handle` (spec line 2630).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
-    /// generation (use-after-remove detection).
+    /// generation (use-after-remove detection). The slot's generation
+    /// moves on; a slot it moves to `GENERATION_RETIRED` is retired.
     bool remove({{ pascal }}Handle handle) {
-        const std::size_t slot = handle.slot();
+        const std::size_t slot = handle.slot;
         if (slot >= CAPACITY) return false;
         if (!bitmap_.test(slot)) return false;
-        if (generation_[slot] != handle.generation()) return false;
-        slots_[slot] = {{ element_pascal }}Type{};
-        bitmap_.reset(slot);
-        generation_[slot] = (generation_[slot] + 1) & GEN_MASK;
-        --count_;
+        if (generation_[slot] != handle.generation) return false;
+        vacate(slot);
         return true;
     }
 
@@ -200,10 +203,10 @@ public:
     /// handle's generation does not match (use-after-remove
     /// detection).
     std::optional<{{ element_pascal }}Type> get({{ pascal }}Handle handle) const {
-        const std::size_t slot = handle.slot();
+        const std::size_t slot = handle.slot;
         if (slot >= CAPACITY) return std::nullopt;
         if (!bitmap_.test(slot)) return std::nullopt;
-        if (generation_[slot] != handle.generation()) return std::nullopt;
+        if (generation_[slot] != handle.generation) return std::nullopt;
         return slots_[slot];
     }
 
@@ -292,27 +295,37 @@ public:
 private:
     std::array<{{ element_pascal }}Type, CAPACITY> slots_{};
     std::bitset<CAPACITY> bitmap_;
-    std::array<std::uint32_t, CAPACITY> generation_{};
+    std::array<std::uint64_t, CAPACITY> generation_{};
     std::uint32_t count_;
 
+    /// The lowest slot that holds nothing and is not retired, or
+    /// `CAPACITY` when there is none: a retired slot is never taken again.
     std::size_t first_free_slot() const {
         for (std::size_t slot = 0; slot < CAPACITY; ++slot) {
-            if (!bitmap_.test(slot)) return slot;
+            if (!bitmap_.test(slot) && generation_[slot] != GENERATION_RETIRED) return slot;
         }
-        // Unreachable: caller checks `count_ < CAPACITY` before
-        // calling. Kept as a defensive return to keep the function
-        // total under all reachable code paths.
         return CAPACITY;
     }
+
+    /// Empty the occupied slot `slot` and move its generation on, so
+    /// every handle to what it held names nothing. A slot whose generation
+    /// reaches `GENERATION_RETIRED` is retired by it.
+    void vacate(std::size_t slot) {
+        slots_[slot] = {{ element_pascal }}Type{};
+        bitmap_.reset(slot);
+        generation_[slot] = next_generation(generation_[slot]);
+        --count_;
+    }
 {% if overflow_is_oldest_wins %}
+    /// The lowest occupied slot, or `CAPACITY` when none is: under
+    /// ordering=Insertion (pinned by the parse-time validator
+    /// `collection/overflow-policy-oldest-wins-requires-ordering-insertion`)
+    /// it holds the oldest entry. A retired slot holds nothing.
     std::size_t oldest_occupied_slot() const {
         for (std::size_t slot = 0; slot < CAPACITY; ++slot) {
             if (bitmap_.test(slot)) return slot;
         }
-        // Unreachable: caller is `insert()`'s eviction branch, which
-        // is reached only when `count_ == CAPACITY`, implying at
-        // least one occupied slot exists.
-        return 0;
+        return CAPACITY;
     }
 {% endif %}
 };

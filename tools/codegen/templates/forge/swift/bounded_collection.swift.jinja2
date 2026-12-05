@@ -10,9 +10,11 @@
 //
 // SCE Protocol-Synthesis RFC (section synth-5-L) bounded-collection: a typed container of a fixed capacity
 // whose occupancy varies at run time. The storage is `[Element?]` slots, an occupancy array and a
-// generation counter per slot; a handle packs the slot and its generation into a `UInt32` the same
-// 16/16 way every other backend does, so a stale handle (one whose slot was removed and reused) is
-// refused and not followed. The collection is a value: a copy holds its own slots.
+// 64-bit generation per slot; a handle is SCE's one generational index (docs/adr/0154 as accepted,
+// item 3 of its amendment), the slot's number and its generation, the two values every other backend's
+// handle holds, so a stale handle (one whose slot was removed and reused) is refused and not
+// followed. A slot whose generation would reach the retired one is retired: it is never taken again
+// and counts as taken toward the capacity. The collection is a value: a copy holds its own slots.
 //
 // Operations contract: insert / remove / get / getBySlot / findByIndex (if index-by is set) /
 // iteration (`Sequence`) / len / capacity.
@@ -23,36 +25,28 @@
 {% endfor %}
 {% endif %}
 
-/// Slot-index bit width inside the packed `{{ pascal }}Handle.raw`: 65536 slots by 65536 generations,
-/// the layout of the C11 `uint32_t` and the C++ `std::uint32_t` handle.
-private let {{ pascal }}SlotBits: UInt32 = 16
-private let {{ pascal }}SlotMask: UInt32 = 0xFFFF
-private let {{ pascal }}GenMask: UInt32 = 0xFFFF
+/// The generation of a retired slot, which no entry ever has: a slot freed at the generation before
+/// it is retired, never taken again.
+private let {{ pascal }}GenerationRetired: UInt64 = .max
 
-/// A stable handle into `{{ pascal }}`. Each `remove` then `insert` that reuses a slot increments the
-/// slot's generation, so a handle taken before the removal finds nothing.
+/// The name of an entry of `{{ pascal }}`: its slot's number and the generation the slot had when the
+/// entry was put in it. A slot's generation moves on each time its entry is removed or evicted, so a
+/// handle taken before the removal finds nothing.
 public struct {{ pascal }}Handle: Hashable, Sendable {
-    public let raw: UInt32
+    /// The slot's number, from 0.
+    public let slot: UInt32
+    /// The generation the slot had when the entry was put in it.
+    public let generation: UInt64
 
-    public init(raw: UInt32) {
-        self.raw = raw
-    }
-
-    /// The slot index (the low 16 bits).
-    public var slot: UInt32 { raw & {{ pascal }}SlotMask }
-
-    /// The generation counter (the high 16 bits).
-    public var generation: UInt32 { (raw >> {{ pascal }}SlotBits) & {{ pascal }}GenMask }
-
-    /// Packs a `(slot, generation)` pair into the `UInt32` a handle holds.
-    public static func pack(slot: UInt32, generation: UInt32) -> {{ pascal }}Handle {
-        {{ pascal }}Handle(raw: ((generation & {{ pascal }}GenMask) << {{ pascal }}SlotBits) | (slot & {{ pascal }}SlotMask))
+    public init(slot: UInt32, generation: UInt64) {
+        self.slot = slot
+        self.generation = generation
     }
 }
 
 /// The result of `{{ pascal }}.insert`. Under `<sce:on-overflow>oldest-wins</sce:on-overflow>` it is
-/// always `ok` (the oldest entry is evicted to make room); under `reject` and `diagnostic-event` it is
-/// `full` when every slot is occupied.
+/// `ok` unless every slot is retired (the oldest entry is evicted to make room); under `reject` and
+/// `diagnostic-event` it is `full` when no slot is free (each holds an entry or is retired).
 public enum {{ pascal }}InsertResult: Equatable, Sendable {
     case ok({{ pascal }}Handle)
     case full
@@ -67,7 +61,7 @@ public struct {{ pascal }}: Sequence, Sendable {
 
     private var slots: [{{ element_pascal }}?] = Array(repeating: nil, count: {{ pascal }}.capacity)
     private var occupied: [Bool] = Array(repeating: false, count: {{ pascal }}.capacity)
-    private var generations: [UInt32] = Array(repeating: 0, count: {{ pascal }}.capacity)
+    private var generations: [UInt64] = Array(repeating: 0, count: {{ pascal }}.capacity)
     private var count: Int = 0
 
     public init() {}
@@ -81,40 +75,61 @@ public struct {{ pascal }}: Sequence, Sendable {
     /// The slot capacity.
     public var capacity: Int { Self.capacity }
 
-    /// Inserts `element`. A free slot is taken when there is one. When every slot is occupied the
-    /// insert is `full`{% if overflow_is_oldest_wins %}, except under `oldest-wins`, which evicts the
-    /// oldest-occupied slot and reuses it: the parse-time validator pins the ordering to insertion
-    /// under that policy, so the lowest occupied slot index is the oldest entry{% endif %}.
+    /// Inserts `element`. The lowest slot that is free and not retired is taken when there is one.
+    /// When none is the insert is `full`{% if overflow_is_oldest_wins %}, except under `oldest-wins`, which
+    /// evicts the oldest entry and takes its slot: the parse-time validator pins the ordering to
+    /// insertion under that policy, so the lowest occupied slot index is the oldest entry. An eviction
+    /// that retires the slot evicts the next oldest, and only a collection whose every slot is retired
+    /// answers `full`{% endif %}.
     public mutating func insert(_ element: {{ element_pascal }}) -> {{ pascal }}InsertResult {
-        if let free = occupied.firstIndex(of: false) {
-            slots[free] = element
-            occupied[free] = true
-            count += 1
-            return .ok(.pack(slot: UInt32(free), generation: generations[free]))
-        }
 {% if overflow_is_oldest_wins %}
-        let evicted = occupied.firstIndex(of: true) ?? 0
-        slots[evicted] = element
-        generations[evicted] = (generations[evicted] &+ 1) & {{ pascal }}GenMask
-        // One evicted and one inserted: the count does not change.
-        return .ok(.pack(slot: UInt32(evicted), generation: generations[evicted]))
+        var free = firstFreeSlot()
+        // Each turn evicts one entry, so the loop ends within the capacity's turns.
+        while free == nil, let oldest = occupied.firstIndex(of: true) {
+            vacate(oldest)
+            free = firstFreeSlot()
+        }
 {% else %}
-        return .full
+        let free = firstFreeSlot()
 {% endif %}
+        guard let slot = free else {
+            return .full
+        }
+        slots[slot] = element
+        occupied[slot] = true
+        count += 1
+        return .ok({{ pascal }}Handle(slot: UInt32(slot), generation: generations[slot]))
+    }
+
+    /// The lowest slot that holds nothing and is not retired: a retired slot is never taken again.
+    private func firstFreeSlot() -> Int? {
+        for index in 0..<Self.capacity where !occupied[index] && generations[index] != {{ pascal }}GenerationRetired {
+            return index
+        }
+        return nil
+    }
+
+    /// Empties the occupied slot `index` and moves its generation on, so every handle to what it held
+    /// finds nothing. A slot whose generation reaches the retired one is retired by it and stays there.
+    private mutating func vacate(_ index: Int) {
+        slots[index] = nil
+        occupied[index] = false
+        if generations[index] != {{ pascal }}GenerationRetired {
+            generations[index] += 1
+        }
+        count -= 1
     }
 
     /// Removes the entry `handle` names. `false` when the slot is free, or when the handle's
-    /// generation is not the slot's current one (a use after remove).
+    /// generation is not the slot's current one (a use after remove). The slot's generation moves on, and
+    /// a slot it moves to the retired one is retired.
     @discardableResult
     public mutating func remove(_ handle: {{ pascal }}Handle) -> Bool {
         let index = Int(handle.slot)
         guard index < Self.capacity, occupied[index], generations[index] == handle.generation else {
             return false
         }
-        slots[index] = nil
-        occupied[index] = false
-        generations[index] = (generations[index] &+ 1) & {{ pascal }}GenMask
-        count -= 1
+        vacate(index)
         return true
     }
 
@@ -143,7 +158,7 @@ public struct {{ pascal }}: Sequence, Sendable {
     public func findByIndex(_ key: {{ index_by_swift_type }}) -> {{ pascal }}Handle? {
         for index in 0..<Self.capacity where occupied[index] {
             if let element = slots[index], element.{{ index_by_field }} == key {
-                return .pack(slot: UInt32(index), generation: generations[index])
+                return {{ pascal }}Handle(slot: UInt32(index), generation: generations[index])
             }
         }
         return nil

@@ -20,8 +20,9 @@
 //!   * Codec with variant body → both struct and variant enum emit
 //!     SSOT trio (transitive closure for `body: NameVariant`).
 //!   * EventSchema payload (with a `string` field, and of plain data,
-//!     which adds `Copy`), ForgeEnum, BoundedCollectionHandle +
-//!     OverflowError — one fixture each.
+//!     which adds `Copy`), ForgeEnum, BoundedCollectionOverflowError
+//!     — one fixture each. A collection's handle derives nothing of its
+//!     own: it is SCE's one generational index, `SlotIndex`.
 //!   * Transform holder + outputs record (a document reading
 //!     `previous()`) → SSOT trio on both.
 //!   * Forge procedure `State` / `Event` enums → SSOT defaults,
@@ -249,9 +250,10 @@ fn forge_enum_emits_full_derive_set() {
     );
 }
 
-/// BoundedCollection emits two distinct categories on different
-/// types: `Handle` (includes `Hash` for map-key use) and
-/// `OverflowError` (no Hash).
+/// A bounded collection's `OverflowError` carries the policy's set (no
+/// Hash). Its `Handle` is SCE's one generational index, an alias of
+/// `SlotIndex` (docs/adr/0154), so it derives nothing of its own: the
+/// `Hash` a map key needs is `SlotIndex`'s.
 #[test]
 fn bounded_collection_handle_and_overflow_error_emit_distinct_sets() {
     let out = scratch("bounded_collection");
@@ -261,8 +263,12 @@ fn bounded_collection_handle_and_overflow_error_emit_distinct_sets() {
     );
     let src = read_emitted_rs(&out);
     assert!(
-        src.contains("#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]"),
-        "BoundedCollectionHandle must include Hash; got:\n{src}"
+        src.contains("pub type LocalSubTableHandle = ::sce_forge_runtime::portable::SlotIndex;"),
+        "the collection's handle must be SCE's one generational index; got:\n{src}"
+    );
+    assert!(
+        !src.contains("#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]"),
+        "no handle type of the collection's own may be derived; got:\n{src}"
     );
     assert!(
         src.contains("#[derive(Clone, Copy, PartialEq, Eq, Debug)]"),

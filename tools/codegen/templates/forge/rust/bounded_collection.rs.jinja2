@@ -16,7 +16,7 @@
 // The feature only adds, as `sce-rust-runtime`'s does (docs/adr/0053): the
 // consuming crate declares `std = []` and lists it in `default`, and a
 // bare-metal crate depends on it with `default-features = false`.
-// A parallel `[u32; CAPACITY]` generation counter and a
+// A parallel `[u64; CAPACITY]` generation counter and a
 // `[u32; (CAPACITY + 31)/32]` occupancy bitmap turn the linear backing
 // into a slot-table with use-after-remove detection.
 //
@@ -24,8 +24,12 @@
 //   insert / remove / get / find_by_index (if index-by set) / iter /
 //   len / capacity.
 //
-// Handle (spec lines 2638-2639): tuple newtype over u32 carrying
-// slot index (low 16 bits) + generation counter (high 16 bits).
+// Handle: SCE's one generational index, `sce_portable_bytes::SlotIndex`
+// (docs/adr/0154 as accepted, item 3 of its amendment), reached through the
+// runtime's `portable` re-export. A slot's generation is 64 bits and a slot
+// whose generation would reach `SlotIndex::RETIRED` is retired: it is never
+// taken again and counts as taken toward CAPACITY, so a handle kept past the
+// removal of its entry never reads what took the slot after it.
 
 #![allow(clippy::all)]
 #![allow(unused_imports)]
@@ -49,41 +53,19 @@ pub const CAPACITY: usize = {{ capacity }};
 /// Number of `u32` words in the occupancy bitmap.
 const BITMAP_WORDS: usize = (CAPACITY + 31) / 32;
 
-/// Slot-index bit width inside the packed `{{ pascal }}Handle` u32.
-/// Locked 2026-05-13: 16/16 symmetric split —
-/// 65536 slots × 65536 generations, ABI-parity with C11 `uint32_t`.
-const SLOT_BITS: u32 = 16;
-/// Generation-counter bit width inside the packed `{{ pascal }}Handle` u32.
-const GEN_BITS: u32 = 16;
-const SLOT_MASK: u32 = (1u32 << SLOT_BITS) - 1;
-const GEN_MASK: u32 = (1u32 << GEN_BITS) - 1;
+// A slot's number is a `u32` below `u32::MAX`, the number of
+// `SlotIndex::NONE`, which names no slot.
+const _: () = assert!(
+    CAPACITY < u32::MAX as usize,
+    "{{ pascal }}: a slot's number is a u32 below the number of SlotIndex::NONE"
+);
 
-/// Stable `u32`-wide handle into `{{ pascal }}` (spec lines 2638-2639).
-/// Carries slot index (low {{ '{' }}SLOT_BITS{{ '}' }} bits) + generation counter
-/// (high {{ '{' }}GEN_BITS{{ '}' }} bits). Each `remove → insert` reuse in the same
-/// slot increments the generation counter so a stale handle's
+/// The name of an entry of `{{ pascal }}`: SCE's one generational index, its
+/// slot's number and the generation the slot had when the entry was put in it
+/// (docs/adr/0154). A slot's generation moves on each time its entry is
+/// removed or evicted, so a handle kept past the removal reads nothing:
 /// `get()` returns `None` and `remove()` returns `false`.
-{{ handle_derives_attr }}
-pub struct {{ pascal }}Handle(u32);
-
-impl {{ pascal }}Handle {
-    /// Pack a `(slot, generation)` pair into the wire u32.
-    pub const fn new(slot: u32, generation: u32) -> Self {
-        Self(((generation & GEN_MASK) << SLOT_BITS) | (slot & SLOT_MASK))
-    }
-    /// Slot index (low 16 bits).
-    pub const fn slot(self) -> u32 {
-        self.0 & SLOT_MASK
-    }
-    /// Generation counter (high 16 bits).
-    pub const fn generation(self) -> u32 {
-        (self.0 >> SLOT_BITS) & GEN_MASK
-    }
-    /// Raw packed `u32` representation (ABI-parity with C11 emit).
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-}
+pub type {{ pascal }}Handle = ::sce_forge_runtime::portable::SlotIndex;
 
 /// Overflow error returned by `insert()` when the table is full
 /// (spec line 2629). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
@@ -125,7 +107,7 @@ type {{ pascal }}Backing = ::sce_forge_runtime::heapless::Vec<Option<{{ element_
 /// `<sce:concurrency>{{ concurrency }}</sce:concurrency>`.
 pub struct {{ pascal }} {
     slots: {{ pascal }}Backing,
-    generation: [u32; CAPACITY],
+    generation: [u64; CAPACITY],
     bitmap: [u32; BITMAP_WORDS],
     count: u32,
 }
@@ -186,18 +168,42 @@ impl {{ pascal }} {
         self.bitmap[slot >> 5] &= !(1u32 << (slot & 31));
     }
 
+    /// The lowest slot that holds nothing and is not retired: a retired slot
+    /// is never taken again.
     fn first_free_slot(&self) -> Option<usize> {
         for w in 0..BITMAP_WORDS {
-            let inv = !self.bitmap[w];
-            if inv != 0 {
-                let bit = inv.trailing_zeros() as usize;
-                let slot = (w << 5) | bit;
-                if slot < CAPACITY {
+            let mut free = !self.bitmap[w];
+            while free != 0 {
+                let slot = (w << 5) | free.trailing_zeros() as usize;
+                if slot >= CAPACITY {
+                    break;
+                }
+                if !{{ pascal }}Handle::is_retired(self.generation[slot]) {
                     return Some(slot);
                 }
+                free &= free - 1;
             }
         }
         None
+    }
+
+    /// Put `elem` in the free slot `slot` and name it by the slot's
+    /// generation, which a slot keeps while it holds an entry.
+    fn take(&mut self, slot: usize, elem: {{ element_stored }}) -> {{ pascal }}Handle {
+        self.slots[slot] = Some(elem);
+        self.bit_mark(slot);
+        self.count += 1;
+        {{ pascal }}Handle::new(slot as u32, self.generation[slot])
+    }
+
+    /// Empty the occupied slot `slot` and move its generation on, so every
+    /// handle to what it held names nothing. A slot whose generation reaches
+    /// `{{ pascal }}Handle::RETIRED` is retired by it.
+    fn vacate(&mut self, slot: usize) {
+        self.slots[slot] = None;
+        self.bit_clear(slot);
+        self.generation[slot] = {{ pascal }}Handle::next_generation(self.generation[slot]);
+        self.count -= 1;
     }
 {% if overflow_is_oldest_wins %}
     /// Lowest-index occupied slot. Under `<sce:on-overflow>oldest-wins`
@@ -206,7 +212,8 @@ impl {{ pascal }} {
     /// `collection/overflow-policy-oldest-wins-requires-ordering-insertion`),
     /// the lowest-index slot IS the oldest entry — `first_free_slot`
     /// keeps freed slots claimed by the next `insert`, so the linear
-    /// slot order tracks insertion order.
+    /// slot order tracks insertion order. A retired slot holds nothing and
+    /// is never the oldest.
     fn oldest_occupied_slot(&self) -> Option<usize> {
         for slot in 0..CAPACITY {
             if self.bit_is_set(slot) {
@@ -217,56 +224,51 @@ impl {{ pascal }} {
     }
 {% endif %}
     /// Insert `elem` (spec line 2629). Returns a fresh handle on
-    /// success, `Err({{ pascal }}OverflowError)` when the table is
-    /// full under `<sce:on-overflow>reject</sce:on-overflow>` or
+    /// success, `Err({{ pascal }}OverflowError)` when no slot is free (each
+    /// slot holds an entry or is retired) under
+    /// `<sce:on-overflow>reject</sce:on-overflow>` or
     /// `<sce:on-overflow>diagnostic-event</sce:on-overflow>`. Under
-    /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` the oldest
-    /// slot is evicted and reused — the function returns `Ok`.
+    /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` the oldest entry
+    /// is evicted and its slot taken; an eviction that retires the slot
+    /// evicts the next oldest, and only a table whose every slot is retired
+    /// returns `Err`.
     pub fn insert(&mut self, elem: {{ element_stored }}) -> Result<{{ pascal }}Handle, {{ pascal }}OverflowError> {
         if let Some(slot) = self.first_free_slot() {
-            self.slots[slot] = Some(elem);
-            self.bit_mark(slot);
-            self.count += 1;
-            let gen = self.generation[slot];
-            return Ok({{ pascal }}Handle::new(slot as u32, gen));
+            return Ok(self.take(slot, elem));
         }
 {% if overflow_is_oldest_wins %}
-        // <sce:on-overflow>oldest-wins</sce:on-overflow>: evict the
-        // oldest-occupied slot and reuse it. `oldest_occupied_slot`
-        // is infallible here because `first_free_slot()` returned
-        // `None` implies CAPACITY ≥ 1 occupied slots.
-        let slot = self
-            .oldest_occupied_slot()
-            .expect("oldest-wins: full table must have an occupied slot");
-        self.slots[slot] = Some(elem);
-        self.generation[slot] = self.generation[slot].wrapping_add(1) & GEN_MASK;
-        // count unchanged (1 evict + 1 insert = 0 delta).
-        let gen = self.generation[slot];
-        Ok({{ pascal }}Handle::new(slot as u32, gen))
-{% else %}
-        Err({{ pascal }}OverflowError)
+        // <sce:on-overflow>oldest-wins</sce:on-overflow>: evict the oldest
+        // entry, which moves its slot's generation on so a handle to it
+        // names nothing, and take the slot it frees. Each turn empties one
+        // slot, so the loop ends within CAPACITY turns.
+        while let Some(oldest) = self.oldest_occupied_slot() {
+            self.vacate(oldest);
+            if let Some(slot) = self.first_free_slot() {
+                return Ok(self.take(slot, elem));
+            }
+        }
 {% endif %}
+        Err({{ pascal }}OverflowError)
     }
 
     /// Remove the entry referenced by `handle` (spec line 2630).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
-    /// generation (use-after-remove detection).
+    /// generation (use-after-remove detection). The slot's generation
+    /// moves on; a slot it moves to `{{ pascal }}Handle::RETIRED` is
+    /// retired and never taken again.
     pub fn remove(&mut self, handle: {{ pascal }}Handle) -> bool {
-        let slot = handle.slot() as usize;
+        let slot = handle.slot as usize;
         if slot >= CAPACITY {
             return false;
         }
         if !self.bit_is_set(slot) {
             return false;
         }
-        if self.generation[slot] != handle.generation() {
+        if self.generation[slot] != handle.generation {
             return false;
         }
-        self.slots[slot] = None;
-        self.bit_clear(slot);
-        self.generation[slot] = self.generation[slot].wrapping_add(1) & GEN_MASK;
-        self.count -= 1;
+        self.vacate(slot);
         true
     }
 
@@ -274,14 +276,14 @@ impl {{ pascal }} {
     /// Returns `None` when the slot is free OR when the handle's
     /// generation does not match (use-after-remove detection).
     pub fn get(&self, handle: {{ pascal }}Handle) -> Option<&{{ element_stored }}> {
-        let slot = handle.slot() as usize;
+        let slot = handle.slot as usize;
         if slot >= CAPACITY {
             return None;
         }
         if !self.bit_is_set(slot) {
             return None;
         }
-        if self.generation[slot] != handle.generation() {
+        if self.generation[slot] != handle.generation {
             return None;
         }
         self.slots[slot].as_ref()
