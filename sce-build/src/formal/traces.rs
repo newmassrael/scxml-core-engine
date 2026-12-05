@@ -25,6 +25,26 @@
 //! the state graph TLC writes names the first step no behaviour explains. Any
 //! other answer judged nothing.
 //!
+//! A step says the data the model holds too (docs/adr/0156, D17): the
+//! datamodel after it, the data of the event it took and the calls of the
+//! host it made, each value in the saved form every lane writes. The judge
+//! writes each as the model's value of the type the model gives it (the
+//! aliases `$data`, `$event` and `$call` of its flat module), and the trace
+//! module holds `datamodel`, `currentEvent` and `told.called` to them, so a
+//! lane whose data are not the model's is refused at the step they part. A
+//! value of no type the model gives refuses the run at its step with no
+//! checker. A run of a document whose lanes write no saved form of its
+//! variables says no datamodel, and the model says so (`DocDataSaved`); a run
+//! that says one there, or none of a `sce-static` document, is no run the
+//! judge reads.
+//!
+//! The judge, not the manifest, chooses the checker. A run that holds an
+//! integer TLC cannot hold, past a signed 32-bit integer, is read by Apalache
+//! alone, the cut withheld (`CutToTLC` FALSE): it is accepted where a
+//! behaviour of at most as many steps as the run and the environment's steps
+//! it can need is the whole run, and refused at the first step no such
+//! behaviour reaches past, which a search over the place of the cursor finds.
+//!
 //! A run TLC accepts is asked of Apalache too (docs/adr/0156, D17): the same
 //! module, every execution of at most as many steps as TLC's behaviour that is
 //! the whole run has. Apalache must find one, so the two tools agree that the
@@ -75,15 +95,15 @@ use serde_json::Value;
 
 use super::apalache;
 use super::document_flat::NO_OVERFLOW;
-use super::document_model::{self, DOCUMENT_PREFIX};
+use super::document_model::{self, CUT_TO_TLC, DATA_SAVED, DOCUMENT_PREFIX};
 use super::models::{constants_of, files_with, listed, unknown_keys, Report};
-use super::observed;
+use super::observed::{self, Snowcat};
 use super::properties::ARRIVAL_SETTLED;
 use super::tlc;
 use super::toolchain::{self, TlcPin};
 use super::FormalError;
 use crate::observed_run::{Observed, ObservedRun};
-use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Step};
+use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
 /// header of `schemas/sce-formal-traces.v1.schema.json` repeats.
@@ -107,6 +127,11 @@ const ALTERED_OBSERVATION_KEYS: &[&str] = &["observation", "kind", "field", "val
 
 /// The invariant of a trace module that its run has not been consumed whole.
 pub const UNFINISHED: &str = "TraceUnfinished";
+
+/// The invariant of a trace module that its cursor has not passed the place
+/// `TraceStop` names: violated by a behaviour that explains every step
+/// before it, which the search of a run Apalache alone reads asks for.
+pub const WITHIN: &str = "TraceWithin";
 
 /// A traces manifest, as `schemas/sce-formal-traces.v1.schema.json` describes
 /// it. A key the judge does not know is kept in `other` and refused by
@@ -378,17 +403,213 @@ fn no_event() -> String {
     format!("{DOCUMENT_PREFIX}NoEvent")
 }
 
+/// A step of a run as the trace module holds its values (docs/adr/0156,
+/// D17): the event it took as the model's variant of it with its data (the
+/// event of no name for a step that takes none), the datamodel after it
+/// where the run says one, and the sequence of the calls of the host it made,
+/// each written as the model's value of the type the model gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepValues {
+    pub event: String,
+    pub datamodel: Option<String>,
+    pub called: String,
+}
+
+/// What a run's values are as the model's ([`step_values`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Written {
+    /// Each step's values, and whether one of them is an integer TLC cannot
+    /// hold.
+    Values {
+        steps: Vec<StepValues>,
+        past_tlc: bool,
+    },
+    /// A value the step at this place says is no value of the type the
+    /// model gives it, so no behaviour of the model is the run there: why.
+    NoValueAt(usize, String),
+}
+
+/// What a recorded run's values are written against: the types the model
+/// gives its datamodel, its events and its calls, the aliases its flat module
+/// declares, and whether every lane writes its document's variables in the
+/// saved form (docs/adr/0156, D17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedModel {
+    pub data: Snowcat,
+    pub types: observed::ModelTypes,
+    pub saved: bool,
+}
+
+/// The model a recorded run is judged against, `module` in `dir`; or why no
+/// run can be written against it: a module with no type the judge reads, or
+/// one that does not say whether its lanes write the variables, a model
+/// written before runs said their data.
+pub fn recorded_model(dir: &Path, module: &str) -> Result<RecordedModel, String> {
+    let module_text = super::outside::module_text(dir, module)
+        .ok_or_else(|| format!("its model {module} has no .tla"))?;
+    let types = observed::ModelTypes::of(module, &module_text)?;
+    let data = observed::alias_text(&module_text, "data")
+        .ok_or_else(|| {
+            format!(
+                "{module} declares no type of its datamodel (`@typeAlias: data`), so no step's \
+                 datamodel can be written as its value"
+            )
+        })
+        .and_then(|text| {
+            observed::parse_type(text).map_err(|why| {
+                format!("the type of the datamodel of {module} cannot be read: {why}")
+            })
+        })?;
+    let saved = document_model::written_data_saved(&module_text).ok_or_else(|| {
+        format!(
+            "{module} does not say whether its lanes write the document's variables \
+             ({DOCUMENT_PREFIX}{DATA_SAVED}): write the model again with this generator"
+        )
+    })?;
+    Ok(RecordedModel { data, types, saved })
+}
+
+/// The datamodel a step says, as the model's value of `ty`, and what writing
+/// it found; none where it is no value of the type. A document of no `<data>`
+/// holds the function of no field, which its type is (`Str -> Int`).
+fn datamodel_value(
+    ty: &Snowcat,
+    fields: &serde_json::Map<String, Value>,
+) -> Option<(String, observed::Found)> {
+    match ty {
+        Snowcat::Other(_) if fields.is_empty() => {
+            Some(("[v \\in {} |-> 0]".to_string(), observed::Found::default()))
+        }
+        _ => observed::saved_written(ty, &Value::Object(fields.clone())),
+    }
+}
+
+/// What each step of `trace` says as the values of `model`
+/// ([`Written`]); or why the run is no run the judge reads against it: a
+/// datamodel said of a document whose lanes write none, none said of one
+/// whose lanes write it, and a type of the model no value of the saved form
+/// is written as.
+pub fn step_values(model: &RecordedModel, trace: &RunTrace) -> Result<Written, String> {
+    match (trace.says_datamodel(), model.saved) {
+        (true, false) => {
+            return Err(
+                "the run says the datamodel, and the model's lanes write no saved form of its \
+                 document's variables"
+                    .to_string(),
+            )
+        }
+        (false, true) => {
+            return Err(
+                "the run says no datamodel, and every lane writes the variables of the model's \
+                 document, a sce-static one: record the run again"
+                    .to_string(),
+            )
+        }
+        (true, true) => observed::saved_writable(&model.data)
+            .or_else(|why| match &model.data {
+                Snowcat::Other(_) => Ok(()),
+                _ => Err(why),
+            })
+            .map_err(|why| format!("the type of the model's datamodel holds {why}"))?,
+        (false, false) => {}
+    }
+    let nothing = Said::default();
+    let mut past_tlc = false;
+    let mut steps = Vec::with_capacity(trace.steps.len());
+    for (at, step) in trace.steps.iter().enumerate() {
+        let said = trace.said.get(at).unwrap_or(&nothing);
+        let event = match step {
+            Step::Internal { event, .. } | Step::External { event, .. } => {
+                let tag = document_model::event_tag(event);
+                match observed::saved_variant(&model.types.event, &tag, said.data.as_ref())
+                    .map_err(|why| format!("the type the model gives its events holds {why}"))?
+                {
+                    Some((value, found)) => {
+                        past_tlc |= found.past_tlc;
+                        value
+                    }
+                    None => {
+                        return Ok(Written::NoValueAt(
+                            at,
+                            format!(
+                                "the event {event} with the data {} is no event of the model",
+                                said_json(said.data.as_ref())
+                            ),
+                        ))
+                    }
+                }
+            }
+            _ => no_event(),
+        };
+        let datamodel = match &said.datamodel {
+            None => None,
+            Some(fields) => match datamodel_value(&model.data, fields) {
+                Some((value, found)) => {
+                    past_tlc |= found.past_tlc;
+                    Some(value)
+                }
+                None => {
+                    return Ok(Written::NoValueAt(
+                        at,
+                        format!(
+                            "the datamodel {} is no value of the model's",
+                            said_json(Some(fields))
+                        ),
+                    ))
+                }
+            },
+        };
+        let mut calls = Vec::with_capacity(said.called.len());
+        for call in &said.called {
+            let tag = document_model::call_tag(&call.name);
+            match observed::saved_variant(&model.types.call, &tag, call.arguments.as_ref())
+                .map_err(|why| format!("the type the model gives its calls holds {why}"))?
+            {
+                Some((value, found)) => {
+                    past_tlc |= found.past_tlc;
+                    calls.push(value);
+                }
+                None => {
+                    return Ok(Written::NoValueAt(
+                        at,
+                        format!(
+                            "the call {} with the arguments {} is no call of the model",
+                            call.name,
+                            said_json(call.arguments.as_ref())
+                        ),
+                    ))
+                }
+            }
+        }
+        steps.push(StepValues {
+            event,
+            datamodel,
+            called: tla_sequence(calls.into_iter()),
+        });
+    }
+    Ok(Written::Values { steps, past_tlc })
+}
+
+/// Values said by name, as the run trace writes them, for a line of the
+/// report.
+fn said_json(fields: Option<&serde_json::Map<String, Value>>) -> String {
+    fields.map_or_else(
+        || "null".to_string(),
+        |fields| Value::Object(fields.clone()).to_string(),
+    )
+}
+
 /// One step as a record of the trace module, with every field, so the
 /// sequence is of one shape; a field the step's kind does not say holds a
-/// value the trace module never reads.
-fn tla_step(step: &Step) -> String {
+/// value the trace module never reads, and a datamodel the run does not say
+/// is the one the model starts from, which `stated` FALSE leaves unread.
+fn tla_step(step: &Step, values: &StepValues) -> String {
     let none = || "None".to_string();
-    let (event, microstep, entered, configuration, exited, outcome) = match step {
+    let (microstep, entered, configuration, exited, outcome) = match step {
         Step::Start {
             entered,
             configuration,
         } => (
-            no_event(),
             None,
             tla_names(entered),
             tla_set(configuration),
@@ -396,15 +617,13 @@ fn tla_step(step: &Step) -> String {
             none(),
         ),
         Step::Eventless(said) => (
-            no_event(),
             Some(said),
             String::new(),
             String::new(),
             String::new(),
             none(),
         ),
-        Step::Internal { event, microstep } | Step::External { event, microstep } => (
-            document_model::event_value(event),
+        Step::Internal { microstep, .. } | Step::External { microstep, .. } => (
             Some(microstep),
             String::new(),
             String::new(),
@@ -412,7 +631,6 @@ fn tla_step(step: &Step) -> String {
             none(),
         ),
         Step::Stop { exited, outcome } => (
-            no_event(),
             None,
             "<<>>".to_string(),
             "{}".to_string(),
@@ -434,25 +652,51 @@ fn tla_step(step: &Step) -> String {
         ),
         None => ("<<>>".to_string(), exited, entered, configuration),
     };
+    let (stated, datamodel) = match &values.datamodel {
+        Some(datamodel) => ("TRUE", datamodel.clone()),
+        None => ("FALSE", format!("{DOCUMENT_PREFIX}Data0")),
+    };
     format!(
-        "[kind |-> {}, event |-> {event}, fired |-> {fired}, exited |-> {exited}, \
-         entered |-> {entered}, configuration |-> {configuration}, outcome |-> {outcome}]",
-        tla_string(step.kind())
+        "[kind |-> {}, event |-> {}, fired |-> {fired}, exited |-> {exited}, \
+         entered |-> {entered}, configuration |-> {configuration}, outcome |-> {outcome}, \
+         stated |-> {stated}, datamodel |-> {datamodel}, called |-> {}]",
+        tla_string(step.kind()),
+        values.event,
+        values.called,
     )
 }
 
-/// The trace module of `trace`, a run of `module`: its steps, a cursor into
-/// them, and `module`'s next-state relation constrained to the step the cursor
-/// names, with the environment's steps between any two.
-pub fn trace_module(module: &str, trace: &RunTrace) -> String {
-    let steps: Vec<String> = trace.steps.iter().map(tla_step).collect();
+/// The trace module of `trace`, a run of `module`, whose values are
+/// `values` ([`step_values`]): its steps, a cursor into them, and
+/// `module`'s next-state relation constrained to the step the cursor names,
+/// with the environment's steps between any two.
+pub fn trace_module(module: &str, trace: &RunTrace, values: &[StepValues]) -> String {
+    trace_module_to(module, trace, values, trace.steps.len())
+}
+
+/// [`trace_module`], with [`WITHIN`] violated once the cursor passes the
+/// place `stop`, from 0: a behaviour that explains each of the run's first
+/// `stop` steps.
+pub fn trace_module_to(
+    module: &str,
+    trace: &RunTrace,
+    values: &[StepValues],
+    stop: usize,
+) -> String {
+    let steps: Vec<String> = trace
+        .steps
+        .iter()
+        .zip(values)
+        .map(|(step, values)| tla_step(step, values))
+        .collect();
     format!(
         r#"---- MODULE {module}Trace ----
 (***************************************************************************)
 (* A run of the lane {lane} as a behaviour {module} must have (docs/adr/0115, *)
 (* D4 and D8), written by sce-codegen formal traces and not kept: each step *)
 (* is the action of AppendixD it names, and what it says is what that      *)
-(* action makes of told, configuration, currentEvent and outcome.          *)
+(* action makes of told, configuration, currentEvent, outcome and, where   *)
+(* the run says it, datamodel (docs/adr/0156, D17).                        *)
 (***************************************************************************)
 EXTENDS {module}
 
@@ -483,10 +727,17 @@ TraceRows(fs) ==
 \* @type: {STEP_TYPE} => {SAID_TYPE};
 TraceTold(s) == [exited |-> s.exited, fired |-> TraceRows(s.fired), entered |-> s.entered]
 
-\* What a step of the run says of told: the run trace format states no call
-\* of the host, so a run is not judged on the calls (told.called).
+\* What a step of the run says of told's exits, rows and entries; its calls
+\* are held apart, as the sequence of values they are.
 \* @type: {TOLD_TYPE} => {SAID_TYPE};
 TraceSaid(t) == [exited |-> t.exited, fired |-> t.fired, entered |-> t.entered]
+
+\* What a step says of the data (docs/adr/0156, D17): the calls of the host
+\* it made, and the datamodel after it where the run says one.
+\* @type: {STEP_TYPE} => Bool;
+TraceData(s) ==
+    /\ told'.called = s.called
+    /\ s.stated => datamodel' = s.datamodel
 
 TraceInit == Init /\ traceCursor = 1
 
@@ -495,24 +746,29 @@ TraceStep(s) ==
        /\ Start
        /\ told'.entered = s.entered
        /\ configuration' = s.configuration
+       /\ TraceData(s)
     \/ /\ s.kind = "eventless"
        /\ Eventless
        /\ TraceSaid(told') = TraceTold(s)
        /\ configuration' = s.configuration
+       /\ TraceData(s)
     \/ /\ s.kind = "internal"
        /\ Internal
        /\ currentEvent' = s.event
        /\ TraceSaid(told') = TraceTold(s)
        /\ configuration' = s.configuration
+       /\ TraceData(s)
     \/ /\ s.kind = "external"
        /\ External
        /\ currentEvent' = s.event
        /\ TraceSaid(told') = TraceTold(s)
        /\ configuration' = s.configuration
+       /\ TraceData(s)
     \/ /\ s.kind = "stop"
        /\ Stop
        /\ told'.exited = s.exited
        /\ outcome' = s.outcome
+       /\ TraceData(s)
 
 \* A step of the run, or a step of the environment, which no run says: a
 \* delayed send come due, an event from outside, or the calls of seams a
@@ -528,6 +784,13 @@ TraceNext ==
 
 \* Violated by a behaviour that is the whole run: the run accepted.
 {UNFINISHED} == traceCursor <= Len(TraceSteps)
+
+\* The place a search of the run asks a behaviour to pass.
+\* @type: Int;
+TraceStop == {stop}
+
+\* Violated by a behaviour that explains each step before TraceStop.
+{WITHIN} == traceCursor <= TraceStop
 ====
 "#,
         lane = trace.lane,
@@ -539,12 +802,14 @@ TraceNext ==
 /// notation, so a run of no step, an empty sequence of rows and a tuple of a
 /// source and a position are each read as the one shape they are.
 const STEP_TYPE: &str = "{kind: Str, event: $event, fired: Seq(<<Str, Int>>), exited: Seq(Str), \
-                         entered: Seq(Str), configuration: Set(Str), outcome: Str}";
+                         entered: Seq(Str), configuration: Set(Str), outcome: Str, \
+                         stated: Bool, datamodel: $data, called: Seq($call)}";
 
 /// The type of what a step of the model tells (AppendixD.tla's `told`), and of
-/// what a step of a run says of it, in Apalache's notation: each operator of
-/// the trace module that takes a record names its row, which Apalache's type
-/// system does not infer of a parameter it reads fields of.
+/// what a step of a run says of its exits, rows and entries, in Apalache's
+/// notation: each operator of the trace module that takes a record names its
+/// row, which Apalache's type system does not infer of a parameter it reads
+/// fields of.
 const TOLD_TYPE: &str =
     "{exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)}";
 const SAID_TYPE: &str = "{exited: Seq(Str), fired: Seq(Int), entered: Seq(Str)}";
@@ -608,21 +873,7 @@ pub fn arrives_settled(config_text: &str) -> bool {
 
 /// `config_text` with `ArriveSettled` FALSE: events arrive at any moment.
 pub fn arriving_anytime(config_text: &str) -> String {
-    let mut text: String = config_text
-        .lines()
-        .map(|line| {
-            let code = line.split("\\*").next().unwrap_or("");
-            match code.split_once('=') {
-                Some((name, value)) if name.trim() == "ArriveSettled" && value.trim() == "TRUE" => {
-                    "    ArriveSettled = FALSE".to_string()
-                }
-                _ => line.to_string(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    text.push('\n');
-    text
+    with_constant(config_text, "ArriveSettled", "FALSE")
 }
 
 /// What a run refused under the environment that waits (`waiting`) is,
@@ -1146,14 +1397,18 @@ fn trace_run(
 
 /// `config_text` with `MaxOutside` given `most`, every other line as it is.
 pub fn with_max_outside(config_text: &str, most: usize) -> String {
+    with_constant(config_text, "MaxOutside", &most.to_string())
+}
+
+/// `config_text` with the constant `name` given `value` on the line that
+/// gives it one, every other line as it is.
+fn with_constant(config_text: &str, name: &str, value: &str) -> String {
     let mut text: String = config_text
         .lines()
         .map(|line| {
             let code = line.split("\\*").next().unwrap_or("");
             match code.split_once('=') {
-                Some((name, _)) if name.trim() == "MaxOutside" => {
-                    format!("    MaxOutside = {most}")
-                }
+                Some((given, _)) if given.trim() == name => format!("    {name} = {value}"),
                 _ => line.to_string(),
             }
         })
@@ -1185,23 +1440,19 @@ fn judge_run(
     Ok((judged(&answer), answer.output))
 }
 
-/// Judge a run as [`judge_run`] does, and, where the configuration gives
-/// the environment that waits and the run is refused, again with events
-/// arriving at any moment, to tell the assumption broken from a run the model
-/// does not have ([`under_arrival`]).
+/// Judge a run by `judge`, given the text of its configuration, and, where
+/// `config_text` gives the environment that waits and the run is refused,
+/// again with events arriving at any moment, to tell the assumption broken
+/// from a run the model does not have ([`under_arrival`]).
 fn judge_assumed(
-    tools: tlc::Tools<'_>,
-    dir: &Path,
-    judging: Judging<'_>,
     config_text: &str,
-    resources: tlc::Resources,
+    judge: &mut dyn FnMut(&str) -> Result<(Judged, String), FormalError>,
 ) -> Result<(Judged, String), FormalError> {
-    let (verdict, output) = judge_run(tools, dir, judging, config_text, resources)?;
+    let (verdict, output) = judge(config_text)?;
     if !matches!(verdict, Judged::RefusedAt(_)) || !arrives_settled(config_text) {
         return Ok((verdict, output));
     }
-    let anytime = arriving_anytime(config_text);
-    let (without, _) = judge_run(tools, dir, judging, &anytime, resources)?;
+    let (without, _) = judge(&arriving_anytime(config_text))?;
     Ok((under_arrival(verdict, without), output))
 }
 
@@ -1288,6 +1539,145 @@ fn apalache_judged(status: i32, module: &str, steps: usize) -> Option<String> {
             "TLC accepts the run and Apalache did not judge it (status {other})"
         )),
     }
+}
+
+/// A recorded run Apalache alone judges (docs/adr/0156, D17): one that holds
+/// an integer TLC cannot hold, its steps' values `steps`, read over the module
+/// and the configuration the declaration has Apalache read, each behaviour of
+/// at most `length` steps of `TraceNext`.
+#[derive(Clone, Copy)]
+struct AlonePlan<'a> {
+    symbolic: apalache::Tools<'a>,
+    memory: tlc::Memory,
+    dir: &'a Path,
+    decl: &'a TraceDecl,
+    trace: &'a RunTrace,
+    steps: &'a [StepValues],
+    length: usize,
+}
+
+/// The most steps of `TraceNext` a behaviour that is `trace` takes: each of
+/// its steps, and before each event taken, internal or external, two of the
+/// environment's (the calls the last macrostep left to make, and the event come
+/// from outside or the delayed send come due), and one more.
+fn alone_length(trace: &RunTrace) -> usize {
+    let events = trace
+        .steps
+        .iter()
+        .filter(|step| matches!(step, Step::Internal { .. } | Step::External { .. }))
+        .count();
+    trace.steps.len() + 2 * events + 1
+}
+
+/// Whether Apalache finds a behaviour of `plan`'s run, under the
+/// configuration whose text is `config_text`, that explains each of its first
+/// `stop` steps (a violation of [`WITHIN`]); none where it judged nothing,
+/// with its status. What it printed, either way.
+fn alone_reaches(
+    plan: AlonePlan<'_>,
+    config_text: &str,
+    stop: usize,
+) -> Result<(Result<bool, i32>, String), FormalError> {
+    let written = |module: &str| trace_module_to(module, plan.trace, plan.steps, stop);
+    let judging = plan.decl.judging(&written);
+    let (module, extra, constants, length) = symbolic_run(judging, config_text, plan.length);
+    let answer = apalache::run(&apalache::Run {
+        tools: plan.symbolic,
+        memory: plan.memory,
+        sources: plan.dir,
+        extra: &extra,
+        module: &module,
+        constants: &constants,
+        init: "TraceInit",
+        next: "TraceNext",
+        invariants: &[WITHIN.to_string()],
+        length,
+    })?;
+    let reached = match answer.status {
+        apalache::VIOLATED => Ok(true),
+        apalache::HOLDS => Ok(false),
+        other => Err(other),
+    };
+    Ok((reached, answer.output))
+}
+
+/// Where a run of `len` steps is refused, given `reaches` (whether a
+/// behaviour explains each of the first so many steps, which holds of fewer
+/// where it holds of more): none where a behaviour explains it whole, else the
+/// place of the first step none explains, found by halving, first on either
+/// side of the place `hint` where the run is expected to be refused. An
+/// error of `reaches` ends the search.
+fn refusal<E>(
+    len: usize,
+    hint: Option<usize>,
+    reaches: &mut dyn FnMut(usize) -> Result<bool, E>,
+) -> Result<Option<usize>, E> {
+    if reaches(len)? {
+        return Ok(None);
+    }
+    // A behaviour explains the first `lo` steps, none the first `hi`.
+    let (mut lo, mut hi) = (0, len);
+    for probe in hint.into_iter().flat_map(|at| [at + 1, at]) {
+        if lo < probe && probe < hi {
+            if reaches(probe)? {
+                lo = probe;
+            } else {
+                hi = probe;
+            }
+        }
+    }
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if reaches(mid)? {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(Some(lo))
+}
+
+/// Why a search of a run by Apalache alone stopped before its verdict: a
+/// run of Apalache that failed, or one that judged nothing, by its status.
+enum AloneStopped {
+    Failed(FormalError),
+    Unjudged(i32),
+}
+
+/// Judge `plan`'s run by Apalache alone, under the configuration whose text
+/// is `config_text` with the cut withheld (`CutToTLC` FALSE): accepted where
+/// a behaviour is the whole run, refused at the first step no behaviour
+/// explains, the search starting about `hint`. What Apalache printed last.
+fn judge_alone(
+    plan: AlonePlan<'_>,
+    config_text: &str,
+    hint: Option<usize>,
+) -> Result<(Judged, String), FormalError> {
+    if !constants_of(config_text).contains_key(CUT_TO_TLC) {
+        return Ok((
+            Judged::NoVerdict(format!(
+                "the run holds an integer TLC cannot hold, and its configuration gives no \
+                 {CUT_TO_TLC} to withhold the cut by, so Apalache cannot judge it alone"
+            )),
+            String::new(),
+        ));
+    }
+    let uncut = with_constant(config_text, CUT_TO_TLC, "FALSE");
+    let mut printed = String::new();
+    let mut reaches = |stop: usize| -> Result<bool, AloneStopped> {
+        let (reached, output) = alone_reaches(plan, &uncut, stop).map_err(AloneStopped::Failed)?;
+        printed = output;
+        reached.map_err(AloneStopped::Unjudged)
+    };
+    let verdict = match refusal(plan.trace.steps.len(), hint, &mut reaches) {
+        Ok(None) => Judged::Accepted,
+        Ok(Some(at)) => Judged::RefusedAt(at),
+        Err(AloneStopped::Unjudged(status)) => Judged::NoVerdict(format!(
+            "Apalache answered {status}, which judges nothing of a run"
+        )),
+        Err(AloneStopped::Failed(error)) => return Err(error),
+    };
+    Ok((verdict, printed))
 }
 
 /// What a step of `trace` is, for a line of the report.
@@ -1414,6 +1804,68 @@ impl Tally {
     }
 }
 
+/// How a recorded run is judged: by TLC, then by Apalache as far as TLC's
+/// behaviour; by Apalache alone where it holds an integer TLC cannot hold
+/// (docs/adr/0156, D17); or by no checker where a step says a value that is
+/// none of the model's.
+enum RecordedJudge {
+    Tlc,
+    Alone,
+    Unwritten,
+}
+
+/// The verdict on `trace`, a run `decl` declares or an alteration of it,
+/// whose values `written` gives (and `config_text` the text of the
+/// configuration TLC reads it under), what was printed of it, and how it was
+/// judged; a refusal by Apalache alone is looked for about `hint`.
+fn judge_recorded(
+    checkers: Checkers<'_>,
+    decl: &TraceDecl,
+    config_text: &str,
+    trace: &RunTrace,
+    written: &Written,
+    hint: Option<usize>,
+) -> Result<(Judged, String, RecordedJudge), FormalError> {
+    let Checkers {
+        tools,
+        symbolic,
+        dir,
+        resources,
+    } = checkers;
+    let (steps, past_tlc) = match written {
+        Written::Values { steps, past_tlc } => (steps.as_slice(), *past_tlc),
+        Written::NoValueAt(at, why) => {
+            return Ok((
+                Judged::RefusedAt(*at),
+                why.clone(),
+                RecordedJudge::Unwritten,
+            ))
+        }
+    };
+    let module_of = |module: &str| trace_module(module, trace, steps);
+    let judging = decl.judging(&module_of);
+    if past_tlc {
+        let plan = AlonePlan {
+            symbolic,
+            memory: resources.memory,
+            dir,
+            decl,
+            trace,
+            steps,
+            length: alone_length(trace),
+        };
+        let (_, read_config) = judging.read_by_apalache();
+        let read_text = std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
+        let (verdict, output) =
+            judge_assumed(&read_text, &mut |text| judge_alone(plan, text, hint))?;
+        return Ok((verdict, output, RecordedJudge::Alone));
+    }
+    let (verdict, output) = judge_assumed(config_text, &mut |text| {
+        judge_run(tools, dir, judging, text, resources)
+    })?;
+    Ok((verdict, output, RecordedJudge::Tlc))
+}
+
 /// Judge one recorded run and its altered runs.
 fn check_recorded(
     checkers: Checkers<'_>,
@@ -1423,10 +1875,10 @@ fn check_recorded(
     tally: &mut Tally,
 ) -> Result<(), FormalError> {
     let Checkers {
-        tools,
         symbolic,
         dir,
         resources,
+        ..
     } = checkers;
     let name = &decl.trace;
     let declaration = |problem: String| FormalError::Declaration {
@@ -1436,23 +1888,43 @@ fn check_recorded(
     let trace_text = std::fs::read_to_string(beside(dir, name)).unwrap_or_default();
     let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
     let trace = RunTrace::from_json(&trace_text).map_err(|e| declaration(e.to_string()))?;
-    let written = |module: &str| trace_module(module, &trace);
-    let judging = decl.judging(&written);
-    let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
+    let model = recorded_model(dir, &decl.module).map_err(declaration)?;
+    let written = step_values(&model, &trace).map_err(declaration)?;
+    let (verdict, output, judge) =
+        judge_recorded(checkers, decl, &config_text, &trace, &written, None)?;
     let mut shown_output = output.clone();
-    let wrong = match verdict {
-        Judged::Accepted => apalache_accepts(symbolic, resources.memory, dir, judging, &output)?
+    let wrong = match (verdict, &judge) {
+        (Judged::Accepted, RecordedJudge::Tlc) => {
+            let Written::Values { steps, .. } = &written else {
+                unreachable!("TLC judges only a run whose values are written")
+            };
+            let module_of = |module: &str| trace_module(module, &trace, steps);
+            apalache_accepts(
+                symbolic,
+                resources.memory,
+                dir,
+                decl.judging(&module_of),
+                &output,
+            )?
             .map(|(why, printed)| {
                 shown_output = printed;
                 why
-            }),
-        Judged::RefusedAt(at) => Some(format!(
+            })
+        }
+        (Judged::Accepted, _) => None,
+        (Judged::RefusedAt(at), RecordedJudge::Unwritten) => Some(format!(
+            "the run of the lane {} is no behaviour of {}: at {}, {output}",
+            trace.lane,
+            decl.module,
+            step_named(&trace, at)
+        )),
+        (Judged::RefusedAt(at), _) => Some(format!(
             "the run of the lane {} is no behaviour of {}: no step of the model explains {}",
             trace.lane,
             decl.module,
             step_named(&trace, at)
         )),
-        Judged::ArrivalUnsettled(at) => Some(format!(
+        (Judged::ArrivalUnsettled(at), _) => Some(format!(
             "the run of the lane {} breaks the assumption {ARRIVAL_SETTLED} of {}: an \
              event came from outside, or a delayed send came due, while the machine was \
              not settled, before {}, so the run is judged no further",
@@ -1460,13 +1932,21 @@ fn check_recorded(
             decl.module,
             step_named(&trace, at)
         )),
-        Judged::NoVerdict(why) => Some(why),
+        (Judged::NoVerdict(why), _) => Some(why),
     };
-    let ok = format!(
-        "a behaviour of {} ({} steps), to TLC and to Apalache",
-        decl.module,
-        trace.steps.len()
-    );
+    let ok = match judge {
+        RecordedJudge::Alone => format!(
+            "a behaviour of {} ({} steps), to Apalache alone, the cut withheld: it holds an \
+             integer TLC cannot hold",
+            decl.module,
+            trace.steps.len()
+        ),
+        _ => format!(
+            "a behaviour of {} ({} steps), to TLC and to Apalache",
+            decl.module,
+            trace.steps.len()
+        ),
+    };
     tally.judged(report, name, wrong, &ok, &shown_output);
     for altered in &decl.altered {
         let shown_alteration = format!(
@@ -1474,9 +1954,15 @@ fn check_recorded(
             altered.step, altered.field
         );
         let altered_trace = altered_run(&trace_text, altered).map_err(declaration)?;
-        let written = |module: &str| trace_module(module, &altered_trace);
-        let (verdict, output) =
-            judge_assumed(tools, dir, decl.judging(&written), &config_text, resources)?;
+        let written = step_values(&model, &altered_trace).map_err(declaration)?;
+        let (verdict, output, _) = judge_recorded(
+            checkers,
+            decl,
+            &config_text,
+            &altered_trace,
+            &written,
+            Some(altered.step),
+        )?;
         let wrong = refused_where_altered(verdict, altered.step, "step", "recorded", &|at| {
             step_named(&altered_trace, at)
         });
@@ -1513,7 +1999,9 @@ fn check_observed(
     let values = observed::values(&run, &model.types).map_err(declaration)?;
     let written = |module: &str| observed::observed_module(module, &run, &values, model.tick);
     let judging = decl.judging(&written, observed::receives(&run));
-    let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
+    let (verdict, output) = judge_assumed(&config_text, &mut |text| {
+        judge_run(tools, dir, judging, text, resources)
+    })?;
     let named = |at: usize| observed::named(&run, at);
     let mut shown_output = output.clone();
     let (wrong, ok) = match decl.refused_at {
@@ -1568,7 +2056,9 @@ fn check_observed(
             observed::observed_module(module, &altered_observed, &values, model.tick)
         };
         let judging = decl.judging(&written, observed::receives(&altered_observed));
-        let (verdict, output) = judge_assumed(tools, dir, judging, &config_text, resources)?;
+        let (verdict, output) = judge_assumed(&config_text, &mut |text| {
+            judge_run(tools, dir, judging, text, resources)
+        })?;
         let wrong = refused_where_altered(
             verdict,
             altered.observation,
@@ -1668,15 +2158,40 @@ mod tests {
     use serde_json::json;
 
     const RUN: &str = r#"{
-  "version": 1,
+  "version": 2,
   "lane": "rust",
   "steps": [
-    {"kind": "start", "entered": ["s0", "s01"], "configuration": ["s0", "s01"]},
-    {"kind": "internal", "event": "go.on", "fired": [{"source": "s0", "index": 1}], "exited": ["s01", "s0"], "entered": ["pass"], "configuration": ["pass"]},
-    {"kind": "stop", "exited": ["pass"], "outcome": "pass"}
+    {"kind": "start", "entered": ["s0", "s01"], "configuration": ["s0", "s01"], "datamodel": null, "called": []},
+    {"kind": "internal", "event": "go.on", "data": null, "fired": [{"source": "s0", "index": 1}], "exited": ["s01", "s0"], "entered": ["pass"], "configuration": ["pass"], "datamodel": null, "called": []},
+    {"kind": "stop", "exited": ["pass"], "outcome": "pass", "datamodel": null, "called": []}
   ]
 }
 "#;
+
+    /// The model the runs of these tests are of: the events `go.on` and
+    /// `request.new`, of no data, no call, and a document whose variables no
+    /// lane writes.
+    fn plain_model() -> RecordedModel {
+        RecordedModel {
+            data: Snowcat::Other("a function".to_string()),
+            types: observed::ModelTypes {
+                call: Snowcat::Str,
+                event: Snowcat::Variants(vec![
+                    (document_model::event_tag("go.on"), Snowcat::Unit),
+                    (document_model::event_tag("request.new"), Snowcat::Unit),
+                ]),
+            },
+            saved: false,
+        }
+    }
+
+    /// The values of `trace`, a run of [`plain_model`].
+    fn values_of(trace: &RunTrace) -> Vec<StepValues> {
+        match step_values(&plain_model(), trace).expect("a run the judge reads") {
+            Written::Values { steps, .. } => steps,
+            Written::NoValueAt(at, why) => panic!("no value at steps[{at}]: {why}"),
+        }
+    }
 
     const CONFIG: &str = "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\nINVARIANTS\n    LegalConfiguration\nPROPERTIES\n    Refines\nCHECK_DEADLOCK FALSE\n";
 
@@ -1868,7 +2383,8 @@ mod tests {
             "outside": ["go.on"], "altered": [],
         }))
         .expect("a declaration");
-        let written = |module: &str| trace_module(module, &trace);
+        let values = values_of(&trace);
+        let written = |module: &str| trace_module(module, &trace, &values);
         let (carried, extra, config) = trace_run(decl.judging(&written), "M", "M.cfg", CONFIG);
         assert_eq!(carried, "M_OutsideTrace");
         let names: Vec<&str> = extra.iter().map(|(name, _)| name.as_str()).collect();
@@ -1939,17 +2455,17 @@ mod tests {
     #[test]
     fn a_trace_module_holds_each_step_as_appendix_d_holds_its_values() {
         let trace = RunTrace::from_json(RUN).expect("a run");
-        let module = trace_module("M", &trace);
+        let module = trace_module("M", &trace, &values_of(&trace));
         assert!(module.starts_with("---- MODULE MTrace ----"), "{module}");
         assert!(module.contains("EXTENDS M\n"));
         assert!(module.contains(
-            r#"[kind |-> "start", event |-> DocNoEvent, fired |-> <<>>, exited |-> <<>>, entered |-> << "s0", "s01" >>, configuration |-> {"s0", "s01"}, outcome |-> None]"#
+            r#"[kind |-> "start", event |-> DocNoEvent, fired |-> <<>>, exited |-> <<>>, entered |-> << "s0", "s01" >>, configuration |-> {"s0", "s01"}, outcome |-> None, stated |-> FALSE, datamodel |-> DocData0, called |-> <<>>]"#
         ), "{module}");
         assert!(module.contains(
-            r#"[kind |-> "internal", event |-> Variant("Ev_go_2eon", UNIT), fired |-> << << "s0", 1 >> >>, exited |-> << "s01", "s0" >>, entered |-> << "pass" >>, configuration |-> {"pass"}, outcome |-> None]"#
+            r#"[kind |-> "internal", event |-> Variant("Ev_go_2eon", UNIT), fired |-> << << "s0", 1 >> >>, exited |-> << "s01", "s0" >>, entered |-> << "pass" >>, configuration |-> {"pass"}, outcome |-> None, stated |-> FALSE, datamodel |-> DocData0, called |-> <<>>]"#
         ), "{module}");
         assert!(module.contains(
-            r#"[kind |-> "stop", event |-> DocNoEvent, fired |-> <<>>, exited |-> << "pass" >>, entered |-> <<>>, configuration |-> {}, outcome |-> "pass"]"#
+            r#"[kind |-> "stop", event |-> DocNoEvent, fired |-> <<>>, exited |-> << "pass" >>, entered |-> <<>>, configuration |-> {}, outcome |-> "pass", stated |-> FALSE, datamodel |-> DocData0, called |-> <<>>]"#
         ), "{module}");
         assert!(module.contains(&format!("{UNFINISHED} == traceCursor <= Len(TraceSteps)")));
         assert!(module.trim_end().ends_with("===="));
@@ -1984,14 +2500,14 @@ mod tests {
     #[test]
     fn a_step_names_its_event_whole_and_is_held_to_the_event_taken() {
         let run = RunTrace::from_json(
-            r#"{"version": 1, "lane": "c11", "steps": [
-                {"kind": "start", "entered": ["s1"], "configuration": ["s1"]},
-                {"kind": "internal", "event": "request.new", "fired": [{"source": "s1", "index": 0}], "exited": ["s1"], "entered": ["s2"], "configuration": ["s2"]},
-                {"kind": "stop", "exited": ["s2"], "outcome": null}
+            r#"{"version": 2, "lane": "c11", "steps": [
+                {"kind": "start", "entered": ["s1"], "configuration": ["s1"], "datamodel": null, "called": []},
+                {"kind": "internal", "event": "request.new", "data": null, "fired": [{"source": "s1", "index": 0}], "exited": ["s1"], "entered": ["s2"], "configuration": ["s2"], "datamodel": null, "called": []},
+                {"kind": "stop", "exited": ["s2"], "outcome": null, "datamodel": null, "called": []}
             ]}"#,
         )
         .expect("a run");
-        let module = trace_module("M", &run);
+        let module = trace_module("M", &run, &values_of(&run));
         assert!(
             module
                 .contains(r#"[kind |-> "internal", event |-> Variant("Ev_request_2enew", UNIT),"#),
@@ -2004,14 +2520,16 @@ mod tests {
         assert!(!module.contains("NameMatch"), "{module}");
     }
 
-    /// The run trace format states no call of the host
-    /// (docs/adr/0156, D17), so each step is held to what `told` says
-    /// of its exits, rows and entries, and never to `told` whole, whose calls
-    /// a run that states none would contradict. Turns red if a step compares
-    /// `told` whole again.
+    /// A run says the calls of the host each step made and, of a document
+    /// whose lanes write its variables, the datamodel after it
+    /// (docs/adr/0156, D17): each step is held to what `told` says of its
+    /// exits, rows and entries, to the calls it says, and to the datamodel
+    /// where it says one. Turns red if a step is held to `told` whole, or no
+    /// longer to its calls, or to a datamodel the run does not say.
     #[test]
-    fn a_step_is_not_held_to_the_calls_a_run_does_not_state() {
-        let module = trace_module("M", &RunTrace::from_json(RUN).expect("a run"));
+    fn a_step_is_held_to_the_calls_and_the_datamodel_it_says() {
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let module = trace_module("M", &trace, &values_of(&trace));
         assert_eq!(
             module
                 .matches("       /\\ TraceSaid(told') = TraceTold(s)\n")
@@ -2020,10 +2538,194 @@ mod tests {
             "{module}"
         );
         assert!(!module.contains("/\\ told' = TraceTold(s)"), "{module}");
+        assert_eq!(
+            module.matches("       /\\ TraceData(s)\n").count(),
+            5,
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceData(s) ==\n    /\\ told'.called = s.called\n    /\\ s.stated => datamodel' = s.datamodel\n"
+            ),
+            "{module}"
+        );
         assert!(
             module.contains(
                 "TraceSaid(t) == [exited |-> t.exited, fired |-> t.fired, entered |-> t.entered]"
             ),
+            "{module}"
+        );
+    }
+
+    /// The types a saved model's tests give their datamodel, their events and
+    /// their calls.
+    fn saved_model() -> RecordedModel {
+        let read = |text: &str| observed::parse_type(text).expect("a type");
+        RecordedModel {
+            data: read("{count: Int, big: Int}"),
+            types: observed::ModelTypes {
+                call: read(&format!(
+                    "{}({{line: Seq(Int)}})",
+                    document_model::call_tag("log")
+                )),
+                event: read(&format!(
+                    "{}({{amount: Int}}) | {}(UNIT)",
+                    document_model::event_tag("go.on"),
+                    document_model::event_tag("stop")
+                )),
+            },
+            saved: true,
+        }
+    }
+
+    /// A run of [`saved_model`] whose last datamodel holds `big`, the
+    /// argument of its call `line`.
+    fn saved_run(big: &str, line: &str) -> String {
+        format!(
+            r#"{{"version": 2, "lane": "rust", "steps": [
+                {{"kind": "start", "entered": ["s"], "configuration": ["s"], "datamodel": {{"count": 0, "big": "0"}}, "called": []}},
+                {{"kind": "external", "event": "go.on", "data": {{"amount": 3}}, "fired": [{{"source": "s", "index": 0}}], "exited": ["s"], "entered": ["s"], "configuration": ["s"], "datamodel": {{"count": 3, "big": {big}}}, "called": [{{"name": "log", "arguments": {{"line": {line}}}}}]}},
+                {{"kind": "stop", "exited": ["s"], "outcome": null, "datamodel": {{"count": 3, "big": {big}}}, "called": []}}
+            ]}}"#
+        )
+    }
+
+    /// Each step's data are the model's values of the types it gives them
+    /// (docs/adr/0156, D17): the datamodel a record, a 64-bit integer read
+    /// from the text of its digits, the event the variant of its data, and a
+    /// text the sequence of its code points, U+1F600 one point and not the
+    /// two units UTF-16 writes it in. Turns red if a step's datamodel, its
+    /// event's data or its calls are dropped, or a text is read by its units.
+    #[test]
+    fn a_step_says_its_data_as_the_models_values() {
+        let trace = RunTrace::from_json(&saved_run("\"9007199254740993\"", "\"a\\ud83d\\ude00\""))
+            .expect("a run");
+        let Ok(Written::Values { steps, past_tlc }) = step_values(&saved_model(), &trace) else {
+            panic!("a run the judge reads");
+        };
+        assert!(past_tlc, "a 64-bit integer is past TLC's");
+        assert_eq!(steps[0].event, "DocNoEvent");
+        assert_eq!(
+            steps[0].datamodel.as_deref(),
+            Some("[count |-> 0, big |-> 0]")
+        );
+        assert_eq!(steps[0].called, "<<>>");
+        assert_eq!(steps[1].event, r#"Variant("Ev_go_2eon", [amount |-> 3])"#);
+        assert_eq!(
+            steps[1].datamodel.as_deref(),
+            Some("[count |-> 3, big |-> 9007199254740993]")
+        );
+        assert_eq!(
+            steps[1].called,
+            r#"<< Variant("Call_log", [line |-> << 97, 128512 >>]) >>"#
+        );
+        let module = trace_module("M", &trace, &steps);
+        assert!(
+            module
+                .contains("stated |-> TRUE, datamodel |-> [count |-> 3, big |-> 9007199254740993]"),
+            "{module}"
+        );
+        let held = RunTrace::from_json(&saved_run("\"5\"", "\"a\"")).expect("a run");
+        let Ok(Written::Values { past_tlc, .. }) = step_values(&saved_model(), &held) else {
+            panic!("a run the judge reads");
+        };
+        assert!(!past_tlc, "an integer of 32 bits is TLC's");
+    }
+
+    /// A step whose data are no value of the model's type is refused there,
+    /// with no checker: no behaviour of the model holds a value it has not.
+    /// Turns red if such a step is written into the trace module, or is
+    /// refused at another step.
+    #[test]
+    fn a_value_that_is_none_of_the_models_refuses_its_step() {
+        let refused_at = |text: &str| match step_values(
+            &saved_model(),
+            &RunTrace::from_json(text).expect("a run"),
+        ) {
+            Ok(Written::NoValueAt(at, why)) => (at, why),
+            other => panic!("refused, not {other:?}"),
+        };
+        let (at, why) = refused_at(&saved_run("\"9\"", "7"));
+        assert_eq!(at, 1);
+        assert!(why.contains("the call log"), "{why}");
+        let (at, why) = refused_at(&saved_run("true", "\"a\""));
+        assert_eq!(at, 1);
+        assert!(why.contains("the datamodel"), "{why}");
+        let (at, why) = refused_at(&saved_run("\"09\"", "\"a\""));
+        assert_eq!(at, 1, "a number's text is its digits, no 0 before them");
+        assert!(why.contains("the datamodel"), "{why}");
+        let other_event = saved_run("\"9\"", "\"a\"").replace(r#""amount": 3"#, r#""amount": "x""#);
+        let (at, why) = refused_at(&other_event);
+        assert_eq!(at, 1);
+        assert!(why.contains("the event go.on"), "{why}");
+    }
+
+    /// A run says the datamodel where its model's lanes write the document's
+    /// variables, and only there. Turns red if a run recorded before the
+    /// datamodel was said is judged against a model that has one, or the
+    /// reverse.
+    #[test]
+    fn a_run_says_the_datamodel_where_the_lanes_write_it() {
+        let saved = RunTrace::from_json(&saved_run("\"9\"", "\"a\"")).expect("a run");
+        let why = step_values(&plain_model(), &saved).expect_err("refused");
+        assert!(why.contains("write no saved form"), "{why}");
+        let plain = RunTrace::from_json(RUN).expect("a run");
+        let why = step_values(&saved_model(), &plain).expect_err("refused");
+        assert!(why.contains("record the run again"), "{why}");
+    }
+
+    /// A run Apalache alone judges is refused at the first step no behaviour
+    /// explains, found by halving, and first on either side of the step an
+    /// altered run was altered at. Turns red if the search names another
+    /// step, accepts a run no behaviour explains whole, or asks more than the
+    /// hint needs.
+    #[test]
+    fn a_search_by_apalache_alone_finds_the_first_step_unexplained() {
+        let search = |len: usize, explained: usize, hint: Option<usize>| {
+            let mut asked = Vec::new();
+            let found = refusal::<()>(len, hint, &mut |stop| {
+                asked.push(stop);
+                Ok(stop <= explained)
+            })
+            .expect("no error");
+            (found, asked)
+        };
+        assert_eq!(search(5, 5, None), (None, vec![5]));
+        for explained in 0..5 {
+            assert_eq!(search(5, explained, None).0, Some(explained), "{explained}");
+            assert_eq!(
+                search(5, explained, Some(4)).0,
+                Some(explained),
+                "{explained}"
+            );
+        }
+        assert_eq!(search(9, 3, Some(3)), (Some(3), vec![9, 4, 3]));
+        assert_eq!(search(1, 0, Some(0)), (Some(0), vec![1]));
+    }
+
+    /// A run Apalache alone judges is searched with the cut withheld, every
+    /// other constant as its configuration gives it, and over as many steps as
+    /// the run and the environment's steps before its events. Turns red if
+    /// the cut stays, another constant moves, or the length leaves no room
+    /// for the environment.
+    #[test]
+    fn apalache_alone_reads_the_run_uncut_and_long_enough() {
+        let given = |cut: &str| {
+            CONFIG.replace(
+                "    MaxOutside = 0\n",
+                &format!("    MaxOutside = 0\n    CutToTLC = {cut}\n"),
+            )
+        };
+        assert_eq!(
+            with_constant(&given("TRUE"), CUT_TO_TLC, "FALSE"),
+            given("FALSE")
+        );
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        assert_eq!(alone_length(&trace), 3 + 2 + 1);
+        let module = trace_module_to("M", &trace, &values_of(&trace), 1);
+        assert!(module.contains("TraceStop == 1\n"), "{module}");
+        assert!(
+            module.contains(&format!("{WITHIN} == traceCursor <= TraceStop\n")),
             "{module}"
         );
     }
@@ -2067,7 +2769,8 @@ mod tests {
             "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
         }))
         .expect("a declaration");
-        let written = |module: &str| trace_module(module, &trace);
+        let values = values_of(&trace);
+        let written = |module: &str| trace_module(module, &trace, &values);
         let (module, extra, constants, length) = symbolic_run(decl.judging(&written), CONFIG, 2);
         assert_eq!(module, "MTrace");
         assert_eq!(extra.len(), 1);
@@ -2131,7 +2834,8 @@ mod tests {
     /// `told`'s row loses the calls the model tells.
     #[test]
     fn every_operator_of_a_trace_module_that_takes_a_record_is_typed() {
-        let module = trace_module("M", &RunTrace::from_json(RUN).expect("a run"));
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let module = trace_module("M", &trace, &values_of(&trace));
         for typed in [
             format!("\\* @type: {STEP_TYPE} => {SAID_TYPE};\nTraceTold(s) =="),
             format!("\\* @type: {TOLD_TYPE} => {SAID_TYPE};\nTraceSaid(t) =="),
@@ -2501,7 +3205,8 @@ mod tests {
             "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
         }))
         .expect("a declaration");
-        let written = |module: &str| trace_module(module, &trace);
+        let values = values_of(&trace);
+        let written = |module: &str| trace_module(module, &trace, &values);
         let (_, _, config) = trace_run(recorded.judging(&written), "M", "M.cfg", CONFIG);
         assert!(config.contains("\n    MaxOutside = 0\n"), "{config}");
     }
