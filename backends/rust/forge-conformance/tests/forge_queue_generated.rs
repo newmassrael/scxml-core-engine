@@ -56,6 +56,14 @@ mod queue_modules {
             "/queue_conformance_segmented_many.rs"
         ));
     }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod queue_conformance_locked {
+        include!(concat!(env!("OUT_DIR"), "/queue_conformance_locked.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod queue_conformance_sequential {
+        include!(concat!(env!("OUT_DIR"), "/queue_conformance_sequential.rs"));
+    }
 }
 
 use std::collections::BTreeMap;
@@ -66,10 +74,13 @@ use std::time::{Duration, Instant};
 use queue_modules::queue_conformance_event::QueueConformanceEvent;
 use queue_modules::queue_conformance_intrusive as intrusive;
 use queue_modules::queue_conformance_intrusive_many as intrusive_many;
+use queue_modules::queue_conformance_locked as locked;
 use queue_modules::queue_conformance_scq as scq;
 use queue_modules::queue_conformance_segmented as segmented;
 use queue_modules::queue_conformance_segmented_many as segmented_many;
+use queue_modules::queue_conformance_sequential as sequential;
 use queue_modules::queue_conformance_spsc as spsc;
+use sce_forge_runtime::queue::ring::{ClosablePop, ClosablePush, Dropped, Evicted};
 
 fn event(sensor_id: u8, value: u16) -> QueueConformanceEvent {
     QueueConformanceEvent { sensor_id, value }
@@ -594,4 +605,111 @@ fn a_spent_arena_refuses_the_segment_and_the_event_comes_back() {
     for i in 0..segmented::SEGMENT as u16 {
         assert_eq!(pair(&consumer.try_pop().expect("an element")), (1, i));
     }
+}
+
+// ─── The rings of a queue that drops, evicts or closes (ADR 0157 D3) ───
+
+/// The locked ring's module states the policy and the close the document
+/// declared, and the queue it defines evicts the oldest, counts it, and still
+/// delivers what it held once it is closed.
+#[test]
+fn the_locked_ring_module_evicts_the_oldest_and_delivers_what_it_held_once_closed() {
+    assert_eq!(locked::CAPACITY, 4);
+    assert_eq!(locked::ON_FULL, "evict-oldest");
+    assert!(locked::CLOSABLE);
+    assert_eq!(locked::DECLARED_PROGRESS, "blocking");
+    assert_eq!(locked::PUSH_PROGRESS, "blocking");
+    assert_eq!(locked::POP_PROGRESS, "blocking");
+    assert_eq!(locked::ALGORITHM, "locked ring");
+
+    let queue = locked::QueueConformanceLocked::new();
+    assert_eq!(queue.capacity(), locked::CAPACITY);
+    for value in 0..4 {
+        assert!(matches!(
+            queue.try_push(event(1, value)),
+            ClosablePush::Pushed
+        ));
+    }
+    match queue.try_push(event(2, 9)) {
+        ClosablePush::Full(Evicted(oldest)) => assert_eq!(pair(&oldest), (1, 0)),
+        _ => panic!("a full queue that evicts hands the oldest element back"),
+    }
+    assert_eq!(queue.lost(), 1);
+    queue.close();
+    match queue.try_push(event(3, 0)) {
+        ClosablePush::Closed(back) => assert_eq!(pair(&back), (3, 0)),
+        _ => panic!("a closed queue hands the element back"),
+    }
+    let mut popped = Vec::new();
+    loop {
+        match queue.try_pop() {
+            ClosablePop::Popped(e) => popped.push(pair(&e)),
+            ClosablePop::Empty => panic!("a closed queue that holds nothing answers Closed"),
+            ClosablePop::Closed => break,
+        }
+    }
+    assert_eq!(popped, vec![(1, 1), (1, 2), (1, 3), (2, 9)]);
+}
+
+/// The locked ring may be a `static` that several threads push into: what it
+/// holds at the end is its capacity, and every other push evicted one element.
+#[test]
+fn the_locked_ring_module_is_a_static_that_threads_push_into() {
+    static FRAMES: locked::QueueConformanceLocked = locked::QueueConformanceLocked::new();
+    thread::scope(|scope| {
+        for sensor in 1..=2u8 {
+            scope.spawn(move || {
+                for value in 0..100u16 {
+                    match FRAMES.try_push(event(sensor, value)) {
+                        ClosablePush::Pushed | ClosablePush::Full(Evicted(_)) => {}
+                        ClosablePush::Closed(_) => panic!("nothing closed the queue"),
+                    }
+                }
+            });
+        }
+    });
+    let held: Vec<(u8, u16)> = std::iter::from_fn(|| match FRAMES.try_pop() {
+        ClosablePop::Popped(e) => Some(pair(&e)),
+        ClosablePop::Empty | ClosablePop::Closed => None,
+    })
+    .collect();
+    assert_eq!(held.len(), locked::CAPACITY);
+    assert_eq!(FRAMES.lost(), 200 - locked::CAPACITY as u64);
+}
+
+/// The sequential ring's module is the row of a queue one context owns: it
+/// drops the newest element when full, counts it, and hands what it holds to a
+/// drain, over its own slots or over slots its caller lends.
+#[test]
+fn the_sequential_ring_module_drops_the_newest_and_drains_in_order() {
+    assert_eq!(sequential::CAPACITY, 3);
+    assert_eq!(sequential::ON_FULL, "drop-newest");
+    assert!(!sequential::CLOSABLE);
+    assert_eq!(sequential::PUSH_PROGRESS, "wait-free");
+    assert_eq!(sequential::POP_PROGRESS, "wait-free");
+    assert_eq!(sequential::ALGORITHM, "sequential ring");
+
+    let queue = sequential::QueueConformanceSequential::new();
+    for value in 0..3 {
+        assert!(queue.try_push(event(1, value)).is_ok());
+    }
+    match queue.try_push(event(1, 3)) {
+        Err(Dropped(back)) => assert_eq!(pair(&back), (1, 3)),
+        Ok(()) => panic!("a full queue that drops took the push"),
+    }
+    assert_eq!(queue.lost(), 1);
+    let drained: Vec<(u8, u16)> = queue.drain().map(|e| pair(&e)).collect();
+    assert_eq!(drained, vec![(1, 0), (1, 1), (1, 2)]);
+
+    let mut slots: [std::mem::MaybeUninit<QueueConformanceEvent>; 2] =
+        [const { std::mem::MaybeUninit::uninit() }; 2];
+    let lent = sequential::QueueConformanceSequentialOver::over(&mut slots, 2)
+        .expect("two slots lent for a capacity of two");
+    assert!(lent.try_push(event(4, 0)).is_ok());
+    assert!(lent.try_push(event(4, 1)).is_ok());
+    assert!(
+        lent.try_push(event(4, 2)).is_err(),
+        "a capacity of two holds two"
+    );
+    assert!(lent.try_pop().is_some_and(|e| pair(&e) == (4, 0)));
 }
