@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0151, D9): a machine that holds a view in a
+  variable. `board` is the value of the view first_due over the map `tasks`,
+  the three tasks due first and the count of them all, kept by the view's
+  circuit as each statement writes the map: a put and a remove give the circuit
+  the change of one entry, and a clear builds it again from every row. Nothing
+  else writes `board`; every expression reads it as a record.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit: it is
+  generated into the Rust tree by a generation of its own
+  (tools/codegen/trees/rust-static-datamodel.toml), and no scenario replays it.
+  backends/rust/scenarios/tests/view.rs drives it.
+
+  `task.put` puts a task at its key, `task.removed` takes the task at a key out,
+  `tasks.cleared` empties the map; each then copies `board.total` into `seen`,
+  read in the same block, after the write.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="held_board">
+  <sce:import kind="event-schema" src="held_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="held_task_due.scxml" as="TaskDue"/>
+  <sce:import kind="event-schema" src="held_task_put.scxml" as="TaskPut"/>
+  <sce:import kind="event-schema" src="held_task_removed.scxml" as="TaskRemoved"/>
+  <sce:import kind="view" src="first_due.scxml" as="FirstDue"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint64, record:Task&gt;[tasks_max=16]"/>
+    <data id="draft" sce:type="record:Task">
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="board" sce:view="FirstDue">
+      <sce:bind table="tasks" expr="tasks"/>
+    </data>
+    <data id="seen" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <transition event="task.put" type="internal">
+      <assign location="draft.due" expr="_event.data.due"/>
+      <assign location="draft.title" expr="_event.data.title"/>
+      <sce:put target="tasks" key="_event.data.key" expr="draft"/>
+      <assign location="seen" expr="board.total"/>
+    </transition>
+    <transition event="task.removed" type="internal">
+      <sce:remove target="tasks" key="_event.data.key"/>
+      <assign location="seen" expr="board.total"/>
+    </transition>
+    <transition event="tasks.cleared" type="internal">
+      <sce:clear target="tasks"/>
+      <assign location="seen" expr="board.total"/>
+    </transition>
+  </state>
+</scxml>

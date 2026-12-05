@@ -1160,6 +1160,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
                         // A start after the restore is numbered on from the saved count.
                         policy.invoke_starts_{{ invoke_info.field_suffix }} = saved.invoke_start("{{ invoke_info.invoke_id | escape_rust }}");
 {% endfor %}
+{% for view in static_views %}
+                        // docs/adr/0151, D9: the circuit is never saved, so it is
+                        // built again from the tables restored, and the value it
+                        // publishes is the one saved.
+                        policy.{{ view.rebuild }}();
+{% endfor %}
                         Ok(())
                     },
                 )
@@ -1354,6 +1360,12 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
     /// W3C SCXML 5.2: the `{{ field.id }}` datamodel variable{% if field.published %}, published (`sce:direction="out"`){% endif %}.
 {% endif %}
     {{ field.name }}: {{ field.ty }},
+{% endfor %}
+{% for view in static_views %}
+    /// docs/adr/0151, D4 and D9: the circuit that keeps `{{ view.id }}` the value of
+    /// its view over the tables bound to it. Derived and never saved: the machine
+    /// builds it again where it is built, given its parameters and restored.
+    {{ view.circuit_field }}: {{ view.circuit_type }},
 {% endfor %}
 {% if deployment %}
 {% for value in deployment["values"] %}
@@ -1732,6 +1744,9 @@ Default::default()
 {{ policy_field(form, field.name, field.name) }}
 {% endif %}
 {% endfor %}
+{% for view in static_views %}
+{{ policy_field(form, view.circuit_field, view.circuit_type ~ "::new()") }}
+{% endfor %}
 {% if deployment %}
 {% for value in deployment["values"] %}
 {{ policy_field(form, value.name, value.name) }}
@@ -1902,7 +1917,16 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endfor %}
         // SAFETY: every field was written above, and the check beside the writes
         // makes that a property of the source.
+{% if static_views %}
+        let sce_built = unsafe { sce_slot.assume_init_mut() };
+        // docs/adr/0151, D9: each view held is the value of its tables as they start.
+{% for view in static_views %}
+        sce_built.{{ view.rebuild }}();
+{% endfor %}
+        sce_built
+{% else %}
         unsafe { sce_slot.assume_init_mut() }
+{% endif %}
     }
 {% if has_native_duties %}
 
@@ -2183,6 +2207,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {{ deployment_declarations(deployment["values"], "self") }}
 {% endif %}
 {{ static_field_redeclarations(static_fields, static_enums) }}
+{% for view in static_views %}
+        // docs/adr/0151, D9: the view is the value of its tables as they now start.
+        self.{{ view.rebuild }}();
+{% endfor %}
     }
 {% endif %}
 {% for field in static_published %}
@@ -2199,6 +2227,41 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
         {% if field.view %}&{% endif %}self.{{ field.name }}
     }
 {% endif %}
+{% endfor %}
+{% for view in static_views %}
+
+    /// docs/adr/0151, D9: the circuit of the view `{{ view.id }}` holds built again
+    /// from every row of its tables, and its value published: where the machine
+    /// is built, given its parameters and restored, and after a statement that
+    /// writes a table other than by a put or a remove of its variable.
+    fn {{ view.rebuild }}(&mut self) {
+        self.{{ view.circuit_field }} = {{ view.circuit_type }}::new();
+{% for table in view.tables %}
+{% if table.set %}
+        for key in self.{{ table.field }}.iter() {
+            let _ = self.{{ view.circuit_field }}.{{ table.method }}(key, false, true);
+        }
+{% else %}
+        for (key, value) in self.{{ table.field }}.iter() {
+            let _ = self.{{ view.circuit_field }}.{{ table.method }}(key, None, Some(value));
+        }
+{% endif %}
+{% endfor %}
+        self.{{ view.publish }}();
+    }
+
+    /// docs/adr/0151, D2 and D9: the value the circuit of `{{ view.id }}` keeps,
+    /// written into the variable: its first rows, each the machine's record of
+    /// the result, and the count of them all.
+    fn {{ view.publish }}(&mut self) {
+        let sce_value = self.{{ view.circuit_field }}.value::<SceStorage>();
+        self.{{ view.field }}.{{ view.total }} = sce_value.total;
+        self.{{ view.field }}.{{ view.rows }}.clear();
+        for row in sce_value.rows.iter() {
+            let v = row.clone();
+            let _ = self.{{ view.field }}.{{ view.rows }}.push({{ view.row }});
+        }
+    }
 {% endfor %}
 
 {% include 'utility_methods.rs.jinja2' %}

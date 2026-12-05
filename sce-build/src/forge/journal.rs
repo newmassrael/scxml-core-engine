@@ -394,7 +394,15 @@ pub fn refuse_journal_values_written_elsewhere(
                 format!("the default transition of <history> '{history}' of state '{state}'")
             }
         };
-        unwritten(block.actions(), &held, &site, diag_label)?;
+        unwritten(block.actions(), &held, &site, diag_label, |write| {
+            crate::forge::error::ValidationError::JournalValueAssigned {
+                element: write.element,
+                attr: write.attr,
+                location: write.location,
+                value: write.value,
+                site: write.site,
+            }
+        })?;
     }
     Ok(())
 }
@@ -403,7 +411,9 @@ pub fn refuse_journal_values_written_elsewhere(
 /// the statement, the attribute and the variable: every place a statement
 /// writes ([`crate::forge::static_datamodel::places_written`]), what an
 /// `<sce:call>` returns into its `location`, and a map or a set of `held` the
-/// call hands an algorithm by name, which writes it in place.
+/// call hands an algorithm by name, which writes it in place. A value held to
+/// the journal's facts and a variable that holds a view (docs/adr/0151, D9)
+/// are each a value no other statement writes, found by this one reading.
 fn held_places<'a>(
     action: &'a Action,
     held: &[&crate::model::Variable],
@@ -472,26 +482,39 @@ pub fn first_held_write(model: &SCXMLModel, actions: &[Action]) -> Option<String
     walk(actions, &held)
 }
 
+/// A statement that writes a place of a held value ([`held_places`]), as a
+/// refusal of it names it: the statement, the attribute that names the place,
+/// the place as written, the variable, and where the statement stands.
+pub(crate) struct HeldWrite {
+    pub element: String,
+    pub attr: String,
+    pub location: String,
+    pub value: String,
+    pub site: String,
+}
+
 /// Refuse the first statement of `actions`, at any depth, that writes one of
-/// `held` or a place inside it ([`held_places`]), standing in `site`.
-fn unwritten(
+/// `held` or a place inside it ([`held_places`]), standing in `site`, by the
+/// refusal `refused` makes of it, placed on the attribute that names the place.
+pub(crate) fn unwritten(
     actions: &[Action],
     held: &[&crate::model::Variable],
     site: &str,
     diag_label: &str,
+    refused: fn(HeldWrite) -> crate::forge::error::ValidationError,
 ) -> Result<(), Located<ForgeError>> {
     for action in actions {
         if let Some((element, attr, location, value)) = held_places(action, held).into_iter().next()
         {
             let spelling = action.spellings.get(attr);
             return Err(Located::new(
-                crate::forge::error::ValidationError::JournalValueAssigned {
+                refused(HeldWrite {
                     element: element.to_string(),
                     attr: attr.to_string(),
                     location: location.trim().to_string(),
                     value,
                     site: site.to_string(),
-                }
+                })
                 .into(),
                 diag_label,
                 spelling.map(|s| s.row()),
@@ -499,7 +522,7 @@ fn unwritten(
             ));
         }
         for block in action.nested_blocks() {
-            unwritten(block.actions, held, site, diag_label)?;
+            unwritten(block.actions, held, site, diag_label, refused)?;
         }
     }
     Ok(())

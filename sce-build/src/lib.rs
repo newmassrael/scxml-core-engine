@@ -2468,6 +2468,11 @@ pub fn emit_model_artifacts(
     // name on every other lane.
     forge::journal::refuse_unkept(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0151, D9 and D11: a view a machine holds is kept by the lane
+    // that prints its circuit, the Rust one, and refused by name on every
+    // other lane.
+    forge::view::held::refuse_unkept(model, forge::standard_host::HostLane::Generated(language))
+        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0114, D1: a child started locally keeps what it says in its own
     // engine, which no host core takes, on every lane.
     forge::journal::refuse_facts_of_children(model)

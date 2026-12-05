@@ -14189,6 +14189,35 @@ pub(crate) fn read_record_fields(
     Ok(fields)
 }
 
+/// The `<sce:bind table expr [view] [follows]>` children of a `<data sce:view>`
+/// (docs/adr/0151, D9), each a table of the view the variable holds bound to a
+/// variable of the machine. Any other child is refused on its own row; which
+/// tables must be bound, and to what, is the view's, judged where the import
+/// resolves ([`crate::forge::view::held`]).
+pub(crate) fn read_view_bindings(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: String,
+) -> Result<Vec<crate::model::ViewBinding>, Located<ForgeError>> {
+    let mut bindings = Vec::new();
+    // Every child is judged below: a `<sce:bind>` or a refusal.
+    read_ledger::closed(node);
+    for child in node.children().filter(|n| n.is_element()) {
+        if child.tag_name().namespace() != Some(SCE_NAMESPACE) || child.tag_name().name() != "bind"
+        {
+            return Err(unexpected_child(&child, doc_name, element, &["bind"]));
+        }
+        bindings.push(crate::model::ViewBinding {
+            table: require_attr(&child, "table", "<sce:bind>", doc_name)?,
+            view: child.attribute("view").map(str::to_string),
+            expr: require_attr(&child, "expr", "<sce:bind>", doc_name)?,
+            follows: child.attribute("follows").map(str::to_string),
+            source_location: crate::parser::source_location_of(&child, doc_name),
+        });
+    }
+    Ok(bindings)
+}
+
 fn parse_algorithm_stmt(
     node: &roxmltree::Node,
     doc_name: &str,

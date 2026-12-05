@@ -5002,6 +5002,8 @@ fn render_rust(
         policy_generics_use => &policy_generics_use,
         static_datamodel => model.datamodel == crate::model::Datamodel::SceStatic,
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
+        // docs/adr/0151, D9: each view the machine holds, with the circuit that keeps it.
+        static_views => minijinja::Value::from_serialize(&static_lowering.views),
         // docs/adr/0116, D3: the person behind an instance the machine reads, if any.
         static_principal => minijinja::Value::from_serialize(&static_lowering.principal),
         // docs/adr/0116, D3, D7 and D10: the machine holds the person its events and

@@ -3260,6 +3260,13 @@
                 "$ref": "#/definitions/Variable"
               },
               "type": "array"
+            },
+            "views": {
+              "description": "Each variable that holds the value of a view (docs/adr/0151, D9), in document order.",
+              "items": {
+                "$ref": "#/definitions/HeldView"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -6108,6 +6115,42 @@
           "type": "string"
         }
       ]
+    },
+    "HeldView": {
+      "description": "A variable that holds the value of a view, `<data id sce:view=\"Alias\">` under `datamodel=\"sce-static\"` (docs/adr/0151, D9): the view the document imports under `Alias`, over the tables each `<sce:bind>` child names, kept by the machine as each statement that writes a table changes it. Its variable is in `SCXMLModel::variables`, of the record the build derives for the view's value; this is what the variable is held to.",
+      "properties": {
+        "bindings": {
+          "description": "Each `<sce:bind>` child, in document order.",
+          "items": {
+            "$ref": "#/definitions/ViewBinding"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "The id of the variable.",
+          "type": "string"
+        },
+        "source_location": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SourceLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The position of the `<data>` element."
+        },
+        "view": {
+          "description": "The alias the document imports the view under.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "view"
+      ],
+      "type": "object"
     },
     "HistoryInfo": {
       "description": "§scxml-3.11: History state information",
@@ -11558,6 +11601,49 @@
         "none"
       ],
       "type": "string"
+    },
+    "ViewBinding": {
+      "description": "One `<sce:bind table expr [view] [follows]>` of a variable that holds a view (docs/adr/0151, D9): the table of the view, or of a view it reads, that the machine's variable `expr` is.",
+      "properties": {
+        "expr": {
+          "description": "The variable of the machine that is the table.",
+          "type": "string"
+        },
+        "follows": {
+          "description": "The stream the relations of the table are folded from, a name in the machine's `follows:`, which a filter over them reads the position of.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_location": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SourceLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The position of the `<sce:bind>` element."
+        },
+        "table": {
+          "description": "The name of the table, as the view that declares it names it.",
+          "type": "string"
+        },
+        "view": {
+          "description": "The path of aliases from the view held to the view that declares the table, each a view the one before it reads, dotted; none for a table of the view held.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "expr",
+        "table"
+      ],
+      "type": "object"
     },
     "ViewBody": {
       "description": "The body of a view document: a query, or relations (D5).",

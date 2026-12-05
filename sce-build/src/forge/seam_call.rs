@@ -883,10 +883,11 @@ fn record_scope<'t>(
     scope
 }
 
-/// A record the build derives for a call, `fields` its fields and `scope` the
+/// A record the build derives, for a call of a seam or for the value of a view
+/// a machine holds (docs/adr/0151, D9), `fields` its fields and `scope` the
 /// scope it names their types in: the schema the typed paths read it by and its
 /// scoped description, under `alias`.
-fn record(
+pub(crate) fn record(
     alias: &str,
     name: String,
     event_name: String,

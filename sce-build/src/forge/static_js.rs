@@ -2481,6 +2481,13 @@ fn lower_parsed(
     // said into one is refused by name here too.
     crate::forge::journal::refuse_unkept(model, crate::forge::standard_host::HostLane::Interpreter)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
+    // docs/adr/0151, D11: the Interpreter prints no view's circuit, so a view a
+    // machine holds is refused by name here too.
+    crate::forge::view::held::refuse_unkept(
+        model,
+        crate::forge::standard_host::HostLane::Interpreter,
+    )
+    .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     crate::forge::journal::refuse_facts_of_children(model)
         .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     // docs/adr/0185, D8 and docs/adr/0163, D12: the Interpreter holds no

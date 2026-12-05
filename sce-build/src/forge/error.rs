@@ -1871,6 +1871,48 @@ pub enum ValidationError {
         most: String,
     },
 
+    /// docs/adr/0151, D9: a variable that holds a view (`<data sce:view>`) whose
+    /// view, or whose bindings, the build does not hold it to: an alias that
+    /// imports no view, a document of relations, a result whose record the
+    /// statechart does not import, or bindings that do not cover the tables of
+    /// the view and of the views it reads each once with a map or a set
+    /// variable of the type the view declares. `variable` is the variable,
+    /// `view` the alias it holds, `subject` the table, the variable or the
+    /// alias the refusal is about, and `reason` which of these it is. No fix:
+    /// which table a variable is is the author's.
+    ///
+    /// Wire code: `view/binding-mismatch`.
+    #[error("<data id=\"{variable}\" sce:view=\"{view}\">: {reason} (docs/adr/0151, D9)")]
+    ViewBindingMismatch {
+        variable: String,
+        view: String,
+        subject: String,
+        reason: String,
+    },
+
+    /// docs/adr/0151, D9: a statement that writes a variable that holds a
+    /// view, or a place inside one: an `<assign>`, a put, a clear, an
+    /// algorithm's `location` or an argument it writes in place. The value is
+    /// the query of the tables the variable binds wherever it is read.
+    /// `element` and `attr` name the statement and the attribute that names
+    /// the place, `location` the place as written (the record's `actual`),
+    /// `value` the variable, and `site` where the statement stands. No fix:
+    /// which table the change belongs to is the author's.
+    ///
+    /// Wire code: `view/assigned`.
+    #[error(
+        "{element} {attr}=\"{location}\" in {site}: writes '{value}', a variable that holds a \
+         view, whose value is the query of the tables it binds wherever it is read \
+         (docs/adr/0151, D9): write the tables"
+    )]
+    ViewAssigned {
+        element: String,
+        attr: String,
+        location: String,
+        value: String,
+        site: String,
+    },
+
     /// docs/adr/0108, D1: a map or a set whose key is no key — a float, an
     /// optional, a union, a list, a map or a set, or a record one of whose
     /// fields, through every record a field names, is none. `value` is the

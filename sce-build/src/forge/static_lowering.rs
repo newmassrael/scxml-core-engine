@@ -325,6 +325,10 @@ pub struct StaticLowering {
     /// The machine's fields, in declaration order. A value the deployment
     /// supplies is not among them ([`Self::deployment`]).
     pub fields: Vec<StaticField>,
+    /// Each view the machine holds in a variable of [`Self::fields`]
+    /// (docs/adr/0151, D9), in declaration order; empty for a machine that
+    /// holds none.
+    pub views: Vec<StaticView>,
     /// The values the machine's deployment supplies, `None` for a machine
     /// that declares none (docs/adr/0109, D12).
     pub deployment: Option<DeploymentValues>,
@@ -2016,6 +2020,78 @@ pub struct MapWrite<'a> {
     /// ([`StaticTarget::map_type`]): what a map taken whole into the entry is
     /// assigned by. Empty for any other value.
     pub value_ty: &'a str,
+    /// The circuits of the views the machine holds that read the map written
+    /// (docs/adr/0151, D9), each given the change of the entry at the key once
+    /// the statement has written it: where the statement writes the variable
+    /// itself ([`Self::path`] is empty) and a view reads it. Empty for every
+    /// other statement.
+    pub feeds: &'a [ViewFeed],
+}
+
+/// A circuit of a view a machine holds, as a put or a remove of a map or a set
+/// the view reads gives it the change of one entry (docs/adr/0151, D9,
+/// [`MapWrite::feeds`]).
+#[derive(Debug, Clone)]
+pub struct ViewFeed {
+    /// The field the machine holds the circuit in ([`StaticView::circuit_field`]).
+    pub circuit: String,
+    /// The circuit's method of the table the map or the set is bound to
+    /// ([`StaticViewTable::method`]).
+    pub method: String,
+    /// Whether the table is a set, whose change is whether the key was held
+    /// and whether it is, and not the value before and after.
+    pub set: bool,
+    /// The machine's function that writes the circuit's value into the
+    /// variable that holds the view ([`StaticView::publish`]).
+    pub publish: String,
+}
+
+/// A view a `sce-static` machine holds in a variable (docs/adr/0151, D9), as a
+/// target that keeps it spells it ([`StaticTarget::held_view`]): a circuit the
+/// machine holds beside the variable, given each change of a table it reads,
+/// and two functions of the machine, one that writes the circuit's value into
+/// the variable and one that builds the circuit again from every row of its
+/// tables. The circuit is derived and never saved, so the machine builds it
+/// again where it is built, given its parameters and restored.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticView {
+    /// The variable's id, as the document declares it.
+    pub id: String,
+    /// The variable's field, which holds the view's value.
+    pub field: String,
+    /// The field that holds the circuit.
+    pub circuit_field: String,
+    /// The circuit's type, through the unit of the view's document.
+    pub circuit_type: String,
+    /// The function that builds the circuit again from the tables and
+    /// publishes its value.
+    pub rebuild: String,
+    /// The function that writes the circuit's value into [`Self::field`].
+    pub publish: String,
+    /// The field of the value that holds its first rows.
+    pub rows: String,
+    /// The field of the value that holds the count of its rows.
+    pub total: String,
+    /// The machine's record of a row, built from `v`, a row of the circuit's
+    /// value held as its own.
+    pub row: String,
+    /// Each table, with the variable bound to it.
+    pub tables: Vec<StaticViewTable>,
+}
+
+/// A table of a [`StaticView`] and the map or the set variable bound to it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticViewTable {
+    /// The variable's id, as the document declares it.
+    pub variable: String,
+    /// The variable's field.
+    pub field: String,
+    /// The circuit's method of the table: the table's name after the alias
+    /// of each view on the way to the view that declares it, in snake case,
+    /// as the circuit names it (`forge::view::rust`).
+    pub method: String,
+    /// Whether the variable is a set.
+    pub set: bool,
 }
 
 /// A `<foreach>` over a map or a set (docs/adr/0108, D5), as a target that
@@ -3982,6 +4058,28 @@ pub trait StaticTarget {
     /// The statement an `<sce:put>` or an `<sce:remove>` lowers to
     /// ([`MapWrite`]). `None` for a target whose machine holds no map yet.
     fn map_write(&self, _write: &MapWrite<'_>) -> Option<String> {
+        None
+    }
+    /// How the machine of `crossing` holds the view `view` in its variable
+    /// `id` (docs/adr/0151, D9, [`StaticView`]): each row of the circuit's
+    /// value crosses into the machine's record of the result as an entry a map
+    /// holds in its unit's type does. `None` for a target that prints no
+    /// view's circuit, which refuses the variable before it lowers anything
+    /// (`crate::forge::view::held::refuse_unkept`), and for a row whose
+    /// fields do not cross.
+    fn held_view(
+        &self,
+        _crossing: &UnitCrossing<'_>,
+        _id: &str,
+        _view: &crate::forge::view::held::ResolvedView,
+    ) -> Option<StaticView> {
+        None
+    }
+    /// The statement that calls `rebuild`, the function that builds a view's
+    /// circuit again from its tables ([`StaticView::rebuild`]): what follows a
+    /// statement that writes a table other than by a put or a remove of its
+    /// variable. `None` for a target that holds no view.
+    fn rebuild_view(&self, _rebuild: &str) -> Option<String> {
         None
     }
     /// The statement an `<sce:append>` of `value` to the list at the end of
@@ -8508,7 +8606,45 @@ impl StaticTarget for RustTarget {
                 built.to_string()
             }
         };
-        let (prelude, call) = if write.path.is_empty() {
+        let (prelude, call) = if write.path.is_empty() && !write.feeds.is_empty() {
+            // docs/adr/0151, D9: the key read once, the entry at it before the
+            // statement wrote it and after, given to the circuit of each view
+            // that reads the map, and each such view's value published into its
+            // variable; a put into a full map gives the entry as it was.
+            let set = write.feeds.iter().any(|feed| feed.set);
+            let mut prelude = vec![rust_bound_local(
+                "sce_key",
+                write.place.map_key().as_ref().map(|key| &key.ty),
+                key,
+            )];
+            let (was, now) = if set {
+                prelude.push(format!("let sce_was = {map}.contains_key(&sce_key);"));
+                ("sce_was", format!("{map}.contains_key(&sce_key)"))
+            } else {
+                prelude.push(format!("let sce_was = {map}.get(&sce_key).cloned();"));
+                ("sce_was.as_ref()", format!("{map}.get(&sce_key)"))
+            };
+            let done = match write.op {
+                MapOp::Put { value: Some(value) } => {
+                    format!("{map}.put(sce_key.clone(), {})", empty(value, map))
+                }
+                MapOp::Put { value: None } => format!("{map}.put(sce_key.clone())"),
+                MapOp::Remove => format!("{map}.remove(&sce_key)"),
+            };
+            prelude.push(format!("let sce_done = {done};"));
+            let mut published: Vec<&str> = Vec::new();
+            for feed in write.feeds {
+                prelude.push(format!(
+                    "let _ = self.{}.{}(&sce_key, {was}, {now});",
+                    feed.circuit, feed.method
+                ));
+                if !published.contains(&feed.publish.as_str()) {
+                    published.push(&feed.publish);
+                }
+            }
+            prelude.extend(published.iter().map(|publish| format!("self.{publish}();")));
+            (prelude, "sce_done".to_string())
+        } else if write.path.is_empty() {
             let call = match write.op {
                 MapOp::Put { value: Some(value) } => {
                     format!("{map}.put({key}, {})", empty(value, map))
@@ -8613,6 +8749,58 @@ impl StaticTarget for RustTarget {
         };
         lines.extend(failed);
         Some(Self::lines(&lines))
+    }
+    // docs/adr/0151, D4 and D9: the circuit the view's own generation prints
+    // (`forge::view::rust`), a field of the policy beside the variable, named
+    // through the module of the unit of the view's document as every reference
+    // to an imported unit is; a row of its value crosses into the machine's
+    // record of the result as a map's entry crosses out of its unit's type
+    // ([`rust_record_from_unit`]).
+    fn held_view(
+        &self,
+        crossing: &UnitCrossing<'_>,
+        id: &str,
+        view: &crate::forge::view::held::ResolvedView,
+    ) -> Option<StaticView> {
+        let identity = crate::forge::generator::forge_import_identity(
+            &view.document,
+            &Language::Rust,
+            true,
+            &crate::ForgeCompileOptions::default(),
+        );
+        let field = self.field_name(id);
+        let row = rust_record_from_unit(self, crossing, &view.row, "v", RustHeld::Owned)?;
+        let tables = view
+            .tables
+            .iter()
+            .map(|table| StaticViewTable {
+                variable: table.variable.clone(),
+                field: self.field_name(&table.variable),
+                method: table
+                    .reads
+                    .iter()
+                    .chain(std::iter::once(&table.table))
+                    .map(|part| filters::to_snake_case(part.clone()))
+                    .collect::<Vec<_>>()
+                    .join("_"),
+                set: table.set,
+            })
+            .collect();
+        Some(StaticView {
+            id: id.to_string(),
+            circuit_field: format!("sce_view_{field}"),
+            circuit_type: format!("{}::{}", identity.module, identity.type_name),
+            rebuild: format!("sce_rebuild_view_{field}"),
+            publish: format!("sce_publish_view_{field}"),
+            rows: self.record_field(crate::forge::view::held::ROWS),
+            total: self.record_field(crate::forge::view::held::TOTAL),
+            row,
+            field,
+            tables,
+        })
+    }
+    fn rebuild_view(&self, rebuild: &str) -> Option<String> {
+        Some(format!("self.{rebuild}();"))
     }
     // A list held at a key of a map, or in a field of a record held there
     // (docs/adr/0108, D12), appended to as a list variable is ([`Self::append`]):
@@ -9445,6 +9633,29 @@ pub struct MapUnitDefs {
     /// [`crate::forge::types::MapUnit::back`]), made beside the machine's
     /// adapters, which cross a call's records the same way.
     pub functions: String,
+}
+
+/// Whether every record and every enum the map or set type `ty` holds as its
+/// key or its value is held in the type its own unit declares (`map_units`,
+/// docs/adr/0108, D6 item 4): the types a view's circuit is given the change of
+/// an entry in (docs/adr/0151, D9). `false` for any other type.
+fn held_in_unit_types(
+    ty: &crate::forge::model::AlgorithmValueType,
+    map_units: &crate::forge::types::MapUnits,
+) -> bool {
+    use crate::forge::model::AlgorithmValueType;
+    let held = |part: &AlgorithmValueType| match part {
+        AlgorithmValueType::Record { alias } => map_units.records.contains_key(alias),
+        AlgorithmValueType::Scalar(SceType::Enum(reference)) => {
+            map_units.enums.contains_key(&reference.alias)
+        }
+        _ => true,
+    };
+    match ty {
+        AlgorithmValueType::Map { key, value, .. } => held(key) && held(value),
+        AlgorithmValueType::Set { key, .. } => held(key),
+        _ => false,
+    }
 }
 
 /// Every record and every enum a map or a set variable of `scope` holds as its
@@ -11711,6 +11922,73 @@ pub fn lower(
             .entry(schema.event_name.clone())
             .or_insert_with(|| alias.clone());
     }
+    // docs/adr/0108, D6 item 4: the records and the enums the machine's maps
+    // hold in their units' types, asked of the target once, which every
+    // declaration, statement and expression below reads.
+    let map_units = map_units_of(&scope, target, machine, &records, &held_enums);
+    // docs/adr/0151, D9: each view the machine holds, kept by a circuit the
+    // machine holds beside its variable, which a put or a remove of a table the
+    // view reads gives the change of one entry and every other write of one
+    // builds again from every row.
+    let crossing = UnitCrossing {
+        machine,
+        lang: target.expr_target().language(),
+        schemas: &records,
+        enums: &held_enums,
+    };
+    let mut views: Vec<StaticView> = Vec::new();
+    let mut view_feeds: BTreeMap<String, Vec<ViewFeed>> = BTreeMap::new();
+    let mut view_rebuilds: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for held in &model.views {
+        let unkept = |why: String| {
+            GenerateError::unsupported(format!(
+                "<data id=\"{}\" sce:view=\"{}\">: {why}",
+                held.id, held.view
+            ))
+        };
+        let resolved = held
+            .resolved
+            .as_ref()
+            .ok_or_else(|| unkept("the view was not read from the imports".to_string()))?;
+        let view = target
+            .held_view(&crossing, &held.id, resolved)
+            .ok_or_else(|| {
+                unkept(format!(
+                    "the value of a view has no {lang} lowering, or a row of it has a field \
+                     that does not cross into the machine's record"
+                ))
+            })?;
+        for table in &view.tables {
+            let fed = variables.iter().any(|v| {
+                v.id == table.variable
+                    && v.value_type
+                        .as_ref()
+                        .is_some_and(|ty| held_in_unit_types(ty, &map_units))
+            });
+            if !fed {
+                return Err(unkept(format!(
+                    "the variable '{}' bound to a table is not a map or a set whose records \
+                     and enums the {lang} machine holds in their units' types, the types \
+                     the view's circuit is given a change in",
+                    table.variable
+                )));
+            }
+            view_feeds
+                .entry(table.variable.clone())
+                .or_default()
+                .push(ViewFeed {
+                    circuit: view.circuit_field.clone(),
+                    method: table.method.clone(),
+                    set: table.set,
+                    publish: view.publish.clone(),
+                });
+            let rebuilds = view_rebuilds.entry(table.variable.clone()).or_default();
+            if !rebuilds.contains(&view.rebuild) {
+                rebuilds.push(view.rebuild.clone());
+            }
+        }
+        views.push(view);
+    }
     let rewrites = Rewrites {
         records: record_vars,
         schemas: records.clone(),
@@ -11758,6 +12036,8 @@ pub fn lower(
         sent_data: std::cell::Cell::new(0),
         parent_data: std::cell::Cell::new(0),
         deadline_text: std::cell::Cell::new(None),
+        view_feeds,
+        view_rebuilds,
     };
 
     let refused = |what: &str, text: &str, refusal: Refusal| {
@@ -11778,10 +12058,6 @@ pub fn lower(
     // docs/adr/0172, D1 and D2: the inputs, held in the turn's sample and none of
     // `fields`.
     let mut inputs: Vec<StaticInput> = Vec::new();
-    // docs/adr/0108, D6 item 4: the records and the enums the machine's maps
-    // hold in their units' types, asked of the target once, which every
-    // declaration, statement and expression below reads.
-    let map_units = map_units_of(&scope, target, machine, &records, &held_enums);
     let mut declarations = TypeDeclarations::new(target, machine, &held_enums, &map_units);
     // The schemas of the records a map variable is keyed by, by name, whose
     // payload a transition may look a key up by (docs/adr/0108, D3).
@@ -12706,6 +12982,7 @@ pub fn lower(
     for script in &mut model.global_scripts {
         let ctx = lowering_ctx(&scope, target, machine, &no_payload, &enums, &map_units);
         lower_action(script, &ctx, &renames(&names, None, target), &rewrites)?;
+        rewrites.rebuild_views(script)?;
     }
     // A payload that is read rides the typed channel, whose struct holds every
     // field its schema declares. An enum field is held there in the machine's
@@ -13263,6 +13540,7 @@ pub fn lower(
         logs_a_value: rewrites.logs_a_value.get(),
         wires_bytes: rewrites.wires_bytes.get(),
         seeds_algorithms,
+        views,
     })
 }
 
@@ -15814,9 +16092,79 @@ struct Rewrites<'m> {
     /// The most bytes of the text of a host-run invocation's deadline
     /// ([`StaticLowering::deadline_text`]).
     deadline_text: std::cell::Cell<Option<u64>>,
+    /// The circuits of the views the machine holds that read each map and
+    /// set variable, by the variable's id (docs/adr/0151, D9): what a put or
+    /// a remove of the variable itself gives the change ([`MapWrite::feeds`]).
+    view_feeds: BTreeMap<String, Vec<ViewFeed>>,
+    /// The functions that build each view the machine holds again from its
+    /// tables ([`StaticView::rebuild`]), by the id of each variable bound to
+    /// a table of it: what every other statement that writes the variable is
+    /// followed by ([`Rewrites::rebuild_views`]).
+    view_rebuilds: BTreeMap<String, Vec<String>>,
 }
 
 impl Rewrites<'_> {
+    /// `action`, lowered, followed by the statement that builds each view the
+    /// machine holds again from its tables where the action writes a table of
+    /// it itself other than by a put or a remove of the table's variable,
+    /// which give the view's circuit the change of one entry instead
+    /// ([`MapWrite::feeds`], docs/adr/0151, D9): an `<assign>` or an
+    /// `<sce:clear>` of the variable, a call that writes it in place, a
+    /// `<script>`. What a block the action holds writes is each of its own
+    /// statements' to follow.
+    fn rebuild_views(&self, action: &mut Action) -> Result<(), GenerateError> {
+        if self.view_rebuilds.is_empty() {
+            return Ok(());
+        }
+        let mut own = Writes::default();
+        crate::forge::narrowing::Statement::writes(&*action, &mut own);
+        let fed = matches!(action.action_type.as_str(), "sce_put" | "sce_remove");
+        let mut rebuilds: Vec<&str> = Vec::new();
+        for (variable, views) in &self.view_rebuilds {
+            if (fed && action.location.trim() == variable.as_str()) || !own.reaches(variable) {
+                continue;
+            }
+            for rebuild in views {
+                if !rebuilds.contains(&rebuild.as_str()) {
+                    rebuilds.push(rebuild);
+                }
+            }
+        }
+        if rebuilds.is_empty() {
+            return Ok(());
+        }
+        let lang = self.target.name();
+        let unkept = || {
+            GenerateError::unsupported(format!(
+                "<{}> writes a table of a view the machine holds, which {lang} has no \
+                 statement to compute again after",
+                action.action_type
+            ))
+        };
+        if action.native_code.trim().is_empty() {
+            return Err(unkept());
+        }
+        let calls = rebuilds
+            .iter()
+            .map(|rebuild| self.target.rebuild_view(rebuild))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(unkept)?
+            .join("\n");
+        action.native_code = if action.native_fails {
+            // The statement is an expression that says whether it failed: it
+            // still says so, once the views are built again.
+            format!(
+                "{{\nlet sce_failed = {};\n{calls}\nsce_failed\n}}",
+                action.native_code
+            )
+        } else {
+            let code = action.native_code.trim_end();
+            let ended = code.ends_with(';') || code.ends_with('}');
+            format!("{code}{}\n{calls}", if ended { "" } else { ";" })
+        };
+        Ok(())
+    }
+
     /// The record variable `name` with the alias it is declared under and its
     /// schema, where that schema holds one entry per field ([`Self::schemas`]):
     /// the record a whole record is written into and read out of field by field
@@ -28491,6 +28839,7 @@ fn lower_actions(
         // What the action writes, read before the walk rewrites it.
         let writes = Writes::of(&*action);
         reads_payload |= lower_action(action, &proving(ctx, &proven), renames, rewrites)?;
+        rewrites.rebuild_views(action)?;
         proven = proven.after(&writes);
     }
     Ok(reads_payload)
@@ -29816,6 +30165,17 @@ fn lower_action(
                 absent: &absent,
                 in_place,
                 value_ty: &value_ty,
+                // docs/adr/0151, D9: a put or a remove of the variable itself
+                // gives each view that reads it the change.
+                feeds: if path.is_empty() {
+                    rewrites
+                        .view_feeds
+                        .get(root)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                } else {
+                    &[]
+                },
             };
             action.native_code = target
                 .map_write(&write)
@@ -33428,6 +33788,7 @@ mod tests {
                     absent: "",
                     in_place: false,
                     value_ty: "",
+                    feeds: &[],
                 })
                 .expect("C11 holds a map")
         };
@@ -33482,6 +33843,7 @@ mod tests {
                 absent: "",
                 in_place: false,
                 value_ty: "",
+                feeds: &[],
             })
             .expect("C11 holds a set");
         assert!(
@@ -33510,6 +33872,7 @@ mod tests {
                 absent: "",
                 in_place: false,
                 value_ty: "",
+                feeds: &[],
             })
             .is_none());
     }
@@ -33574,6 +33937,7 @@ mod tests {
                     absent: "",
                     in_place: false,
                     value_ty: "",
+                    feeds: &[],
                 })
                 .expect("C11 holds a map of records")
         };
@@ -33691,6 +34055,7 @@ mod tests {
                     absent: "ABSENT();",
                     in_place,
                     value_ty,
+                    feeds: &[],
                 })
                 .expect("C11 writes through a nested place")
         };

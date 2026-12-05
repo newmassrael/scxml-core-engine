@@ -2086,6 +2086,15 @@ pub enum DiagnosticCode {
     /// (docs/adr/0151, D11). `actual` is absent: the language is the target.
     #[serde(rename = "view/backend-unsupported")]
     ViewBackendUnsupported,
+    /// A variable that holds a view whose view, or whose bindings, the build
+    /// does not hold it to (docs/adr/0151, D9). `actual` is absent: the
+    /// refusal is about the bindings together.
+    #[serde(rename = "view/binding-mismatch")]
+    ViewBindingMismatch,
+    /// A statement that writes a variable that holds a view (docs/adr/0151,
+    /// D9). `actual` is the place as written.
+    #[serde(rename = "view/assigned")]
+    ViewAssigned,
 
     // ── docs/adr/0164, D2 and D3: an inductive document and the uses of its
     //    members. Each is decided by the documents a build reads, before
@@ -4919,6 +4928,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewExpressionMayFail,
         ViewAggregateMayOverflow,
         ViewBackendUnsupported,
+        ViewBindingMismatch,
+        ViewAssigned,
         InductiveMemberNotRecursive,
         InductiveUninhabited,
         InductiveMemberNameTaken,
@@ -5506,6 +5517,7 @@ impl DiagnosticCode {
             ViewRelationCycleThroughExclusion => Some("ADR 0151 D5"),
             ViewTableWithoutVisibility | ViewViewerMismatch => Some("ADR 0151 D6"),
             ViewBackendUnsupported => Some("ADR 0151 D11"),
+            ViewBindingMismatch | ViewAssigned => Some("ADR 0151 D9"),
             InductiveMemberNotRecursive | InductiveUninhabited | InductiveMemberNameTaken => {
                 Some("ADR 0164 D2")
             }
@@ -7252,6 +7264,8 @@ impl DiagnosticCode {
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
             | ViewBackendUnsupported
+            | ViewBindingMismatch
+            | ViewAssigned
             | InductiveMemberNotRecursive
             | InductiveUninhabited
             | InductiveMemberNameTaken
@@ -7722,6 +7736,8 @@ impl DiagnosticCode {
             ViewExpressionMayFail => "view/expression-may-fail",
             ViewAggregateMayOverflow => "view/aggregate-may-overflow",
             ViewBackendUnsupported => "view/backend-unsupported",
+            ViewBindingMismatch => "view/binding-mismatch",
+            ViewAssigned => "view/assigned",
             InductiveMemberNotRecursive => "inductive/member-not-recursive",
             InductiveUninhabited => "inductive/uninhabited",
             InductiveMemberNameTaken => "inductive/member-name-taken",
@@ -10184,6 +10200,43 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: vec![view.clone(), column.clone()],
+        },
+        // docs/adr/0151, D9: the refusal is about the bindings together, so no
+        // one token is `actual`; which table a variable is is the author's.
+        ValidationError::ViewBindingMismatch {
+            variable,
+            view,
+            subject,
+            reason: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewBindingMismatch,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![variable.clone(), view.clone(), subject.clone()],
+        },
+        // docs/adr/0151, D9: the place as written is `actual`, as a write of
+        // a value held to the journal's facts is.
+        ValidationError::ViewAssigned {
+            element,
+            attr,
+            location,
+            value,
+            site,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewAssigned,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(location.clone()),
+            fix: None,
+            key_fragments: vec![
+                element.clone(),
+                attr.clone(),
+                location.clone(),
+                value.clone(),
+                site.clone(),
+            ],
         },
         // docs/adr/0108, D1: the type as written is `actual`; which key a
         // table is found by is the author's choice, so neither `expected` nor
@@ -20147,6 +20200,33 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:bf4d20c13adc36d8","code":"view/aggregate-may-overflow","stage":"validation","spec":"ADR 0151 D1","message":"view 'board': the count 'open' is held in uint8 and may reach 10000, over tasks_max rows: an aggregate is of a type the build proves wide enough from its column's type and its group's largest count (docs/adr/0151, D1)"}"#,
             ),
             (
+                // A table of the view held is bound to no variable
+                // (docs/adr/0151, D9).
+                "forge/view-binding-mismatch",
+                ValidationError::ViewBindingMismatch {
+                    variable: "board".into(),
+                    view: "TopTasks".into(),
+                    subject: "tasks".into(),
+                    reason: "the table 'tasks' of the view is bound to no variable".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c9cde605c7c4859e","code":"view/binding-mismatch","stage":"validation","spec":"ADR 0151 D9","message":"<data id=\"board\" sce:view=\"TopTasks\">: the table 'tasks' of the view is bound to no variable (docs/adr/0151, D9)"}"#,
+            ),
+            (
+                // An assignment to a variable that holds a view
+                // (docs/adr/0151, D9): the place as written is `actual`.
+                "forge/view-assigned",
+                ValidationError::ViewAssigned {
+                    element: "<assign>".into(),
+                    attr: "location".into(),
+                    location: "board.total".into(),
+                    value: "board".into(),
+                    site: "the <onentry> of state 's'".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:6006866522573204","code":"view/assigned","stage":"validation","spec":"ADR 0151 D9","message":"<assign> location=\"board.total\" in the <onentry> of state 's': writes 'board', a variable that holds a view, whose value is the query of the tables it binds wherever it is read (docs/adr/0151, D9): write the tables","actual":"board.total"}"#,
+            ),
+            (
                 "forge/view-backend-unsupported",
                 GenerateError::ViewBackendUnsupported {
                     view: "board".into(),
@@ -25521,6 +25601,8 @@ mod tests {
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
             | ViewBackendUnsupported
+            | ViewBindingMismatch
+            | ViewAssigned
             // docs/adr/0164, D2 and D3: each repair is the author's choice of a
             // field, a case, a name or a bound, and none is offered.
             | InductiveMemberNotRecursive
@@ -26322,6 +26404,8 @@ mod tests {
                 | ViewExpressionMayFail
                 | ViewAggregateMayOverflow
                 | ViewBackendUnsupported
+                | ViewBindingMismatch
+                | ViewAssigned
                 | InductiveMemberNotRecursive
                 | InductiveUninhabited
                 | InductiveMemberNameTaken
@@ -27599,6 +27683,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
             | ViewBackendUnsupported
+            | ViewBindingMismatch
+            | ViewAssigned
             // docs/adr/0164: placed on the member or the use the refusal is
             // about, through `Located`; no scenario raises one yet.
             | InductiveMemberNotRecursive

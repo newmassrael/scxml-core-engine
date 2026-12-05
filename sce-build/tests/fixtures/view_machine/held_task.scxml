@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A task a machine that holds a view keeps in a map (docs/adr/0151, D9):
+     when it is due and its title. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="held_task"
+       sce:event-name="board.held_task">
+  <datamodel>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>

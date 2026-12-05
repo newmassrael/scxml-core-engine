@@ -1,0 +1,598 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A machine that holds a view (docs/adr/0151, D9): a `sce-static` statechart's
+//! `<data id sce:view="Alias">`, the value of the view it imports under `Alias`
+//! over the map and set variables its `<sce:bind>` children name.
+//!
+//! - **The value is a variable** of a record the build derives for it
+//!   ([`value_alias`]): `rows`, the first rows of the result in its order, each
+//!   the statechart's record of the result's schema, at most the result's bound,
+//!   and `total`, the count of them all, an unsigned integer of the width the
+//!   plan proves. So every expression reads it, and a saved state and a
+//!   snapshot carry it, as they do any record variable.
+//! - **Its bindings cover the tables** of the view and of the views it reads,
+//!   each once, each with a map or a set variable of the type the view
+//!   declares, every record by its document and every enum by its document and
+//!   its values ([`ViewIdentity`]); anything else is refused
+//!   (`view/binding-mismatch`).
+//! - **Nothing else writes it** ([`refuse_assigned`], `view/assigned`).
+//! - **A lane keeps it** where it prints the view's circuit, the Rust lane
+//!   ([`refuse_unkept`]); every other lane refuses it by name
+//!   (`view/backend-unsupported`), and a view with a viewer, whose value is
+//!   published to each viewer kept, is refused on every lane until a person may
+//!   be one (docs/adr/0116).
+
+use std::path::Path;
+
+use super::plan::{PlanBody, PlanBound};
+use super::Typing;
+use crate::forge::error::{
+    ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
+};
+use crate::forge::import_source;
+use crate::forge::model::{EventSchemaModel, ForgeDocument, ForgeKind, SceType};
+use crate::forge::standard_host::HostLane;
+use crate::forge::value_type::{fits, Bound, ScopedRecord, TypeIdentity, TypeScope, ValueType};
+use crate::generator::Language;
+use crate::model::{ContentSite, HeldView, SCXMLModel};
+
+/// A record the build derives, by its alias: its schema and its scoped
+/// description ([`crate::forge::seam_call::record`]).
+type DerivedRecord = (String, EventSchemaModel, ScopedRecord);
+
+/// The field of a view's value that holds its first rows.
+pub const ROWS: &str = "rows";
+
+/// The field of a view's value that holds the count of its rows.
+pub const TOTAL: &str = "total";
+
+/// The alias of the record the build derives for the value of the view a
+/// statechart imports under `view`: `<View>Value`.
+pub fn value_alias(view: &str) -> String {
+    format!("{}Value", crate::filters::to_pascal_case(view.to_string()))
+}
+
+/// A view a machine holds, as the build resolved it against the imports
+/// ([`resolve`]): what a lane that keeps it is generated from.
+#[derive(Debug, Clone)]
+pub struct ResolvedView {
+    /// The name of the view's document, which names its unit.
+    pub document: String,
+    /// The alias of the record derived for its value ([`value_alias`]).
+    pub value: String,
+    /// The alias the statechart imports the record a row of its result under.
+    pub row: String,
+    /// Whether its value is one per viewer (D6).
+    pub viewer: bool,
+    /// Each table of the view and of the views it reads, in the order the
+    /// documents declare them, with the variable bound to it.
+    pub tables: Vec<BoundTable>,
+}
+
+/// A table of a view a machine holds and the variable bound to it.
+#[derive(Debug, Clone)]
+pub struct BoundTable {
+    /// The aliases from the view held to the view that declares the table,
+    /// each a view the one before it reads; none for a table of the view held.
+    pub reads: Vec<String>,
+    /// The name of the table.
+    pub table: String,
+    /// The variable of the machine bound to it.
+    pub variable: String,
+    /// Whether the table is a set, whose rows are its keys.
+    pub set: bool,
+}
+
+/// Read the view each variable of `model` holds from the files beside it in
+/// `base_dir`, hold the variable's bindings to its tables, and derive the
+/// record of its value into `model.imported_records` and its type scope. Run
+/// where the imports resolve, once every record the statechart imports is
+/// read, before the document's expressions are judged.
+pub fn resolve(
+    model: &mut SCXMLModel,
+    base_dir: &Path,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    if model.views.is_empty() {
+        return Ok(());
+    }
+    let scope = crate::forge::value_path::statechart_scope(model);
+    let mut derived: Vec<DerivedRecord> = Vec::new();
+    let mut resolved = Vec::with_capacity(model.views.len());
+    for held in &model.views {
+        let (view, record) = resolve_one(model, &scope, held, base_dir, diag_label)?;
+        if !derived.iter().any(|(alias, ..)| *alias == record.0) {
+            derived.push(record);
+        }
+        resolved.push(view);
+    }
+    for (alias, schema, scoped) in derived {
+        model.imported_records.insert(alias.clone(), schema);
+        model.imported_type_scope.records.insert(alias, scoped);
+    }
+    for (held, view) in model.views.iter_mut().zip(resolved) {
+        held.resolved = Some(view);
+    }
+    Ok(())
+}
+
+/// The refusal of a variable that holds a view, placed at `at`.
+fn mismatch(
+    held: &HeldView,
+    subject: &str,
+    reason: String,
+    at: Option<&SourceLocation>,
+    diag_label: &str,
+) -> Located<ForgeError> {
+    Located::new(
+        ValidationError::ViewBindingMismatch {
+            variable: held.id.clone(),
+            view: held.view.clone(),
+            subject: subject.to_string(),
+            reason,
+        }
+        .into(),
+        diag_label,
+        at.and_then(|at| at.line),
+        at.and_then(|at| at.col),
+    )
+}
+
+/// One variable's view, resolved, and the record of its value.
+fn resolve_one(
+    model: &SCXMLModel,
+    scope: &TypeScope,
+    held: &HeldView,
+    base_dir: &Path,
+    diag_label: &str,
+) -> Result<(ResolvedView, DerivedRecord), Located<ForgeError>> {
+    let at_data = held.source_location.as_ref();
+    let refused = |subject: &str, reason: String, at: Option<&SourceLocation>| {
+        mismatch(held, subject, reason, at, diag_label)
+    };
+    let import = model
+        .forge_imports
+        .iter()
+        .find(|import| import.alias == held.view)
+        .ok_or_else(|| {
+            refused(
+                &held.view,
+                format!("the document imports nothing under '{}'", held.view),
+                at_data,
+            )
+        })?;
+    if import.kind != ForgeKind::View {
+        return Err(refused(
+            &held.view,
+            format!(
+                "'{}' imports a document of kind {}, which is no view",
+                held.view, import.kind
+            ),
+            at_data,
+        ));
+    }
+    let at_import = |error: ForgeError| Located::new(error, diag_label, import.line, None);
+    let import_source::Imported { source, parsed } = import_source::imported(base_dir, import)
+        .map_err(|failure| failure.located(|e| at_import(e.into())))?;
+    let parsed = parsed.ok_or_else(|| {
+        at_import(
+            ImportError::NotForge {
+                src: import.src.clone(),
+            }
+            .into(),
+        )
+    })?;
+    let not_a_view = || {
+        at_import(
+            ImportError::KindMismatch {
+                src: import.src.clone(),
+                declared: ForgeKind::View.to_string(),
+                actual: parsed.document.kind().to_string(),
+            }
+            .into(),
+        )
+    };
+    let ForgeDocument::View(view) = &parsed.document else {
+        return Err(not_a_view());
+    };
+    let read_dir = source.path.parent().unwrap_or(base_dir).to_path_buf();
+    let label = source.label();
+    let typed =
+        super::typed_plan(&parsed, &read_dir, label.diagnostic_label)?.ok_or_else(not_a_view)?;
+    let PlanBody::Query(query) = &typed.plan.body else {
+        return Err(refused(
+            &held.view,
+            format!(
+                "the view '{}' is a document of relations, which has no rows to hold",
+                view.name
+            ),
+            at_data,
+        ));
+    };
+    let result = typed.typing.result.as_ref().ok_or_else(|| {
+        refused(
+            &query.result.record,
+            format!(
+                "the record of the view's result, '{}', is one the view imports under no alias",
+                query.result.record
+            ),
+            at_data,
+        )
+    })?;
+    // The statechart's own record of the result's schema, which a row the
+    // variable holds is.
+    let row = scope
+        .records
+        .iter()
+        .find(|(alias, record)| {
+            record.identity == result.identity && model.imported_records.contains_key(*alias)
+        })
+        .map(|(alias, record)| (alias.clone(), record.clone()))
+        .ok_or_else(|| {
+            refused(
+                &result.name,
+                format!(
+                    "a row of the view is a record of '{}', which the statechart imports under no \
+                     alias: a row the variable holds is a record of the statechart's, so import \
+                     the schema with <sce:import kind=\"event-schema\">",
+                    result.name
+                ),
+                at_data,
+            )
+        })?;
+    let tables = bind(model, scope, held, &typed.typing, diag_label)?;
+
+    let value = value_alias(&held.view);
+    if model.imported_records.contains_key(&value) {
+        return Err(refused(
+            &value,
+            format!(
+                "the statechart imports a record under '{value}', the name the value of the view \
+                 is given: rename the import"
+            ),
+            at_data,
+        ));
+    }
+    let record = crate::forge::seam_call::record(
+        &value,
+        format!("view_{}", crate::filters::to_snake_case(held.view.clone())),
+        format!("sce.view.{}", held.view),
+        format!("sce:view#{value}"),
+        vec![
+            (
+                ROWS.to_string(),
+                ValueType::List {
+                    elem: Box::new(ValueType::Record {
+                        alias: row.0.clone(),
+                    }),
+                    max: bound_of(&query.result.bound),
+                },
+            ),
+            (
+                TOTAL.to_string(),
+                ValueType::Scalar(count_type(query.result.total_bits)),
+            ),
+        ],
+        TypeScope {
+            records: [(row.0.clone(), row.1)].into_iter().collect(),
+            ..TypeScope::default()
+        },
+    );
+    Ok((
+        ResolvedView {
+            document: view.name.clone(),
+            value,
+            row: row.0,
+            viewer: typed.plan.viewer.is_some(),
+            tables,
+        },
+        record,
+    ))
+}
+
+/// The bound a plan names, as a type states it.
+fn bound_of(bound: &PlanBound) -> Bound {
+    match &bound.name {
+        Some(name) => Bound::named(name, bound.max),
+        None => Bound::of(bound.max),
+    }
+}
+
+/// The unsigned integer of `bits` bits a view's `total` is held in (D2).
+fn count_type(bits: u8) -> SceType {
+    match bits {
+        8 => SceType::Uint8,
+        16 => SceType::Uint16,
+        32 => SceType::Uint32,
+        _ => SceType::Uint64,
+    }
+}
+
+/// A table of a type of a view: the aliases that lead to the view that
+/// declares it, its name, its declared type, and the scope that view names its
+/// types in.
+struct Declared<'t> {
+    reads: Vec<String>,
+    name: &'t str,
+    ty: &'t ValueType,
+    scope: &'t TypeScope,
+}
+
+/// Each table of the view `typing` types and of the views it reads, at any
+/// depth; a table of another view's rows is that view's, and no table here.
+fn tables_of<'t>(typing: &'t Typing, reads: &[String], out: &mut Vec<Declared<'t>>) {
+    for table in &typing.tables {
+        if let Some(ty) = &table.declared {
+            out.push(Declared {
+                reads: reads.to_vec(),
+                name: &table.name,
+                ty,
+                scope: &typing.types,
+            });
+        }
+    }
+    for (alias, read) in &typing.reads {
+        let mut path = reads.to_vec();
+        path.push(alias.clone());
+        tables_of(read, &path, out);
+    }
+}
+
+/// How a table is named in a refusal: by itself, or with the path of the view
+/// that declares it.
+fn table_named(reads: &[String], table: &str) -> String {
+    if reads.is_empty() {
+        format!("the table '{table}' of the view")
+    } else {
+        format!("the table '{table}' of the view '{}'", reads.join("."))
+    }
+}
+
+/// The variable `held`'s bindings, each held to a table of the view `typing`
+/// types, every table bound once.
+fn bind(
+    model: &SCXMLModel,
+    scope: &TypeScope,
+    held: &HeldView,
+    typing: &Typing,
+    diag_label: &str,
+) -> Result<Vec<BoundTable>, Located<ForgeError>> {
+    let mut tables = Vec::new();
+    tables_of(typing, &[], &mut tables);
+    let mut bound: Vec<Option<BoundTable>> = vec![None; tables.len()];
+    for binding in &held.bindings {
+        let at = binding
+            .source_location
+            .as_ref()
+            .or(held.source_location.as_ref());
+        let refused =
+            |subject: &str, reason: String| mismatch(held, subject, reason, at, diag_label);
+        let reads: Vec<String> = binding
+            .view
+            .as_deref()
+            .map(|path| {
+                path.split('.')
+                    .map(|alias| alias.trim().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let named = table_named(&reads, binding.table.trim());
+        if let Some(stream) = &binding.follows {
+            return Err(refused(
+                binding.table.trim(),
+                format!(
+                    "{named} follows '{stream}': a binding follows the stream its relations are \
+                     folded from for a filter of a viewer, and this view has none to filter"
+                ),
+            ));
+        }
+        let Some(at_table) = tables
+            .iter()
+            .position(|table| table.reads == reads && table.name == binding.table.trim())
+        else {
+            return Err(refused(
+                binding.table.trim(),
+                format!("{named} is declared by no view the variable holds or reads"),
+            ));
+        };
+        if bound[at_table].is_some() {
+            return Err(refused(
+                binding.table.trim(),
+                format!("{named} is bound twice"),
+            ));
+        }
+        let Declared {
+            name,
+            ty: declared,
+            scope: view_scope,
+            ..
+        } = &tables[at_table];
+        let variable = binding.expr.trim();
+        let held_type = model
+            .variables
+            .iter()
+            .find(|var| var.id == variable)
+            .and_then(|var| var.value_type.clone())
+            .and_then(|ty| ty.bounded().ok());
+        let Some(held_type) = held_type else {
+            return Err(refused(
+                variable,
+                format!("{named} is bound to '{variable}', which is no variable of a stated type"),
+            ));
+        };
+        let identity = ViewIdentity {
+            machine: scope,
+            view: view_scope,
+        };
+        let same = fits(&held_type, declared, &identity).is_ok()
+            && fits(
+                declared,
+                &held_type,
+                &ViewIdentity {
+                    machine: view_scope,
+                    view: scope,
+                },
+            )
+            .is_ok();
+        if !same {
+            return Err(refused(
+                variable,
+                format!(
+                    "{named} is of `{declared}`, and '{variable}' is of `{held_type}`: a table is \
+                     bound to a variable of its type, every record and enum one document and \
+                     every bound one number"
+                ),
+            ));
+        }
+        bound[at_table] = Some(BoundTable {
+            reads,
+            table: name.to_string(),
+            variable: variable.to_string(),
+            set: matches!(declared, ValueType::Set { .. }),
+        });
+    }
+    tables
+        .iter()
+        .zip(bound)
+        .map(|(table, bound)| {
+            bound.ok_or_else(|| {
+                mismatch(
+                    held,
+                    table.name,
+                    format!(
+                        "{} is bound to no variable",
+                        table_named(&table.reads, table.name)
+                    ),
+                    held.source_location.as_ref(),
+                    diag_label,
+                )
+            })
+        })
+        .collect()
+}
+
+/// Whether a type a machine's variable is written in (`machine`'s aliases) is
+/// one the view declares (`view`'s aliases), as [`fits`] asks: a record, a
+/// union and a member of an inductive document by the document it is, and an
+/// enum by its document's name and its values, since a lane names an enum's
+/// type by its document and a view and a machine name one type.
+struct ViewIdentity<'s> {
+    machine: &'s TypeScope,
+    view: &'s TypeScope,
+}
+
+impl ViewIdentity<'_> {
+    fn names(&self) -> crate::forge::static_datamodel::ScopedNames<'_> {
+        crate::forge::static_datamodel::ScopedNames {
+            from: Some(self.machine),
+            to: Some(self.view),
+        }
+    }
+}
+
+impl TypeIdentity for ViewIdentity<'_> {
+    fn same_record(&self, from: &str, to: &str) -> bool {
+        self.names().same_record(from, to)
+    }
+    fn same_enum(&self, from: &str, to: &str) -> bool {
+        let named = matches!(
+            (self.machine.enums.get(from), self.view.enums.get(to)),
+            (Some(a), Some(b)) if a.name == b.name
+        );
+        named && self.names().same_enum(from, to)
+    }
+    fn same_union(&self, from: &str, to: &str) -> bool {
+        self.names().same_union(from, to)
+    }
+    fn same_member(&self, from: &str, to: &str) -> bool {
+        self.names().same_member(from, to)
+    }
+}
+
+/// Refuse a statement of `model` that writes a variable that holds a view, or
+/// a place inside one, wherever it stands (`view/assigned`): its value is the
+/// query of the tables it binds.
+pub fn refuse_assigned(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeError>> {
+    let held: Vec<&crate::model::Variable> = model
+        .variables
+        .iter()
+        .filter(|var| model.views.iter().any(|view| view.id == var.id))
+        .collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    for block in model.content_blocks_in_document_order() {
+        let state = block.state;
+        let site = match (block.site, block.transition()) {
+            (ContentSite::Transition(_), Some(transition))
+                if !transition.event.trim().is_empty() =>
+            {
+                format!(
+                    "the transition of state '{state}' on '{}'",
+                    transition.event.trim()
+                )
+            }
+            (ContentSite::Transition(_), _) => {
+                format!("a transition of state '{state}' that takes no event")
+            }
+            (ContentSite::Entry(_), _) => format!("the <onentry> of state '{state}'"),
+            (ContentSite::Exit(_), _) => format!("the <onexit> of state '{state}'"),
+            (ContentSite::Initial, _) => format!("the initial transition of state '{state}'"),
+            (ContentSite::HistoryDefault(history), _) => {
+                format!("the default transition of <history> '{history}' of state '{state}'")
+            }
+        };
+        crate::forge::journal::unwritten(block.actions(), &held, &site, diag_label, |write| {
+            ValidationError::ViewAssigned {
+                element: write.element,
+                attr: write.attr,
+                location: write.location,
+                value: write.value,
+                site: write.site,
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// Refuse `model` on `lane` where it holds a view the lane does not keep: a
+/// view with a viewer on every lane, whose value is published to each viewer
+/// kept (D9) and whose viewers are persons (docs/adr/0116); a view on any lane
+/// but Rust's, the one that prints a view's circuit (D11); and a view the build
+/// did not resolve, read without its imports.
+pub fn refuse_unkept(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
+    model.views.iter().try_for_each(|held| unkept(held, lane))
+}
+
+/// Why `lane` does not keep the view `held` holds, if it does not.
+fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
+    let construct = format!("<data id=\"{}\" sce:view=\"{}\">", held.id, held.view);
+    let Some(view) = &held.resolved else {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "{construct}: the view was not resolved, so the build has no description of its \
+                 tables: read the document with its imports (docs/adr/0151, D9)"
+            ),
+            held.source_location.clone(),
+        ));
+    };
+    if view.viewer {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "{construct}: the view '{}' has a viewer, whose value is published to each viewer \
+                 a machine keeps, and a viewer is a person no lane holds yet (docs/adr/0151, D9; \
+                 docs/adr/0116)",
+                view.document
+            ),
+            held.source_location.clone(),
+        ));
+    }
+    if lane != HostLane::Generated(Language::Rust) {
+        return Err(GenerateError::ViewBackendUnsupported {
+            view: view.document.clone(),
+            language: lane.wire_name().to_string(),
+        });
+    }
+    Ok(())
+}
