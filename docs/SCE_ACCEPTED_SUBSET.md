@@ -666,9 +666,10 @@ a view that reads itself (`view/cycle`), a relation that depends on its own excl
 (`view/viewer-mismatch`), an expression it does not prove total, by the rule of
 docs/adr/0133 (`view/expression-may-fail`), and a count, an integer sum or a nest's
 `total` its field's type may not hold (`view/aggregate-may-overflow`). Rust is the lane
-(D11); until its operators land, and on every other backend, generation refuses a valid
-view by name
-(`view/backend-unsupported`).
+(D11): it prints a view with no viewer as the circuit that maintains it, over the
+operators of `sce_forge_runtime::view_maintenance`, and refuses a view with a viewer by
+name (`generate/unsupported-feature`) until a person may be one; every other backend and
+the Interpreter refuse a valid view by name (`view/backend-unsupported`).
 
 The six `test-` kinds are the test profile (docs/adr/0091; their forms are
 `docs/SCE_TEST_PROFILE.md` §11). Five are declarations read by the forge parser:
