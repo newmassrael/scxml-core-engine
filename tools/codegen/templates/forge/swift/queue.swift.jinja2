@@ -33,6 +33,47 @@
 //                            segment, and the element stays with the caller
 //   tryPop() -> Element?     nil when the queue is empty
 //   segment
+{% elif ring_row %}
+{% if runtime_type == "LockedRing" %}
+// The queue runs the table of ADR 0157 D1 as written under one `Mutex`, so any number of threads may
+// push and pop.
+{% else %}
+// The queue runs the table of ADR 0157 D1 as written in the one context that owns it
+// (`<sce:sharing>owner</sce:sharing>`), with no lock and no atomic access: it is not `Sendable`, so the
+// compiler keeps it there.
+{% endif %}
+{% if on_full == "refuse" %}
+// A push into the full queue answers `.full` with its element.
+{% elif on_full == "drop-newest" %}
+// A push into the full queue answers `.dropped` with its element and counts it lost.
+{% else %}
+// A push into the full queue evicts the oldest element, answers `.evicted` with it and counts it lost.
+{% endif %}
+{% if closable %}
+// A closed queue answers every push `.closed` with its element, and delivers what it held before a pop
+// answers `.closed`.
+{% else %}
+// The queue has no close: no push answers `.closed` and no pop `.closed`.
+{% endif %}
+// Nothing the queue does not deliver is dropped by it: it goes back to the push.
+//
+// Operations (from `{{ runtime_type }}`):
+{% if runtime_type == "SequentialRing" %}
+//   make{{ pascal }}() / make{{ pascal }}(over:capacity:)  the queue, over its own slots or over slots
+//                            the caller lends
+{% else %}
+//   make{{ pascal }}()        the queue, over its own slots
+{% endif %}
+//   tryPush(v) -> RingPush   the answer, with the element handed back
+//   tryPop() -> RingPop
+{% if closable %}
+//   close()
+{% endif %}
+{% if on_full != "refuse" %}
+//   lost()                   how many elements the queue has lost
+{% endif %}
+//   drain() -> [Element]     every element still held, oldest first
+//   capacity
 {% else %}
 // Operations (from `{{ runtime_type }}`):
 //   producer() / consumer()  a handle, or nil when every place of that side is taken; release() gives
@@ -111,9 +152,37 @@ public enum {{ pascal }}Contract {
 
     /// The algorithm the selection table gave this contract.
     public static let algorithm: String = "{{ algorithm }}"
+{% if ring_row %}
+
+    /// What a push into the full queue does (`<sce:on-full>`).
+    public static let onFull: QueueOnFull = .{{ on_full_case }}
+
+    /// `onFull` as the document spells it.
+    public static let onFullWord: String = "{{ on_full }}"
+
+    /// Whether the queue has a close (`<sce:closable/>`).
+    public static let closable: Bool = {{ "true" if closable else "false" }}
+{% endif %}
 }
 
-{% if segmented %}
+{% if ring_row %}
+/// The queue. Its storage is one allocation, made when the queue is built{% if runtime_type == "SequentialRing" %} or lent by its caller{% endif %},
+/// and never again; an element that has left it is not referenced by it.
+public typealias {{ pascal }} = {{ runtime_type }}<{{ element_pascal }}>
+
+/// An empty queue of `{{ pascal }}Contract.capacity` elements.
+public func make{{ pascal }}() -> {{ pascal }} {
+    {{ runtime_type }}<{{ element_pascal }}>(capacity: {{ pascal }}Contract.capacity, onFull: {{ pascal }}Contract.onFull)
+}
+{% if runtime_type == "SequentialRing" %}
+
+/// An empty queue over initialized slots its caller lends, holding up to `capacity` elements, or nil when
+/// `capacity` is not from one to `slots.count`. The slots must outlive the queue.
+public func make{{ pascal }}(over slots: UnsafeMutableBufferPointer<{{ element_pascal }}?>, capacity: Int) -> {{ pascal }}? {
+    SequentialRing<{{ element_pascal }}>(over: slots, capacity: capacity, onFull: {{ pascal }}Contract.onFull)
+}
+{% endif %}
+{% elif segmented %}
 /// The queue. It grows by segments the allocator gives; an element that has left it is not referenced
 /// by it, and a segment it has left goes back to the allocator.
 public typealias {{ pascal }} = {{ runtime_type }}<{{ element_pascal }}>

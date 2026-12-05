@@ -214,6 +214,8 @@ arguments = [
     "--forge", "tests/forge/resources/queue_conformance_scq.scxml",
     "--forge", "tests/forge/resources/queue_conformance_segmented.scxml",
     "--forge", "tests/forge/resources/queue_conformance_segmented_many.scxml",
+    "--forge", "tests/forge/resources/queue_conformance_locked.scxml",
+    "--forge", "tests/forge/resources/queue_conformance_sequential.scxml",
 ]
 place = "backends/swift/tests/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
