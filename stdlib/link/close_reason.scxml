@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/close_reason.scxml - why a link instance closed (docs/adr/0111,
+  D3), the `reason` of its closed record (sce:std/link/closed.scxml):
+
+  - `asked`: the machine's <sce:link-close>, completed by the host once the
+    driver had taken every slot the instance armed;
+  - `discarded`: the machine's <sce:link-close armed="discard">, its armed
+    slots returned unsent;
+  - `peer`: the host's close, its driver having seen the peer close or lost
+    the transport;
+  - `host`: the host's close by its own decision, its shutdown among them;
+  - `unclaimed`: the engine's, the handle of a dial no transition took
+    (docs/adr/0111, D1);
+  - `restored`: the engine's, an instance a saved state held open, which a
+    restore does not reopen (docs/adr/0111, D1);
+  - `dropped`: the host's value of the instance ended without its close, a
+    violation of the host's contract, reported as link/dropped.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="close_reason" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="asked" value="0"/>
+      <sce:variant name="discarded" value="1"/>
+      <sce:variant name="peer" value="2"/>
+      <sce:variant name="host" value="3"/>
+      <sce:variant name="unclaimed" value="4"/>
+      <sce:variant name="restored" value="5"/>
+      <sce:variant name="dropped" value="6"/>
+    </data>
+  </datamodel>
+</scxml>
