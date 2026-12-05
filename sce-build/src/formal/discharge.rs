@@ -34,7 +34,11 @@
 //! imports, the generated harness, every tracked file of the packages its
 //! crate is built from, the lock file, the pinned release and the versions of
 //! the rule and of the reader of Kani's output (docs/adr/0170, the amendment of
-//! order step 3, item 10).
+//! order step 3, item 10). Its third is Verus ([`super::seam_verus`]): the
+//! specification of an implementation of a pure seam that verified, keyed by
+//! the seam and the documents it imports, the specification with the body's
+//! blocks written in, the pinned release and the version of the reader of
+//! Verus's output (docs/adr/0170, the amendment in order step 7).
 //!
 //! What is built is a machine's own namespace (`local`), written and read by
 //! the judges run on it. ADR 0169 D6's namespace of the integrator, whose
@@ -81,6 +85,8 @@ pub enum Discharger {
     Tlaps,
     /// Kani, on the harnesses of one implementation of a seam.
     Kani,
+    /// Verus, on the specification of one implementation of a pure seam.
+    Verus,
 }
 
 impl Discharger {
@@ -89,6 +95,7 @@ impl Discharger {
         match self {
             Discharger::Tlaps => "tlaps",
             Discharger::Kani => "kani",
+            Discharger::Verus => "verus",
         }
     }
 }
@@ -468,13 +475,16 @@ mod tests {
     }
 
     /// Turns red if two dischargers given the same inputs share a key, if a
-    /// record of Kani leaves the schema, or if it is read back as another
-    /// discharger's.
+    /// record of Kani or of Verus leaves the schema, or if it is read back as
+    /// another discharger's.
     #[test]
     fn each_discharger_keys_apart_and_keeps_its_own_records() {
         let tlaps = KeyInputs::of(Discharger::Tlaps).field("x", b"1").key();
         let kani = KeyInputs::of(Discharger::Kani).field("x", b"1").key();
+        let verus = KeyInputs::of(Discharger::Verus).field("x", b"1").key();
         assert_ne!(tlaps, kani, "the discharger's name is input");
+        assert_ne!(kani, verus, "the discharger's name is input");
+        assert_ne!(tlaps, verus, "the discharger's name is input");
         let mut kept = record();
         kept.discharger = Discharger::Kani;
         kept.key = kani.as_str().to_string();
@@ -495,6 +505,22 @@ mod tests {
         store.put(&kept).expect("kept");
         assert_eq!(store.get(&kani, Discharger::Kani), Some(kept));
         assert_eq!(store.get(&kani, Discharger::Tlaps), None);
+        assert_eq!(store.get(&kani, Discharger::Verus), None);
+
+        let mut specified = record();
+        specified.discharger = Discharger::Verus;
+        specified.key = verus.as_str().to_string();
+        specified.subject =
+            "Ruler of backends/rust/seam-conformance/documents/measure.scxml".to_string();
+        let instance = serde_json::to_value(&specified).expect("the record is JSON");
+        assert_eq!(instance["discharger"], serde_json::json!("verus"));
+        assert!(
+            validator.validate(&instance).is_ok(),
+            "the schema must know the discharger Verus"
+        );
+        store.put(&specified).expect("kept");
+        assert_eq!(store.get(&verus, Discharger::Verus), Some(specified));
+        assert_eq!(store.get(&verus, Discharger::Kani), None);
     }
 
     /// Turns red if a record kept is not read back as it was, or a record of
