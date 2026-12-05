@@ -5405,7 +5405,9 @@ C11 and Rust of a machine that holds a map compile against the new runtime uncha
   a pool's retired slot answers no state. No uptime reaches it, but a host that sets a generation itself, in a test,
   sees it.
 - **A buffer pool's index.** A generated Rust pool names the runtime's type (`pub use ::sce_portable_bytes::SlotIndex`),
-  so the crate that compiles it depends on `sce-portable-bytes`; `Slot<S, G>` of a lending pool is `Slot<S, u64>`. A
+  so **the crate that compiles it depends on `sce-portable-bytes` directly** (with `default-features = false` on a
+  target without an allocator); a re-export through `sce-rust-runtime` does not answer the absolute path, and a crate
+  without the dependency fails with `E0432` at the `pub use`. The generated file's header says so; `Slot<S, G>` of a lending pool is `Slot<S, u64>`. A
   C11 pool's `<pool>_slot_index_t` is `sce_slot_index_t` and its header includes `<sce/slot_index.h>`. A `shared`
   pool's generation word is 64 bits: an atomic word where the target has 64-bit atomics, and on one that has none
   (`thumbv7em`, ARMv6-M) the deployment's critical section, so a Rust build there needs the `critical-section` crate
