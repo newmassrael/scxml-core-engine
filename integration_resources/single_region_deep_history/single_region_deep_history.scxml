@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Appendix D as docs/adr/0191 amends it: the ancestors a transition enters end
+  where the configuration begins, so a parallel state of one region is entered
+  with its region when a deep history of its own is taken from inside it.
+
+  On e, a1 takes the deep history h of p. Before the step h holds nothing, so it
+  stands for its default a, and the transition's domain is the scxml element:
+  a1, a and p are exited, and h records a1. The recommendation as written then
+  computes the domain again in computeEntrySet, from what h now holds, and gets
+  a: it enters a and a1 and leaves p out, so the region is active below a
+  parallel state that is not. The amended computeEntrySet enters every ancestor
+  of a1 that is not active, up to the scxml element: p, a, a1.
+
+  Each state counts its entries, and check lands in a final of its own for each
+  clause, in document order:
+
+    failParent   p was not entered again (entered_p != 2)
+    failRegion   a or a1 was not entered exactly once more (each != 2)
+    settled      every count is what the amended algorithm gives
+
+  The model of the same chart is docs/formal/documents/single_region_deep_history.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       name="single_region_deep_history" datamodel="ecmascript" initial="p">
+
+  <datamodel>
+    <data id="entered_p" expr="0"/>
+    <data id="entered_a" expr="0"/>
+    <data id="entered_a1" expr="0"/>
+  </datamodel>
+
+  <parallel id="p">
+    <onentry><assign location="entered_p" expr="entered_p + 1"/></onentry>
+    <history id="h" type="deep">
+      <transition target="a"/>
+    </history>
+    <state id="a" initial="a1">
+      <onentry><assign location="entered_a" expr="entered_a + 1"/></onentry>
+      <state id="a1">
+        <onentry><assign location="entered_a1" expr="entered_a1 + 1"/></onentry>
+        <transition event="e" target="h"/>
+      </state>
+      <state id="a2"/>
+    </state>
+    <transition event="check" cond="entered_p != 2" target="failParent"/>
+    <transition event="check" cond="entered_a != 2" target="failRegion"/>
+    <transition event="check" cond="entered_a1 != 2" target="failRegion"/>
+    <transition event="check" target="settled"/>
+  </parallel>
+
+  <final id="settled"/>
+  <final id="failParent"/>
+  <final id="failRegion"/>
+</scxml>

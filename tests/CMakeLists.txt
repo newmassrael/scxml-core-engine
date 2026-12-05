@@ -2547,6 +2547,12 @@ add_executable(integration_tests
     integration/ParallelSelfTransitionKeepsItsLeafAotTest.cpp
     integration/AncestorEntryIsNotDefaultEntryTest.cpp
     integration/AncestorEntryIsNotDefaultEntryAotTest.cpp
+    integration/SingleRegionDeepHistoryTest.cpp
+    integration/SingleRegionDeepHistoryAotTest.cpp
+    integration/HistoryBelowDomainTest.cpp
+    integration/HistoryBelowDomainAotTest.cpp
+    integration/HistoryChainBelowDomainTest.cpp
+    integration/HistoryChainBelowDomainAotTest.cpp
     integration/OnexitRunsBeforeTheStateLeavesTest.cpp
     integration/OnexitRunsBeforeTheStateLeavesAotTest.cpp
     integration/TheRunEndsByExitingEveryStateTest.cpp
@@ -3152,6 +3158,16 @@ sce_generate_static_integration_test(parallel_self_transition_keeps_its_leaf ${S
 # measured 2026-08-15, the same document without it passes while the defect is
 # still in the templates.
 sce_generate_static_integration_test(ancestor_entry_is_not_default_entry ${STATIC_INTEGRATION_OUTPUT_DIR})
+
+# Appendix D as docs/adr/0191 amends it: a state is entered only where it is
+# not active. computeEntrySet enters the ancestors of a transition's targets
+# that are not active, up to the scxml element, and what a history stands for
+# with its ancestors that are not active. Each fixture is a chart on which the
+# recommendation as written enters an active state or leaves a parallel state
+# out below its active region, and counts each state's entries.
+sce_generate_static_integration_test(single_region_deep_history ${STATIC_INTEGRATION_OUTPUT_DIR})
+sce_generate_static_integration_test(history_below_domain ${STATIC_INTEGRATION_OUTPUT_DIR})
+sce_generate_static_integration_test(history_chain_below_domain ${STATIC_INTEGRATION_OUTPUT_DIR})
 
 # W3C SCXML Appendix D exitStates: a state leaves the configuration AFTER its
 # own <onexit> — onexit, cancelInvoke, configuration.delete(s). The handlers
