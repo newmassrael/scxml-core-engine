@@ -1717,6 +1717,61 @@ fn many_producers_over_segments_emit_lscq_under_the_scq_architectures_in_go() {
     assert!(code.contains("//go:build "), "{code}");
 }
 
+/// ADR 0157 D3 on Python: a ring row is the runtime's `LockedRing` or
+/// `SequentialRing` with the document's policy and no handles, and an `owner`
+/// queue's sequential ring takes no lock, so it is `wait-free` on Python too.
+#[test]
+fn a_python_ring_row_names_the_runtimes_ring_and_an_owner_queue_is_wait_free() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let code = compile_for(Language::Python, &xml, "frame_queue.scxml")
+        .expect("a locked ring emits on Python");
+    for line in [
+        "from sce_forge_runtime.queue import LockedRing, OnFull\n",
+        "CAPACITY: Final[int] = 4\n",
+        "ON_FULL: Final[OnFull] = OnFull.EVICT_OLDEST\n",
+        "ON_FULL_WORD: Final[str] = \"evict-oldest\"\n",
+        "CLOSABLE: Final[bool] = True\n",
+        "FrameQueue = LockedRing[RxEvent]\n",
+        "    return LockedRing(CAPACITY, ON_FULL)\n",
+        "    return LockedRing(capacity, ON_FULL, slots=slots)\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    for absent in [
+        "PRODUCER_PLACES",
+        "PARTICIPANTS",
+        "from sce_forge_runtime.queue import Queue",
+    ] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:on-full>drop-newest</sce:on-full><sce:sharing>owner</sce:sharing>"#,
+    );
+    let code = compile_for(Language::Python, &xml, "frame_queue.scxml")
+        .expect("an owner queue is wait-free on Python: the sequential ring takes no lock");
+    for line in [
+        "FrameQueue = SequentialRing[RxEvent]\n",
+        "PUSH_PROGRESS: Final[str] = \"wait-free\"\n",
+        "POP_PROGRESS: Final[str] = \"wait-free\"\n",
+        "ON_FULL: Final[OnFull] = OnFull.DROP_NEWEST\n",
+        "CLOSABLE: Final[bool] = False\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    assert!(!code.contains("compare-and-swap"), "{code}");
+}
+
 // ─── Python emit of a segmented queue ───
 
 #[test]
