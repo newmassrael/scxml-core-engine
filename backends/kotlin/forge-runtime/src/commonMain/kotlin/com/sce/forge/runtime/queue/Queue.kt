@@ -24,6 +24,9 @@
  *   BSD / MIT). SCQ has no hardware fetch-or on the JVM, so OR is a
  *   compare-and-swap loop, which fails only because another participant's
  *   operation succeeded and so stays lock-free.
+ * - [SequentialRing] and [LockedRing] are the rows of ADR 0157 D3 for a queue
+ *   that drops, evicts or closes, or that one thread owns: the table of
+ *   Rings.kt run in that thread, and under the queue's monitor.
  *
  * The same two algorithms as the Rust, C++ and Go runtimes. The atomics are
  * `kotlin.concurrent.atomics`, which on the JVM are `java.util.concurrent`'s:
