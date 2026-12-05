@@ -1328,9 +1328,11 @@ mod tests {
     }
 
     /// The event the environment put last on the external queue is read from
-    /// the slot the queue's count names. Turns red if another slot is read
-    /// (the first, or the last of the record), or a queue given more than
-    /// its capacity is read as though it held its events.
+    /// the slot the queue's count names, with the data it carries in the
+    /// saved form, none for an event that carries none. Turns red if another
+    /// slot is read (the first, or the last of the record), the data of the
+    /// event are dropped or are another slot's, or a queue given more than its
+    /// capacity is read as though it held its events.
     #[test]
     fn the_last_event_queued_is_in_the_slot_its_count_names() {
         let last = |queue: &str| {
@@ -1343,12 +1345,13 @@ mod tests {
                 state: &behaviour.states[0],
                 place: 1,
             };
-            reading.last_queued(EXTERNAL_QUEUE)
+            reading.last_queued(EXTERNAL_QUEUE, &typed_tables())
         };
-        let coin = "[Ev_coin |-> \"U_OF_UNIT\"]";
+        let coin = "[Ev_coin |-> [amount |-> 200]]";
         let push = "[Ev_push |-> \"U_OF_UNIT\"]";
-        assert_eq!(last(&queue(&[coin, push])), Ok("push".to_string()));
-        assert_eq!(last(&queue(&[coin])), Ok("coin".to_string()));
+        let amount = serde_json::json!({"amount": 200}).as_object().cloned();
+        assert_eq!(last(&queue(&[coin, push])), Ok(("push".to_string(), None)));
+        assert_eq!(last(&queue(&[coin])), Ok(("coin".to_string(), amount)));
         assert!(
             last(&queue(&[])).is_err(),
             "an empty queue ends in no event"
