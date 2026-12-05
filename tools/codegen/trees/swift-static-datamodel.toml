@@ -94,13 +94,17 @@ place = "backends/swift/tests/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
+# A generic standard document generates nothing of its own; each instance an
+# import or the command line names is its unit (docs/adr/0166, D6), so the
+# library is taken here as written, its generics left out by the declaration
+# of a parameter.
 [[generation]]
 each = { paths = "*/*.scxml", under = "stdlib", containing = [
     'sce:kind="algorithm"', 'sce:kind="condition"', 'sce:kind="lookup"',
     'sce:kind="interpolation"', 'sce:kind="filter"', 'sce:kind="transform"',
     'sce:kind="validator"', 'sce:kind="timer"', 'sce:kind="observer"',
     'sce:kind="procedure"', 'sce:kind="codec"', 'sce:kind="text-template"',
-], as = "unit" }
+], excluding = ['<sce:type-param', '<sce:bound-param', '<sce:algorithm-param'], as = "unit" }
 arguments = ["generate", "sce:std/{unit}", "-l", "swift", "-o", "{out}"]
 place = "backends/swift/tests/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
@@ -157,7 +161,7 @@ skip_unsupported = true
 [[generation]]
 each = { paths = "*/*.scxml", under = "stdlib", containing = [
     'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
-], as = "unit" }
+], excluding = ['<sce:type-param', '<sce:bound-param', '<sce:algorithm-param'], as = "unit" }
 arguments = ["generate", "sce:std/{unit}", "-l", "swift", "-o", "{out}"]
 place = "backends/swift/tests/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
