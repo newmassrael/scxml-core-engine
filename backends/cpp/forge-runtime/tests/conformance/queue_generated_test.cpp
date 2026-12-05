@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <string_view>
@@ -81,7 +82,7 @@ static_assert((scq::RING_SLOTS & (scq::RING_SLOTS - 1)) == 0, "an SCQ ring is a 
 static_assert(scq::RING_SLOTS >= scq::CAPACITY && scq::RING_SLOTS >= scq::PARTICIPANTS,
               "the ring is at least as large as the capacity and the participants");
 static_assert(std::is_same_v<locked::QueueConformanceLocked,
-                             queue::LockedRing<Event, locked::CAPACITY, queue::OnFull::EvictOldest, true>>,
+                             queue::LockedRing<Event, locked::CAPACITY, queue::OnFull::EvictOldest, true, std::mutex>>,
               "the locked ring module's queue is the runtime's ring with the document's policy and close");
 static_assert(std::is_same_v<sequential::QueueConformanceSequential,
                              queue::SequentialRing<Event, sequential::CAPACITY, queue::OnFull::DropNewest, false>>,

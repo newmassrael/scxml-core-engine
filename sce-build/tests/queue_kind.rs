@@ -1846,10 +1846,11 @@ fn a_cpp_ring_row_names_the_runtimes_ring_with_the_documents_policy_and_close() 
         "inline constexpr ::SCE::Forge::Queue::OnFull ON_FULL = ::SCE::Forge::Queue::OnFull::EvictOldest;\n",
         "inline constexpr std::string_view ON_FULL_WORD = \"evict-oldest\";\n",
         "inline constexpr bool CLOSABLE = true;\n",
-        "using FrameQueue = ::SCE::Forge::Queue::LockedRing<RxEventType, CAPACITY, ON_FULL, CLOSABLE>;\n",
+        "#include <mutex>\n",
+        "using FrameQueue = ::SCE::Forge::Queue::LockedRing<RxEventType, CAPACITY, ON_FULL, CLOSABLE, std::mutex>;\n",
         "inline constexpr std::size_t STORAGE_BYTES = sizeof(FrameQueue);\n",
         "using FrameQueueSlot = ::SCE::Forge::Queue::RingSlot<RxEventType>;\n",
-        "using FrameQueueOver = ::SCE::Forge::Queue::LockedRingOver<RxEventType, ON_FULL, CLOSABLE>;\n",
+        "using FrameQueueOver = ::SCE::Forge::Queue::LockedRingOver<RxEventType, ON_FULL, CLOSABLE, std::mutex>;\n",
     ] {
         assert!(code.contains(line), "{line}\n{code}");
     }
@@ -1878,6 +1879,10 @@ fn a_cpp_ring_row_names_the_runtimes_ring_with_the_documents_policy_and_close() 
     assert!(
         !code.contains("close()"),
         "a queue with no close names none: {code}"
+    );
+    assert!(
+        !code.contains("#include <mutex>"),
+        "a queue one context owns takes no lock: {code}"
     );
 }
 

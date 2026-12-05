@@ -177,22 +177,22 @@ template <typename Q> void a_ring_destroys_each_element_once_by_its_last_owner(c
 }
 
 using SequentialRefuse = queue::SequentialRing<int, 2, OnFull::Refuse, false>;
-using LockedRefuse = queue::LockedRing<int, 2, OnFull::Refuse, false>;
+using LockedRefuse = queue::LockedRing<int, 2, OnFull::Refuse, false, std::mutex>;
 using SequentialDrop = queue::SequentialRing<int, 2, OnFull::DropNewest, false>;
-using LockedDrop = queue::LockedRing<int, 2, OnFull::DropNewest, false>;
+using LockedDrop = queue::LockedRing<int, 2, OnFull::DropNewest, false, std::mutex>;
 using SequentialEvict = queue::SequentialRing<int, 2, OnFull::EvictOldest, false>;
-using LockedEvict = queue::LockedRing<int, 2, OnFull::EvictOldest, false>;
+using LockedEvict = queue::LockedRing<int, 2, OnFull::EvictOldest, false, std::mutex>;
 using SequentialClosable = queue::SequentialRing<int, 3, OnFull::Refuse, true>;
-using LockedClosable = queue::LockedRing<int, 3, OnFull::Refuse, true>;
+using LockedClosable = queue::LockedRing<int, 3, OnFull::Refuse, true, std::mutex>;
 using SequentialDrain = queue::SequentialRing<int, 3, OnFull::EvictOldest, false>;
-using LockedDrain = queue::LockedRing<int, 3, OnFull::EvictOldest, false>;
+using LockedDrain = queue::LockedRing<int, 3, OnFull::EvictOldest, false, std::mutex>;
 using SequentialTracked = queue::SequentialRing<Tracked, 2, OnFull::EvictOldest, false>;
-using LockedTracked = queue::LockedRing<Tracked, 2, OnFull::EvictOldest, false>;
+using LockedTracked = queue::LockedRing<Tracked, 2, OnFull::EvictOldest, false, std::mutex>;
 
 // A ring is constant-initialised, so one in static storage is usable before
 // any dynamic initialisation has run.
 constinit queue::SequentialRing<int, 4, OnFull::DropNewest, true> static_sequential;
-constinit queue::LockedRing<int, 4, OnFull::EvictOldest, true> static_locked;
+constinit queue::LockedRing<int, 4, OnFull::EvictOldest, true, std::mutex> static_locked;
 
 void a_ring_in_static_storage_is_usable() {
     int one = 1;
@@ -236,7 +236,7 @@ template <typename Over> void a_ring_over_lent_slots_evicts_in_order_below_its_s
 void the_locked_ring_gives_every_value_one_owner_on_many_threads() {
     constexpr int kProducers = 3;
     constexpr int kPerProducer = 2000;
-    queue::LockedRing<int, 2, OnFull::EvictOldest, true> q;
+    queue::LockedRing<int, 2, OnFull::EvictOldest, true, std::mutex> q;
     std::mutex owners_lock;
     std::vector<int> owners;
     std::atomic<std::uint64_t> evictions{0};
@@ -308,8 +308,8 @@ int main() {
     a_ring_in_static_storage_is_usable();
     a_ring_over_lent_slots_evicts_in_order_below_its_slot_count<
         queue::SequentialRingOver<int, OnFull::EvictOldest, false>>("sequential");
-    a_ring_over_lent_slots_evicts_in_order_below_its_slot_count<queue::LockedRingOver<int, OnFull::EvictOldest, false>>(
-        "locked");
+    a_ring_over_lent_slots_evicts_in_order_below_its_slot_count<
+        queue::LockedRingOver<int, OnFull::EvictOldest, false, std::mutex>>("locked");
     the_locked_ring_gives_every_value_one_owner_on_many_threads();
 
     if (failures != 0) {
