@@ -620,6 +620,18 @@ pub fn record_fields(base: Option<&TypeScope>, at: &Place) -> Option<Vec<String>
     )
 }
 
+/// Whether a field of the record the place `at` holds holds a text
+/// ([`ValueType::holds_text`]): whatever else the record holds, a list, a record or
+/// a union among them. `false` for a value that is no record, or whose record the
+/// scope does not resolve.
+pub fn record_holds_text(base: Option<&TypeScope>, at: &Place) -> bool {
+    let ValueType::Record { alias } = &at.ty else {
+        return false;
+    };
+    record_at(base, at, alias)
+        .is_some_and(|record| record.fields.iter().any(|(_, ty)| ty.holds_text()))
+}
+
 /// The identity of the record document the place `at` holds a record of
 /// ([`ScopedRecord::identity`]); `None` for a value that is no record, or
 /// whose record the scope does not resolve.
@@ -786,6 +798,62 @@ mod tests {
         )
         .expect("a place");
         assert_eq!(deep.scope, vec!["Batch".to_string(), "Item".to_string()]);
+    }
+
+    /// A record holds a text where a field of it holds one, alone, may be absent
+    /// or in a list, whatever else it holds; a record of numbers and lists of
+    /// numbers holds none, and neither does a value that is no record.
+    #[test]
+    fn a_record_holds_a_text_where_a_field_of_it_holds_one() {
+        let scope = scope();
+        // `note` is a `string[4]`, beside lists and a list of records.
+        assert!(record_holds_text(
+            Some(&scope),
+            &Place::of(ty("record:Batch"))
+        ));
+        // `Item`, read in `Batch`'s scope: `tags` is a list of texts.
+        let item = Place {
+            ty: ty("record:Item"),
+            scope: vec!["Batch".into()],
+        };
+        assert!(record_holds_text(Some(&scope), &item));
+        let mut numbers = TypeScope::default();
+        numbers.records.insert(
+            "Numbers".into(),
+            ScopedRecord {
+                identity: "numbers".into(),
+                name: "numbers".into(),
+                fields: vec![
+                    ("n".into(), ty("uint32")),
+                    ("xs".into(), ty("list<uint8>[2]")),
+                ],
+                scope: TypeScope::default(),
+                added: Default::default(),
+                lineage: Default::default(),
+            },
+        );
+        assert!(!record_holds_text(
+            Some(&numbers),
+            &Place::of(ty("record:Numbers"))
+        ));
+        assert!(!record_holds_text(
+            Some(&scope),
+            &Place::of(ty("string[4]"))
+        ));
+        assert!(!record_holds_text(
+            Some(&scope),
+            &Place::of(ty("record:Nope"))
+        ));
+        for (text, holds) in [
+            ("string[4]", true),
+            ("optional<string[4]>", true),
+            ("list<string[8]>[2]", true),
+            ("bytes[4]", false),
+            ("list<uint8>[2]", false),
+            ("record:Item", false),
+        ] {
+            assert_eq!(ty(text).holds_text(), holds, "{text}");
+        }
     }
 
     /// A step the type does not have is no place: a field a record does not

@@ -377,6 +377,7 @@ pub fn check(
         loop_enum_paths: Default::default(),
         payload_enum_paths: Default::default(),
         payload_schema: Default::default(),
+        payload_place: Default::default(),
         payload_declared: Default::default(),
         diag_label,
         read: Default::default(),
@@ -535,7 +536,14 @@ pub fn check(
             // An enum field of the payload is a value of the enum the schema
             // names, as a record's field is, and the payload taken whole is a
             // record of its schema.
-            judge.open_payload(schema, whole);
+            judge.open_payload(
+                schema,
+                whole,
+                paths
+                    .iter()
+                    .find(|(name, _)| name == crate::forge::event_schema_check::EVENT_DATA_PATH)
+                    .map(|(_, place)| place),
+            );
             if !transition.cond.trim().is_empty()
                 && !transition.is_cpp_condition
                 && !transition.is_kt_condition
@@ -557,7 +565,7 @@ pub fn check(
             };
             judge.actions(&proving(&ctx, &guarded), &transition.actions, &state.id)?;
         }
-        judge.open_payload(None, None);
+        judge.open_payload(None, None, None);
         for invoke in &state.invokes {
             judge.invoke(&plain, invoke, &state.id)?;
         }
@@ -1649,6 +1657,11 @@ struct Judge<'a> {
     /// The schema of the payload of the transition the walk is in, which
     /// `_event.data` taken whole is a record of.
     payload_schema: std::cell::RefCell<Option<crate::forge::model::EntrySchema>>,
+    /// The place `_event.data` names on the transition the walk is in, a record of
+    /// the schema its event declares whatever the schema's fields hold
+    /// ([`StaticScope::paths`]), the one the walk's `TypeCtx` holds; `None` where no
+    /// payload is in scope.
+    payload_place: std::cell::RefCell<Option<crate::forge::value_path::Place>>,
     /// Whether the event of the transition the walk is in declares a schema
     /// at all, whatever its fields hold: what puts its payload in scope for a
     /// value a `<param>` reads ([`Self::wire_param`]), as for an `<assign>` or
@@ -1910,14 +1923,10 @@ impl SentValue<'_> {
 
 impl<'a> Judge<'a> {
     /// The alias this document imports the schema of the event the transition is on
-    /// under, which `_event.data` taken whole is a record of.
+    /// under, which `_event.data` taken whole is a record of, whatever its fields hold.
     fn payload_alias(&self) -> Option<String> {
-        let payload = self.payload_schema.borrow();
-        let payload = payload.as_ref()?;
-        self.schemas
-            .iter()
-            .find(|(_, held)| held.name == payload.name)
-            .map(|(alias, _)| alias.clone())
+        let payload = self.payload_place.borrow();
+        self.statechart_record_alias(payload.as_ref()?)
     }
 
     /// `expr` with each call of an algorithm that takes a record or a list rewritten
@@ -1928,22 +1937,14 @@ impl<'a> Judge<'a> {
     ) -> Result<crate::forge::type_ctx::StateRewrite, crate::forge::type_ctx::StateCallRefusal>
     {
         let loops = self.loop_records.borrow();
-        let payload = self.payload_alias();
-        let payload_holds_text = self.payload_schema.borrow().as_ref().is_some_and(|schema| {
-            schema.fields.iter().any(|f| {
-                matches!(
-                    f.sce_type.present_type(),
-                    crate::forge::model::SceType::String
-                )
-            })
-        });
+        let payload = self.payload_place.borrow();
         self.scope.rewrite_state_calls(
             expr,
-            &crate::forge::type_ctx::StateContext {
-                loop_records: &loops,
-                payload_alias: payload.as_deref(),
-                payload_holds_text,
-            },
+            &crate::forge::type_ctx::StateContext::of(
+                &self.scope.type_scope,
+                &loops,
+                payload.as_ref(),
+            ),
         )
     }
 
@@ -2270,16 +2271,19 @@ impl<'a> Judge<'a> {
     /// `whole` is the schema the event declares, if it declares one, whatever
     /// its fields hold, which the enum fields are read from
     /// ([`enum_field_aliases`]); `schema` is its view of one entry per field,
-    /// absent for a schema that holds a composed field.
+    /// absent for a schema that holds a composed field; `place` is the place
+    /// `_event.data` names, as the walk's `TypeCtx` holds it ([`StaticScope::paths`]).
     fn open_payload(
         &self,
         schema: Option<&crate::forge::model::EntrySchema>,
         whole: Option<&crate::forge::model::EventSchemaModel>,
+        place: Option<&crate::forge::value_path::Place>,
     ) {
         *self.payload_enum_paths.borrow_mut() = whole
             .map(|whole| enum_fields(crate::forge::event_schema_check::EVENT_DATA_PATH, whole))
             .unwrap_or_default();
         *self.payload_schema.borrow_mut() = schema.cloned();
+        *self.payload_place.borrow_mut() = place.cloned();
         self.payload_declared.set(whole.is_some());
     }
 

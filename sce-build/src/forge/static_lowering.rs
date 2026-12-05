@@ -12007,6 +12007,7 @@ pub fn lower(
         target,
         scope: &scope,
         payload_schema: Default::default(),
+        payload_place: Default::default(),
         state_calls: Default::default(),
         list_calls: Default::default(),
         bytes_calls: Default::default(),
@@ -12867,12 +12868,16 @@ pub fn lower(
             let payload = schema
                 .map(|schema| schema.name.as_str())
                 .or_else(|| composed_payloads.get(&trigger).map(String::as_str));
+            let paths = scope.paths(payload);
             rewrites.open_payload(
                 Some(&trigger),
                 schema,
                 model.imported_event_schemas.get(&trigger),
+                paths
+                    .iter()
+                    .find(|(name, _)| name == crate::forge::event_schema_check::EVENT_DATA_PATH)
+                    .map(|(_, place)| place),
             );
-            let paths = scope.paths(payload);
             let mut ctx = lowering_ctx(&scope, target, machine, &paths, &enums, &map_units);
             // A payload of the schema of a record a map is keyed by is looked up
             // taken whole through the feed its key declaration names, for a
@@ -12977,7 +12982,7 @@ pub fn lower(
                 lower_snapshot_branch(transition, &branch, schema, &ctx, &renames, &rewrites)?;
             }
         }
-        rewrites.open_payload(None, None, None);
+        rewrites.open_payload(None, None, None, None);
     }
     for script in &mut model.global_scripts {
         let ctx = lowering_ctx(&scope, target, machine, &no_payload, &enums, &map_units);
@@ -15972,6 +15977,11 @@ struct Rewrites<'m> {
     /// The schema of the payload of the transition the walk is in
     /// ([`Self::open_payload`]), which `_event.data` is a record of.
     payload_schema: std::cell::RefCell<Option<EntrySchema>>,
+    /// The place `_event.data` names on the transition the walk is in, a record of
+    /// the schema its event declares whatever the schema's fields hold, the one
+    /// the walk's `TypeCtx` holds ([`StaticScope::paths`]); `None` where no payload
+    /// is in scope.
+    payload_place: std::cell::RefCell<Option<crate::forge::value_path::Place>>,
     /// The names ([`crate::forge::type_ctx::state_call_name`]) of the calls of an
     /// algorithm with state in a slot the walk has lowered: the adapters to declare.
     state_calls: std::cell::RefCell<BTreeSet<String>>,
@@ -16310,12 +16320,14 @@ impl Rewrites<'_> {
     /// declares whatever its fields hold, which the enum fields are read from
     /// as the judge reads them ([`crate::forge::static_datamodel::enum_fields`]);
     /// `schema` is its view of one entry per field, absent for a schema that
-    /// holds a composed field.
+    /// holds a composed field; `place` is the place `_event.data` names, as the
+    /// walk's `TypeCtx` holds it ([`StaticScope::paths`]).
     fn open_payload(
         &self,
         event: Option<&str>,
         schema: Option<&EntrySchema>,
         whole: Option<&crate::forge::model::EventSchemaModel>,
+        place: Option<&crate::forge::value_path::Place>,
     ) {
         *self.payload_event.borrow_mut() = event.map(str::to_string);
         *self.payload_enum_paths.borrow_mut() = whole
@@ -16327,6 +16339,7 @@ impl Rewrites<'_> {
             })
             .unwrap_or_default();
         *self.payload_schema.borrow_mut() = schema.cloned();
+        *self.payload_place.borrow_mut() = place.cloned();
     }
 
     /// The adapter ([`StaticTarget::state_adapter_name`]) of the call `expr` is, taken
@@ -16398,26 +16411,10 @@ impl Rewrites<'_> {
     /// scope of the transition the walk is in ([`StaticScope::rewrite_state_calls`]).
     fn rewrite_state_calls(&self, text: &str) -> Result<StateRewrite, StateCallRefusal> {
         let loops = self.loop_records.borrow().clone();
-        let payload = self.payload_schema.borrow().clone();
-        let payload_alias = payload.as_ref().and_then(|schema| {
-            self.schemas
-                .iter()
-                .find(|(_, held)| held.name == schema.name)
-                .map(|(alias, _)| alias.as_str())
-        });
-        let payload_holds_text = payload.as_ref().is_some_and(|schema| {
-            schema
-                .fields
-                .iter()
-                .any(|f| matches!(f.sce_type.present_type(), SceType::String))
-        });
+        let payload = self.payload_place.borrow().clone();
         self.scope.rewrite_state_calls(
             text,
-            &StateContext {
-                loop_records: &loops,
-                payload_alias,
-                payload_holds_text,
-            },
+            &StateContext::of(&self.scope.type_scope, &loops, payload.as_ref()),
         )
     }
 

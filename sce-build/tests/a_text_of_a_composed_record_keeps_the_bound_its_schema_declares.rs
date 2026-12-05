@@ -67,6 +67,17 @@ const ANSWER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A payload of no text: a number beside a list of numbers.
+const TALLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="probe_tally" sce:event-name="tally.sent">
+  <datamodel>
+    <data id="n" sce:type="uint32" sce:direction="in"/>
+    <data id="counts" sce:type="list&lt;uint8&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
 /// The event the statechart sends, whose text holds at most eight bytes.
 const NOTE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -113,6 +124,7 @@ fn read(document: &str) -> Result<SCXMLModel, Located<ForgeError>> {
         ("probe_upgrade.scxml", UPGRADE),
         ("probe_answer.scxml", ANSWER),
         ("probe_note.scxml", NOTE),
+        ("probe_tally.scxml", TALLY),
     ] {
         std::fs::write(dir.path().join(name), text).expect("write a schema");
     }
@@ -202,5 +214,64 @@ fn each_text_is_held_to_the_bound_its_own_declaration_states() {
     refused(
         &over_entries(&send("candidate.semver")),
         &["may hold 128 UTF-8 bytes", "holds at most 8"],
+    );
+}
+
+/// A statechart that holds a record of `sce:std/text/text_slot.scxml` and, on `event`,
+/// hands the standard algorithm over it that record and the payload of the event
+/// whole.
+fn handing(event: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="probe">
+  <sce:import kind="event-schema" src="probe_upgrade.scxml" as="Upgrade"/>
+  <sce:import kind="event-schema" src="probe_tally.scxml" as="Tally"/>
+  <sce:import kind="event-schema" src="sce:std/text/text_slot.scxml" as="Slot"/>
+  <sce:import kind="algorithm" src="sce:std/text/text_slot_latest.scxml" as="Latest"/>
+  <datamodel>
+    <data id="held" sce:type="record:Slot">
+      <sce:set name="slot" expr="1"/>
+      <sce:set name="version" expr="0"/>
+      <sce:set name="text" expr="'start'"/>
+    </data>
+  </datamodel>
+  <state id="idle">
+    <transition event="{event}" type="internal">
+      <assign location="held" expr="Latest(held, _event.data)"/>
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// The payload of an event whose schema holds a list or a record is a record of
+/// that schema as any other payload is, so a call that hands it to an algorithm
+/// whole is judged by what it holds: a payload whose text is held in the engine's
+/// own text type is not handed whole, as a payload of texts alone is not, and a
+/// payload of another record is not a record of the algorithm's. Neither is "an
+/// event that carries no schema".
+#[test]
+fn a_composed_payload_handed_to_an_algorithm_is_judged_as_the_record_it_is() {
+    let Err(refusal) = read(&handing("index.upgrade")) else {
+        panic!("a payload that holds text is not handed to an algorithm whole");
+    };
+    let text = refusal.to_string();
+    assert!(
+        text.contains("the payload of the event holds text"),
+        "the refusal names the text:\n{text}"
+    );
+    assert!(!text.contains("carries no schema"), "{text}");
+    let Err(refusal) = read(&handing("tally.sent")) else {
+        panic!("a payload of another record is not handed to an algorithm of Slot");
+    };
+    let text = refusal.to_string();
+    assert!(
+        text.contains(
+            "the payload of the event is a record of `Tally`, and the algorithm takes a \
+             record of `Slot`"
+        ),
+        "the refusal names both records:\n{text}"
     );
 }

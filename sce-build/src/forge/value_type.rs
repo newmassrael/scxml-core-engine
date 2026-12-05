@@ -1802,6 +1802,16 @@ impl ValueType {
         found
     }
 
+    /// Whether a value of the type holds a text: the type is `string[B]`, or holds
+    /// one in an `optional<…>`, a `list<…>`, a `map<…>` or a `set<…>`. A record,
+    /// a union or a member is named, never written out, and its fields are read in
+    /// its own document.
+    pub fn holds_text(&self) -> bool {
+        let mut found = false;
+        self.walk(&mut |ty| found |= matches!(ty, Self::Text { .. }));
+        found
+    }
+
     /// The enum a value of the type holds at its one leaf, seen through every
     /// `optional<…>` and `list<…>` around it; `None` for a type whose leaf is
     /// no enum, or that names a record (whose enums are its own schema's). A

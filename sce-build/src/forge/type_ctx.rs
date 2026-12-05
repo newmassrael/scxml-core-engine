@@ -1389,9 +1389,10 @@ pub struct StateContext<'a> {
     /// alias of the schema it holds.
     pub loop_records: &'a [(String, String)],
     /// The alias of the schema the triggering event carries, if it carries one — what
-    /// `_event.data` is a record of.
-    pub payload_alias: Option<&'a str>,
-    /// Whether that schema has a `string` field. A payload's text is held to the
+    /// `_event.data` is a record of, whatever its fields hold.
+    pub payload_alias: Option<String>,
+    /// Whether a field of that schema holds a text
+    /// ([`crate::forge::value_path::record_holds_text`]). A payload's text is held to the
     /// bound its schema declares where the delivery is read (docs/adr/0086, section
     /// 4.4), but the Rust payload struct of a schema of entries holds it in the
     /// engine's own text type, where an algorithm's record holds the field's bounded
@@ -1399,6 +1400,35 @@ pub struct StateContext<'a> {
     /// until that struct holds the bounded text too (section 7.4); a record variable
     /// does (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A record's string field").
     pub payload_holds_text: bool,
+}
+
+impl<'a> StateContext<'a> {
+    /// The context of an expression read inside the `<foreach>`es whose record items
+    /// `loop_records` names, on a transition whose `_event.data` holds `payload`
+    /// ([`StaticScope::paths`]; `None` where no payload is in scope), its records read
+    /// in `scope`. The payload is typed as every place is, by its value type: a record
+    /// of the schema its event declares whatever the schema's fields hold, so the
+    /// judge and the lowering read one answer of which record it is and whether it
+    /// holds text.
+    pub fn of(
+        scope: &crate::forge::value_type::TypeScope,
+        loop_records: &'a [(String, String)],
+        payload: Option<&crate::forge::value_path::Place>,
+    ) -> Self {
+        let payload_alias = payload.and_then(|place| {
+            let crate::forge::value_type::ValueType::Record { alias } = &place.ty else {
+                return None;
+            };
+            Some(alias.clone())
+        });
+        let payload_holds_text = payload
+            .is_some_and(|place| crate::forge::value_path::record_holds_text(Some(scope), place));
+        Self {
+            loop_records,
+            payload_alias,
+            payload_holds_text,
+        }
+    }
 }
 
 /// The signature a call of `callee` is judged by when its slots are scalars, a record or
@@ -1847,7 +1877,7 @@ impl StaticScope {
                  the text in that bounded type, and hand the algorithm that"
                     .to_string(),
             ),
-            (StaticSlot::Record(alias), ArgShape::EventData) => match context.payload_alias {
+            (StaticSlot::Record(alias), ArgShape::EventData) => match &context.payload_alias {
                 Some(held) if held == alias => Ok('p'),
                 Some(held) => Err(format!(
                     "the payload of the event is a record of `{held}`, and the algorithm takes a \
