@@ -48,12 +48,14 @@ mod rust_table;
 mod rust_test_tables;
 mod rust_test_template;
 mod rust_view;
-// A seam's Kani harness, a pure seam's Verus specification and the names its
-// reader reads a body by are written only for the native `formal` reader
-// (`sce_build::formal`), which no wasm build holds.
+// A seam's harnesses, Kani's and CBMC's, a pure seam's Verus specification and
+// the names their readers read a body by are written only for the native
+// `formal` reader (`sce_build::formal`), which no wasm build holds.
 mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;
+#[cfg(not(target_arch = "wasm32"))]
+mod seam_harness_c11;
 mod seam_interface;
 // A seam's simulated world (docs/adr/0178, D6), which a native host that runs
 // on `std` builds, and the reading of a world call it shares with the harness.
@@ -82,9 +84,11 @@ pub use printed_codec::PrintedCodec;
 #[cfg(not(target_arch = "wasm32"))]
 pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use seam_interface::seam_rust_names;
+pub use seam_harness_c11::{C11Harness, C11HarnessFunction, C11HarnessTarget, C11_HARNESS_INIT};
 #[cfg(not(target_arch = "wasm32"))]
-pub use seam_interface::{SeamBelowNames, SeamRustNames};
+pub(crate) use seam_interface::{seam_c_names, seam_rust_names};
+#[cfg(not(target_arch = "wasm32"))]
+pub use seam_interface::{SeamBelowNames, SeamCNames, SeamRustNames};
 #[cfg(not(target_arch = "wasm32"))]
 pub use seam_verus::{VerusOperation, VerusTarget};
 
@@ -32397,6 +32401,29 @@ pub(crate) fn render_rust_seam_verus(
         options,
     )?;
     seam_verus::render_seam_verus_rust(&env, m, imports, target)
+}
+
+/// The CBMC harness of `target`, a C11 implementation of the seam `m`
+/// (docs/adr/0170, D4, and the amendment of order step 4), rendered from
+/// `forge/c/seam_harness.c.jinja2` with the seam's imports resolved for C11
+/// and its enumerations read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn render_c11_seam_harness(
+    template_dir: &Path,
+    options: &crate::ForgeCompileOptions,
+    m: &SeamModel,
+    imports: &[ImportContext],
+    enums: &std::collections::BTreeMap<String, crate::forge::seam::Enumeration>,
+    target: &C11HarnessTarget,
+) -> Result<C11Harness, ForgeError> {
+    let mut env = generator::new_env();
+    load_forge_templates(
+        &mut env,
+        &template_dir.join("forge/c"),
+        crate::generator::Language::C11,
+        options,
+    )?;
+    seam_harness_c11::render_seam_harness_c11(&env, m, imports, enums, target)
 }
 
 /// Generate Rust code with cross-file import support.
