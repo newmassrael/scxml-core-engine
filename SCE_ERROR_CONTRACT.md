@@ -1059,6 +1059,7 @@ references against a real document and drift silently.
 | `type-param/class-not-held` | `validation` | no | ADR 0166 D4 |
 | `type-param/instance-as-event` | `validation` | no | ADR 0166 D3 |
 | `type-param/instance-breaks-its-generic` | `validation` | no | ADR 0166 D5 |
+| `type-param/instance-name-collision` | `generate` | no | ADR 0166 D6 |
 | `type-param/kind-not-parametric` | `validation` | no | ADR 0166 D1 |
 | `type-param/parameter-unused` | `validation` | no | ADR 0166 D1 |
 | `type-param/revision-changes-parameters` | `validation` | no | ADR 0166 D3 |
@@ -1264,6 +1265,7 @@ references against a real document and drift silently.
 | `forge/source-hash-mismatch` | `cli` | no | SCE Protocol-Synthesis RFC §6.2.6 |
 | `forge/source-hash-walk-unbounded` | `cli` | no | SCE Protocol-Synthesis RFC §6.2.6 |
 | `type-param/argument-flag-in-a-set` | `cli` | no | ADR 0166 D6 |
+| `type-param/uninstantiated` | `cli` | no | ADR 0166 D6 |
 
 ### 5.3 Mesh
 
