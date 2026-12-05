@@ -45838,6 +45838,13 @@ pub(crate) enum TextRefusal {
 /// it, and `null`, which is absent and holds no text to bound (docs/adr/0055); the
 /// bound it is held to is the field's `sce:max-size` all the same.
 ///
+/// Every other value is refused, a choice between two of those values among them
+/// (`n === 0 ? 'a' : 'b'`): SCE_FORGE.md §4.12 ("A string field has one write,
+/// one comparison and one loan") admits the two values alone and refuses "a write
+/// from any value but those two", because v1 has no operation whose result has a
+/// bound the validator reads, and the bound of a choice, the larger of its arms',
+/// would be one. Admitting it is a change to that rule, not to this judge.
+///
 /// `record_of` answers the schema a record name is typed by: every record
 /// parameter, local and foreach item of the body.
 pub(crate) fn judge_text_write<'r>(

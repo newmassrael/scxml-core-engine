@@ -559,6 +559,28 @@ const RECORD_TEXT_FROM_EXPRESSION: &str = r#"<?xml version="1.0" encoding="UTF-8
 </scxml>
 "#;
 
+/// A text field written from a choice of two literals, each of which it could be
+/// written from: a choice is an operation, and its bound, the larger of its
+/// arms', is one v1 does not read (SCE_FORGE.md §4.12, "A string field has one
+/// write, one comparison and one loan").
+const RECORD_TEXT_FROM_CHOICE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_text_from_choice" version="1.0">
+  <sce:import kind="event-schema" src="probe_schema_short.scxml" as="Short"/>
+  <sce:signature>
+    <sce:param name="n" type="uint8"/>
+    <sce:return type="record:Short"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="record:Short">
+      <sce:set name="label" expr="'a'"/>
+    </sce:var>
+    <sce:assign target="s.label"
+                expr="n === 0 ? 'a' : 'b'"/>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// A record local that leaves a schema field out — refused at its name.
 const RECORD_MISSING_FIELD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_missing_field" version="1.0">
@@ -1065,6 +1087,14 @@ const CASES: &[Case] = &[
         actual: Some("'a' + 'b'"),
     },
     Case {
+        file: "probe_record_text_from_choice.scxml",
+        document: RECORD_TEXT_FROM_CHOICE,
+        code: "expression/unsupported-construct",
+        line: 13,
+        col: 17,
+        actual: Some("n === 0 ? 'a' : 'b'"),
+    },
+    Case {
         file: "probe_record_missing_field.scxml",
         document: RECORD_MISSING_FIELD,
         code: "validation/attribute-rule-violated",
@@ -1234,6 +1264,48 @@ fn a_record_with_bounded_text_is_accepted_on_every_backend() {
             output.status.success(),
             "{language}: {}",
             String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// A choice of two texts written to a record's text field is refused on every
+/// backend that generates algorithms, at the field, by the rule that names the
+/// two values a record's text is written from (SCE_FORGE.md §4.12): one judge
+/// serves them all. Turns red where `judge_text_write`
+/// (`sce-build/src/forge/generator.rs`) takes a choice of literals as a value it
+/// can bound.
+#[test]
+fn a_choice_of_texts_is_no_write_of_a_records_text_on_any_backend() {
+    let dir = fixture();
+    for language in emitting(ForgeKind::Algorithm).map(|language| language.canonical_name()) {
+        let output = Command::new(codegen_bin())
+            .current_dir(dir.path())
+            .args([
+                "--error-format=json",
+                "check",
+                "probe_record_text_from_choice.scxml",
+                "-l",
+                language,
+                "--go-module-prefix",
+                "example.com/probe",
+            ])
+            .output()
+            .expect("run sce-codegen");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{language}: accepted the choice");
+        let record: serde_json::Value = stderr
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| serde_json::from_str(line).ok())
+            .unwrap_or_else(|| panic!("{language}: no record:\n{stderr}"));
+        assert_eq!(
+            record["code"], "expression/unsupported-construct",
+            "{language}: {record}"
+        );
+        assert!(
+            stderr.contains("written to the string field `label`")
+                && stderr.contains("from a string literal or from the string field of a record"),
+            "{language}: {stderr}"
         );
     }
 }
