@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/text/hex.scxml: the lower-case hexadecimal text of a byte string of at
+  most N bytes: each byte as two digits, the high four bits first, from 0-9 a-f.
+  RFC 4648 section 8 ("Base 16 Encoding") writes the same digits in upper case;
+  this text is lower case, the case a digest or a tag is printed in by Go's
+  encoding/hex, Python's bytes.hex and coreutils' sha256sum, so a reader
+  compares it with theirs byte for byte.
+
+  Generic over the bound N of the byte string it takes (docs/adr/0166,
+  docs/adr/0192, D5): an import names N with <sce:bound-arg name="N"/>, the
+  parameter takes only a byte string of at most N bytes, and the text of N
+  bytes is 2 * N characters, the bound of the return. Every byte string the
+  parameter takes is written whole, so no text is cut and none is refused for
+  its length. The text of a 32-byte tag (sce:std/host/mac_result.scxml) is the
+  instance at N = 32, 64 characters.
+
+  The text is built forward in a text buffer of the return's bound
+  (docs/adr/0184, D3). Every index is proved inside the byte string and every
+  character appended is proved a Unicode scalar value (48 to 102), so the
+  document declares no failure of its own.
+
+  Vectors of RFC 4648 section 10, in lower case: "" -> "" · "f" -> "66" ·
+  "fo" -> "666f" · "foo" -> "666f6f" · "foob" -> "666f6f62" ·
+  "fooba" -> "666f6f6261" · "foobar" -> "666f6f626172".
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="hex" version="1.0">
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="data" type="bytes[$N]"/>
+    <sce:return type="string[2 * $N]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="string[2 * $N]"/>
+    <sce:var name="n" type="uint32" init="len(data)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n">
+      <sce:var name="b" type="uint32" init="data[i]"/>
+      <!-- The high four bits, then the low four, each as its digit: 0-9 for
+           0-9, a-f for 10-15. -->
+      <sce:var name="k" type="uint32" init="0"/>
+      <sce:while cond="k &lt; 2">
+        <sce:var name="v" type="uint32" init="(b &gt;&gt; (4 - 4 * k)) &amp; 15"/>
+        <sce:var name="c" type="uint32" init="v &lt; 10 ? 48 + v : 87 + v"/>
+        <sce:append target="out" expr="c"/>
+        <sce:assign target="k" expr="k + 1"/>
+      </sce:while>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
