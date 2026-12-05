@@ -461,6 +461,18 @@ FORMAL_SEEN_MODELS=(
     "HistoryChainBelowDomain docs/formal/documents/history_chain_below_domain.scxml 1 1 e f g"
 )
 
+# The models of the `sce-static` fixtures every lane runs (docs/adr/0156, D17),
+# written as the documents above are, with the events their scenarios give
+# from outside: each lane's run of a scenario, each step's data with it, is
+# judged by docs/formal/traces.json. Two events from outside may wait on the
+# external queue at once (MaxOutside 2 in their configurations), and each
+# raises at most one error.execution a macrostep and sends nothing delayed.
+FORMAL_STATIC_MODELS=(
+    "StaticOverflow sce-build/tests/fixtures/static_datamodel/static_overflow.scxml 2 1 up probe"
+    "StaticWrappingCounter sce-build/tests/fixtures/static_datamodel/static_wrapping_counter.scxml 2 1 tick burn probe"
+    "StaticHostCall sce-build/tests/fixtures/static_datamodel/static_host_call.scxml 2 1 retry plan escalate unplan"
+)
+
 # The second encoding of one of them, the JANI model Storm reads, written by
 # `sce-codegen model --jani` from the same tables (docs/adr/0119, D2), in the
 # environment its configuration gives the module (nothing from outside, as
@@ -530,10 +542,10 @@ step_formal_models() {
             --w3c-verdict || return 1
     done
 
-    stage "Models of the documents whose runs are judged as seen from outside"
+    stage "Models of the documents whose runs take events from outside"
     local outside event
     local -a flags
-    for entry in "${FORMAL_SEEN_MODELS[@]}"; do
+    for entry in "${FORMAL_SEEN_MODELS[@]}" "${FORMAL_STATIC_MODELS[@]}"; do
         read -r module document queue_slots delayed_slots outside <<<"$entry"
         flags=()
         for event in $outside; do

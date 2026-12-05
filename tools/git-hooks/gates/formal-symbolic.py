@@ -25,7 +25,7 @@
     # One symbolic run a part when SCE_FORMAL_SYMBOLIC_SHARD names `k/N` with
     # as many parts as runs (`shard_runs` in sce-build/src/formal/models.rs over
     # `Units::Symbolic`, each run weighing one). A plan makes one unit per part
-    # (`shard_count`), read from the lane's six jobs.
+    # (`shard_count`), read from the lane's nine jobs.
     "shard_env": "SCE_FORMAL_SYMBOLIC_SHARD",
     # The manifest, the models and their configurations are docs/formal's; the
     # judge, its pins and the writer of Apalache's runs are sce-build's.
