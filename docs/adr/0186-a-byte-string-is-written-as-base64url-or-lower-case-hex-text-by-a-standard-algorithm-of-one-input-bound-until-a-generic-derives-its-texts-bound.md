@@ -29,8 +29,8 @@ Read from the tree on 2026-12-03:
 - **An algorithm can build such a text.** Since ADR 0184 D3 a `string[M]` local with no `init` is a text buffer
   filled by `<sce:append>` of a code point, and an algorithm reads its `bytes` parameter by `len` and an index; on
   Rust a statechart lends its `bytes[N]` variable (D2) and takes the returned text into a `string[N]` variable
-  that holds at least the return's bound (D1). Only Rust builds a text in a buffer
-  (`ALGORITHM_TEXT_BUFFER_BACKENDS`); every other lane refuses such an algorithm by name.
+  that holds at least the return's bound (D1). Every lane builds a text in a buffer
+  (`ALGORITHM_TEXT_BUFFER_BACKENDS`, ADR 0184 D3), and so does the Interpreter.
 - **No bound is derived from another.** A parameter is a view of its argument and states no bound (SCE_FORGE.md
   §4.12). A return states its bound as a number or as a named limit, which has one number in a build (ADR 0050).
   ADR 0166's bound parameter is written `[$N]` and nothing else: no expression of a bound parameter is a bound,
@@ -114,11 +114,11 @@ A consumer that needs one asks for D3's two steps, which are then the next work,
 
 ## Consequences
 
-- Rust alone generates the two documents, as it alone builds a text in a buffer; each other lane refuses them by
-  name, and so does the Interpreter. The numerical conformance harness schedules their cases on the lanes
-  `ALGORITHM_TEXT_BUFFER_BACKENDS` lists and leaves them out of every other lane's harness by that list
-  (`conformance::lang_supports_fixture`), as it does an algorithm's map by `ALGORITHM_MAP_BACKENDS`; the Interpreter
-  prints its refusal. A lane that joins the list is held to both documents the day it joins.
+- Rust alone generated the two documents when this was decided, as it alone built a text in a buffer, and each
+  other lane and the Interpreter refused them by name. Since ADR 0184 D3 landed on every lane and in the
+  Interpreter, all of them generate both and run their cases. The numerical conformance harness still schedules
+  the cases by `ALGORITHM_TEXT_BUFFER_BACKENDS` (`conformance::lang_supports_fixture`), as it does an algorithm's
+  map by `ALGORITHM_MAP_BACKENDS`, and that list now names every lane.
 - No decoder is written: a reader of the header compares texts, or decodes on its own side. A decoder is a later
   request, with its own refusal of a text outside the alphabet.
 

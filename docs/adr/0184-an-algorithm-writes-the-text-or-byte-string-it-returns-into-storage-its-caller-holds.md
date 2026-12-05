@@ -138,8 +138,24 @@ string is lent. The lanes that lend a text by value or by reference lend a byte 
   C11, a growth the take holds to `M` on the heap lanes), as a byte buffer's is; a character is appended whole or not
   at all (`SceString::try_push_char`). On Rust the buffer is D1's destination itself, `clear()` when the body
   begins, so the text is built where the caller holds it, and the return writes nothing more.
-- **Where it lowers.** Rust alone for now (`ALGORITHM_TEXT_BUFFER_BACKENDS`); every other lane and the Interpreter
-  refuse a text buffer by name (`generate/unsupported-feature`) until the lane joins.
+- **Where it lowers.** On every lane and in the Interpreter: `ALGORITHM_TEXT_BUFFER_BACKENDS` lists all seven lanes,
+  and none refuses a text buffer.
+  - Rust and C11 build the text in the caller's destination and hold each append to `M`, a character whole or not
+    at all. Rust's is D1's `SceString`; C11's is the `<symbol>_text_t` (`{ char text[M + 1]; size_t len; }`) it takes
+    behind a pointer of the buffer's name, terminated after every append, the function answering `bool` as a byte
+    string's destination does and a `may-fail` body recording its failure in the caller's.
+  - C++ (`std::string`), Go (`[]byte`), Kotlin (`SceByteBuf`), Python (`bytearray`) and Swift (`[UInt8]`) build it
+    in a buffer of the body's own, the one each builds a byte string in, which grows past `M` as that one does. The
+    bound is held where the returned text is taken, so on these lanes a text past it is the capacity failure of the
+    return's type, not of the append.
+  - The Interpreter holds the buffer as the string it builds and holds each append to `M` UTF-8 bytes, whole or not
+    at all (`SceStatic.appendText`).
+  - Each lane's runtime encodes a code point in one helper and checks it in another. A `may-fail` body's append fails
+    `out-of-range` for a code point that is no Unicode scalar value, with nothing appended. Any other body appends
+    U+FFFD for one, which the proof of its range says it never meets, as Rust's `REPLACEMENT_CHARACTER` does.
+  - Every lane replays the conformance cases of `algorithm_text_buffer` (`tests/forge/resources`) and of the two
+    standard documents of ADR 0186. A capacity failure of the append is held by the compiled Rust and C11 probes
+    alone, as the other lanes grow past the bound.
 - **Reading it back.** `len(out)` reads the bytes appended so far; the buffer is no text value and is compared,
   passed and indexed nowhere, as a byte buffer is not.
 - **The mirror.** A text appended to a byte buffer appends its UTF-8 bytes: the rule of the standard SHA-256's record,
@@ -192,5 +208,6 @@ Each a commit with its test.
    value check and its proof; every other lane refuses a text buffer by name. The mirror (a text appended to a
    byte buffer) is a step of its own, taken with the record that needs it.
 6. D1 to D3 on C11, then C++, Kotlin, Go, Python, Swift and the Interpreter, one lane a commit, each joining the
-   matrix, with a scenario every lane that joins replays.
+   matrix, with a scenario every lane that joins replays. D3 is built on every lane and in the Interpreter, one
+   commit each, with the conformance fixture `algorithm_text_buffer` every lane replays.
 7. Documents: SCE_FORGE.md §4.12 and docs/SCE_ACCEPTED_SUBSET.md §2.15, in the commit of each step they describe.
