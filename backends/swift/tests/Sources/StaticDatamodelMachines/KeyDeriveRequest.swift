@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: abf62adbff4612069c564c4172d3f04bd3b5b39dac8829c81858adadd0e9bf08
+// source-hash: 2b501f17b546cf1d01b8233e8140892b1f710cd36fab785ef33e1abdbf475fbe
 // source: sce:std/host/key_derive_request.scxml
-// SCE-MAP: key_derive_request.scxml:13 :: _forge_body
+// SCE-MAP: key_derive_request.scxml:17 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="event-schema")
 // Runtime: none
@@ -14,14 +14,14 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_KeyDeriveRequest_abf62adbff461206 {}
+public enum SceDocumentDigest_KeyDeriveRequest_2b501f17b546cf1d {}
 
 /// The event this schema types and its revision, as a host names them. A caseless
 /// enum of the module, as an algorithm's is, so two schemas never share a constant.
 public enum KeyDeriveRequest {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xabf62adbff461206
+    public static let sceDocumentDigest: UInt64 = 0x2b501f17b546cf1d
 
     /// The event this schema types (`sce:event-name`).
     public static let eventName: String = "host.key.derive.request"
@@ -51,7 +51,7 @@ public enum KeyDeriveRequest {
 
     /// The payload as a JSON Schema (2020-12): one spelling of each value, every bound as this
     /// build resolved it, a text's in UTF-8 bytes in `x-sce-max-bytes`.
-    public static let jsonSchema: String = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:key_derive_request:1\",\"x-sce-source-hash\":\"abf62adbff4612069c564c4172d3f04bd3b5b39dac8829c81858adadd0e9bf08\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"secret\":{\"type\":\"string\",\"maxLength\":256,\"pattern\":\"^[\\\\u0000-\\\\u00ff]*$\"},\"input_key_id\":{\"type\":\"string\",\"maxLength\":64,\"x-sce-max-bytes\":64},\"salt\":{\"type\":\"string\",\"maxLength\":64,\"pattern\":\"^[\\\\u0000-\\\\u00ff]*$\"},\"info\":{\"type\":\"string\",\"maxLength\":256,\"pattern\":\"^[\\\\u0000-\\\\u00ff]*$\"}},\"required\":[\"secret\",\"input_key_id\",\"salt\",\"info\"],\"additionalProperties\":false}"
+    public static let jsonSchema: String = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:key_derive_request:1\",\"x-sce-source-hash\":\"2b501f17b546cf1d01b8233e8140892b1f710cd36fab785ef33e1abdbf475fbe\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"secret\":{\"type\":\"string\",\"maxLength\":256,\"pattern\":\"^[\\\\u0000-\\\\u00ff]*$\"},\"input_key_id\":{\"type\":\"string\",\"maxLength\":64,\"x-sce-max-bytes\":64},\"salt\":{\"type\":\"string\",\"maxLength\":64,\"pattern\":\"^[\\\\u0000-\\\\u00ff]*$\"},\"info\":{\"type\":\"string\",\"maxLength\":256,\"pattern\":\"^[\\\\u0000-\\\\u00ff]*$\"}},\"required\":[\"secret\",\"input_key_id\",\"salt\",\"info\"],\"additionalProperties\":false}"
 }
 
 /// The payload of the event: a struct of the schema's fields in the schema's order, built
