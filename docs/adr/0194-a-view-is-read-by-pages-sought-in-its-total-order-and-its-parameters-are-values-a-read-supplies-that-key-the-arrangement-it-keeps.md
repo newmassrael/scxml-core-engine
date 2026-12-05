@@ -120,14 +120,29 @@ A parameter stands in a top-level conjunct of a `<sce:where>`, in one of two for
 
 - **A lookup:** `col === $p` or `$p === col`, where `col` is a column of a relation in scope: a key, a row's field
   at any depth of records, or a field of the right side of a `left` join, which is of an optional type.
-- **A seek bound:** `col OP $p` or `$p OP col`, `OP` one of `<`, `<=`, `>` and `>=`, where `col` is carried
-  unchanged into the result's column that the result's order names first: a `<sce:field>` of a `<sce:select>`
-  whose expression is `col`, or of a `<sce:group>` whose `by` holds `col`.
+- **A seek bound:** `col OP $p` or `$p OP col`, `OP` one of `<`, `<=`, `>` and `>=`, where `col` is carried unchanged
+  into the result's *seek column*: a `<sce:field>` of a `<sce:select>` whose expression is `col`, or of a `<sce:group>`
+  whose `by` holds `col`. The seek column is the first column of the result's order that no lookup fixes, a column being
+  fixed by a lookup when its field's expression is that lookup's `col`. A lookup fixes its column's value within a
+  binding, so the order's columns before the seek column are constant there and the rows a seek bound keeps are one
+  range of the binding's order: with `<sce:order by="resource, at desc"/>`, the lookup `e.row.resource === $resource`
+  and the bound `e.row.at <= $until`, the seek column is `at`. It costs T3 nothing (D9): T3's range is taken within one
+  binding, where the fixed columns are constant.
+
+**Which equality a lookup means.** A lookup is ADR 0151 D2's equality, the one a join, a group and a key use: in a
+view, `===` is equality under D2's comparison (ADR 0151, "Decided while building" 4), and the reference evaluator's
+`===` is `compare` answering equal (`backends/rust/view-reference/src/expr.rs`, `value.rs`). On an optional
+column it agrees with the expression language: ADR 0055 makes equality total over an optional value, two absent values
+equal and an absent one equal to no present one, which is D2's order of the sum `none | some(T)` read as equality.
+So a lookup of the absent value (`null`, for a parameter of an optional type) selects exactly the rows whose column is
+absent, which are the rows the lifted plan keys by the absent value, and T3 holds at that value as at any other. A
+column of a record, optional or not, is compared by no `===` of the expression language (ADR 0055, step 9) and is
+refused there before this rule reads it.
 
 Each parameter stands in exactly one conjunct, and its type is its column's (`view/parameter-type-mismatch`
 otherwise): equality and order are those of ADR 0151 D2, of one type. A parameter anywhere else (under `||` or `!`, in
-an `on`, a field, an aggregate, an order, a nest, a `<sce:visible>`), in a second conjunct, compared to a column the
-result does not order by first, or in a conjunct of neither form, is refused (`view/parameter-not-keyed`), with the
+an `on`, a field, an aggregate, an order, a nest, a `<sce:visible>`), in a second conjunct, compared to a column
+that is not the seek column, or in a conjunct of neither form, is refused (`view/parameter-not-keyed`), with the
 conjunct and the reason. The reason for the rule: under it, the rows a read of any values can return are a contiguous
 part of one index the plan keeps (D5), so every read is a lookup and a seek and nothing is computed per read. A
 parameter in any other place makes the answer a computation over the tables for each value read, the ad hoc query
@@ -211,7 +226,8 @@ declares `at` and `id`; `EventPage` declares `rows`, `total` and `next`.
 - **Stable.** A row's seek key is a function of its own result row and of nothing else: not of its rank, of the rows
   around it, or of when it was put. So a *walk*, reads each of whose `after` is the `next` of the read before, is held
   to the rule of the seek method: across a walk the rows read are strictly ascending in the order, and every row that
-  is in `Q[a]` with the same values at every read of a walk that ends with `next` absent is read exactly once. A row
+  is in `Q[a]` with the same values, its seek key among them, at every read of a walk that ends with `next` absent is
+  read exactly once. A row
   that comes, goes or changes its seek key during the walk is read once or never, by where it stands when the page
   that covers its position is read; a row of a group is its group's, so an order by an aggregate moves a row when its
   group changes. D9's T4 proves it.
@@ -294,21 +310,42 @@ declares `at` and `id`; `EventPage` declares `rows`, `total` and `next`.
   in place (D3), sorts it, and cuts it after `after` (D4): it never builds the lifted plan. `sce-codegen view eval`
   takes the values of the parameters, `after` and `limit`, and prints the page and its deterministic CBOR bytes.
 - **T3, the lifted plan answers as the plan with the values in place**: for every plan with parameters the build can
-  make, every viewer and every value `a`, the part of the lifted plan's result keyed by `a`, within the seek bounds at
-  `a`, is `Q[a]`'s result. Proved in Verus over the specification functions of `backends/rust/formal-spec/view.rs`, by
-  induction on the plan, as T1 is: each operator the rule lets a parameter column pass commutes with the selection of
-  one value of it (Levy, Mumick and Sagiv 1994).
-- **T4, a walk reads each unmoved row once**: for every sequence of contents and every walk of reads of `limit` at
-  least 1 over them that ends with `next` absent, the rows read are strictly ascending in the order, and every row that
-  is in `Q[a]` with the same values in every content of the walk is read exactly once. Proved in Verus over the
-  specification's page function. It rests on the order being total: a plan whose order is not completed by its key
-  fails it.
+  make, every viewer and every value `a`, the absent value of an optional parameter included (D2), the part of the
+  lifted plan's result keyed by `a`, within the seek bounds at `a`, is `Q[a]`'s result. The seek bounds are taken within
+  one binding, where every order column a lookup fixes is constant (D2), so they are one range there. Proved in Verus
+  over the specification functions of `backends/rust/formal-spec/view.rs`, by induction on the plan, as T1 is: each
+  operator the rule lets a parameter column pass commutes with the selection of one value of it (Levy, Mumick and Sagiv
+  1994).
+- **T4, a walk reads each unmoved row once**: for every sequence of contents and every walk of reads of `limit` at least
+  1 over them that ends with `next` absent, the rows read are strictly ascending in the order, and every row that is in
+  `Q[a]` with the same values, its seek key among them, in every content of the walk is read exactly once. Proved in
+  Verus over the specification's page function. It rests on two facts. The order is total: a plan whose order is not
+  completed by its key fails it. And every read of a walk returns a row while a row follows its `after`, since it
+  returns `min(limit, bound)` rows and both are at least 1: `limit` by the statement, and a result's bound because every
+  bound a view can name is a positive whole number of 32 bits, written so (ADR 0086 §1, whose grammar reads `B ::=
+  <positive integer>`, refused otherwise as `validation/attribute-rule-violated`) or moved so (`sce-codegen --limit`
+  refuses 0, `sce-build/src/limits.rs`), and a view takes no bound parameter whose expression could evaluate to 0 (D1;
+  ADR 0192 D1). T4 takes `bound >= 1` from them, and a page needs no refusal of its own for it.
 - **T2 for the arrangement**: the runtime's ordered, counted index carries contracts that its seek, its rank and its
   maintenance compute the specification's, each proved as ADR 0151 D7's T2 proves an operator (ADR 0115 D13).
 - **The model** (ADR 0151 step 4): `sce-codegen model` translates a view with parameters as a TLA+ operator of their
   values, `Q[a]`, and its page as `Page(a, after, limit)`: the rows of `Q[a]` as a sequence sorted by ADR 0151 D2's
   comparison, those after `after`, cut. A machine that reads pages therefore has a model, and ADR 0115 D8's replay
-  holds every page a lane answers to it. `docs/formal/README.md` names T3 and T4 and what each takes as given.
+  holds every page a lane answers to it.
+- **The model's domains.** TLC explores finite sets, and a parameter of `string[36]` or `uint64` has none it can
+  enumerate, so the per-document model names each argument's domain as a constant of its configuration, which
+  `sce-codegen model` writes:
+  - a lookup parameter: the values the model's configuration gives its column, the finite set the model's rows draw
+    from, and one value of the column's type outside that set, whose binding is empty; for an optional column, the
+    absent value too;
+  - a seek bound parameter: each of those values with its predecessor and its successor in ADR 0151 D2's order, where
+    the type has them, so `<` and `<=` are each met at a row's value, below it and above it;
+  - `after`: absent, and the seek key of every row the configuration's rows can make;
+  - `limit`: 0, 1, the result's bound and one past it.
+
+  ADR 0115 D8's replay adds to these domains every value a scenario's reads name, so a page a lane answered is held to
+  `Page` at the very arguments it was asked with, and a value outside the configuration's domains is never one the
+  model has not explored. `docs/formal/README.md` names T3 and T4 and what each takes as given.
 - **The kit's cases** (ADR 0151 D11) gain reads: `tests/forge/conformance/gen_cases.py` writes random values, seek
   keys and limits beside its changes, and the independent model `view_model.py` gives the expected pages, walks across
   changes included.
@@ -338,7 +375,7 @@ not diagnostics.
 ## Not in scope
 
 A parameter in any place but D2's; a predicate, an operator or an order a client writes; a value of a parameter that
-is a set of values (`in`) or a pattern of a text; a range on a column the result does not order by first; an offset;
+is a set of values (`in`) or a pattern of a text; a range on a column other than the seek column (D2); an offset;
 type or bound parameters of a view (ADR 0166); a view that reads a view with parameters, and a subscription to one
 binding (D10); state kept for the bindings read alone, evicted and filled again on a miss (Noria's upqueries); one
 arrangement shared by two views that key the same rows alike; a page on a lane without an allocator, and every lane
@@ -415,9 +452,9 @@ Each was decided on acceptance, with its reason.
 1. **Values, not types.** A view's parameters are values a read supplies (D1); ADR 0166's type and bound parameters
    are not admitted, for the reason D1 gives, and `type-param/kind-not-parametric` stands.
 2. **Where a parameter may stand** is where an index answers it: equalities on the leading columns and one range on
-   the next (Selinger et al. 1979; Winand), so a lookup on any column and a seek bound on the first order column (D2).
-   The request named the lookup alone; a range of the first order column is what a list of a time range, newest first,
-   asks, and the same descent answers it.
+   the next (Selinger et al. 1979; Winand), so a lookup on any column and a seek bound on the first order column no
+   lookup fixes (D2). The request named the lookup alone; a range of that column is what a list of a time range, newest
+   first, asks, and the same descent answers it.
 3. **The open side of a range** is a view without that conjunct, or the greatest or least value of the column's type
    where it has one. An absent value of a seek parameter does not mean "no bound": ADR 0151 D2 orders an absent value,
    and a comparison with it has that meaning already.
@@ -430,6 +467,26 @@ Each was decided on acceptance, with its reason.
    the requests and replies that carry them name them.
 7. **The number.** ADR 0192 is landed and ADR 0193 is taken by another record on a branch of its own; this record is
    0194.
+
+## Amended on review
+
+A formal review of this record (2026-12-05) asked five things, each decided here by the textbook structure:
+
+1. **A lookup on an optional column** (D2, "Which equality a lookup means"): a lookup is ADR 0151 D2's equality, which
+   in a view is `===` and agrees with ADR 0055's total equality over an optional value, two absent values equal; so a
+   lookup of the absent value selects the rows the lifted plan keys by it, and T3 holds there. No refusal is needed.
+2. **A read returns a row while rows remain** (D9, T4): every bound a view can name is at least 1 (ADR 0086 §1,
+   `sce-codegen --limit`, and no bound parameter of a view), so `min(limit, bound)` is at least 1 for every read of a
+   walk, and T4 takes it from there. No refusal is needed.
+3. **The model's domains** (D9): each parameter's, `after`'s and `limit`'s domain is named in the per-document
+   configuration, and ADR 0115 D8's replay adds the values a scenario reads.
+4. **The seek column** (D2): a seek bound is on the first order column no lookup fixes, since a lookup fixes its own
+   column within a binding; T3's range is taken within a binding, so it costs T3 nothing.
+5. **T4's wording** (D4, D9): a row read exactly once is one whose values, its seek key among them, are the same in
+   every content of the walk.
+
+D11's codes are unchanged: points 1 and 2 are answered by what the language already holds, and points 3 to 5 refuse
+nothing new.
 
 ## Sources
 

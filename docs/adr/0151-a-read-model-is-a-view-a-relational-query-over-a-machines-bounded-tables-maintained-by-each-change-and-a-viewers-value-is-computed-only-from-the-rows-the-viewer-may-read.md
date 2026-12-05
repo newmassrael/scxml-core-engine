@@ -12,12 +12,12 @@
   agree wherever a document numbers its values in the order it declares them, and the number orders an open enum's
   values that no variant declares too, so keys, views and graphs share one order.
 - Amended by: ADR 0194 (2026-12-05, accepted, not yet built): a view may declare value parameters, each a lookup of a
-  column or a seek bound of its first order column (D1), and a page (`<sce:page>`): a read is a seek after a key of
-  the result's total order, at most the result's bound, and the view's value is its first page (D2); a view does not
-  read one with parameters (D3); the state of a view with a page is an arrangement keyed by the viewer, the
-  parameters' columns and the seek key, read by a descent (D4, D8); T3 and T4 join T1 and T2 (D7); a page is read by
-  `.page` or `view_<name>`, and a request is answered with it by the document or, under `readable:`, by the host
-  (D9); the reference evaluator answers a page (D11); eight codes join D12's.
+  column or a seek bound of the first order column no lookup fixes (D1), and a page (`<sce:page>`): a read is a seek
+  after a key of the result's total order, at most the result's bound, and the view's value is its first page (D2); a
+  view does not read one with parameters (D3); the state of a view with a page is an arrangement keyed by the viewer,
+  the parameters' columns and the seek key, read by a descent (D4, D8); T3 and T4 join T1 and T2 (D7); a page is read by
+  `.page` or `view_<name>`, and a request is answered with it by the document or, under `readable:`, by the host (D9);
+  the reference evaluator answers a page (D11); eight codes join D12's.
 - Landed: steps 1 and 2 of "Order of work". Step 3 (the reference evaluator, T1 in Verus, `view eval` and the
   generated cases) is built and judged where it lands; "Decided while building" records what it decided.
 - Amended 2026-11-29 (ADR 0156 D17, accepted with its review's amendments): D7's model per document, the
