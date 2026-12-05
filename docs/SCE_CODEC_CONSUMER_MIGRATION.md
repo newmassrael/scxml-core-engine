@@ -5443,12 +5443,25 @@ C11 and Rust of a machine that holds a map compile against the new runtime uncha
   `oldest-wins` evicted its lowest occupied slot and now evicts the entry inserted longest ago and still held, on
   every backend: into two slots, the fourth insert kept the second entry and evicted the third, and now keeps the
   third and evicts the second. A consumer that relied on the old order sees the other entry evicted; the operations
-  and their signatures do not change, and a collection under `reject` or `diagnostic-event` is unchanged. C11:
-  under `oldest-wins` `<name>_t` gains `order_link[<NAME>_CAPACITY]` (`sce_insertion_link_t`, 8 bytes a slot)
-  and `order` (`sce_insertion_order_t`) at its end and its header includes `<sce/insertion_order.h>` of the C
-  runtime; zeroed storage is still an empty table, so a table in static storage needs no init. Rust: the table holds
+  and their signatures do not change. C11: under `ordering="insertion"`, the default, whatever the overflow policy,
+  `<name>_t` gains `order_link[<NAME>_CAPACITY]` (`sce_insertion_link_t`, 8 bytes a slot) and `order`
+  (`sce_insertion_order_t`) at its end and its header includes `<sce/insertion_order.h>` of the C runtime; zeroed
+  storage is still an empty table, so a table in static storage needs no init. Rust: the table holds
   `::sce_forge_runtime::portable::InsertionOrder<CAPACITY>`, two `u32` a slot. The other backends hold two links
   a slot privately. The committed Swift static-datamodel tree is generated again, and gains `BcWindowTable`.
+- **A collection is walked in the order its entries were inserted in** (ADR 0154 as accepted, item 7). Under
+  `ordering="insertion"`, the default, every backend's iteration (Rust `iter`, C++ `begin`/`end`, C11
+  `<name>_foreach`, Go `ForEach`, Kotlin `iterator`, Python `__iter__`, Swift `makeIterator`) and an algorithm's
+  `<sce:foreach>` over the collection visit its entries oldest first, whatever its overflow policy, where they
+  visited its occupied slots in slot order: after inserts a, b and c, a remove of a and an insert of d into a's
+  slot, they visited d, b, c and now visit b, c, d. A consumer that read the slot order sees the insertion order.
+  Under `sorted-by(index-by)` the walk stays the order of the slots, and the collection keeps no list. Each
+  collection names its walk: Rust `first_slot`, `next_slot` and `walk`; C++ `first_slot` and `next_slot`
+  (`std::optional<std::uint32_t>`); C11 `<name>_first_slot` and `<name>_next_slot`, `<NAME>_CAPACITY` naming no
+  slot; Go `FirstSlot` and `NextSlot`, each with an ok flag; Kotlin `firstSlot`, `nextSlot` and `walk`; Python
+  `first_slot`, `next_slot` and `walk`; Swift `firstSlot()`, `nextSlot(after:)` and `walk()`. An algorithm's
+  loop over a collection is generated as that walk, so the committed Swift `AlgorithmBcIterMinimal` is generated
+  again. The runtimes add `InsertionOrder::after` (Rust) and `sce_insertion_order_after` (C11).
 - **The saved link table.** When ADR 0111's link table lands, its saved form writes each entry's generation as the 64
   bits of `SlotIndex`, as a 64-bit integer is saved, and a restore that would advance an entry to the retired
   generation restores it retired. No saved form written before this landing holds one.

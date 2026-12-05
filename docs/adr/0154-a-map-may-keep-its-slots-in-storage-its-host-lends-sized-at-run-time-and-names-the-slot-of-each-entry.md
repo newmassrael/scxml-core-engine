@@ -323,23 +323,38 @@ Accepted by the owner's delegation to the main session, under the standing rule.
    reading of each backend's eviction found that all seven took the lowest occupied slot for the oldest entry. That
    holds only until the first eviction or the first remove: into two slots, the third insert evicts the first and
    takes slot 0, and the fourth then evicted slot 0 again, the third, keeping the second; an entry put in a slot a
-   remove freed was evicted before the older entry beside it. A collection meant to keep its newest entries lost them.
-   A collection under `oldest-wins` now keeps its entries' insertion order as an intrusive doubly linked list over
-   its slots: each slot holds the slot filled just before it and the one filled just after it, and the collection
-   holds the head, the oldest, and the tail, the newest. An insert links its slot at the tail and a remove or an
-   eviction unlinks its slot, each in O(1), and an overflow evicts the head. No time stamp or counter orders the
-   slots, so nothing wraps, and a retired slot is never filled, so it is never linked and the head is never one. A
-   link that names no slot is a sentinel: `u32::MAX`, the number no slot has, in Rust and C++, and -1 where the
-   language indexes by a signed integer (Kotlin, Python, Swift); C11 and Go hold a slot's number plus one and 0 for
-   none, so a table in zeroed storage is an empty order as it is an empty table. The rule is written once in each
-   runtime, `sce_portable_bytes::InsertionOrder<N>` (`insertion_order.rs`, reached as
+   remove freed was evicted before the older entry beside it. A collection meant to keep its newest entries lost
+   them. A collection under `ordering="insertion"` now keeps its entries' insertion order as an intrusive doubly
+   linked list over its slots: each slot holds the slot filled just before it and the one filled just after it, and
+   the collection holds the head, the oldest, and the tail, the newest. An insert links its slot at the tail and a
+   remove or an eviction unlinks its slot, each in O(1), and an overflow evicts the head. No time stamp or counter
+   orders the slots, so nothing wraps, and a retired slot is never filled, so it is never linked and the head is
+   never one. A link that names no slot is a sentinel: `u32::MAX`, the number no slot has, in Rust and C++, and -1
+   where the language indexes by a signed integer (Kotlin, Python, Swift); C11 and Go hold a slot's number plus one
+   and 0 for none, so a table in zeroed storage is an empty order as it is an empty table. The rule is written once
+   in each runtime, `sce_portable_bytes::InsertionOrder<N>` (`insertion_order.rs`, reached as
    `::sce_forge_runtime::portable::InsertionOrder`) and `sce_insertion_order_t` with `sce_insertion_link_t` in
-   `sce/insertion_order.h` of the C runtime, and once in each other backend's template, as two private helpers
-   beside the slot helpers. The operations and their signatures do not change. Every backend runs the case that
-   caught it: four inserts into two slots leave the third and the fourth, an overflow after a remove evicts the
-   oldest entry still held, and over three slots a remove in the middle leaves the others in their order (the C11,
-   C++, Go, Kotlin and Python drivers of `an_oldest_wins_collection_evicts_its_oldest_entry`, the Rust probe crate
-   of `c6_bounded_collection_rust_emit`, and Swift's `BoundedCollectionUnitTests` over `BcRecentTable` and
-   the three-slot `BcWindowTable`). Iteration is not changed by this item: it walks the occupied slots in slot
-   order, which is not the order of insertion once a freed slot is taken again, and whether `ordering="insertion"`
-   asks for iteration in insertion order is a question this item leaves open.
+   `sce/insertion_order.h` of the C runtime, and once in each other backend's template, as two private helpers beside
+   the slot helpers. The operations and their signatures do not change. Every backend runs the case that caught it:
+   four inserts into two slots leave the third and the fourth, an overflow after a remove evicts the oldest entry
+   still held, and over three slots a remove in the middle leaves the others in their order (the C11, C++, Go, Kotlin
+   and Python drivers of `a_collection_keeps_the_order_its_entries_were_inserted_in`, the Rust probe crate of
+   `c6_bounded_collection_rust_emit`, and Swift's `BoundedCollectionUnitTests` over `BcRecentTable` and the
+   three-slot `BcWindowTable`). Decided, by what the document declares: under `ordering="insertion"` a collection is
+   walked in the order its entries were inserted in, whatever its overflow policy. Iteration had walked the occupied
+   slots in slot order, which is not the order of insertion once a freed slot is taken again: after inserts a, b and
+   c, a remove of a and an insert of d into a's slot, it visited d, b, c. So the list above is kept whenever the
+   ordering is `insertion`, the default, and not only under `oldest-wins`; the walk goes from its head to its tail,
+   and an entry in a slot taken again comes where it was inserted: b, c, d. Under any other ordering the walk stays
+   the order of the slots and the collection keeps no list. Each collection states the rule once, as its first slot
+   and the slot after a slot (`first_slot`/`next_slot` in Rust, C++ and Python, with `walk` in Rust and Python;
+   `firstSlot`/`nextSlot` and `walk` in Kotlin and Swift; `FirstSlot`/`NextSlot` in Go;
+   `<name>_first_slot`/`<name>_next_slot` in C11, the capacity naming no slot), and its iteration (`iter`,
+   `begin`/`end`, `ForEach`, `_foreach`, `__iter__`, `iterator`, `makeIterator`) and an algorithm's `<sce:foreach>`
+   over it both follow that walk, so the two cannot disagree; the runtimes add `InsertionOrder::after` and
+   `sce_insertion_order_after` for the step. Every backend runs the case that catches it: inserts a, b, c, a remove
+   of a and an insert of d into a's slot, and the walk is b, c, d (the `walks_its_entries_in_insertion_order` drivers
+   beside the eviction ones, the Rust probe's `an_entry_in_a_reused_slot_is_walked_where_it_was_inserted`, and
+   Swift's `testIterationWalksTheEntriesInTheOrderTheyWereInserted`, which had asserted the slot order). A C11
+   collection under `ordering="insertion"` and `reject` or `diagnostic-event` holds the links too: its struct grows
+   by its links and its order.
