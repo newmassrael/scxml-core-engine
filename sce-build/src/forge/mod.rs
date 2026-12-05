@@ -36,6 +36,7 @@ pub mod cross_doc_registry;
 pub mod cross_kind_check;
 pub mod cycle_check;
 pub mod cycle_expand;
+pub mod data_independence;
 pub mod decimal_lanes;
 pub mod decimal_result;
 pub mod declared_names;

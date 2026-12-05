@@ -257,7 +257,7 @@ fn requirement(needs: &[TypeClass], basis: &str) -> String {
 /// An operation on a value of a parameter's type (docs/adr/0166, D2, the
 /// column "Grants").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Operation {
+pub(crate) enum Operation {
     /// `===` and `!==`.
     Equality,
     /// The arithmetic, the comparisons of order and the bit operations of a
@@ -282,6 +282,33 @@ impl Operation {
             Self::Ungranted => None,
         }
     }
+}
+
+/// Which type parameters' values a walk of an algorithm's body follows
+/// ([`Generic::reach`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Followed {
+    /// Those of no numeric class: the check once judges a numeric parameter's
+    /// values at each member of its class instead (docs/adr/0166, D4).
+    NonNumeric,
+    /// Every type parameter's: the condition of data independence counts
+    /// every operation on a value (D7).
+    Every,
+}
+
+/// One operation that reaches a value of a type parameter, where it is
+/// written ([`Generic::reach`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Reached<'a, 'input> {
+    /// The element that writes it.
+    pub(crate) node: roxmltree::Node<'a, 'input>,
+    /// The attribute's text that writes it.
+    pub(crate) text: String,
+    /// The operation, as a refusal names it.
+    pub(crate) what: String,
+    pub(crate) operation: Operation,
+    /// The type parameter whose value it reaches.
+    pub(crate) parameter: String,
 }
 
 /// Whether the classes `held` grant `operation` (docs/adr/0166, D2): equality
@@ -722,7 +749,7 @@ pub(crate) fn check(
 /// Where a type is written in a document of one of the four kinds, as the
 /// table of rules tells its positions apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Slot {
+pub(crate) enum Slot {
     /// A field of an event schema, or a union's tag.
     Field,
     /// An entry of a CBOR codec.
@@ -739,7 +766,7 @@ enum Slot {
 /// The slot the type attribute of `node`, in a document of `kind`, writes, or
 /// `None` for an element whose type is no position of the document: an
 /// import's argument is the imported generic's.
-fn slot_of(kind: ForgeKind, node: &roxmltree::Node, sce_element: bool) -> Option<Slot> {
+pub(crate) fn slot_of(kind: ForgeKind, node: &roxmltree::Node, sce_element: bool) -> Option<Slot> {
     let local = node.tag_name().name();
     match kind {
         ForgeKind::EventSchema | ForgeKind::Union if local == "data" => Some(Slot::Field),
@@ -761,9 +788,62 @@ fn slot_of(kind: ForgeKind, node: &roxmltree::Node, sce_element: bool) -> Option
 
 /// Whether `attr`, on an element (an `sce:` one where `sce_element`), writes a
 /// type: the reading `crate::forge::type_param::hold_uses` makes of it.
-fn holds_a_type(attr: &roxmltree::Attribute, sce_element: bool) -> bool {
+pub(crate) fn holds_a_type(attr: &roxmltree::Attribute, sce_element: bool) -> bool {
     attr.name() == "type"
         && (attr.namespace() == Some(SCE_NAMESPACE) || (sce_element && attr.namespace().is_none()))
+}
+
+/// Each type parameter `ty`, written in `slot`, holds, with each site of the
+/// table of rules it stands at, in the order the check once meets them: the
+/// site of the constructor it stands in, then the site its slot puts a type at
+/// its depth (docs/adr/0166, D4). What the check once holds to the rules, and
+/// where the condition of data independence finds a parameter a map or a set
+/// tells apart by equality (D7, [`crate::forge::data_independence`]).
+pub(crate) fn sites(ty: &WrittenType, slot: Slot) -> Vec<(&str, Site)> {
+    fn at<'t>(
+        ty: &'t WrittenType,
+        slot: Slot,
+        depth: usize,
+        from: Option<Site>,
+        found: &mut Vec<(&'t str, Site)>,
+    ) {
+        let algorithm_slot = matches!(slot, Slot::Param | Slot::Return { .. } | Slot::Local);
+        match ty {
+            TypeOf::Param { name } => {
+                let at_slot = match (slot, depth) {
+                    (Slot::Field, _) => Some(Site::SchemaField),
+                    (Slot::Entry, _) => Some(Site::CborEntry),
+                    (Slot::Return { total: true }, 0) => Some(Site::TotalReturn),
+                    (Slot::Local, 0) => Some(Site::WholeLocal),
+                    (Slot::Param | Slot::Return { .. }, 0) => None,
+                    (Slot::Param | Slot::Return { .. } | Slot::Local, _) => Some(Site::Nested),
+                };
+                for site in from.into_iter().chain(at_slot) {
+                    found.push((name.as_str(), site));
+                }
+            }
+            TypeOf::Optional { elem } => at(elem, slot, depth + 1, Some(Site::Optional), found),
+            TypeOf::List { elem, .. } => {
+                let from = algorithm_slot.then_some(Site::ListElement);
+                at(elem, slot, depth + 1, from, found);
+            }
+            TypeOf::Map { key, value, .. } => {
+                at(key, slot, depth + 1, Some(Site::Key), found);
+                at(value, slot, depth + 1, None, found);
+            }
+            TypeOf::Set { key, .. } => at(key, slot, depth + 1, Some(Site::Key), found),
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::Decimal(_)
+            | TypeOf::Inductive { .. } => {}
+        }
+    }
+    let mut found = Vec::new();
+    at(ty, slot, 0, None, &mut found);
+    found
 }
 
 /// Each `_x.types.$<name>.<read>` `text` writes, as the name and the read.
@@ -783,11 +863,26 @@ fn type_reads(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// The `sce:` elements of the body of the algorithm `root`, `<sce:body>`
+/// among them, in document order.
+fn body_elements<'a, 'input>(
+    root: &roxmltree::Node<'a, 'input>,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
+    root.descendants().filter(|node| {
+        node.is_element()
+            && node.tag_name().namespace() == Some(SCE_NAMESPACE)
+            && node.ancestors().any(|ancestor| {
+                ancestor.tag_name().namespace() == Some(SCE_NAMESPACE)
+                    && ancestor.tag_name().name() == "body"
+            })
+    })
+}
+
 /// What the expressions of an algorithm's body are typed in, as far as a
 /// parameter's values go: each name's declared type, each algorithm
 /// parameter's return, and the names called with arguments that are moved.
 #[derive(Default)]
-struct Scope {
+pub(crate) struct Scope {
     /// Each parameter, local and loop item by name, with its declared type.
     names: BTreeMap<String, WrittenType>,
     /// Each algorithm parameter by name, with its return.
@@ -804,7 +899,7 @@ struct Scope {
 
 impl Scope {
     /// The scope of the algorithm `root`, declaring `parameters`.
-    fn of(root: &roxmltree::Node, parameters: &Parameters) -> Self {
+    pub(crate) fn of(root: &roxmltree::Node, parameters: &Parameters) -> Self {
         let mut scope = Self::default();
         let sce = |node: &roxmltree::Node, local: &str| {
             node.tag_name().namespace() == Some(SCE_NAMESPACE) && node.tag_name().name() == local
@@ -868,14 +963,14 @@ impl Scope {
 
 /// A generic document's parameters, with the classes each type parameter
 /// holds, as the check once reads them.
-struct Generic<'p> {
+pub(crate) struct Generic<'p> {
     parameters: &'p Parameters,
     held: BTreeMap<&'p str, BTreeSet<TypeClass>>,
     doc: &'p str,
 }
 
 impl<'p> Generic<'p> {
-    fn new(parameters: &'p Parameters, doc: &'p str) -> Self {
+    pub(crate) fn new(parameters: &'p Parameters, doc: &'p str) -> Self {
         let held = parameters
             .types
             .iter()
@@ -1022,7 +1117,7 @@ impl<'p> Generic<'p> {
                     continue;
                 };
                 let place = format!("<{local}> type=\"{}\"", attr.value());
-                self.walk(&node, &place, &ty, slot, 0, None)?;
+                self.walk(&node, &place, &ty, slot)?;
                 if slot == Slot::Entry && entry_parameter.is_none() {
                     if let Some(name) = ty.type_params().first() {
                         entry_parameter = Some((node, name.to_string()));
@@ -1052,64 +1147,24 @@ impl<'p> Generic<'p> {
     }
 
     /// `ty`, written at `place` on `node` in `slot`, held at each parameter it
-    /// holds to the rule of the constructor it stands in (`from`) and to the
-    /// rule of its slot at its `depth`.
+    /// holds to the rule of each site it stands at ([`sites`]).
     fn walk(
         &self,
         node: &roxmltree::Node,
         place: &str,
         ty: &WrittenType,
         slot: Slot,
-        depth: usize,
-        from: Option<Site>,
     ) -> Result<(), Located<ForgeError>> {
-        let algorithm_slot = matches!(slot, Slot::Param | Slot::Return { .. } | Slot::Local);
-        match ty {
-            TypeOf::Param { name } => {
-                let Some(held) = self.held(name) else {
-                    return Ok(());
-                };
-                let at_slot = match (slot, depth) {
-                    (Slot::Field, _) => Some(Site::SchemaField),
-                    (Slot::Entry, _) => Some(Site::CborEntry),
-                    (Slot::Return { total: true }, 0) => Some(Site::TotalReturn),
-                    (Slot::Local, 0) => Some(Site::WholeLocal),
-                    (Slot::Param | Slot::Return { .. }, 0) => None,
-                    (Slot::Param | Slot::Return { .. } | Slot::Local, _) => Some(Site::Nested),
-                };
-                for site in from.into_iter().chain(at_slot) {
-                    if let Some(rule) = unmet(site, held) {
-                        return Err(located(
-                            node,
-                            self.doc,
-                            self.class_not_held(place.to_string(), rule, name),
-                        ));
-                    }
-                }
-                Ok(())
+        for (name, site) in sites(ty, slot) {
+            if let Some(rule) = self.held(name).and_then(|held| unmet(site, held)) {
+                return Err(located(
+                    node,
+                    self.doc,
+                    self.class_not_held(place.to_string(), rule, name),
+                ));
             }
-            TypeOf::Optional { elem } => {
-                self.walk(node, place, elem, slot, depth + 1, Some(Site::Optional))
-            }
-            TypeOf::List { elem, .. } => {
-                let from = algorithm_slot.then_some(Site::ListElement);
-                self.walk(node, place, elem, slot, depth + 1, from)
-            }
-            TypeOf::Map { key, value, .. } => {
-                self.walk(node, place, key, slot, depth + 1, Some(Site::Key))?;
-                self.walk(node, place, value, slot, depth + 1, None)
-            }
-            TypeOf::Set { key, .. } => {
-                self.walk(node, place, key, slot, depth + 1, Some(Site::Key))
-            }
-            TypeOf::Scalar(_)
-            | TypeOf::Text { .. }
-            | TypeOf::Bytes { .. }
-            | TypeOf::Record { .. }
-            | TypeOf::Union { .. }
-            | TypeOf::Decimal(_)
-            | TypeOf::Inductive { .. } => Ok(()),
         }
+        Ok(())
     }
 
     /// Each lesser count `J` of a `[J..$N]` held to `J <= min` (docs/adr/0166,
@@ -1250,6 +1305,51 @@ impl<'p> Generic<'p> {
     /// (docs/adr/0166, D2 and D4), and a value of a parameter declared `$T`
     /// returned where a value of `$T` is.
     fn operations(&self, root: &roxmltree::Node) -> Result<(), Located<ForgeError>> {
+        let scope = Scope::of(root, self.parameters);
+        for reached in self.reach(root, &scope, Followed::NonNumeric) {
+            if self
+                .held(&reached.parameter)
+                .is_some_and(|held| !grants(reached.operation, held))
+            {
+                return Err(self.operation_refused(
+                    &reached.node,
+                    &reached.text,
+                    reached.what,
+                    reached.operation,
+                    &reached.parameter,
+                ));
+            }
+        }
+        for node in body_elements(root) {
+            if node.tag_name().name() != "return" {
+                continue;
+            }
+            let Some(text) = node.attribute("expr") else {
+                continue;
+            };
+            let Ok(tree) = parse_to_ast(text.trim()) else {
+                continue;
+            };
+            self.view_returned(&scope, &node, text, &tree)?;
+        }
+        Ok(())
+    }
+
+    /// Every operation on a value of a type parameter `followed` follows in
+    /// the body of the algorithm `root` (whose names `scope` types), and
+    /// every read of `_x.types.$W.bits`, `.min` and `.max` anywhere in it,
+    /// each where it is written: the reads first, then the body's operations,
+    /// each in document order. What the check once holds to the classes
+    /// (docs/adr/0166, D4), and what the condition of data independence is
+    /// computed from (D7, [`crate::forge::data_independence`]): one walk, so
+    /// the two read the same operations.
+    pub(crate) fn reach<'a, 'input>(
+        &self,
+        root: &roxmltree::Node<'a, 'input>,
+        scope: &Scope,
+        followed: Followed,
+    ) -> Vec<Reached<'a, 'input>> {
+        let mut reached = Vec::new();
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             for attr in node.attributes() {
                 for (name, read) in type_reads(attr.value()) {
@@ -1258,40 +1358,29 @@ impl<'p> Generic<'p> {
                         "min" | "max" => Operation::Extremes,
                         _ => continue,
                     };
-                    if self.held(name).is_some_and(|held| !grants(operation, held)) {
-                        return Err(self.operation_refused(
-                            &node,
-                            attr.value(),
-                            format!("`_x.types.${name}.{read}`"),
+                    if self.held(name).is_some() {
+                        reached.push(Reached {
+                            node,
+                            text: attr.value().to_string(),
+                            what: format!("`_x.types.${name}.{read}`"),
                             operation,
-                            name,
-                        ));
+                            parameter: name.to_string(),
+                        });
                     }
                 }
             }
         }
-        let scope = Scope::of(root, self.parameters);
-        let in_body = |node: &roxmltree::Node| {
-            node.ancestors().any(|ancestor| {
-                ancestor.tag_name().namespace() == Some(SCE_NAMESPACE)
-                    && ancestor.tag_name().name() == "body"
-            })
-        };
-        for node in root.descendants().filter(roxmltree::Node::is_element) {
-            if node.tag_name().namespace() != Some(SCE_NAMESPACE) || !in_body(&node) {
-                continue;
-            }
-            let local = node.tag_name().name();
-            if local == "foreach" {
+        for node in body_elements(root) {
+            if node.tag_name().name() == "foreach" {
                 if let Some(list) = node.attribute("in") {
-                    if let Some(name) = self.value_named(&scope, list.trim()) {
-                        return Err(self.operation_refused(
-                            &node,
-                            list,
-                            "a <sce:foreach> over it".to_string(),
-                            Operation::Ungranted,
-                            &name,
-                        ));
+                    if let Some(name) = self.value_named(scope, list.trim(), followed) {
+                        reached.push(Reached {
+                            node,
+                            text: list.to_string(),
+                            what: "a <sce:foreach> over it".to_string(),
+                            operation: Operation::Ungranted,
+                            parameter: name,
+                        });
                     }
                 }
             }
@@ -1303,39 +1392,44 @@ impl<'p> Generic<'p> {
                     continue;
                 };
                 if attr == "cond" {
-                    if let Some(name) = self.value_of(&scope, &tree) {
-                        return Err(self.operation_refused(
-                            &node,
-                            text,
-                            "a condition".to_string(),
-                            Operation::Ungranted,
-                            &name,
-                        ));
+                    if let Some(name) = self.value_of(scope, &tree, followed) {
+                        reached.push(Reached {
+                            node,
+                            text: text.to_string(),
+                            what: "a condition".to_string(),
+                            operation: Operation::Ungranted,
+                            parameter: name,
+                        });
                     }
                 }
-                if local == "return" && attr == "expr" {
-                    self.view_returned(&scope, &node, text, &tree)?;
-                }
-                self.expression(&scope, &node, text, &tree)?;
+                self.expression(scope, followed, node, text, &tree, &mut reached);
             }
         }
-        Ok(())
+        reached
     }
 
-    /// The type parameter of no numeric class the name `name` holds a value
-    /// of, if it holds one.
-    fn value_named(&self, scope: &Scope, name: &str) -> Option<String> {
+    /// Whether a walk that follows `followed` follows the values of the type
+    /// parameter `name`.
+    fn follows(&self, followed: Followed, name: &str) -> bool {
+        match followed {
+            Followed::NonNumeric => !self.numeric(name),
+            Followed::Every => true,
+        }
+    }
+
+    /// The type parameter `followed` follows that the name `name` holds a
+    /// value of, if it holds one.
+    fn value_named(&self, scope: &Scope, name: &str, followed: Followed) -> Option<String> {
         match scope.names.get(name)? {
-            TypeOf::Param { name } if !self.numeric(name) => Some(name.clone()),
+            TypeOf::Param { name } if self.follows(followed, name) => Some(name.clone()),
             _ => None,
         }
     }
 
-    /// The type parameter of no numeric class `tree` is a value of, if it is
-    /// one: a name declared `$T`, an element of a list of `$T`, or a call of an
-    /// algorithm parameter that returns `$T`. A numeric parameter's values are
-    /// judged at each member.
-    fn value_of(&self, scope: &Scope, tree: &TypedExpr) -> Option<String> {
+    /// The type parameter `followed` follows that `tree` is a value of, if
+    /// it is one: a name declared `$T`, an element of a list of `$T`, or a
+    /// call of an algorithm parameter that returns `$T`.
+    fn value_of(&self, scope: &Scope, tree: &TypedExpr, followed: Followed) -> Option<String> {
         let ty = match &tree.kind {
             ExprKind::Ident(name) => scope.names.get(name)?,
             ExprKind::Index { object, .. } => match &object.kind {
@@ -1352,30 +1446,33 @@ impl<'p> Generic<'p> {
                 ..
             } => {
                 return self
-                    .value_of(scope, consequent)
-                    .or_else(|| self.value_of(scope, alternate));
+                    .value_of(scope, consequent, followed)
+                    .or_else(|| self.value_of(scope, alternate, followed));
             }
             _ => return None,
         };
         match ty {
-            TypeOf::Param { name } if !self.numeric(name) => Some(name.clone()),
+            TypeOf::Param { name } if self.follows(followed, name) => Some(name.clone()),
             _ => None,
         }
     }
 
-    /// `tree`, written as `text` on `node`, held at each operation on a value of
-    /// a type parameter to what the parameter's classes grant.
-    fn expression(
+    /// Each operation of `tree`, written as `text` on `node`, on a value of a
+    /// type parameter `followed` follows, added to `reached` in the order
+    /// the tree is written.
+    fn expression<'a, 'input>(
         &self,
         scope: &Scope,
-        node: &roxmltree::Node,
+        followed: Followed,
+        node: roxmltree::Node<'a, 'input>,
         text: &str,
         tree: &TypedExpr,
-    ) -> Result<(), Located<ForgeError>> {
+        reached: &mut Vec<Reached<'a, 'input>>,
+    ) {
         let found: Option<(Operation, String, String)> = match &tree.kind {
             ExprKind::Binary { op, left, right } => self
-                .value_of(scope, left)
-                .or_else(|| self.value_of(scope, right))
+                .value_of(scope, left, followed)
+                .or_else(|| self.value_of(scope, right, followed))
                 .map(|name| {
                     let operation = match op {
                         BinOp::StrictEq | BinOp::StrictNeq => Operation::Equality,
@@ -1398,24 +1495,28 @@ impl<'p> Generic<'p> {
                     };
                     (operation, format!("`{}`", op.token()), name)
                 }),
-            ExprKind::Unary { op, operand } => self.value_of(scope, operand).map(|name| {
-                let (operation, token) = match op {
-                    UnaryOp::Not => (Operation::Ungranted, "!"),
-                    UnaryOp::Neg => (Operation::Arithmetic, "-"),
-                    UnaryOp::Pos => (Operation::Arithmetic, "+"),
-                    UnaryOp::BitNot => (Operation::Arithmetic, "~"),
-                };
-                (operation, format!("`{token}`"), name)
-            }),
-            ExprKind::Member { object, property } => self.value_of(scope, object).map(|name| {
-                (
-                    Operation::Ungranted,
-                    format!("a read of `.{property}`"),
-                    name,
-                )
-            }),
+            ExprKind::Unary { op, operand } => {
+                self.value_of(scope, operand, followed).map(|name| {
+                    let (operation, token) = match op {
+                        UnaryOp::Not => (Operation::Ungranted, "!"),
+                        UnaryOp::Neg => (Operation::Arithmetic, "-"),
+                        UnaryOp::Pos => (Operation::Arithmetic, "+"),
+                        UnaryOp::BitNot => (Operation::Arithmetic, "~"),
+                    };
+                    (operation, format!("`{token}`"), name)
+                })
+            }
+            ExprKind::Member { object, property } => {
+                self.value_of(scope, object, followed).map(|name| {
+                    (
+                        Operation::Ungranted,
+                        format!("a read of `.{property}`"),
+                        name,
+                    )
+                })
+            }
             ExprKind::Index { object, .. } => self
-                .value_of(scope, object)
+                .value_of(scope, object, followed)
                 .map(|name| (Operation::Ungranted, "an index".to_string(), name)),
             ExprKind::Call { callee, args, .. } => {
                 let (called, moved) = match &callee.kind {
@@ -1427,7 +1528,7 @@ impl<'p> Generic<'p> {
                     None
                 } else {
                     args.iter()
-                        .find_map(|arg| self.value_of(scope, arg))
+                        .find_map(|arg| self.value_of(scope, arg, followed))
                         .map(|name| {
                             (
                                 Operation::Ungranted,
@@ -1439,18 +1540,18 @@ impl<'p> Generic<'p> {
             }
             _ => None,
         };
-        if let Some((operation, what, name)) = found {
-            if self
-                .held(&name)
-                .is_some_and(|held| !grants(operation, held))
-            {
-                return Err(self.operation_refused(node, text, what, operation, &name));
-            }
+        if let Some((operation, what, parameter)) = found {
+            reached.push(Reached {
+                node,
+                text: text.to_string(),
+                what,
+                operation,
+                parameter,
+            });
         }
         for child in tree.children() {
-            self.expression(scope, node, text, child)?;
+            self.expression(scope, followed, node, text, child, reached);
         }
-        Ok(())
     }
 
     /// A `<sce:return>` of a parameter declared `$T`, a view, where the

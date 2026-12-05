@@ -291,7 +291,7 @@ impl Arguments {
 }
 
 /// The 1-based line `node` starts on.
-fn line_of(node: &roxmltree::Node) -> Option<u32> {
+pub(crate) fn line_of(node: &roxmltree::Node) -> Option<u32> {
     Some(node.document().text_pos_at(node.range().start).row)
 }
 
@@ -730,17 +730,7 @@ pub(crate) fn hold_uses(
             if parameters.algorithms.is_empty() {
                 continue;
             }
-            let mut callees: Vec<String> = Vec::new();
-            if sce_element
-                && ((local == "call" && attr.name() == "target")
-                    || (local == "algorithm-arg" && attr.name() == "ref"))
-            {
-                callees.push(value.trim().to_string());
-            } else if let Ok((whole, others)) = crate::forge::expr::called_names(value) {
-                callees.extend(whole);
-                callees.extend(others);
-            }
-            for callee in callees {
+            for callee in algorithms_called(local, sce_element, &attr) {
                 if parameters.algorithms.iter().any(|p| p.name == callee) {
                     used.insert(callee);
                 }
@@ -765,6 +755,30 @@ pub(crate) fn hold_uses(
         ));
     }
     Ok(())
+}
+
+/// The names `attr`, on an element named `local` (an `sce:` one where
+/// `sce_element`), calls or hands on as an algorithm: the target of a
+/// `<sce:call>`, the `ref` of an `<sce:algorithm-arg>`, or a name an
+/// expression calls. Where such a name is an algorithm parameter, it is a use
+/// of the parameter (D1) and a call of it (D7).
+pub(crate) fn algorithms_called(
+    local: &str,
+    sce_element: bool,
+    attr: &roxmltree::Attribute,
+) -> Vec<String> {
+    let value = attr.value();
+    let mut callees: Vec<String> = Vec::new();
+    if sce_element
+        && ((local == "call" && attr.name() == "target")
+            || (local == "algorithm-arg" && attr.name() == "ref"))
+    {
+        callees.push(value.trim().to_string());
+    } else if let Ok((whole, others)) = crate::forge::expr::called_names(value) {
+        callees.extend(whole);
+        callees.extend(others);
+    }
+    callees
 }
 
 /// Each parameter of `parameters` has exactly one argument in `arguments`,
