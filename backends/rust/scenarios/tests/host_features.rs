@@ -1118,6 +1118,138 @@ fn a_machine_hashes_a_password_and_later_verifies_an_attempt_against_it() {
     assert_eq!(unusable["rehash"], false, "{unusable}");
 }
 
+/// docs/adr/0193, D8: a statechart imports RFC 6238 Appendix B's HMAC-SHA-1
+/// seed into its host's key ring and, at each of the appendix's times, takes
+/// the step of the time, asks its host for the tag of the step and the steps
+/// beside it, truncates each tag itself and holds the attempt to the eight
+/// digits. A code of the step before or after is accepted, one two steps away
+/// is not, and the code of a step at or before the last accepted is used. The
+/// codes of the appendix's times are its own; the codes of the steps beside
+/// them are the HMAC-SHA-1 of RFC 4226 section 5.3 under the same seed,
+/// computed apart from SCE.
+#[test]
+fn a_machine_accepts_the_codes_of_rfc_6238_within_one_step_and_each_step_once() {
+    use sce_rust_scenarios::integration::static_datamodel::static_host_totp_sm::{
+        StaticHostTotpPersist as _, StaticHostTotpPolicy,
+    };
+    // (seconds since 1970, the code given, the verdict, why)
+    const ATTEMPTS: [(i64, u32, &str, &str); 13] = [
+        (59, 94_287_082, "accepted", "the appendix's code at 59 s"),
+        (59, 94_287_082, "used", "the same step a second time"),
+        (
+            1_111_111_109,
+            7_081_804,
+            "accepted",
+            "the appendix's code at 1111111109 s",
+        ),
+        (
+            1_111_111_111,
+            14_050_471,
+            "accepted",
+            "the appendix's code at 1111111111 s",
+        ),
+        (
+            1_234_567_890,
+            66_186_057,
+            "rejected",
+            "the code of two steps before",
+        ),
+        (
+            1_234_567_890,
+            76_240_500,
+            "rejected",
+            "the code of two steps after",
+        ),
+        (
+            1_234_567_890,
+            39_980_357,
+            "accepted",
+            "the code of the step before",
+        ),
+        (
+            1_234_567_890,
+            89_005_924,
+            "accepted",
+            "the appendix's code at 1234567890 s",
+        ),
+        (
+            2_000_000_000,
+            91_637_009,
+            "accepted",
+            "the code of the step after",
+        ),
+        (
+            2_000_000_000,
+            69_279_037,
+            "used",
+            "a step before the last accepted",
+        ),
+        (20_000_000_000, 12_345_678, "rejected", "a code of no step"),
+        (
+            20_000_000_000,
+            65_353_130,
+            "accepted",
+            "the appendix's code at 20000000000 s",
+        ),
+        (
+            20_000_000_000,
+            65_353_130,
+            "used",
+            "the last step accepted, again",
+        ),
+    ];
+    let clock: Clock = Arc::new(Mutex::new(ScriptedClock::new()));
+    let host: Shared<Scripted> = Arc::new(Mutex::new(ReferenceHost::new(
+        Box::new(Arc::clone(&clock)) as Box<dyn ClockSource + Send>,
+        Scripted(Arc::default()),
+    )));
+    let mut engine = Engine::new(StaticHostTotpPolicy::new());
+    serve(&mut engine, &host);
+    engine.set_clock(SceClock::Manual(0));
+    engine.initialize().expect("the machine starts");
+    settle(&mut engine);
+    let save = |engine: &Engine<StaticHostTotpPolicy>| engine.save_at(0).expect("saves");
+
+    // The seed is imported as an HMAC-SHA-1 key; the machine keeps its id and
+    // not the seed, and the start records no seed.
+    let enrolled = told(
+        &mut engine,
+        save,
+        "totp.enrol",
+        &json!({ "seed": "12345678901234567890" }),
+    );
+    assert_eq!(enrolled["outcome"], "done", "{enrolled}");
+    assert!(
+        enrolled["key_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("imported:")),
+        "{enrolled}"
+    );
+    assert_eq!(
+        enrolled["enrolment"]["seed"], "",
+        "the seed is cleared: {enrolled}"
+    );
+    let starts = host.lock().expect("the host").take_starts();
+    assert_eq!(starts.len(), 1, "the import alone");
+    assert_eq!(starts[0].operation, "sce-host-key-import");
+    assert_eq!(starts[0].params["material"], "sce-secret");
+
+    for (seconds, code, verdict, why) in ATTEMPTS {
+        clock.lock().expect("the clock").reading = Some(Reading {
+            utc_ms: seconds * 1000,
+            monotonic_ms: 0,
+        });
+        let judged = told(&mut engine, save, "totp.attempt", &json!({ "code": code }));
+        assert_eq!(judged["outcome"], "done", "{why}: {judged}");
+        assert_eq!(judged["verdict"], verdict, "{why}: {judged}");
+    }
+    let last = published(&save(&engine));
+    assert!(
+        holds(&last["next_step"], &json!(666_666_667u64)),
+        "the step after 20000000000 s is the first still accepted: {last}"
+    );
+}
+
 /// docs/adr/0188, D8 over docs/adr/0183: a statechart hands its host the NFKC
 /// of a password, and of each attempt at it, so a password typed in another
 /// form of the same characters verifies: full-width letters and the
