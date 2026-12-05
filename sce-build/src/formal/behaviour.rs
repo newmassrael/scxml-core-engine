@@ -39,6 +39,7 @@ use super::document_flat::ACTIVE;
 use super::document_model::{
     call_of_tag, case_of_tag, event_of_tag, state_of_field, Held, ModelTables,
 };
+use super::tla_value::UNIT;
 use crate::run_trace::{Called, Fired, Input, InputKind, Microstep, RunTrace, Said, Step};
 
 /// The lane a scenario names: the model made the run, and no lane did.
@@ -637,10 +638,6 @@ fn variant_of(value: &Value) -> Option<(&str, &Value)> {
         _ => None,
     }
 }
-
-/// What a variant that carries nothing carries, as TLC prints Apalache's
-/// `UNIT`.
-const UNIT: &str = "U_OF_UNIT";
 
 fn is_unit(value: &Value) -> bool {
     matches!(value, Value::Str(text) if text == UNIT)
