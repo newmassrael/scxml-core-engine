@@ -1,13 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "lane": "cpp",
   "steps": [
-    {"kind": "start", "entered": ["s0", "s01", "s012"], "configuration": ["s0", "s01", "s012"]},
-    {"kind": "internal", "event": "entering.s012", "fired": [{"source": "s0", "index": 0}], "exited": ["s012", "s01", "s0"], "entered": ["s1"], "configuration": ["s1"]},
-    {"kind": "eventless", "fired": [{"source": "s1", "index": 0}], "exited": ["s1"], "entered": ["s0", "s01", "s012"], "configuration": ["s0", "s01", "s012"]},
-    {"kind": "internal", "event": "entering.s012", "fired": [{"source": "s0", "index": 1}], "exited": ["s012", "s01", "s0"], "entered": ["s2"], "configuration": ["s2"]},
-    {"kind": "eventless", "fired": [{"source": "s2", "index": 0}], "exited": ["s2"], "entered": ["s0", "s01", "s011"], "configuration": ["s0", "s01", "s011"]},
-    {"kind": "internal", "event": "entering.s011", "fired": [{"source": "s0", "index": 3}], "exited": ["s011", "s01", "s0"], "entered": ["pass"], "configuration": ["pass"]},
-    {"kind": "stop", "exited": ["pass"], "outcome": "pass"}
+    {"kind": "start", "entered": ["s0", "s01", "s012"], "configuration": ["s0", "s01", "s012"], "datamodel": null, "called": []},
+    {"kind": "internal", "event": "entering.s012", "data": null, "fired": [{"source": "s0", "index": 0}], "exited": ["s012", "s01", "s0"], "entered": ["s1"], "configuration": ["s1"], "datamodel": null, "called": []},
+    {"kind": "eventless", "fired": [{"source": "s1", "index": 0}], "exited": ["s1"], "entered": ["s0", "s01", "s012"], "configuration": ["s0", "s01", "s012"], "datamodel": null, "called": []},
+    {"kind": "internal", "event": "entering.s012", "data": null, "fired": [{"source": "s0", "index": 1}], "exited": ["s012", "s01", "s0"], "entered": ["s2"], "configuration": ["s2"], "datamodel": null, "called": []},
+    {"kind": "eventless", "fired": [{"source": "s2", "index": 0}], "exited": ["s2"], "entered": ["s0", "s01", "s011"], "configuration": ["s0", "s01", "s011"], "datamodel": null, "called": []},
+    {"kind": "internal", "event": "entering.s011", "data": null, "fired": [{"source": "s0", "index": 3}], "exited": ["s011", "s01", "s0"], "entered": ["pass"], "configuration": ["pass"], "datamodel": null, "called": []},
+    {"kind": "stop", "exited": ["pass"], "outcome": "pass", "datamodel": null, "called": []}
   ]
 }
