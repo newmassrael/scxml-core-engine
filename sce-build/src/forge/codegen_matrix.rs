@@ -631,9 +631,10 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// spellings; a backend not listed refuses such an algorithm by name
 /// (`generate/unsupported-feature`) where it renders it, before any statement
 /// of its body is lowered, and the algorithm is judged alike on every backend
-/// before that, where its document is read. The Interpreter's ECMAScript
-/// lowering is no [`Language`] and refuses the buffer by name where it lowers
-/// the local.
+/// before that, where its document is read. Every backend is listed: none
+/// refuses such an algorithm. The Interpreter's ECMAScript lowering, no
+/// [`Language`], holds the buffer as the string it builds, appended to through
+/// the library's `SceStatic.appendText`.
 ///
 /// Rust builds the text in the caller's destination itself, the
 /// `&mut SceString<M, SceStorage>` a text return is written into (D1), a

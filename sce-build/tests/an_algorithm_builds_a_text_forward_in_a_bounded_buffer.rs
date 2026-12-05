@@ -13,7 +13,11 @@
 //!   value in any other, which is refused where the proof fails.
 //! * What the buffer takes, how it is written and read, and what is returned
 //!   are judged before any backend is asked, or where Rust lowers the body.
-//! * Every other backend refuses such an algorithm by name.
+//! * C++, Go, Kotlin, Python and Swift build it in a buffer of the body's own,
+//!   which grows past the bound as each one's byte buffer does, and return it:
+//!   the generated text is pinned here, and each runtime's own tests hold how a
+//!   code point is encoded and checked.
+//! * Every backend builds such an algorithm, and none refuses it.
 
 mod common;
 
@@ -750,37 +754,23 @@ fn a_text_buffer_used_as_a_value_is_refused() {
     assert!(why.contains("a text buffer the body is building"), "{why}");
 }
 
-/// Every backend either builds a text in a buffer, listed in
-/// `ALGORITHM_TEXT_BUFFER_BACKENDS`, or refuses the algorithm by name, naming
-/// the buffer.
+/// Every backend builds a text in a buffer: each is listed in
+/// `ALGORITHM_TEXT_BUFFER_BACKENDS`, and each generates the algorithm that
+/// builds one rather than refusing it.
 #[test]
-fn a_backend_that_builds_no_text_in_a_buffer_refuses_one_by_name() {
-    let document = key_of();
-    let (_dir, path) = written("key_of", &document);
+fn every_backend_builds_a_text_in_a_buffer() {
+    let (_dir, path) = written("key_of", &key_of());
     for &language in Language::ALL {
-        let result = generated(&path, language);
-        if ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&language) {
-            if let Err(refusal) = result {
-                panic!(
-                    "{language:?} builds a text in a buffer and refused key_of: {}",
-                    refusal.error
-                );
-            }
-            continue;
+        assert!(
+            ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&language),
+            "{language:?} is not listed as a backend that builds a text in a buffer"
+        );
+        if let Err(refusal) = generated(&path, language) {
+            panic!(
+                "{language:?} builds a text in a buffer and refused key_of: {}",
+                refusal.error
+            );
         }
-        let lane = language.canonical_name();
-        let (code, why) = refused("key_of", &document, language);
-        assert!(
-            matches!(code, DiagnosticCode::GenerateUnsupportedFeature),
-            "{lane}: {code:?}: {why}"
-        );
-        assert!(
-            why.contains(&format!(
-                "algorithm 'key_of' builds its text in the text buffer `out`, and {lane} does \
-                 not build a text in a buffer yet"
-            )),
-            "{lane}: {why}"
-        );
     }
 }
 
