@@ -171,7 +171,7 @@ fn read_union(
     let revision = crate::forge::import_source::enum_model_in(imports, base_dir, &model.tag_enum)
         .ok_or_else(unresolved)?
         .revision();
-    let union = crate::forge::import_source::scoped_union(path, model, imports, base_dir)
+    let union = crate::forge::import_source::scoped_written_union(path, model, imports, base_dir)
         .ok_or_else(unresolved)?;
     Ok((revision, union))
 }
