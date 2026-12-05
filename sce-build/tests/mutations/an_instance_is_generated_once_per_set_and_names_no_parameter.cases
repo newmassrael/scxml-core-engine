@@ -1,0 +1,57 @@
+# Mutation cases for "an instance is generated once per set and names no
+# parameter" (docs/adr/0166, D6, step 5 of its order of work).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/an_instance_is_generated_once_per_set_and_names_no_parameter.cases`.
+#
+# A set walks each import that passes arguments to the instance they make and
+# generates one unit of it, named for its generic and its arguments; two
+# instances one set would name alike are refused; and every import reads the
+# document it names as that instance, so a record of it is one type under every
+# alias that imports it and another type than a record of another instance of
+# the same generic. The judge is
+# `an_instance_is_generated_once_per_set_and_names_no_parameter`. The mutants
+# take one decision away each:
+#
+#   two instances named alike are let through;
+#   an imported document is named by its file, not by the instance it is;
+#   a record an import holds is named by its file;
+#   the import pass keeps the generic it read before the instance.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test an_instance_is_generated_once_per_set_and_names_no_parameter
+mutation_targets sce-build/src/import_closure.rs sce-build/src/forge/import_source.rs sce-build/src/lib.rs
+mutation_oracles sce-build/tests/an_instance_is_generated_once_per_set_and_names_no_parameter.rs
+
+# The second instance under one unit's name stands for the first.
+mutation_case "two instances named alike are let through" <<'PY'
+edit("sce-build/src/import_closure.rs",
+     "                                Some(first) if *first != instance.identity => {\n",
+     "                                Some(first) if false && *first != instance.identity => {\n")
+PY
+
+# Every instance of one generic is one document: the record of the entry at
+# uint32 is the record of the entry at uint64.
+mutation_case "an imported document is named by its file, not by the instance it is" <<'PY'
+edit("sce-build/src/forge/import_source.rs",
+     "            Some(instance) => instance.identity.clone(),\n",
+     "            Some(_) => crate::forge::stdlib::identity(&self.path),\n")
+PY
+
+# The importer's record is named by its file while the union's own import of
+# it is named by the instance: one record, two names.
+mutation_case "a record an import holds is named by its file" <<'PY'
+edit("sce-build/src/forge/import_source.rs",
+     "    let identity = source.identity();\n    let mut walk = ScopeWalk::starting_at(&source.path, identity.clone());\n    scoped_record_at(",
+     "    let identity = crate::forge::stdlib::identity(&source.path);\n    let mut walk = ScopeWalk::starting_at(&source.path, identity.clone());\n    scoped_record_at(")
+PY
+
+# The pass reads every import's types from the generic it read first, which is
+# no instance, so its records are named by its file.
+mutation_case "the import pass keeps the generic it read before the instance" <<'PY'
+edit("sce-build/src/lib.rs",
+     "        let forge::import_source::Imported { source, parsed } =\n",
+     "        let forge::import_source::Imported { source: _, parsed } =\n")
+PY

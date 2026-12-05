@@ -217,7 +217,7 @@ fn referenced(imports: &[ForgeImport], base_dir: &Path, alias: &str) -> Option<R
         return None;
     };
     Some(Referenced {
-        identity: crate::forge::stdlib::identity(&source.path),
+        identity: source.identity(),
         src: import.src.clone(),
         model,
         imports: parsed.imports,
