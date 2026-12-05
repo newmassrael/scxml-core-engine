@@ -162,10 +162,15 @@ fn the_table_and_the_library_name_each_other() {
         held.len()
     );
     let enums = imported_enums(&named);
-    assert!(
-        enums.contains("key_use"),
-        "the enum key_generate_request imports was not read: {enums:?}"
-    );
+    for (enumeration, record) in [
+        ("key_use", "key_generate_request"),
+        ("key_algorithm", "key_import_request"),
+    ] {
+        assert!(
+            enums.contains(enumeration),
+            "the enum {record} imports was not read: {enums:?}"
+        );
+    }
     let read: BTreeSet<String> = named
         .union(&enums)
         .cloned()
@@ -686,6 +691,93 @@ fn a_key_use_that_is_no_value_of_its_enum_is_refused_where_it_is_written() {
         let doc = key_generation(enums, ("key_use", "string[8]", "'mac'"));
         let (ok, text) = run(&["check"], &doc, &[]);
         assert!(!ok, "a text was taken as a key's use: {text}");
+        assert!(
+            text.contains("scxml/static-datamodel-rule") && text.contains(why),
+            "{why}: {text}"
+        );
+    }
+}
+
+/// The library's enum of an imported key's algorithm, under the alias a
+/// machine imports it by.
+const KEY_ALGORITHM_ENUM: (&str, &str) = ("key_algorithm", "KeyAlgorithm");
+
+/// An imported key's algorithm as a variable of that enum, the field's own
+/// type.
+const KEY_ALGORITHM_SHA1: (&str, &str, &str) =
+    ("algorithm", "enum:KeyAlgorithm", "KeyAlgorithm.hmac_sha1");
+
+/// docs/adr/0193, D7: a key's import is served on Rust, where a server keeps
+/// the shared key of a second factor, and a build for every other emitting
+/// lane, C++ included, refuses a machine that imports a key by name,
+/// `codegen/standard-host-type-not-served`, naming Rust alone. Material at its
+/// field's bound of 64 bytes is taken.
+#[test]
+fn a_key_import_is_served_on_rust_and_refused_elsewhere() {
+    let operations = [(
+        "sce-host-key-import",
+        "key_import_request",
+        "key_import_result",
+        vec![KEY_ALGORITHM_ENUM],
+        vec![
+            KEY_ALGORITHM_SHA1,
+            ("material", "bytes[64]", "''"),
+            ("label", "string[64]", "''"),
+        ],
+    )];
+    held_to(&["rust"], &operations);
+}
+
+/// docs/adr/0193, D2: an imported key's algorithm is a value of the library's
+/// enum `key_algorithm`, so an algorithm that is none of its two is refused
+/// where it is written rather than judged by the host when the import starts:
+/// its name as a text, a text a variable holds, and a text where the machine
+/// does not import the enum. The field's own value, either variant, is accepted
+/// on the lane that serves the operation.
+#[test]
+fn a_key_algorithm_that_is_no_value_of_its_enum_is_refused_where_it_is_written() {
+    let key_import = |enums: &[(&str, &str)], algorithm: (&str, &str, &str)| {
+        host_operation(
+            "sce-host-key-import",
+            "key_import_request",
+            "key_import_result",
+            enums,
+            &[
+                algorithm,
+                ("material", "bytes[64]", "''"),
+                ("label", "string[64]", "''"),
+            ],
+        )
+    };
+    let accepted = key_import(&[KEY_ALGORITHM_ENUM], KEY_ALGORITHM_SHA1);
+    for algorithm in ["KeyAlgorithm.hmac_sha1", "KeyAlgorithm.hmac_sha256"] {
+        let doc = key_import(
+            &[KEY_ALGORITHM_ENUM],
+            ("algorithm", "enum:KeyAlgorithm", algorithm),
+        );
+        let (ok, text) = run(&["check", "-l", "rust"], &doc, &[]);
+        assert!(ok, "rust refused the algorithm {algorithm}: {text}");
+    }
+
+    let named = accepted.replace(
+        r#"<param name="algorithm" expr="algorithm"/>"#,
+        r#"<param name="algorithm" expr="'hmac_sha1'"/>"#,
+    );
+    assert_ne!(named, accepted, "the probe's <param> was not rewritten");
+    let (ok, text) = run(&["check"], &named, &[]);
+    assert!(
+        !ok,
+        "the name of an algorithm was taken as the algorithm: {text}"
+    );
+    assert!(text.contains("validation/typed-invoke-request"), "{text}");
+
+    for (enums, why) in [
+        (&[KEY_ALGORITHM_ENUM][..], "no value of an enum"),
+        (&[][..], "does not import"),
+    ] {
+        let doc = key_import(enums, ("algorithm", "string[16]", "'hmac_sha1'"));
+        let (ok, text) = run(&["check"], &doc, &[]);
+        assert!(!ok, "a text was taken as a key's algorithm: {text}");
         assert!(
             text.contains("scxml/static-datamodel-rule") && text.contains(why),
             "{why}: {text}"
