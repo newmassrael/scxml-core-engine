@@ -1358,6 +1358,147 @@
       ]
     },
     {
+      "module": "SingleRegionDeepHistory",
+      "decision": "docs/adr/0191",
+      "parts": {
+        "EntryUpToActive": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it has no final state and nothing it must reach: what docs/adr/0191 holds of it is what each step enters, a safety property",
+      "runs": [
+        {
+          "config": "SingleRegionDeepHistory.cfg",
+          "expect": "holds",
+          "outside": [
+            "e"
+          ]
+        },
+        {
+          "config": "SingleRegionDeepHistory_without_entry_up_to_active.cfg",
+          "expect": "violates",
+          "invariant": "LegalConfiguration",
+          "without": "EntryUpToActive",
+          "promise": "broken",
+          "outside": [
+            "e"
+          ]
+        },
+        {
+          "config": "SingleRegionDeepHistory_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "e"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "HistoryBelowDomain",
+      "decision": "docs/adr/0191",
+      "parts": {
+        "HistoryEntryInactive": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it has no final state and nothing it must reach: what docs/adr/0191 holds of it is what each step enters, a safety property",
+      "runs": [
+        {
+          "config": "HistoryBelowDomain.cfg",
+          "expect": "holds",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        },
+        {
+          "config": "HistoryBelowDomain_without_history_entry_inactive.cfg",
+          "expect": "violates",
+          "property": "EnterOnlyInactive",
+          "without": "HistoryEntryInactive",
+          "promise": "broken",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        },
+        {
+          "config": "HistoryBelowDomain_without_history_entry_inactive_legal.cfg",
+          "expect": "violates",
+          "invariant": "LegalConfiguration",
+          "without": "HistoryEntryInactive",
+          "promise": "broken",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        },
+        {
+          "config": "HistoryBelowDomain_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "HistoryChainBelowDomain",
+      "decision": "docs/adr/0191",
+      "parts": {
+        "HistoryEntryInactive": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it has no final state and nothing it must reach: what docs/adr/0191 holds of it is what each step enters, a safety property",
+      "runs": [
+        {
+          "config": "HistoryChainBelowDomain.cfg",
+          "expect": "holds",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        },
+        {
+          "config": "HistoryChainBelowDomain_without_history_entry_inactive.cfg",
+          "expect": "violates",
+          "property": "EnterOnlyInactive",
+          "without": "HistoryEntryInactive",
+          "promise": "broken",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        },
+        {
+          "config": "HistoryChainBelowDomain_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "e",
+            "f",
+            "g"
+          ]
+        }
+      ]
+    },
+    {
       "module": "Door",
       "decision": "docs/adr/0170",
       "parts": {

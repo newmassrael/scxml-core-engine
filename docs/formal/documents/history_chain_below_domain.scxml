@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A deep history whose default is another deep history, reached by a
+  transition whose domain lies below them, the third of the three charts
+  docs/adr/0191 amends Appendix D for (Vertep's historyChainBelowDomain). Its
+  model is written by sce-codegen model, given e, f and g as events from
+  outside.
+
+  On e, A2 takes the deep history h of P, which holds nothing and stands for
+  its default, the deep history h2 of P, which holds nothing either and stands
+  for its default A1; the domain is A, and only A2 is exited. As the
+  recommendation writes it, A1 is entered with its ancestors up to P: A, which
+  is active and was not exited, so its onentry runs again while it stays
+  active. The configuration stays legal as a set, and the step enters an
+  active state (HistoryEntryInactive taken out). With the amendment only A1
+  is entered.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" initial="Z">
+  <parallel id="Z">
+    <state id="P" initial="A">
+      <history id="h" type="deep">
+        <transition target="h2"/>
+      </history>
+      <history id="h2" type="deep">
+        <transition target="A1"/>
+      </history>
+      <state id="A" initial="A1">
+        <state id="A1">
+          <transition event="g" target="A2"/>
+        </state>
+        <state id="A2">
+          <transition event="e" target="h"/>
+        </state>
+      </state>
+    </state>
+    <state id="R" initial="B1">
+      <state id="B1">
+        <transition event="f" target="B2"/>
+      </state>
+      <state id="B2"/>
+    </state>
+  </parallel>
+</scxml>
