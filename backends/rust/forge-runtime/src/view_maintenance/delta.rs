@@ -26,6 +26,10 @@ pub struct Update {
     pub new: Option<Atom>,
 }
 
+/// The changes of a relation in one step, each key's once, in the order of
+/// the keys.
+pub type Updates = Vec<Update>;
+
 /// The changes of one step of an operator, netted by key: for each key its row
 /// before the step's first change of it, and its row after the last.
 #[derive(Debug, Default)]
@@ -84,6 +88,21 @@ impl Changes {
     }
 }
 
+/// The change of a table's row under one key, as a scan gives it (docs/adr/0151,
+/// D4): the row `old` before and the row `new` after, either absent, keyed by
+/// what `key` reads of either. No change where the two are one row. A scan
+/// holds no state, so it reads none.
+pub fn scan(old: Option<Atom>, new: Option<Atom>, key: impl Fn(&Atom) -> Atom) -> Updates {
+    if old == new {
+        return Updates::new();
+    }
+    let key = match (&old, &new) {
+        (_, Some(row)) | (Some(row), None) => key(row),
+        (None, None) => return Updates::new(),
+    };
+    alloc::vec![Update { key, old, new }]
+}
+
 /// A where and a select (docs/adr/0151, D1), each a function of one row:
 /// `row` gives the row a row of the input becomes, none where a where drops
 /// it, and `key` the key of a row it gives. Its work is the delta it takes
@@ -108,7 +127,7 @@ pub fn map(
 
 #[cfg(test)]
 mod tests {
-    use super::{map, Changes, Update};
+    use super::{map, scan, Changes, Update};
     use crate::view_maintenance::{Atom, ViewWork};
     use alloc::vec;
 
@@ -131,6 +150,20 @@ mod tests {
             }]
         );
         assert_eq!(work.written, 2);
+    }
+
+    #[test]
+    fn a_scan_gives_one_change_keyed_by_its_row_and_none_for_the_same_row() {
+        let key = |row: &Atom| Atom::record([row.part(0).clone()]);
+        let row = |n: i128| Atom::record([Atom::Integer(n), Atom::text("a")]);
+        let put = scan(None, Some(row(4)), key);
+        assert_eq!(put.len(), 1);
+        assert_eq!(put[0].key, Atom::record([Atom::Integer(4)]));
+        let gone = scan(Some(row(4)), None, key);
+        assert_eq!(gone[0].key, Atom::record([Atom::Integer(4)]));
+        assert!(gone[0].new.is_none());
+        assert!(scan(Some(row(4)), Some(row(4)), key).is_empty());
+        assert!(scan(None, None, key).is_empty());
     }
 
     #[test]

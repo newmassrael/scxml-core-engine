@@ -15,6 +15,8 @@
 //!   before and after, DBSP's weights -1 and +1 of one key; [`Changes`] nets
 //!   the changes of one step by key, so a row that leaves and comes back is no
 //!   change.
+//! - [`scan`]: a table's change under one key, the first change of a
+//!   circuit.
 //! - [`map`]: a where and a select, each a function of one row.
 //! - [`Join`]: an inner or a left join, each side indexed by the values its
 //!   condition equates, each left row counting the right rows it meets.
@@ -40,7 +42,7 @@ mod work;
 
 pub use atom::{bytes_in, compare, count, list_in, text_in, unproven, Atom};
 pub use cut::{Cut, SortKey, Term};
-pub use delta::{map, Changes, Update};
+pub use delta::{map, scan, Changes, Update, Updates};
 pub use group::{Aggregate, Group};
 pub use join::{Join, JoinRule};
 pub use sce_portable_bytes::exact_sum::Format;
