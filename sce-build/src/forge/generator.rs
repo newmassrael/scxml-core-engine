@@ -34968,7 +34968,35 @@ fn resolve_queue_render_inputs(
         .map(|p| constant("participants", p, resolution.and_then(|r| r.participants)))
         .transpose()?;
 
-    let selection = m.selection();
+    // A model the parser built has a row; one built another way is refused
+    // as the parser would refuse it.
+    let selection = m.selection().map_err(|no_row| {
+        ForgeError::from(crate::forge::parser::queue_no_row_refusal(m, no_row))
+            .at_line(m.storage_line)
+    })?;
+    // The rings ADR 0157 D3 adds for a queue that drops, evicts or closes, or
+    // that one context runs, land language by language (ADR 0157, Order of
+    // work). Until a language's runtime has them the document is valid and
+    // refused by name, rather than lowered to a published row whose outcomes
+    // differ.
+    if matches!(
+        selection.algorithm,
+        QueueAlgorithm::SequentialRing | QueueAlgorithm::LockedRing
+    ) && !crate::forge::codegen_matrix::queue_ring_rows_in_runtime(language)
+    {
+        return Err(ForgeError::from(GenerateError::QueueStorageRuntimeMissing {
+            queue_name: m.name.clone(),
+            storage: "bounded".to_string(),
+            language: crate::forge::codegen_matrix::language_wire_name(language).to_string(),
+            implemented: "bounded with the rows that refuse and do not close (a Lamport ring, SCQ)"
+                .to_string(),
+            status: format!(
+                " yet for the {} that this queue selects (ADR 0157 D2): the ring lands language by language, and this document is valid and is refused rather than lowered to a queue whose outcomes differ",
+                selection.algorithm.name()
+            ),
+        })
+        .at_line(m.on_full_line.or(m.closable_line).or(m.sharing_line).or(m.storage_line)));
+    }
     let is_c11 = language == crate::generator::Language::C11;
 
     // The Rust runtime can see its target (`cfg(target_has_atomic)`), so the build for the target is
@@ -35227,6 +35255,13 @@ fn resolve_queue_render_inputs(
         }
     }
     let runtime_type = match (language, selection.algorithm, c11_entry_bits) {
+        // ADR 0157 D3: the sequential ring and the locked ring, one runtime type
+        // each. C11's are the `sce_queue_ring_*` functions, which the generated
+        // header calls with no lock (`sequential`) or inside its lock (`locked`).
+        (crate::generator::Language::C11, QueueAlgorithm::SequentialRing, _) => "sequential",
+        (crate::generator::Language::C11, QueueAlgorithm::LockedRing, _) => "locked",
+        (_, QueueAlgorithm::SequentialRing, _) => "SequentialRing",
+        (_, QueueAlgorithm::LockedRing, _) => "LockedRing",
         (crate::generator::Language::Python, _, _) if segmented.is_some() => "SegmentedQueue",
         (crate::generator::Language::Python, _, _) => "Queue",
         // The intrusive list: the Rust and C++ runtimes name it `Mpsc` and

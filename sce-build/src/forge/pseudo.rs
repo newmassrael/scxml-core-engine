@@ -349,7 +349,7 @@ use crate::forge::model::{
     GrammarTokenValue, InterpolationMethod, InterpolationModel, LinkClass, LinkModel, LookupModel,
     MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PoolSharing, PresentIfPredicate,
     PresentIfScope, ProcedureHelper, ProcedureModel, ProcedureState, ProcedureTransition,
-    QueueCardinality, QueueModel, QueueProgress, QueueStorage, SceType, TestVector,
+    QueueCardinality, QueueModel, QueueProgress, QueueSharing, QueueStorage, SceType, TestVector,
     TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat, TlvTerminateStrategy,
     TransformModel, ValidatorModel, WorkerModel,
 };
@@ -2193,6 +2193,19 @@ fn render_queue(m: &QueueModel) -> Vec<Node> {
     );
     if let Some(participants) = &m.participants {
         let _ = write!(head, " participants {}", source(participants));
+    }
+    // ADR 0157 D2: each only where the document departs from the default.
+    if !m.on_full.is_refuse() {
+        let _ = write!(head, " on-full {}", m.on_full.word());
+    }
+    if let Some(fullness) = m.fullness {
+        let _ = write!(head, " fullness {}", fullness.word());
+    }
+    if m.closable {
+        head.push_str(" closable");
+    }
+    if m.sharing == QueueSharing::Owner {
+        head.push_str(" sharing owner");
     }
     out.line(&head);
     out.nodes

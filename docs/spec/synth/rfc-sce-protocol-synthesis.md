@@ -3516,6 +3516,18 @@ withdrawn, and whether a queue's slots are fixed or grown as it fills is the dep
 ring or LSCQ held to its capacity is promoted; `<sce:intrusive capacity>` states the most elements its caller's
 nodes may hold. The storage modes table and the selection table above read so once that section lands.
 
+*Amended by: ADR 0157 (D2, D3).* A queue declares what a push into a full queue does
+(`<sce:on-full fullness="exact|at-rest">refuse|drop-newest|evict-oldest</sce:on-full>`, `refuse` and `at-rest`
+when absent), whether it can be closed (`<sce:closable/>`) and whether one context runs both its sides
+(`<sce:sharing>owner</sce:sharing>`, `shared` when absent). The rows below serve a `shared` queue that refuses
+and does not close, as published; a `bounded` queue that drops, evicts or closes, or that declares an `exact`
+fullness for several producers or consumers, takes the locked ring (D1's table under one lock, `blocking` on both
+sides), and an `owner` queue of one producer and one consumer the sequential ring (the same table with no atomic
+access, `wait-free` on both sides), which comes first. An `owner` queue of another storage mode takes that mode's
+row. A policy or a fullness no row of the storage mode serves is `queue/full-policy-not-for-storage`, a close none
+holds `queue/close-not-for-storage`, and an `owner` queue that names two contexts
+`queue/owner-queue-in-two-contexts`.
+
 **Algorithm selection.** The generator takes the first row that
 matches the storage mode and cardinality and whose guarantee is at
 least the declared progress.
@@ -3763,6 +3775,9 @@ pub enum QueueStorage {
 - `queue/progress-unreachable` — no selection row meets the declared progress for this storage and cardinality; and `queue/progress-unreachable-on-backend` (generate stage) — the declared progress is above what the target backend's runtime gives any queue (Python gives `blocking`)
 - `queue/segmented-needs-alloc` — `segmented` on the no-alloc profile (a machine of `platform.class` `mcu`, which a deployment states for each machine it places and `generate --platform-class` and `check --platform-class` state for a document built alone; generate stage); and `queue/storage-runtime-missing` (generate stage) — a valid document whose storage mode the target backend's runtime does not implement yet, refused by name rather than lowered to a queue that gives less
 - `queue/allocator-progress-missing` — `<sce:segmented>` without `allocator-progress`
+- `queue/full-policy-not-for-storage` (ADR 0157 D2) — a policy other than `refuse`, or a fullness, on `intrusive`; `drop-newest` or `evict-oldest` on `segmented`, or an `exact` fullness there for several producers or consumers
+- `queue/close-not-for-storage` (ADR 0157 D2) — `<sce:closable/>` on `intrusive` or `segmented`
+- `queue/owner-queue-in-two-contexts` (ADR 0157 D2) — an `owner` queue with a side declared `many`, or whose deploy placement names more than one context
 - `queue/participants-unresolved` — an SCQ row or a domain needs `<sce:participants>` and it is absent; a `source="deploy"` capacity or participants key naming an undeclared limit is `queue/deploy-limit-unresolved`, with the declared limits as its fix candidates
 - `queue/progress-insufficient-for-isr` — an ISR-side operation below `lock-free`
 - `queue/alloc-in-isr` — an ISR producer on a `segmented` queue

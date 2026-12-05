@@ -17040,6 +17040,77 @@ fn parse_queue(
         .map(|node| read_capacity_source(&node, diag, "<sce:participants>", "const"))
         .transpose()?;
 
+    // ── ADR 0157 D2: the full policy, the fullness, the close, the sharing ──
+    // Each is optional, and each word is refused against its closed set and
+    // named, as `<sce:progress>`'s is.
+    let on_full_node = find_sce_child(root, "on-full");
+    let (on_full, fullness) = match on_full_node {
+        None => (QueueOnFull::Refuse, None),
+        Some(node) => {
+            let text = node.text().unwrap_or("").trim();
+            let on_full = match text {
+                "refuse" => QueueOnFull::Refuse,
+                "drop-newest" => QueueOnFull::DropNewest,
+                "evict-oldest" => QueueOnFull::EvictOldest,
+                other => {
+                    return Err(located(
+                        &node,
+                        diag,
+                        ValidationError::InvalidAttribute {
+                            element: "<sce:on-full>".into(),
+                            attr: "body text".into(),
+                            value: other.to_string(),
+                            allowed: vec![
+                                "refuse".into(),
+                                "drop-newest".into(),
+                                "evict-oldest".into(),
+                            ],
+                        },
+                    ))
+                }
+            };
+            let fullness = match node.attribute("fullness").map(str::trim) {
+                None => None,
+                Some("exact") => Some(QueueFullness::Exact),
+                Some("at-rest") => Some(QueueFullness::AtRest),
+                Some(other) => {
+                    return Err(located(
+                        &node,
+                        diag,
+                        ValidationError::InvalidAttribute {
+                            element: "<sce:on-full>".into(),
+                            attr: "fullness".into(),
+                            value: other.to_string(),
+                            allowed: vec!["exact".into(), "at-rest".into()],
+                        },
+                    ))
+                }
+            };
+            (on_full, fullness)
+        }
+    };
+    let closable_node = find_sce_child(root, "closable");
+    let sharing_node = find_sce_child(root, "sharing");
+    let sharing = match sharing_node {
+        None => QueueSharing::Shared,
+        Some(node) => match node.text().unwrap_or("").trim() {
+            "shared" => QueueSharing::Shared,
+            "owner" => QueueSharing::Owner,
+            other => {
+                return Err(located(
+                    &node,
+                    diag,
+                    ValidationError::InvalidAttribute {
+                        element: "<sce:sharing>".into(),
+                        attr: "body text".into(),
+                        value: other.to_string(),
+                        allowed: vec!["shared".into(), "owner".into()],
+                    },
+                ))
+            }
+        },
+    };
+
     // Exactly one of the three was written (checked above), so this is the
     // storage element's own row.
     let storage_line = bounded
@@ -17054,19 +17125,37 @@ fn parse_queue(
         progress,
         storage,
         participants,
+        on_full,
+        fullness,
+        closable: closable_node.is_some(),
+        sharing,
         source_location: forge_source_location_of(root, diag),
         storage_line,
         element_type_line: find_sce_child(root, "element-type").map(|node| row_of(&node)),
         progress_line: find_sce_child(root, "progress").map(|node| row_of(&node)),
+        on_full_line: on_full_node.map(|node| row_of(&node)),
+        closable_line: closable_node.map(|node| row_of(&node)),
+        sharing_line: sharing_node.map(|node| row_of(&node)),
     };
 
     // ── Judged on the document alone: the selection table ──
-    let selection = model.selection();
-    let storage_word = match &model.storage {
-        QueueStorage::Bounded { .. } => "bounded",
-        QueueStorage::Segmented { .. } => "segmented",
-        QueueStorage::Intrusive => "intrusive",
+    let selection = match model.selection() {
+        Ok(selection) => selection,
+        Err(no_row) => {
+            // Placed on the element that asks for what no row serves.
+            let at = match no_row {
+                QueueNoRow::FullPolicyNotForStorage => on_full_node,
+                QueueNoRow::CloseNotForStorage => closable_node,
+                QueueNoRow::OwnerQueueInTwoContexts => sharing_node,
+            };
+            return Err(located(
+                at.as_ref().unwrap_or(root),
+                diag,
+                queue_no_row_refusal(&model, no_row),
+            ));
+        }
     };
+    let storage_word = queue_storage_word(&model.storage);
     let cardinality_word = |c: QueueCardinality| match c {
         QueueCardinality::One => "one",
         QueueCardinality::Many => "many",
@@ -17077,6 +17166,26 @@ fn parse_queue(
         QueueProgress::Blocking => "blocking",
     };
     if model.progress > selection.reachable() {
+        // The other repair: a row whose algorithm gives the declaration. For
+        // the locked ring it is not another storage or cardinality but owner
+        // sharing, or a queue the published rows serve (ADR 0157 D2).
+        let otherwise = if selection.algorithm == QueueAlgorithm::LockedRing {
+            let declared = progress_word(model.progress);
+            if model.on_full.is_refuse() && !model.closable {
+                format!(
+                    "declare <sce:sharing>owner</sce:sharing> where one context runs every producer and consumer, or drop fullness=\"exact\": the SCQ row that gives {declared} refuses at rest, and the locked ring is the row that keeps an exact fullness for them"
+                )
+            } else {
+                format!(
+                    "declare <sce:sharing>owner</sce:sharing> where one context runs every producer and consumer, or refuse with no close: the locked ring is the row that drops, evicts or closes until a row that gives {declared} is checked (ADR 0157 D3)"
+                )
+            }
+        } else {
+            format!(
+                "change the cardinality or the storage mode to one whose algorithm gives {}",
+                progress_word(model.progress)
+            )
+        };
         return Err(located(
             root,
             diag,
@@ -17088,6 +17197,7 @@ fn parse_queue(
                 storage: storage_word.into(),
                 producers: cardinality_word(model.producers).into(),
                 consumers: cardinality_word(model.consumers).into(),
+                otherwise,
             },
         ));
     }
@@ -17105,6 +17215,75 @@ fn parse_queue(
         ));
     }
     Ok(model)
+}
+
+/// A queue's storage mode as a document spells it.
+pub(crate) fn queue_storage_word(storage: &QueueStorage) -> &'static str {
+    match storage {
+        QueueStorage::Bounded { .. } => "bounded",
+        QueueStorage::Segmented { .. } => "segmented",
+        QueueStorage::Intrusive => "intrusive",
+    }
+}
+
+/// The refusal of a queue the selection table has no row for (ADR 0157 D2),
+/// with what the document wrote and why no row of its storage mode serves
+/// it. One place, so the parser and the generator, which may meet a model
+/// built without the parser, say the same thing.
+pub(crate) fn queue_no_row_refusal(model: &QueueModel, no_row: QueueNoRow) -> ValidationError {
+    let storage = queue_storage_word(&model.storage);
+    match no_row {
+        QueueNoRow::FullPolicyNotForStorage => {
+            let (written, reason) = match (&model.storage, model.on_full) {
+                (QueueStorage::Intrusive, QueueOnFull::Refuse) => (
+                    format!(
+                        "fullness=\"{}\"",
+                        model.fullness.map_or("at-rest", QueueFullness::word)
+                    ),
+                    "the caller owns every node, so a push never meets a full queue (ADR 0088)",
+                ),
+                (QueueStorage::Intrusive, policy) => (
+                    format!("<sce:on-full>{}</sce:on-full>", policy.word()),
+                    "the caller owns every node, so a push never meets a full queue (ADR 0088)",
+                ),
+                (_, QueueOnFull::EvictOldest) => (
+                    "<sce:on-full>evict-oldest</sce:on-full>".to_string(),
+                    "the oldest element sits in a segment its consumers retire, and claiming it from the producer side is a second algorithm (ADR 0157 D6)",
+                ),
+                (_, QueueOnFull::DropNewest) => (
+                    "<sce:on-full>drop-newest</sce:on-full>".to_string(),
+                    "no segmented row counts a dropped element in the step that refuses it until its candidate is promoted (ADR 0157 D3)",
+                ),
+                (_, QueueOnFull::Refuse) => (
+                    "fullness=\"exact\"".to_string(),
+                    "LSCQ, the segmented row for several producers or consumers, refuses while other participants hold slots, and no segmented row keeps an exact fullness for them",
+                ),
+            };
+            ValidationError::QueueFullPolicyNotForStorage {
+                queue_name: model.name.clone(),
+                written,
+                storage: storage.to_string(),
+                reason: reason.to_string(),
+            }
+        }
+        QueueNoRow::CloseNotForStorage => ValidationError::QueueCloseNotForStorage {
+            queue_name: model.name.clone(),
+            storage: storage.to_string(),
+            reason: match model.storage {
+                QueueStorage::Intrusive => "the Vyukov push is an exchange that cannot fail, so it cannot meet a close in the word it writes (ADR 0157 D6)",
+                _ => "no segmented row holds a close until its candidate is promoted (ADR 0157 D3)",
+            }
+            .to_string(),
+        },
+        QueueNoRow::OwnerQueueInTwoContexts => ValidationError::QueueOwnerQueueInTwoContexts {
+            queue_name: model.name.clone(),
+            contexts: if model.producers == QueueCardinality::Many {
+                "<sce:producers>many</sce:producers>".to_string()
+            } else {
+                "<sce:consumers>many</sce:consumers>".to_string()
+            },
+        },
+    }
 }
 
 /// A [`CapacitySource`] from an element that writes it as one of two forms —
