@@ -38,7 +38,11 @@
               # lane's recorded runs of them, which
               # `backends/go/tests/run_trace` replays and holds its runs to at
               # run time (docs/adr/0115, D15).
-              "sce-build/tests/fixtures/formal_properties/**"],
+              "sce-build/tests/fixtures/formal_properties/**",
+              # The scenarios of the sce-static fixtures, whose events
+              # `backends/go/tests/run_trace` gives the machines it records
+              # the runs of at run time (docs/adr/0156, D17).
+              "sce-build/tests/fixtures/static_datamodel/scenarios/**"],
     "deps": ["codegen-build"],
     # 10s, timed on a warm tree on 2026-09-02 and no longer a normalised
     # figure. Six `--measure` runs read 9 10 9 10 10 10 — none of them
