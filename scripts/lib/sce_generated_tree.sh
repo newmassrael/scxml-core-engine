@@ -235,7 +235,8 @@ sce_generated_trees() {
             printf '%s\n' backends/swift/runtime/Sources/SceRuntime/Generated
             ;;
         runtime-c)
-            printf '%s\n' backends/c/runtime/include/sce/generated
+            printf '%s\n' backends/c/runtime/include/sce/generated \
+                backends/c/runtime/seams/generated
             ;;
         link-runtime)
             printf '%s\n' backends/rust/link-runtime/src/generated

@@ -986,11 +986,12 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     The tree is the generator's bootstrap, committed (ADR 0097, amendment of 2026-11-17); a traced
 #     run reports the read, and that read is the bootstrap, not an input left out.
 #   - The forge goldens compile C11 drivers against the C runtime's public headers, beside which
-#     regen-runtime-c writes sce/generated. Their inputs name the hand-written headers (`sce/*.h`,
-#     `sce/test/**`) and the runtime's other directories one by one, and leave that directory out:
-#     its bytes are a function of what the action reads already (the standard library, sce-build,
-#     the templates), as the Rust runtime's generated directory is for every action that builds
-#     the generator.
+#     regen-runtime-c writes sce/generated, and link its POSIX clock, whose seam's header it writes
+#     in seams/generated. Their inputs name the hand-written headers (`sce/*.h`, `sce/test/**`),
+#     the hand-written files of seams/ and the runtime's other directories one by one, and leave
+#     those two directories out: their bytes are a function of what the action reads already (the
+#     standard library, sce-build, the templates), as the Rust runtime's generated directory is for
+#     every action that builds the generator.
 #   - The generator compiles in a hand-written file of the Python runtime (sce_runtime/policy.py),
 #     whose package also holds sce_runtime/generated, which regen-runtime-python writes. So the
 #     inputs name the runtime's hand-written parts (its pyproject, the package's own modules and its
@@ -1322,8 +1323,10 @@ inputs = [
 outputs = ["backends/swift/runtime/Sources/SceRuntime/Generated/**"]
 
 # The C11 runtime's engine tree (tools/codegen/trees/runtime-c.toml), written under the runtime's
-# public include directory. The only other action that reads the C runtime, regen-forge-goldens,
-# names its hand-written headers (`sce/*.h`, `sce/test/**`) rather than `backends/c/**`, so that it
+# public include directory, and the headers of the standard seams its proved bodies implement,
+# written under backends/c/runtime/seams/generated (docs/adr/0170, the amendment of order step 4).
+# The only other action that reads the C runtime, regen-forge-goldens, names its hand-written
+# headers (`sce/*.h`, `sce/test/**`) and directories rather than `backends/c/**`, so that it
 # reads none of this output (ADR 0097, amendment of 2026-11-17, "The C11 engine's tree").
 [actions.regen-runtime-c]
 run = 'scripts/regen_all_committed_trees.sh runtime-c'
@@ -1383,7 +1386,7 @@ inputs = [
     "scripts/lib/**",
     "scripts/regen_all_committed_trees.sh",
 ]
-outputs = ["backends/c/runtime/include/sce/generated/**"]
+outputs = ["backends/c/runtime/include/sce/generated/**", "backends/c/runtime/seams/generated/**"]
 
 # The Link runtime's transmit seam tree (tools/codegen/trees/link-runtime.toml), written under the
 # crate's `src`. The only other action that compiles the crate, capture-cbor-pin, names its
@@ -2444,6 +2447,8 @@ inputs = [
     "backends/c/runtime/include/sce/*.h",
     "backends/c/runtime/include/sce/test/**",
     "backends/c/runtime/posix/**",
+    "backends/c/runtime/seams/*.c",
+    "backends/c/runtime/seams/*.h",
     "backends/c/runtime/scripting/**",
     "backends/c/tests/**",
     "backends/cpp/forge-runtime/**",
