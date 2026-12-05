@@ -358,6 +358,59 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
     });
 }
 
+/// A traces manifest that declares a recorded run refused without a part of its
+/// model (docs/adr/0156, D17) beside the same run holding. Turns red if the
+/// schema refuses the declaration the judge reads, or takes one the judge
+/// refuses: a part or a step named alone, a refusal with altered runs or a
+/// symbolic read, a part that is no name, or a refusal at no place.
+#[test]
+fn the_traces_schema_holds_a_run_refused_without_a_part_as_the_judge_does() {
+    let schema = compile(TRACES_SCHEMA);
+    let whole = serde_json::json!({"v": 1, "traces": [{
+        "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg",
+        "altered": [{"step": 0, "kind": "start", "field": "entered", "value": ["s1"]}],
+    }, {
+        "trace": "traces/M.rust.json", "module": "M", "config": "M.wraps.cfg",
+        "without": "AdditionChecked", "refused_at": 1,
+    }]});
+    let found = errors(&schema, &whole);
+    assert!(found.is_empty(), "the control: {}", found.join("\n"));
+    sce_build::formal::traces::parse(&whole.to_string()).expect("the judge reads it");
+    let refused = |what: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = whole.clone();
+        edit(&mut value);
+        assert!(
+            !errors(&schema, &value).is_empty(),
+            "the schema accepts a manifest with {what}"
+        );
+    };
+    refused("a part taken out at no step", &|v| {
+        v["traces"][1]
+            .as_object_mut()
+            .expect("an object")
+            .remove("refused_at");
+    });
+    refused("a step refused with no part taken out", &|v| {
+        v["traces"][1]
+            .as_object_mut()
+            .expect("an object")
+            .remove("without");
+    });
+    refused("a refusal with an altered run", &|v| {
+        v["traces"][1]["altered"] =
+            serde_json::json!([{"step": 0, "kind": "start", "field": "entered", "value": ["s1"]}])
+    });
+    refused("a refusal read symbolically", &|v| {
+        v["traces"][1]["symbolic"] = serde_json::json!({"module": "MFlat", "config": "MFlat.cfg"})
+    });
+    refused("a part that is no name", &|v| {
+        v["traces"][1]["without"] = serde_json::json!("Addition Checked")
+    });
+    refused("a refusal at no place", &|v| {
+        v["traces"][1]["refused_at"] = serde_json::json!(-1)
+    });
+}
+
 /// A traces manifest that declares runs seen from outside (docs/adr/0190, D7):
 /// an observed run with its altered runs, and one declared to be refused.
 /// Turns red if the schema refuses the declaration the judge reads, or takes
