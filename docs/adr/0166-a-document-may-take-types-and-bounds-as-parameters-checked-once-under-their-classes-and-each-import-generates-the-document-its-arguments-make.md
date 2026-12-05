@@ -2,11 +2,11 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Built: steps 1 to 3 of "Order of work" (`SCE_FORGE.md` §3.7; the grammar, the three declarations, the three
-  arguments and the command line's flags, with the codes of step 2; the check once of D4, with the codes of step 3),
-  and of step 4 the computed condition of data independence of D7, which no verdict reads yet, and the elaboration of
-  D5, its identity and the encoding of D6, with the codes of step 4 and its first test, as "Decided while building"
-  says; C1's property test and the rest of step 4 are not built. Each import of a generic is read as its instance.
+- Built: steps 1 to 4 of "Order of work" (`SCE_FORGE.md` §3.7; the grammar, the three declarations, the three
+  arguments and the command line's flags, with the codes of step 2; the check once of D4, with the codes of step 3;
+  the computed condition of data independence of D7, which no verdict reads yet, and the elaboration of D5, its
+  identity and the encoding of D6, with the codes of step 4, its tests and the property test of C1, C4 and C5), as
+  "Decided while building" says. Each import of a generic is read as its instance.
   Until step 5 generates an instance's unit, that unit is refused by name (`generate/unsupported-feature`) where it
   would be generated.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
@@ -958,8 +958,8 @@ Step 3, the check once (D4). Each fork was decided by the textbook structure abo
    enum or a bounded text.
 
 Step 4, the computed condition of data independence (D7), built before the elaboration of the same step and read by
-no verdict until ADR 0156 D5 states its threshold (items 1 to 8), and the elaboration (D5, items 9 to 17). Each fork
-was decided by the textbook structure above and is recorded here.
+no verdict until ADR 0156 D5 states its threshold (items 1 to 8), the elaboration (D5, items 9 to 17), and the property
+test of C1, C4 and C5 (D9, items 18 to 27). Each fork was decided by the textbook structure above and is recorded here.
 
 1. **What it is and where it is asked.** `sce-build/src/forge/data_independence.rs`: `conditions` gives each type
    parameter of a generic one of `Moved`, `MovedAndCompared` and `Neither`, the last with the first operation that
@@ -1070,6 +1070,78 @@ was decided by the textbook structure above and is recorded here.
     import types read through the import as the generic it names, as item 7's `check_imports` reads it. So the
     comparisons the instance rewrites are the ones the generic was admitted for. Every other is left as written, and
     the reader judges it as written.
+18. **The order of the imports an instance adds.** They were written in the order of the importer's aliases while
+    their aliases were numbered by identity, so one identity had texts whose imports stood in different orders, and
+    the fact `instances`, keyed by the identity, gave the first importer's text to every other. They are written in
+    the order of the identities, the algorithm arguments in the order of their parameters' names, and the arguments an
+    added import passes in the order of their parameters' names, so the text is a function of the identity, as item 13
+    says and the fact's key assumes. Found while writing C5's oracle (item 24), which writes them from the definition.
+19. **Where C1 is held, and what it judges in step 4.**
+    `sce-build/tests/every_instance_of_an_accepted_generic_is_accepted.rs`. A generic is accepted where the reader and
+    `check_imports` accept it (step 3, item 1); an instance, where the importer's arguments pass `check_imports` and
+    `import_source::imported` reads it. A refusal of D5's first two kinds is the instance's own and is counted apart
+    (item 14); any other breaks C1, `instance-breaks-its-generic` or the arguments refused alike. The read is what
+    step 4 judges (item 15): the judges of a body with its imports read and the lanes join C1 where step 5 generates
+    an instance's unit.
+20. **The forms.** Fifty, written from SCE_FORGE.md section 4.12 and not from `check_once::RULES`. In an algorithm,
+    over values of `$T`: a return whole and a return of a body that may fail; `===`, `!==`, an order, a sum, a
+    bitwise and, a negation and a logical not; a condition; a branch of a conditional; `??` and a test of absence on an
+    `optional<$T>`; a field read; a list's element at an index, a list's length and a value's; a local initialised
+    whole and an assignment; an append to a `list<$T>[$N]`; a walk of a list and a bounded `<sce:while>` over one; a
+    map's key tested, a map read at a key, a map's value and a walk of a map's keys; a put, a remove and a clear of a
+    local `map<$T, uint8>[$N]`; a set's key tested; a call of an algorithm parameter in an expression and as
+    `<sce:call>`; an `<sce:require>`; `_x.types.$T.bits`, `.max` and `.min`; a literal compared and a literal held;
+    `_x.limits.$N`; a record of a generic schema imported at `$T`. In an event schema, a field of `$T`, of
+    `optional<$T>`, of `list<$T>[4]`, `[$N]` and `[2..$N]`, and two fields of two parameters; a union's case
+    `record="$T"`; a CBOR codec's entry of `$T`, `optional<$T>` and `list<$T>[4]`, its `sce:encode-may-fail` drawn
+    true three times in four. A form no class grants is drawn all the same, and the check once's refusal of it at
+    every class is counted.
+21. **The classes.** Each form is declared at no class, at each of the twelve alone, and at two or three drawn from
+    those one type of the universe holds, so no set of classes is drawn that no type holds: fourteen generics a form,
+    seven hundred a run.
+22. **The arguments.** Drawn from a universe of the test's own: the ten fixed-width numbers, `bool`, `string[8]`,
+    `bytes[8]`, two flat records of the same fields in two documents, a flat record that holds a text, a record that
+    holds a list, an enum and a union whose case is a record; an optional of each, a list of each at 4 and at 8, and
+    maps of four keys to `uint16` and to `bool` and sets of the four keys, each of 4. Whether a type holds a class is
+    the test's own reading of D2's table, not the build's, so the two disagreeing fails C1 as arguments refused. A
+    draw picks a category, a composite twice as likely as a base type, then a type of it that holds every class. Each
+    importer draws the alias of each document from two, and writes each bound as its number or as a named limit; a
+    bound argument is the parameter's `min`, one past it, 4 or 8. An algorithm argument is a document of one parameter,
+    the view of `T`'s argument in the importer's names, that answers `true`; where the reader refuses it the arguments
+    are drawn again, up to sixteen times. Three instances are drawn of each accepted generic.
+23. **The seed.** SplitMix64, written in the test: sce-build depends on no generator of random numbers and gains
+    none. The seed is a constant, so every run of the gate draws the same documents; `SCE_GENERIC_SEED` names another,
+    and every failure names the seed it was found at, with the generic's and the importer's text.
+24. **C5's oracle.** The generic's text with its declarations taken out (their rows kept), the imports of the
+    documents the arguments name written where they stood, each `$T`, `$U` and `$N` in an attribute that writes a
+    type replaced by its argument as the instance's aliases spell it, `record="$T"` by the alias, each
+    `_x.types.$W.bits`, `.min` and `.max` by the member's literal and `_x.limits.$N` by the number: plain substitution
+    of the text, read as an ordinary document under the generic's label. The trees are compared without the arguments
+    imports pass (`tree_without_arguments`, shared with the fixture test), and a failure names the first path where
+    they differ. Three things the oracle writes are definitions rather than substitution, and it writes them from the
+    definitions, not from the elaboration's code: the aliases of the added imports, numbered in the order of the
+    documents' identities (item 13); each comparison of a key's values at a record, field by field in the schema's
+    order (D2), at the comparisons the form declares; and an algorithm's parameter of `$T` or `optional<$T>` as a view (D3, item 27). An
+    instance read whose oracle is refused fails C5.
+25. **C4.** A generic record `slot` of a field of `E` of `wire` and a text of `[$N]`, over a hundred and fifty pairs of
+    arguments drawn from the numbers, `bool`, an enum, texts of three bounds, the two flat records of one shape, two
+    lists and an optional, half of them one argument written twice. Each side is identified (`instance::identify`) in
+    an importer of its own, with its own aliases and its own spelling of a bound; the fit is read in one importer of
+    both, under two aliases, one bound written as a number and the other as a limit, by `value_type::fits` through a
+    `TypeIdentity` that tells two records apart by the identity `import_source::type_scope` gives each. Equal canonical
+    arguments are equal types and numbers of the test's own. Each direction of each equivalence is a test of its own,
+    asserting that its side of the pairs was met: equal arguments name one identity and one unit, unequal ones two;
+    an instance fits another at equal arguments, and at unequal ones fits none, the misfit `Identity`.
+26. **The mutant.** The casefile of step 3 runs both tests and gains a case that takes the row of an optional's value
+    out of the table of rules, so `optional<$T>` needs no class. Emptying the row's classes instead leaves a row no
+    class meets, which refuses more and turns nothing red. With the row gone, an instance at an optional argument holds
+    an optional in an optional, which the reader refuses, and the property test reports it as
+    `instance-breaks-its-generic`.
+27. **A parameter is a view through every optional.** The elaboration wrote an algorithm's parameter as a view only
+    where the generic wrote `$T` at the top of its type, so `optional<$T>` at `string[8]` was written
+    `optional<string[8]>`, which the reader refuses: a parameter writes no outermost bound, inside its optional as
+    well (SCE_FORGE.md section 4.12). It is written as a view wherever the generic's type writes no outermost bound
+    of its own, `$T` and `optional<$T>` alike, as the reader reads a parameter. Found by C1's first full run.
 
 ## Sources
 
