@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ADR 0157 D2 and D3: a queue whose producer and consumer are one context
+  (owner sharing), which drops the newest element when it is full. That is the
+  sequential ring: no lock and no atomic access, wait-free on both sides. The
+  Rust conformance crate compiles what the generator emits for it and runs the
+  queue.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="queue"
+       name="queue_conformance_sequential"
+       version="1.0">
+  <sce:element-type>queue_conformance_event</sce:element-type>
+  <sce:producers>one</sce:producers>
+  <sce:consumers>one</sce:consumers>
+  <sce:progress>wait-free</sce:progress>
+  <sce:bounded capacity="3"/>
+  <sce:on-full>drop-newest</sce:on-full>
+  <sce:sharing>owner</sce:sharing>
+</scxml>

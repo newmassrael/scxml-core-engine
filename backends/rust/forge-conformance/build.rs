@@ -323,7 +323,9 @@ fn main() {
     // writes are the names the runtime has. One queue per bounded algorithm
     // row, sharing one element codec under a parent module so the queues'
     // `use super::queue_conformance_event` resolves. The intrusive queues hold
-    // the same element: their nodes are the runtime's `Node` over it (ADR 0088).
+    // the same element: their nodes are the runtime's `Node` over it (ADR 0088),
+    // and so do the locked and sequential rings of a queue that drops, evicts or
+    // closes, or that one context owns (ADR 0157 D3).
     generate_stripped_fixtures(
         &[
             "queue_conformance_event",
@@ -333,6 +335,8 @@ fn main() {
             "queue_conformance_intrusive_many",
             "queue_conformance_segmented",
             "queue_conformance_segmented_many",
+            "queue_conformance_locked",
+            "queue_conformance_sequential",
         ],
         &resource_dir,
         &out_dir,
