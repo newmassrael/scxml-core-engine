@@ -57,9 +57,10 @@
 //! process number two containers may both have.
 
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::toolchain::{self, Toolchain};
 use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// TLC's exit status for a run that found no violation.
@@ -476,6 +477,58 @@ pub struct Tools<'a> {
     pub java: &'a Path,
     pub jar: &'a Path,
     pub library: Option<&'a Path>,
+}
+
+/// The pinned tools every run of a judge is made with, admitted before its
+/// first run: the Java runtime, TLC, and, for a judge whose modules extend
+/// Apalache's (`super::models::extends_apalache`), the pinned Apalache's
+/// standard modules. Every judge that runs TLC admits them here, so none
+/// reaches TLC without the modules its models read.
+#[derive(Debug, Clone)]
+pub struct Admitted {
+    java_home: PathBuf,
+    java: PathBuf,
+    jar: PathBuf,
+    library: Option<PathBuf>,
+}
+
+impl Admitted {
+    /// Admit the tools `pins` pins, Apalache's standard modules among them
+    /// when `reads_apalache`. The modules are admitted first: a machine that
+    /// holds TLC and not Apalache is refused by their name, not by TLC's
+    /// parser at the first run ("Cannot find source file for module
+    /// Apalache").
+    pub fn pinned(pins: &Toolchain, reads_apalache: bool) -> Result<Self, FormalError> {
+        let library = if reads_apalache {
+            Some(toolchain::admitted_apalache_modules(&pins.apalache)?)
+        } else {
+            None
+        };
+        let jar = toolchain::admitted_tlc(&pins.tlc)?;
+        // TLC and Apalache run on the pinned Java runtime, never the machine's.
+        let java_home = toolchain::admitted_java(&pins.java)?;
+        let java = toolchain::java_program(&java_home);
+        Ok(Self {
+            java_home,
+            java,
+            jar,
+            library,
+        })
+    }
+
+    /// The home of the pinned Java runtime, which Apalache is run under too.
+    pub fn java_home(&self) -> &Path {
+        &self.java_home
+    }
+
+    /// What every run of TLC is given.
+    pub fn tools(&self) -> Tools<'_> {
+        Tools {
+            java: &self.java,
+            jar: &self.jar,
+            library: self.library.as_deref(),
+        }
+    }
 }
 
 /// One run: the modules of `sources` (every `.tla` there) and the semantics

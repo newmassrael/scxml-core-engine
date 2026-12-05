@@ -437,15 +437,22 @@ pub fn extends_apalache(text: &str) -> bool {
     EXTENDS_APALACHE.is_match(&code.join("\n"))
 }
 
-/// Whether a module a run over the directory `formal` reads extends a
-/// standard module of Apalache's: one of the semantics the judge stages into
-/// every run, or a module of `formal`. Then every TLC run there is given the
-/// pinned Apalache's. The value modules of the semantics extend it
-/// (docs/adr/0156, D17), so every run is.
-pub fn modules_extend_apalache(formal: &Path) -> bool {
+/// Whether a module of the semantics a judge stages into every run extends a
+/// standard module of Apalache's. The value modules of the semantics extend
+/// it (docs/adr/0156, D17), so every run that stages them is given the pinned
+/// Apalache's.
+pub fn semantics_extend_apalache() -> bool {
     SEMANTICS_MODULES
         .iter()
         .any(|(_, text)| extends_apalache(text))
+}
+
+/// Whether a module a run over the directory `formal` reads extends a
+/// standard module of Apalache's: one of the semantics the judge stages into
+/// every run (`semantics_extend_apalache`), or a module of `formal`. Then
+/// every TLC run there is given the pinned Apalache's.
+pub fn modules_extend_apalache(formal: &Path) -> bool {
+    semantics_extend_apalache()
         || files_with(formal, "tla")
             .iter()
             .any(|module| extends_apalache(&read(module)))
@@ -1413,22 +1420,10 @@ pub fn check(
         (report.out)(&format!("shard {index} of {count}, {} run(s)", mine.len()));
     }
     let pins = toolchain::pinned();
-    let jar = toolchain::admitted_tlc(&pins.tlc)?;
-    // TLC and Apalache run on the pinned Java runtime, never the machine's.
-    let java_home = toolchain::admitted_java(&pins.java)?;
-    let java = toolchain::java_program(&java_home);
     // TLC holds no module `Apalache`; a model that extends it is read with the
     // pinned Apalache's, the one module both tools read.
-    let library = if modules_extend_apalache(formal) {
-        Some(toolchain::admitted_apalache_modules(&pins.apalache)?)
-    } else {
-        None
-    };
-    let tools = tlc::Tools {
-        java: &java,
-        jar: &jar,
-        library: library.as_deref(),
-    };
+    let admitted = tlc::Admitted::pinned(&pins, modules_extend_apalache(formal))?;
+    let tools = admitted.tools();
     let mut apalache_tool: Option<PathBuf> = None;
     let mut failures = Vec::new();
     let mut judged_runs = 0usize;
@@ -1530,7 +1525,7 @@ pub fn check(
                 let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
                 let apalache_tools = apalache::Tools {
                     tool: &tool,
-                    java_home: &java_home,
+                    java_home: admitted.java_home(),
                 };
                 let memory = options.resources.memory;
                 match inductive::check_run(apalache_tools, memory, formal, model, stated, run)? {
@@ -1565,7 +1560,7 @@ pub fn check(
             let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
             let apalache_tools = apalache::Tools {
                 tool: &tool,
-                java_home: &java_home,
+                java_home: admitted.java_home(),
             };
             let memory = options.resources.memory;
             match symbolic::check_run(

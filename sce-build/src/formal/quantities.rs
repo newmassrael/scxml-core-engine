@@ -784,21 +784,10 @@ pub fn check(
         });
     }
     let pins = toolchain::pinned();
-    let jar = toolchain::admitted_tlc(&pins.tlc)?;
-    // TLC runs on the pinned Java runtime, never the machine's.
-    let java = toolchain::java_program(&toolchain::admitted_java(&pins.java)?);
-    let library = if models::modules_extend_apalache(dir) {
-        Some(toolchain::admitted_apalache_modules(&pins.apalache)?)
-    } else {
-        None
-    };
+    let admitted = tlc::Admitted::pinned(&pins, models::modules_extend_apalache(dir))?;
     let storm_program = toolchain::admitted_storm(&pins.storm)?;
     let tools = Tools {
-        tlc: tlc::Tools {
-            java: &java,
-            jar: &jar,
-            library: library.as_deref(),
-        },
+        tlc: admitted.tools(),
         storm: &storm_program,
         resources,
     };
