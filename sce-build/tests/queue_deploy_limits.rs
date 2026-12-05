@@ -865,7 +865,13 @@ fn an_owner_queue_placed_in_two_contexts_is_refused_by_the_deploy() {
         assert_eq!(err.location.line, Some(10), "on <sce:sharing>");
         let codes: Vec<DiagnosticCode> =
             err.error.to_diagnostics().iter().map(|d| d.code).collect();
-        assert_eq!(codes, [DiagnosticCode::QueueOwnerQueueInTwoContexts]);
+        assert!(
+            matches!(
+                codes.as_slice(),
+                [DiagnosticCode::QueueOwnerQueueInTwoContexts]
+            ),
+            "{codes:?}"
+        );
         match err.error {
             ForgeError::Validation(boxed) => match *boxed {
                 ValidationError::QueueOwnerQueueInTwoContexts {
