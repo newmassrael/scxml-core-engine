@@ -2420,5 +2420,41 @@ name = "a_seam_has_the_contract_module_tlc_explores"
 path = "tests/a_seam_has_the_contract_module_tlc_explores.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate` to write a Rust statechart that takes a tag's text, so it carries the `cli` gate.
+[[test]]
+name = "a_byte_string_is_written_as_base64url_and_hex_text"
+path = "tests/a_byte_string_is_written_as_base64url_and_hex_text.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen check` on a record a schema imports, so it carries the `cli` gate.
+[[test]]
+name = "a_record_a_schema_imports_is_held_through_that_schema"
+path = "tests/a_record_a_schema_imports_is_held_through_that_schema.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen check` on a refused pair of a content record, so it carries the `cli` gate.
+[[test]]
+name = "a_refused_pair_of_a_content_record_names_the_content"
+path = "tests/a_refused_pair_of_a_content_record_names_the_content.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen` to generate and check a statechart that calls a seam, so it carries the `cli` gate.
+[[test]]
+name = "a_statechart_calls_a_seam"
+path = "tests/a_statechart_calls_a_seam.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen generate` on every lane for a text an algorithm returns, so it carries the `cli` gate.
+[[test]]
+name = "a_statechart_takes_a_text_an_algorithm_returns"
+path = "tests/a_statechart_takes_a_text_an_algorithm_returns.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen check` on a text its codec's grammar lifts, so it carries the `cli` gate.
+[[test]]
+name = "a_text_is_lifted_by_the_grammar_of_its_codec"
+path = "tests/a_text_is_lifted_by_the_grammar_of_its_codec.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
