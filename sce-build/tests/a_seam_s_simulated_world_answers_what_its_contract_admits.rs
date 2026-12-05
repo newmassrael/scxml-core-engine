@@ -260,3 +260,29 @@ fn a_parameter_a_local_of_the_simulated_world_takes_is_refused() {
         "{why}"
     );
 }
+
+/// Red if a world call that answers a text is not answered from the texts the
+/// contract module explores, the texts whose UTF-8 bytes are its byte strings,
+/// or if an argument of the same text type is not among the answers tried.
+#[test]
+fn a_text_is_answered_from_the_byte_strings_the_contract_module_explores() {
+    let (_dir, path) = probe(
+        r#"  <sce:world>
+    <sce:call name="echo" result="string[8]">
+      <sce:param name="name" type="string[8]"/>
+      <sce:ensure cond="len(result) &lt;= len(name)"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+    );
+    let simulated = sim_world(&path).expect("a seam of a text has a simulated world");
+    holds(
+        &simulated,
+        &[
+            "impl<const N: usize> SimDomain for ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline> {",
+            ".filter_map(|bytes| core::str::from_utf8(bytes).ok())",
+            "::sce_rust_runtime::json::push_escaped(out, self.as_str());",
+            "Text8>(&[Some(name.clone())])",
+        ],
+    );
+}

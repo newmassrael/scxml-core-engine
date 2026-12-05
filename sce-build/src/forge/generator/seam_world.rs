@@ -353,6 +353,16 @@ fn witnesses(
                 &mut out,
                 format!("<{rust}>::from_slice({}).ok()", term.code),
             ),
+            // A text's term is read as its UTF-8 bytes (`Shape::read`): the
+            // text it equates the candidate to is those bytes, where they are
+            // a text that fits.
+            Shape::Text => once(
+                &mut out,
+                format!(
+                    "core::str::from_utf8({}).ok().and_then(|text| <{rust}>::from_text(text).ok())",
+                    term.code
+                ),
+            ),
             Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => {}
         }
     }

@@ -128,7 +128,8 @@ call's postcondition admits:
   the values of its type the contract module tries (ADR 0170 D4): `false` then `true`; the integers of
   `IntValues` (`-1`, `0`, `1` and those the seam's initial values write, ascending) that the type
   holds; the byte strings over the bytes `0` and `1` no longer than 2 and the type's bound, shortest
-  first and each length in the order of its bytes; for a fixed array, one such value in every element;
+  first and each length in the order of its bytes; the texts whose UTF-8 bytes are such a byte string, in
+  the same order, since the module explores a text as the byte string of its bytes; for a fixed array, one such value in every element;
   every variant of an enumeration, in the order its document declares them. After those come the call's
   parameters of the same type and then the field's value before the call, each not among them yet. A
   result that is a handle is a new one, numbered from 0 by the calls that gave one before it; an optional
@@ -139,7 +140,8 @@ call's postcondition admits:
 - **The entry.** Each call is written as a `world_call` entry after the machine's own entry, in the order
   the calls were made (section 7). Its `args` is the answer: `result` first when the call has one, then
   the fields in the order above, each with its value after the call; a boolean and an integer as JSON
-  writes them, a byte string as its bytes in lowercase hexadecimal, two digits each, a variant by the name
+  writes them, a byte string as its bytes in lowercase hexadecimal, two digits each, a text as a JSON
+  string (section 7), a variant by the name
   its document gives it, a handle as its number and a none as `null`.
 
 A call whose requirement does not hold, or whose postcondition no combination satisfies, stops the world:

@@ -21,7 +21,9 @@
 //! arguments are: `false` and `true`; each variant of an enumeration; the
 //! integers of `IntValues` within the type's range; the byte strings over
 //! `ByteValues` of length up to `MaxBytesLength` and the bound, which the
-//! data-independence argument of docs/adr/0156, D5 lets stand for all; and,
+//! data-independence argument of docs/adr/0156, D5 lets stand for all; the
+//! texts whose UTF-8 bytes are such a byte string, the module exploring a text
+//! as the byte string of its bytes; and,
 //! of a fixed array, the arrays of one value of its element's domain. Beside
 //! them each candidate is tried at the call's arguments and at the world
 //! state's fields before the call, of its type, and at each term the
@@ -35,7 +37,7 @@
 use std::collections::BTreeSet;
 
 use super::seam_contract::Translator;
-use super::seam_interface::{byte_bounds, refused, snake, RustNames, Scope};
+use super::seam_interface::{byte_bounds, refused, snake, text_bounds, RustNames, Scope};
 use super::seam_world::{literal_text, message, world_calls, world_state_fields, Units};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
@@ -106,7 +108,10 @@ fn literal_ints(literal: &SeamLiteral, into: &mut BTreeSet<i128>) {
                 literal_ints(item, into);
             }
         }
-        SeamLiteral::Bool(_) | SeamLiteral::Variant(_) | SeamLiteral::EmptyBytes => {}
+        SeamLiteral::Bool(_)
+        | SeamLiteral::Variant(_)
+        | SeamLiteral::EmptyBytes
+        | SeamLiteral::EmptyText => {}
     }
 }
 
@@ -163,6 +168,12 @@ pub(super) fn render_seam_sim_world_rust(
         module.take(
             &names.bytes(&bound),
             format!("the type of a `bytes[{}]`", bound.written()),
+        )?;
+    }
+    for bound in text_bounds(m) {
+        module.take(
+            &names.text(&bound),
+            format!("the type of a `string[{}]`", bound.written()),
         )?;
     }
     for (name, what) in MODULE_NAMES {
