@@ -647,8 +647,12 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// does, the bound held where the text is taken; the runtime's
 /// `SCE::Forge::TextBuffer::appendCodePoint` encodes a code point and
 /// `SCE::Forge::Checked::appendCodePoint` checks it in a `may-fail` body.
+/// Go builds it in the `[]byte` it builds a byte string in, growing as that
+/// does, and returns its bytes as a `string`; the runtime's
+/// `scealgorithm.AppendCodePoint` encodes a code point and
+/// `scealgorithm.AppendScalar` checks it.
 pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] =
-    &[Language::Rust, Language::C11, Language::Cpp];
+    &[Language::Rust, Language::C11, Language::Cpp, Language::Go];
 
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local

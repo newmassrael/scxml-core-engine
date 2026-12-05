@@ -217,3 +217,39 @@ func TestAReadingThatFoundNothingIsOutOfRange(t *testing.T) {
 		}
 	}
 }
+
+// A code point is appended as its UTF-8 bytes, one to four; one that is no
+// scalar value is U+FFFD where nothing checks it, and an out-of-range failure
+// with nothing appended where a may-fail body checks it (docs/adr/0184, D3).
+func TestACodePointIsAppendedAsItsUTF8Bytes(t *testing.T) {
+	cases := []struct {
+		code uint32
+		want []byte
+	}{
+		{0x41, []byte("A")},
+		{0xE9, []byte{0xC3, 0xA9}},
+		{0x20AC, []byte{0xE2, 0x82, 0xAC}},
+		{0xD7FF, []byte{0xED, 0x9F, 0xBF}},
+		{0xE000, []byte{0xEE, 0x80, 0x80}},
+		{0x10FFFF, []byte{0xF4, 0x8F, 0xBF, 0xBF}},
+		{0xD800, []byte{0xEF, 0xBF, 0xBD}},
+		{0x110000, []byte{0xEF, 0xBF, 0xBD}},
+		{math.MaxUint32, []byte{0xEF, 0xBF, 0xBD}},
+	}
+	for _, c := range cases {
+		if got := AppendCodePoint([]byte("K-"), c.code); !bytes.Equal(got, append([]byte("K-"), c.want...)) {
+			t.Errorf("AppendCodePoint(%#x) = % x, want K- then % x", c.code, got, c.want)
+		}
+	}
+	for _, code := range []uint32{0xD800, 0xDFFF, 0x110000, math.MaxUint32} {
+		var f Failure
+		got := AppendScalar(&f, []byte("K-"), code)
+		if !f.Failed() || f.Err() != OutOfRange || string(got) != "K-" {
+			t.Errorf("AppendScalar(%#x) = %q with failure %v, want K- and out-of-range", code, got, f.Err())
+		}
+	}
+	var f Failure
+	if got := AppendScalar(&f, nil, 0x20AC); f.Failed() || !bytes.Equal(got, []byte{0xE2, 0x82, 0xAC}) {
+		t.Errorf("AppendScalar(0x20ac) = % x with failure %v, want the euro sign", got, f.Err())
+	}
+}

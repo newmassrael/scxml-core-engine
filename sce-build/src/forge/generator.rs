@@ -48527,44 +48527,41 @@ fn lower_algorithm_stmt(
             // lowered ([`reject_text_buffer_in_unsupported_lang`]).
             if crate::forge::model::is_text_buffer(sce_type, init.as_deref()) {
                 let local = l.local_id(name);
-                return match lang {
-                    Language::Rust => {
-                        out.push_str(&format!("{pad}{local}.clear();\n"));
-                        Ok(())
-                    }
+                let cap = sce_type
+                    .stated_outer_bound()
+                    .map(|bound| bound.max)
+                    .ok_or_else(|| {
+                        GenerateError::InvalidConfig(format!(
+                            "algorithm text buffer '{name}' has no bound — the parser refuses \
+                             a text buffer that states none before codegen"
+                        ))
+                    })?;
+                let line = match lang {
+                    Language::Rust => format!("{pad}{local}.clear();\n"),
                     Language::C11 => {
                         let dest = c11_destination(&local);
-                        out.push_str(&format!(
-                            "{pad}{dest}.len = 0u;\n{pad}{dest}.text[0] = '\\0';\n"
-                        ));
-                        Ok(())
+                        format!("{pad}{dest}.len = 0u;\n{pad}{dest}.text[0] = '\\0';\n")
                     }
                     // A `std::string` of the body's own, its bound reserved, as
                     // a byte buffer's `std::vector` is.
                     Language::Cpp => {
-                        let cap = sce_type
-                            .stated_outer_bound()
-                            .map(|bound| bound.max)
-                            .ok_or_else(|| {
-                                GenerateError::InvalidConfig(format!(
-                                    "algorithm text buffer '{name}' has no bound — the parser \
-                                     refuses a text buffer that states none before codegen"
-                                ))
-                            })?;
-                        out.push_str(&format!(
-                            "{pad}std::string {local};\n{pad}{local}.reserve({cap});\n"
-                        ));
-                        Ok(())
+                        format!("{pad}std::string {local};\n{pad}{local}.reserve({cap});\n")
                     }
-                    Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
-                        Err(GenerateError::InvalidConfig(format!(
-                        "algorithm text buffer '{name}' reached the {} lowering, which refuses \
-                         an algorithm that builds a text in a buffer before its body is lowered",
-                        lang.canonical_name()
-                    ))
+                    // The byte buffer the backend declares, whose bytes the
+                    // return reads as a text ([`text_buffer_returned`]).
+                    Language::Go => byte_buffer_declared(lang, pad, &local, cap),
+                    Language::Kotlin | Language::Python | Language::Swift => {
+                        return Err(GenerateError::InvalidConfig(format!(
+                            "algorithm text buffer '{name}' reached the {} lowering, which \
+                             refuses an algorithm that builds a text in a buffer before its \
+                             body is lowered",
+                            lang.canonical_name()
+                        ))
                         .into())
                     }
                 };
+                out.push_str(&line);
+                return Ok(());
             }
             if sce_type.is_append_buffer() {
                 let local = l.local_id(name);
@@ -48597,35 +48594,7 @@ fn lower_algorithm_stmt(
                     );
                     return Ok(());
                 }
-                let line = match lang {
-                    // The caller's destination, emptied where it is declared
-                    // (docs/adr/0082) and its bound reserved, as a list buffer
-                    // is.
-                    Language::Rust => {
-                        format!("{pad}{local}.clear();\n{pad}{local}.reserve({cap});\n")
-                    }
-                    Language::Cpp => {
-                        format!(
-                            "{pad}std::vector<std::uint8_t> {local};\n\
-                             {pad}{local}.reserve({cap});\n"
-                        )
-                    }
-                    Language::C11 => format!("{pad}{}.len = 0u;\n", c11_destination(&local)),
-                    Language::Go => format!("{pad}{local} := make([]byte, 0, {cap})\n"),
-                    // `bytearray` exposes no pre-size API; the capacity reaches
-                    // the Python backend through the return's `returns-max-size`.
-                    Language::Python => format!("{pad}{local} = bytearray()\n"),
-                    Language::Kotlin => {
-                        format!("{pad}val {local} = SceByteBuf({cap})\n")
-                    }
-                    // An `Array` of bytes, pre-sized for the capacity the author declared
-                    // and grown past it rather than failing, as the other growable
-                    // backends do (SCE_FORGE.md §4.12).
-                    Language::Swift => format!(
-                        "{pad}var {local}: [UInt8] = []\n{pad}{local}.reserveCapacity({cap})\n"
-                    ),
-                };
-                out.push_str(&line);
+                out.push_str(&byte_buffer_declared(lang, pad, &local, cap));
                 return Ok(());
             }
             let init = init.as_deref().ok_or_else(|| {
@@ -49548,7 +49517,18 @@ fn lower_algorithm_stmt(
                         format!("{pad}SCE::Forge::TextBuffer::appendCodePoint({local}, {e});\n")
                     }
                     Language::Cpp => format!("{pad}{local}.append({e});\n"),
-                    Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
+                    // The runtime encodes a code point, and a `may-fail` body's
+                    // checked append records one that is no scalar value for the
+                    // statement's check after it; a text appends its bytes as it
+                    // does to a byte buffer.
+                    Language::Go if code_point && channel.may_fail => format!(
+                        "{pad}{local} = scealgorithm.AppendScalar(&sceFailure, {local}, {e})\n"
+                    ),
+                    Language::Go if code_point => {
+                        format!("{pad}{local} = scealgorithm.AppendCodePoint({local}, {e})\n")
+                    }
+                    Language::Go => text_bytes_appended(lang, pad, &local, &e, cap_n, &channel),
+                    Language::Kotlin | Language::Python | Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "an append to the text buffer '{target_key}' reached the {} \
                              lowering, which refuses an algorithm that builds a text in a \
@@ -49596,42 +49576,7 @@ fn lower_algorithm_stmt(
                     expr::Expected::Slot(InferredType::Str),
                 )
                 .map_err(|refusal| rhs_site.place(refusal))?;
-                // Each backend reads the text's own UTF-8 encoding, which is what
-                // every backend holds a text in or encodes it to, so the bytes
-                // appended are the ones `len` of the text counts.
-                match lang {
-                    Language::Rust => {
-                        format!("{pad}{local}.extend_from_slice(str::as_bytes(&({e})))?;\n")
-                    }
-                    Language::Cpp => format!(
-                        "{pad}{{\n\
-                         {pad}    const std::string &__src = {e};\n\
-                         {pad}    for (const char __c : __src) {{\n\
-                         {pad}        {local}.push_back(static_cast<std::uint8_t>(__c));\n\
-                         {pad}    }}\n\
-                         {pad}}}\n"
-                    ),
-                    Language::Go => format!("{pad}{local} = append({local}, ({e})...)\n"),
-                    Language::Python => format!("{pad}{local}.extend(({e}).encode(\"utf-8\"))\n"),
-                    Language::Kotlin => {
-                        format!("{pad}{local}.addAll(({e}).encodeToByteArray())\n")
-                    }
-                    Language::C11 => {
-                        let n = cap_n;
-                        let overflow = channel.c11_capacity_exceeded();
-                        // The text is read to the zero that ends it, once.
-                        format!(
-                            "{pad}{{\n\
-                             {pad}    const char *__src = {e};\n\
-                             {pad}    for (; *__src != '\\0'; ++__src) {{\n\
-                             {pad}        if ({local}.len < {n}u) {{ {local}.bytes[{local}.len++] = (uint8_t)*__src; }}\n\
-                             {pad}        else {{ {overflow} }}\n\
-                             {pad}    }}\n\
-                             {pad}}}\n"
-                        )
-                    }
-                    Language::Swift => format!("{pad}{local}.append(contentsOf: ({e}).utf8)\n"),
-                }
+                text_bytes_appended(lang, pad, &local, &e, cap_n, &channel)
             } else if rhs_is_bytes {
                 let e = expr::transpile_typed(
                     rhs,
@@ -52173,6 +52118,93 @@ struct ReturnChannel<'a> {
 /// ([`rust_local_spelling`]).
 const RUST_TEXT_DESTINATION: &str = "sce_text_out";
 
+/// The declaration of the byte buffer `local` of capacity `cap` (SCE_FORGE.md
+/// §4.12), as each backend holds one: in the caller's destination on Rust and
+/// C11, emptied where it is declared (docs/adr/0082), and in a growable local
+/// of the body on every other backend, which a text buffer is too on the
+/// backends that hold a text as its bytes (docs/adr/0184, D3).
+///
+/// `capacity` is the author's declared upper bound, so every backend that can
+/// consume it does: the bounded ones (Rust, C11) as the container's fixed size,
+/// and Rust's heap tier also as the one reservation it makes in the caller's
+/// destination, the growable ones (C++, Go, Kotlin, Swift) as the initial
+/// allocation. A growable backend grows past it rather than failing, which is
+/// the §4.12 backend table's documented behaviour.
+fn byte_buffer_declared(
+    lang: crate::generator::Language,
+    pad: &str,
+    local: &str,
+    cap: u32,
+) -> String {
+    use crate::generator::Language;
+    match lang {
+        // The caller's destination, emptied where it is declared
+        // (docs/adr/0082) and its bound reserved, as a list buffer
+        // is.
+        Language::Rust => format!("{pad}{local}.clear();\n{pad}{local}.reserve({cap});\n"),
+        Language::Cpp => format!(
+            "{pad}std::vector<std::uint8_t> {local};\n\
+             {pad}{local}.reserve({cap});\n"
+        ),
+        Language::C11 => format!("{pad}{}.len = 0u;\n", c11_destination(local)),
+        Language::Go => format!("{pad}{local} := make([]byte, 0, {cap})\n"),
+        // `bytearray` exposes no pre-size API; the capacity reaches
+        // the Python backend through the return's `returns-max-size`.
+        Language::Python => format!("{pad}{local} = bytearray()\n"),
+        Language::Kotlin => format!("{pad}val {local} = SceByteBuf({cap})\n"),
+        // An `Array` of bytes, pre-sized for the capacity the author declared
+        // and grown past it rather than failing, as the other growable
+        // backends do (SCE_FORGE.md §4.12).
+        Language::Swift => {
+            format!("{pad}var {local}: [UInt8] = []\n{pad}{local}.reserveCapacity({cap})\n")
+        }
+    }
+}
+
+/// The append of the UTF-8 bytes of the text `e` to the byte buffer `local`
+/// of capacity `cap` (docs/adr/0187, D1), and to a text buffer on the backends
+/// that hold a text as its bytes (docs/adr/0184, D3). Each backend reads the
+/// text's own UTF-8 encoding, which is what every backend holds a text in or
+/// encodes it to, so the bytes appended are the ones `len` of the text counts.
+fn text_bytes_appended(
+    lang: crate::generator::Language,
+    pad: &str,
+    local: &str,
+    e: &str,
+    cap: u32,
+    channel: &ReturnChannel<'_>,
+) -> String {
+    use crate::generator::Language;
+    match lang {
+        Language::Rust => format!("{pad}{local}.extend_from_slice(str::as_bytes(&({e})))?;\n"),
+        Language::Cpp => format!(
+            "{pad}{{\n\
+             {pad}    const std::string &__src = {e};\n\
+             {pad}    for (const char __c : __src) {{\n\
+             {pad}        {local}.push_back(static_cast<std::uint8_t>(__c));\n\
+             {pad}    }}\n\
+             {pad}}}\n"
+        ),
+        Language::Go => format!("{pad}{local} = append({local}, ({e})...)\n"),
+        Language::Python => format!("{pad}{local}.extend(({e}).encode(\"utf-8\"))\n"),
+        Language::Kotlin => format!("{pad}{local}.addAll(({e}).encodeToByteArray())\n"),
+        Language::C11 => {
+            let overflow = channel.c11_capacity_exceeded();
+            // The text is read to the zero that ends it, once.
+            format!(
+                "{pad}{{\n\
+                 {pad}    const char *__src = {e};\n\
+                 {pad}    for (; *__src != '\\0'; ++__src) {{\n\
+                 {pad}        if ({local}.len < {cap}u) {{ {local}.bytes[{local}.len++] = (uint8_t)*__src; }}\n\
+                 {pad}        else {{ {overflow} }}\n\
+                 {pad}    }}\n\
+                 {pad}}}\n"
+            )
+        }
+        Language::Swift => format!("{pad}{local}.append(contentsOf: ({e}).utf8)\n"),
+    }
+}
+
 /// The text a body returns that it built in the text buffer `local`
 /// (docs/adr/0184, D3), on a backend that builds it in a local of the body:
 /// the buffer itself where it is the backend's text, and its UTF-8 bytes read
@@ -52185,7 +52217,8 @@ fn text_buffer_returned(lang: crate::generator::Language, local: &str) -> Option
     match lang {
         Language::Rust | Language::C11 => None,
         Language::Cpp => Some(local.to_string()),
-        Language::Kotlin | Language::Go | Language::Python | Language::Swift => None,
+        Language::Go => Some(format!("string({local})")),
+        Language::Kotlin | Language::Python | Language::Swift => None,
     }
 }
 

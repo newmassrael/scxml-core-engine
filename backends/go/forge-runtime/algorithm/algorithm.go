@@ -16,6 +16,7 @@ package algorithm
 
 import (
 	"math"
+	"unicode/utf8"
 
 	"github.com/newmassrael/sce-forge-runtime/optional"
 )
@@ -36,7 +37,9 @@ const (
 	// Precondition is a `<sce:require>` precondition that does not hold: an
 	// input outside the algorithm's domain.
 	Precondition
-	// OutOfRange is an index below 0 or not below its collection's length.
+	// OutOfRange is an index below 0 or not below its collection's length, or a
+	// code point appended to a text that is no Unicode scalar value
+	// (docs/adr/0184, D3).
 	OutOfRange
 )
 
@@ -554,6 +557,39 @@ func AtU[T any](f *Failure, xs []T, i uint64) T {
 		return zero
 	}
 	return xs[i]
+}
+
+// IsScalar reports whether c is a Unicode scalar value: no surrogate
+// (U+D800..U+DFFF) and not past U+10FFFF (The Unicode Standard, chapter 3,
+// D76).
+func IsScalar(c uint32) bool {
+	return c < 0xD800 || (c > 0xDFFF && c <= utf8.MaxRune)
+}
+
+// AppendCodePoint is b with the UTF-8 encoding of the code point c appended,
+// one to four bytes: what an append of a code point to a text buffer writes
+// (docs/adr/0184, D3), the buffer a []byte of the body's own that grows past
+// its bound as every buffer of this backend does (SCE_FORGE.md §4.12). A code
+// point that is no scalar value is appended as U+FFFD, the replacement
+// character: a body that does not declare may-fail appends only a code point
+// the build proved a scalar value, so the fallback is never reached, as on
+// every backend.
+func AppendCodePoint(b []byte, c uint32) []byte {
+	if !IsScalar(c) {
+		return utf8.AppendRune(b, utf8.RuneError)
+	}
+	return utf8.AppendRune(b, rune(c))
+}
+
+// AppendScalar is the append of a may-fail body, which checks the code point:
+// one that is no scalar value records an out-of-range failure in f and appends
+// nothing, and the statement after it returns the failure.
+func AppendScalar(f *Failure, b []byte, c uint32) []byte {
+	if !IsScalar(c) {
+		f.Fail(OutOfRange)
+		return b
+	}
+	return AppendCodePoint(b, c)
 }
 
 func NarrowInt64FromUint(f *Failure, v uint64) int64 {

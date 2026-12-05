@@ -445,6 +445,41 @@ fn a_may_fail_cpp_body_records_a_code_point_that_is_no_scalar_value() {
     }
 }
 
+/// Go builds the text in the `[]byte` a byte buffer is, appends a text's bytes
+/// as a byte buffer does and a code point through the runtime, and returns the
+/// bytes as a `string`.
+#[test]
+fn go_builds_the_text_in_a_byte_slice_of_its_own() {
+    let code = compact(&unit("key_of", &key_of(), Language::Go, ".go"));
+    for held in [
+        "out:=make([]byte,0,8)",
+        "out=append(out,(",
+        "out=scealgorithm.AppendCodePoint(out,",
+        "returnstring(out)",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
+    }
+    assert!(
+        !code.contains("scealgorithm.AppendScalar"),
+        "a body that is not may-fail checks no code point:\n{code}"
+    );
+}
+
+/// A `may-fail` Go body checks the code point it appends through the runtime,
+/// which records one that is no scalar value, and the statement after it
+/// returns the failure.
+#[test]
+fn a_may_fail_go_body_records_a_code_point_that_is_no_scalar_value() {
+    let code = compact(&unit("point_of", &point_of(), Language::Go, ".go"));
+    for held in [
+        "out=scealgorithm.AppendScalar(&sceFailure,out,",
+        "ifsceFailure.Failed(){returnsceValue,sceFailure.Err()}",
+        "varsceReturnedstring=string(out)",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
+    }
+}
+
 /// A body that does not declare `may-fail` appends only a code point the range
 /// analysis proves a scalar value: a `uint32` it does not bound is refused as
 /// an undeclared failure, as an index it does not prove in bounds is.
