@@ -5382,3 +5382,45 @@ and the build refused the block (E0597, the buffer does not live long enough) wh
   profile whose inline list holds entries that borrow from the frame is still dropped after a buffer of the block
   whose tail made it; bind it to a `let` inside the block, or read the frame as the codec's view, whose lists hold no
   entry.
+
+## SCE's one slot index is 64 bits and retires a slot that would wrap (ADR 0154, as accepted)
+
+Landing: the commits that add this section (ADR 0154, accepted 2026-12-05; ADR 0111 D4, "Amended 2026-12-05: one
+generational index"). No committed generated tree changes; a consumer that generates a buffer pool regenerates it, and
+the generated C11 and Rust of a machine that holds a map compile against the new runtime unchanged.
+
+- **One type, one layout, in both runtimes.** `sce_portable_bytes::SlotIndex` (re-exported by `sce_rust_runtime`) and
+  C11's `sce_slot_index_t` (`sce/slot_index.h` of the C runtime) are `{ slot: u32, reserved: u32, generation: u64 }`,
+  16 bytes laid out alike on every target: the number at offset 0, a word that is always zero at offset 4 and the
+  generation at offset 8. A host that passes a slot index across a C ABI reads one set of bytes in both languages.
+  Build one with `SlotIndex::new(slot, generation)` (C11 `sce_slot_index(slot, generation)`); `SlotIndex::NONE`
+  (`sce_slot_index_none()`) names no slot. The names `SlotIndex`, `slot` and `generation` are kept; code that read
+  `generation` as a `u32` widens it, and code that built the struct by its fields builds it with `new`.
+- **`MapSlot` is `SlotIndex`.** `MapSlot { index, generation }` is gone: its number is `slot`, and
+  `MapStorage::Generation` is `u64` in `Lent` and `LentIndexed`, so a position of a lent map is `MapCursor<u64>`
+  and `MapCursor::<u64>::slot()` answers its slot. A slot of a lent map is eight bytes larger before alignment.
+- **A slot that would wrap is retired.** A slot freed at the generation before `SlotIndex::RETIRED` (C11
+  `SCE_SLOT_GENERATION_RETIRED`, `u64::MAX`) is retired: no put or lending takes it again and it counts as taken
+  toward the limit. A lent map whose every slot was taken and whose free list is empty answers `full` below its limit;
+  a pool's retired slot answers no state. No uptime reaches it, but a host that sets a generation itself, in a test,
+  sees it.
+- **A buffer pool's index.** A generated Rust pool names the runtime's type (`pub use ::sce_portable_bytes::SlotIndex`),
+  so the crate that compiles it depends on `sce-portable-bytes`; `Slot<S, G>` of a lending pool is `Slot<S, u64>`. A
+  C11 pool's `<pool>_slot_index_t` is `sce_slot_index_t` and its header includes `<sce/slot_index.h>`. A `shared`
+  pool's generation word is 64 bits: an atomic word where the target has 64-bit atomics, and on one that has none
+  (`thumbv7em`, ARMv6-M) the deployment's critical section, so a Rust build there needs the `critical-section` crate
+  even where its 32-bit words are atomic, and a C11 build defines `SCE_POOL_NO_ATOMIC_64` and links
+  `_sce_critical_enter` and `_sce_critical_exit`; with 64-bit atomics it links `sce_atomic_load_acquire_u64` and
+  `sce_atomic_store_release_u64` beside the 32-bit intrinsics.
+- **C11: a map whose host lends its slots.** `SCE_MAP_DECLARE`, `SCE_MAP_NESTED_DECLARE` and `SCE_SET_DECLARE` declare
+  beside `<map>_t` the lent map `<map>_lent_t` and its slot `<map>_lent_slot_t`: `<map>_init_over(&map, seed, slots,
+  len, c)` keeps no index, `<map>_init_over_indexed(&map, seed, slots, len, cells, cells_len, c)` keeps one, each
+  `false` past the bound or over short runs; `<map>_lent_put`, `<map>_lent_put_slot`, `<map>_lent_remove` and
+  `<map>_lent_put_entry` write it, the `sce_map_*` reads read it, and `sce_map_put_slot`, `sce_map_slot_of`,
+  `sce_map_slot_at` and `sce_map_at_slot` name its slots as `sce_map_slot_t`. A generated algorithm takes it by its
+  core as any map. `sce_map_layout_t` gains four members at its end (`storage`, `runs_offset`, `generation_offset`,
+  `owned`): a layout written by hand rather than by the macros names them, `SCE_MAP_OWNED, 0u, 0u` and its own layout
+  function. A map that holds its own arrays keeps its size and its layout.
+- **The saved link table.** When ADR 0111's link table lands, its saved form writes each entry's generation as the 64
+  bits of `SlotIndex`, as a 64-bit integer is saved, and a restore that would advance an entry to the retired
+  generation restores it retired. No saved form written before this landing holds one.

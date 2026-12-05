@@ -1,9 +1,13 @@
 # ADR 0154 — A map may keep its slots in storage its host lends, sized at run time, and names the slot of each entry
 
-- Status: Proposed (2026-11-28), for the owner's acceptance. Written under the owner's standing rule (the most
-  long-term correct structure, textbook in its foundations, cost ignored; decided, not asked) at the request of a
-  downstream consumer, whose request named the decisions below; each is decided by the textbook rule, and the
-  acceptance may overturn any of them. The Rust step (Order of work, step 2) lands beside this record.
+- Status: Accepted (2026-12-05, by the owner's delegation to the main session). Proposed 2026-11-28, written under
+  the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost ignored; decided,
+  not asked) at the request of a downstream consumer, whose request named the decisions below; each is decided by the
+  textbook rule. The acceptance takes D1, D3 and D4 as written, amends D2 (a 64-bit generation, a slot that would
+  wrap retired, one 16-byte layout on every target) and makes its index SCE's one generational index, which ADR 0111
+  D4's `SlotIndex` takes too, and decides the open question (C11 offers both lent storages); the section "Amended on
+  acceptance (2026-12-05)" says each. The Rust step (Order of work, step 2) landed beside the proposal, and the
+  acceptance's Rust and C11 steps land with it.
 - Date: 2026-11-28
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0154" line in the landing that moves it):
   - ADR 0108 D4 "Storage": two storages a host lends, and a limit below the bound that the storage, not the
@@ -13,10 +17,15 @@
     owned storage of the map it follows, which is that map's own storage for every storage that holds its slots
     (D3);
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15, the paragraph "Rust's map";
-  - `docs/SCE_CODEC_CONSUMER_MIGRATION.md`, a section for the landing.
-- Scope: the Rust leaf crate `sce-portable-bytes` (`map`), the Rust runtime's saved state, the Rust generator's
-  algorithm lowering of a map (`sce-build/src/forge/rust_algorithm_map.rs`) and the Rust conformance harness. The C11
-  runtime is step 3; no other lane changes (D4).
+  - `docs/SCE_CODEC_CONSUMER_MIGRATION.md`, a section for the landing;
+  - added on acceptance: ADR 0111 D4, whose `SlotIndex` is this record's index (64 bits, retired, one layout), and
+    the link table ADR 0111 D1 saves as its generations, which widen with it; `docs/SCE_ACCEPTED_SUBSET.md`, the
+    paragraph of the buffer pool; ADR 0110 D3, whose set gains a lent map.
+- Scope: the Rust leaf crate `sce-portable-bytes` (`map`, and on acceptance `slot_index`), the Rust runtime's saved
+  state, the Rust generator's algorithm lowering of a map (`sce-build/src/forge/rust_algorithm_map.rs`) and the Rust
+  conformance harness. The C11 runtime (`sce/forge/map.h`, and on acceptance `sce/slot_index.h`), its conformance
+  harness and the `c11-mcu` gate are step 3, and the buffer pool's templates of both lanes take the one index; no
+  other lane changes (D4).
 - Related: ADR 0082 (an algorithm writes into storage its caller holds), ADR 0086 (a bound is part of a type), ADR 0108
   (a map; D2, D4, D8), ADR 0111 D4 (a pool made over storage its caller holds, its count a value under the bound, and
   a slot index of a number and a generation).
@@ -107,8 +116,11 @@ What exists, checked at `0386870fe29`:
 
 ### D2. A host reads the slot an entry is held in, in the storages it lends
 
-- **`MapSlot { index: u32, generation: u32 }`**, `#[repr(C)]`, `Copy`, the shape of ADR 0111's `SlotIndex`. The
-  index is below the map's limit, so a host indexes an array of its own of `c` rows by it.
+- **`MapSlot` is SCE's one generational index, `SlotIndex`** (amended on acceptance): `#[repr(C)] { slot: u32,
+  reserved: u32, generation: u64 }`, `Copy`, 16 bytes laid out alike on every target, the number at offset 0, a word
+  that is always zero at offset 4 and the generation at offset 8; C11's `sce_map_slot_t` is the runtime's
+  `sce_slot_index_t`, the same bytes. A Rust test holds its size and offsets, and `_Static_assert` over `offsetof`
+  holds the C11 type's. The number is below the map's limit, so a host indexes an array of its own of `c` rows by it.
 - **An entry stays in its slot from the put that inserts it to the remove that takes it out.** In the code: a put
   of an absent key takes the first free slot or the next slot never taken and links it last; a put of a present key
   writes the value where it stands, as `get_mut` and a nested write do (ADR 0108 D12 item 2); a remove unlinks its
@@ -116,29 +128,35 @@ What exists, checked at `0386870fe29`:
   grows moves its memory but numbers its slots as before. ADR 0108 D8 says no operation moves an entry; this record
   makes that a promise a host may rely on.
 - **The generation belongs to the storages that name their slots.** `MapStorage::Generation` is what each slot keeps
-  of how many times it was freed: `u32` for `Lent` and `LentIndexed`, `()` for `Inline`, `Heap` and `Linear`. The
+  of how many times it was freed: `u64` for `Lent` and `LentIndexed` (amended on acceptance; `u32` as proposed), `()`
+  for `Inline`, `Heap` and `Linear`. The
   slot handle is offered where a host lends the slots and needs it, the request that brought this record; no use of
   the three storages that hold their own slots asks for one, and such a use, when one comes, adds the generation to
   its storage then. So an `Inline`, `Heap` or `Linear` slot is as large as before this record and a position
   (`MapCursor<()>`, the default of `MapCursor<G>`) is one `u32`, which a test holds by `core::mem::size_of`, and
   nothing they do changes: a clear gives the slots back, and a clone copies the slots and the index as they stand.
-- **The operations, in the lent storages.** `put` keeps its answer everywhere. Where `S::Generation` is `u32`:
+- **The operations, in the lent storages.** `put` keeps its answer everywhere. Where `S::Generation` is `u64`:
   `put_slot` answers `(PutOutcome, Option<MapSlot>)`, the slot the entry is in after the put (`None` with
-  `Full`); `slot_of(key)` answers the slot of a key held; `MapCursor::<u32>::slot()` the slot of a position of a
+  `Full`); `slot_of(key)` answers the slot of a key held; `MapCursor::<u64>::slot()` the slot of a position of a
   walk; `at_slot(MapSlot)` the entry in a slot, `Option<(&K, &V)>` (`Option<&K>` for a set). Elsewhere they do not
   compile.
 - **The generation moves each time a slot is freed** (a remove, a clear). `at_slot` answers `None` for a number of
   another generation, a slot that holds no entry, or a number past the slots the map took; so where a generated
-  algorithm removed an entry and put another in its slot, the number the host kept for the first finds nothing. It
-  counts modulo 2^32. A position of a lent map carries the generation it was read at, and `key_at` and `value_at` of
+  algorithm removed an entry and put another in its slot, the number the host kept for the first finds nothing.
+  (Amended on acceptance.) The generation does not wrap: a slot whose generation would reach `SlotIndex::RETIRED`
+  (C11 `SCE_SLOT_GENERATION_RETIRED`, `u64::MAX`) is retired as it is freed. It goes on no free list, no put takes it
+  again, and it counts as taken toward the limit, so a map whose free list is empty and whose every slot was taken
+  answers `full` below its limit; no slot is named twice by one generation, and "a stale number reads nothing" holds
+  without an exception. A position of a lent map carries the generation it was read at, and `key_at` and `value_at` of
   one whose slot was freed and taken again panic, as a position read before a write of its map already does, rather
   than read the other entry.
 - **A clear of a lent map frees every slot it took**, in order, so the slots of the entries it held move their
   generations and the next puts take the slots from the first, the order in which a map that gives its slots back
-  takes them again.
-- **What it costs.** A slot of a lent map holds four bytes more than the same slot without a generation before
-  alignment (a `uint32` key and value, no index: 24 bytes where `Linear` holds 20), and a position of a lent map is
-  two `u32`s. A slot never freed is of generation 0, as a link to no slot is 0.
+  takes them again; a slot the clear moves to the retired generation, or finds retired, it frees onto no list.
+- **What it costs.** A slot of a lent map holds eight bytes more than the same slot without a generation before
+  alignment (amended on acceptance; four as proposed): a `uint32` key and value, no index, 32 bytes where `Linear`
+  holds 20 on a target that aligns a `uint64` to 8. A position of a lent map is a `u32` and a `u64`. A slot never
+  freed is of generation 0, as a link to no slot is 0.
 
 ### D3. A map's copy, and a map an algorithm builds beside one, is kept in the map's owned storage
 
@@ -180,7 +198,7 @@ host API of the two lanes that hold a map in bounded storage.
 
 - A session lends each table exactly the rows its configuration gives, from memory it already holds, allocates
   nothing after it opens, and a table configured empty costs the map's few words and no slot.
-- A host keeps an array of its own beside each table, indexed by `MapSlot::index`, and a stale number reads nothing.
+- A host keeps an array of its own beside each table, indexed by `MapSlot::slot`, and a stale number reads nothing.
 - A map in `Inline`, `Heap` or `Linear` storage is as large and does what it did (D2); a lent map's slot holds a
   generation, and its clear walks the slots it took.
 - Code generic over `S: MapStorage` that clones a map now names `to_owned_storage()`, or bounds `S: MapStorage<Owned
@@ -199,15 +217,17 @@ host API of the two lanes that hold a map in bounded storage.
 5. **The cursor's slot number alone as the handle.** It is reused once its slot is freed (ADR 0111, alternative 7).
 6. **A generation in every storage.** It names the slot of a map of any storage, and costs every slot four bytes and
    every position four, eight where alignment rounds them (a `uint64` key and value with an index, 40 bytes to 48),
-   on maps whose hosts never read a slot. The slot handle is an extension point added where its use is; the second
-   use adds it to its storage (D2).
+   on maps whose hosts never read a slot; with the generation the acceptance made 64 bits, eight bytes a slot and a
+   position. The slot handle is an extension point added where its use is; the second use adds it to its storage
+   (D2).
 7. **`Clone` of a lent map into a map lent nothing, or a panic.** The first loses every entry silently; the second
    fails at run time what the type can refuse.
 
 ## Order of work
 
 1. This record.
-2. (Lands beside this record.) Rust: `Lent`, `LentIndexed`, `LentSlot`, `LentIndexedSlot`, `LentCell`,
+2. (Landed beside the proposal; amended on acceptance as D2 now says.) Rust: `Lent`, `LentIndexed`, `LentSlot`,
+   `LentIndexedSlot`, `LentCell`,
    `LendRefused`, `BoundedMap::over`, `limit`; `MapStorage::Generation`, `MapSlot`, `put_slot`, `slot_of`,
    `at_slot`, `MapCursor::slot` and the clear that frees, in the lent storages; `MapStorage::Owned`,
    `to_owned_storage` and `Clone` through it, a clone of the other storages the copy it was; the
@@ -216,24 +236,69 @@ host API of the two lanes that hold a map in bounded storage.
    answers over a long sequence of operations, the limit, a map lent nothing, the refusals, a slot kept until its
    remove, a stale number, a run lent again, the drops, the invariants of the region, and the size of a slot and a
    position in the storages that name no slot.
-3. C11, in `backends/c/forge-runtime/include/sce/forge/map.h`: the same contract.
-   - `sce_map_core_t` gains the runs a host lends, the slots and the index cells, and the limit; both runs are null
-     for a map that holds its own arrays, which the core reaches by its layout's offsets as now, so a map copied by
-     `memcpy` stays whole. The accessors (`sce_map_slot_`, `sce_map_index_`, `sce_map_cells_`) read the run where it
-     is set; the cells are twice the limit; a put compares the count with the limit.
-   - `SCE_MAP_DECLARE` and its kin declare `prefix##_init_over(map, slots, len, c)` and its indexed form with the
-     run of cells, refusing `c` past the bound, a run shorter than `c` and cells fewer than `2c` (`false`), and the
-     map type that holds only the core, which a session keeps.
-   - the slot of a lent map type gains the generation, moved where a slot is freed (the slot of a map that holds its
-     own arrays keeps none, as in Rust), and the header gains
-     `sce_map_slot_t { uint32_t index; uint32_t generation; }` with `put_slot`, `slot_of` and `at_slot`.
+3. (Lands with the acceptance.) C11, in `backends/c/forge-runtime/include/sce/forge/map.h`: the same contract, both
+   lent storages (the open question, decided).
+   - The layout names what keeps a map's slots (`sce_map_storage_t`: `SCE_MAP_OWNED`, `SCE_MAP_LENT`,
+     `SCE_MAP_LENT_INDEXED`), where a lent map's value holds its runs and where its slot keeps its generation, and the
+     layout of the map of the same type that holds its own arrays. The runs a host lends, the slots, the index cells
+     (none for `SCE_MAP_LENT`) and the limit, are `sce_map_runs_t`, held beside the core in the lent map type
+     `prefix##_lent_t`, not in `sce_map_core_t` as proposed: a map that holds its own arrays then keeps the size and
+     the layout it had, as D2 asks of the storages that name no slot. The accessors (`sce_map_slot_`,
+     `sce_map_index_`, `sce_map_cells_`) read the run of a lent map; the cells are twice the limit
+     (`sce_map_limit`); a put compares the count with the limit; a map that keeps no index finds a key by its order,
+     comparing keys and hashing none.
+   - `SCE_MAP_DECLARE`, `SCE_MAP_NESTED_DECLARE` and `SCE_SET_DECLARE` declare `prefix##_lent_slot_t` (the slot
+     and its `uint64_t` generation), `prefix##_lent_t` (the core, the runs and the value a read at an absent key
+     gives), `prefix##_init_over(map, seed, slots, len, c)` and `prefix##_init_over_indexed(map, seed, slots, len,
+     cells, cells_len, c)`, refusing `c` past the bound, a run shorter than `c` and cells fewer than `2c`
+     (`false`, the map as it was), and `prefix##_lent_put`, `prefix##_lent_put_slot`, `prefix##_lent_remove` and
+     `prefix##_lent_put_entry`.
+   - The header gains `sce_map_slot_t`, the runtime's `sce_slot_index_t` (`sce/slot_index.h`), with
+     `sce_map_put_slot`, `sce_map_slot_of`, `sce_map_slot_at` and `sce_map_at_slot`; a remove and a clear move a
+     lent slot's generation on and retire it at `SCE_SLOT_GENERATION_RETIRED`.
    - The generator: a C11 algorithm already takes each map as `sce_map_core_t *`, the core every map type begins
      with, so its signature does not change, and a lent map is lent to it as any other. A walk's copy and a map
-     local are kept in storage the caller holds, of the inline type of their bound (`sce_map_copy_for_walk`), which
-     reads the lent run through the accessors; the conformance harness and the `c11-mcu` gate gain a lent map.
+     local are kept in storage the caller holds, of the inline type of their bound: `sce_map_copy_for_walk` copies
+     a lent map's slots into the map of its type that holds its own arrays, through the layout's `owned`, its links,
+     keys and values and no generation (D3). The conformance harness runs every algorithm fixture that takes a map on
+     the inline, the lent and the indexed lent map, and the `c11-mcu` gate weighs and runs a program that lends the
+     algorithm `any_above` a map of each lent storage (`lent_map_any_above`, ADR 0110 D3).
 4. No other lane (D4).
 
 ## Open questions
 
-- Whether C11 offers the storage with no index as well as the indexed one: the consumer's C ABI decides it in
-  step 3.
+None. The one the proposal left, whether C11 offers the storage with no index as well as the indexed one, is decided
+on acceptance: it offers both (below).
+
+## Amended on acceptance (2026-12-05)
+
+Accepted by the owner's delegation to the main session, under the standing rule. What the acceptance changed, and why:
+
+1. **D1, D3 and D4 are accepted as written.**
+2. **D2: the generation is 64 bits, a slot that would wrap is retired, and the index has one layout.** As proposed,
+   the generation was a `u32` counted modulo 2^32. Under the LIFO free list a host that removes and puts one key
+   again and again reuses one slot, and that slot, freed 10^4 times a second, wraps 2^32 in about five days: a number
+   a host kept from before the wrap then names the entry that holds the slot, the ABA case the generation exists to
+   refuse. A 64-bit generation is out of reach of any uptime, and retiring the slot that would reach
+   `SlotIndex::RETIRED` closes the case without an exception: a retired slot goes on no free list, is never taken
+   again, and counts as taken toward the limit. The index is `#[repr(C)] { slot: u32, reserved: u32, generation:
+   u64 }`, 16 bytes laid out alike on every target: the reserved word, always zero, places the generation where a
+   `uint64` aligned to 8 sits whatever a target aligns a `uint64` to, so a C ABI and a Rust host read one set of
+   bytes. A Rust test holds its size and its offsets, and C11 holds them by `_Static_assert` over `offsetof`.
+3. **One generational index for all of SCE.** ADR 0111 D4's `SlotIndex`, the name a buffer pool's lent slot crosses
+   an interface by, takes the same shape and the same rules (recorded there as "Amended 2026-12-05: one generational
+   index"). The type is defined once in Rust, `sce_portable_bytes::SlotIndex` (`slot_index.rs`), and once in C11,
+   `sce_slot_index_t` in `sce/slot_index.h` of the C runtime; `MapSlot` is a name of it, and a generated pool
+   names it (`pub use ::sce_portable_bytes::SlotIndex`; C11 `typedef sce_slot_index_t <pool>_slot_index_t`), its
+   generation word 64 bits (atomic where the target has 64-bit atomics, the critical section where it has none) and
+   its retired slot never lent again. The link table ADR 0111 D1 saves as its generations saves each as 64 bits, and
+   a restore that would advance an entry to the retired generation retires it;
+   `docs/SCE_CODEC_CONSUMER_MIGRATION.md` says what a consumer
+   changes. The names and the calls of `SlotIndex` stay; only its width and its rules move.
+4. **The open question is decided: C11 offers both lent storages**, the run of slots with no index and the run of
+   slots with a run of index cells, as Rust does. A host with few rows and no time to hash picks the first, one with
+   many rows the second; the consumer's C ABI holds both, and one contract and one set of tests serve them.
+5. **What lands with the acceptance.** The Rust changes of item 2 and 3 (`SlotIndex`, the map's generation and
+   retirement, the pool's index); C11 step 3 in `sce/forge/map.h` as Order of work step 3 now says; the C
+   conformance harness on the inline, the lent and the indexed lent map; the `c11-mcu` gate's lent map; and the
+   pools of both lanes through their templates only, never by hand in generated code.

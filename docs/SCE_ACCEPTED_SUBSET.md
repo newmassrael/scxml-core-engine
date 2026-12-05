@@ -1067,7 +1067,12 @@ length up to the slot size; each lending names its length and a headroom kept
 in front of the frame for a link's prefix, and a count, a length or a span out
 of range is refused (`Err`; `false`). A lent slot crosses an interface as its
 index, its number and the generation of the lending, which rebuilds its handle
-once and is refused, counted as an ownership violation, when stale or forged; a
+once and is refused, counted as an ownership violation, when stale or forged
+(amended by ADR 0154, accepted 2026-12-05: the index is SCE's one generational
+index, Rust `sce_portable_bytes::SlotIndex` and C11 `sce_slot_index_t`, its
+generation 64 bits, and a slot whose generation would wrap is retired as it
+returns, never lent again; a `shared` pool moves the 64-bit word atomically or
+in the critical section on a target with no 64-bit atomic); a
 received slot is lent to the events of its frame and returns with its last
 holder. Its book is plain cells moved by whoever holds the drive, or, for a
 `shared` pool, atomic words, each transition a compare-and-swap, or the
@@ -7203,7 +7208,13 @@ removed, and of a map in those two storages a host reads it as a `MapSlot`
 limit and a generation that moves each time the slot is freed, so a number kept
 for a removed entry reads nothing (docs/adr/0154, D2); the other storages keep
 no generation and name no slot, their slots no larger for it, and a document
-sees no slot. A key is a fixed sequence of atoms (the runtime's `MapKey`,
+sees no slot. Amended by: ADR 0154 (accepted 2026-12-05): `MapSlot` is SCE's
+one generational index, `SlotIndex`, a buffer pool's too: its number, a word
+that is always zero and a 64-bit generation, 16 bytes laid out alike on every
+target, and a slot whose generation would reach `SlotIndex::RETIRED` is
+retired as it is freed, never taken again and counted as taken toward the
+limit, so no slot is named twice by one generation. A key is a fixed sequence
+of atoms (the runtime's `MapKey`,
 `atoms` and `atom`, docs/adr/0108 D1 as amended 2026-11-28: an integer whatever
 its width, an enum by its declared number, a `bool`, a text and a byte string by
 their bytes, a record by its fields' atoms in order), compared atom by atom, and
@@ -7260,7 +7271,22 @@ feed, which writes the bytes the unit's does. The algorithm is Rust's
 a doubly linked order through them, and an open-addressing index of exactly
 twice the bound with tombstones, so no put or remove moves an entry; the map is
 the machine's own storage, the bound reserved (D4, "Storage"), and nothing is
-allocated. The index hashes a key's canonical bytes, as Rust's does (an integer
+allocated. A host's map may instead keep its slots in runs the host lends for
+the map's life (docs/adr/0154, as accepted 2026-12-05): the map type declares
+beside it `<map>_lent_t`, made by `<map>_init_over` over a run of
+`<map>_lent_slot_t` and no index, a lookup comparing the key with each key the
+map holds and hashing none, or by `<map>_init_over_indexed` with a run of index
+cells too, twice the slots; its limit is the slots it is lent (`sce_map_limit`),
+at most the bound, a limit past it, a short run or short cells refused
+(`false`), and a put of an absent key at the limit answers `full`. Each entry
+stays in its slot until it is removed, and a host reads it as `sce_map_slot_t`,
+the C runtime's `sce_slot_index_t` (`sce/slot_index.h`), the bytes of Rust's
+`SlotIndex` (`sce_map_put_slot`, `sce_map_slot_of`, `sce_map_slot_at`,
+`sce_map_at_slot`); a remove and a clear move a lent slot's 64-bit generation on
+and retire the slot that would reach `SCE_SLOT_GENERATION_RETIRED`. A generated
+algorithm takes a lent map as any other, through its core, and a walk's copy of
+one is kept in the map of its type that holds its own arrays.
+The index hashes a key's canonical bytes, as Rust's does (an integer
 as the 16 bytes of the 128-bit integer it is whatever its width, a `bool` as one,
 a value of an enum as the unsigned number its constant carries, a text and a byte
 string by their length and their bytes, a record by its fields in the order its
