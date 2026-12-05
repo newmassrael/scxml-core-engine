@@ -75,6 +75,9 @@ pub const LIVENESS: i32 = 13;
 /// what it printed last is SANY's abort (`Could not parse module`), which
 /// does not say what SANY refused: [`sany_report`] reads that.
 pub const SANY_REFUSED: i32 = 150;
+/// The status this runner gives a run a signal ended, which has none of TLC's:
+/// it judged nothing, as any status but TLC's three does.
+pub const ENDED_BY_SIGNAL: i32 = -1;
 
 /// The directory inside a run's own that is its virtual machine's
 /// `java.io.tmpdir`, where TLC's parser copies the standard modules it reads.
@@ -580,10 +583,8 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
-    // A run ended by a signal has no status; it judged nothing, as any
-    // status but TLC's three does.
     answer(
-        ran.status.code().unwrap_or(-1),
+        ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         output,
         graph,
         run.resources.memory,
