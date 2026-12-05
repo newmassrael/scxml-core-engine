@@ -4,7 +4,8 @@
 //! The key ring (ADR 0109, D7) over the key stores of `sce-rust-session-store`: one use per key, a
 //! generation answered once, a retired key that makes nothing new, a derived key named by what
 //! derived it in every process that shares the store, and material no one reads without the
-//! key-encryption key, across a reopened file and a rotation of that key.
+//! key-encryption key, across a reopened file and a rotation of that key. An imported MAC key
+//! (ADR 0193, D1 to D5) tags under the algorithm it was imported for and under no other.
 //!
 //! The derivations and the generations are those of `tests/host_features/keys_cross_language.json`,
 //! whose values were computed apart from this crate; the reference hosts of Rust and C++ are held
@@ -16,10 +17,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sce_rust_crypto::bytes_of_hex;
 use sce_rust_crypto::cose::{cose_key_ed25519, public_key_of, KEY_BYTES};
 use sce_rust_crypto::keyring::{
-    DerivationInput, KeyError, KeyState, KeyStore, KeyUse, Keyring, MemoryKeys, Purpose,
-    ISSUING_KEY_ID,
+    DerivationInput, ImportedMaterial, KeyError, KeyRow, KeyState, KeyStore, KeyUse, Keyring,
+    MemoryKeys, Purpose, IMPORTED_MAX_BYTES, IMPORTED_MIN_BYTES, IMPORTED_PREFIX, ISSUING_KEY_ID,
 };
-use sce_rust_crypto::mac::hmac_sha256;
+use sce_rust_crypto::mac::{hmac_sha256, MacAlgorithm, SHA1_TAG_BYTES};
 use sce_rust_crypto::random::ScriptedRandom;
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_session_store::SqliteStore;
@@ -470,5 +471,300 @@ fn the_issuing_key_is_drawn_once_and_kept_across_a_reopened_file() {
         reopened.issuing_tag(b"an identity", 9, &mut scripted(&[])),
         Err(KeyError::Retired),
         "a retired issuing key issues nothing more"
+    );
+}
+
+/// RFC 4226 Appendix D's shared secret, and the HMAC-SHA-1 of the count 0 under it.
+const RFC_4226_SECRET: &[u8] = b"12345678901234567890";
+const RFC_4226_COUNT_0: &str = "cc93cf18508d94934c64b65d8ba7667fb7cde4b0";
+
+/// The material `bytes`, which the tests below give within its bounds.
+fn material(bytes: &[u8]) -> ImportedMaterial {
+    ImportedMaterial::new(bytes).expect("16 to 64 bytes")
+}
+
+/// A key ring over a store of its own that holds `row` as `change` leaves it, under the
+/// key-encryption key of `byte`: what a writer of the store who changed a column hands a host.
+fn tampered(row: &KeyRow, change: impl FnOnce(&mut KeyRow), byte: u8) -> Keyring {
+    let mut row = row.clone();
+    change(&mut row);
+    let store = MemoryKeys::new();
+    store.insert(&row, None).expect("keeping the row");
+    ring(store, byte)
+}
+
+/// ADR 0193, D1: an imported key's material is 16 to 64 bytes.
+#[test]
+fn an_imported_key_is_sixteen_to_sixty_four_bytes() {
+    assert_eq!((IMPORTED_MIN_BYTES, IMPORTED_MAX_BYTES), (16, 64));
+    assert!(
+        ImportedMaterial::new(&[7; 15]).is_none(),
+        "below RFC 4226's 128 bits"
+    );
+    assert!(ImportedMaterial::new(&[7; 16]).is_some());
+    assert!(ImportedMaterial::new(&[7; 64]).is_some());
+    assert!(
+        ImportedMaterial::new(&[7; 65]).is_none(),
+        "past the hash's block"
+    );
+    assert!(ImportedMaterial::new(&[]).is_none());
+}
+
+/// ADR 0193, D3 and D5: an imported key is a MAC key of the ring that tags under the algorithm it
+/// was imported for, whole, verifies under it, retires as any key does, and is rewrapped by a
+/// rotation of the key-encryption key.
+#[test]
+fn an_imported_key_tags_under_the_algorithm_it_was_imported_for() {
+    let mut keys = ring(MemoryKeys::new(), 1);
+    let mut random = scripted(&[0xA5; 16]);
+    let id = keys
+        .import(
+            MacAlgorithm::HmacSha1,
+            &material(RFC_4226_SECRET),
+            "authenticator",
+            "session/import/1",
+            11,
+            &mut random,
+        )
+        .expect("an import");
+    assert_eq!(id, format!("{IMPORTED_PREFIX}{}", "a5".repeat(16)));
+    assert_eq!(random.queued(), 0, "the id's 16 bytes, and nothing else");
+    let row = keys.store().key(&id).expect("its row").expect("kept");
+    assert_eq!(
+        (
+            row.key_use,
+            row.algorithm.as_str(),
+            row.label.as_str(),
+            row.created_ms,
+            row.state
+        ),
+        (
+            KeyUse::Mac,
+            "HMAC-SHA-1",
+            "authenticator",
+            11,
+            KeyState::Active
+        )
+    );
+    assert!(
+        !row.wrapped
+            .windows(RFC_4226_SECRET.len())
+            .any(|window| window == RFC_4226_SECRET),
+        "the store holds the key in the clear"
+    );
+
+    let counter = 0u64.to_be_bytes();
+    let key = keys.mac_key(&id, Purpose::Tag).expect("it tags");
+    assert_eq!(key.algorithm(), MacAlgorithm::HmacSha1);
+    let tag = key.tag(&counter);
+    assert_eq!(tag.len(), SHA1_TAG_BYTES);
+    assert_eq!(
+        tag,
+        bytes_of_hex(RFC_4226_COUNT_0).expect("hexadecimal"),
+        "RFC 4226 Appendix D"
+    );
+    assert!(key.verify(&counter, &tag));
+    assert!(
+        !key.verify(&counter, &hmac_sha256(RFC_4226_SECRET, &counter)),
+        "the tag of the other algorithm"
+    );
+    assert_eq!(
+        keys.material(&id, Purpose::Tag).err(),
+        Some(KeyError::Unknown),
+        "bare material is HMAC-SHA-256's, and this key is not"
+    );
+    for other in [
+        Purpose::Sign,
+        Purpose::Seal,
+        Purpose::Open,
+        Purpose::DeriveFrom,
+        Purpose::Export,
+    ] {
+        assert_eq!(
+            keys.mac_key(&id, other).err(),
+            Some(KeyError::Unknown),
+            "an imported key is no key of {other:?}"
+        );
+    }
+
+    let sha256 = keys
+        .import(
+            MacAlgorithm::HmacSha256,
+            &material(&[0x0b; 20]),
+            "",
+            "session/import/2",
+            12,
+            &mut scripted(&[0x5A; 16]),
+        )
+        .expect("an import of HMAC-SHA-256");
+    let key = keys.mac_key(&sha256, Purpose::Tag).expect("it tags");
+    assert_eq!(key.algorithm(), MacAlgorithm::HmacSha256);
+    assert_eq!(
+        key.tag(b"Hi There"),
+        hmac_sha256(&[0x0b; 20], b"Hi There").to_vec()
+    );
+
+    keys.rewrap_all(kek(2)).expect("the rotation");
+    assert_eq!(
+        keys.mac_key(&id, Purpose::Tag)
+            .expect("after the rotation")
+            .tag(&counter),
+        tag
+    );
+    assert!(keys.retire(&id).expect("retiring it"));
+    assert_eq!(
+        keys.mac_key(&id, Purpose::Tag).err(),
+        Some(KeyError::Retired)
+    );
+    assert!(keys
+        .mac_key(&id, Purpose::Verify)
+        .expect("a retired key verifies")
+        .verify(&counter, &tag));
+}
+
+/// ADR 0193, D1: an import repeated under one identity answers the key it kept the first time,
+/// draws nothing and keeps nothing more; the same bytes under another identity are another key.
+#[test]
+fn a_repeated_import_answers_one_id() {
+    let keys = ring(MemoryKeys::new(), 1);
+    let first = keys
+        .import(
+            MacAlgorithm::HmacSha1,
+            &material(RFC_4226_SECRET),
+            "",
+            "session/import/1",
+            1,
+            &mut scripted(&[0x01; 16]),
+        )
+        .expect("an import");
+    let mut random = scripted(&[0x02; 16]);
+    assert_eq!(
+        keys.import(
+            MacAlgorithm::HmacSha256,
+            &material(&[0xEE; 32]),
+            "",
+            "session/import/1",
+            2,
+            &mut random,
+        )
+        .expect("the import repeated"),
+        first,
+        "a repeated import answers its first key"
+    );
+    assert_eq!(random.queued(), 16, "and draws nothing");
+    assert_eq!(
+        keys.mac_key(&first, Purpose::Tag)
+            .expect("the first key")
+            .algorithm(),
+        MacAlgorithm::HmacSha1,
+        "and keeps what it kept"
+    );
+    assert_eq!(keys.store().ids().expect("the ids"), [first.clone()]);
+
+    let second = keys
+        .import(
+            MacAlgorithm::HmacSha1,
+            &material(RFC_4226_SECRET),
+            "",
+            "session/import/2",
+            3,
+            &mut random,
+        )
+        .expect("another import");
+    assert_ne!(second, first, "two identities, two keys");
+    assert_eq!(keys.store().ids().expect("the ids").len(), 2);
+}
+
+/// ADR 0193, D5: an imported key's wrap is bound to its algorithm, so a row whose algorithm a
+/// writer of the store changed does not unwrap, and one that names no MAC algorithm serves
+/// nothing.
+#[test]
+fn an_imported_key_whose_stored_algorithm_was_changed_serves_nothing() {
+    let keys = ring(MemoryKeys::new(), 1);
+    let id = keys
+        .import(
+            MacAlgorithm::HmacSha256,
+            &material(RFC_4226_SECRET),
+            "",
+            "session/import/1",
+            1,
+            &mut scripted(&[0x03; 16]),
+        )
+        .expect("an import");
+    let row = keys.store().key(&id).expect("its row").expect("kept");
+    let same = tampered(&row, |_| {}, 1);
+    assert!(
+        same.mac_key(&id, Purpose::Tag).is_ok(),
+        "the row as it was kept still tags"
+    );
+
+    let changed = tampered(&row, |row| row.algorithm = "HMAC-SHA-1".to_string(), 1);
+    for purpose in [Purpose::Tag, Purpose::Verify] {
+        assert!(
+            matches!(
+                changed.mac_key(&id, purpose).err(),
+                Some(KeyError::Unavailable(_))
+            ),
+            "an HMAC-SHA-256 key presented as HMAC-SHA-1 ({purpose:?})"
+        );
+    }
+    let unnamed = tampered(&row, |row| row.algorithm = "HMAC-SHA-512".to_string(), 1);
+    assert_eq!(
+        unnamed.mac_key(&id, Purpose::Tag).err(),
+        Some(KeyError::Unknown)
+    );
+    let signing = tampered(&row, |row| row.key_use = KeyUse::Sign, 1);
+    for purpose in [Purpose::Sign, Purpose::Export] {
+        assert_eq!(
+            signing.material(&id, purpose).err(),
+            Some(KeyError::Unknown),
+            "an imported key of another use ({purpose:?})"
+        );
+    }
+}
+
+/// ADR 0193, D4: HMAC-SHA-1 is the algorithm of an imported key and of no key the ring makes, and
+/// of no key of another use.
+#[test]
+fn sha_1_is_the_algorithm_of_no_key_the_ring_makes() {
+    let keys = ring(MemoryKeys::new(), 1);
+    let mut random = ScriptedRandom::new();
+    let mac = keys
+        .generate(KeyUse::Mac, "", "g-mac", 0, &mut random)
+        .expect("a MAC key");
+    let sign = keys
+        .generate(KeyUse::Sign, "", "g-sign", 0, &mut random)
+        .expect("a signing key");
+    assert_eq!(
+        keys.mac_key(&mac, Purpose::Tag)
+            .expect("a generated MAC key tags")
+            .algorithm(),
+        MacAlgorithm::HmacSha256
+    );
+
+    let mac_row = keys.store().key(&mac).expect("its row").expect("kept");
+    let as_sha1 = tampered(&mac_row, |row| row.algorithm = "HMAC-SHA-1".to_string(), 1);
+    assert_eq!(
+        as_sha1.mac_key(&mac, Purpose::Tag).err(),
+        Some(KeyError::Unknown),
+        "a generated MAC key named HMAC-SHA-1"
+    );
+    assert_eq!(
+        as_sha1.material(&mac, Purpose::Tag).err(),
+        Some(KeyError::Unknown)
+    );
+
+    let sign_row = keys.store().key(&sign).expect("its row").expect("kept");
+    let as_sha1 = tampered(&sign_row, |row| row.algorithm = "HMAC-SHA-1".to_string(), 1);
+    assert_eq!(
+        as_sha1.material(&sign, Purpose::Sign).err(),
+        Some(KeyError::Unknown),
+        "a signing key named HMAC-SHA-1"
+    );
+    assert!(
+        tampered(&sign_row, |_| {}, 1)
+            .material(&sign, Purpose::Sign)
+            .is_ok(),
+        "the row as it was kept still signs"
     );
 }

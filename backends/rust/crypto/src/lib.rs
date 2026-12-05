@@ -10,7 +10,8 @@
 //!   two byte strings differ;
 //! - [`credential`]: the bearer tokens a host issues, kept as their digests, and the check of a
 //!   server that reads them (ADR 0109, D3);
-//! - [`mac`]: HMAC-SHA-256 (RFC 2104) and its verification through that comparison;
+//! - [`mac`]: HMAC-SHA-256 (RFC 2104) and its verification through that comparison, and
+//!   HMAC-SHA-1, the digest of a MAC key a document imported for it (ADR 0193, D4);
 //! - [`password`]: a password a person chooses, kept as its Argon2id hash (RFC 9106) in the PHC
 //!   string format, and its verification through that comparison (ADR 0183);
 //! - [`random`]: where random bytes come from, the operating system's source unless a test gives
@@ -21,7 +22,7 @@
 //!   derived with HKDF-SHA-256, a public key exported as a `COSE_Key`, and its thumbprint (RFC
 //!   9679);
 //! - [`wrap`]: a key's material wrapped under a key-encryption key the key store never holds;
-//! - [`keyring`]: the life of a key a host generates or derives, over a key store
+//! - [`keyring`]: the life of a key a host generates, derives or imports, over a key store
 //!   (`sce_rust_session_store::KeyStore`);
 //! - [`sealed`]: every store a server keeps sealed at rest, each key it finds a row by kept as a
 //!   keyed digest (ADR 0109, D8);
