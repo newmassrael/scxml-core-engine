@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The Rust lane of the `view` kind (docs/adr/0151, step 5 of its order of
+//! work, D4 and D11): a view with no viewer is printed as the circuit that
+//! maintains it, over the operators of `sce_forge_runtime::view_maintenance`,
+//! from the plan its compile carries; a view with a viewer, and a route that
+//! compiles the document alone and so has no plan, are refused by name. What
+//! the circuit computes is held to the reference evaluator by the forge
+//! conformance crate (`backends/rust/forge-conformance/tests/forge_view.rs`).
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
+use sce_build::generator::Language;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/view")
+        .join(name)
+}
+
+/// The unit the Rust lane writes for the view document `name`, compiled as
+/// `generate` compiles a file.
+fn rust_unit(name: &str) -> String {
+    let output = sce_build::compile_forge_file(
+        &fixture(name),
+        Language::Rust,
+        &[],
+        &ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refusal| panic!("{name} is refused on Rust: {}", refusal.error));
+    let unit = format!("{}.rs", name.trim_end_matches(".scxml"));
+    output
+        .files
+        .iter()
+        .find(|(file, _)| *file == unit)
+        .map(|(_, code)| code.clone())
+        .unwrap_or_else(|| panic!("no {unit} among the files written for {name}"))
+}
+
+fn assert_holds(unit: &str, wanted: &[&str]) {
+    for piece in wanted {
+        assert!(unit.contains(piece), "the unit lacks {piece:?}:\n{unit}");
+    }
+}
+
+/// A select and an order: the table's method takes the change of one key,
+/// its row converted to its atom, and the cut keeps the first three rows.
+#[test]
+fn rust_prints_the_circuit_of_a_view_that_selects_and_orders() {
+    let unit = rust_unit("top_tasks.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "use ::sce_forge_runtime::view_maintenance as vm;",
+            "#[derive(Debug, Clone, PartialEq)]\npub struct TopTasksValue<SceStorage: ::sce_portable_bytes::ListStorage> {",
+            "pub rows: ::sce_portable_bytes::BoundedList<super::task_due::TaskDuePayload::<SceStorage>, 3, SceStorage>,",
+            "#[derive(Debug, Clone)]\npub struct TopTasks {",
+            "pub fn tasks<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64, old: Option<&super::task::TaskPayload::<SceStorage>>, new: Option<&super::task::TaskPayload::<SceStorage>>) -> vm::Updates {",
+            "let key = Atom::Integer(i128::from(*key));",
+            "vm::Cut::new(3)",
+            "fn atom_of_task<SceStorage: ::sce_portable_bytes::ListStorage>(record: &super::task::TaskPayload::<SceStorage>) -> Atom {",
+            "fn task_due_of_atom<SceStorage: ::sce_portable_bytes::ListStorage>(atom: &Atom) -> super::task_due::TaskDuePayload::<SceStorage> {",
+            "pub fn record_of_row(row: &Atom) -> Atom {",
+        ],
+    );
+    // The select is a map of one row to one row, and nothing joins or groups.
+    assert!(unit.contains("vm::map("), "{unit}");
+    assert!(!unit.contains("vm::Join"), "{unit}");
+    assert!(!unit.contains("vm::Group"), "{unit}");
+}
+
+/// A group of a floating sum, a least and a greatest value: the sum is kept
+/// exactly and rounded once into the format of its field.
+#[test]
+fn rust_sums_a_floating_column_exactly_and_keeps_its_least_and_greatest() {
+    let unit = rust_unit("floating_hours.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Group::new()",
+            "vm::Cut::new(100)",
+            "vm::Aggregate::Field(&value0)",
+            "vm::Aggregate::Sum { value: &value1, floating: Some(vm::Format::Binary64) }",
+            "vm::Aggregate::Min(&value2)",
+            "vm::Aggregate::Max(&value3)",
+        ],
+    );
+}
+
+/// A view with a viewer is lifted over its viewers, who are persons, and the
+/// Rust lane refuses it by name rather than print a circuit of none.
+#[test]
+fn rust_refuses_a_view_with_a_viewer_by_name() {
+    let refusal = match sce_build::compile_forge_file(
+        &fixture("board.scxml"),
+        Language::Rust,
+        &[],
+        &ForgeCompileOptions::default(),
+    ) {
+        Ok(_) => panic!("a view with a viewer generated on Rust"),
+        Err(refusal) => refusal,
+    };
+    let diagnostic = &refusal.to_diagnostics()[0];
+    assert!(
+        matches!(diagnostic.code, DiagnosticCode::GenerateUnsupportedFeature),
+        "{:?}: {}",
+        diagnostic.code,
+        refusal.error
+    );
+    assert!(
+        refusal.error.to_string().contains("has a viewer"),
+        "{}",
+        refusal.error
+    );
+}
+
+/// A route that compiles the document alone reads none of its imports, so it
+/// has no plan to print a circuit from, and says so.
+#[test]
+fn rust_refuses_a_view_on_a_route_that_reads_the_document_alone() {
+    let text = std::fs::read_to_string(fixture("top_tasks.scxml")).expect("the fixture reads");
+    let label = DocumentLabel {
+        identifier: "top_tasks",
+        diagnostic_label: "top_tasks.scxml",
+    };
+    let refusal = match sce_build::compile_forge_from_string(&text, label, Language::Rust) {
+        Ok(_) => panic!("a view generated with no plan"),
+        Err(refusal) => refusal,
+    };
+    let diagnostic = &refusal.to_diagnostics()[0];
+    assert!(
+        matches!(diagnostic.code, DiagnosticCode::GenerateUnsupportedFeature),
+        "{:?}: {}",
+        diagnostic.code,
+        refusal.error
+    );
+    assert!(
+        refusal
+            .error
+            .to_string()
+            .contains("compiles the document alone"),
+        "{}",
+        refusal.error
+    );
+}
