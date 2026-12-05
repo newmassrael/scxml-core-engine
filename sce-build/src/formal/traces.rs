@@ -84,10 +84,21 @@
 //! The paths of a manifest are read relative to its directory, which holds the
 //! models it names (as a models manifest's do), and every file of the directory
 //! of a declared run is declared, so a run dropped from the manifest is seen.
+//!
+//! Every lane records the same run of a document, and each lane's run is a
+//! declaration of its own, so a judgement asks the same runs of its checkers
+//! once for each lane. Each run of TLC or of Apalache is made once in a
+//! judgement for everything that decides its answer (`Answers`), which the
+//! lane is not, and each run's line goes to the report's `detail` as soon as
+//! it is judged, with the time each run of a checker took or that an identical
+//! run answered it, so a judgement cut off shows how far it came.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Deserialize;
@@ -731,7 +742,10 @@ fn tla_step(step: &Step, values: &StepValues) -> String {
 /// The trace module of `trace`, a run of `module`, whose values are
 /// `values` ([`step_values`]): its steps, a cursor into them, and
 /// `module`'s next-state relation constrained to the step the cursor names,
-/// with the environment's steps between any two.
+/// with the environment's steps between any two. It names no lane: the lane
+/// that recorded a run changes nothing the module means, so the runs every
+/// lane recorded of the same steps are one module, and each checker is asked
+/// of it once (`Answers`).
 pub fn trace_module(module: &str, trace: &RunTrace, values: &[StepValues]) -> String {
     trace_module_to(module, trace, values, trace.steps.len())
 }
@@ -754,7 +768,7 @@ pub fn trace_module_to(
     format!(
         r#"---- MODULE {module}Trace ----
 (***************************************************************************)
-(* A run of the lane {lane} as a behaviour {module} must have (docs/adr/0115, *)
+(* A recorded run as a behaviour {module} must have (docs/adr/0115,       *)
 (* D4 and D8), written by sce-codegen formal traces and not kept: each step *)
 (* is the action of AppendixD it names, and what it says is what that      *)
 (* action makes of told, configuration, currentEvent, outcome and, where   *)
@@ -855,7 +869,6 @@ TraceStop == {stop}
 {WITHIN} == traceCursor <= TraceStop
 ====
 "#,
-        lane = trace.lane,
         steps = steps.join(",\n    "),
     )
 }
@@ -1643,26 +1656,67 @@ fn with_constant(config_text: &str, name: &str, value: &str) -> String {
     text
 }
 
-/// Judge a run (`judging`) by TLC.
+/// Judge a run (`judging`) by TLC, under the configuration whose text is
+/// `config_text`.
 fn judge_run(
-    tools: tlc::Tools<'_>,
-    dir: &Path,
+    checkers: Checkers<'_>,
     judging: Judging<'_>,
     config_text: &str,
-    resources: tlc::Resources,
 ) -> Result<(Judged, String), FormalError> {
+    tlc_asked(checkers, judging, config_text, |run| {
+        checkers.answers.tlc(run)
+    })
+}
+
+/// The run of TLC by `checkers` that judges a run (`judging`) under the
+/// configuration whose text is `config_text`, handed to `ask`.
+fn tlc_asked<R>(
+    checkers: Checkers<'_>,
+    judging: Judging<'_>,
+    config_text: &str,
+    ask: impl FnOnce(&tlc::Run<'_>) -> R,
+) -> R {
     let (carried, extra, config) = trace_run(judging, judging.module, judging.config, config_text);
-    let answer = tlc::run(&tlc::Run {
-        tools,
-        sources: dir,
+    let config_name = format!("{carried}.cfg");
+    let run = tlc::Run {
+        tools: checkers.tools,
+        sources: checkers.dir,
         module: &carried,
-        config_name: &format!("{carried}.cfg"),
+        config_name: &config_name,
         config_text: &config,
         extra: &extra,
-        resources,
+        resources: checkers.resources,
         write_graph: true,
-    })?;
-    Ok((judged(&answer), answer.output))
+    };
+    ask(&run)
+}
+
+/// The run of Apalache by `checkers` that searches a run (`judging`), under
+/// the configuration whose text is `config_text`, for a violation of
+/// `invariant` in at most `steps` steps ([`symbolic_run`]), handed to `ask`.
+fn apalache_asked<R>(
+    checkers: Checkers<'_>,
+    judging: Judging<'_>,
+    config_text: &str,
+    steps: usize,
+    invariant: &str,
+    ask: impl FnOnce(&apalache::Run<'_>) -> R,
+) -> R {
+    let (module, extra, constants, length) = symbolic_run(judging, config_text, steps);
+    let invariants = [invariant.to_string()];
+    let run = apalache::Run {
+        tools: checkers.symbolic,
+        memory: checkers.resources.memory,
+        sources: checkers.dir,
+        extra: &extra,
+        module: &module,
+        constants: &constants,
+        init: "TraceInit",
+        next: "TraceNext",
+        invariants: &invariants,
+        length,
+    };
+    ask(&run)
 }
 
 /// A judge of one run, given the text of its configuration: what TLC said of
@@ -1716,15 +1770,12 @@ fn symbolic_run(
     )
 }
 
-/// Whether Apalache, run as `symbolic` says and given `memory`, accepts a
-/// run (`judging`) as TLC did, `tlc_output` what TLC printed when it
-/// accepted it. Apalache reads the configuration the declaration has it read,
-/// beside the manifest in `dir`. None where it does; otherwise why not and
-/// what was printed of it.
+/// Whether Apalache, run as `checkers` say, accepts a run (`judging`) as
+/// TLC did, `tlc_output` what TLC printed when it accepted it. Apalache
+/// reads the configuration the declaration has it read, beside the manifest.
+/// None where it does; otherwise why not and what was printed of it.
 fn apalache_accepts(
-    symbolic: apalache::Tools<'_>,
-    memory: tlc::Memory,
-    dir: &Path,
+    checkers: Checkers<'_>,
     judging: Judging<'_>,
     tlc_output: &str,
 ) -> Result<Option<(String, String)>, FormalError> {
@@ -1738,20 +1789,11 @@ fn apalache_accepts(
         }
     };
     let (read, read_config) = judging.read_by_apalache();
-    let config_text =
-        judging.environment(&std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default());
-    let (module, extra, constants, length) = symbolic_run(judging, &config_text, steps);
-    let answer = apalache::run(&apalache::Run {
-        tools: symbolic,
-        memory,
-        sources: dir,
-        extra: &extra,
-        module: &module,
-        constants: &constants,
-        init: "TraceInit",
-        next: "TraceNext",
-        invariants: &[UNFINISHED.to_string()],
-        length,
+    let config_text = judging.environment(
+        &std::fs::read_to_string(beside(checkers.dir, read_config)).unwrap_or_default(),
+    );
+    let answer = apalache_asked(checkers, judging, &config_text, steps, UNFINISHED, |run| {
+        checkers.answers.apalache(run)
     })?;
     Ok(apalache_judged(answer.status, read, steps).map(|why| (why, answer.output)))
 }
@@ -1774,12 +1816,10 @@ fn apalache_judged(status: i32, module: &str, steps: usize) -> Option<String> {
 /// A recorded run Apalache alone judges (docs/adr/0156, D17): one that holds
 /// an integer TLC cannot hold, its steps' values `steps`, read over the module
 /// and the configuration the declaration has Apalache read, each behaviour of
-/// at most `length` steps of `TraceNext`.
+/// at most `length` steps of `TraceNext`, by the Apalache of `checkers`.
 #[derive(Clone, Copy)]
 struct AlonePlan<'a> {
-    symbolic: apalache::Tools<'a>,
-    memory: tlc::Memory,
-    dir: &'a Path,
+    checkers: Checkers<'a>,
     decl: &'a TraceDecl,
     trace: &'a RunTrace,
     steps: &'a [StepValues],
@@ -1810,18 +1850,9 @@ fn alone_reaches(
 ) -> Result<(Result<bool, i32>, String), FormalError> {
     let written = |module: &str| trace_module_to(module, plan.trace, plan.steps, stop);
     let judging = plan.decl.judging(plan.trace, &written);
-    let (module, extra, constants, length) = symbolic_run(judging, config_text, plan.length);
-    let answer = apalache::run(&apalache::Run {
-        tools: plan.symbolic,
-        memory: plan.memory,
-        sources: plan.dir,
-        extra: &extra,
-        module: &module,
-        constants: &constants,
-        init: "TraceInit",
-        next: "TraceNext",
-        invariants: &[WITHIN.to_string()],
-        length,
+    let checkers = plan.checkers;
+    let answer = apalache_asked(checkers, judging, config_text, plan.length, WITHIN, |run| {
+        checkers.answers.apalache(run)
     })?;
     let reached = match answer.status {
         apalache::VIOLATED => Ok(true),
@@ -1995,13 +2026,217 @@ fn sent_out(run: &ObservedRun, at: usize) -> &'static str {
     }
 }
 
-/// The checkers a manifest's runs are judged by, and where.
+/// The checkers a manifest's runs are judged by, where, and what they have
+/// answered so far in the judgement.
 #[derive(Clone, Copy)]
 struct Checkers<'a> {
     tools: tlc::Tools<'a>,
     symbolic: apalache::Tools<'a>,
     dir: &'a Path,
     resources: tlc::Resources,
+    answers: &'a Answers,
+}
+
+/// How a run of a checker came by its answer: made, in the time the clock
+/// gives, or answered by an identical run made before it in the same
+/// judgement ([`Memo`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Took {
+    Ran(Duration),
+    Kept,
+}
+
+/// One run of a checker a judgement asked for: the checker, and how its
+/// answer came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Asked {
+    tool: &'static str,
+    took: Took,
+}
+
+impl Asked {
+    /// The run as a line of the report shows it: the checker and the time it
+    /// took, or that an identical run answered it.
+    fn shown(self) -> String {
+        match self.took {
+            Took::Ran(took) => format!("{} {:.1} s", self.tool, took.as_secs_f64()),
+            Took::Kept => format!("{} answered by an identical run", self.tool),
+        }
+    }
+}
+
+/// The answers of one checker within one judgement, each kept under the key
+/// of everything that decides it, so a run asked again is answered by the one
+/// made. A run's answer is a function of what it is given (TLC's random
+/// choices are fixed, `super::tlc`), and the lanes record the same run of a
+/// document step for step, each lane's run a declaration of its own: without
+/// it, every run of a checker is made once for each lane.
+struct Memo<K, V> {
+    kept: RefCell<BTreeMap<K, V>>,
+}
+
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self {
+        Self {
+            kept: RefCell::new(BTreeMap::new()),
+        }
+    }
+}
+
+impl<K: Ord, V: Clone> Memo<K, V> {
+    /// The answer kept under `key`, or else the answer of `run`, kept where
+    /// `run` says it decided what was asked. A run that ended for want of
+    /// what it was given, its memory or a signal that stopped it, decided
+    /// nothing: a run given more may answer, so its answer is not kept.
+    fn answer(
+        &self,
+        key: K,
+        run: impl FnOnce() -> Result<(V, bool), FormalError>,
+    ) -> Result<(V, Took), FormalError> {
+        let kept = self.kept.borrow().get(&key).cloned();
+        if let Some(value) = kept {
+            return Ok((value, Took::Kept));
+        }
+        let started = Instant::now();
+        let (value, decided) = run()?;
+        let took = Took::Ran(started.elapsed());
+        if decided {
+            self.kept.borrow_mut().insert(key, value.clone());
+        }
+        Ok((value, took))
+    }
+}
+
+/// Everything that decides what a run of TLC answers: the pinned tools, the
+/// directory of the sources (every module there, which the judge never
+/// writes, so within one judgement the directory names its modules), the
+/// module checked, every module and the configuration written for it,
+/// whether its graph is written, and the workers, which can change the
+/// behaviour TLC prints of a violation and so the length Apalache is asked
+/// of. Not the memory: a run that runs out of it is no answer
+/// (`tlc::run`), so the memory decides only whether there is one. Not the
+/// lane, which no trace module names ([`trace_module`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct TlcKey {
+    java: PathBuf,
+    jar: PathBuf,
+    library: Option<PathBuf>,
+    sources: PathBuf,
+    module: String,
+    config_name: String,
+    config_text: String,
+    extra: Vec<(String, String)>,
+    write_graph: bool,
+    workers: NonZeroUsize,
+}
+
+impl TlcKey {
+    fn of(run: &tlc::Run<'_>) -> Self {
+        Self {
+            java: run.tools.java.to_path_buf(),
+            jar: run.tools.jar.to_path_buf(),
+            library: run.tools.library.map(Path::to_path_buf),
+            sources: run.sources.to_path_buf(),
+            module: run.module.to_string(),
+            config_name: run.config_name.to_string(),
+            config_text: run.config_text.to_string(),
+            extra: run.extra.to_vec(),
+            write_graph: run.write_graph,
+            workers: run.resources.workers,
+        }
+    }
+}
+
+/// Everything that decides what a run of Apalache answers: the pinned
+/// Apalache and the Java runtime it runs on, the directory of the sources (as
+/// a run of TLC's, [`TlcKey`]), every module written for it, the module
+/// checked, its constants, where it starts, its step, the invariants and the
+/// length of the search. Not the memory, for the reason a run of TLC's is
+/// not: a run that runs out of it is not kept ([`apalache::exhausted`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ApalacheKey {
+    tool: PathBuf,
+    java_home: PathBuf,
+    sources: PathBuf,
+    extra: Vec<(String, String)>,
+    module: String,
+    constants: String,
+    init: String,
+    next: String,
+    invariants: Vec<String>,
+    length: u32,
+}
+
+impl ApalacheKey {
+    fn of(run: &apalache::Run<'_>) -> Self {
+        Self {
+            tool: run.tools.tool.to_path_buf(),
+            java_home: run.tools.java_home.to_path_buf(),
+            sources: run.sources.to_path_buf(),
+            extra: run.extra.to_vec(),
+            module: run.module.to_string(),
+            constants: run.constants.to_string(),
+            init: run.init.to_string(),
+            next: run.next.to_string(),
+            invariants: run.invariants.to_vec(),
+            length: run.length,
+        }
+    }
+}
+
+/// The answers of the checkers within one judgement, and the runs asked for
+/// since the last line of the report, which the next line shows.
+#[derive(Default)]
+struct Answers {
+    tlc: Memo<TlcKey, (Judged, String)>,
+    apalache: Memo<ApalacheKey, apalache::Answer>,
+    asked: RefCell<Vec<Asked>>,
+}
+
+impl Answers {
+    /// What the run of TLC `run` says of the run it judges, and what TLC
+    /// printed: kept unless a signal ended it (a run that ran out of memory
+    /// is no answer, `tlc::run`).
+    fn tlc(&self, run: &tlc::Run<'_>) -> Result<(Judged, String), FormalError> {
+        let (read, took) = self.tlc.answer(TlcKey::of(run), || {
+            let answer = tlc::run(run)?;
+            let decided = answer.status != tlc::ENDED_BY_SIGNAL;
+            Ok(((judged(&answer), answer.output), decided))
+        })?;
+        self.note("TLC", took);
+        Ok(read)
+    }
+
+    /// What the run of Apalache `run` answered: kept unless it ran out of
+    /// what it was given ([`apalache::exhausted`]).
+    fn apalache(&self, run: &apalache::Run<'_>) -> Result<apalache::Answer, FormalError> {
+        let (answer, took) = self.apalache.answer(ApalacheKey::of(run), || {
+            let answer = apalache::run(run)?;
+            let decided = !apalache::exhausted(&answer);
+            Ok((answer, decided))
+        })?;
+        self.note("Apalache", took);
+        Ok(answer)
+    }
+
+    fn note(&self, tool: &'static str, took: Took) {
+        self.asked.borrow_mut().push(Asked { tool, took });
+    }
+
+    /// The runs asked for since this was last asked.
+    fn taken(&self) -> Vec<Asked> {
+        std::mem::take(&mut *self.asked.borrow_mut())
+    }
+}
+
+/// `line` with the runs of the checkers `asked` for it, as the report shows
+/// a judgement as it goes.
+fn progress(line: &str, asked: &[Asked]) -> String {
+    if asked.is_empty() {
+        return line.to_string();
+    }
+    let runs: Vec<String> = asked.iter().map(|run| run.shown()).collect();
+    format!("{line} [{}]", runs.join(", "))
 }
 
 /// The runs judged so far and what was wrong with them.
@@ -2013,23 +2248,30 @@ struct Tally {
 
 impl Tally {
     /// Report the run `shown` judged: `ok` where nothing is wrong, and what
-    /// is, with what the checker printed (`output`), otherwise.
+    /// is, with what the checker printed (`output`), otherwise. The line goes
+    /// to `detail` as soon as it is reached, with the runs of the checkers
+    /// `answers` was asked for it ([`progress`]), so a judgement cut off
+    /// shows how far it came and which run took the time; `out` keeps it for
+    /// the judgement's answer (`super::models::reported`).
     fn judged(
         &mut self,
         report: &mut Report<'_>,
+        answers: &Answers,
         shown: &str,
         wrong: Option<String>,
         ok: &str,
         output: &str,
     ) {
         self.runs += 1;
-        match wrong {
-            None => (report.out)(&format!("ok   {shown}: {ok}")),
-            Some(why) => {
-                (report.out)(&format!("FAIL {shown}: {why}"));
-                (report.detail)(&tlc::reported(output, 25));
-                self.failures.push(format!("{shown}: {why}"));
-            }
+        let line = match &wrong {
+            None => format!("ok   {shown}: {ok}"),
+            Some(why) => format!("FAIL {shown}: {why}"),
+        };
+        (report.detail)(&progress(&line, &answers.taken()));
+        (report.out)(&line);
+        if let Some(why) = wrong {
+            (report.detail)(&tlc::reported(output, 25));
+            self.failures.push(format!("{shown}: {why}"));
         }
     }
 }
@@ -2056,12 +2298,6 @@ fn judge_recorded(
     written: &Written,
     hint: Option<usize>,
 ) -> Result<(Judged, String, RecordedJudge), FormalError> {
-    let Checkers {
-        tools,
-        symbolic,
-        dir,
-        resources,
-    } = checkers;
     let (steps, past_tlc) = match written {
         Written::Values { steps, past_tlc } => (steps.as_slice(), *past_tlc),
         Written::NoValueAt(at, why) => {
@@ -2076,24 +2312,22 @@ fn judge_recorded(
     let judging = decl.judging(trace, &module_of);
     if past_tlc {
         let plan = AlonePlan {
-            symbolic,
-            memory: resources.memory,
-            dir,
+            checkers,
             decl,
             trace,
             steps,
             length: alone_length(trace),
         };
         let (_, read_config) = judging.read_by_apalache();
-        let read_text = judging
-            .environment(&std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default());
+        let read_text = judging.environment(
+            &std::fs::read_to_string(beside(checkers.dir, read_config)).unwrap_or_default(),
+        );
         let (verdict, output) =
             judge_assumed(&read_text, &mut |text| judge_alone(plan, text, hint))?;
         return Ok((verdict, output, RecordedJudge::Alone));
     }
-    let (verdict, output) = judge_assumed(config_text, &mut |text| {
-        judge_run(tools, dir, judging, text, resources)
-    })?;
+    let (verdict, output) =
+        judge_assumed(config_text, &mut |text| judge_run(checkers, judging, text))?;
     Ok((verdict, output, RecordedJudge::Tlc))
 }
 
@@ -2105,12 +2339,7 @@ fn check_recorded(
     report: &mut Report<'_>,
     tally: &mut Tally,
 ) -> Result<(), FormalError> {
-    let Checkers {
-        symbolic,
-        dir,
-        resources,
-        ..
-    } = checkers;
+    let dir = checkers.dir;
     let name = &decl.trace;
     let declaration = |problem: String| FormalError::Declaration {
         manifest: manifest.to_string(),
@@ -2132,6 +2361,7 @@ fn check_recorded(
         let ok = format!("refused at {} without {part}, as declared", named(at));
         tally.judged(
             report,
+            checkers.answers,
             &format!("{name} without {part}"),
             wrong,
             &ok,
@@ -2148,17 +2378,12 @@ fn check_recorded(
                 unreachable!("TLC judges only a run whose values are written")
             };
             let module_of = |module: &str| trace_module(module, &trace, steps);
-            apalache_accepts(
-                symbolic,
-                resources.memory,
-                dir,
-                decl.judging(&trace, &module_of),
-                &output,
-            )?
-            .map(|(why, printed)| {
-                shown_output = printed;
-                why
-            })
+            apalache_accepts(checkers, decl.judging(&trace, &module_of), &output)?.map(
+                |(why, printed)| {
+                    shown_output = printed;
+                    why
+                },
+            )
         }
         (Judged::Accepted, _) => None,
         (Judged::RefusedAt(at), RecordedJudge::Unwritten) => Some(format!(
@@ -2196,7 +2421,7 @@ fn check_recorded(
             trace.steps.len()
         ),
     };
-    tally.judged(report, name, wrong, &ok, &shown_output);
+    tally.judged(report, checkers.answers, name, wrong, &ok, &shown_output);
     for altered in &decl.altered {
         let shown_alteration = format!(
             "{name} with steps[{}] `{}` altered",
@@ -2215,7 +2440,14 @@ fn check_recorded(
         let wrong = refused_where_altered(verdict, altered.step, "step", "recorded", &|at| {
             step_named(&altered_trace, at)
         });
-        tally.judged(report, &shown_alteration, wrong, "refused there", &output);
+        tally.judged(
+            report,
+            checkers.answers,
+            &shown_alteration,
+            wrong,
+            "refused there",
+            &output,
+        );
     }
     Ok(())
 }
@@ -2229,12 +2461,7 @@ fn check_observed(
     report: &mut Report<'_>,
     tally: &mut Tally,
 ) -> Result<(), FormalError> {
-    let Checkers {
-        tools,
-        symbolic,
-        dir,
-        resources,
-    } = checkers;
+    let dir = checkers.dir;
     let name = &decl.trace;
     let declaration = |problem: String| FormalError::Declaration {
         manifest: manifest.to_string(),
@@ -2248,9 +2475,8 @@ fn check_observed(
     let values = observed::values(&run, &model.types).map_err(declaration)?;
     let written = |module: &str| observed::observed_module(module, &run, &values, model.tick);
     let judging = decl.judging(&written, observed::receives(&run));
-    let (verdict, output) = judge_assumed(&config_text, &mut |text| {
-        judge_run(tools, dir, judging, text, resources)
-    })?;
+    let (verdict, output) =
+        judge_assumed(&config_text, &mut |text| judge_run(checkers, judging, text))?;
     let named = |at: usize| observed::named(&run, at);
     let mut shown_output = output.clone();
     let (wrong, ok) = match decl.refused_at {
@@ -2261,12 +2487,10 @@ fn check_observed(
         None => {
             let wrong = match verdict {
                 Judged::Accepted => {
-                    apalache_accepts(symbolic, resources.memory, dir, judging, &output)?.map(
-                        |(why, printed)| {
-                            shown_output = printed;
-                            why
-                        },
-                    )
+                    apalache_accepts(checkers, judging, &output)?.map(|(why, printed)| {
+                        shown_output = printed;
+                        why
+                    })
                 }
                 Judged::RefusedAt(at) => Some(format!(
                     "what {} saw is no behaviour of {}: no behaviour makes {}{}",
@@ -2293,7 +2517,7 @@ fn check_observed(
             (wrong, ok)
         }
     };
-    tally.judged(report, name, wrong, &ok, &shown_output);
+    tally.judged(report, checkers.answers, name, wrong, &ok, &shown_output);
     for altered in &decl.altered {
         let shown_alteration = format!(
             "{name} with observations[{}] `{}` altered",
@@ -2305,9 +2529,8 @@ fn check_observed(
             observed::observed_module(module, &altered_observed, &values, model.tick)
         };
         let judging = decl.judging(&written, observed::receives(&altered_observed));
-        let (verdict, output) = judge_assumed(&config_text, &mut |text| {
-            judge_run(tools, dir, judging, text, resources)
-        })?;
+        let (verdict, output) =
+            judge_assumed(&config_text, &mut |text| judge_run(checkers, judging, text))?;
         let wrong = refused_where_altered(
             verdict,
             altered.observation,
@@ -2315,7 +2538,14 @@ fn check_observed(
             "observed",
             &|at| observed::named(&altered_observed, at),
         );
-        tally.judged(report, &shown_alteration, wrong, "refused there", &output);
+        tally.judged(
+            report,
+            checkers.answers,
+            &shown_alteration,
+            wrong,
+            "refused there",
+            &output,
+        );
     }
     Ok(())
 }
@@ -2358,6 +2588,9 @@ pub fn check(
     let admitted = tlc::Admitted::pinned(&pins, super::models::modules_extend_apalache(dir))?;
     // Every run TLC accepts is asked of Apalache too, at the same length.
     let apalache_tool = toolchain::admitted_apalache(&pins.apalache)?;
+    // Each run of a checker is made once for what decides it: the lanes'
+    // runs of one document ask the same runs.
+    let answers = Answers::default();
     let checkers = Checkers {
         tools: admitted.tools(),
         symbolic: apalache::Tools {
@@ -2366,6 +2599,7 @@ pub fn check(
         },
         dir,
         resources,
+        answers: &answers,
     };
     let mut tally = Tally::default();
     for decl in &manifest.traces {
@@ -3706,5 +3940,169 @@ mod tests {
         .expect("an observed run");
         assert!(sent_out(&run, 1).contains("sends nothing out of the session"));
         assert_eq!(sent_out(&run, 0), "");
+    }
+
+    /// The checkers of a judgement as a test names them: no run is made of
+    /// them.
+    fn named_checkers(answers: &Answers) -> Checkers<'_> {
+        Checkers {
+            tools: tlc::Tools {
+                java: Path::new("jre/bin/java"),
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            symbolic: apalache::Tools {
+                tool: Path::new("apalache/bin/apalache-mc"),
+                java_home: Path::new("jre"),
+            },
+            dir: Path::new("."),
+            resources: tlc::Resources {
+                workers: NonZeroUsize::MIN,
+                memory: tlc::Memory::of_total(4096),
+            },
+            answers,
+        }
+    }
+
+    /// The lanes record the same run of a document, each lane's run a
+    /// declaration of its own: the run of each checker is one for them all,
+    /// and answered once. Turns red if the trace module names the lane
+    /// again, if a key leaves out the steps, the configuration or the length
+    /// of Apalache's search, or if a run asked again is made again.
+    #[test]
+    fn the_runs_two_lanes_recorded_of_the_same_steps_ask_each_checker_once() {
+        let answers = Answers::default();
+        let checkers = named_checkers(&answers);
+        let decl: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
+        }))
+        .expect("a declaration");
+        let rust = RunTrace::from_json(RUN).expect("a run");
+        let c11 = RunTrace::from_json(&RUN.replace(r#""lane": "rust""#, r#""lane": "c11""#))
+            .expect("a run");
+        assert_eq!((rust.lane.as_str(), c11.lane.as_str()), ("rust", "c11"));
+        let alteration: Altered = serde_json::from_value(
+            json!({"step": 2, "kind": "stop", "field": "outcome", "value": null}),
+        )
+        .expect("an alteration");
+        let altered = altered_run(RUN, &alteration).expect("an altered run");
+        let keys = |trace: &RunTrace, config_text: &str, steps: usize| {
+            let values = values_of(trace);
+            let written = |module: &str| trace_module(module, trace, &values);
+            let judging = decl.judging(trace, &written);
+            (
+                tlc_asked(checkers, judging, config_text, TlcKey::of),
+                apalache_asked(
+                    checkers,
+                    judging,
+                    config_text,
+                    steps,
+                    UNFINISHED,
+                    ApalacheKey::of,
+                ),
+            )
+        };
+        let (tlc_rust, apalache_rust) = keys(&rust, CONFIG, 6);
+        let (tlc_c11, apalache_c11) = keys(&c11, CONFIG, 6);
+        assert_eq!(tlc_rust, tlc_c11);
+        assert_eq!(apalache_rust, apalache_c11);
+        let (tlc_altered, apalache_altered) = keys(&altered, CONFIG, 6);
+        assert_ne!(tlc_rust, tlc_altered);
+        assert_ne!(apalache_rust, apalache_altered);
+        let other = CONFIG.replace(r#"Root = "scxml""#, r#"Root = "other""#);
+        let (tlc_other, apalache_other) = keys(&rust, &other, 6);
+        assert_ne!(tlc_rust, tlc_other);
+        assert_ne!(apalache_rust, apalache_other);
+        let (tlc_longer, apalache_longer) = keys(&rust, CONFIG, 7);
+        assert_eq!(tlc_rust, tlc_longer);
+        assert_ne!(apalache_rust, apalache_longer);
+        let made = std::cell::Cell::new(0);
+        let memo: Memo<TlcKey, u32> = Memo::default();
+        let ask = |key: &TlcKey| {
+            memo.answer(key.clone(), || {
+                made.set(made.get() + 1);
+                Ok((made.get(), true))
+            })
+            .expect("an answer")
+        };
+        let (first, took) = ask(&tlc_rust);
+        assert!(matches!(took, Took::Ran(_)), "{took:?}");
+        assert_eq!(ask(&tlc_c11), (first, Took::Kept));
+        assert_eq!(made.get(), 1);
+        assert!(matches!(ask(&tlc_altered).1, Took::Ran(_)));
+        assert_eq!(made.get(), 2);
+    }
+
+    /// Turns red if the answer of a run that ran out of what it was given is
+    /// kept for the same run asked again, or a run that decided is made again.
+    #[test]
+    fn the_answer_of_a_run_that_decided_nothing_is_not_kept() {
+        let memo: Memo<u8, &str> = Memo::default();
+        let made = std::cell::Cell::new(0);
+        let ask = |decided: bool| {
+            memo.answer(1, || {
+                made.set(made.get() + 1);
+                Ok(("answered", decided))
+            })
+            .expect("an answer")
+            .1
+        };
+        assert!(matches!(ask(false), Took::Ran(_)));
+        assert!(matches!(ask(true), Took::Ran(_)));
+        assert_eq!(ask(true), Took::Kept);
+        assert_eq!(made.get(), 2);
+    }
+
+    /// Turns red if the line of a run judged waits for the judgement's end
+    /// (`out` is kept until then), does not show how long each run of a
+    /// checker took or that an identical run answered one, shows a run asked
+    /// for an earlier line again, or changes the line of the answer.
+    #[test]
+    fn each_run_judged_is_shown_at_once_with_the_runs_of_its_checkers() {
+        let answers = Answers::default();
+        let (mut out, mut detail) = (Vec::new(), Vec::new());
+        let mut tally = Tally::default();
+        {
+            let mut held = |line: &str| out.push(line.to_string());
+            let mut shown = |line: &str| detail.push(line.to_string());
+            let mut report = Report {
+                out: &mut held,
+                detail: &mut shown,
+            };
+            answers.note("TLC", Took::Ran(Duration::from_millis(1500)));
+            answers.note("Apalache", Took::Kept);
+            tally.judged(
+                &mut report,
+                &answers,
+                "traces/M.rust.json",
+                None,
+                "a behaviour of M (3 steps), to TLC and to Apalache",
+                "",
+            );
+            tally.judged(
+                &mut report,
+                &answers,
+                "traces/M.c11.json",
+                Some("refused".to_string()),
+                "",
+                "what TLC printed",
+            );
+        }
+        assert_eq!(
+            out,
+            [
+                "ok   traces/M.rust.json: a behaviour of M (3 steps), to TLC and to Apalache",
+                "FAIL traces/M.c11.json: refused",
+            ]
+        );
+        assert_eq!(
+            detail[0],
+            "ok   traces/M.rust.json: a behaviour of M (3 steps), to TLC and to Apalache \
+             [TLC 1.5 s, Apalache answered by an identical run]"
+        );
+        assert_eq!(detail[1], "FAIL traces/M.c11.json: refused");
+        assert_eq!(detail.len(), 3, "{detail:?}");
+        assert_eq!(tally.runs, 2);
+        assert_eq!(tally.failures, ["traces/M.c11.json: refused"]);
     }
 }
