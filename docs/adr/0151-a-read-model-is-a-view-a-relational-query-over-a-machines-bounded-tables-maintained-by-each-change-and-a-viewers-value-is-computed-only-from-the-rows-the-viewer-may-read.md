@@ -676,6 +676,47 @@ Step 5 (2026-12-05), on the Rust lane:
     then D7 is held on the reference alone
     (`sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`).
 
+Step 6 (2026-12-05), a machine that holds a view:
+
+16. **The value is a record variable derived from the view.** `<data id sce:view="Alias">` declares a variable of
+    the record `<Alias>Value`, `rows` a list of the view's result record cut at its bound and `total` an unsigned
+    integer of the width its count needs, derived where the document is read and entered in the scope of records
+    beside the records it imports. Every expression, the snapshot and the restore read it as any record variable,
+    so no lane and no saved form learns a kind of value of its own. The result's record must be imported by the
+    statechart under an alias, since a row is written in it; a statechart that imports none is
+    `view/binding-mismatch`.
+17. **The bindings cover the view's tables, once each, by type.** Each `<sce:bind table expr>` names a table the view
+    declares and a map or set variable of exactly the type the view's table declares (its key, value and named
+    bound); a table left unbound, bound twice, a table no view declares, a `follows`, an alias that is no view and an
+    alias nothing is imported under are each `view/binding-mismatch`, decided where the document is read. A
+    `<data sce:view>` states nothing but its view: an `expr`, a `src`, a `sce:type`, a `sce:from`, in-line content or
+    `sce:direction="in"` on it is `scxml/static-datamodel-rule`, since only its tables give its value. An `out`
+    direction keeps its meaning: the value is read from outside as any output variable is.
+18. **Nothing but its view writes it.** A statement anywhere in the document that writes the variable or a place in
+    it, an `<sce:call>` that returns into it included, is `view/assigned` with where it stands. The walk is the one
+    that keeps the values held to a journal's facts unwritten (`journal::unwritten`), so a statement form added later
+    is judged by both at once.
+19. **The circuit is fed by the statement that writes the table, and built again where no change of one entry is
+    known.** A put and a remove of the whole variable hand the circuit the entry before and after, then publish the
+    value into the variable, inside the statement, so a read later in the same block sees it in document order.
+    Every other write of a bound variable (an `<assign>`, a clear, an in-place call, a script) is followed by a
+    rebuild: the circuit is made again and fed every entry. The machine is also rebuilt where it is
+    built in place, after its parameters are taken in, and after a restore, since the circuit is never saved: the
+    tables are its state, and a restored machine holds the view of the tables restored.
+20. **A bound variable's entries are held in the unit's payload types.** The circuit's methods take the key and value
+    types the view's unit prints, so the Rust lane holds a bound map or set only where every record and enumeration
+    it holds as its key or value is held in its unit's type (ADR 0108, D6 item 4); any other bound variable is
+    refused by name as `generate/unsupported-feature`, never converted entry by entry.
+21. **Only the Rust lane holds a view, and a viewer is refused there too.** Every other lane, and the Interpreter's
+    lowering, refuses the variable as `view/backend-unsupported`; on Rust a view with a viewer is refused as item 14
+    says, until the holds and `max_viewers` land with a person who can be one.
+22. **The formal model refuses it as `Construct::View`.** `sce-codegen model` of a machine that holds a view names
+    the variable and refuses it until step 4 writes the translation; the replay of `view.rs` against the model waits
+    on that step, and the scenarios run native alone until then.
+23. **The machine's fixture has a directory of its own.** `sce-build/tests/fixtures/view_machine/` holds the machine
+    and the documents it imports, generated into the Rust tree by a generation of its own, so the flat tree of
+    static datamodels gets no module whose name another fixture already prints.
+
 ## Not in scope
 
 A query a client writes at run time (the plan is the build's, and an ad hoc query is an interpreter, which §10's second
