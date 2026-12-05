@@ -1,7 +1,7 @@
 # SCE-MAP: timer_diag_scheduler:1 :: _forge_body
 
 # SCE Forge: Auto-generated from Extended SCXML (sce:kind="timer")
-# Shape: SCE Protocol-Synthesis RFC §synth-5-D line 880-886 — single timer per
+# Shape: SCE Protocol-Synthesis RFC §synth-5-D — single timer per
 # doc with event-driven reset / state-exit cancel / fire event.
 # Runtime: sce_forge_runtime::hal
 # Do not edit — regenerate from the source SCXML file.

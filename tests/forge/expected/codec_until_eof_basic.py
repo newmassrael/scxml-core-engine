@@ -59,7 +59,7 @@ class CodecUntilEofBasic:
         advances past the consumed bytes. A frame the codec refuses raises
         the ``CodecError`` subclass that names the refusal (docs/adr/0099,
         amendment of 2026-11-16): ``NeedMoreBytes`` when the cursor's tail
-        is shorter than the frame (RFC §synth-5-B L494-519), which the
+        is shorter than the frame (RFC §synth-5-B), which the
         caller resumes after appending bytes, and for a frame no more bytes
         make whole ``VleWidthOverflow``, ``InvalidUtf8``,
         ``UndeclaredEnumValue``, or a length or a count past its bound

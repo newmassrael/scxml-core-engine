@@ -30,7 +30,7 @@ typedef struct {
 /* Decode the next frame from `cursor`. Returns SCE_FORGE_CODEC_OK on
  * success and advances `cursor`; returns SCE_FORGE_CODEC_NEED_MORE_BYTES
  * (without advancing) when the cursor's tail is shorter than the
- * declared minimum frame (RFC §synth-5-B L494-519). VLE codecs may also
+ * declared minimum frame (RFC §synth-5-B). VLE codecs may also
  * return SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW. */
 static inline sce_forge_codec_status_t codec_chain_prev_tail_gated_decode(sce_forge_cursor_t *cursor, codec_chain_prev_tail_gated_t *out) {
     /* Streaming cursor decode (SSOT selection: `needs_streaming`).

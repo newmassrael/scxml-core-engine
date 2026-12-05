@@ -41,7 +41,7 @@ func EncodeSource(src CodecZenohDelSource, w codec.SceSink) error {
 // DecodeCodecZenohDel decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
 // `codec.ErrNeedMoreBytes` (without advancing) when the cursor's tail
-// is shorter than the declared minimum frame (RFC §synth-5-B L494-519).
+// is shorter than the declared minimum frame (RFC §synth-5-B).
 // VLE codecs may also return `codec.ErrVLEWidthOverflow`.
 func DecodeCodecZenohDel(cursor *codec.SceCursor) (*CodecZenohDel, error) {
 	// RFC §synth-5-B empty body — zero-byte payload, no cursor work.
