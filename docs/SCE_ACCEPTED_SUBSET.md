@@ -12353,7 +12353,7 @@ word per entry.
   that lead back to a kind already on the way, are
   `validation/host-handle-scope`.
 
-## Appendix — `DiagnosticCode` index (657 codes)
+## Appendix — `DiagnosticCode` index (663 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
