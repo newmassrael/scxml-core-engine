@@ -213,9 +213,9 @@ use crate::forge::model::{
 };
 use crate::forge::static_js_algorithm;
 use crate::forge::static_lowering::{
-    lower, Callee, CalleeImport, InPlaceCall, LiftStatement, Lifted, LoweredElement, LoweredSite,
-    MapEntry, MapOp, MapPathStep, MapWrite, NestedWalk, NestedWrite, RenderCall, ReturnedMap,
-    StaticTarget, TurnSamplePlaces, WalkOpening,
+    lower, AppendedList, Callee, CalleeImport, InPlaceCall, LiftStatement, Lifted, LoweredElement,
+    LoweredSite, MapEntry, MapOp, MapPathStep, MapWrite, NestedWalk, NestedWrite, PolicyAppend,
+    RenderCall, ReturnedMap, StaticTarget, TurnSamplePlaces, WalkOpening,
 };
 use crate::forge::type_ctx::{StateArg, StaticCallee, StaticScope};
 use crate::forge::types::InferredType;
@@ -1507,6 +1507,71 @@ impl StaticTarget for JsTarget {
     fn nested_clear(&self, at: &NestedWrite<'_>) -> Option<String> {
         let changed = Self::written_through(at.root, at.path, at.types, &|_| "[]".to_string())?;
         Some(self.script_element(&format!("{} = {changed};", at.root)))
+    }
+    // The Interpreter is the reference for what an append that declares its
+    // full policy, a limit or an outcome does (docs/adr/0157, D4), and writes
+    // the list again on every append, as its plain append does.
+    fn lowers_append_policy(&self) -> bool {
+        true
+    }
+    // The element that replaces the `<sce:append>`: the library's
+    // `appendUnder`, handed the list, its bound, the limit read once (`null`
+    // for none), the policy's word and the value as a function, called only
+    // where the value is appended, so a value that cannot be computed fails
+    // only an append that would have taken it. One that names no outcome is an
+    // `<assign>` of the list written again by `appendUnderOrFail`, which fails
+    // a full list under `refuse` as a plain append does; one that names an
+    // outcome is a `<script>` that writes the list and the outcome together,
+    // from the one call that computed both. A limit outside one to the bound
+    // throws before anything is written, whatever the outcome, which the
+    // Interpreter answers as it does any assignment that fails: nothing is
+    // written, `error.execution` is raised and the block ends.
+    //
+    // A list held at a key of a map, or in a field of a record held there
+    // (docs/adr/0108, D12), is written by a `<script>` that writes the variable
+    // again, the path to it copied ([`JsTarget::written_through`]), and the
+    // outcome beside it once every level is written.
+    fn policy_append(&self, append: &PolicyAppend<'_>) -> Option<String> {
+        let call_on = |list: &str, helper: &str| {
+            format!(
+                "{RUNTIME_GLOBAL}.{helper}({list}, {}, {}, '{}', function () {{ return {}; }})",
+                append.capacity,
+                append.limit.unwrap_or("null"),
+                append.on_full.word(),
+                append.value
+            )
+        };
+        let script = match (append.list, append.outcome) {
+            (AppendedList::Variable(list), None) => {
+                return Some(self.assign_element(list, &call_on(list, "appendUnderOrFail")));
+            }
+            (AppendedList::Variable(list), Some(outcome)) => format!(
+                "(function (sceWrote) {{ {list} = sceWrote.list; {outcome} = sceWrote.outcome; \
+                 }})({});",
+                call_on(list, "appendUnder")
+            ),
+            (AppendedList::Held(at), None) => {
+                let changed = Self::written_through(at.root, at.path, at.types, &|list| {
+                    call_on(list, "appendUnderOrFail")
+                })?;
+                format!("{} = {changed};", at.root)
+            }
+            (AppendedList::Held(at), Some(outcome)) => {
+                let changed = Self::written_through(at.root, at.path, at.types, &|list| {
+                    format!(
+                        "(function (sceWrote) {{ sceOutcome = sceWrote.outcome; return \
+                         sceWrote.list; }})({})",
+                        call_on(list, "appendUnder")
+                    )
+                })?;
+                format!(
+                    "(function () {{ var sceOutcome; {} = {changed}; {outcome} = sceOutcome; \
+                     }})();",
+                    at.root
+                )
+            }
+        };
+        Some(self.script_element(&script))
     }
     // The document's own `<foreach>` walks the array the place read gives,
     // which fails for a key that is absent as the read does.
