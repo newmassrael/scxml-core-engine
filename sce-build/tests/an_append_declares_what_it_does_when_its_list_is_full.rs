@@ -151,6 +151,65 @@ fn an_append_through_a_key_that_declares_its_policy_is_refused_by_name() {
     }
 }
 
+/// The Interpreter's lowering replaces each such append with a call of the
+/// library's `appendUnder`, handed the list, its bound, the limit (`null` for
+/// none), the policy's word and the value as a function: an `<assign>` of the
+/// list written again where no outcome is named, by `appendUnderOrFail`, and a
+/// `<script>` that writes the list and the outcome together where one is.
+#[test]
+fn the_interpreter_lowers_each_policy_with_the_library() {
+    let path = fixtures().join("append_policy.scxml");
+    let lowered =
+        sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
+            .unwrap_or_else(|refusal| panic!("the Interpreter lowers the append: {refusal:?}"));
+    for held in [
+        // `keep`: refuse, written, with an outcome.
+        "SceStatic.appendUnder(held, 4, null, &apos;refuse&apos;, function () { return ",
+        "sceWrote.list; appendResult = sceWrote.outcome;",
+        // `force`: a limit and no outcome.
+        "SceStatic.appendUnderOrFail(held, 4, ",
+        // `drop`, `evict` and `settle`.
+        "&apos;drop-newest&apos;, function () { return ",
+        "&apos;evict-oldest&apos;, function () { return ",
+    ] {
+        assert!(lowered.contains(held), "no `{held}` in:\n{lowered}");
+    }
+    assert_eq!(
+        lowered.matches("SceStatic.appendUnderOrFail(").count(),
+        2,
+        "`force` and `settle` name no outcome:\n{lowered}"
+    );
+    assert_no_append_left(&lowered);
+
+    let path = fixtures().join("append_policy_at_a_key.scxml");
+    let lowered =
+        sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
+            .unwrap_or_else(|refusal| panic!("the Interpreter lowers the append: {refusal:?}"));
+    for held in [
+        "(function () { var sceOutcome; nearby = ",
+        "SceStatic.appendUnder(",
+        "&apos;evict-oldest&apos;, function () { return ",
+        "nearResult = sceOutcome; })();",
+    ] {
+        assert!(lowered.contains(held), "no `{held}` in:\n{lowered}");
+    }
+    assert_no_append_left(&lowered);
+}
+
+/// No `<sce:append>` is left in a document the Interpreter runs. Asked of the
+/// elements, not the text: the fixture's own comment names the statement.
+fn assert_no_append_left(lowered: &str) {
+    const SCE: &str = "http://sce.dev/ext";
+    let document = roxmltree::Document::parse(lowered).expect("the lowered document is XML");
+    for element in document.descendants().filter(|node| node.is_element()) {
+        let name = element.tag_name();
+        assert!(
+            !(name.namespace() == Some(SCE) && name.name() == "append"),
+            "<sce:append> is left in the document the Interpreter runs:\n{lowered}"
+        );
+    }
+}
+
 /// A full policy is one of the three words of D1's table.
 #[test]
 fn an_on_full_that_names_no_policy_is_refused() {
