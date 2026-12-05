@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "lane": "kotlin",
+  "steps": [
+    {"kind": "start", "entered": ["idle"], "configuration": ["idle"], "datamodel": {"attempts":0,"due":null,"urgent":null}, "called": [{"name": "showAttempts", "arguments": {"count":0,"exhausted":false}}]},
+    {"kind": "external", "event": "retry", "data": null, "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["idle"], "configuration": ["idle"], "datamodel": {"attempts":1,"due":null,"urgent":null}, "called": [{"name": "showAttempts", "arguments": {"count":1,"exhausted":false}}]},
+    {"kind": "external", "event": "retry", "data": null, "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["idle"], "configuration": ["idle"], "datamodel": {"attempts":2,"due":null,"urgent":null}, "called": [{"name": "showAttempts", "arguments": {"count":2,"exhausted":false}}]},
+    {"kind": "external", "event": "retry", "data": null, "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["idle"], "configuration": ["idle"], "datamodel": {"attempts":3,"due":null,"urgent":null}, "called": [{"name": "showAttempts", "arguments": {"count":3,"exhausted":true}}]},
+    {"kind": "external", "event": "retry", "data": null, "fired": [], "exited": [], "entered": [], "configuration": ["idle"], "datamodel": {"attempts":3,"due":null,"urgent":null}, "called": []},
+    {"kind": "external", "event": "plan", "data": null, "fired": [{"source": "idle", "index": 1}], "exited": [], "entered": [], "configuration": ["idle"], "datamodel": {"attempts":3,"due":7,"urgent":null}, "called": [{"name": "showDue", "arguments": {"day":7,"urgent":null}}]},
+    {"kind": "external", "event": "escalate", "data": null, "fired": [{"source": "idle", "index": 2}], "exited": [], "entered": [], "configuration": ["idle"], "datamodel": {"attempts":3,"due":7,"urgent":true}, "called": [{"name": "showDue", "arguments": {"day":7,"urgent":true}}]},
+    {"kind": "external", "event": "unplan", "data": null, "fired": [{"source": "idle", "index": 3}], "exited": [], "entered": [], "configuration": ["idle"], "datamodel": {"attempts":3,"due":null,"urgent":false}, "called": [{"name": "showDue", "arguments": {"day":null,"urgent":false}}]}
+  ]
+}
