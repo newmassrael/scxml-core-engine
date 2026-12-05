@@ -60,12 +60,17 @@ def _ensure_codegen() -> None:
     SCE_CODEGEN = _sce_codegen.require()
 
 
-def _load_fixture_documents() -> list[str]:
+def _load_fixture_documents() -> list[list[str]]:
     """Pull each fixture's document from sce-codegen itself so this script
     never has to know the manifest schema or where a fixture's document
     lives. The Rust binary owns both (see sce-build/src/conformance.rs):
     an entry is a path under RESOURCE_DIR, or the `sce:std/...` name of a
     standard document, which `generate` reads from the library it embeds.
+
+    A fixture that gives a generic arguments runs the instance they make
+    (docs/adr/0166, D6): its line is the document followed by the flags
+    that give them, tab-separated (`--with-arguments`), and each entry is
+    that line's parts, which `generate` is run with.
 
     `--language python` applies the matrix-aware filter (kind ships per
     backend; MCU-only codecs like `sce:dma-burst-align` lower to Rust +
@@ -84,22 +89,27 @@ def _load_fixture_documents() -> list[str]:
             "--format",
             "plain",
             "--documents",
+            "--with-arguments",
         ],
         check=True,
         capture_output=True,
         text=True,
     )
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return [
+        line.strip().split("\t")
+        for line in result.stdout.splitlines()
+        if line.strip()
+    ]
 
 
 def _generate_fixtures(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    for document in _load_fixture_documents():
+    for document_and_arguments in _load_fixture_documents():
         subprocess.run(
             [
                 str(SCE_CODEGEN),
                 "generate",
-                document,
+                *document_and_arguments,
                 "--language",
                 "python",
                 "--output-dir",

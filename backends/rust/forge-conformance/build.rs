@@ -181,6 +181,14 @@ fn main() {
             println!("cargo:rerun-if-changed={}", dep.display());
         }
 
+        // A fixture that gives its document arguments runs the instance they
+        // make (docs/adr/0166, D6): they are in force for both compiles of
+        // it, as `generate` puts the command line's in force, and the unit the
+        // compile writes is the one the fixture is named for.
+        let _arguments = fixture
+            .document(&resource_dir)
+            .scope()
+            .unwrap_or_else(|e| panic!("arguments of {}: {e}", fixture.name));
         let output = compile_forge_with_imports(
             loaded.text(),
             DocumentLabel::symmetric(&fixture.name),
