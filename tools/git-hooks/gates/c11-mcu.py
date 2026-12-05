@@ -11,8 +11,8 @@
 # seams (backends/c/mcu/), and held to backends/c/mcu/footprint.budget.
 #
 # `cost_s` is an ESTIMATE, absent from COST_MEASURED: the gate was written
-# where no ARM compiler could run. Six generations, a few dozen small C
-# compiles and six QEMU runs of a second or two each, after the generator
+# where no ARM compiler could run. Seven generations, a few dozen small C
+# compiles and seven QEMU runs of a second or two each, after the generator
 # build `codegen-build` owns. Time it on its first run and date it here.
 #
 # `ci_only` for `genmc-queue`'s reason: the ARM compiler (Arm's tarball of

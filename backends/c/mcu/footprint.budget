@@ -21,7 +21,10 @@
 # libgcc it pulls in are written to `target/c11-mcu/report.md` beside these.
 # The codec, which no statechart imports yet, is weighed as the object of the
 # program that writes and reads one value of it (`backends/c/mcu/codec_main.c`):
-# its unit is header-only, so that object is where its code is.
+# its unit is header-only, so that object is where its code is. The lent map
+# (docs/adr/0154) is weighed the same way, as the object of the program that
+# lends the algorithm `any_above` a map of each lent storage
+# (`backends/c/mcu/lent_map_main.c`).
 #
 # Each machine's figures are `<MACHINE>_TEXT`, `<MACHINE>_RODATA`,
 # `<MACHINE>_DATA` and `<MACHINE>_BSS`, `<MACHINE>` its name in upper case.
@@ -88,3 +91,11 @@ CODEC_CBOR_MAP_TEXT=2334
 CODEC_CBOR_MAP_RODATA=144
 CODEC_CBOR_MAP_DATA=0
 CODEC_CBOR_MAP_BSS=1113
+
+# Unmeasured: the unit joined the set with ADR 0154 (2026-12-05), written where
+# no ARM compiler could run. The gate's first run reports its figures and fails
+# as unmeasured until a commit pins them here and says what was measured.
+LENT_MAP_ANY_ABOVE_TEXT=
+LENT_MAP_ANY_ABOVE_RODATA=
+LENT_MAP_ANY_ABOVE_DATA=
+LENT_MAP_ANY_ABOVE_BSS=

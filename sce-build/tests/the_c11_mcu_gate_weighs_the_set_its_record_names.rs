@@ -105,8 +105,8 @@ fn the_gate_the_budget_and_the_record_name_one_set() {
     let record = record_set();
     assert_eq!(
         record.len(),
-        6,
-        "D3 of docs/adr/0110 names six units after \"The set,\"; the reader found {record:?}"
+        7,
+        "D3 of docs/adr/0110 names seven units after \"The set,\"; the reader found {record:?}"
     );
     let gate: BTreeSet<String> = gate_entries()
         .iter()
@@ -138,17 +138,17 @@ fn the_gate_the_budget_and_the_record_name_one_set() {
 #[test]
 fn every_document_and_scenario_the_gate_names_is_in_the_tree() {
     let entries = gate_entries();
-    assert!(entries.len() >= 6, "the gate's set read as {entries:?}");
+    assert!(entries.len() >= 7, "the gate's set read as {entries:?}");
     for entry in &entries {
         assert_eq!(
             entry.len(),
             4,
-            "an entry is name|kind|document|scenario: {entry:?}"
+            "an entry is name|kind|document|driver: {entry:?}"
         );
         let kind = entry[1].as_str();
         assert!(
-            kind == "machine" || kind == "codec",
-            "an entry's kind is `machine` or `codec`: {entry:?}"
+            ["machine", "codec", "algorithm"].contains(&kind),
+            "an entry's kind is `machine`, `codec` or `algorithm`: {entry:?}"
         );
         assert!(
             repo_root().join(&entry[2]).is_file(),
@@ -156,17 +156,28 @@ fn every_document_and_scenario_the_gate_names_is_in_the_tree() {
             entry[0],
             entry[2]
         );
+        // A machine is driven by the scenario it replays, and a unit generated
+        // alone by the C program that drives it on the board.
+        let driver = if kind == "machine" {
+            "scenario"
+        } else {
+            "program"
+        };
+        assert!(
+            repo_root().join(&entry[3]).is_file(),
+            "{} names the {driver} {}, which is not in the tree",
+            entry[0],
+            entry[3]
+        );
         if kind == "machine" {
             assert!(
-                repo_root().join(&entry[3]).is_file(),
-                "{} names the scenario {}, which is not in the tree",
-                entry[0],
-                entry[3]
+                entry[3].ends_with(".json"),
+                "a machine's driver is its scenario's JSON: {entry:?}"
             );
         } else {
             assert!(
-                entry[3].is_empty(),
-                "a codec replays no scenario: {entry:?}"
+                entry[3].starts_with("backends/c/mcu/") && entry[3].ends_with(".c"),
+                "a unit generated alone is driven by a program of the board's: {entry:?}"
             );
         }
     }
