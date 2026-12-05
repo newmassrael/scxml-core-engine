@@ -1,8 +1,9 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 51025232556d40a9204e9e328e485a6afb255f606ba05c82dea619475127f819
+// source-hash: cdb47187c4a9ef9450b0627f76d06e01e6f899c7aeae932ec5fbb68d41773609
 // source: bc_entry.scxml
 // source: bc_indexed_table.scxml
 // source: bc_recent_table.scxml
+// source: bc_sorted_table.scxml
 // source: bc_window_table.scxml
 // SCE-MAP: bc_recent_table.scxml:5 :: _forge_body
 
@@ -23,14 +24,14 @@
 //
 // Walk: `firstSlot()` and `nextSlot(after:)` name the occupied slots in the order the collection is
 // walked, and `walk()`, iteration and an algorithm's `<sce:foreach>` over the collection follow them.
-// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries were inserted in
-// (docs/adr/0154 item 7 of its amendment), kept as an intrusive doubly linked list over the slots, each
-// slot holding the slot filled just before and just after it, the head the oldest and the tail the
-// newest. An insert links its slot at the tail and a remove or an eviction unlinks its slot in O(1), so
-// a slot taken again is walked where its new entry was inserted, and an overflow evicts the head.
+// The collection keeps that order as an intrusive doubly linked list over the slots (docs/adr/0154,
+// item 7 of its amendment), each slot holding the slot just before and just after it; a remove or an
+// eviction unlinks its slot in O(1).
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries were inserted in: an
+// insert links its slot at the tail in O(1), the head is the oldest entry, and a slot taken again is
+// walked where its new entry was inserted; an overflow evicts the head.
 // No count orders the slots, so nothing can wrap, and a retired slot is never filled, so it is never
-// linked. The same rule as the Rust runtime's `InsertionOrder` and the C11 runtime's
-// `sce/insertion_order.h`.
+// linked. The same rule as the Rust runtime's `SlotOrder` and the C11 runtime's `sce/slot_order.h`.
 
 /// The generation of a retired slot, which no entry ever has: a slot freed at the generation before
 /// it is retired, never taken again.
@@ -70,13 +71,13 @@ public struct BcRecentTable: Sequence, Sendable {
     private var occupied: [Bool] = Array(repeating: false, count: BcRecentTable.capacity)
     private var generations: [UInt64] = Array(repeating: 0, count: BcRecentTable.capacity)
     private var count: Int = 0
-    /// For each slot, the slot filled just before it, or `noSlot`.
+    /// For each slot, the slot just before it in the walk, or `noSlot`.
     private var orderPrev: [Int] = Array(repeating: BcRecentTable.noSlot, count: BcRecentTable.capacity)
-    /// For each slot, the slot filled just after it, or `noSlot`.
+    /// For each slot, the slot just after it in the walk, or `noSlot`.
     private var orderNext: [Int] = Array(repeating: BcRecentTable.noSlot, count: BcRecentTable.capacity)
-    /// The oldest linked slot, or `noSlot` when none is linked.
+    /// The first linked slot, or `noSlot` when none is linked.
     private var orderHead: Int = BcRecentTable.noSlot
-    /// The newest linked slot, or `noSlot` when none is linked.
+    /// The last linked slot, or `noSlot` when none is linked.
     private var orderTail: Int = BcRecentTable.noSlot
 
     /// The link that names no slot.
@@ -95,12 +96,12 @@ public struct BcRecentTable: Sequence, Sendable {
 
     /// Inserts `element`. The lowest slot that is free and not retired is taken when there is one.
     /// When none is the insert is `full`, except under `oldest-wins`, which
-    /// evicts the oldest entry, the head of the insertion order (the one inserted longest ago and still
+    /// evicts the oldest entry, the head of the order (the one inserted longest ago and still
     /// held), and takes its slot. An eviction that retires the slot evicts the next oldest, and only a
     /// collection whose every slot is retired answers `full`.
     public mutating func insert(_ element: BcEntry) -> BcRecentTableInsertResult {
         var free = firstFreeSlot()
-        // Each turn evicts the head of the insertion order, so the loop ends within the capacity's turns.
+        // Each turn evicts the head of the order, the oldest entry, so the loop ends within the capacity's turns.
         while free == nil, orderHead != Self.noSlot {
             vacate(orderHead)
             free = firstFreeSlot()
@@ -111,7 +112,7 @@ public struct BcRecentTable: Sequence, Sendable {
         slots[slot] = element
         occupied[slot] = true
         count += 1
-        linkNewest(slot)
+        link(slot, after: orderTail)
         return .ok(BcRecentTableHandle(slot: UInt32(slot), generation: generations[slot]))
     }
 
@@ -135,20 +136,28 @@ public struct BcRecentTable: Sequence, Sendable {
         unlink(index)
     }
 
-    /// Links the slot `index`, just filled, at the tail of the insertion order: it is the newest entry.
-    private mutating func linkNewest(_ index: Int) {
-        orderPrev[index] = orderTail
-        orderNext[index] = Self.noSlot
-        if orderTail == Self.noSlot {
+    /// Links the slot `index`, just filled, just after the linked slot `after`, or first when `after` is
+    /// `noSlot`.
+    private mutating func link(_ index: Int, after: Int) {
+        let next: Int
+        if after == Self.noSlot {
+            next = orderHead
             orderHead = index
         } else {
-            orderNext[orderTail] = index
+            next = orderNext[after]
+            orderNext[after] = index
         }
-        orderTail = index
+        orderPrev[index] = after
+        orderNext[index] = next
+        if next == Self.noSlot {
+            orderTail = index
+        } else {
+            orderPrev[next] = index
+        }
     }
 
-    /// Unlinks the slot `index`, just emptied, wherever it is in the insertion order: its neighbours
-    /// become each other's.
+    /// Unlinks the slot `index`, just emptied, wherever it is in the order: its neighbours become each
+    /// other's.
     private mutating func unlink(_ index: Int) {
         let before = orderPrev[index]
         let after = orderNext[index]
@@ -166,8 +175,7 @@ public struct BcRecentTable: Sequence, Sendable {
         orderNext[index] = Self.noSlot
     }
 
-    /// The slot of the first entry a walk of the collection visits, or `nil` when it is empty: the
-    /// slot of the oldest entry.
+    /// The slot of the first entry a walk of the collection visits, or `nil` when it is empty: the slot of the oldest entry.
     public func firstSlot() -> UInt32? {
         orderHead == Self.noSlot ? nil : UInt32(orderHead)
     }
