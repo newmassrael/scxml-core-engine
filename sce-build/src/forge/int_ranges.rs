@@ -348,20 +348,14 @@ impl Env {
         self.held_keys.retain(|(held, _)| held != map);
     }
 
-    /// Whether `name < len(collection)` is known, directly or through a
-    /// collection of the same length.
-    fn strictly_below_len(&self, name: &str, collection: &str) -> bool {
-        let direct = |c: &str| {
-            self.below_len
-                .get(&(name.to_string(), c.to_string()))
-                .copied()
-                .unwrap_or(false)
-        };
-        direct(collection)
+    /// Whether two collections are known to be equally long: they are one
+    /// collection, or a guard showed it.
+    fn same_length(&self, a: &str, b: &str) -> bool {
+        a == b
             || self
                 .same_len
                 .iter()
-                .any(|(a, b)| (a == collection && direct(b)) || (b == collection && direct(a)))
+                .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
     }
 
     /// Record `name op len(collection)` for `op` one of `<` (strict) or
@@ -1301,8 +1295,11 @@ impl Analysis<'_, '_> {
             // in a local's.
             // An index reads inside its collection only where it is at least
             // 0 and below the length: a build-time array's declared one, or
-            // a length a guard related it to (`i < len(a)`, `q < n` with
-            // `n = len(data)`).
+            // a length the index is known strictly below. The index is judged
+            // by the facts a store of it would record, so `a[n - 1]` with
+            // `n = len(a)` reads inside `a` wherever `last = n - 1; a[last]`
+            // does, and a guard related a name to it (`i < len(a)`, `q < n`
+            // with `n = len(data)`).
             ExprKind::Index { object, index } => {
                 self.eval(object, expr, spelling, env);
                 let i = self.eval(index, expr, spelling, env);
@@ -1315,10 +1312,7 @@ impl Analysis<'_, '_> {
                     }
                     Some(c) => match self.arrays.get(&c) {
                         Some(len) => i.is_some_and(|i| i.lo >= 0 && i.hi < *len),
-                        None => {
-                            non_negative
-                                && name_of(index).is_some_and(|k| env.strictly_below_len(&k, &c))
-                        }
+                        None => non_negative && self.strictly_below_len(index, &c, env),
                     },
                     None => false,
                 };
@@ -1444,6 +1438,17 @@ impl Analysis<'_, '_> {
                 LengthRelation::Below(strict) => env.relate(name, &collection, strict),
             }
         }
+    }
+
+    /// Whether the value of `index` is known strictly below the length of
+    /// `collection`, directly or through a collection a guard showed equally
+    /// long: what [`Analysis::length_relations`] makes of it.
+    fn strictly_below_len(&self, index: &TypedExpr, collection: &str, env: &Env) -> bool {
+        self.length_relations(index, env)
+            .iter()
+            .any(|(c, relation)| {
+                *relation == LengthRelation::Below(true) && env.same_length(c, collection)
+            })
     }
 
     /// What the value of `node` is against each collection's length: `len(c)`
@@ -2596,6 +2601,43 @@ mod tests {
         assert_eq!(
             found,
             vec![("w[i]".to_string(), HazardKind::IndexOutOfRange)]
+        );
+    }
+
+    /// An index one below a length, read where a guard holds the length above
+    /// 0, reads inside its collection: the index is judged by what a store of
+    /// it would record, and its range says it is at least 0. The length itself
+    /// is not below the length, and a guard that leaves the length possibly 0
+    /// leaves the index possibly below 0.
+    #[test]
+    fn an_index_one_below_a_length_a_guard_holds_above_zero_is_proven() {
+        let run = |guard: &str, read: &str| {
+            let body = [
+                var("n", AlgorithmValueType::Scalar(SceType::Uint32), "len(a)"),
+                var("s", AlgorithmValueType::Scalar(SceType::Uint32), "0"),
+                if_(guard, vec![assign("s", read)]),
+                ret("s"),
+            ];
+            analyse(
+                &[("a", SceType::Bytes)],
+                &[("n", SceType::Uint32), ("s", SceType::Uint32)],
+                &body,
+            )
+        };
+        assert!(run("n > 0", "a[n - 1]").is_empty());
+        assert!(run("n > 1", "a[n - 2]").is_empty());
+        assert_eq!(
+            run("n > 0", "a[n]"),
+            vec![("a[n]".to_string(), HazardKind::IndexOutOfRange)],
+            "the length itself is not below the length"
+        );
+        assert_eq!(
+            run("s < 1", "a[n - 1]")
+                .into_iter()
+                .filter(|(_, kind)| *kind == HazardKind::IndexOutOfRange)
+                .collect::<Vec<_>>(),
+            vec![("a[n - 1]".to_string(), HazardKind::IndexOutOfRange)],
+            "a guard that leaves the length possibly 0 proves nothing"
         );
     }
 
