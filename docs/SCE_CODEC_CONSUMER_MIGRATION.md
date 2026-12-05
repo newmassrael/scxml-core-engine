@@ -5480,3 +5480,25 @@ C11 and Rust of a machine that holds a map compile against the new runtime uncha
 - **The saved link table.** When ADR 0111's link table lands, its saved form writes each entry's generation as the 64
   bits of `SlotIndex`, as a 64-bit integer is saved, and a restore that would advance an entry to the retired
   generation restores it retired. No saved form written before this landing holds one.
+
+## A byte string's text is written by a generic over its bound (ADR 0192 D5)
+
+Landing: the commit that adds this section. `sce:std/text/base64url_32` and `sce:std/text/hex_32`, which wrote the
+text of a byte string of at most 32 bytes, are removed. The standard library writes the text at any bound instead,
+by documents generic over the bound N of the byte string they take (ADR 0166): `sce:std/text/base64url`,
+`sce:std/text/hex` and `sce:std/text/base32`, and reads a base64url text back by `sce:std/text/base64url_bytes`,
+generic over the bound M of the text.
+
+- **An import names the bound.** Where a document imported
+  `<sce:import kind="algorithm" src="sce:std/text/base64url_32.scxml" as="Base64url"/>`, it writes
+  `<sce:import kind="algorithm" src="sce:std/text/base64url.scxml" as="Base64url">` holding
+  `<sce:bound-arg name="N" bound="32"/>`, and the same for `hex`. A call by the alias is written as before, and the
+  return's bound at N = 32 is the one the removed documents stated (`string[43]`, `string[64]`), so a variable that
+  held the text holds it still.
+- **The unit is the instance's.** Rust generates one unit per instance a set imports, named for the generic and its
+  argument, where it generated `base64url_32` and `hex_32`; a host that called the Rust function by its old name
+  calls the instance's (the name the manifest's `instances` gives each unit). Every other lane refuses an
+  instance's unit by name (`generate/unsupported-feature`), as it refused a text built in a buffer.
+- **A parameter states the bound it takes** (ADR 0192 D3): a call that hands an instance at N a byte string whose
+  bound the build does not know to be at most N is refused (`expression/type-mismatch`), where the removed
+  documents took any byte string and refused one past 32 bytes when it was called.
