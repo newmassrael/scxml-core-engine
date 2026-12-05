@@ -19,8 +19,9 @@
   since D1 fixes the sequence, so a record's count is summed by the compiler from its fields' types (an overflow is a
   build error) and a generated file holds no arithmetic operator for it, on a consumer's build that denies
   `clippy::arithmetic_side_effects` on the crate that holds the generated units and refused their sum.
-  Amended by: ADR 0154 (proposed 2026-11-28), D2, D4 "Storage" and D8: Rust has two storages a host lends, sized at
-  run time, a host reads the slot each entry is held in, and a map an algorithm builds or copies is kept in the
+  Amended by: ADR 0154 (proposed 2026-11-28, accepted 2026-12-05), D2, D4 "Storage" and D8: Rust and C11 have two
+  storages a host lends, sized at run time, a host reads the slot each entry is held in as SCE's one generational
+  index (a 64-bit generation, a slot that would wrap retired), and a map an algorithm builds or copies is kept in the
   owned storage of the map it follows.
   Amended by: ADR 0165 (accepted 2026-11-29), D6 items 2 and 3: a graph statement is a writer of every result it
   names, and `<sce:prune>` of its graph's two tables, so a `<foreach>` over one copies it and an `inout` argument is
@@ -147,7 +148,10 @@ was rejected (Alternatives rejected, 3).
 (Amended by ADR 0154, D2.) What leaves a map into a document's value is still no handle, slot or position. A Rust host
 reads the slot each entry of a map in storage it lends is held in, `MapSlot`, a number below the map's limit and a
 generation that moves each time the slot is freed, so a host keeps state of its own beside each entry; the storages
-that hold their own slots keep no generation and name no slot.
+that hold their own slots keep no generation and name no slot. (ADR 0154, as accepted 2026-12-05.) `MapSlot` is SCE's
+one generational index, `SlotIndex`, 16 bytes alike on every target with a 64-bit generation, and a slot whose
+generation would wrap is retired, never taken again; a C11 host reads it as `sce_map_slot_t` (`sce_map_put_slot`,
+`sce_map_slot_of`, `sce_map_at_slot`).
 
 ### D3. What a statechart reads and writes
 
@@ -249,7 +253,10 @@ map's limit is the run's length, at most the bound, refused past it, and a put o
 `full`, storage being exhausted, as this paragraph says. The map value holds no slot, so a map lent none costs a few
 words whatever its bound. A map a generated algorithm builds for itself, and the copy a walk takes, is kept in the
 owned storage of the map it follows (`MapStorage::Owned`): the storage itself where the map holds its own slots,
-`Linear` for `Lent` and `Inline` for `LentIndexed`.
+`Linear` for `Lent` and `Inline` for `LentIndexed`. (ADR 0154, as accepted 2026-12-05.) C11 has both: a map type
+`prefix##_t` declares beside it the lent map `prefix##_lent_t`, made by `prefix##_init_over` over a run of slots
+and no index or by `prefix##_init_over_indexed` with a run of index cells, and the copy a walk takes of one is kept
+in `prefix##_t`.
 
 ### D5. A statechart walks a map with `<foreach>`, and an algorithm takes one by name
 

@@ -9,6 +9,9 @@
   explicit input, a value destroyed without one being counted as a violation of the contract (D3); the order of work
   places them (items 3 and 3a). The steps they join had not started. The amendment was revised the same day on the
   consumer's review of it; the Review table at the end says where each of its twelve points went.
+  Amended by: ADR 0154 (accepted 2026-12-05), D4 and D1: "Amended 2026-12-05: one generational index". `SlotIndex`
+  is SCE's one generational index, a lent map's slot too: a 64-bit generation, a slot that would wrap retired, one
+  16-byte layout on every target; the saved link table's generations widen with it.
 - Date: 2026-11-22
 - Amends, once landed (each amended document gains an "Amended by: ADR 0111" line in the landing that moves it):
   - ADR 0084 D1, by an owner that is whoever holds the drive (D5);
@@ -287,7 +290,9 @@ handle:
   integer is (ADR 0108's value semantics), and two locations that hold it name one instance.
 - **A saved state holds the table's generations, not its instances.** An instance is a transport's connection, owned
   by the process that runs its driver, and it does not survive that process (the textbook structure, above). A save
-  writes, per link kind, each table entry's generation and whether it was open; a handle in a location is saved as
+  writes, per link kind, each table entry's generation and whether it was open (amended 2026-12-05: one generational
+  index; each generation is the 64 bits of D4's `SlotIndex`, saved as a 64-bit integer is, and a restore that would
+  advance an entry to `SlotIndex::RETIRED` restores it retired, never taken again); a handle in a location is saved as
   the value it is. A restore opens nothing: every entry the save held open is restored closed with its generation
   advanced, so every saved handle that named it is stale (`stale-link` where it is used, D3), and no later instance
   can be taken for it, which a table restored from generation zero would allow (the ABA case of D4). For each such
@@ -572,9 +577,19 @@ unchanged. The generated Rust and C11 pools gain:
   headroom's end; on taking the slot the link writes its prefix, at most the headroom, just in front and hands the
   two as one range. A prefix wider than the headroom is refused when the link is generated where its width is known,
   and by the take (counted, the slot returned) where it is not.
-- **A slot index that crosses an interface.** A lent slot has a `SlotIndex`: the slot's number and its generation, a
-  `u32` each, `Copy`, `repr(C)` in Rust and a plain struct in C11. The generation is incremented each time the
-  slot returns to `free`. Generated code holds the typestate handle (`Slot<S>`); the index crosses a trait object
+- **A slot index that crosses an interface.** A lent slot has a `SlotIndex`: the slot's number and its generation,
+  `Copy`, `repr(C)` in Rust and a plain struct in C11. The generation is incremented each time the slot returns to
+  `free`. (Amended 2026-12-05: one generational index, by ADR 0154's acceptance.) `SlotIndex` is SCE's one
+  generational index, the type a lent map's `MapSlot` is too: `{ slot: u32, reserved: u32, generation: u64 }`, 16
+  bytes laid out alike on every target, defined once in Rust (`sce_portable_bytes::SlotIndex`, which a generated
+  pool re-exports) and once in C11 (`sce_slot_index_t`, `sce/slot_index.h`, which `<pool>_slot_index_t` names). A
+  slot whose generation would reach `SlotIndex::RETIRED` (`u64::MAX`) is retired as it returns to `free`: no
+  lending takes it again and it counts toward the count, so no slot is named twice by one generation. As a `u32`
+  the generation of one slot lent and returned 10^4 times a second wrapped in about five days. A `shared` pool's
+  generation word is a 64-bit atomic where the target has one and is moved in the deployment's critical section
+  where it has none (Rust `critical-section`, C11 `SCE_POOL_NO_ATOMIC_64` and the critical seams). The names and
+  the calls stay as this record gives them.
+  Generated code holds the typestate handle (`Slot<S>`); the index crosses a trait object
   or a C ABI. `pool.reclaim::<S>(index)` (C11: `<pool>_over_reclaim(&pool, index, state)`) rebuilds the handle if the slot is in
   state `S` and its generation is the index's, and refuses otherwise: a stale or forged index is counted as an
   ownership violation (`pool/ownership-violation`) and yields nothing. `Slot::idx()` becomes `Slot::index()`.
@@ -597,7 +612,8 @@ unchanged. The generated Rust and C11 pools gain:
   storage keeps the layout and the code it had before the book: one state byte per slot beside the slots, a handle
   that is the slot's number, a lending that names no length, and transitions that take `&mut`. No document declares
   it; one document gives both types. In Rust, `Storage` gives `Owned` the state array and `Generation = ()` and every
-  `SlotStore` (`Over<'a>`) the book and `Generation = u32`; `Slot<S, G>` carries `G`, defaulting to the handle of
+  `SlotStore` (`Over<'a>`) the book and `Generation = u32` (`u64` since the amendment of 2026-12-05);
+  `Slot<S, G>` carries `G`, defaulting to the handle of
   the pool over its own storage, and `SlotIndex`, `into_index`, `reclaim` and the rest are `Pool<Over<'_>>`'s. A
   program that owns storage whose slots must cross an interface by index makes `Pool::over` over a `&'static mut`
   buffer. In C11 each form is a header of its own: `<pool>.h` gives the pool over its own storage, the static one,
