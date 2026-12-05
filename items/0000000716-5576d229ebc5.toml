@@ -6,3 +6,9 @@ commit = "529c23e9333272c3d8296272fde06113f6a1101a"
 base = "ebc0adf06ae565791302cbf610808f687f382026"
 machine = "mf977c53d872e"
 at = 1796452413
+
+[return]
+reason = "conflict"
+detail = "docs/SCE_ACCEPTED_SUBSET.md sce-build/src/forge/diagnostic.rs"
+report = "mb2af4e1c456c:0000000716-5576d229ebc5/attempt-1.log"
+at = 1796478627
