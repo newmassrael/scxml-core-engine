@@ -29,210 +29,9 @@
 use serde_json::Value;
 
 use super::document_model::{self, tla_string};
+use super::snowcat::{alias_text, parse_type, Snowcat};
 use super::traces::{AlteredObservation, UNFINISHED};
 use crate::observed_run::{self, Fields, Observed, ObservedRun};
-
-/// A type of Apalache's type system (Snowcat) as a model's alias writes it, as
-/// far as an observation's value is written by it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Snowcat {
-    Int,
-    Bool,
-    Str,
-    Unit,
-    Seq(Box<Snowcat>),
-    /// A record, each field by its name.
-    Record(Vec<(String, Snowcat)>),
-    /// A variant type, each alternative by its tag and the type it carries.
-    Variants(Vec<(String, Snowcat)>),
-    /// A type no observation is written as: a set, a function, a tuple, a
-    /// type variable or another alias, as it is named in a refusal.
-    Other(String),
-}
-
-/// A token of a type's text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
-    Word(String),
-    Mark(&'static str),
-}
-
-/// The tokens of a type's text: names (with an alias's `$`) and marks.
-fn tokens(text: &str) -> Result<Vec<Token>, String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at < chars.len() {
-        let c = chars[at];
-        if c.is_whitespace() {
-            at += 1;
-            continue;
-        }
-        if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
-            let start = at;
-            at += 1;
-            while at < chars.len() && (chars[at].is_ascii_alphanumeric() || chars[at] == '_') {
-                at += 1;
-            }
-            found.push(Token::Word(chars[start..at].iter().collect()));
-            continue;
-        }
-        let two: String = chars[at..chars.len().min(at + 2)].iter().collect();
-        let mark = match (two.as_str(), c) {
-            ("<<", _) => "<<",
-            (">>", _) => ">>",
-            ("->", _) => "->",
-            ("=>", _) => "=>",
-            (_, '(') => "(",
-            (_, ')') => ")",
-            (_, '{') => "{",
-            (_, '}') => "}",
-            (_, ':') => ":",
-            (_, ',') => ",",
-            (_, '|') => "|",
-            _ => return Err(format!("`{c}` is no part of a type")),
-        };
-        at += mark.len();
-        found.push(Token::Mark(mark));
-    }
-    Ok(found)
-}
-
-/// One alternative of a union: a type, or a variant of a tag.
-enum Alternative {
-    Plain(Snowcat),
-    Variant(String, Snowcat),
-}
-
-/// A reader of a type's tokens, by recursive descent.
-struct Reader {
-    tokens: Vec<Token>,
-    at: usize,
-}
-
-impl Reader {
-    fn mark(&mut self, mark: &str) -> bool {
-        if matches!(self.tokens.get(self.at), Some(Token::Mark(found)) if *found == mark) {
-            self.at += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn expect(&mut self, mark: &str) -> Result<(), String> {
-        if self.mark(mark) {
-            Ok(())
-        } else {
-            Err(format!("`{mark}` is missing"))
-        }
-    }
-
-    fn word(&mut self) -> Result<String, String> {
-        match self.tokens.get(self.at) {
-            Some(Token::Word(word)) => {
-                let word = word.clone();
-                self.at += 1;
-                Ok(word)
-            }
-            _ => Err("a name is missing".to_string()),
-        }
-    }
-
-    /// A type: alternatives separated by `|`, perhaps the domain of a
-    /// function.
-    fn union(&mut self) -> Result<Snowcat, String> {
-        let mut plain = Vec::new();
-        let mut variants = Vec::new();
-        loop {
-            match self.alternative()? {
-                Alternative::Plain(ty) => plain.push(ty),
-                Alternative::Variant(tag, ty) => variants.push((tag, ty)),
-            }
-            if !self.mark("|") {
-                break;
-            }
-        }
-        let ty = match (plain.len(), variants.is_empty()) {
-            (1, true) => plain.remove(0),
-            (0, false) => Snowcat::Variants(variants),
-            _ => return Err("a union of variants and a type that is none".to_string()),
-        };
-        if self.mark("->") {
-            self.union()?;
-            return Ok(Snowcat::Other("a function".to_string()));
-        }
-        Ok(ty)
-    }
-
-    fn alternative(&mut self) -> Result<Alternative, String> {
-        if self.mark("{") {
-            let mut fields = Vec::new();
-            if !self.mark("}") {
-                loop {
-                    let name = self.word()?;
-                    self.expect(":")?;
-                    fields.push((name, self.union()?));
-                    if self.mark("}") {
-                        break;
-                    }
-                    self.expect(",")?;
-                }
-            }
-            return Ok(Alternative::Plain(Snowcat::Record(fields)));
-        }
-        if self.mark("<<") {
-            loop {
-                self.union()?;
-                if self.mark(">>") {
-                    break;
-                }
-                self.expect(",")?;
-            }
-            return Ok(Alternative::Plain(Snowcat::Other("a tuple".to_string())));
-        }
-        let word = self.word()?;
-        if self.mark("(") {
-            let inner = self.union()?;
-            self.expect(")")?;
-            return Ok(match word.as_str() {
-                "Seq" => Alternative::Plain(Snowcat::Seq(Box::new(inner))),
-                "Set" => Alternative::Plain(Snowcat::Other("a set".to_string())),
-                _ => Alternative::Variant(word, inner),
-            });
-        }
-        Ok(Alternative::Plain(match word.as_str() {
-            "Int" => Snowcat::Int,
-            "Bool" => Snowcat::Bool,
-            "Str" => Snowcat::Str,
-            "UNIT" => Snowcat::Unit,
-            alias if alias.starts_with('$') => Snowcat::Other(format!("the alias `{alias}`")),
-            other => Snowcat::Other(format!("the type `{other}`")),
-        }))
-    }
-}
-
-/// The type a type's text in Snowcat's notation is.
-pub fn parse_type(text: &str) -> Result<Snowcat, String> {
-    let mut reader = Reader {
-        tokens: tokens(text)?,
-        at: 0,
-    };
-    let ty = reader.union()?;
-    if reader.at != reader.tokens.len() {
-        return Err("more follows the type".to_string());
-    }
-    Ok(ty)
-}
-
-/// The text of the alias `name` a module's text declares
-/// (`@typeAlias: name = ...;`), or none where it declares none.
-pub fn alias_text<'t>(module_text: &'t str, name: &str) -> Option<&'t str> {
-    let head = format!("@typeAlias: {name} =");
-    let start = module_text.find(&head)? + head.len();
-    let rest = &module_text[start..];
-    Some(&rest[..rest.find(';')?])
-}
 
 /// The types a model gives its calls and its events: the aliases `call` and
 /// `event` its flat module declares.
@@ -320,7 +119,25 @@ fn writable_in(ty: &Snowcat, form: Form) -> Result<(), String> {
                 "a union of variants, whose case an observation's value does not name".to_string(),
             ),
         },
-        Snowcat::Other(what) => Err(format!("{what}, which no observation is written as")),
+        Snowcat::Set(_)
+        | Snowcat::Fun(..)
+        | Snowcat::Tuple(_)
+        | Snowcat::Alias(_)
+        | Snowcat::Name(_) => Err(format!(
+            "{}, which no observation is written as",
+            unwritten(ty)
+        )),
+    }
+}
+
+/// A type no observation is written as, as a refusal names it.
+fn unwritten(ty: &Snowcat) -> String {
+    match ty {
+        Snowcat::Set(_) => "a set".to_string(),
+        Snowcat::Fun(..) => "a function".to_string(),
+        Snowcat::Tuple(_) => "a tuple".to_string(),
+        Snowcat::Alias(name) => format!("the alias `${name}`"),
+        other => format!("the type `{other}`"),
     }
 }
 
@@ -423,7 +240,11 @@ fn write(ty: &Snowcat, value: &Value, form: Form, found: &mut Found) -> Option<S
             None if form == Form::Saved => union(alternatives, value.as_object()?, found),
             None => None,
         },
-        Snowcat::Other(_) => None,
+        Snowcat::Set(_)
+        | Snowcat::Fun(..)
+        | Snowcat::Tuple(_)
+        | Snowcat::Alias(_)
+        | Snowcat::Name(_) => None,
     }
 }
 
@@ -944,18 +765,20 @@ mod tests {
                 ("Present".to_string(), Snowcat::Seq(Box::new(Snowcat::Int))),
             ]))
         );
-        assert_eq!(
-            parse_type("Set(Int)"),
-            Ok(Snowcat::Other("a set".to_string()))
-        );
-        assert_eq!(
-            parse_type("Int -> Int"),
-            Ok(Snowcat::Other("a function".to_string()))
-        );
-        assert_eq!(
-            parse_type("$pending"),
-            Ok(Snowcat::Other("the alias `$pending`".to_string()))
-        );
+        for (unwritten, refused) in [
+            ("Set(Int)", "a set, which no observation is written as"),
+            (
+                "Int -> Int",
+                "a function, which no observation is written as",
+            ),
+            (
+                "$pending",
+                "the alias `$pending`, which no observation is written as",
+            ),
+        ] {
+            let ty = parse_type(unwritten).expect("a type");
+            assert_eq!(writable(&ty), Err(refused.to_string()), "{unwritten}");
+        }
         assert!(parse_type("{a Int}").is_err());
         assert!(parse_type("Int | Call_x(UNIT)").is_err());
         assert!(parse_type("Int Int").is_err());
@@ -1026,7 +849,7 @@ mod tests {
         assert!(writable(&optional).is_ok());
         let union = parse_type("Case_a(UNIT) | Case_b({n: Int})").expect("a type");
         assert!(writable(&union).is_err());
-        assert!(writable(&Snowcat::Other("a set".to_string())).is_err());
+        assert!(writable(&Snowcat::Set(Box::new(Snowcat::Int))).is_err());
     }
 
     /// Turns red if an observation the model has is written as another value,
