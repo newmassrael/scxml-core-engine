@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/clock/monotonic_clock.scxml - the clock a scheduling machine reads
+  its delays by, in milliseconds since an epoch the platform chooses
+  (docs/adr/0170, the amendment of order step 4).
+
+  Below the seam is the world: the platform's monotonic clock, of which the
+  contract knows the sample taken last, its whole seconds and the nanoseconds
+  past them, and how many samples were taken. A sample never goes back, and
+  reading it changes nothing. The operation now_ms takes one sample and answers
+  it in milliseconds. A body that answers a sample it did
+  not take, or counts the milliseconds otherwise, breaks the postcondition and
+  is refused by its proof (docs/adr/0170, D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="monotonic_clock">
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="seconds" type="uint32" initial="0"/>
+      <sce:field name="nanoseconds" type="uint32" initial="0"/>
+      <sce:field name="samples" type="uint32" initial="0"/>
+    </sce:world-state>
+    <sce:call name="sample">
+      <sce:ensure cond="samples === old(samples) + 1"/>
+      <sce:ensure cond="nanoseconds &lt; 1000000000"/>
+      <sce:ensure cond="seconds * 1000000000 + nanoseconds &gt;= old(seconds) * 1000000000 + old(nanoseconds)"/>
+    </sce:call>
+    <sce:call name="read_seconds" result="uint32">
+      <sce:ensure cond="result === seconds &amp;&amp; seconds === old(seconds)"/>
+    </sce:call>
+    <sce:call name="read_nanoseconds" result="uint32">
+      <sce:ensure cond="result === nanoseconds &amp;&amp; nanoseconds === old(nanoseconds)"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="now_ms" result="uint64">
+    <sce:ensure cond="world.samples === old(world.samples) + 1"/>
+    <sce:ensure cond="result === world.seconds * 1000 + world.nanoseconds / 1000000"/>
+  </sce:operation>
+</scxml>
