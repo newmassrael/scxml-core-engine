@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use sce_build::forge::codegen_matrix::VIEW_BACKENDS;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::model::{ViewJoinKind, ViewerOf};
@@ -692,8 +693,8 @@ fn a_count_takes_no_expression() {
 }
 
 /// Rust is the lane of a view (D11), whose circuit
-/// `a_view_is_printed_as_its_circuit_on_rust.rs` holds; every other backend
-/// refuses a valid view by name.
+/// `a_view_is_printed_as_its_circuit_on_rust.rs` holds; every backend not in
+/// `VIEW_BACKENDS` refuses a valid view by name.
 #[test]
 fn every_backend_but_rust_refuses_a_valid_view_by_name() {
     let options = ForgeCompileOptions {
@@ -702,7 +703,7 @@ fn every_backend_but_rust_refuses_a_valid_view_by_name() {
     };
     for &language in Language::ALL
         .iter()
-        .filter(|language| **language != Language::Rust)
+        .filter(|language| !VIEW_BACKENDS.contains(language))
     {
         let refusal =
             match sce_build::compile_forge_file(&fixture("board.scxml"), language, &[], &options) {

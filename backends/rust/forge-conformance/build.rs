@@ -611,7 +611,44 @@ fn main() {
         &out_dir,
         &options,
     );
+
+    // Step 11: the maintained circuit of a view (docs/adr/0151, step 5 of its
+    // order of work). The views with no viewer of `sce-build/tests/fixtures/view/`
+    // and every record they read and write, each a sibling module a circuit
+    // names through `super::`; `forge_view.rs` holds each circuit's value to
+    // the reference evaluator after every change. They go to `OUT_DIR/view`,
+    // apart from the catalog's fixtures, some of which carry the same names.
+    let view_fixtures = Path::new(&manifest_dir)
+        .join("../../../sce-build/tests/fixtures/view")
+        .canonicalize()
+        .expect("canonicalize sce-build/tests/fixtures/view");
+    println!("cargo:rerun-if-changed={}", view_fixtures.display());
+    let view_dir = Path::new(&out_dir).join("view");
+    std::fs::create_dir_all(&view_dir)
+        .unwrap_or_else(|e| panic!("create {}: {e}", view_dir.display()));
+    generate_stripped_fixtures(
+        VIEW_DOCUMENTS,
+        &view_fixtures,
+        view_dir.to_str().expect("OUT_DIR is UTF-8"),
+        &ForgeCompileOptions::default(),
+    );
 }
+
+/// The documents of Step 11: the records first, then the views that read and
+/// write them.
+const VIEW_DOCUMENTS: &[&str] = &[
+    "task",
+    "project",
+    "person",
+    "task_line",
+    "task_lines",
+    "board_row",
+    "hours_row",
+    "task_due",
+    "open_board",
+    "floating_hours",
+    "top_tasks",
+];
 
 /// Frames a codec's document gives as its wire oracle in a comment, for a codec
 /// that cannot carry test vectors (the grammar holds only always-present

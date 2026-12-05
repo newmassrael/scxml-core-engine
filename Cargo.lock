@@ -3999,6 +3999,7 @@ dependencies = [
  "sce-link-runtime",
  "sce-portable-bytes",
  "sce-rust-runtime",
+ "sce-view-reference",
  "serde_json",
 ]
 
