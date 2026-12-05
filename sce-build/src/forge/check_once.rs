@@ -54,9 +54,11 @@ use crate::forge::model::{
     ParsedForge, SceType, SCE_NAMESPACE,
 };
 use crate::forge::parser::located;
-use crate::forge::type_param::{Arguments, Parameters, TypeArgument, TypeClass, TypeParameter};
+use crate::forge::type_param::{
+    Arguments, BoundArgument, Parameters, TypeArgument, TypeClass, TypeParameter,
+};
 use crate::forge::types::{InferredType, TypeCtx};
-use crate::forge::value_type::{Bound, TypeOf, TypeScope, WrittenType};
+use crate::forge::value_type::{bound_order, Bound, BoundOrder, TypeOf, TypeScope, WrittenType};
 use crate::DocumentLabel;
 
 // ── The classes ─────────────────────────────────────────────────────────────
@@ -1460,7 +1462,7 @@ impl<'p> Generic<'p> {
     fn count_past_min(&self, ty: &WrittenType) -> Option<(u32, String, u32)> {
         let past = |bound: &Option<Bound>| {
             let bound = bound.as_ref()?;
-            let parameter = bound.param.as_deref()?;
+            let parameter = bound.lone_parameter()?;
             let min = self
                 .parameters
                 .bounds
@@ -2459,14 +2461,32 @@ impl Generic<'_> {
             else {
                 continue;
             };
-            let least = match &argument.bound.param {
-                Some(own) => match self.parameters.bounds.iter().find(|p| &p.name == own) {
-                    Some(own) => own.min,
-                    None => continue,
-                },
-                None => argument.bound.max,
+            // An argument of the importer's own bound parameters, alone or an
+            // expression of them, is at least its value where each is at its
+            // `min` (docs/adr/0192, D2); one the importer does not declare is
+            // the importer's own refusal (`type-param/unknown-parameter`).
+            let least = match &argument.bound.expr {
+                Some(expr) => {
+                    let declared = |name: &str| {
+                        self.parameters
+                            .bounds
+                            .iter()
+                            .find(|own| own.name == name)
+                            .map(|own| own.min)
+                    };
+                    if argument
+                        .bound
+                        .parameters()
+                        .iter()
+                        .any(|name| declared(name).is_none())
+                    {
+                        continue;
+                    }
+                    expr.least(&|name| declared(name).map_or(1, u64::from))
+                }
+                None => u64::from(argument.bound.max),
             };
-            if least < declared.min {
+            if least < u64::from(declared.min) {
                 return Err(outside(
                     format!("the bound argument `{}`", argument.name),
                     format!(
@@ -2496,9 +2516,7 @@ impl Generic<'_> {
                     ),
                 ));
             };
-            if let Some(why) =
-                signature_misfit(&declared.signature, &given, &import.arguments.types)
-            {
+            if let Some(why) = signature_misfit(&declared.signature, &given, &import.arguments) {
                 return Err(outside(
                     name,
                     format!(
@@ -2757,20 +2775,7 @@ fn signature_at(signature: &AlgorithmSignature, arguments: &Arguments) -> Algori
                         .find(|argument| argument.name == name)
                         .map(|argument| argument.ty.clone())
                 },
-                bound: &|bound: &Bound| match &bound.param {
-                    Some(name) => arguments
-                        .bounds
-                        .iter()
-                        .find(|argument| &argument.name == name)
-                        .map_or_else(
-                            || bound.clone(),
-                            |argument| Bound {
-                                min: bound.min,
-                                ..argument.bound.clone()
-                            },
-                        ),
-                    None => bound.clone(),
-                },
+                bound: &|bound: &Bound| bound_at(bound, &arguments.bounds),
                 alias: &|alias: &str| alias.to_string(),
             },
         )
@@ -2778,21 +2783,51 @@ fn signature_at(signature: &AlgorithmSignature, arguments: &Arguments) -> Algori
     let mut signature = signature.clone();
     for param in &mut signature.params {
         param.sce_type = at(&param.sce_type);
+        param.bound = param
+            .bound
+            .as_ref()
+            .map(|bound| bound_at(bound, &arguments.bounds));
     }
     signature.return_type = signature.return_type.as_ref().map(at);
     signature
 }
 
-/// Why `given` does not fit `declared` at the type arguments `arguments`
+/// `bound` with each bound parameter `arguments` gives written as its
+/// argument ([`Bound::at`]). An expression whose value there is no bound (0,
+/// or past 2^32 - 1) is held at the nearest one, 1 or 2^32 - 1: the instance
+/// it stands in is refused as a number where it is made (docs/adr/0192, D4),
+/// so the check once reads no further into it.
+fn bound_at(bound: &Bound, arguments: &[BoundArgument]) -> Bound {
+    let given = |name: &str| {
+        arguments
+            .iter()
+            .find(|argument| argument.name == name)
+            .map(|argument| argument.bound.clone())
+    };
+    bound.at(&given).unwrap_or_else(|value| Bound {
+        max: value.map_or(u32::MAX, |value| {
+            u32::try_from(value).unwrap_or(u32::MAX).max(1)
+        }),
+        limit: None,
+        min: bound.min,
+        expr: None,
+    })
+}
+
+/// Why `given` does not fit `declared` at the arguments `arguments`
 /// (docs/adr/0166, D3), or `None` where it fits: each parameter of the
 /// declared parameter's type (a parameter is a view, its outermost bound its
 /// argument's), the return the declared return, and `may-fail` only where the
-/// declared signature declares it.
+/// declared signature declares it. A parameter of `given` that states a bound
+/// takes only an argument that fits it, so the declared parameter states one
+/// that fits it in turn (docs/adr/0192, D3): every argument a call of the
+/// declared signature passes is then one `given` takes.
 fn signature_misfit(
     declared: &AlgorithmSignature,
     given: &AlgorithmSignature,
-    arguments: &[TypeArgument],
+    arguments: &Arguments,
 ) -> Option<String> {
+    let declared = signature_at(declared, arguments);
     if declared.params.len() != given.params.len() {
         return Some(format!(
             "it takes {} parameters where the declared signature takes {}",
@@ -2801,7 +2836,7 @@ fn signature_misfit(
         ));
     }
     for (want, have) in declared.params.iter().zip(&given.params) {
-        let want_type = substitute(&want.sce_type, arguments).without_outer_bound();
+        let want_type = want.sce_type.without_outer_bound();
         let have_type = have.sce_type.without_outer_bound();
         if want_type != have_type {
             return Some(format!(
@@ -2810,11 +2845,25 @@ fn signature_misfit(
                 have.name
             ));
         }
+        if let Some(have_bound) = &have.bound {
+            let held = want.bound.as_ref().is_some_and(|want_bound| {
+                bound_order(want_bound, have_bound, &|_| 1) == BoundOrder::Fits
+            });
+            if !held {
+                let declared_bound = want.bound.as_ref().map_or_else(
+                    || "states no bound".to_string(),
+                    |bound| format!("states `{bound}`, which does not fit it"),
+                );
+                return Some(format!(
+                    "its parameter `{}` takes an argument of at most `{have_bound}`, and the \
+                     declared signature's {declared_bound}: a call of the declared signature \
+                     may pass more",
+                    have.name
+                ));
+            }
+        }
     }
-    let want_return = declared
-        .return_type
-        .as_ref()
-        .map(|ty| substitute(ty, arguments));
+    let want_return = declared.return_type.clone();
     if want_return != given.return_type {
         let spell = |ty: &Option<WrittenType>| {
             ty.as_ref()
