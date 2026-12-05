@@ -41,6 +41,8 @@ on:
       - 'backends/cpp/forge-runtime/include/sce/forge/queue.h'
       - 'backends/cpp/forge-runtime/include/sce/forge/queue_segmented.h'
       - 'backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h'
+      # The rings of ADR 0157 D3, which the locked ring's harness reads.
+      - 'backends/cpp/forge-runtime/include/sce/forge/queue_rings.h'
       - 'backends/cpp/forge-runtime/tests/genmc/**'
       - 'scripts/install_genmc.sh'
       - 'scripts/gate'
@@ -69,6 +71,8 @@ on:
       - 'backends/cpp/forge-runtime/include/sce/forge/queue.h'
       - 'backends/cpp/forge-runtime/include/sce/forge/queue_segmented.h'
       - 'backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h'
+      # The rings of ADR 0157 D3, which the locked ring's harness reads.
+      - 'backends/cpp/forge-runtime/include/sce/forge/queue_rings.h'
       - 'backends/cpp/forge-runtime/tests/genmc/**'
       - 'scripts/install_genmc.sh'
       - 'scripts/gate'
