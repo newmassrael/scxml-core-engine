@@ -530,7 +530,9 @@ a digit and written in hex after `_` where not), which a configuration cannot wr
 name (`"outside": ["session.open", "go"]`); the judge writes beside the staged sources a module
 `<configuration>_Outside` that extends the model and defines `OutsideEvents` as the model writes event values
 (`sce-build/src/formal/outside.rs`, with the generator's own printer), checks the run over it, and stages the
-configuration with `Outside <- OutsideEvents` in its `CONSTANTS`. `MaxOutside` stays as the configuration gives it.
+configuration with `Outside <- OutsideEvents` in its `CONSTANTS`. `MaxOutside` stays as the configuration gives it,
+but for a recorded run, which the judge gives as many events from outside as it has external steps, as it gives an
+observed run its receives, so a run of any length is judged under the configuration of its model's own runs.
 Appendix D reads an event's name from the model's table of names (`DocEventTags`, `DocEventName`), which holds every
 event the document raises or sends and every event the model was written to take from outside: such a model is
 written with `sce-codegen model <document> --outside <name>`, once per name. A name no transition of the model is

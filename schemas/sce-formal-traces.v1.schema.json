@@ -48,7 +48,7 @@
         "type": "string",
         "minLength": 1
       },
-      "description": "The events that may come from outside, each as the document spells its name (`session.open`). The judge writes, beside the staged sources, a module that extends the model and defines the set as the model writes event values (the sequence of each name's tokens), and gives the model's `Outside` that set in the configuration it stages; `MaxOutside` stays as the configuration gives it. A name no transition of the model is selected by, a module that is no document's generated model, and a configuration that gives `Outside` as well are refused as `formal/declaration`."
+      "description": "The events that may come from outside, each as the document spells its name (`session.open`). The judge writes, beside the staged sources, a module that extends the model and defines the set as the model writes event values (the sequence of each name's tokens), and gives the model's `Outside` that set in the configuration it stages, and `MaxOutside` the number of a recorded run's external steps or of an observed run's receives, so a run of any length is judged under the configuration of its model's own runs. A name no transition of the model is selected by, a module that is no document's generated model, and a configuration that gives `Outside` as well are refused as `formal/declaration`."
     },
     "name": {
       "type": "string",
