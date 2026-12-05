@@ -25,6 +25,7 @@ sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 
 import single_region_deep_history_sm as _sm  # noqa: E402 — path inserted above
+from sce_runtime.engine import _MicrostepHost  # noqa: E402 — path inserted above
 
 _State = _sm.SingleRegionDeepHistoryState
 _Event = _sm.SingleRegionDeepHistoryEvent
@@ -56,3 +57,14 @@ def test_single_region_deep_history_aot() -> None:
         "parallel state left inactive), failRegion (a or a1 was not entered exactly once "
         "more)"
     )
+
+
+def test_a_state_the_configuration_holds_is_not_added_to_it_again() -> None:
+    # docs/adr/0191, D7: the configuration is an ordered set. Entering a state
+    # it holds, which no entry set of the amended algorithm asks for, leaves it
+    # there once.
+    engine = _sm.create_engine()
+    engine.initialize()
+    _MicrostepHost(engine).enter_state(_State.P, False)
+    held = list(engine._configuration)
+    assert held.count(_State.P) == 1, f"p is held {held.count(_State.P)} times: {held}"

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import (
+    AbstractSet,
     Dict,
     Generic,
     List,
@@ -495,8 +496,9 @@ def enter_states(run: Run, transitions: Sequence[EntryTransition]) -> EntrySet:
     source is the ``<scxml>`` element (``source`` ``None``).
     """
     # §scxml-D-interpret enters the initial configuration through this same
-    # procedure, with a transition whose source is the <scxml> element.
-    entry = compute_entry_set(run, transitions)
+    # procedure, with a transition whose source is the <scxml> element. The
+    # configuration it reads is the one exitStates left, the exit set gone.
+    entry = compute_entry_set(run, transitions, run.configuration())
     for state in entry.states_to_enter:
         # §scxml-D-enterStates: onentry, then the initial transition's content
         # if and only if this state's initial state is being entered by
@@ -513,31 +515,33 @@ def enter_states(run: Run, transitions: Sequence[EntryTransition]) -> EntrySet:
 # ════════════════════════════════════════════════════════════════════════
 
 
-def compute_entry_set(doc: Document, transitions: Sequence[EntryTransition]) -> EntrySet:
-    """Appendix D's computeEntrySet.
+def compute_entry_set(
+    doc: Document, transitions: Sequence[EntryTransition], configuration: Sequence
+) -> EntrySet:
+    """Appendix D's computeEntrySet, as docs/adr/0191 amends it.
 
     ``transitions`` are the microstep's, in the order they were selected; a
-    transition without targets enters nothing. Returns the entry set,
-    ``states_to_enter`` sorted into entry order.
+    transition without targets enters nothing. ``configuration`` is the one
+    enterStates reads: the microstep's exit set gone, empty as the machine
+    starts. Returns the entry set, ``states_to_enter`` sorted into entry
+    order.
     """
     entry: EntrySet = EntrySet()
+    active = frozenset(configuration)
     for transition in transitions:
         # §scxml-D-computeEntrySet: first every target with its default
-        # descendants, then the ancestors that are entered inside the domain —
-        # ancestors outside it were never exited. The order matters for a
-        # target SET: the regions of a `<parallel>` that another target already
-        # descends into must be seen as taken before the ancestor walk fills the
-        # rest with defaults.
+        # descendants, then the ancestors that are not active. The order
+        # matters for a target SET: the regions of a `<parallel>` that another
+        # target already descends into must be seen as taken before the
+        # ancestor walk fills the rest with defaults.
         for target in transition.targets:
-            add_descendant_states_to_enter(doc, target, entry)
-        effective = effective_target_states(doc, transition.targets)
-        if not effective:
-            continue
-        domain = transition_domain(
-            doc, transition.source, effective, transition.is_internal
-        )
-        for state in effective:
-            add_ancestor_states_to_enter(doc, StateTarget(state), domain, entry)
+            add_descendant_states_to_enter(doc, target, entry, active)
+        # docs/adr/0191, D2: the ancestors not active, up to the <scxml>
+        # element, are those below the domain exitStates exited below; the
+        # domain computed again here would read a history exitStates has just
+        # recorded.
+        for state in effective_target_states(doc, transition.targets):
+            add_ancestor_states_to_enter(doc, StateTarget(state), None, entry, active)
 
     # §scxml-D-enterStates: states are entered in entryOrder — ancestors before
     # descendants, document order between the rest, which is exactly document
@@ -547,7 +551,7 @@ def compute_entry_set(doc: Document, transitions: Sequence[EntryTransition]) -> 
 
 
 def add_descendant_states_to_enter(
-    doc: Document, target: EntryTarget, entry: EntrySet
+    doc: Document, target: EntryTarget, entry: EntrySet, active: AbstractSet
 ) -> None:
     """Appendix D's addDescendantStatesToEnter.
 
@@ -568,9 +572,9 @@ def add_descendant_states_to_enter(
             # history's parent — a deep history records atomic states, which
             # need not be children.
             for state in recorded:
-                add_descendant_states_to_enter(doc, StateTarget(state), entry)
+                add_descendant_states_to_enter(doc, StateTarget(state), entry, active)
             for state in recorded:
-                add_ancestor_states_to_enter(doc, StateTarget(state), parent, entry)
+                add_ancestor_states_to_enter(doc, StateTarget(state), parent, entry, active)
         else:
             # §scxml-D-addDescendantStatesToEnter: nothing recorded yet, so the
             # default transition is taken, and its content is owed once the
@@ -579,9 +583,9 @@ def add_descendant_states_to_enter(
             entry.default_history_content[parent] = history
             defaults = doc.history_default_targets(history)
             for default in defaults:
-                add_descendant_states_to_enter(doc, default, entry)
+                add_descendant_states_to_enter(doc, default, entry, active)
             for default in defaults:
-                add_ancestor_states_to_enter(doc, default, parent, entry)
+                add_ancestor_states_to_enter(doc, default, parent, entry, active)
         return
 
     state = target.state
@@ -595,30 +599,38 @@ def add_descendant_states_to_enter(
         _add_once(entry.states_for_default_entry, state)
         initial = doc.initial_targets(state)
         for child in initial:
-            add_descendant_states_to_enter(doc, child, entry)
+            add_descendant_states_to_enter(doc, child, entry, active)
         for child in initial:
-            add_ancestor_states_to_enter(doc, child, state, entry)
+            add_ancestor_states_to_enter(doc, child, state, entry, active)
     elif doc.is_parallel(state):
-        _add_region_defaults(doc, state, entry)
+        _add_region_defaults(doc, state, entry, active)
 
 
 def add_ancestor_states_to_enter(
-    doc: Document, target: EntryTarget, ancestor: Optional, entry: EntrySet
+    doc: Document,
+    target: EntryTarget,
+    ancestor: Optional,
+    entry: EntrySet,
+    active: AbstractSet,
 ) -> None:
-    """Appendix D's addAncestorStatesToEnter.
+    """Appendix D's addAncestorStatesToEnter, as docs/adr/0191 amends it.
 
     Adds the proper ancestors of ``target`` up to, not including, ``ancestor``
-    (``None``: up to the ``<scxml>`` element), filling in the regions of every
-    ``<parallel>`` among them.
+    (``None``: up to the ``<scxml>`` element) that are not in ``active``,
+    filling in the regions of every ``<parallel>`` among them.
     """
     for anc in _proper_ancestors(doc, target, ancestor):
+        # docs/adr/0191, D2: an active state is no state to enter, nor a
+        # `<parallel>` whose regions to fill again.
+        if anc in active:
+            continue
         # §scxml-D-addAncestorStatesToEnter: an ancestor is entered WITHOUT its
         # default initial state — the set already holds the descendant it leads
         # to. A `<parallel>` still gives its other regions their defaults,
         # because all of them are entered.
         _add_once(entry.states_to_enter, anc)
         if doc.is_parallel(anc):
-            _add_region_defaults(doc, anc, entry)
+            _add_region_defaults(doc, anc, entry, active)
 
 
 def _proper_ancestors(doc: Document, target: EntryTarget, ancestor: Optional) -> List:
@@ -646,13 +658,15 @@ def _proper_ancestors(doc: Document, target: EntryTarget, ancestor: Optional) ->
     return chain if ancestor is None else []
 
 
-def _add_region_defaults(doc: Document, parallel, entry: EntrySet) -> None:
+def _add_region_defaults(
+    doc: Document, parallel, entry: EntrySet, active: AbstractSet
+) -> None:
     # §scxml-3.4: every child of an active `<parallel>` is active, so a region
     # nothing on the set descends into is entered by default.
     for child in doc.child_states(parallel):
         taken = any(is_descendant(doc, state, child) for state in entry.states_to_enter)
         if not taken:
-            add_descendant_states_to_enter(doc, StateTarget(child), entry)
+            add_descendant_states_to_enter(doc, StateTarget(child), entry, active)
 
 
 # ════════════════════════════════════════════════════════════════════════
