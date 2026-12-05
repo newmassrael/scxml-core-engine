@@ -8373,21 +8373,69 @@ mod tests {
         }
     }
 
-    /// The standard byte-to-text encodings (docs/adr/0186), which build the text
-    /// they return in a text buffer (docs/adr/0184, D3).
-    const TEXT_ENCODING_FIXTURES: [&str; 2] = ["base64url_32", "hex_32"];
+    /// A written algorithm that builds the hex text of at most four bytes in a
+    /// text buffer (docs/adr/0184, D3): the shape of the text the standard
+    /// library writes, held by a document of its own, since the standard
+    /// documents that write a byte string's text are generic (docs/adr/0192,
+    /// D5) and the harness generates no instance.
+    const TEXT_BUFFER_HEX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="hex_4" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[4]"/>
+    <sce:return type="string[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="string[8]"/>
+    <sce:var name="n" type="uint32" init="len(data)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n">
+      <sce:var name="b" type="uint32" init="data[i]"/>
+      <sce:var name="k" type="uint32" init="0"/>
+      <sce:while cond="k &lt; 2">
+        <sce:var name="v" type="uint32" init="(b &gt;&gt; (4 - 4 * k)) &amp; 15"/>
+        <sce:var name="c" type="uint32" init="v &lt; 10 ? 48 + v : 87 + v"/>
+        <sce:append target="out" expr="c"/>
+        <sce:assign target="k" expr="k + 1"/>
+      </sce:while>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
 
     /// An algorithm that builds its text in a text buffer is scheduled on each
     /// backend that builds one and on no other, by the gate the generator's own
     /// list answers, and the harness of each that schedules it calls it: the
     /// fixtures every other lane leaves out are left out by that list, named
-    /// here, and not dropped by a refusal met while rendering.
+    /// here, and not dropped by a refusal met while rendering. The fixture's
+    /// document is [`TEXT_BUFFER_HEX`], in a resource directory of its own
+    /// beside a copy of the catalog's reference.
     #[test]
     fn an_algorithm_that_builds_a_text_reaches_only_the_harnesses_that_build_one() {
-        let manifest = catalog_of(&TEXT_ENCODING_FIXTURES);
+        let manifest: Manifest = serde_json::from_str(
+            r#"{"version": 1, "fixtures": [
+                {"name": "hex_4", "kind": "algorithm", "ref_section": "pure_functions",
+                 "function": "hex_4", "args": ["bytes"],
+                 "output": {"type": "string", "compare": "equality"}}]}"#,
+        )
+        .expect("the manifest parses");
+        manifest.validate().expect("the manifest is valid");
+        let root = tempfile::tempdir().expect("tempdir");
+        let resource_dir = root.path().join("resources");
+        std::fs::create_dir_all(&resource_dir).expect("the resource directory");
+        std::fs::write(resource_dir.join("hex_4.scxml"), TEXT_BUFFER_HEX)
+            .expect("write the fixture's document");
+        std::fs::create_dir_all(root.path().join("conformance")).expect("the reference directory");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../tests/forge/conformance/numerical_reference.json"),
+            root.path().join("conformance/numerical_reference.json"),
+        )
+        .expect("copy the reference");
         let template_base =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
-        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
         for &lang in Language::ALL
             .iter()
             .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
