@@ -41,6 +41,11 @@ EXTENDS DocumentTables, Effects, W3CTest570Assumptions
 *)
 DocTypes == TRUE
 
+\* Whether every lane writes the document's variables in the saved form
+\* after each step, which a run trace of it says (docs/adr/0156, D17).
+\* @type: Bool;
+DocDataSaved == FALSE
+
 (*
   @typeAlias: fconf = {s_p0: Bool, s_p0s1: Bool, s_p0s11: Bool,
                        s_p0s1final: Bool, s_p0s2: Bool, s_p0s21: Bool,
