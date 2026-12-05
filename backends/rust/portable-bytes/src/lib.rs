@@ -55,6 +55,14 @@
 extern crate alloc;
 
 pub mod compare;
+// IEEE 754-2019 totalOrder of floating numbers, and their one NaN
+// (docs/adr/0151, D2).
+pub mod float;
+// The exact sum of floating numbers, rounded once (docs/adr/0151, D1): what a
+// view's floating `sum` is, in its reference evaluator and in its runtime. Its
+// accumulator grows with the range of its terms, so it is the heap's.
+#[cfg(feature = "alloc")]
+pub mod exact_sum;
 // The order a table walks its filled slots in, the order of insertion or the
 // ascending order of a key, as an intrusive doubly linked list over the slot
 // numbers: the order a bounded collection walks and, under oldest-wins, evicts
