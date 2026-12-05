@@ -6,3 +6,9 @@ commit = "e1d51f03889557d0969b597b3b96027e78198b08"
 base = "2812a94015653d8801bf9135c9025d81aec2cca5"
 machine = "mf977c53d872e"
 at = 1796496214
+
+[return]
+reason = "conflict"
+detail = "sce-build/src/forge/extern_unit.rs sce-build/src/import_closure.rs"
+report = "m6a944ec3ba29:0000000743-99ec543ee75e/attempt-6.log"
+at = 1796502623
