@@ -672,11 +672,12 @@ pub use helpers::tables::{
 #[cfg(feature = "std")]
 pub use host_processor::{
     is_reserved_type, mesh_event_metadata, parse_host_invoke_deadline_ms, request_bytes_field,
-    request_field, request_field_wire, AnswerSchema, ChildMeshRouter, ChildMeshRouters,
-    HostInvokeCancel, HostInvokeEndRefusal, HostInvokeEnding, HostInvokeEvent, HostInvokeRequest,
-    HostInvokeResponse, HostSendRequest, HostSendResponse, MeshCall, RequestFieldType, SeamBreach,
-    TreeInvokers, HOST_INVOKE_DEADLINE_PARAM, MESH_ORIGIN_SCHEME, MESH_PROCESSOR_TYPE,
-    MESH_RPC_INVOKE_TYPE, RESERVED_TYPE_PREFIX, SEAM_CONTRACT_EVENT, SEAM_TIMEOUT_EVENT,
+    request_field, request_field_wire, request_text_field, AnswerSchema, ChildMeshRouter,
+    ChildMeshRouters, HostInvokeCancel, HostInvokeEndRefusal, HostInvokeEnding, HostInvokeEvent,
+    HostInvokeRequest, HostInvokeResponse, HostSendRequest, HostSendResponse, MeshCall,
+    RequestFieldType, SeamBreach, TreeInvokers, HOST_INVOKE_DEADLINE_PARAM, MESH_ORIGIN_SCHEME,
+    MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE, RESERVED_TYPE_PREFIX, SEAM_CONTRACT_EVENT,
+    SEAM_TIMEOUT_EVENT,
 };
 #[cfg(feature = "http-send")]
 pub use http::{HttpSendFailure, HttpSendOutcome, HttpSendRequest, HttpSendResponse};

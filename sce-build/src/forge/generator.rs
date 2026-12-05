@@ -55,7 +55,7 @@ mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;
 mod seam_interface;
-pub(crate) use seam_interface::seam_caller_names;
+pub(crate) use seam_interface::{seam_caller_names, seam_sequence_type};
 mod source_notation;
 mod swift_codec;
 mod swift_test_tables;

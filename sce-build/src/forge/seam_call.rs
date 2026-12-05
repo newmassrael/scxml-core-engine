@@ -21,7 +21,9 @@
 //!   `<invoke>` is written ([`read`]), and what it names where the imports
 //!   resolve ([`resolve`]): an alias no seam import names, an operation the seam
 //!   does not declare, one with no result, a `<param>` of no parameter, given
-//!   twice or missing, and a type a call does not carry. Each is
+//!   twice or missing, and a type a call does not carry (a handle and a fixed
+//!   array; a byte string and a text it carries, the amendment for a call that
+//!   carries a byte string and a text). Each is
 //!   `validation/seam-call`; an import of a seam under any data model but
 //!   `sce-static` is `scxml/static-datamodel-rule` (item 1). An enumeration
 //!   is carried as the enumeration the statechart imports from the document
@@ -187,10 +189,10 @@ pub struct SeamCallInvoke {
     pub seam: String,
     /// The operation's parameters, each with the type a call carries it in, in
     /// the order the seam declares them; empty until resolved.
-    pub params: Vec<(String, SceType)>,
+    pub params: Vec<(String, ValueType)>,
     /// The operation's result, in the type a call carries it in; `None` until
     /// resolved.
-    pub result_type: Option<SceType>,
+    pub result_type: Option<ValueType>,
     /// The operation's `<sce:returns within>`, in microseconds.
     pub within_us: Option<u64>,
     /// The alias of the request record the build derives; empty for an
@@ -553,19 +555,24 @@ fn seam_enums(
 }
 
 /// The type a call of the seam `imported` carries a value of `ty` in: `bool`
-/// and the fixed-width integers as they are (item 3), and an enumeration as the
+/// and the fixed-width integers as they are (item 3); an enumeration as the
 /// enumeration the statechart imports from the document the seam imports it
 /// from, by the alias of the statechart's import (the amendment for the first
-/// seam written above another, item 1). Why a call carries no value of `ty`, as
-/// a refusal of one ends, for every other type.
-pub(crate) fn carried(ty: &SeamType, imported: &ImportedSeam) -> Result<SceType, String> {
+/// seam written above another, item 1); and a byte string and a text as they
+/// are, at the seam's bound (the amendment for a call that carries a byte
+/// string and a text). Why a call carries no value of `ty`, as a refusal of one
+/// ends, for every other type.
+pub(crate) fn carried(ty: &SeamType, imported: &ImportedSeam) -> Result<ValueType, String> {
     match ty.value() {
-        Some(ValueType::Scalar(SceType::Enum(reference))) => imported.call_enum(&reference.alias),
+        Some(ValueType::Scalar(SceType::Enum(reference))) => {
+            imported.call_enum(&reference.alias).map(ValueType::Scalar)
+        }
         Some(ValueType::Scalar(scalar))
             if matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some() =>
         {
-            Ok(scalar.clone())
+            Ok(ValueType::Scalar(scalar.clone()))
         }
+        Some(sequence @ (ValueType::Bytes { .. } | ValueType::Text { .. })) => Ok(sequence.clone()),
         _ => Err(CARRIED.to_string()),
     }
 }
@@ -583,9 +590,9 @@ fn written_type(ty: &SeamType) -> String {
 
 /// Why a call does not carry a value of a type it does not, as each refusal of
 /// one ends.
-const CARRIED: &str = "a call carries bool, the fixed-width integers and an enumeration: a \
-                       handle is the world's alone, and a byte string and a fixed array join \
-                       with the records and texts the first seam that needs them brings";
+const CARRIED: &str = "a call carries bool, the fixed-width integers, an enumeration, a byte \
+                       string and a text: a handle is the world's alone, and a fixed array \
+                       joins with the records the first seam that needs one brings";
 
 /// An operation of a seam a statechart imports, as a call of it names it
 /// (`<alias>.<operation>`), found: the import, the operation, and its
@@ -598,7 +605,7 @@ pub(crate) struct Called<'m> {
     /// The operation.
     pub operation: &'m SeamOperation,
     /// Its parameters.
-    pub params: Vec<(String, SceType)>,
+    pub params: Vec<(String, ValueType)>,
 }
 
 /// Why a call cannot be what it is written as: the text it is refused on, and
@@ -661,7 +668,7 @@ pub(crate) fn called<'m>(
 /// position in `given` of the argument it is on, or `None` for a parameter no
 /// argument gives.
 pub(crate) fn hold_arguments<'a>(
-    params: &[(String, SceType)],
+    params: &[(String, ValueType)],
     given: impl IntoIterator<Item = &'a str>,
     written: &str,
     element: &str,
@@ -801,16 +808,12 @@ fn judge(
     }
     let mut records = Vec::new();
     if !request.is_empty() {
-        let fields: Vec<(String, ValueType)> = params
-            .iter()
-            .map(|(name, ty)| (name.clone(), ValueType::Scalar(ty.clone())))
-            .collect();
         records.push(record(
             &request,
             format!("seam_request_{snake}"),
             format!("sce.seam.request.{invoke_id}"),
             format!("sce:seam-request#{invoke_id}"),
-            fields,
+            params.clone(),
             record_scope(found.imported, params.iter().map(|(_, ty)| ty)),
         ));
     }
@@ -819,10 +822,7 @@ fn judge(
         format!("seam_result_{snake}"),
         format!("done.invoke.{invoke_id}"),
         format!("sce:seam-result#{invoke_id}"),
-        vec![(
-            RESULT_FIELD.to_string(),
-            ValueType::Scalar(result_type.clone()),
-        )],
+        vec![(RESULT_FIELD.to_string(), result_type.clone())],
         record_scope(found.imported, [&result_type]),
     ));
     Ok(Derived {
@@ -848,7 +848,7 @@ fn judge(
 fn signature(
     operation: &SeamOperation,
     imported: &ImportedSeam,
-) -> Result<Vec<(String, SceType)>, (String, String, String)> {
+) -> Result<Vec<(String, ValueType)>, (String, String, String)> {
     operation
         .params
         .iter()
@@ -866,11 +866,11 @@ fn signature(
 /// is typed by ([`carried`]).
 fn record_scope<'t>(
     imported: &ImportedSeam,
-    types: impl IntoIterator<Item = &'t SceType>,
+    types: impl IntoIterator<Item = &'t ValueType>,
 ) -> TypeScope {
     let mut scope = TypeScope::default();
     for ty in types {
-        let SceType::Enum(reference) = ty else {
+        let ValueType::Scalar(SceType::Enum(reference)) = ty else {
             continue;
         };
         if let Some(held) = imported.held_enum(&reference.alias) {
@@ -994,12 +994,11 @@ pub(crate) fn rust_breach(seam: &SeamModel, fault: &str) -> String {
 /// seam's unit in the one the enumeration's document declares, and the static
 /// lowering declares the two functions for every enumeration a call of a seam
 /// carries ([`carried_enums`]). `None` for a type both hold alike.
-fn rust_enum_crossing(machine: &str, ty: &SceType) -> Option<(String, String)> {
+fn rust_enum_crossing(machine: &str, ty: &ValueType) -> Option<(String, String)> {
     match ty {
-        SceType::Enum(reference) => Some(crate::forge::static_lowering::rust_enum_crossing(
-            machine,
-            &reference.alias,
-        )),
+        ValueType::Scalar(SceType::Enum(reference)) => Some(
+            crate::forge::static_lowering::rust_enum_crossing(machine, &reference.alias),
+        ),
         _ => None,
     }
 }
@@ -1010,8 +1009,8 @@ fn rust_enum_crossing(machine: &str, ty: &SceType) -> Option<(String, String)> {
 /// call. The machine declares its own type for each and the two functions a
 /// value crosses into the seam's type and back by ([`rust_enum_crossing`]).
 pub(crate) fn carried_enums(model: &SCXMLModel) -> BTreeSet<String> {
-    fn note(carried: &mut BTreeSet<String>, ty: &SceType) {
-        if let SceType::Enum(reference) = ty {
+    fn note(carried: &mut BTreeSet<String>, ty: &ValueType) {
+        if let ValueType::Scalar(SceType::Enum(reference)) = ty {
             carried.insert(reference.alias.clone());
         }
     }
@@ -1044,17 +1043,69 @@ pub(crate) fn carried_enums(model: &SCXMLModel) -> BTreeSet<String> {
     carried
 }
 
+/// The type the Rust machine holds a byte string or a text of `ty` in to
+/// pass it to the seam `seam` by reference, the seam's own alias of it
+/// (the amendment for a call that carries a byte string and a text); `None`
+/// for a value the call passes as it is.
+fn rust_sequence_type(seam: &SeamModel, ty: &ValueType) -> Option<String> {
+    crate::forge::generator::seam_sequence_type(&seam.name, &rust_unit(seam), ty)
+}
+
+/// The bound the build proves of the argument `written`, read in `ctx`, that an
+/// `<sce:action>` gives a parameter of the type `ty` of a call of a seam, for a
+/// parameter that is a byte string or a text (the amendment for a call that
+/// carries a byte string and a text): the argument is lent to the seam in the
+/// type the parameter declares, made under that proof with no `Result`
+/// (docs/adr/0133), since a call is made whole or not at all. A quoted literal is
+/// bounded by its bytes, as the one constant a text and a byte string are both
+/// written with ([`is_quoted_literal`]); any other value by the type it is read
+/// as ([`crate::forge::text_bound`]). Given with the parameter's own bound, in
+/// bytes; `None` for a parameter of any other type.
+pub(crate) fn sequence_argument_bound(
+    written: &str,
+    ty: &ValueType,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+) -> Option<(u32, ArgumentBound)> {
+    match ty {
+        ValueType::Bytes { max } if !is_quoted_literal(written) => Some((
+            max.max,
+            crate::forge::text_bound::byte_string_bound_of(written, ctx),
+        )),
+        ValueType::Bytes { max } | ValueType::Text { max } => Some((
+            max.max,
+            crate::forge::text_bound::text_bound_of(written, ctx),
+        )),
+        _ => None,
+    }
+}
+
+/// The bound the build proves of an argument ([`sequence_argument_bound`]), or
+/// the refusal of the expression it is read from.
+pub(crate) type ArgumentBound =
+    Result<crate::forge::text_bound::TextBound, crate::forge::expr::Refusal>;
+
+/// Whether `written` is a quoted literal: the one constant that stands for a
+/// byte string as well as a text, as its UTF-8 bytes (SCE_FORGE.md §3.4), where a
+/// call of a seam converts no text the machine computes into a byte string.
+pub(crate) fn is_quoted_literal(written: &str) -> bool {
+    crate::forge::expr::parse_to_ast(written)
+        .is_ok_and(|ast| matches!(ast.kind, crate::forge::expr::ExprKind::StringLit { .. }))
+}
+
 /// What the Rust start site of each call of a seam `model` makes writes
 /// (items 4 to 6), by the invocation's id: `written`, the operation as
 /// `sce:operation` names it; `accessor` and `method`, the accessor of
 /// `<Machine>Seams` and the method of `<Seam>Calls` the call goes through;
-/// `args`, each parameter read back from the request the start site held to
-/// the derived request record, in the operation's order, a value of an
-/// enumeration crossed into the seam's type; `result_type`, the completion
-/// record, whose `wire` the result is delivered as, and `result_field`, its one
-/// field as the record is built of `result`, the answer the start site binds,
-/// crossed back into the machine's type; and `breach`, the breach a fault
-/// named `fault` raises ([`rust_breach`]).
+/// `bindings`, a statement for each parameter that is a byte string or a text,
+/// which reads it back from the request into the seam's own type of it;
+/// `args`, each parameter in the operation's order, read back from the request
+/// the start site held to the derived request record, a value of an
+/// enumeration crossed into the seam's type and a byte string or a text lent
+/// from its binding; `result_type`, the completion record, whose `wire` the
+/// result is delivered as, and `result_field`, its one field as the record is
+/// built of `result`, the answer the start site binds, crossed back into the
+/// machine's type, and a byte string or a text copied into the record's own;
+/// and `breach`, the breach a fault named `fault` raises ([`rust_breach`]).
 pub(crate) fn rust_call_sites(
     model: &SCXMLModel,
     machine_name: &str,
@@ -1063,32 +1114,49 @@ pub(crate) fn rust_call_sites(
         .filter_map(|info| {
             let call = info.seam_call.as_deref()?;
             let imported = model.imported_seams.get(&call.alias)?;
-            let args = call
-                .params
-                .iter()
-                .map(|(name, ty)| {
-                    let read = format!("::sce_rust_runtime::request_field(&request, {name:?})");
-                    match rust_enum_crossing(machine_name, ty) {
-                        Some((into_seam, _)) => format!("{into_seam}({read})"),
-                        None => read,
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let result_field = match call
-                .result_type
-                .as_ref()
-                .and_then(|ty| rust_enum_crossing(machine_name, ty))
-            {
-                Some((_, from_seam)) => format!("{RESULT_FIELD}: {from_seam}(result)"),
+            let mut bindings = Vec::new();
+            let mut args = Vec::with_capacity(call.params.len());
+            for (name, ty) in &call.params {
+                if let Some(held) = rust_sequence_type(&imported.seam, ty) {
+                    let read = match ty {
+                        ValueType::Text { .. } => "request_text_field",
+                        _ => "request_bytes_field",
+                    };
+                    let local = format!("seam_arg_{}", crate::filters::to_snake_case(name.clone()));
+                    bindings.push(format!(
+                        "let {local}: {held} = ::sce_rust_runtime::{read}(&request, {name:?});"
+                    ));
+                    args.push(format!("&{local}"));
+                    continue;
+                }
+                let read = format!("::sce_rust_runtime::request_field(&request, {name:?})");
+                args.push(match rust_enum_crossing(machine_name, ty) {
+                    Some((into_seam, _)) => format!("{into_seam}({read})"),
+                    None => read,
+                });
+            }
+            let result_field = match call.result_type.as_ref() {
+                // The record holds a byte string in the storage the machine's
+                // records choose, at the same bound, and a text as the engine's
+                // event text.
+                Some(ValueType::Bytes { .. }) => format!("{RESULT_FIELD}: result.into_storage()"),
+                Some(ValueType::Text { .. }) => {
+                    format!("{RESULT_FIELD}: ::sce_rust_runtime::SceString::from(result.as_str())")
+                }
+                Some(ty) => match rust_enum_crossing(machine_name, ty) {
+                    Some((_, from_seam)) => format!("{RESULT_FIELD}: {from_seam}(result)"),
+                    None => RESULT_FIELD.to_string(),
+                },
                 None => RESULT_FIELD.to_string(),
             };
+            let args = args.join(", ");
             Some((
                 info.base.invoke_id.clone(),
                 serde_json::json!({
                     "written": format!("{}.{}", call.alias, call.operation),
                     "accessor": rust_accessor(&call.alias),
                     "method": crate::filters::to_snake_case(call.operation.clone()),
+                    "bindings": bindings,
                     "args": args,
                     "result_type": crate::forge::host_invoker_interface::rust_record_type(
                         machine_name,
@@ -1112,11 +1180,15 @@ pub(crate) struct RustSeamAct {
     pub call: String,
     /// The operation's parameters, each in the type a call carries it in, in
     /// the order the seam declares them, which is the order they are passed in.
-    pub params: Vec<(String, SceType)>,
+    pub params: Vec<(String, ValueType)>,
     /// For each parameter, in the order of [`Self::params`], the function a
     /// value the machine holds crosses through into the type the seam takes
     /// it in ([`rust_enum_crossing`]); `None` for one the two hold alike.
     pub into_seam: Vec<Option<String>>,
+    /// For each parameter, in the order of [`Self::params`], the seam's own
+    /// type a byte string or a text is held in and lent from
+    /// ([`rust_sequence_type`]); `None` for a value passed as it is.
+    pub held_in: Vec<Option<String>>,
     /// The breach a fault named `fault` raises ([`rust_breach`]).
     pub breach: String,
 }
@@ -1155,6 +1227,11 @@ pub(crate) fn rust_act_sites(
                         .map(|(_, ty)| {
                             rust_enum_crossing(machine_name, ty).map(|(into_seam, _)| into_seam)
                         })
+                        .collect(),
+                    held_in: found
+                        .params
+                        .iter()
+                        .map(|(_, ty)| rust_sequence_type(&imported.seam, ty))
                         .collect(),
                     params: found.params,
                     breach: rust_breach(&imported.seam, "fault"),
@@ -1322,7 +1399,10 @@ mod tests {
     fn an_enumeration_is_carried_by_the_alias_the_statechart_imports_it_under() {
         let answered = carried(&tx_result(), &seam_importing(Some("tx"), None, true));
         assert!(
-            matches!(&answered, Ok(SceType::Enum(reference)) if reference.alias == "tx"),
+            matches!(
+                &answered,
+                Ok(ValueType::Scalar(SceType::Enum(reference))) if reference.alias == "tx"
+            ),
             "{answered:?}"
         );
     }
@@ -1363,16 +1443,30 @@ mod tests {
         assert!(why.contains("is open"), "{why}");
     }
 
-    /// A truth value and a fixed-width integer are carried as they are, and a
-    /// byte string is not. Red if a type joins or leaves the set item 3 names.
+    /// A truth value, a fixed-width integer, a byte string and a text are
+    /// carried as they are, a sequence at its own bound, and a fixed array is
+    /// not. Red if a type joins or leaves the set item 3 and the amendment for a
+    /// call that carries a byte string and a text name.
     #[test]
-    fn a_truth_value_and_an_integer_are_carried_and_a_byte_string_is_not() {
+    fn a_truth_value_an_integer_a_byte_string_and_a_text_are_carried_and_an_array_is_not() {
         let seam = seam_importing(None, None, true);
         for scalar in [SceType::Bool, SceType::Uint16, SceType::Int64] {
-            let ty = SeamType::Value(ValueType::Scalar(scalar.clone()));
-            assert_eq!(carried(&ty, &seam), Ok(scalar));
+            let ty = ValueType::Scalar(scalar);
+            assert_eq!(carried(&SeamType::Value(ty.clone()), &seam), Ok(ty));
         }
-        let bytes = SeamType::Value(ValueType::Bytes { max: Bound::of(8) });
-        assert_eq!(carried(&bytes, &seam), Err(CARRIED.to_string()));
+        for sequence in [
+            ValueType::Bytes { max: Bound::of(8) },
+            ValueType::Text { max: Bound::of(16) },
+        ] {
+            assert_eq!(
+                carried(&SeamType::Value(sequence.clone()), &seam),
+                Ok(sequence)
+            );
+        }
+        let array = SeamType::Value(ValueType::List {
+            elem: Box::new(ValueType::Scalar(SceType::Uint8)),
+            max: Bound::of(2).at_least(2),
+        });
+        assert_eq!(carried(&array, &seam), Err(CARRIED.to_string()));
     }
 }

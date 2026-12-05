@@ -362,6 +362,35 @@ impl<'m> Writer<'m> {
             return None;
         };
         let scope = &model.imported_type_scope;
+        // A byte string or a text a call carries (the amendment for a call that
+        // carries a byte string and a text) is no value the model of a call
+        // holds: refused by name, at the parameter or the result that is one.
+        let sequences: Vec<String> = call
+            .params
+            .iter()
+            .map(|(name, ty)| (format!("the parameter `{name}`"), ty))
+            .chain(
+                call.result_type
+                    .iter()
+                    .map(|ty| ("its result".to_string(), ty)),
+            )
+            .filter_map(|(what, ty)| {
+                let kind = match ty {
+                    ValueType::Bytes { .. } => "a byte string",
+                    ValueType::Text { .. } => "a text",
+                    _ => return None,
+                };
+                Some(format!(
+                    "{what} is `{ty}`, {kind}, which the model of a call of a seam does not hold"
+                ))
+            })
+            .collect();
+        if !sequences.is_empty() {
+            for refused in sequences {
+                self.refuse(place.as_str(), Construct::SeamCall(refused));
+            }
+            return None;
+        }
         let mut values: Vec<(String, Computation)> = Vec::with_capacity(call.params.len());
         let mut types: Vec<String> = Vec::with_capacity(call.params.len());
         let mut whole = true;
@@ -374,7 +403,7 @@ impl<'m> Writer<'m> {
                 whole = false;
                 continue;
             };
-            let Ok(held) = static_terms::held(&ValueType::Scalar(ty.clone()), scope) else {
+            let Ok(held) = static_terms::held(ty, scope) else {
                 self.refuse(
                     place.as_str(),
                     Construct::SeamCall(format!(
@@ -416,7 +445,7 @@ impl<'m> Writer<'m> {
         let result_type = call
             .result_type
             .as_ref()
-            .and_then(|ty| static_terms::held(&ValueType::Scalar(ty.clone()), scope).ok())
+            .and_then(|ty| static_terms::held(ty, scope).ok())
             .map(|held| held.snowcat());
         let Some(result_type) = result_type else {
             self.refuse(

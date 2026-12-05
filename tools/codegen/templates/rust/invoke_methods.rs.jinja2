@@ -766,6 +766,9 @@
                     ..Default::default()
                 };
 {% endif %}
+{% for binding in seam_call.bindings %}
+                {{ binding }}
+{% endfor %}
                 let answer = self.actions.{{ seam_call.accessor }}().{{ seam_call.method }}({{ seam_call.args }});
                 match answer {
                     Ok(result) => engine.complete_seam_call(

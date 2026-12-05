@@ -1294,6 +1294,28 @@ pub fn request_bytes_field<const CAP: usize, S: crate::ListStorage>(
     })
 }
 
+/// A text field of a typed request, read into the bounded text of `CAP` bytes
+/// a call of a seam passes it in (docs/adr/0170, the amendment for a call that
+/// carries a byte string and a text).
+///
+/// # Panics
+///
+/// As [`request_field`], for the same reason: the start site held the field
+/// to the parameter's bound.
+pub fn request_text_field<const CAP: usize, S: crate::ListStorage>(
+    request: &HostInvokeRequest,
+    name: &str,
+) -> crate::portable::SceString<CAP, S> {
+    let text = request_field_text(request, name);
+    crate::portable::SceString::<CAP, S>::from_text(text).unwrap_or_else(|_| {
+        panic!(
+            "typed request '{}' carries '{name}' past its {CAP} bytes, though the start \
+             site checked it",
+            request.invoke_id
+        )
+    })
+}
+
 fn request_field_text<'a>(request: &'a HostInvokeRequest, name: &str) -> &'a str {
     match request.params.get(name).map(Vec::as_slice) {
         Some([text]) => text,
@@ -1406,6 +1428,47 @@ mod tests {
             raised.metadata.data.as_str(),
             r#"{"seam":"stock","operation":"release","clause":"requires held > 0"}"#
         );
+    }
+
+    /// docs/adr/0170, the amendment for a call that carries a byte string and a
+    /// text: a call of a seam reads a text field of its request into the
+    /// bounded text of the parameter's bound, whole, and a byte string from the
+    /// Latin-1 text the start site spelled it as. Red if `request_text_field`
+    /// reads another field, or cuts the text.
+    #[test]
+    fn a_call_of_a_seam_reads_a_text_and_a_byte_string_of_its_request() {
+        let request = super::HostInvokeRequest {
+            invoke_id: "name".to_string(),
+            params: std::collections::HashMap::from([
+                ("title".to_string(), vec!["caf\u{e9}".to_string()]),
+                ("object".to_string(), vec!["\u{1}\u{ff}".to_string()]),
+            ]),
+            ..Default::default()
+        };
+        let title: crate::portable::SceString<5, crate::portable::Inline> =
+            super::request_text_field(&request, "title");
+        assert_eq!(title.as_str(), "caf\u{e9}");
+        let object: crate::SceBytes<2, crate::portable::Inline> =
+            super::request_bytes_field(&request, "object");
+        assert_eq!(object.as_slice(), &[1u8, 0xff]);
+    }
+
+    /// ... and a text past the bound the start site held it to breaks the
+    /// promise between the two halves of generated code, which stops the
+    /// program rather than cut the text.
+    #[test]
+    #[should_panic(expected = "past its 4 bytes")]
+    fn a_text_past_its_parameters_bound_stops_the_call() {
+        let request = super::HostInvokeRequest {
+            invoke_id: "name".to_string(),
+            params: std::collections::HashMap::from([(
+                "title".to_string(),
+                vec!["caf\u{e9}".to_string()],
+            )]),
+            ..Default::default()
+        };
+        let _: crate::portable::SceString<4, crate::portable::Inline> =
+            super::request_text_field(&request, "title");
     }
 
     /// A token the registry issues is one no start has had: the next start
