@@ -404,11 +404,24 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("descriptor_is_open", 1)],
     ),
     // The traces manifest the operator names, the recorded runs and the models it declares
-    // beside it, and the module and configurations of a symbolic run it declares.
+    // beside it, and the module and configurations of a symbolic run it declares: read where
+    // the manifest is judged, and again where each recorded or observed run is judged.
     (
         "src/formal/traces.rs",
         Why::Operator,
-        &[("declared", 3), ("check", 4), ("symbolic_problems", 3)],
+        &[
+            ("declared", 1),
+            ("check", 1),
+            ("symbolic_problems", 3),
+            ("model_problems", 2),
+            ("arrival_problems", 1),
+            ("without_problems", 1),
+            ("observed_problems", 3),
+            ("apalache_accepts", 1),
+            ("judge_recorded", 1),
+            ("check_recorded", 2),
+            ("check_observed", 2),
+        ],
     ),
     // The file `generate --timings` names, which the run appends its report to: the operator
     // chose it, and a timing is never written into the output tree.
