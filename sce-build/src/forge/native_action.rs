@@ -1481,9 +1481,11 @@ pub struct NativeActions {
     /// out of [`Self::interface_def`] because it holds its calls in a `Vec`:
     /// the template emits it only for a profile with `alloc`.
     pub recording_def: String,
-    /// The table a C11 machine with its trace port on calls in place of its
-    /// host's own ([`c11_trace_calls`]), or empty for every other backend and
-    /// for a machine that performs no act (docs/adr/0156, D17).
+    /// What a machine with its trace port on calls in place of its host's own,
+    /// so it tells the step that makes each call of the host (docs/adr/0156,
+    /// D17): the table of a C11 machine ([`c11_trace_calls`]) and the host of a
+    /// Go one ([`go_trace_calls`]); empty for a machine that performs no act,
+    /// and for a backend whose recording host tells them (Rust).
     pub trace_calls_def: String,
     /// Whether the document states any duty (docs/adr/0038): an action whose
     /// effect is `duty`. Drives the realization member of the interface and the
@@ -1974,18 +1976,34 @@ fn render_with_options(
     } else {
         String::new()
     };
-    // docs/adr/0156, D17: a C11 machine has no recording host of its own to
-    // tell its calls, so with its trace port on it tells them itself, through a
-    // table it calls in place of the host's.
-    let trace_calls_def = if any && lang == Language::C11 {
-        c11_trace_calls(
-            &format!("{symbol_prefix}{machine_name}"),
-            &sigs,
-            &child_hosts,
-            &inputs,
-        )
-    } else {
+    // docs/adr/0156, D17: with its trace port on, a machine tells the calls of
+    // its host itself, through a host it calls in place of its own (a table on
+    // C11), whichever host it was given, so the trace says every call the
+    // machine made.
+    let trace_calls_def = if !any {
         String::new()
+    } else {
+        match lang {
+            Language::C11 => c11_trace_calls(
+                &format!("{symbol_prefix}{machine_name}"),
+                &sigs,
+                &child_hosts,
+                &inputs,
+            ),
+            Language::Go => go_trace_calls(
+                machine_name,
+                &interface_name,
+                &sigs,
+                &child_hosts,
+                has_duty,
+                &inputs,
+            ),
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Python
+            | Language::Swift => String::new(),
+        }
     };
 
     NativeActions {
@@ -2002,7 +2020,8 @@ fn render_with_options(
 
 /// docs/adr/0156, D17: the table a C11 machine whose trace port is on calls in
 /// place of its host's own, so the step that makes a call of the host is told
-/// it, as a recording host tells the calls it holds on the other lanes. One
+/// it, whichever host the machine was given (a Go machine's host does the same,
+/// [`go_trace_calls`]). One
 /// function per operation of the host's table: an act's tells the open step the
 /// act by its name and each argument by its parameter, and hands the call on to
 /// the host; a child's host and an input, which are no acts, are handed on
@@ -2124,6 +2143,121 @@ fn c11_told_value(key: &str, expr: &str, ty: &SceType) -> String {
              enum where a host is called",
             reference.alias
         ),
+    }
+}
+
+/// docs/adr/0156, D17: the host a Go machine whose trace port is on calls in
+/// place of its own, so the step that makes a call of the host is told it, as a
+/// C11 machine's table tells it ([`c11_trace_calls`]): each act tells the open
+/// step the act by its name with the JSON object of its arguments in the saved
+/// form, and hands the call on to the host; the realization, a child's host and
+/// an input, which are no acts, are handed on untold. The policy's
+/// `TellTraceCalls`, which the engine's `SetTracePort` asks, puts it in place of
+/// the host and takes the host back when the port is cleared, so the call sites
+/// the machine makes are the ones it makes with its port off. Empty for a machine
+/// that performs no act. `machine_name` is the machine's PascalCase name.
+fn go_trace_calls(
+    machine_name: &str,
+    interface: &str,
+    sigs: &BTreeMap<String, Signature>,
+    children: &[ChildHost],
+    has_duty: bool,
+    inputs: &[HostInput],
+) -> String {
+    if sigs.is_empty() {
+        return String::new();
+    }
+    let lang = Language::Go;
+    let traced = format!("traced{interface}");
+    let mut methods = String::new();
+    if has_duty {
+        methods.push_str(&format!(
+            "func (a *{traced}) Realization() sce.ActionRealization {{\n\treturn a.host.Realization()\n}}\n\n"
+        ));
+    }
+    for (name, sig) in sigs {
+        let method = method_name(lang, name);
+        let params: Vec<String> = sig
+            .iter()
+            .flat_map(|(n, t)| params_for(lang, n, t))
+            .collect();
+        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let mut body = String::new();
+        let told = if sig.is_empty() {
+            "\"\"".to_string()
+        } else {
+            body.push_str("\targuments := sce.NewJSONObject()\n");
+            for (n, t) in sig {
+                body.push_str(&format!(
+                    "\targuments.Set(\"{}\", {})\n",
+                    filters::escape_go(n.clone()),
+                    go_told_argument(&param_ident(lang, n), t)
+                ));
+            }
+            "sce.WriteJSON(arguments)".to_string()
+        };
+        methods.push_str(&format!(
+            "func (a *{traced}) {method}({}) {{\n{body}\ta.tell(\"{}\", {told})\n\
+             \ta.host.{method}({})\n}}\n\n",
+            params.join(", "),
+            filters::escape_go(name.clone()),
+            args.join(", ")
+        ));
+    }
+    for child in children {
+        let method = method_name(lang, &child.operation);
+        methods.push_str(&format!(
+            "func (a *{traced}) {method}() {} {{\n\treturn a.host.{method}()\n}}\n\n",
+            child.child_interface
+        ));
+    }
+    for input in inputs {
+        let HostInput { method, ty, .. } = input;
+        methods.push_str(&format!(
+            "func (a *{traced}) {method}() {ty} {{\n\treturn a.host.{method}()\n}}\n\n"
+        ));
+    }
+    format!(
+        "// {traced} is the host a machine whose trace port is on calls in place of its\n\
+         // own (docs/adr/0156, D17): each act is told to the step that makes it, by its\n\
+         // name with its arguments in the saved form, and handed on to the host; a\n\
+         // child's host and an input, which are no acts, are handed on untold.\n\
+         type {traced} struct {{\n\thost {interface}\n\ttell func(name, arguments string)\n}}\n\n\
+         {methods}\
+         // TellTraceCalls has the machine tell tell each act it hands its host from now\n\
+         // on, by the act's name with the JSON object of its arguments in the saved\n\
+         // form, empty for an act of none; nil tells none, and the host is called as\n\
+         // it was (docs/adr/0156, D17). The engine's SetTracePort asks it.\n\
+         func (p *{machine_name}Policy) TellTraceCalls(tell func(name, arguments string)) {{\n\
+         \ttraced, wrapped := p.actions.(*{traced})\n\
+         \tswitch {{\n\
+         \tcase tell == nil && wrapped:\n\t\tp.actions = traced.host\n\
+         \tcase tell == nil:\n\
+         \tcase wrapped:\n\t\ttraced.tell = tell\n\
+         \tdefault:\n\t\tp.actions = &{traced}{{host: p.actions, tell: tell}}\n\
+         \t}}\n}}\n"
+    )
+}
+
+/// The value of the argument `id` of the declared type `ty` in the saved form,
+/// as a Go machine writes it into a JSON object ([`go_trace_calls`]): the
+/// runtime's writer of the scalar, wrapped by the optional value's own where it
+/// may be absent, which writes an absent one as null.
+fn go_told_argument(id: &str, ty: &EntryType) -> String {
+    let writer = |scalar: &SceType| match scalar {
+        SceType::Enum(reference) => panic!(
+            "a host argument of the enum {} was told: `static_argument_type` refuses an \
+             enum where a host is called",
+            reference.alias
+        ),
+        other => format!(
+            "sce.SavedWrite{}",
+            filters::to_pascal_case(canonical_type(other).to_string())
+        ),
+    };
+    match ty {
+        EntryType::Scalar(scalar) => format!("{}({id})", writer(scalar)),
+        EntryType::Optional { elem } => format!("optional.Wire({id}, {})", writer(elem)),
     }
 }
 
@@ -4774,6 +4908,88 @@ mod tests {
             c11_trace_calls("m", &BTreeMap::new(), &children, &inputs),
             "",
             "a machine of no act calls its host's own table"
+        );
+    }
+
+    /// docs/adr/0156, D17: a Go machine with its trace port on calls, in place
+    /// of its host, a host that tells the open step each act by its name with
+    /// the JSON object of its arguments in the saved form (a byte string as its
+    /// Latin-1 text, a 64-bit integer as its digits, an argument that may be
+    /// absent through the optional value's own writer, an act of no argument
+    /// with none) and hands the call on to the host, and hands the realization,
+    /// a child's host and an input on untold; the policy puts it in place of
+    /// the host and takes the host back. Turns red if an act is not told or not
+    /// handed on, an argument is written in another form, a question that is no
+    /// act is told, the host is wrapped twice or kept wrapped once the port is
+    /// cleared, or a machine of no act is given a host in place of its own.
+    #[test]
+    fn the_go_trace_port_tells_each_act_and_hands_it_on() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "append_fragment".to_string(),
+            vec![
+                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
+                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+            ],
+        );
+        sigs.insert("reset_slot".to_string(), Vec::new());
+        sigs.insert(
+            "show_due".to_string(),
+            vec![(
+                "day".to_string(),
+                EntryType::Optional {
+                    elem: SceType::Int32,
+                },
+            )],
+        );
+        let worker = child_interface_type(Language::Go, "worker", "");
+        let children = [ChildHost {
+            operation: "actions_for_worker".to_string(),
+            child_interface: worker.clone(),
+        }];
+        let inputs = [HostInput {
+            id: "level".to_string(),
+            method: "Level".to_string(),
+            ty: "uint8".to_string(),
+            ty_def: None,
+        }];
+        let out = go_trace_calls("M", "MActions", &sigs, &children, true, &inputs);
+        for needle in [
+            "type tracedMActions struct {\n\thost MActions\n\ttell func(name, arguments string)\n}",
+            "func (a *tracedMActions) Realization() sce.ActionRealization {\n\treturn a.host.Realization()\n}",
+            "func (a *tracedMActions) AppendFragment(payload []byte, offset uint32, total int64) {\n\
+             \targuments := sce.NewJSONObject()\n\
+             \targuments.Set(\"payload\", sce.SavedWriteBytes(payload))\n\
+             \targuments.Set(\"offset\", sce.SavedWriteUint32(offset))\n\
+             \targuments.Set(\"total\", sce.SavedWriteInt64(total))\n\
+             \ta.tell(\"append_fragment\", sce.WriteJSON(arguments))\n\
+             \ta.host.AppendFragment(payload, offset, total)\n}",
+            "func (a *tracedMActions) ResetSlot() {\n\ta.tell(\"reset_slot\", \"\")\n\ta.host.ResetSlot()\n}",
+            "\targuments.Set(\"day\", optional.Wire(day, sce.SavedWriteInt32))\n",
+            "func (a *tracedMActions) Level() uint8 {\n\treturn a.host.Level()\n}",
+            "func (p *MPolicy) TellTraceCalls(tell func(name, arguments string)) {\n\
+             \ttraced, wrapped := p.actions.(*tracedMActions)\n",
+            "\tcase tell == nil && wrapped:\n\t\tp.actions = traced.host\n",
+            "\tcase wrapped:\n\t\ttraced.tell = tell\n",
+            "\tdefault:\n\t\tp.actions = &tracedMActions{host: p.actions, tell: tell}\n",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
+        }
+        assert!(
+            out.contains(&format!(
+                "func (a *tracedMActions) ActionsForWorker() {worker} {{\n\treturn a.host.ActionsForWorker()\n}}"
+            )),
+            "{out}"
+        );
+        assert!(
+            !out.contains("a.tell(\"actions_for_worker") && !out.contains("a.tell(\"level"),
+            "a question that is no act is not told:\n{out}"
+        );
+        assert_eq!(
+            go_trace_calls("M", "MActions", &BTreeMap::new(), &children, true, &inputs),
+            "",
+            "a machine of no act calls its host as it is"
         );
     }
 

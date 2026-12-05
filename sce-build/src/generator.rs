@@ -7727,6 +7727,11 @@ fn render_go(
             accepts_simulated_host => native.has_duty || model.any_child_states_duties(),
             native_actions_defs => &native.interface_def,
             native_actions_interface => &native.interface_name,
+            // docs/adr/0156, D17: the host a machine whose trace port is on
+            // calls in place of its own, which tells each act to the step that
+            // makes it, and the events whose data its run trace says.
+            native_actions_trace_calls => &native.trace_calls_def,
+            trace_data_events => crate::formal::document_model::events_with_data(model),
             static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
             static_published => minijinja::Value::from_serialize(&static_published),
             static_type_defs => static_lowering.type_defs.join("\n\n"),
