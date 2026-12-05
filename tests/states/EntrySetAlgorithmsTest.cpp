@@ -193,7 +193,7 @@ std::vector<std::string> sorted(std::vector<std::string> states) {
 
 TEST(EntrySetAlgorithms, TheInitialConfigurationEntersEveryRegionByDefault) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::nullopt, {"s"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::nullopt, {"s"})}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"s", "p", "r1", "a1", "r2", "b1", "r3", "c1"}));
     // A `<parallel>` is not compound, so it has no initial transition to run.
@@ -203,7 +203,7 @@ TEST(EntrySetAlgorithms, TheInitialConfigurationEntersEveryRegionByDefault) {
 
 TEST(EntrySetAlgorithms, ATargetSetEntersEveryTargetAndDefaultsTheRegionNoTargetReaches) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"a2", "b2"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"a2", "b2"})}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"s", "p", "r1", "a2", "r2", "b2", "r3", "c1"}));
     // `s`, `r1` and `r2` are entered as ANCESTORS of a named target, so their
@@ -215,7 +215,7 @@ TEST(EntrySetAlgorithms, ATargetSetEntersEveryTargetAndDefaultsTheRegionNoTarget
 
 TEST(EntrySetAlgorithms, AnUnrecordedShallowHistoryTakesItsDefaultAndOwesItsContentToItsParent) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"hb"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"hb"})}, doc, {"s"});
 
     // The domain is `s`: the history stands for `b2`, and the least compound
     // ancestor of `a1` and `b2` walks past the `<parallel>`.
@@ -228,7 +228,7 @@ TEST(EntrySetAlgorithms, AnUnrecordedShallowHistoryTakesItsDefaultAndOwesItsCont
 TEST(EntrySetAlgorithms, ARecordedShallowHistoryRestoresWhatItRecordedAndOwesNoContent) {
     TableDoc doc;
     doc.record("hb", {"b1"});
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"hb"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"hb"})}, doc, {"s"});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"p", "r1", "a1", "r2", "b1", "r3", "c1"}));
     EXPECT_TRUE(entry.defaultHistoryContent.empty());
@@ -237,7 +237,7 @@ TEST(EntrySetAlgorithms, ARecordedShallowHistoryRestoresWhatItRecordedAndOwesNoC
 TEST(EntrySetAlgorithms, ADeepHistoryThatRecordedEveryRegionRestoresAllOfThem) {
     TableDoc doc;
     doc.record("hs", {"a2", "b1", "c2"});
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"hs"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"hs"})}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"s", "p", "r1", "a2", "r2", "b1", "r3", "c2"}));
     // Nothing is entered by default: every compound state on the way is an
@@ -248,7 +248,7 @@ TEST(EntrySetAlgorithms, ADeepHistoryThatRecordedEveryRegionRestoresAllOfThem) {
 
 TEST(EntrySetAlgorithms, AnUnrecordedDeepHistoryWithAMultiStateDefaultEntersTheWholeSet) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"hs"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"hs"})}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"s", "p", "r1", "a2", "r2", "b2", "r3", "c1"}));
     EXPECT_EQ(entry.statesForDefaultEntry, (std::vector<std::string>{"r3"}));
@@ -258,7 +258,7 @@ TEST(EntrySetAlgorithms, AnUnrecordedDeepHistoryWithAMultiStateDefaultEntersTheW
 TEST(EntrySetAlgorithms, AnInternalTransitionToADescendantLeavesItsSourceOutOfTheSet) {
     TableDoc doc;
     const auto entry =
-        EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("s"), {"q1"}, /*internal=*/true)}, doc);
+        EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("s"), {"q1"}, /*internal=*/true)}, doc, {"s"});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"q", "q1"}));
     EXPECT_TRUE(entry.statesForDefaultEntry.empty());
@@ -266,7 +266,7 @@ TEST(EntrySetAlgorithms, AnInternalTransitionToADescendantLeavesItsSourceOutOfTh
 
 TEST(EntrySetAlgorithms, AnExternalTransitionToADescendantReentersItsSource) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("s"), {"q1"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("s"), {"q1"})}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"s", "q", "q1"}));
     EXPECT_TRUE(entry.statesForDefaultEntry.empty());
@@ -274,7 +274,7 @@ TEST(EntrySetAlgorithms, AnExternalTransitionToADescendantReentersItsSource) {
 
 TEST(EntrySetAlgorithms, AnExternalTransitionOnARegionRootReentersEverySiblingRegion) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("r1"), {"a2"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("r1"), {"a2"})}, doc, {"s"});
 
     // A `<parallel>` is never a domain, so the domain is `s`, and the sibling
     // regions are exited and entered again at their defaults.
@@ -284,8 +284,10 @@ TEST(EntrySetAlgorithms, AnExternalTransitionOnARegionRootReentersEverySiblingRe
 
 TEST(EntrySetAlgorithms, AnInternalTransitionOnARegionRootStaysInsideItsRegion) {
     TableDoc doc;
-    const auto entry =
-        EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("r1"), {"a2"}, /*internal=*/true)}, doc);
+    // Only `a1` is exited; `p` stays active, so its regions are not filled
+    // again.
+    const auto entry = EntrySetAlgorithms::computeEntrySet(
+        {transition(doc, std::string("r1"), {"a2"}, /*internal=*/true)}, doc, {"s", "p", "r1", "r2", "b1", "r3", "c1"});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"a2"}));
 }
@@ -295,14 +297,15 @@ TEST(EntrySetAlgorithms, TransitionsOfOneMicrostepEnterInDocumentOrder) {
     // Selected second-region first, as a set is free to be; entry order is
     // document order all the same.
     const auto entry = EntrySetAlgorithms::computeEntrySet(
-        {transition(doc, std::string("b1"), {"b2"}), transition(doc, std::string("a1"), {"a2"})}, doc);
+        {transition(doc, std::string("b1"), {"b2"}), transition(doc, std::string("a1"), {"a2"})}, doc,
+        {"s", "p", "r1", "r2", "r3", "c1"});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"a2", "b2"}));
 }
 
 TEST(EntrySetAlgorithms, ADeepMultiTargetInitialDefaultsOnlyTheStateThatNamesIt) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"m"})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("t"), {"m"})}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"s", "m", "mp", "m1", "m1a", "m2", "m2b"}));
     // `m` is the target and defaults; `m1` and `m2` are ancestors of its
@@ -312,10 +315,39 @@ TEST(EntrySetAlgorithms, ADeepMultiTargetInitialDefaultsOnlyTheStateThatNamesIt)
 
 TEST(EntrySetAlgorithms, ATargetlessTransitionEntersNothing) {
     TableDoc doc;
-    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {})}, doc);
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {})}, doc,
+                                                           {"s", "p", "r1", "a1", "r2", "b1", "r3", "c1"});
 
     EXPECT_TRUE(entry.statesToEnter.empty());
     EXPECT_TRUE(entry.statesForDefaultEntry.empty());
+}
+
+TEST(EntrySetAlgorithms, AHistoryTakenBelowItsParentEntersNoneOfItsActiveAncestors) {
+    TableDoc doc;
+    // docs/adr/0191: `a1 -> hs`, `hs` having recorded `a2`, has the domain
+    // `r1`, so only `a1` is exited. As the recommendation writes it, `a2` is
+    // entered with its ancestors up to `hs`'s parent `s`, `r1` and `p`, which
+    // are active, and `p`'s other regions are filled again: `r2` at its
+    // default `b1`, beside the `b2` it holds. Amended, an active state is no
+    // state to enter.
+    doc.record("hs", {"a2"});
+    const auto entry = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"hs"})}, doc,
+                                                           {"s", "p", "r1", "r2", "b2", "r3", "c1"});
+
+    EXPECT_EQ(entry.statesToEnter, (std::vector<std::string>{"a2"}));
+    EXPECT_TRUE(entry.statesForDefaultEntry.empty());
+    EXPECT_TRUE(entry.defaultHistoryContent.empty());
+}
+
+TEST(EntrySetAlgorithms, TheAncestorsEnteredEndWhereTheConfigurationBegins) {
+    TableDoc doc;
+    // docs/adr/0191: the ancestors of a target that are not active, up to the
+    // `<scxml>` element. With `s` left active by the step, `a2` is entered
+    // with `p` and `r1` and `p`'s regions; with nothing active, with `s` too.
+    const auto leftInS = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"a2"})}, doc, {"s"});
+    EXPECT_EQ(leftInS.statesToEnter, (std::vector<std::string>{"p", "r1", "a2", "r2", "b1", "r3", "c1"}));
+    const auto fromNothing = EntrySetAlgorithms::computeEntrySet({transition(doc, std::string("a1"), {"a2"})}, doc, {});
+    EXPECT_EQ(fromNothing.statesToEnter, (std::vector<std::string>{"s", "p", "r1", "a2", "r2", "b1", "r3", "c1"}));
 }
 
 TEST(EntrySetAlgorithms, TheDomainIsAskedOfTheStatesAHistoryStandsFor) {
@@ -419,7 +451,8 @@ using EnumTransition = Core::EntryTransition<S, H>;
 TEST(EntrySetAlgorithmsEnum, ATargetSetAcrossRegionsEntersBothTargets) {
     const EnumDoc doc;
     const EnumTransition t{S::Out, {EnumDoc::Target::onState(S::Lb), EnumDoc::Target::onState(S::Rb)}, false};
-    const auto entry = EntrySetAlgorithms::computeEntrySet({t}, doc);
+    // `out` exits, and its domain is the `<scxml>` element: nothing stays active.
+    const auto entry = EntrySetAlgorithms::computeEntrySet({t}, doc, {});
 
     EXPECT_EQ(entry.statesToEnter, (std::vector<S>{S::Top, S::Par, S::Left, S::Lb, S::Right, S::Rb}));
     EXPECT_TRUE(entry.statesForDefaultEntry.empty());
@@ -429,12 +462,13 @@ TEST(EntrySetAlgorithmsEnum, AHistoryTargetIsDereferencedThroughTheDoc) {
     EnumDoc doc;
     const EnumTransition t{S::La, {EnumDoc::Target::onHistory(H::Hr)}, false};
 
-    const auto defaulted = EntrySetAlgorithms::computeEntrySet({t}, doc);
+    // The domain is `top`, which the step leaves active.
+    const auto defaulted = EntrySetAlgorithms::computeEntrySet({t}, doc, {S::Top});
     EXPECT_EQ(defaulted.statesToEnter, (std::vector<S>{S::Par, S::Left, S::La, S::Right, S::Rb}));
     EXPECT_EQ(defaulted.defaultHistoryContentOf(S::Right), std::optional<H>(H::Hr));
 
     doc.recordedHr = std::vector<S>{S::Ra};
-    const auto restored = EntrySetAlgorithms::computeEntrySet({t}, doc);
+    const auto restored = EntrySetAlgorithms::computeEntrySet({t}, doc, {S::Top});
     EXPECT_EQ(restored.statesToEnter, (std::vector<S>{S::Par, S::Left, S::La, S::Right, S::Ra}));
     EXPECT_TRUE(restored.defaultHistoryContent.empty());
 }

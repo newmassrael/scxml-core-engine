@@ -203,14 +203,14 @@ struct MicrostepAlgorithms {
         // content, then every entry — for the whole set at once, which is what
         // lets the regions of a `<parallel>` each take their own transition in
         // one step.
-        exitStates(host, transitions);
+        const std::vector<typename Host::State> left = exitStates(host, transitions);
         executeTransitionContent(host, transitions);
         std::vector<Entering<Host>> entering;
         entering.reserve(transitions.size());
         for (const Transition<Host> &t : transitions) {
             entering.push_back(t.toEntryTransition());
         }
-        return enterStates(host, entering);
+        return enterStates(host, entering, left);
     }
 
     /**
@@ -228,15 +228,32 @@ struct MicrostepAlgorithms {
         }
     }
 
-    template <typename Host> static void exitStates(Host &host, const std::vector<Transition<Host>> &transitions) {
+    /**
+     * @brief Appendix D's exitStates
+     *
+     * @return The configuration it leaves: the one before the first exit,
+     *         the exit set gone. Read off that snapshot rather than asked of
+     *         the host again, because a host may derive its configuration
+     *         from a current state no exit moves.
+     */
+    template <typename Host>
+    static std::vector<typename Host::State> exitStates(Host &host, const std::vector<Transition<Host>> &transitions) {
         // §scxml-D-exitStates: the union of the transitions' exit sets, exited
         // in exitOrder. Every history is recorded from the configuration as it
         // stood BEFORE the first exit, which is the snapshot each exit is
         // handed.
         const std::vector<typename Host::State> configuration = host.configuration();
-        for (const auto &s : computeStatesToExit(host, transitions, configuration)) {
+        const auto statesToExit = computeStatesToExit(host, transitions, configuration);
+        for (const auto &s : statesToExit) {
             host.exitState(s, configuration);
         }
+        std::vector<typename Host::State> left;
+        for (const auto &s : configuration) {
+            if (std::find(statesToExit.begin(), statesToExit.end(), s) == statesToExit.end()) {
+                left.push_back(s);
+            }
+        }
+        return left;
     }
 
     template <typename Host>
@@ -256,11 +273,14 @@ struct MicrostepAlgorithms {
      *
      * Also the whole of the appendix's entry into the initial configuration
      * (`interpret`): hand it the document's initial transition, whose source is
-     * the `<scxml>` element (`source` empty).
+     * the `<scxml>` element (`source` empty), and the empty configuration.
+     *
+     * @param configuration The configuration exitStates left (docs/adr/0191)
      */
     template <typename Host>
-    static Entered<Host> enterStates(Host &host, const std::vector<Entering<Host>> &transitions) {
-        Entered<Host> entry = EntrySetAlgorithms::computeEntrySet(transitions, host);
+    static Entered<Host> enterStates(Host &host, const std::vector<Entering<Host>> &transitions,
+                                     const std::vector<typename Host::State> &configuration) {
+        Entered<Host> entry = EntrySetAlgorithms::computeEntrySet(transitions, host, configuration);
         for (const auto &s : entry.statesToEnter) {
             // §scxml-D-enterStates: onentry, then the initial transition's
             // content if and only if this state's initial state is being

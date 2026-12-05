@@ -792,7 +792,9 @@ private:
 
     void enterStates(const std::vector<SCE::Core::EntryTransition<State, History>> &transitions) {
         MicrostepHost host{*this};
-        const auto entry = SCE::Core::MicrostepAlgorithms::enterStates(host, transitions);
+        // The entry into the initial configuration, which interpret makes
+        // before any state is active, so the configuration it reads is empty.
+        const auto entry = SCE::Core::MicrostepAlgorithms::enterStates(host, transitions, {});
         settleCurrentState(transitions, entry.statesToEnter);
     }
 
