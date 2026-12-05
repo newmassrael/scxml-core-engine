@@ -150,6 +150,8 @@ int main(void) {
     }
     pool_conformance_owner_run_owned();
     pool_conformance_shared_run_owned();
+    pool_conformance_owner_run_retired();
+    pool_conformance_shared_run_retired();
     for (size_t s = 0; s < g_pool_scenario_count; ++s) {
         pool_conformance_owner_run(&g_pool_scenarios[s]);
         pool_conformance_shared_run(&g_pool_scenarios[s]);

@@ -232,5 +232,37 @@ static void F(run_owned)(void) {
     CHECK(F(free_count)() == U(SLOT_COUNT), id, 9u);
 }
 
+/* docs/adr/0111 D4, as amended 2026-12-05: a slot freed at the generation
+ * before SCE_SLOT_GENERATION_RETIRED (sce/slot_index.h) is retired. It is never
+ * lent again, counts as out and is in no state, so the index of its last
+ * lending is refused like any stale one. */
+static void F(run_retired)(void) {
+    const char *id = "a slot whose generation would wrap is retired and never lent again";
+    F(over_t) pool;
+    sce_slot_handle_t h;
+    sce_slot_handle_t again;
+    F(slot_index_t) last;
+
+    CHECK(F(init_over)(&pool, arena, sizeof arena, 1u, 16u), id, 0u);
+    pool.entries[0].generation = SCE_SLOT_GENERATION_RETIRED - 1u;
+    h = F(over_pool_acquire_for_encode)(&pool, 16u, 0u);
+    CHECK(h.state == SCE_SLOT_CPU_MUT, id, 1u);
+    last = F(over_slot_index)(&pool, &h);
+    CHECK(last.slot == 0u && last.generation == SCE_SLOT_GENERATION_RETIRED - 1u, id, 2u);
+    CHECK(F(over_pool_return)(&pool, &h), id, 3u);
+    CHECK(pool.entries[0].generation == SCE_SLOT_GENERATION_RETIRED, id, 4u);
+    CHECK(F(over_slot_state)(&pool, 0u) == SCE_SLOT_INVALID, id, 5u);
+    CHECK(F(over_free_count)(&pool) == 0u, id, 6u);
+    again = F(over_pool_acquire_for_encode)(&pool, 16u, 0u);
+    CHECK(again.state == SCE_SLOT_INVALID, id, 7u);
+    CHECK(F(over_lend_refusal)(&pool, 16u, 0u) == U(LEND_FITS), id, 8u);
+    again = F(over_link_arm_rx)(&pool, 16u);
+    CHECK(again.state == SCE_SLOT_INVALID, id, 9u);
+    again = F(over_reclaim)(&pool, last, SCE_SLOT_CPU_MUT);
+    CHECK(again.state == SCE_SLOT_INVALID, id, 10u);
+    CHECK(!F(over_release)(&pool, last), id, 11u);
+    CHECK(F(over_ownership_violations)(&pool) == 2u, id, 12u);
+}
+
 #undef F
 #undef U

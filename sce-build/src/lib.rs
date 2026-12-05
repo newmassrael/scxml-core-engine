@@ -18063,6 +18063,11 @@ topology:
         for needle in [
             "extern void _sce_critical_enter(void);",
             "#define TX_POOL_SHARED_SHARING \"shared\"",
+            // A generation is 64 bits: the platform's 64-bit intrinsics where
+            // the target has 64-bit atomics, the critical section where not.
+            "#ifndef SCE_POOL_NO_ATOMIC_64",
+            "extern uint64_t sce_atomic_load_acquire_u64(const uint64_t *p0);",
+            "static inline uint64_t tx_pool_shared_generation_load(const uint64_t *word) {",
         ] {
             assert!(
                 over.contains(needle),
@@ -18673,7 +18678,11 @@ topology:
             "static inline bool rx_pool_sram1_init_over(rx_pool_sram1_over_t *pool, uint8_t *bytes, size_t len, size_t count, size_t slot_len)",
             "static inline sce_slot_handle_t rx_pool_sram1_over_pool_acquire_for_encode(rx_pool_sram1_over_t *pool, size_t len, size_t headroom)",
             "static inline bool rx_pool_sram1_over_link_arm_tx(rx_pool_sram1_over_t *pool, sce_slot_handle_t *handle, size_t frame)",
-            "} rx_pool_sram1_slot_index_t;",
+            // SCE's one generational index (docs/adr/0154 D2, docs/adr/0111 D4
+            // as amended 2026-12-05), not a type of the pool's own.
+            "#include <sce/slot_index.h>",
+            "typedef sce_slot_index_t rx_pool_sram1_slot_index_t;",
+            "#define RX_POOL_SRAM1_RETIRED (RX_POOL_SRAM1_STATE_BITS)",
             "static inline rx_pool_sram1_slot_index_t rx_pool_sram1_over_into_index(rx_pool_sram1_over_t *pool, sce_slot_handle_t *handle)",
             "static inline sce_slot_handle_t rx_pool_sram1_over_reclaim(rx_pool_sram1_over_t *pool, rx_pool_sram1_slot_index_t index, sce_slot_state_t state)",
             "/*lint -sem(rx_pool_sram1_over_link_arm_tx, inout(2)) */",

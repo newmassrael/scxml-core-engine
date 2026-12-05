@@ -4,7 +4,7 @@
 {{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="buffer-pool") */
-/* Runtime: header-only, no SCE-side helper crate. */
+/* Runtime: header-only; `sce/slot_index.h`, SCE's one generational index. */
 /* Do not edit — regenerate from the source SCXML file. */
 /*
  * The lending form of the buffer pool `{{ name }}` (docs/adr/0111 D4): a
@@ -32,6 +32,8 @@
 #ifndef {{ over_guard }}
 #define {{ over_guard }}
 
+#include <sce/slot_index.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -47,13 +49,15 @@ extern "C" {
  * its length. A lent slot crosses an interface as its
  * `_slot_index_t`: its number and the generation of the lending, which
  * advances each time the slot returns to `free`, so an index kept past its
- * lending names no slot. */
+ * lending names no slot. The generation is 64 bits, and a slot freed at the
+ * generation before `SCE_SLOT_GENERATION_RETIRED` is retired: never lent
+ * again, so no index names it twice at one generation. */
 
-/* A lent slot's name across an interface. */
-typedef struct {
-    uint32_t slot;
-    uint32_t generation;
-} {{ snake_name }}_slot_index_t;
+/* A lent slot's name across an interface: SCE's one generational index
+ * (`sce/slot_index.h`, docs/adr/0154 D2 and docs/adr/0111 D4 as amended
+ * 2026-12-05), the same bytes as a Rust pool's `SlotIndex` and a map's
+ * slot's name. Built with `sce_slot_index`. */
+typedef sce_slot_index_t {{ snake_name }}_slot_index_t;
 
 /* Bytes the pool hands a driver: an address and a length, valid while the
  * slot stays in the state that handed them out. `ptr` is NULL on a
@@ -76,20 +80,25 @@ typedef enum {
  * above them: a transition that frees a slot no handle holds is under way
  * (CLAIM); a received slot is lent to the events of its frame (LENT); a
  * slot's handle was given up for its index (PARKED), so the index rebuilds
- * at most one handle. */
+ * at most one handle. RETIRED is the word of a retired slot, one freed at the
+ * generation before `SCE_SLOT_GENERATION_RETIRED`: its state bits are the ones
+ * no `sce_slot_state_t` has, so no lending takes it again, no edge matches it,
+ * and the pool counts it neither free nor in a state. */
 #define {{ upper_name }}_STATE_BITS (0x07u)
 #define {{ upper_name }}_CLAIM (0x20u)
 #define {{ upper_name }}_LENT (0x40u)
 #define {{ upper_name }}_PARKED (0x80u)
+#define {{ upper_name }}_RETIRED ({{ upper_name }}_STATE_BITS)
 
 /* How the pool is shared (`<sce:sharing>`, docs/adr/0111 D4). */
 #define {{ upper_name }}_SHARING "{{ sharing }}"
 
 /* One slot's line of the book. Every word is zero for a slot that has
- * never been lent. */
+ * never been lent. The generation comes first, so the line has no padding
+ * whatever the target aligns a `uint64_t` to. */
 typedef struct {
+    uint64_t generation;
     uint32_t state;
-    uint32_t generation;
     uint32_t len;
     uint32_t headroom;
     uint32_t frame;
@@ -137,6 +146,56 @@ extern void sce_atomic_store_release_u32(uint32_t *p0, uint32_t p1);
 extern uint32_t sce_atomic_cas_strong_acq_rel_u32(uint32_t *p0, uint32_t p1, uint32_t p2);
 #endif
 
+/* A slot's generation is 64 bits (`sce/slot_index.h`), written only by the one
+ * context returning the slot to `free` and read by every context that checks
+ * an index against it: through the platform's 64-bit `sce_atomic_*`
+ * intrinsics where the target has 64-bit atomic loads and stores, and inside
+ * the deployment's critical section where it has not (a 32-bit core), so no
+ * context reads half of a generation another is writing. A deployment may
+ * decide which by defining `SCE_POOL_NO_ATOMIC_64` to 0 or 1. */
+#ifndef SCE_POOL_NO_ATOMIC_64
+#if SCE_POOL_NO_CAS
+#define SCE_POOL_NO_ATOMIC_64 1
+#elif defined(__GCC_ATOMIC_LLONG_LOCK_FREE)
+#if __GCC_ATOMIC_LLONG_LOCK_FREE == 2
+#define SCE_POOL_NO_ATOMIC_64 0
+#else
+#define SCE_POOL_NO_ATOMIC_64 1
+#endif
+#elif UINTPTR_MAX > 0xFFFFFFFFu
+#define SCE_POOL_NO_ATOMIC_64 0
+#else
+#define SCE_POOL_NO_ATOMIC_64 1
+#endif
+#endif
+
+#if !SCE_POOL_NO_ATOMIC_64
+extern uint64_t sce_atomic_load_acquire_u64(const uint64_t *p0);
+extern void sce_atomic_store_release_u64(uint64_t *p0, uint64_t p1);
+#endif
+
+static inline uint64_t {{ snake_name }}_generation_load(const uint64_t *word) {
+#if SCE_POOL_NO_ATOMIC_64
+    uint64_t value;
+    _sce_critical_enter();
+    value = *(const volatile uint64_t *)word;
+    _sce_critical_exit();
+    return value;
+#else
+    return sce_atomic_load_acquire_u64(word);
+#endif
+}
+
+static inline void {{ snake_name }}_generation_store(uint64_t *word, uint64_t value) {
+#if SCE_POOL_NO_ATOMIC_64
+    _sce_critical_enter();
+    *(volatile uint64_t *)word = value;
+    _sce_critical_exit();
+#else
+    sce_atomic_store_release_u64(word, value);
+#endif
+}
+
 static inline uint32_t {{ snake_name }}_word_load(const uint32_t *word) {
 #if SCE_POOL_NO_CAS
     return *(const volatile uint32_t *)word;
@@ -183,6 +242,16 @@ static inline bool {{ snake_name }}_word_cas(uint32_t *word, uint32_t from, uint
     if (*word != from) return false;
     *word = to;
     return true;
+}
+
+/* A slot's generation, 64 bits (`sce/slot_index.h`), a plain word as every
+ * word of the owner's book is. */
+static inline uint64_t {{ snake_name }}_generation_load(const uint64_t *word) {
+    return *word;
+}
+
+static inline void {{ snake_name }}_generation_store(uint64_t *word, uint64_t value) {
+    *word = value;
 }
 {% endif %}
 
@@ -291,16 +360,20 @@ static inline bool {{ snake_name }}_over_lend_slot({{ snake_name }}_over_t *pool
 }
 
 /* Return a slot to `free`: its next lending has the next generation, and
- * every word it was lent with is cleared. The caller is the one context
- * moving the slot. */
+ * every word it was lent with is cleared. A slot whose next generation is
+ * `SCE_SLOT_GENERATION_RETIRED` is retired instead (`RETIRED`): never lent
+ * again, so no index names it twice at one generation. The caller is the one
+ * context moving the slot. */
 static inline void {{ snake_name }}_over_free({{ snake_name }}_over_t *pool, size_t idx) {
     {{ snake_name }}_entry_t *entry = &pool->entries[idx];
-    {{ snake_name }}_word_store(&entry->generation, {{ snake_name }}_word_load(&entry->generation) + 1u);
+    uint64_t generation = sce_slot_generation_next({{ snake_name }}_generation_load(&entry->generation));
+    uint32_t state = sce_slot_generation_retired(generation) ? {{ upper_name }}_RETIRED : (uint32_t)SCE_SLOT_FREE;
+    {{ snake_name }}_generation_store(&entry->generation, generation);
     {{ snake_name }}_word_store(&entry->len, 0u);
     {{ snake_name }}_word_store(&entry->headroom, 0u);
     {{ snake_name }}_word_store(&entry->frame, 0u);
     {{ snake_name }}_word_store(&entry->holds, 0u);
-    {{ snake_name }}_word_store(&entry->state, (uint32_t)SCE_SLOT_FREE);
+    {{ snake_name }}_word_store(&entry->state, state);
 }
 
 /* The slot a handle names when its tag is `state` and the book agrees, or
@@ -318,17 +391,14 @@ static inline size_t {{ snake_name }}_over_named({{ snake_name }}_over_t *pool, 
     const {{ snake_name }}_entry_t *entry;
     if ((size_t)index.slot >= {{ snake_name }}_over_count(pool)) return SIZE_MAX;
     entry = &pool->entries[index.slot];
-    if ({{ snake_name }}_word_load(&entry->generation) != index.generation) return SIZE_MAX;
+    if ({{ snake_name }}_generation_load(&entry->generation) != index.generation) return SIZE_MAX;
     if ({{ snake_name }}_word_load(&entry->state) != word) return SIZE_MAX;
     return (size_t)index.slot;
 }
 
 /* The index no slot has. */
 static inline {{ snake_name }}_slot_index_t {{ snake_name }}_no_index(void) {
-    {{ snake_name }}_slot_index_t index;
-    index.slot = UINT32_MAX;
-    index.generation = UINT32_MAX;
-    return index;
+    return sce_slot_index_none();
 }
 
 /* Lend a free slot for CPU-side encoding. Spec line 1141:
@@ -526,9 +596,7 @@ static inline {{ snake_name }}_slot_index_t {{ snake_name }}_over_slot_index({{ 
     if (handle == NULL) return index;
     idx = {{ snake_name }}_over_held(pool, handle, handle->state);
     if (idx == SIZE_MAX) return index;
-    index.slot = (uint32_t)idx;
-    index.generation = {{ snake_name }}_word_load(&pool->entries[idx].generation);
-    return index;
+    return sce_slot_index((uint32_t)idx, {{ snake_name }}_generation_load(&pool->entries[idx].generation));
 }
 
 /* Give a handle up for its index, which can cross a trait object or a C
@@ -553,8 +621,7 @@ static inline {{ snake_name }}_slot_index_t {{ snake_name }}_over_into_index({{ 
         SCE_OWNERSHIP_TAG_VIOLATION("{{ snake_name }}_over_into_index: pool state disagrees with the handle tag");
         return index;
     }
-    index.slot = (uint32_t)idx;
-    index.generation = {{ snake_name }}_word_load(&pool->entries[idx].generation);
+    index = sce_slot_index((uint32_t)idx, {{ snake_name }}_generation_load(&pool->entries[idx].generation));
     {{ snake_name }}_word_store(&pool->entries[idx].state, (uint32_t)handle->state | {{ upper_name }}_PARKED);
     handle->state = SCE_SLOT_INVALID;
     handle->idx = SIZE_MAX;
@@ -582,7 +649,7 @@ static inline sce_slot_handle_t {{ snake_name }}_over_reclaim({{ snake_name }}_o
     }
     /* A slot whose handle was rebuilt, returned and lent again between the
        check and the claim has another generation: put it back. */
-    if ({{ snake_name }}_word_load(&entry->generation) != index.generation) {
+    if ({{ snake_name }}_generation_load(&entry->generation) != index.generation) {
         {{ snake_name }}_word_store(&entry->state, parked);
         {{ snake_name }}_over_violation(pool);
         return {{ upper_name }}_INVALID_HANDLE;
@@ -613,8 +680,7 @@ static inline {{ snake_name }}_slot_index_t {{ snake_name }}_over_lend({{ snake_
         return index;
     }
     if (holds == 0u) return index;
-    index.slot = (uint32_t)idx;
-    index.generation = {{ snake_name }}_word_load(&pool->entries[idx].generation);
+    index = sce_slot_index((uint32_t)idx, {{ snake_name }}_generation_load(&pool->entries[idx].generation));
     {{ snake_name }}_word_store(&pool->entries[idx].holds, holds);
     {{ snake_name }}_word_store(&pool->entries[idx].state,
                                 (uint32_t)SCE_SLOT_CPU_REF | {{ upper_name }}_LENT);
@@ -723,7 +789,7 @@ static inline {{ snake_name }}_span_t {{ snake_name }}_over_take_prefixed({{ sna
         {{ snake_name }}_over_violation(pool);
         return span;
     }
-    if ({{ snake_name }}_word_load(&entry->generation) != index.generation) {
+    if ({{ snake_name }}_generation_load(&entry->generation) != index.generation) {
         {{ snake_name }}_word_store(&entry->state, armed);
         {{ snake_name }}_over_violation(pool);
         return span;
@@ -974,12 +1040,15 @@ static inline size_t {{ snake_name }}_over_slot_index_of_ptr({{ snake_name }}_ov
     return idx < {{ snake_name }}_over_count(pool) ? idx : SIZE_MAX;
 }
 
-/* Inspect a slot's current lifecycle state. A slot the pool does not count
- * returns `SCE_SLOT_INVALID` so debug introspection cannot fault. */
+/* Inspect a slot's current lifecycle state. A slot the pool does not count,
+ * and a retired slot, which is in no state, return `SCE_SLOT_INVALID` so debug
+ * introspection cannot fault. */
 static inline sce_slot_state_t {{ snake_name }}_over_slot_state({{ snake_name }}_over_t *pool, size_t idx) {
+    uint32_t word;
     if (idx >= {{ snake_name }}_over_count(pool)) return SCE_SLOT_INVALID;
-    return (sce_slot_state_t)({{ snake_name }}_word_load(&pool->entries[idx].state) &
-                              {{ upper_name }}_STATE_BITS);
+    word = {{ snake_name }}_word_load(&pool->entries[idx].state);
+    if (word == {{ upper_name }}_RETIRED) return SCE_SLOT_INVALID;
+    return (sce_slot_state_t)(word & {{ upper_name }}_STATE_BITS);
 }
 
 /* Number of slots the pool counts that are free. */
