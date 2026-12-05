@@ -844,6 +844,12 @@
   <xs:attribute name="journal" type="xs:string"/>
   <xs:attribute name="stream" type="xs:string"/>
   <xs:attribute name="entries" type="xs:string"/>
+  <!-- `sce:view` on a `sce-static` statechart's `<data>`: the variable holds
+       the value of the view the document imports under that alias, over the
+       tables its `<sce:bind>` children name (docs/adr/0151, D9). `xs:string`
+       for the reason `sce:journal` is: the build owns its refusals, each
+       `view/binding-mismatch`. -->
+  <xs:attribute name="view" type="xs:string"/>
 
   <!-- docs/adr/0170, the amendment of order step 6, items 2 and 3: on an
        `<invoke type="sce:seam">`, the operation of an imported seam the call
@@ -2838,6 +2844,24 @@
     <xs:complexType>
       <xs:attribute name="name" type="xs:NCName" use="required"/>
       <xs:attribute name="expr" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    One table of the view a `<data sce:view>` holds (docs/adr/0151, D9): the
+    table `table` names, of the view held or, where `view` names the dotted
+    path of the aliases its imports give, of a view it reads, is the map or set
+    variable `expr` names. `follows` names the stream the relations of the
+    table are folded from, which only a view with a viewer reads. The build
+    holds the bindings to the view's tables, each once, and refuses any other
+    with `view/binding-mismatch`.
+  -->
+  <xs:element name="bind">
+    <xs:complexType>
+      <xs:attribute name="table" type="xs:string" use="required"/>
+      <xs:attribute name="expr" type="xs:string" use="required"/>
+      <xs:attribute name="view" type="xs:string"/>
+      <xs:attribute name="follows" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

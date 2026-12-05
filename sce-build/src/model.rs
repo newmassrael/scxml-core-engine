@@ -1870,6 +1870,55 @@ pub struct Variable {
     pub unresolved: Vec<UnresolvedMarker>,
 }
 
+/// A variable that holds the value of a view, `<data id sce:view="Alias">` under
+/// `datamodel="sce-static"` (docs/adr/0151, D9): the view the document imports
+/// under `Alias`, over the tables each `<sce:bind>` child names, kept by the
+/// machine as each statement that writes a table changes it. Its variable is in
+/// `SCXMLModel::variables`, of the record the build derives for the view's
+/// value; this is what the variable is held to.
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct HeldView {
+    /// The id of the variable.
+    pub id: String,
+    /// The alias the document imports the view under.
+    pub view: String,
+    /// Each `<sce:bind>` child, in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<ViewBinding>,
+    /// The position of the `<data>` element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<SourceLocation>,
+    /// The view as the build resolved it against the imports, where the
+    /// document is read with them; not part of the IR.
+    #[serde(skip)]
+    pub resolved: Option<crate::forge::view::held::ResolvedView>,
+}
+
+/// One `<sce:bind table expr [view] [follows]>` of a variable that holds a view
+/// (docs/adr/0151, D9): the table of the view, or of a view it reads, that the
+/// machine's variable `expr` is.
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ViewBinding {
+    /// The name of the table, as the view that declares it names it.
+    pub table: String,
+    /// The path of aliases from the view held to the view that declares the
+    /// table, each a view the one before it reads, dotted; none for a table
+    /// of the view held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// The variable of the machine that is the table.
+    pub expr: String,
+    /// The stream the relations of the table are folded from, a name in the
+    /// machine's `follows:`, which a filter over them reads the position of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+    /// The position of the `<sce:bind>` element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<SourceLocation>,
+}
+
 impl Variable {
     /// Whether this is an input of a `sce-static` statechart
     /// (`sce:direction="in"`, docs/adr/0172, D1): a value the host provides,
@@ -5507,6 +5556,10 @@ pub struct SCXMLModel {
 
     // Variables
     pub variables: Vec<Variable>,
+    /// Each variable that holds the value of a view (docs/adr/0151, D9), in
+    /// document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<HeldView>,
     /// The `<data>` declarations that get a typed read accessor, one entry
     /// per name. The clause is cited where the rule lives, on
     /// `analyzer::readable_variables`, which computes this.

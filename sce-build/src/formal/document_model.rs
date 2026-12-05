@@ -3518,6 +3518,10 @@ impl<'m> Writer<'m> {
                 Some(Construct::Data(INPUT))
             } else if variable.from_deployment {
                 Some(Construct::Data(DEPLOYED))
+            } else if model.views.iter().any(|view| view.id == variable.id) {
+                // docs/adr/0151, D9: the value of a view is the query of the
+                // tables it binds, which the translation of a view writes.
+                Some(Construct::View(variable.id.clone()))
             } else if variable
                 .value_type
                 .as_ref()

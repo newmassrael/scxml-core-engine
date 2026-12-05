@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D2: the three tasks due first, two tasks due at once told
+     apart by their keys, cut at three with the count of every task: the view
+     held_board holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="first_due">
+  <sce:import kind="event-schema" src="held_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="held_task_due.scxml" as="TaskDue"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=16]" public="true"/>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="title" expr="t.row.title"/>
+      <sce:field name="due" expr="t.row.due"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:TaskDue" key="task" bound="top=3"/>
+</scxml>

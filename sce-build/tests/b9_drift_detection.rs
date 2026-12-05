@@ -769,14 +769,15 @@ fn verify_passes_on_the_materialized_rust_w3c_tree() {
 
 /// ADR 0094 test 16 for the tree the defect was measured on: every file of
 /// the Rust `static_datamodel` tree states the closure of the documents it
-/// was generated from. Its generations name documents of five fixture
+/// was generated from. Its generations name documents of seven fixture
 /// directories (`static_datamodel`, `test_profile`, `ttcn3_export`,
 /// `lent_payload` since the lent payload machine joined the tree,
-/// `in_place` since the machine built where it lives did, and
-/// `normal_forms` since the machines that normalise a text did), and those
-/// import from two more (`union`, `sce-build/kind-examples`); with
-/// `--with-imports` every imported document is written as a file of its
-/// own, so each of the eight is a root (standard documents need none).
+/// `in_place` since the machine built where it lives did, `normal_forms`
+/// since the machines that normalise a text did, and `view_machine` since
+/// the machine that holds a view did), and those import from two more
+/// (`union`, `sce-build/kind-examples`); with `--with-imports` every
+/// imported document is written as a file of its own, so each of the nine is
+/// a root (standard documents need none).
 /// Before the ADR one digest of the whole fixture directory stood in all of
 /// them.
 #[test]
@@ -794,6 +795,7 @@ fn verify_passes_on_the_materialized_rust_static_datamodel_tree() {
         fixtures.join("lent_payload"),
         fixtures.join("in_place"),
         fixtures.join("normal_forms"),
+        fixtures.join("view_machine"),
         fixtures.join("union"),
         workspace.join("sce-build/kind-examples"),
     ];

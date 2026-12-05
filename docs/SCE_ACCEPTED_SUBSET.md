@@ -671,6 +671,22 @@ operators of `sce_forge_runtime::view_maintenance`, and refuses a view with a vi
 name (`generate/unsupported-feature`) until a person may be one; every other backend and
 the Interpreter refuse a valid view by name (`view/backend-unsupported`).
 
+A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9):
+`<data id sce:view="Alias">` names the view the document imports under `Alias`, and one
+`<sce:bind table expr>` per table the view declares names the map or set variable of
+that table's type it reads. The variable is of the record `<Alias>Value`, `rows` a list
+of the view's result record at its bound and `total` an unsigned integer, which every
+expression reads as any record; the result's record must be imported by the statechart.
+A binding that leaves a table unbound, binds one twice, names a table no view declares,
+states `follows`, names a variable of another type, or names an alias that is no view or
+under which nothing is imported, is `view/binding-mismatch`. The variable takes no
+`expr`, `src`, `sce:type`, `sce:from` or in-line content and is no input
+(`scxml/static-datamodel-rule`), and a statement that writes it or a place in it is
+`view/assigned`. Rust keeps the value by the view's circuit, fed by each put and remove
+of a bound variable and built again after any other write of one, where the machine is
+built, after its parameters and after a restore; every other backend and the
+Interpreter refuse the variable by name (`view/backend-unsupported`).
+
 The six `test-` kinds are the test profile (docs/adr/0091; their forms are
 `docs/SCE_TEST_PROFILE.md` §11). Five are declarations read by the forge parser:
 `test-port-type` (`<sce:message type direction>` per message, `direction` one of `in`,
@@ -12628,6 +12644,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/expression-may-fail` | Validation |
 | `view/aggregate-may-overflow` | Validation |
 | `view/backend-unsupported` | Generate |
+| `view/binding-mismatch` | Validation |
+| `view/assigned` | Validation |
 | `inductive/member-not-recursive` | Validation |
 | `inductive/uninhabited` | Validation |
 | `inductive/member-name-taken` | Validation |

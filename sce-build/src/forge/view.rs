@@ -24,7 +24,12 @@
 //! [`mod@rust`] prints a view's maintenance circuit for the Rust lane (D4,
 //! D11) from the plan and what [`typed_plan()`] types its rows by; every other
 //! backend and the Interpreter refuse a view by name ([`backend_unsupported`]).
+//!
+//! [`mod@held`] resolves a view a statechart holds in a variable (D9): the
+//! record of its value, the variables bound to its tables, and the refusals of
+//! a binding, of a write of the value, and of a lane that keeps no circuit.
 
+pub mod held;
 pub mod plan;
 pub mod reference;
 pub(crate) mod rust;
@@ -76,6 +81,10 @@ pub struct TableTyping {
     pub name: String,
     pub key: Option<ValueType>,
     pub row: Option<TableRow>,
+    /// The type the document declares the table of, with its bound: a map or
+    /// a set; `None` for a table of another view's rows. What a machine's
+    /// variable bound to the table is held to (D9).
+    pub declared: Option<ValueType>,
 }
 
 /// What a row of a table is.
@@ -262,6 +271,10 @@ impl Planner {
                     name: table.name.clone(),
                     key,
                     row,
+                    declared: match &table.source {
+                        ViewTableSource::Type(ty) => Some(ty.clone()),
+                        ViewTableSource::View(_) => None,
+                    },
                 }
             })
             .collect();
