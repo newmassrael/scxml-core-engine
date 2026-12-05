@@ -55,7 +55,14 @@
               "sce-build/tests/fixtures/test_profile/**",
               # The documents of the corpus's orders_suite and
               # nested_suite, which the build generates.
-              "sce-build/tests/fixtures/ttcn3_export/**"],
+              "sce-build/tests/fixtures/ttcn3_export/**",
+              # The recorded runs of the C++ lane, which
+              # static_datamodel_trace_port_cpp_test holds its traced
+              # replays of the sce-static scenarios to at run time
+              # (docs/adr/0156, D17). The lane's `paths-ignore` passes
+              # over docs/**, so a change to them alone is a lapse
+              # `ci_unowed` names.
+              "docs/formal/traces/**"],
     "deps": ["codegen-build"],
     "ci_only": "110s building and running the whole C++ ctest tree. "
                "cpp-suite.yml runs it. Its `extra` list is wide on "

@@ -1110,19 +1110,34 @@ add_test(NAME static_datamodel_generated_cpp COMMAND static_datamodel_generated_
 # which static_datamodel_generated_cpp_test builds with nothing set, so each step the
 # port is told says the variables it left and the calls of the host it made. Its own
 # program: the switch changes the machine's engine, so the machine is compiled with it
-# on in no program that also compiles it with it off.
-add_executable(static_datamodel_trace_port_cpp_test integration/ATracedStaticRunSaysItsDataTest.cpp)
-sce_add_state_machine(
-    TARGET static_datamodel_trace_port_cpp_test
-    SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_host_call.scxml
+# on in no program that also compiles it with it off. Beside it, the scenarios of the
+# fixtures docs/formal has a model of (static_overflow, static_wrapping_counter,
+# static_host_call), replayed by the scenario suite's replay with the port set, and
+# each run held to the lane's recorded run of the model under docs/formal/traces,
+# read at run time.
+add_executable(static_datamodel_trace_port_cpp_test
+    integration/ATracedStaticRunSaysItsDataTest.cpp
+    integration/ARunOfAScenarioIsABehaviourOfItsModelTest.cpp
+    integration/static_scenarios/StaticScenarioReplay.cpp
 )
+foreach(_STATIC_TRACED_MACHINE static_host_call static_overflow static_wrapping_counter)
+    sce_add_state_machine(
+        TARGET static_datamodel_trace_port_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/${_STATIC_TRACED_MACHINE}.scxml
+    )
+endforeach()
 target_include_directories(static_datamodel_trace_port_cpp_test
     PRIVATE
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/sce/include
         ${CMAKE_SOURCE_DIR}/tests
 )
-target_compile_definitions(static_datamodel_trace_port_cpp_test PRIVATE SCE_TRACE_PORT=1)
+target_compile_definitions(static_datamodel_trace_port_cpp_test
+    PRIVATE
+        SCE_TRACE_PORT=1
+        SCE_PROJECT_ROOT="${CMAKE_SOURCE_DIR}"
+        SCE_FORMAL_TRACES_DIR="${CMAKE_SOURCE_DIR}/docs/formal/traces"
+)
 target_link_libraries(static_datamodel_trace_port_cpp_test
     PRIVATE
         sce_runtime
