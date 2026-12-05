@@ -2736,7 +2736,8 @@ func (e *Engine[S, E]) microstep(transitions []EnabledTransition[S, HistoryID]) 
 // transition, the whole of §scxml-D-interpret's entry into the initial
 // configuration.
 func (e *Engine[S, E]) enterStates(transitions []EntryTransition[S, HistoryID]) {
-	entry := EnterStates[S, HistoryID, E](e.host(), transitions)
+	// §scxml-D-interpret: nothing is active yet.
+	entry := EnterStates[S, HistoryID, E](e.host(), transitions, nil)
 	targets := make([][]EntryTarget[S, HistoryID], 0, len(transitions))
 	for _, transition := range transitions {
 		targets = append(targets, transition.Targets)
