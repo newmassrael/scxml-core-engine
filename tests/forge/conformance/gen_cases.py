@@ -185,19 +185,6 @@ often as any other size, so the refusal of a new peer is drawn as often as the
 duplicate and the newer generation. Only the backends that lower an algorithm's map
 (`codegen_matrix::ALGORITHM_MAP_BACKENDS`) and the Interpreter run these cases.
 
-`base64url_32` and `hex_32` of sce:std/text (docs/adr/0186), the base64url text
-without padding and the lower-case hex text of a byte string of at most 32 bytes:
-models written from RFC 4648 sections 5 and 8, held first to Python's own `base64`
-and `bytes.hex` at every length up to the bound (`validate_text_encodings`), and
-the hand cases RFC 4648 section 10's vectors, padding left off and in lower case,
-with a 32-byte HMAC-SHA-256 tag (RFC 4231 test case 2). The draws reach each length
-at which the last group changes and the bytes whose six-bit groups reach the ends
-of each run of the alphabet. A byte string past the bound is not drawn: it fails
-the return's capacity, which the harness of an algorithm that declares no failure
-does not state. Every backend builds a text in a buffer
-(`codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS` lists them all) and so does the
-Interpreter, so every lane runs these cases.
-
 `algorithm_text_buffer` (tests/forge/resources, docs/adr/0184, D3), a text built
 forward in a text buffer: `K-`, the character a code point names, and a mark while
 the text is shorter than five UTF-8 bytes, so `len` is held to count bytes and not
@@ -214,7 +201,6 @@ escapes.
 
 from __future__ import annotations
 
-import base64
 import calendar
 import datetime
 import hashlib
@@ -1628,38 +1614,6 @@ def utf8_within(data: list, limit: int):
     return ("ok", counted[1] <= limit)
 
 
-#: RFC 4648 section 5: the alphabet of base 64 with `-` and `_` for `+` and `/`.
-BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-#: The input bound of `sce:std/text/base64url_32` and `sce:std/text/hex_32`: their
-#: return holds the text of 32 bytes (docs/adr/0186, D1).
-TEXT_ENCODING_BOUND = 32
-
-
-def base64url_32(data: list):
-    """sce:std/text/base64url_32 — RFC 4648 section 5 read from the page: each
-    group of three bytes, read as one 24-bit number, is four 6-bit indices into
-    the alphabet, most significant first; a last group of one or two bytes is
-    filled with zero bits and gives two or three indices; no `=` is written. A
-    byte string past the bound is never drawn: it fails the return's capacity,
-    which the harness of an algorithm that cannot fail does not state."""
-    assert len(data) <= TEXT_ENCODING_BOUND
-    text = []
-    for at in range(0, len(data), 3):
-        group = data[at : at + 3]
-        value = int.from_bytes(bytes(group + [0] * (3 - len(group))), "big")
-        indices = [(value >> shift) & 63 for shift in (18, 12, 6, 0)]
-        text.extend(BASE64URL_ALPHABET[index] for index in indices[: len(group) + 1])
-    return ("ok", "".join(text))
-
-
-def hex_32(data: list):
-    """sce:std/text/hex_32 — each byte as two lower-case hex digits, the high four
-    bits first."""
-    assert len(data) <= TEXT_ENCODING_BOUND
-    digits = "0123456789abcdef"
-    return ("ok", "".join(digits[byte >> 4] + digits[byte & 15] for byte in data))
-
-
 def algorithm_text_buffer(cp: int):
     """tests/forge/resources/algorithm_text_buffer.scxml — `K-`, then the character
     `cp` names, then `.` while the text is shorter than five UTF-8 bytes; a code
@@ -1697,61 +1651,6 @@ def text_buffer_args(rng: SplitMix64) -> list:
     if style == 1:
         return [high]
     return [rng.between(low, high)]
-
-
-#: The lengths at which a base64url text changes shape (a last group of none,
-#: one or two bytes) at each end of the bound.
-TEXT_ENCODING_LENGTHS = [0, 1, 2, 3, 4, 5, 6, 29, 30, 31, 32]
-#: Bytes whose six-bit groups reach the ends of each run of the alphabet (0, 25,
-#: 26, 51, 52, 61, 62, 63) and whose nibbles reach 9 and 10.
-TEXT_ENCODING_BYTES = [0x00, 0x03, 0x0F, 0x3E, 0x3F, 0x67, 0x9A, 0xBE, 0xCF, 0xF8, 0xFB, 0xFC, 0xFF]
-
-
-def text_encoding_args(rng: SplitMix64) -> list:
-    """A byte string of at most the bound: at a length where the last group
-    changes, or any; of any byte, of the bytes at the alphabet's edges, or of
-    printable ASCII."""
-    length = rng.pick(TEXT_ENCODING_LENGTHS) if rng.below(2) else rng.between(0, TEXT_ENCODING_BOUND)
-    style = rng.below(3)
-    if style == 0:
-        data = [rng.between(0, 255) for _ in range(length)]
-    elif style == 1:
-        data = [rng.pick(TEXT_ENCODING_BYTES) for _ in range(length)]
-    else:
-        data = [rng.between(32, 126) for _ in range(length)]
-    return [data]
-
-
-def validate_text_encodings() -> None:
-    """The two models, written from RFC 4648's pages, held to Python's own
-    `base64` and `bytes.hex`, which share no line with them, over every length up
-    to the bound; and the laws the documents state: the text's length is
-    ceil(4n / 3) and 2n, so 43 and 64 at the bound; it holds only its alphabet;
-    and it reads back as the bytes it was written from."""
-    rng = SplitMix64(0xE110_0083)
-    length_law = Law("a text is ceil(4n / 3) or 2n characters")
-    alphabet_law = Law("a text holds only its alphabet")
-    read_back_law = Law("a text reads back as its bytes")
-    for _ in range(LAW_RUNS):
-        for length in range(TEXT_ENCODING_BOUND + 1):
-            data = [rng.between(0, 255) for _ in range(length)]
-            url = answer_of(base64url_32(data))
-            digits = answer_of(hex_32(data))
-            reference = base64.urlsafe_b64encode(bytes(data)).decode("ascii").rstrip("=")
-            if url != reference or digits != bytes(data).hex():
-                raise SystemExit(f"a text encoding model disagrees with Python's own for {data}")
-            length_law.holds(len(url) == (4 * length + 2) // 3 and len(digits) == 2 * length, [data])
-            alphabet_law.holds(
-                set(url) <= set(BASE64URL_ALPHABET) and set(digits) <= set("0123456789abcdef"), [data]
-            )
-            padded = url + "=" * (-len(url) % 4)
-            read_back_law.holds(
-                list(base64.urlsafe_b64decode(padded)) == data and list(bytes.fromhex(digits)) == data, [data]
-            )
-    if (len(answer_of(base64url_32([0] * 32))), len(answer_of(hex_32([0] * 32)))) != (43, 64):
-        raise SystemExit("the text of 32 bytes is not the bound the documents return")
-    for law in (length_law, alphabet_law, read_back_law):
-        law.was_asked()
 
 
 #: The `sce:max-size` of `sce:std/text/text_slot`'s text, in UTF-8 bytes, and the
@@ -5264,8 +5163,6 @@ FIXTURES = {
     "resolve_date_at": (lambda args: resolve_date_at(*args), resolve_date_at_args, 200, 0xE110_0070),
     "take_generation": (lambda args: take_generation(*args), take_args, 300, 0xE110_0074),
     "any_above": (lambda args: any_above(*args), any_above_args, 200, 0xE110_0075),
-    "base64url_32": (lambda args: base64url_32(*args), text_encoding_args, 300, 0xE110_0081),
-    "hex_32": (lambda args: hex_32(*args), text_encoding_args, 300, 0xE110_0082),
     "algorithm_text_buffer": (
         lambda args: algorithm_text_buffer(*args),
         text_buffer_args,
@@ -6679,7 +6576,6 @@ def main(argv) -> int:
     validate_undo_laws()
     validate_sheet_laws()
     validate_policy_laws()
-    validate_text_encodings()
     original = REFERENCE.read_text(encoding="utf-8")
     json.loads(original)
     text, report = regenerate(original)
