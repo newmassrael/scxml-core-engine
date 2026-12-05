@@ -14,7 +14,9 @@
 //! Judged through `sce-codegen` on copies of the documents of
 //! `sce-build/tests/fixtures/instance/`: the generic union and the generic
 //! entry, and `tag_union.scxml`, which imports the union at `uint64` and
-//! 1024 and the entry at `uint64`.
+//! 1024 and the entry at `uint64`; and, where every lane is judged, the
+//! generic algorithm `entry_equal.scxml` over the entry and `tag_equal.scxml`,
+//! which imports it and the entry at `uint64`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,6 +26,12 @@ use tempfile::tempdir;
 /// The unit of the generic union at `uint64` and 1024 (D6), as the step 4
 /// test of the identity pins it.
 const UNION_UNIT: &str = "orset_union_T1_En6_uint64B13_merge_entries1024";
+
+/// The unit of the generic entry at `uint64` (D6).
+const ENTRY_UNIT: &str = "orset_entry_T1_En6_uint64";
+
+/// The unit of the generic algorithm `entry_equal.scxml` at `uint64` (D6).
+const EQUAL_UNIT: &str = "entry_equal_T1_En6_uint64";
 
 /// The name the Rust lane writes the union's unit under: its file and its
 /// function, the unit's name in snake case, as the generator spells every
@@ -636,20 +644,29 @@ fn orchestrate_generates_one_unit_for_an_instance_its_set_imports() {
     );
 }
 
-/// D6 on every lane: two documents of one set that import one instance of the
-/// union, and one of the entry, are generated on each lane with one unit of
-/// each, written under the lane's spelling of the unit's name and under no
-/// spelling of the generic's, which the set's manifest names once.
+/// D6 on every lane: two documents of one set that import one instance of
+/// `entry_equal.scxml`, and one of the entry, are generated on each lane with
+/// one unit of each, written under the lane's spelling of the unit's name and
+/// under no spelling of the generic's, which the set's manifest names once.
+/// The importers are `tag_equal.scxml` and a copy of it under another name:
+/// each hands `entry_equal` records, which cross the call of one algorithm by
+/// another on every lane, where the list `tag_union.scxml` hands the union
+/// crosses it on Rust alone (SCE_FORGE.md §4.12).
 #[test]
 fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
     for lane in LANES {
         let dir = tempdir().expect("tempdir");
         write_generics(dir.path());
-        let importer = read(&fixtures().join("tag_union.scxml"));
-        std::fs::write(dir.path().join("tag_union.scxml"), &importer).expect("write an importer");
         std::fs::write(
-            dir.path().join("tag_union_again.scxml"),
-            importer.replace(r#"name="tag_union""#, r#"name="tag_union_again""#),
+            dir.path().join("entry_equal.scxml"),
+            read(&fixtures().join("entry_equal.scxml")),
+        )
+        .expect("write the generic algorithm");
+        let importer = read(&fixtures().join("tag_equal.scxml"));
+        std::fs::write(dir.path().join("tag_equal.scxml"), &importer).expect("write an importer");
+        std::fs::write(
+            dir.path().join("tag_equal_again.scxml"),
+            importer.replace(r#"name="tag_equal""#, r#"name="tag_equal_again""#),
         )
         .expect("write the second importer");
         let out = dir.path().join("out");
@@ -660,8 +677,8 @@ fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
                 &[
                     "generate",
                     "--with-imports",
-                    "tag_union.scxml",
-                    "tag_union_again.scxml",
+                    "tag_equal.scxml",
+                    "tag_equal_again.scxml",
                 ],
                 lane,
                 out,
@@ -677,18 +694,23 @@ fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
             .iter()
             .map(|instance| instance["unit"].as_str().expect("a unit").to_string())
             .collect();
-        let unions: Vec<&String> = units
+        let equals: Vec<&String> = units
             .iter()
-            .filter(|unit| unit.starts_with("orset_union_"))
+            .filter(|unit| unit.starts_with("entry_equal_"))
             .collect();
-        assert_eq!(unions, [UNION_UNIT], "{lane}: one unit of the union");
+        assert_eq!(
+            equals,
+            [EQUAL_UNIT],
+            "{lane}: one unit of the generic algorithm"
+        );
         let entries: Vec<&String> = units
             .iter()
             .filter(|unit| unit.starts_with("orset_entry_"))
             .collect();
-        assert_eq!(entries.len(), 1, "{lane}: one unit of the entry: {units:?}");
-        assert_unit_written(lane, &manifest, UNION_UNIT, "orset_union");
-        assert_unit_written(lane, &manifest, entries[0], "orset_entry");
+        assert_eq!(entries, [ENTRY_UNIT], "{lane}: one unit of the entry");
+        assert_eq!(units.len(), 2, "{lane}: no other instance: {units:?}");
+        assert_unit_written(lane, &manifest, EQUAL_UNIT, "entry_equal");
+        assert_unit_written(lane, &manifest, ENTRY_UNIT, "orset_entry");
     }
 }
 
