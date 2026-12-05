@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-traces.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal traces manifest (wire schema v1)",
-  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. A manifest declares at least one run of either kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. A manifest declares at least one run of either kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v"
@@ -79,10 +79,44 @@
       "required": [
         "trace",
         "module",
-        "config",
-        "altered"
+        "config"
       ],
+      "dependencies": {
+        "without": [
+          "refused_at"
+        ],
+        "refused_at": [
+          "without"
+        ]
+      },
+      "if": {
+        "required": [
+          "without"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "altered"
+              ]
+            },
+            {
+              "required": [
+                "symbolic"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "altered"
+        ]
+      },
       "additionalProperties": false,
+      "description": "A recorded run and the model it is a behaviour of, with its altered runs; or, declared with `without` and `refused_at`, the same run under a configuration that takes one part of the model out (docs/adr/0156, D17), which no behaviour of the model so taken explains past the step it names. Such a run takes no altered run and no symbolic read, and the judge refuses it as `formal/declaration` unless the same run is declared holding of the same module, with the same events from outside, under a configuration that gives the part another value and every other constant the same.",
       "properties": {
         "trace": {
           "type": "string",
@@ -110,6 +144,15 @@
           "items": {
             "$ref": "#/definitions/altered"
           }
+        },
+        "without": {
+          "$ref": "#/definitions/name",
+          "description": "The part of the model the configuration takes out: a constant of it, as a models manifest's `parts` names one."
+        },
+        "refused_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The place, from 0, of the step in the run's `steps` that no behaviour of the model without the part explains: the run must be refused there."
         }
       }
     },

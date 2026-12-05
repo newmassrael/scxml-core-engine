@@ -110,7 +110,14 @@ use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
 pub const TRACES_SCHEMA_STATUS: &str = "pre-release";
 
 const TRACE_KEYS: &[&str] = &[
-    "trace", "module", "config", "outside", "symbolic", "altered",
+    "trace",
+    "module",
+    "config",
+    "outside",
+    "symbolic",
+    "altered",
+    "without",
+    "refused_at",
 ];
 const SYMBOLIC_KEYS: &[&str] = &["module", "config"];
 const ALTERED_KEYS: &[&str] = &["step", "kind", "field", "value"];
@@ -170,6 +177,16 @@ pub struct TraceDecl {
     pub symbolic: Option<SymbolicDecl>,
     #[serde(default)]
     pub altered: Vec<Altered>,
+    /// The part of the model, a constant, that `config` takes out, for a run
+    /// declared to be refused without it (docs/adr/0156, D17): the same run is
+    /// declared holding under a configuration that keeps the part in and
+    /// differs in nothing else, so the refusal shows what the part does.
+    #[serde(default)]
+    pub without: Option<String>,
+    /// The place in the run's `steps`, from 0, of the step no behaviour of
+    /// the model without the part `without` explains.
+    #[serde(default)]
+    pub refused_at: Option<usize>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -1044,6 +1061,9 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     }
     problems.extend(super::semantics_problems(dir));
     let mut declared_runs: BTreeSet<PathBuf> = BTreeSet::new();
+    // A recorded run is declared once holding and once more for each part
+    // taken out of its model.
+    let mut declared_recorded: BTreeSet<(PathBuf, Option<&str>)> = BTreeSet::new();
     let mut run_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for decl in &manifest.traces {
         let name = &decl.trace;
@@ -1055,8 +1075,15 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             ));
         }
         let path = beside(dir, name);
-        if !declared_runs.insert(path.clone()) {
+        if !declared_recorded.insert((path.clone(), decl.without.as_deref())) {
             problems.push(format!("{name}: declared twice"));
+        }
+        declared_runs.insert(path.clone());
+        if decl.without.is_some() != decl.refused_at.is_some() {
+            problems.push(format!(
+                "{name}: a run declared to be refused names both the part taken out \
+                 (`without`) and the step it is refused at (`refused_at`), and this names one"
+            ));
         }
         if let Some(parent) = path.parent() {
             run_dirs.insert(parent.to_path_buf());
@@ -1086,17 +1113,27 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
                 continue;
             }
         };
-        let kinds: BTreeSet<&str> = trace.steps.iter().map(Step::kind).collect();
-        let altered_kinds: BTreeSet<&str> = decl
-            .altered
-            .iter()
-            .map(|altered| altered.kind.as_str())
-            .collect();
-        for kind in kinds.difference(&altered_kinds) {
-            problems.push(format!(
-                "{name}: no altered run of a {kind} step, so nothing shows the judge refuses a \
-                 wrong one (docs/adr/0115, D4)"
-            ));
+        if let Some(at) = decl.refused_at {
+            if at >= trace.steps.len() {
+                problems.push(format!(
+                    "{name}: refused_at {at} names no step: the run has {}",
+                    trace.steps.len()
+                ));
+            }
+        }
+        if decl.without.is_none() {
+            let kinds: BTreeSet<&str> = trace.steps.iter().map(Step::kind).collect();
+            let altered_kinds: BTreeSet<&str> = decl
+                .altered
+                .iter()
+                .map(|altered| altered.kind.as_str())
+                .collect();
+            for kind in kinds.difference(&altered_kinds) {
+                problems.push(format!(
+                    "{name}: no altered run of a {kind} step, so nothing shows the judge \
+                     refuses a wrong one (docs/adr/0115, D4)"
+                ));
+            }
         }
         for altered in &decl.altered {
             let unknown = unknown_keys(&altered.other, ALTERED_KEYS);
@@ -1110,6 +1147,22 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             if let Err(problem) = altered_run(&text, altered) {
                 problems.push(format!("{name}: {problem}"));
             }
+        }
+    }
+    let holding: BTreeMap<PathBuf, &TraceDecl> = manifest
+        .traces
+        .iter()
+        .filter(|decl| decl.without.is_none())
+        .map(|decl| (beside(dir, &decl.trace), decl))
+        .collect();
+    for decl in &manifest.traces {
+        if let Some(part) = &decl.without {
+            let held = holding.get(&beside(dir, &decl.trace)).copied();
+            problems.extend(
+                without_problems(dir, decl, part, held)
+                    .into_iter()
+                    .map(|problem| format!("{}: {problem}", decl.trace)),
+            );
         }
     }
     for decl in &manifest.observed {
@@ -1135,6 +1188,82 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
                 ));
             }
         }
+    }
+    problems
+}
+
+/// What is wrong with a recorded run declared to be refused without the part
+/// `part` of its model, each as one line, `holding` the declaration of the
+/// same run that holds, if there is one: a refusal with no holding run beside
+/// it, or beside one of another model, other events from outside or a
+/// configuration that differs in more than the part, shows nothing the part
+/// does (docs/adr/0156, D17); and such a run takes no altered run and no
+/// symbolic module, since it is no behaviour of the model it is judged by.
+fn without_problems(
+    dir: &Path,
+    decl: &TraceDecl,
+    part: &str,
+    holding: Option<&TraceDecl>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !decl.altered.is_empty() {
+        problems.push(format!(
+            "a run declared to be refused without {part} has no altered run: it is refused \
+             where it is declared to be, and an alteration would be judged against a run no \
+             behaviour makes"
+        ));
+    }
+    if decl.symbolic.is_some() {
+        problems.push(format!(
+            "a run declared to be refused without {part} names no symbolic module: it is the \
+             holding run that Apalache reads"
+        ));
+    }
+    let Some(holding) = holding else {
+        problems.push(format!(
+            "it is declared to be refused without {part} and declared holding nowhere, so the \
+             refusal shows nothing the part does (docs/adr/0156, D17)"
+        ));
+        return problems;
+    };
+    if holding.module != decl.module {
+        problems.push(format!(
+            "it holds of {} and is declared to be refused without {part} of {}: a part is \
+             taken out of the model the run holds of",
+            holding.module, decl.module
+        ));
+    }
+    if holding.outside != decl.outside {
+        problems.push(format!(
+            "it is declared to be refused without {part} with other events from outside than \
+             it holds with, so the refusal is not of {part} alone"
+        ));
+    }
+    let constants = |config: &str| {
+        constants_of(&std::fs::read_to_string(beside(dir, config)).unwrap_or_default())
+    };
+    let kept = constants(&holding.config);
+    let taken = constants(&decl.config);
+    match (kept.get(part), taken.get(part)) {
+        (Some(whole), Some(out)) if whole != out => {}
+        _ => problems.push(format!(
+            "{} and {} do not give {part} two values, so {} takes out no part {} keeps in",
+            holding.config, decl.config, decl.config, holding.config
+        )),
+    }
+    let other: BTreeSet<String> = kept
+        .keys()
+        .chain(taken.keys())
+        .filter(|name| name.as_str() != part && kept.get(*name) != taken.get(*name))
+        .cloned()
+        .collect();
+    if !other.is_empty() {
+        problems.push(format!(
+            "{} gives {} other values than {}, so the refusal is not of {part} alone",
+            decl.config,
+            listed(&other),
+            holding.config
+        ));
     }
     problems
 }
@@ -1722,9 +1851,9 @@ fn refused_where_altered(
     }
 }
 
-/// What is wrong with the verdict on an observed run declared to be refused
-/// at the place `at` of its observations, each named by `named`; none where it
-/// is refused there.
+/// What is wrong with the verdict on a run declared to be refused at the place
+/// `at` of its observations or its steps, each named by `named`; none where
+/// it is refused there.
 fn refused_as_declared(
     verdict: Judged,
     at: usize,
@@ -1890,6 +2019,21 @@ fn check_recorded(
     let trace = RunTrace::from_json(&trace_text).map_err(|e| declaration(e.to_string()))?;
     let model = recorded_model(dir, &decl.module).map_err(declaration)?;
     let written = step_values(&model, &trace).map_err(declaration)?;
+    if let (Some(part), Some(at)) = (&decl.without, decl.refused_at) {
+        let (verdict, output, _) =
+            judge_recorded(checkers, decl, &config_text, &trace, &written, Some(at))?;
+        let named = |step: usize| step_named(&trace, step);
+        let wrong = refused_as_declared(verdict, at, &named);
+        let ok = format!("refused at {} without {part}, as declared", named(at));
+        tally.judged(
+            report,
+            &format!("{name} without {part}"),
+            wrong,
+            &ok,
+            &output,
+        );
+        return Ok(());
+    }
     let (verdict, output, judge) =
         judge_recorded(checkers, decl, &config_text, &trace, &written, None)?;
     let mut shown_output = output.clone();
@@ -2410,6 +2554,108 @@ mod tests {
         assert_eq!(carried, "MTrace");
         assert_eq!(extra.len(), 1);
         assert_eq!(config, trace_config(CONFIG));
+    }
+
+    /// The fixture's run declared holding under `M.cfg`, which keeps the part
+    /// `AdditionChecked` in, and refused at steps[1] under `M.wraps.cfg`,
+    /// which takes it out and differs in nothing else.
+    fn without_fixture() -> (Fixture, Value) {
+        let fixture = Fixture::new();
+        let whole = CONFIG.replace(
+            "    MaxOutside = 0\n",
+            "    MaxOutside = 0\n    AdditionChecked = TRUE\n",
+        );
+        fixture.put("M.cfg", &whole);
+        fixture.put("M.wraps.cfg", &whole.replace("= TRUE", "= FALSE"));
+        let mut manifest = fixture.manifest();
+        manifest["traces"]
+            .as_array_mut()
+            .expect("a list")
+            .push(json!({
+                "trace": "traces/M.rust.json", "module": "M", "config": "M.wraps.cfg",
+                "without": "AdditionChecked", "refused_at": 1,
+            }));
+        (fixture, manifest)
+    }
+
+    /// docs/adr/0156, D17. Turns red if a run declared to be refused without a
+    /// part is refused by the declaration, or one may name a step past the
+    /// run, carry altered runs or name one of its two keys alone.
+    #[test]
+    fn a_run_declared_refused_without_a_part_names_a_step_and_is_altered_no_more() {
+        let (fixture, manifest) = without_fixture();
+        assert_eq!(fixture.declared(&manifest), Vec::<String>::new());
+        let mut wrong = manifest.clone();
+        wrong["traces"][1]["refused_at"] = json!(9);
+        one_problem(
+            &fixture.declared(&wrong),
+            "refused_at 9 names no step: the run has 3",
+        );
+        let mut wrong = manifest.clone();
+        wrong["traces"][1]["altered"] =
+            json!([{"step": 1, "kind": "internal", "field": "event", "value": "go"}]);
+        one_problem(
+            &fixture.declared(&wrong),
+            "a run declared to be refused without AdditionChecked has no altered run",
+        );
+        let mut wrong = manifest.clone();
+        wrong["traces"][1]
+            .as_object_mut()
+            .expect("a declaration")
+            .remove("refused_at");
+        one_problem(
+            &fixture.declared(&wrong),
+            "names both the part taken out (`without`) and the step it is refused at",
+        );
+        let mut wrong = manifest;
+        wrong["traces"][1]["symbolic"] = json!({"module": "M", "config": "M.cfg"});
+        let problems = fixture.declared(&wrong);
+        assert!(
+            problems.iter().any(|p| p.contains(
+                "a run declared to be refused without AdditionChecked names no symbolic"
+            )),
+            "{problems:?}"
+        );
+    }
+
+    /// docs/adr/0156, D17. Turns red if a refusal without a part is declared
+    /// with no holding run of the same model beside it, or under a
+    /// configuration that keeps the part in or changes more than it, or twice.
+    #[test]
+    fn a_run_refused_without_a_part_holds_under_a_configuration_that_differs_in_it_alone() {
+        let (fixture, manifest) = without_fixture();
+        let mut alone = manifest.clone();
+        alone["traces"].as_array_mut().expect("a list").remove(0);
+        one_problem(
+            &fixture.declared(&alone),
+            "declared to be refused without AdditionChecked and declared holding nowhere",
+        );
+        let mut kept = manifest.clone();
+        kept["traces"][1]["config"] = json!("M.cfg");
+        one_problem(
+            &fixture.declared(&kept),
+            "M.cfg and M.cfg do not give AdditionChecked two values",
+        );
+        fixture.put(
+            "M.more.cfg",
+            &CONFIG.replace(
+                "    MaxOutside = 0\n",
+                "    MaxOutside = 1\n    AdditionChecked = FALSE\n",
+            ),
+        );
+        let mut more = manifest.clone();
+        more["traces"][1]["config"] = json!("M.more.cfg");
+        one_problem(
+            &fixture.declared(&more),
+            "M.more.cfg gives ['MaxOutside'] other values than M.cfg",
+        );
+        let mut twice = manifest;
+        let refused = twice["traces"][1].clone();
+        twice["traces"]
+            .as_array_mut()
+            .expect("a list")
+            .push(refused);
+        one_problem(&fixture.declared(&twice), "declared twice");
     }
 
     #[test]

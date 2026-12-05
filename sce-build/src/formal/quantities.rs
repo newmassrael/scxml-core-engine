@@ -161,8 +161,9 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
     serde_json::from_str(text).map_err(|e| format!("not a quantities manifest: {e}"))
 }
 
-/// The recorded runs a traces manifest declares of `module`, with the
-/// directory their paths are read from.
+/// The recorded runs a traces manifest declares of `module` to hold, with the
+/// directory their paths are read from: a run declared to be refused without
+/// a part of the model is no behaviour of it, and is not replayed.
 fn runs_of(traces_path: &Path, module: &str) -> Result<(PathBuf, Vec<traces::TraceDecl>), String> {
     let text = std::fs::read_to_string(traces_path)
         .map_err(|e| format!("{} cannot be read: {e}", traces_path.display()))?;
@@ -175,7 +176,7 @@ fn runs_of(traces_path: &Path, module: &str) -> Result<(PathBuf, Vec<traces::Tra
     let runs = manifest
         .traces
         .into_iter()
-        .filter(|decl| decl.module == module)
+        .filter(|decl| decl.module == module && decl.without.is_none())
         .collect();
     Ok((dir, runs))
 }
@@ -1146,6 +1147,27 @@ mod tests {
     /// Turns red if a declaration with a model, a document, a module or a run
     /// missing, a key the judge does not know, or a model it does not declare,
     /// passes.
+    /// Turns red if a run declared to be refused without a part of its model
+    /// is replayed as a run of that model.
+    #[test]
+    fn the_runs_replayed_are_the_runs_that_hold() {
+        let dir = super::super::WorkDir::new("test-quantities").expect("a working directory");
+        let traces = dir.path().join("traces.json");
+        std::fs::write(
+            &traces,
+            r#"{"v": 1, "traces": [
+                {"trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": []},
+                {"trace": "traces/M.rust.json", "module": "M", "config": "M.wraps.cfg",
+                 "without": "AdditionChecked", "refused_at": 1},
+                {"trace": "traces/N.rust.json", "module": "N", "config": "N.cfg", "altered": []}
+            ]}"#,
+        )
+        .expect("written");
+        let (_, runs) = runs_of(&traces, "M").expect("a manifest");
+        let configs: Vec<&str> = runs.iter().map(|decl| decl.config.as_str()).collect();
+        assert_eq!(configs, ["M.cfg"]);
+    }
+
     #[test]
     fn a_declaration_not_as_the_tree_is_refused_with_every_problem() {
         let dir = super::super::WorkDir::new("test-quantities").expect("a working directory");

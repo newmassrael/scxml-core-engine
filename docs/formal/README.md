@@ -500,7 +500,11 @@ the run accepted only where Apalache finds a behaviour that reaches its end (the
 is violated), so the trace module is held to the fragment both tools read. The environment's steps, an event from outside and a
 delayed send that comes due, are not in a run and may come between any two steps. Every kind of step a run holds has an
 altered run, one field given another value, which must be refused at that step: a trace that says too little is
-accepted though the run was wrong.
+accepted though the run was wrong. A run is declared once more for each part taken out of its model (ADR 0156, D17),
+with `without`, the constant that is the part, and `refused_at`, the step it must be refused at, under a configuration
+that gives that constant another value than the holding run's and every other constant the same; such a run takes no
+altered run and no `symbolic`, and one with no holding run beside it is refused as `formal/declaration`, since its
+refusal would show nothing the part does.
 
 A run seen from outside is `traces.json`'s `observed` (ADR 0190): a file of the observed run format
 (`schemas/sce-observed-run.v1.schema.json`, `sce-build/src/observed_run.rs`) that states only what was seen at the
