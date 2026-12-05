@@ -44,6 +44,7 @@
 
 #include "common/SceClock.h"
 #include "core/StatePolicyConcepts.h"
+#include "core/TracePort.h"
 #include "saved/SavedState.h"
 #include "static/StaticExecutionEngine.h"
 
@@ -220,9 +221,22 @@ public:
     ///
     /// `inputs` is what the host holds for each input before the machine starts, which
     /// its first turn samples (docs/adr/0172, D2).
-    Replay(bool routed, const json &inputs) : machine_(hosts_.make()), routed_(routed) {
+    ///
+    /// `port`, when set, is the machine's trace port, set before it starts so the start is
+    /// told too, and each step of the run after it, each step's data with it
+    /// (docs/adr/0156, D17). Only a machine built with its port on has one
+    /// (`SCE_TRACE_PORT=1`), and a traced run is one machine's, so `restore` refuses it.
+    Replay(bool routed, const json &inputs, ::SCE::Core::TracePort port = {})
+        : machine_(hosts_.make()), routed_(routed), traced_(static_cast<bool>(port)) {
         prepare();
         give(inputs);
+        if (traced_) {
+            if constexpr (Machine::HAS_TRACE_PORT) {
+                machine_->setTracePort(std::move(port));
+            } else {
+                ADD_FAILURE() << "a trace port is set only on a machine built with SCE_TRACE_PORT=1";
+            }
+        }
         // A `datamodel="sce-static"` machine has no script session whose
         // failure could refuse its start (docs/adr/0096), so the start answers
         // nothing.
@@ -242,6 +256,7 @@ public:
     /// host gave the first, and the children it resumed are asked for their routers when
     /// the factory arrives.
     void restore() {
+        ASSERT_FALSE(traced_) << "a traced run is one machine's, and a restore puts another in its place";
         const ::SCE::Saved::SavedState saved =
             ::SCE::Saved::SavedState::fromJson(machine_->saveAt(kSavedAtMs).toJson());
         machine_ = hosts_.make();
@@ -360,6 +375,8 @@ private:
     ScenarioHosts<Machine> hosts_;
     std::unique_ptr<Machine> machine_;
     bool routed_;
+    /// Whether the machine was given a trace port.
+    bool traced_;
     /// Shared with the callback the machine holds and with the children's routers.
     std::shared_ptr<json> sent_ = std::make_shared<json>(json::array());
     ChildRouters children_{sent_};
@@ -369,11 +386,14 @@ private:
 /// none, for the machine as started) and what it must hold afterwards. A name no event of
 /// the machine matches is a misspelt step unless the step says it expects the drop
 /// (`"dropped": true`), which is then what is held.
-template <typename Machine> void replay(const std::string &name) {
+///
+/// `port`, when set, is told each step of the run (`Replay`), so a run held to every value
+/// the scenario expects is recorded too (tests/integration/ARunOfAScenarioIsABehaviourOfItsModelTest.cpp).
+template <typename Machine> void replay(const std::string &name, ::SCE::Core::TracePort port = {}) {
     const json scenario = readScenario(name);
     ASSERT_TRUE(scenario.contains("steps")) << name;
     ASSERT_FALSE(scenario["steps"].empty()) << name << ": a scenario with no steps judges nothing";
-    Replay<Machine> machine(scenario.value("router", true), scenario.value("inputs", json::object()));
+    Replay<Machine> machine(scenario.value("router", true), scenario.value("inputs", json::object()), std::move(port));
     int index = 0;
     for (const auto &step : scenario["steps"]) {
         SCOPED_TRACE(name + " step " + std::to_string(index++) + ": " + step.value("note", std::string{}));
