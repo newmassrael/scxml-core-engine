@@ -1302,8 +1302,13 @@ pub const fn rust_runtime_row_atomics(algorithm: QueueAlgorithm) -> (u32, &'stat
 /// queue that selects one by name (`queue/storage-runtime-missing`).
 pub const fn queue_ring_rows_in_runtime(lang: Language) -> bool {
     match lang {
-        Language::Rust | Language::C11 | Language::Go | Language::Kotlin | Language::Python => true,
-        Language::Cpp | Language::Swift => false,
+        Language::Rust
+        | Language::C11
+        | Language::Go
+        | Language::Kotlin
+        | Language::Python
+        | Language::Swift => true,
+        Language::Cpp => false,
     }
 }
 
