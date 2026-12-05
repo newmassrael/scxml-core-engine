@@ -27,7 +27,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sce_build::queue_history::{
-    check, Call, EmptyPops, History, Operation, Outcome, Refusal, Verdict,
+    check, Call, EmptyPops, History, OnFull, Operation, Outcome, Refusal, Verdict,
 };
 use sce_forge_runtime::queue::allocator::{Progress, SegmentAllocator};
 use sce_forge_runtime::queue::hazard::HazardDomain;
@@ -577,6 +577,9 @@ fn verdict_under(refusal: Refusal, capacity: usize, participants: Vec<Vec<Operat
     check(&History {
         capacity,
         refusal,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants,
     })
@@ -805,6 +808,9 @@ fn record_spsc_run<const N: usize>() -> History {
     History {
         capacity: N,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants: vec![pushes, pops],
     }
@@ -961,6 +967,9 @@ fn record_scq_run<const N: usize, const R: usize>(
     History {
         capacity: N,
         refusal: Refusal::WhileSlotsAreHeld,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants,
     }
@@ -1167,6 +1176,9 @@ fn record_intrusive_run<const MANY_CONSUMERS: bool>(
     History {
         capacity: total as usize,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::WhileAPushIsInFlight,
         participants,
     }
@@ -1291,6 +1303,9 @@ fn record_segmented_run<'q>(
     History {
         capacity: total as usize,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants,
     }

@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use sce_build::queue_history::{
-    check, Call, EmptyPops, History, Operation, Outcome, Refusal, Verdict, HISTORY_FORMAT_VERSION,
+    check, Call, EmptyPops, History, OnFull, Operation, Outcome, Refusal, Verdict,
+    HISTORY_FORMAT_VERSION,
 };
 
 fn repo_root() -> PathBuf {
@@ -193,6 +194,9 @@ fn a_written_history_reads_back_the_same() {
     let history = History {
         capacity: 3,
         refusal: Refusal::WhileSlotsAreHeld,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::WhileAPushIsInFlight,
         participants: vec![
             vec![
@@ -254,7 +258,7 @@ fn the_reader_refuses_what_is_not_the_form() {
     assert!(refused(&document(
         r#"{"call":"push","value":1,"outcome":"popped","invoked":1,"returned":2}"#
     ))
-    .contains("a push is pushed or full"));
+    .contains("a push is pushed, full, dropped, evicted or closed"));
     assert!(refused(&document(
         r#"{"call":"pop","outcome":"popped","invoked":1,"returned":2}"#
     ))
@@ -266,7 +270,7 @@ fn the_reader_refuses_what_is_not_the_form() {
     assert!(refused(&document(
         r#"{"call":"pop","value":1,"outcome":"pushed","invoked":1,"returned":2}"#
     ))
-    .contains("a pop is popped or empty"));
+    .contains("a pop is popped, empty or closed"));
     assert!(
         refused(&document(
             r#"{"call":"push","value":-1,"outcome":"pushed","invoked":1,"returned":2}"#
@@ -283,6 +287,9 @@ fn the_checker_judges_a_hand_built_history_as_before() {
     let ok = History {
         capacity: 1,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants: vec![vec![
             op(Call::Push(1), Outcome::Pushed, 1, 2),
@@ -293,6 +300,9 @@ fn the_checker_judges_a_hand_built_history_as_before() {
     let lost = History {
         capacity: 1,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants: vec![vec![
             op(Call::Push(1), Outcome::Pushed, 1, 2),
@@ -310,6 +320,9 @@ fn an_empty_pop_a_push_in_flight_explains_is_excused_only_when_the_history_says_
     let observed = |empty_pops| History {
         capacity: 4,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops,
         participants: vec![
             // Stalled between its two steps: still in flight when the others ran.
@@ -337,6 +350,9 @@ fn an_empty_pop_a_push_in_flight_explains_is_excused_only_when_the_history_says_
     let nothing_in_flight = History {
         capacity: 4,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::WhileAPushIsInFlight,
         participants: vec![vec![
             op(Call::Push(1), Outcome::Pushed, 1, 2),
@@ -388,6 +404,9 @@ fn pops_that_return_in_order_fix_the_order_of_overlapping_pushes() {
     let history = History {
         capacity: 2 * PER_PRODUCER as usize,
         refusal: Refusal::AtCapacity,
+        on_full: OnFull::Refuse,
+        closable: false,
+        drained: None,
         empty_pops: EmptyPops::Exact,
         participants: vec![a, b, pops],
     };
@@ -400,4 +419,319 @@ fn pops_that_return_in_order_fix_the_order_of_overlapping_pushes() {
     pops[10].outcome = Outcome::Popped(14);
     pops[14].outcome = Outcome::Popped(10);
     assert!(matches!(check(&swapped), Verdict::NotLinearizable { .. }));
+}
+
+/// A history of a queue under `on_full`, closable or not, with no drain.
+fn under(
+    on_full: OnFull,
+    closable: bool,
+    capacity: usize,
+    participants: Vec<Vec<Operation>>,
+) -> History {
+    History {
+        capacity,
+        refusal: Refusal::AtCapacity,
+        on_full,
+        closable,
+        drained: None,
+        empty_pops: EmptyPops::Exact,
+        participants,
+    }
+}
+
+fn refused_by_the_search(history: &History) -> bool {
+    matches!(check(history), Verdict::NotLinearizable { .. })
+}
+
+/// ADR 0157 D1's table, run in one participant: an evicting push hands back the
+/// oldest and counts it, a dropping push hands back its own value and counts it,
+/// a close is answered by every later push, and a pop tells empty from closed.
+#[test]
+fn each_policy_and_a_close_are_judged_by_the_table() {
+    let evicting = under(
+        OnFull::EvictOldest,
+        true,
+        2,
+        vec![vec![
+            op(Call::Push(1), Outcome::Pushed, 1, 2),
+            op(Call::Push(2), Outcome::Pushed, 3, 4),
+            op(Call::Push(3), Outcome::Evicted(1), 5, 6),
+            op(Call::Lost, Outcome::Lost(1), 7, 8),
+            op(Call::Close, Outcome::Done, 9, 10),
+            op(Call::Push(4), Outcome::Closed, 11, 12),
+            op(Call::Pop, Outcome::Popped(2), 13, 14),
+            op(Call::Pop, Outcome::Popped(3), 15, 16),
+            op(Call::Pop, Outcome::Closed, 17, 18),
+            op(Call::Close, Outcome::Done, 19, 20),
+        ]],
+    );
+    assert_eq!(check(&evicting), Verdict::Linearizable);
+
+    let dropping = under(
+        OnFull::DropNewest,
+        false,
+        1,
+        vec![vec![
+            op(Call::Push(1), Outcome::Pushed, 1, 2),
+            op(Call::Push(2), Outcome::Dropped, 3, 4),
+            op(Call::Push(3), Outcome::Dropped, 5, 6),
+            op(Call::Lost, Outcome::Lost(2), 7, 8),
+            op(Call::Pop, Outcome::Popped(1), 9, 10),
+            op(Call::Pop, Outcome::Empty, 11, 12),
+        ]],
+    );
+    assert_eq!(check(&dropping), Verdict::Linearizable);
+
+    // A drop below the capacity is no drop of an exact queue.
+    let early_drop = under(
+        OnFull::DropNewest,
+        false,
+        2,
+        vec![vec![
+            op(Call::Push(1), Outcome::Pushed, 1, 2),
+            op(Call::Push(2), Outcome::Dropped, 3, 4),
+        ]],
+    );
+    assert!(refused_by_the_search(&early_drop));
+}
+
+/// An outcome the queue's type has no arm for is not judged at all: the history
+/// cannot have come from a run of that queue (ADR 0157 D1, "The outcome type is
+/// the policy's").
+#[test]
+fn an_outcome_the_queues_type_has_no_arm_for_is_malformed() {
+    let one = |call, outcome| vec![vec![op(call, outcome, 1, 2)]];
+    let cases = [
+        under(
+            OnFull::Refuse,
+            false,
+            1,
+            one(Call::Push(1), Outcome::Dropped),
+        ),
+        under(
+            OnFull::Refuse,
+            false,
+            1,
+            one(Call::Push(1), Outcome::Evicted(0)),
+        ),
+        under(
+            OnFull::EvictOldest,
+            false,
+            1,
+            one(Call::Push(1), Outcome::Full),
+        ),
+        under(
+            OnFull::DropNewest,
+            false,
+            1,
+            one(Call::Push(1), Outcome::Evicted(0)),
+        ),
+        under(
+            OnFull::Refuse,
+            false,
+            1,
+            one(Call::Push(1), Outcome::Closed),
+        ),
+        under(OnFull::Refuse, false, 1, one(Call::Pop, Outcome::Closed)),
+        under(OnFull::Refuse, false, 1, one(Call::Close, Outcome::Done)),
+        under(OnFull::Refuse, true, 1, one(Call::Lost, Outcome::Lost(0))),
+        under(
+            OnFull::DropNewest,
+            true,
+            1,
+            one(Call::Close, Outcome::Empty),
+        ),
+    ];
+    for history in &cases {
+        assert!(
+            matches!(check(history), Verdict::Malformed(_)),
+            "{:?} under {:?}, closable {}",
+            history.participants[0][0],
+            history.on_full,
+            history.closable
+        );
+    }
+}
+
+/// Conservation: every element pushed ends with exactly one owner. A value that
+/// two parties received is a violation, whichever two they are.
+#[test]
+fn an_element_two_parties_received_is_refused() {
+    // Popped twice.
+    assert!(refused_by_the_search(&under(
+        OnFull::EvictOldest,
+        false,
+        2,
+        vec![
+            vec![op(Call::Push(1), Outcome::Pushed, 1, 2)],
+            vec![op(Call::Pop, Outcome::Popped(1), 3, 6)],
+            vec![op(Call::Pop, Outcome::Popped(1), 4, 7)],
+        ],
+    )));
+    // Popped, and handed back by an eviction.
+    assert!(refused_by_the_search(&under(
+        OnFull::EvictOldest,
+        false,
+        1,
+        vec![
+            vec![
+                op(Call::Push(1), Outcome::Pushed, 1, 2),
+                op(Call::Push(2), Outcome::Evicted(1), 3, 6),
+            ],
+            vec![op(Call::Pop, Outcome::Popped(1), 4, 7)],
+        ],
+    )));
+    // Handed back by an eviction that the sequence could not have made: the
+    // oldest is 1, not 2.
+    assert!(refused_by_the_search(&under(
+        OnFull::EvictOldest,
+        false,
+        2,
+        vec![vec![
+            op(Call::Push(1), Outcome::Pushed, 1, 2),
+            op(Call::Push(2), Outcome::Pushed, 3, 4),
+            op(Call::Push(3), Outcome::Evicted(2), 5, 6),
+        ]],
+    )));
+    // Popped, and drained at the end.
+    let mut drained_and_popped = under(
+        OnFull::Refuse,
+        false,
+        2,
+        vec![vec![
+            op(Call::Push(1), Outcome::Pushed, 1, 2),
+            op(Call::Push(2), Outcome::Pushed, 3, 4),
+            op(Call::Pop, Outcome::Popped(1), 5, 6),
+        ]],
+    );
+    drained_and_popped.drained = Some(vec![1, 2]);
+    assert!(refused_by_the_search(&drained_and_popped));
+    // The drain that hands back what is left is judged so.
+    drained_and_popped.drained = Some(vec![2]);
+    assert_eq!(check(&drained_and_popped), Verdict::Linearizable);
+}
+
+/// The five histories ADR 0157 D5 item 1 names, each a violation.
+#[test]
+fn the_histories_a_close_an_eviction_and_the_loss_count_must_not_explain() {
+    // A pop that answered closed, followed by a pop that delivered.
+    assert!(refused_by_the_search(&under(
+        OnFull::Refuse,
+        true,
+        2,
+        vec![
+            vec![
+                op(Call::Push(1), Outcome::Pushed, 1, 2),
+                op(Call::Close, Outcome::Done, 3, 4),
+            ],
+            vec![
+                op(Call::Pop, Outcome::Closed, 5, 6),
+                op(Call::Pop, Outcome::Popped(1), 7, 8),
+            ],
+        ],
+    )));
+    // A push answered pushed that began after a close returned.
+    assert!(refused_by_the_search(&under(
+        OnFull::Refuse,
+        true,
+        2,
+        vec![
+            vec![op(Call::Close, Outcome::Done, 1, 2)],
+            vec![op(Call::Push(1), Outcome::Pushed, 3, 4)],
+        ],
+    )));
+    // The first draft's window: a pop answers empty while an evicting push at
+    // a capacity of one is in flight. Neither order of the two explains it.
+    assert!(refused_by_the_search(&under(
+        OnFull::EvictOldest,
+        false,
+        1,
+        vec![
+            vec![
+                op(Call::Push(1), Outcome::Pushed, 1, 2),
+                op(Call::Push(2), Outcome::Evicted(1), 3, 8),
+            ],
+            vec![op(Call::Pop, Outcome::Empty, 4, 5)],
+        ],
+    )));
+    // A read of the loss count that misses an eviction returned before it began.
+    assert!(refused_by_the_search(&under(
+        OnFull::EvictOldest,
+        false,
+        1,
+        vec![
+            vec![
+                op(Call::Push(1), Outcome::Pushed, 1, 2),
+                op(Call::Push(2), Outcome::Evicted(1), 3, 4),
+            ],
+            vec![op(Call::Lost, Outcome::Lost(0), 5, 6)],
+        ],
+    )));
+    // A read of the loss count that counts a drop whose push began after it
+    // returned.
+    assert!(refused_by_the_search(&under(
+        OnFull::DropNewest,
+        false,
+        1,
+        vec![
+            vec![
+                op(Call::Push(1), Outcome::Pushed, 1, 2),
+                op(Call::Push(2), Outcome::Dropped, 7, 8),
+            ],
+            vec![op(Call::Lost, Outcome::Lost(1), 3, 4)],
+        ],
+    )));
+}
+
+/// What the writer writes of the new operations and outcomes, the reader reads
+/// back, and an eviction carries the element it handed back.
+#[test]
+fn a_history_of_an_evicting_closable_queue_reads_back_the_same() {
+    let mut history = under(
+        OnFull::EvictOldest,
+        true,
+        1,
+        vec![
+            vec![
+                op(Call::Push(5), Outcome::Pushed, 1, 2),
+                op(Call::Push(6), Outcome::Evicted(5), 3, 4),
+                op(Call::Close, Outcome::Done, 5, 6),
+                op(Call::Push(7), Outcome::Closed, 7, 8),
+            ],
+            vec![
+                op(Call::Lost, Outcome::Lost(1), 9, 10),
+                op(Call::Pop, Outcome::Popped(6), 11, 12),
+                op(Call::Pop, Outcome::Closed, 13, 14),
+            ],
+        ],
+    );
+    history.drained = Some(vec![]);
+    let written = history.to_json();
+    assert!(written.contains("\"evicted\": 5"), "{written}");
+    let read = History::from_json(&written).expect("the writer's output reads");
+    assert_eq!(read.to_json(), written);
+    assert_eq!(read.on_full, OnFull::EvictOldest);
+    assert!(read.closable);
+    assert_eq!(read.drained, Some(vec![]));
+    assert_eq!(read.participants[0][1].outcome, Outcome::Evicted(5));
+    assert_eq!(check(&read), Verdict::Linearizable);
+
+    // An eviction without the element it evicted, and an element named by an
+    // outcome that is not an eviction, are not operations.
+    assert!(refused(&document(
+        r#"{"call":"push","value":1,"outcome":"evicted","invoked":1,"returned":2}"#
+    ))
+    .contains("an eviction names the element it evicted"));
+    assert!(refused(&document(
+        r#"{"call":"push","value":1,"outcome":"pushed","evicted":0,"invoked":1,"returned":2}"#
+    ))
+    .contains("only an eviction names the element it evicted"));
+    assert!(refused(&document(
+        r#"{"call":"lost","outcome":"lost","invoked":1,"returned":2}"#
+    ))
+    .contains("a read of the loss count names the count it read"));
+    assert!(refused(&document(
+        r#"{"call":"close","outcome":"empty","invoked":1,"returned":2}"#
+    ))
+    .contains("a close is done"));
 }
