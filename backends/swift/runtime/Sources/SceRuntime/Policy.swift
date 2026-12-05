@@ -365,6 +365,25 @@ public protocol StatePolicy: AnyObject {
     /// child that has ended answers nothing, and a child's own children count through
     /// the child's own answer.
     func nextChildDeadline() -> Duration?
+
+    /// Whether a run trace says the data of `event`: an event whose data the document's model
+    /// gives a type (an event of a `sce-static` document whose schema declares fields). The trace
+    /// port says the data its delivery carried of such an event, and `null` of every other
+    /// (docs/adr/0156, D17).
+    func tracesEventData(_ event: Event) -> Bool
+
+    /// The machine's variables as a run trace says them once a step is over: the JSON object of
+    /// each `<data>` by its id with its value in the form a saved state writes it, for a machine
+    /// whose state a saved state holds; nil for a machine that writes no saved form of its
+    /// variables (docs/adr/0156, D17). Asked once each step is over, of a machine whose trace port
+    /// is set.
+    func traceDatamodel() -> String?
+
+    /// From now on, tells `tell` each act the machine hands its host, by the act's name with the
+    /// JSON object of its arguments in the saved form, or nil for an act of no argument; nil tells
+    /// none, and the host is called as it was (docs/adr/0156, D17). Asked by `Engine.setTracePort`
+    /// and `Engine.clearTracePort`.
+    func tellTraceCalls(_ tell: ((String, String?) -> Void)?)
 }
 
 extension StatePolicy {
@@ -419,6 +438,12 @@ extension StatePolicy {
     public func isInvocationRunning(_ invokeID: String) -> Bool { false }
 
     public func nextChildDeadline() -> Duration? { nil }
+
+    public func tracesEventData(_ event: Event) -> Bool { false }
+
+    public func traceDatamodel() -> String? { nil }
+
+    public func tellTraceCalls(_ tell: ((String, String?) -> Void)?) {}
 }
 
 /// A policy as `Microstep.swift`'s procedures read the document: its static tables,

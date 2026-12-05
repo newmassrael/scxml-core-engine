@@ -226,6 +226,10 @@ public struct {{ machine_name }}Transition: Hashable, Sendable {
 // ======================================================================
 
 {{ native_actions_defs }}
+{% if native_actions_trace_calls %}
+
+{{ native_actions_trace_calls }}
+{% endif %}
 {% endif %}
 // ======================================================================
 // Policy
@@ -299,8 +303,10 @@ public final class {{ machine_name }}Policy: InvocablePolicy {
     /// W3C SCXML G.7: the host every `<sce:action>` of this document calls directly
     /// (`actions.<op>(...)`) in place of a script engine. Given at construction, since
     /// the initial state's `<onentry>` can already perform an act: a host installed
-    /// afterwards would arrive one act too late.
-    private let actions: any {{ native_actions_interface }}
+    /// afterwards would arrive one act too late. While a trace port is set, the host the machine
+    /// calls in its place tells each act to the step that makes it and hands it on
+    /// (docs/adr/0156, D17).
+    private {{ "var" if native_actions_trace_calls else "let" }} actions: any {{ native_actions_interface }}
 {% endif %}
 {% if turn_sample %}
 {% if turn_sample.reads_instant %}
@@ -719,6 +725,29 @@ public final class {{ machine_name }}Policy: InvocablePolicy {
     public func nullEvent() -> {{ machine_name }}Event {
         .null
     }
+{% if native_actions_trace_calls %}
+
+    /// docs/adr/0156, D17: with the trace port set, the machine calls a host that tells `tell`
+    /// each act and hands it on, in place of its own.
+    public func tellTraceCalls(_ tell: ((String, String?) -> Void)?) {
+        actions = Traced{{ native_actions_interface }}.told(actions, tell)
+    }
+{% endif %}
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if traced_data.any %}
+
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: {{ machine_name }}Event) -> Bool {
+        switch event {
+        case {% for event_name in trace_data_events if event_name in model.events %}.{{ event_name | to_event_variant }}{{ ", " if not loop.last }}{% endfor %}:
+            return true
+        default:
+            return false
+        }
+    }
+{% endif %}
 
 {% if model.has_parallel_states or model.uses_in_predicate %}
     /// The active state configuration (W3C SCXML 3.4).
