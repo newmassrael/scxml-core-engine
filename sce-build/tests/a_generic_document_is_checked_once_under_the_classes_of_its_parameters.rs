@@ -5,7 +5,8 @@
 //! (docs/adr/0166, D4, step 3 of its order of work): every rule of the
 //! language that admits a type by a condition is met at a parameter only where
 //! its declared classes entail the condition (`check_once::RULES`), an
-//! operation on a value of a parameter only where a class grants it, and a
+//! operation on a value of a parameter only where a class grants it, a
+//! literal written as a value of it only where a numeric class holds, and a
 //! parameter of a numeric class is judged at each member of its class, several
 //! at each combination of their members. What an import passes a generic is
 //! held to its parameters' classes, `min`s and signatures.
@@ -22,7 +23,7 @@ mod common;
 use std::path::Path;
 
 use common::generic_documents::{
-    algorithm, codec, importer_of, parse, schema, union, write_record_and_codec, LABEL,
+    algorithm, codec, importer_of, parse, schema, union, write_record_and_codec, KIND, LABEL,
 };
 use sce_build::forge::check_once::{check_imports, rule, Site};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
@@ -361,6 +362,212 @@ fn an_operation_no_class_of_the_parameter_grants_is_refused() {
     );
     // The same comparison is accepted where key holds.
     parse(&compare(r#" of="key""#, "a === b"));
+}
+
+// ── A literal of a parameter's type ─────────────────────────────────────────
+
+/// The rule a literal written as a value of `$T` is refused by.
+const LITERAL: &str = "a literal of `$T`";
+
+/// An algorithm of `$T` of `classes` whose signature takes `a` of `$T` and
+/// returns `returned`, and whose body is `body`.
+fn of_t(classes: &str, returned: &str, body: &str) -> String {
+    algorithm(
+        &format!(r#"  <sce:type-param name="T" of="{classes}"/>"#),
+        &format!(
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:return type="{returned}"/>"#
+        ),
+        body,
+    )
+}
+
+#[test]
+fn a_literal_where_a_value_of_a_parameter_of_no_numeric_class_stands_is_refused() {
+    // A local's init.
+    refused_operation(
+        &of_t(
+            "scalar",
+            "bool",
+            r#"    <sce:var name="y" type="$T" init="0"/>
+    <sce:return expr="true"/>"#,
+        ),
+        LITERAL,
+        "T",
+    );
+    // An assign.
+    refused_operation(
+        &of_t(
+            "scalar",
+            "bool",
+            r#"    <sce:var name="y" type="$T" init="a"/>
+    <sce:assign target="y" expr="0"/>
+    <sce:return expr="true"/>"#,
+        ),
+        LITERAL,
+        "T",
+    );
+    // A return, where a parameter's value would be accepted.
+    refused_operation(
+        &of_t("fixed", "$T", r#"    <sce:return expr="0"/>"#),
+        LITERAL,
+        "T",
+    );
+    // An operand compared with a value: key grants the comparison, and no
+    // class but a numeric one the literal.
+    refused_operation(
+        &of_t("key", "bool", r#"    <sce:return expr="a === 0"/>"#),
+        LITERAL,
+        "T",
+    );
+    // An element appended to a list of $T, the buffer the algorithm returns.
+    refused_operation(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="scalar wire"/>"#,
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:return type="list&lt;$T&gt;" returns-max-size="4"/>"#,
+            r#"    <sce:var name="out" type="list&lt;$T&gt;" capacity="4"/>
+    <sce:append target="out" expr="a"/>
+    <sce:append target="out" expr="0"/>
+    <sce:return expr="out"/>"#,
+        ),
+        LITERAL,
+        "T",
+    );
+    // A key put into a map keyed by $T.
+    refused_operation(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>"#,
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:var name="seen" type="map&lt;$T, uint8&gt;[4]"/>
+    <sce:var name="stored" type="enum:PutOutcome" init="PutOutcome.inserted"/>
+    <sce:put target="seen" key="0" expr="1" outcome="stored"/>
+    <sce:return expr="true"/>"#,
+        ),
+        LITERAL,
+        "T",
+    );
+    // An argument for a parameter of $T of an algorithm parameter.
+    refused_operation(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>
+  <sce:algorithm-param name="before">
+    <sce:signature>
+      <sce:param name="x" type="$T"/>
+      <sce:param name="y" type="$T"/>
+      <sce:return type="bool"/>
+    </sce:signature>
+  </sce:algorithm-param>"#,
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="before(a, 0)"/>"#,
+        ),
+        LITERAL,
+        "T",
+    );
+    // A numeric parameter's literal is judged at each member instead: one
+    // every member holds is accepted in a local and beside a value.
+    parse(&algorithm(
+        r#"  <sce:type-param name="W" of="unsigned"/>"#,
+        r#"    <sce:param name="x" type="$W"/>
+    <sce:return type="bool"/>"#,
+        r#"    <sce:var name="y" type="$W" init="0"/>
+    <sce:if cond="x === y">
+      <sce:return expr="true"/>
+    </sce:if>
+    <sce:return expr="x === 0"/>"#,
+    ));
+}
+
+/// A generic algorithm of `$T` of `key entry` whose body is `body`, and
+/// which imports, from beside it, the record `Entry` and the algorithm
+/// `same` at `$T`, the union `Choice` at `record:Entry` and the enum
+/// `Kind` its tag is of.
+fn importer_of_t(dir: &Path, body: &str) -> ParsedForge {
+    write_record_and_codec(dir, "entry", "cbor");
+    std::fs::write(dir.join("kind.scxml"), KIND).expect("write the enum");
+    std::fs::write(dir.join("choice.scxml"), union("record")).expect("write the union");
+    std::fs::write(
+        dir.join("same.scxml"),
+        algorithm(
+            r#"  <sce:type-param name="K" of="key"/>"#,
+            r#"    <sce:param name="a" type="$K"/>
+    <sce:param name="b" type="$K"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="a === b"/>"#,
+        ),
+    )
+    .expect("write the algorithm");
+    parse(&algorithm(
+        r#"  <sce:type-param name="T" of="key entry"/>
+  <sce:import kind="enum" src="kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="$T"/>
+  </sce:import>
+  <sce:import kind="union" src="choice.scxml" as="Choice">
+    <sce:type-arg name="R" type="record:Entry"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="same.scxml" as="same">
+    <sce:type-arg name="K" type="$T"/>
+  </sce:import>"#,
+        r#"    <sce:param name="x" type="$T"/>
+    <sce:return type="bool"/>"#,
+        body,
+    ))
+}
+
+#[test]
+fn a_literal_at_a_place_an_import_types_is_refused_where_the_imports_are_read() {
+    let dir = tempdir().expect("tempdir");
+    // Values of $T moved into the imported algorithm and the record, and
+    // compared there and here, are accepted.
+    let moved = importer_of_t(
+        dir.path(),
+        r#"    <sce:var name="r" type="record:Entry">
+      <sce:set name="element" expr="x"/>
+    </sce:var>
+    <sce:if cond="r.element === x">
+      <sce:return expr="same(x, x)"/>
+    </sce:if>
+    <sce:return expr="false"/>"#,
+    );
+    check_imports(&moved, dir.path(), "probe.scxml").expect("the moves are accepted");
+    for body in [
+        // An argument for a parameter the import gives $T.
+        r#"    <sce:return expr="same(x, 0)"/>"#,
+        // A field of a record the import gives $T, written by a literal.
+        r#"    <sce:var name="r" type="record:Entry">
+      <sce:set name="element" expr="0"/>
+    </sce:var>
+    <sce:return expr="true"/>"#,
+        // The same field of the union's case its tag names.
+        r#"    <sce:var name="c" type="union:Choice">
+      <sce:set name="kind" expr="Kind.full"/>
+      <sce:set name="element" expr="0"/>
+    </sce:var>
+    <sce:return expr="true"/>"#,
+        // An operand compared with the field read.
+        r#"    <sce:var name="r" type="record:Entry">
+      <sce:set name="element" expr="x"/>
+    </sce:var>
+    <sce:return expr="r.element === 0"/>"#,
+    ] {
+        // The reader cannot tell the place's type, so it accepts the body.
+        let importer = importer_of_t(dir.path(), body);
+        let err = check_imports(&importer, dir.path(), "probe.scxml").expect_err(body);
+        assert!(
+            matches!(code_of(&err), DiagnosticCode::TypeParamClassNotHeld),
+            "{}: {err}",
+            code_of(&err).as_str()
+        );
+        assert_eq!(
+            class_not_held(&err),
+            (LITERAL.to_string(), "T".to_string()),
+            "{body}"
+        );
+    }
 }
 
 // ── Numeric classes, at each member ─────────────────────────────────────────

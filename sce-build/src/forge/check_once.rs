@@ -16,7 +16,10 @@
 //!   does not list states no condition.
 //! - Operations. A value of a parameter's type is moved, compared where
 //!   `key` holds and computed on where a numeric class holds; any other
-//!   operation on it is one no class grants ([`grants`]).
+//!   operation on it is one no class grants ([`grants`]). A literal written
+//!   where a value of the parameter's type stands is a constant of the type,
+//!   which only a numeric class grants. An operation reached through a place
+//!   an import types is judged where the imports are read ([`Residual`]).
 //! - Numeric classes. A parameter of `integer`, `unsigned`, `signed` or `float`
 //!   is judged at each member of its class, and several such parameters at
 //!   each combination of their members: the document with each written as
@@ -33,13 +36,15 @@
 //! that is the importer's own parameter meets there.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::error::{
     ForgeError, ImportError, Located, RelatedRole, RelatedSite, SourceLocation, ValidationError,
 };
-use crate::forge::expr::{parse_to_ast, BinOp, Expected, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{
+    argument_ranges, parse_to_ast, BinOp, Expected, ExprKind, TypedExpr, UnaryOp,
+};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::generator::AlgorithmTypes;
 use crate::forge::import_source::ImportSource;
@@ -267,19 +272,24 @@ pub(crate) enum Operation {
     Width,
     /// `_x.types.$W.min` and `.max`.
     Extremes,
+    /// A literal written where a value of the parameter's type stands: a
+    /// constant of the type, which a numeric class grants, each member then
+    /// judged against the literal.
+    Literal,
     /// Anything else: a field read, an index, a condition, an argument of a
     /// builtin.
     Ungranted,
 }
 
 impl Operation {
-    /// The class that grants the operation, as a refusal names it; `None`
-    /// where none does.
-    fn granted_by(self) -> Option<TypeClass> {
+    /// The classes any one of which grants the operation, as a refusal names
+    /// them; none where no class does.
+    fn granted_by(self) -> &'static [TypeClass] {
         match self {
-            Self::Equality => Some(TypeClass::Key),
-            Self::Arithmetic | Self::Width | Self::Extremes => Some(TypeClass::Integer),
-            Self::Ungranted => None,
+            Self::Equality => &[TypeClass::Key],
+            Self::Arithmetic | Self::Width | Self::Extremes => &[TypeClass::Integer],
+            Self::Literal => &[TypeClass::Integer, TypeClass::Float],
+            Self::Ungranted => &[],
         }
     }
 }
@@ -307,8 +317,128 @@ pub(crate) struct Reached<'a, 'input> {
     /// The operation, as a refusal names it.
     pub(crate) what: String,
     pub(crate) operation: Operation,
-    /// The type parameter whose value it reaches.
-    pub(crate) parameter: String,
+    /// The value it reaches.
+    pub(crate) value: Value,
+}
+
+/// What a walk reaches as a value of a type parameter ([`Reached`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Value {
+    /// A value of the document's own type parameter, by name.
+    Param(String),
+    /// A value at a place whose type an import writes: whether it is a value
+    /// of a type parameter is known only where the import is read
+    /// ([`imported_parameter`]).
+    Imported(ImportedValue),
+}
+
+/// A value at a place an import types, as [`Value::Imported`] holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImportedValue {
+    pub(crate) place: ImportedPlace,
+    /// Whether a place of `optional<$T>` holds a value of `$T` too: a
+    /// literal other than `null` written there is a constant of `$T`, and
+    /// an operation reaches a value of `$T` only at a place of `$T` whole.
+    pub(crate) optional: bool,
+}
+
+/// A place of an algorithm's body whose type an import of the algorithm
+/// writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ImportedPlace {
+    /// The parameter at `index` of the algorithm imported as `alias`.
+    Argument { alias: String, index: usize },
+    /// The return of the algorithm imported as `alias`.
+    Returned { alias: String },
+    /// The field `field` of a value of `owner`, an imported record or
+    /// union. `written` are the fields the same `<sce:var>` sets, each by
+    /// name with its expression: the one that sets a union's tag names its
+    /// case.
+    Field {
+        owner: WrittenType,
+        field: String,
+        written: Vec<(String, String)>,
+    },
+}
+
+/// The type of a place an expression is written at, as far as a value of a
+/// type parameter goes ([`Scope::type_of`]).
+enum Typed<'t> {
+    /// A type the document writes itself.
+    Known(&'t WrittenType),
+    /// A type an import writes.
+    Imported(ImportedPlace),
+}
+
+/// An operation the check once reached through a place an import types,
+/// judged where the importer's imports are read ([`check_imports`]). The
+/// parse keeps each with the document's parameters
+/// ([`Parameters::residual`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Residual {
+    line: Option<u32>,
+    col: Option<u32>,
+    /// Where it is written, as a refusal names it.
+    place: String,
+    what: String,
+    operation: Operation,
+    value: ImportedValue,
+}
+
+/// A literal, as a place of a type parameter's type takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Literal {
+    /// `null`: the absent value of an optional, and no value of a type
+    /// parameter's but where the place is the parameter whole.
+    Null,
+    /// Any other literal: a constant of the type of the place it stands at.
+    Constant,
+}
+
+/// The literal `tree` is, if it is one: a number, a text, a byte string, a
+/// bool or `null`, a sign before a constant, and a conditional either of
+/// whose branches is one, a constant before `null`.
+fn literal_of(tree: &TypedExpr) -> Option<Literal> {
+    match &tree.kind {
+        ExprKind::NumberLit(_)
+        | ExprKind::StringLit { .. }
+        | ExprKind::BytesLit { .. }
+        | ExprKind::BoolLit(_) => Some(Literal::Constant),
+        ExprKind::NullLit => Some(Literal::Null),
+        ExprKind::Unary {
+            op: UnaryOp::Neg | UnaryOp::Pos,
+            operand,
+        } => literal_of(operand).filter(|literal| *literal == Literal::Constant),
+        ExprKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        } => match (literal_of(consequent), literal_of(alternate)) {
+            (Some(Literal::Constant), _) | (_, Some(Literal::Constant)) => Some(Literal::Constant),
+            (Some(Literal::Null), _) | (_, Some(Literal::Null)) => Some(Literal::Null),
+            (None, None) => None,
+        },
+        _ => None,
+    }
+}
+
+/// The type parameter a value of `ty` is, at its top: `$T`, and, where
+/// `optional` holds, `optional<$T>`.
+fn param_of(ty: &WrittenType, optional: bool) -> Option<&str> {
+    match ty {
+        TypeOf::Param { name } => Some(name.as_str()),
+        TypeOf::Optional { elem } if optional => match elem.as_ref() {
+            TypeOf::Param { name } => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Where `text`, an attribute's, is written on `node`, as a refusal names
+/// it.
+fn place_of(node: &roxmltree::Node, text: &str) -> String {
+    format!("<{}> \"{}\"", node.tag_name().name(), text.trim())
 }
 
 /// Whether the classes `held` grant `operation` (docs/adr/0166, D2): equality
@@ -317,7 +447,7 @@ fn grants(operation: Operation, held: &BTreeSet<TypeClass>) -> bool {
     let numeric = held.contains(&TypeClass::Integer) || held.contains(&TypeClass::Float);
     match operation {
         Operation::Equality => held.contains(&TypeClass::Key) || numeric,
-        Operation::Arithmetic | Operation::Width => numeric,
+        Operation::Arithmetic | Operation::Width | Operation::Literal => numeric,
         Operation::Extremes => held.contains(&TypeClass::Integer),
         Operation::Ungranted => false,
     }
@@ -723,16 +853,18 @@ fn land(
 /// `kind`, declaring `parameters` (docs/adr/0166, D4): its positions, its
 /// lesser counts, its revisions, the operations of an algorithm's body, and
 /// the whole judgement at each member of a numeric class. A written
-/// document, which declares none, is not read here.
+/// document, which declares none, is not read here. What it answers is each
+/// operation of an algorithm's body reached through a place an import types,
+/// which [`check_imports`] judges where the imports are read.
 pub(crate) fn check(
     root: &roxmltree::Node,
     content: &str,
     label: DocumentLabel<'_>,
     kind: ForgeKind,
     parameters: &Parameters,
-) -> Result<(), Located<ForgeError>> {
+) -> Result<Vec<Residual>, Located<ForgeError>> {
     if parameters.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let generic = Generic::new(parameters, label.diagnostic_label);
     generic.positions(root, kind)?;
@@ -740,10 +872,13 @@ pub(crate) fn check(
     if kind == ForgeKind::EventSchema {
         generic.revisions(root)?;
     }
-    if kind == ForgeKind::Algorithm {
-        generic.operations(root)?;
-    }
-    judge_at_members(root, content, label, parameters)
+    let residual = if kind == ForgeKind::Algorithm {
+        generic.operations(root)?
+    } else {
+        Vec::new()
+    };
+    judge_at_members(root, content, label, parameters)?;
+    Ok(residual)
 }
 
 /// Where a type is written in a document of one of the four kinds, as the
@@ -895,6 +1030,13 @@ pub(crate) struct Scope {
     views: BTreeMap<String, String>,
     /// The type parameter the signature's return is, at its top.
     returned: Option<String>,
+    /// The signature's return.
+    return_type: Option<WrittenType>,
+    /// Each algorithm parameter by name, with the type of each of its
+    /// parameters.
+    takes: BTreeMap<String, Vec<WrittenType>>,
+    /// Each algorithm the document imports, by its alias.
+    imported: BTreeSet<String>,
 }
 
 impl Scope {
@@ -926,18 +1068,32 @@ impl Scope {
                     }
                 } else if sce(&node, "return") {
                     scope.returned = viewed;
+                    scope.return_type = Some(ty);
                 }
             }
         }
         for import in root.children().filter(|node| sce(node, "import")) {
             if let Some(alias) = import.attribute("as") {
-                scope.callees.insert(alias.trim().to_string());
+                let alias = alias.trim().to_string();
+                if import.attribute("kind") == Some("algorithm") {
+                    scope.imported.insert(alias.clone());
+                }
+                scope.callees.insert(alias);
             }
         }
         for algorithm in &parameters.algorithms {
             scope.returns.insert(
                 algorithm.name.clone(),
                 algorithm.signature.return_type.clone(),
+            );
+            scope.takes.insert(
+                algorithm.name.clone(),
+                algorithm
+                    .signature
+                    .params
+                    .iter()
+                    .map(|param| param.sce_type.clone())
+                    .collect(),
             );
             scope.callees.insert(algorithm.name.clone());
         }
@@ -958,6 +1114,60 @@ impl Scope {
             }
         }
         scope
+    }
+
+    /// The type of the place `tree` reads, as far as a value of a type
+    /// parameter goes: a name's declared type, a list's element and an
+    /// algorithm parameter's return, and, where an import writes it, a field
+    /// of an imported record or union and an imported algorithm's return.
+    fn type_of(&self, tree: &TypedExpr) -> Option<Typed<'_>> {
+        match &tree.kind {
+            ExprKind::Ident(name) => self.names.get(name).map(Typed::Known),
+            ExprKind::Index { object, .. } => match &object.kind {
+                ExprKind::Ident(name) => self.names.get(name)?.list_elem().map(Typed::Known),
+                _ => None,
+            },
+            ExprKind::Call { callee, .. } => match &callee.kind {
+                ExprKind::Ident(name) => match self.returns.get(name) {
+                    Some(returned) => returned.as_ref().map(Typed::Known),
+                    None => self.imported.contains(name).then(|| {
+                        Typed::Imported(ImportedPlace::Returned {
+                            alias: name.clone(),
+                        })
+                    }),
+                },
+                _ => None,
+            },
+            ExprKind::Member { object, property } => match &object.kind {
+                ExprKind::Ident(name) => match self.names.get(name)? {
+                    owner @ (TypeOf::Record { .. } | TypeOf::Union { .. }) => {
+                        Some(Typed::Imported(ImportedPlace::Field {
+                            owner: owner.clone(),
+                            field: property.clone(),
+                            written: Vec::new(),
+                        }))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The type of the parameter at `index` of the algorithm `callee`
+    /// names: an algorithm parameter's, or, for an imported algorithm, the
+    /// place its import types.
+    fn argument_of(&self, callee: &str, index: usize) -> Option<Typed<'_>> {
+        match self.takes.get(callee) {
+            Some(params) => params.get(index).map(Typed::Known),
+            None => self.imported.contains(callee).then(|| {
+                Typed::Imported(ImportedPlace::Argument {
+                    alias: callee.to_string(),
+                    index,
+                })
+            }),
+        }
     }
 }
 
@@ -1046,33 +1256,55 @@ impl<'p> Generic<'p> {
         operation: Operation,
         parameter: &str,
     ) -> Located<ForgeError> {
+        located(
+            node,
+            self.doc,
+            self.operation_refusal(place_of(node, text), what, operation, parameter),
+        )
+    }
+
+    /// The refusal of `operation`, written as `what` at `place`, at the type
+    /// parameter `parameter`: a literal is named as a literal of the
+    /// parameter's type.
+    fn operation_refusal(
+        &self,
+        place: String,
+        what: String,
+        operation: Operation,
+        parameter: &str,
+    ) -> ValidationError {
         const BASIS: &str = "docs/adr/0166, D2";
-        let (requirement, classes) = match operation.granted_by() {
-            Some(class) => (
-                requirement(&[class], BASIS),
-                vec![class.as_attr().to_string()],
-            ),
-            None => (
+        let granted = operation.granted_by();
+        let (requirement, classes) = if granted.is_empty() {
+            (
                 format!(
                     "an operation no class grants: a value of a parameter's type is moved, \
                      compared where `key` holds and computed on where a numeric class holds, \
                      and read otherwise only through an algorithm parameter ({BASIS})"
                 ),
                 Vec::new(),
-            ),
+            )
+        } else {
+            (
+                requirement(granted, BASIS),
+                granted
+                    .iter()
+                    .map(|class| class.as_attr().to_string())
+                    .collect(),
+            )
         };
-        located(
-            node,
-            self.doc,
-            ValidationError::ClassNotHeld {
-                place: format!("<{}> \"{}\"", node.tag_name().name(), text.trim()),
-                rule: what,
-                parameter: parameter.to_string(),
-                declared: self.declared(parameter),
-                requirement,
-                classes,
-            },
-        )
+        let rule = match operation {
+            Operation::Literal => format!("a literal of `${parameter}`"),
+            _ => what,
+        };
+        ValidationError::ClassNotHeld {
+            place,
+            rule,
+            parameter: parameter.to_string(),
+            declared: self.declared(parameter),
+            requirement,
+            classes,
+        }
     }
 
     /// Every type the document writes held to the rules of its position, and
@@ -1303,21 +1535,42 @@ impl<'p> Generic<'p> {
 
     /// The operations of an algorithm's body on values of its type parameters
     /// (docs/adr/0166, D2 and D4), and a value of a parameter declared `$T`
-    /// returned where a value of `$T` is.
-    fn operations(&self, root: &roxmltree::Node) -> Result<(), Located<ForgeError>> {
+    /// returned where a value of `$T` is. Each operation reached through a
+    /// place an import types is answered, to be judged where the imports are
+    /// read.
+    fn operations(&self, root: &roxmltree::Node) -> Result<Vec<Residual>, Located<ForgeError>> {
         let scope = Scope::of(root, self.parameters);
-        for reached in self.reach(root, &scope, Followed::NonNumeric) {
-            if self
-                .held(&reached.parameter)
-                .is_some_and(|held| !grants(reached.operation, held))
-            {
-                return Err(self.operation_refused(
-                    &reached.node,
-                    &reached.text,
-                    reached.what,
-                    reached.operation,
-                    &reached.parameter,
-                ));
+        let mut residual = Vec::new();
+        for Reached {
+            node,
+            text,
+            what,
+            operation,
+            value,
+        } in self.reach(root, &scope, Followed::NonNumeric)
+        {
+            match value {
+                Value::Param(parameter) => {
+                    if self
+                        .held(&parameter)
+                        .is_some_and(|held| !grants(operation, held))
+                    {
+                        return Err(
+                            self.operation_refused(&node, &text, what, operation, &parameter)
+                        );
+                    }
+                }
+                Value::Imported(value) => {
+                    let position = node.document().text_pos_at(node.range().start);
+                    residual.push(Residual {
+                        line: Some(position.row),
+                        col: Some(position.col),
+                        place: place_of(&node, &text),
+                        what,
+                        operation,
+                        value,
+                    });
+                }
             }
         }
         for node in body_elements(root) {
@@ -1332,17 +1585,19 @@ impl<'p> Generic<'p> {
             };
             self.view_returned(&scope, &node, text, &tree)?;
         }
-        Ok(())
+        Ok(residual)
     }
 
     /// Every operation on a value of a type parameter `followed` follows in
     /// the body of the algorithm `root` (whose names `scope` types), and
     /// every read of `_x.types.$W.bits`, `.min` and `.max` anywhere in it,
     /// each where it is written: the reads first, then the body's operations,
-    /// each in document order. What the check once holds to the classes
-    /// (docs/adr/0166, D4), and what the condition of data independence is
-    /// computed from (D7, [`crate::forge::data_independence`]): one walk, so
-    /// the two read the same operations.
+    /// each in document order. A literal written where a value of a type
+    /// parameter stands is one ([`Operation::Literal`]). What the check once
+    /// holds to the classes (docs/adr/0166, D4), and what the condition of
+    /// data independence is computed from (D7,
+    /// [`crate::forge::data_independence`]): one walk, so the two read the
+    /// same operations.
     pub(crate) fn reach<'a, 'input>(
         &self,
         root: &roxmltree::Node<'a, 'input>,
@@ -1364,7 +1619,7 @@ impl<'p> Generic<'p> {
                             text: attr.value().to_string(),
                             what: format!("`_x.types.${name}.{read}`"),
                             operation,
-                            parameter: name.to_string(),
+                            value: Value::Param(name.to_string()),
                         });
                     }
                 }
@@ -1373,17 +1628,18 @@ impl<'p> Generic<'p> {
         for node in body_elements(root) {
             if node.tag_name().name() == "foreach" {
                 if let Some(list) = node.attribute("in") {
-                    if let Some(name) = self.value_named(scope, list.trim(), followed) {
+                    if let Some(value) = self.value_named(scope, list.trim(), followed) {
                         reached.push(Reached {
                             node,
                             text: list.to_string(),
                             what: "a <sce:foreach> over it".to_string(),
                             operation: Operation::Ungranted,
-                            parameter: name,
+                            value,
                         });
                     }
                 }
             }
+            self.statement(scope, followed, node, &mut reached);
             for attr in ["expr", "init", "cond", "key"] {
                 let Some(text) = node.attribute(attr) else {
                     continue;
@@ -1392,13 +1648,13 @@ impl<'p> Generic<'p> {
                     continue;
                 };
                 if attr == "cond" {
-                    if let Some(name) = self.value_of(scope, &tree, followed) {
+                    if let Some(value) = self.value_of(scope, &tree, followed) {
                         reached.push(Reached {
                             node,
                             text: text.to_string(),
                             what: "a condition".to_string(),
                             operation: Operation::Ungranted,
-                            parameter: name,
+                            value,
                         });
                     }
                 }
@@ -1406,6 +1662,180 @@ impl<'p> Generic<'p> {
             }
         }
         reached
+    }
+
+    /// Each literal the statement `node` writes into a place of its own,
+    /// added to `reached`: a local's `init`, an `<sce:assign>`'s value, a
+    /// `<sce:return>`'s, an `<sce:append>`'s, an `<sce:put>`'s key and value,
+    /// an `<sce:remove>`'s key, each argument of an `<sce:call>`, and the
+    /// field of an imported record or union an `<sce:set>` writes. The
+    /// arguments of an `<sce:call>` are read for their operations too.
+    fn statement<'a, 'input>(
+        &self,
+        scope: &Scope,
+        followed: Followed,
+        node: roxmltree::Node<'a, 'input>,
+        reached: &mut Vec<Reached<'a, 'input>>,
+    ) {
+        let attr = |name: &str| {
+            let text = node.attribute(name)?;
+            parse_to_ast(text.trim()).ok().map(|tree| (text, tree))
+        };
+        let target = || {
+            node.attribute("target")
+                .and_then(|text| scope.names.get(text.trim()))
+        };
+        match node.tag_name().name() {
+            "var" => {
+                let declared = node
+                    .attribute("type")
+                    .and_then(|text| WrittenType::read(text).ok());
+                if let (Some(ty), Some((text, tree))) = (declared.as_ref(), attr("init")) {
+                    reached.extend(self.literal_reached(
+                        node,
+                        text,
+                        Some(Typed::Known(ty)),
+                        &tree,
+                        followed,
+                    ));
+                }
+            }
+            "assign" => {
+                if let (Some((_, place)), Some((text, tree))) = (attr("target"), attr("expr")) {
+                    reached.extend(self.literal_reached(
+                        node,
+                        text,
+                        scope.type_of(&place),
+                        &tree,
+                        followed,
+                    ));
+                }
+            }
+            "return" => {
+                if let Some((text, tree)) = attr("expr") {
+                    reached.extend(self.literal_reached(
+                        node,
+                        text,
+                        scope.return_type.as_ref().map(Typed::Known),
+                        &tree,
+                        followed,
+                    ));
+                }
+            }
+            "append" => {
+                if let (Some(list), Some((text, tree))) = (target(), attr("expr")) {
+                    reached.extend(self.literal_reached(
+                        node,
+                        text,
+                        list.list_elem().map(Typed::Known),
+                        &tree,
+                        followed,
+                    ));
+                }
+            }
+            "put" | "remove" => {
+                let Some(map) = target() else {
+                    return;
+                };
+                for (name, ty) in [("key", map.map_key()), ("expr", map.map_value())] {
+                    if let Some((text, tree)) = attr(name) {
+                        reached.extend(self.literal_reached(
+                            node,
+                            text,
+                            ty.map(Typed::Known),
+                            &tree,
+                            followed,
+                        ));
+                    }
+                }
+            }
+            "call" => {
+                let (Some(callee), Some(list)) = (node.attribute("target"), node.attribute("args"))
+                else {
+                    return;
+                };
+                let Ok(ranges) = argument_ranges(list) else {
+                    return;
+                };
+                for (index, range) in ranges.into_iter().enumerate() {
+                    let Some(Ok(tree)) = list.get(range).map(|text| parse_to_ast(text.trim()))
+                    else {
+                        continue;
+                    };
+                    reached.extend(self.literal_reached(
+                        node,
+                        list,
+                        scope.argument_of(callee.trim(), index),
+                        &tree,
+                        followed,
+                    ));
+                    self.expression(scope, followed, node, list, &tree, reached);
+                }
+            }
+            "set" => {
+                let Some(parent) = node.parent_element() else {
+                    return;
+                };
+                let owner = parent
+                    .attribute("type")
+                    .and_then(|text| WrittenType::read(text).ok());
+                let (
+                    Some(owner @ (TypeOf::Record { .. } | TypeOf::Union { .. })),
+                    Some(field),
+                    Some((text, tree)),
+                ) = (owner, node.attribute("name"), attr("expr"))
+                else {
+                    return;
+                };
+                let written = parent
+                    .children()
+                    .filter(|child| child.is_element() && child.tag_name().name() == "set")
+                    .filter_map(|set| {
+                        Some((
+                            set.attribute("name")?.trim().to_string(),
+                            set.attribute("expr")?.trim().to_string(),
+                        ))
+                    })
+                    .collect();
+                let place = ImportedPlace::Field {
+                    owner,
+                    field: field.trim().to_string(),
+                    written,
+                };
+                reached.extend(self.literal_reached(
+                    node,
+                    text,
+                    Some(Typed::Imported(place)),
+                    &tree,
+                    followed,
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    /// The literal `tree`, written as `text` on `node` at a place of
+    /// `typed`, as an operation on the value of a type parameter `followed`
+    /// follows it stands as: a constant at a place of `$T` or
+    /// `optional<$T>`, and `null` at a place of `$T` whole. `None` where
+    /// `tree` is no literal or the place holds no such value.
+    fn literal_reached<'a, 'input>(
+        &self,
+        node: roxmltree::Node<'a, 'input>,
+        text: &str,
+        typed: Option<Typed<'_>>,
+        tree: &TypedExpr,
+        followed: Followed,
+    ) -> Option<Reached<'a, 'input>> {
+        let literal = literal_of(tree)?;
+        let value = self.value_in(typed?, literal == Literal::Constant, followed)?;
+        Some(Reached {
+            node,
+            text: text.to_string(),
+            what: "a literal".to_string(),
+            operation: Operation::Literal,
+            value,
+        })
     }
 
     /// Whether a walk that follows `followed` follows the values of the type
@@ -1417,49 +1847,49 @@ impl<'p> Generic<'p> {
         }
     }
 
-    /// The type parameter `followed` follows that the name `name` holds a
-    /// value of, if it holds one.
-    fn value_named(&self, scope: &Scope, name: &str, followed: Followed) -> Option<String> {
-        match scope.names.get(name)? {
-            TypeOf::Param { name } if self.follows(followed, name) => Some(name.clone()),
-            _ => None,
+    /// The value a place of `typed` holds, where it is a value of a type
+    /// parameter `followed` follows, or a place an import types; where
+    /// `optional` holds, a place of `optional<$T>` holds a value of `$T`.
+    fn value_in(&self, typed: Typed<'_>, optional: bool, followed: Followed) -> Option<Value> {
+        match typed {
+            Typed::Known(ty) => param_of(ty, optional)
+                .filter(|name| self.follows(followed, name))
+                .map(|name| Value::Param(name.to_string())),
+            Typed::Imported(place) => Some(Value::Imported(ImportedValue { place, optional })),
         }
     }
 
-    /// The type parameter `followed` follows that `tree` is a value of, if
-    /// it is one: a name declared `$T`, an element of a list of `$T`, or a
-    /// call of an algorithm parameter that returns `$T`.
-    fn value_of(&self, scope: &Scope, tree: &TypedExpr, followed: Followed) -> Option<String> {
-        let ty = match &tree.kind {
-            ExprKind::Ident(name) => scope.names.get(name)?,
-            ExprKind::Index { object, .. } => match &object.kind {
-                ExprKind::Ident(name) => scope.names.get(name)?.list_elem()?,
-                _ => return None,
-            },
-            ExprKind::Call { callee, .. } => match &callee.kind {
-                ExprKind::Ident(name) => scope.returns.get(name)?.as_ref()?,
-                _ => return None,
-            },
-            ExprKind::Conditional {
-                consequent,
-                alternate,
-                ..
-            } => {
-                return self
-                    .value_of(scope, consequent, followed)
-                    .or_else(|| self.value_of(scope, alternate, followed));
-            }
-            _ => return None,
-        };
-        match ty {
-            TypeOf::Param { name } if self.follows(followed, name) => Some(name.clone()),
-            _ => None,
+    /// The value of a type parameter `followed` follows that the name
+    /// `name` holds, if it holds one.
+    fn value_named(&self, scope: &Scope, name: &str, followed: Followed) -> Option<Value> {
+        self.value_in(Typed::Known(scope.names.get(name)?), false, followed)
+    }
+
+    /// The value of a type parameter `followed` follows that `tree` is, if
+    /// it is one ([`Scope::type_of`]): a name declared `$T`, an element of a
+    /// list of `$T`, a call of an algorithm parameter that returns `$T`, or
+    /// a branch of a conditional that is one; or a field of an imported
+    /// record or union, or a call of an imported algorithm, whose import
+    /// tells.
+    fn value_of(&self, scope: &Scope, tree: &TypedExpr, followed: Followed) -> Option<Value> {
+        if let ExprKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        } = &tree.kind
+        {
+            return self
+                .value_of(scope, consequent, followed)
+                .or_else(|| self.value_of(scope, alternate, followed));
         }
+        self.value_in(scope.type_of(tree)?, false, followed)
     }
 
     /// Each operation of `tree`, written as `text` on `node`, on a value of a
     /// type parameter `followed` follows, added to `reached` in the order
-    /// the tree is written.
+    /// the tree is written: a literal beside a value an operator reads, and
+    /// one given as an argument where the callee's parameter is a value,
+    /// after the operation.
     fn expression<'a, 'input>(
         &self,
         scope: &Scope,
@@ -1469,11 +1899,11 @@ impl<'p> Generic<'p> {
         tree: &TypedExpr,
         reached: &mut Vec<Reached<'a, 'input>>,
     ) {
-        let found: Option<(Operation, String, String)> = match &tree.kind {
+        let found: Option<(Operation, String, Value)> = match &tree.kind {
             ExprKind::Binary { op, left, right } => self
                 .value_of(scope, left, followed)
                 .or_else(|| self.value_of(scope, right, followed))
-                .map(|name| {
+                .map(|value| {
                     let operation = match op {
                         BinOp::StrictEq | BinOp::StrictNeq => Operation::Equality,
                         BinOp::And | BinOp::Or | BinOp::Coalesce => Operation::Ungranted,
@@ -1493,31 +1923,31 @@ impl<'p> Generic<'p> {
                         | BinOp::Shr
                         | BinOp::UShr => Operation::Arithmetic,
                     };
-                    (operation, format!("`{}`", op.token()), name)
+                    (operation, format!("`{}`", op.token()), value)
                 }),
             ExprKind::Unary { op, operand } => {
-                self.value_of(scope, operand, followed).map(|name| {
+                self.value_of(scope, operand, followed).map(|value| {
                     let (operation, token) = match op {
                         UnaryOp::Not => (Operation::Ungranted, "!"),
                         UnaryOp::Neg => (Operation::Arithmetic, "-"),
                         UnaryOp::Pos => (Operation::Arithmetic, "+"),
                         UnaryOp::BitNot => (Operation::Arithmetic, "~"),
                     };
-                    (operation, format!("`{token}`"), name)
+                    (operation, format!("`{token}`"), value)
                 })
             }
             ExprKind::Member { object, property } => {
-                self.value_of(scope, object, followed).map(|name| {
+                self.value_of(scope, object, followed).map(|value| {
                     (
                         Operation::Ungranted,
                         format!("a read of `.{property}`"),
-                        name,
+                        value,
                     )
                 })
             }
             ExprKind::Index { object, .. } => self
                 .value_of(scope, object, followed)
-                .map(|name| (Operation::Ungranted, "an index".to_string(), name)),
+                .map(|value| (Operation::Ungranted, "an index".to_string(), value)),
             ExprKind::Call { callee, args, .. } => {
                 let (called, moved) = match &callee.kind {
                     ExprKind::Ident(callee) => (callee.as_str(), scope.callees.contains(callee)),
@@ -1529,25 +1959,52 @@ impl<'p> Generic<'p> {
                 } else {
                     args.iter()
                         .find_map(|arg| self.value_of(scope, arg, followed))
-                        .map(|name| {
+                        .map(|value| {
                             (
                                 Operation::Ungranted,
                                 format!("an argument of `{called}`"),
-                                name,
+                                value,
                             )
                         })
                 }
             }
             _ => None,
         };
-        if let Some((operation, what, parameter)) = found {
+        if let Some((operation, what, value)) = found {
             reached.push(Reached {
                 node,
                 text: text.to_string(),
                 what,
                 operation,
-                parameter,
+                value,
             });
+        }
+        match &tree.kind {
+            ExprKind::Binary { left, right, .. } => {
+                for (literal, beside) in [(right, left), (left, right)] {
+                    reached.extend(self.literal_reached(
+                        node,
+                        text,
+                        scope.type_of(beside),
+                        literal,
+                        followed,
+                    ));
+                }
+            }
+            ExprKind::Call { callee, args, .. } => {
+                if let ExprKind::Ident(callee) = &callee.kind {
+                    for (index, arg) in args.iter().enumerate() {
+                        reached.extend(self.literal_reached(
+                            node,
+                            text,
+                            scope.argument_of(callee, index),
+                            arg,
+                            followed,
+                        ));
+                    }
+                }
+            }
+            _ => {}
         }
         for child in tree.children() {
             self.expression(scope, followed, node, text, child, reached);
@@ -1600,39 +2057,236 @@ impl<'p> Generic<'p> {
 /// argument that is the importer's own parameter meets the rules of the
 /// position the import puts it in. Run where the importer's imports are read
 /// for generation, before any of them is read as an instance.
+///
+/// Then each operation of the importer's body the check once reached through
+/// a place an import types, held to the classes as the body's
+/// own operations are, now the imports tell whether the place is a value of
+/// a type parameter.
 pub fn check_imports(
     importer: &ParsedForge,
     base_dir: &Path,
     doc_name: &str,
 ) -> Result<(), Located<ForgeError>> {
+    let generic = Generic::new(&importer.parameters, doc_name);
     if importer
         .imports
         .iter()
-        .all(|import| import.arguments.is_empty())
+        .any(|import| !import.arguments.is_empty())
     {
-        return Ok(());
-    }
-    let generic = Generic::new(&importer.parameters, doc_name);
-    let scope = crate::forge::import_source::type_scope(&importer.imports, base_dir);
-    for import in &importer.imports {
-        if import.arguments.is_empty() {
-            continue;
+        let scope = crate::forge::import_source::type_scope(&importer.imports, base_dir);
+        for import in &importer.imports {
+            if import.arguments.is_empty() {
+                continue;
+            }
+            // A missing or unreadable document is the import pass's to report.
+            let Ok(source) = ImportSource::read(base_dir, import) else {
+                continue;
+            };
+            let Some(imported) =
+                crate::forge::parser::parse_forge_with_imports(&source.content, source.label())?
+            else {
+                continue;
+            };
+            generic.arguments(importer, import, &imported, &scope, base_dir)?;
         }
-        // A missing or unreadable document is the import pass's to report.
-        let Ok(source) = ImportSource::read(base_dir, import) else {
-            continue;
-        };
-        let Some(imported) =
-            crate::forge::parser::parse_forge_with_imports(&source.content, source.label())?
-        else {
-            continue;
-        };
-        generic.arguments(importer, import, &imported, &scope, base_dir)?;
     }
-    Ok(())
+    generic.residuals(importer, base_dir)
+}
+
+/// An import read as the generic it names ([`read_import`]).
+struct ImportRead<'i> {
+    import: &'i ForgeImport,
+    parsed: ParsedForge,
+    /// The directory the imported document's own imports are written
+    /// relative to.
+    dir: PathBuf,
+}
+
+/// The import of `imports` aliased `alias`, of `kind`, read from `base_dir`
+/// and parsed as the generic it names, never as the instance its arguments
+/// make. `None` where it is missing, unreadable or refused, which the import
+/// pass reports.
+fn read_import<'i>(
+    imports: &'i [ForgeImport],
+    base_dir: &Path,
+    alias: &str,
+    kind: ForgeKind,
+) -> Option<ImportRead<'i>> {
+    let import = imports
+        .iter()
+        .find(|import| import.alias == alias && import.kind == kind)?;
+    let source = ImportSource::read(base_dir, import).ok()?;
+    let parsed =
+        crate::forge::parser::parse_forge_with_imports(&source.content, source.label()).ok()??;
+    let dir = source
+        .path
+        .parent()
+        .map_or_else(|| base_dir.to_path_buf(), Path::to_path_buf);
+    Some(ImportRead {
+        import,
+        parsed,
+        dir,
+    })
+}
+
+/// The type of `place`, which an import of `imports` (written relative to
+/// `base_dir`) types, in the importing document's names: what the imported
+/// document declares there, each of its parameters written as the argument
+/// the import gives it. `None` where an import cannot be read.
+pub(crate) fn imported_type(
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    place: &ImportedPlace,
+) -> Option<WrittenType> {
+    match place {
+        ImportedPlace::Argument { alias, .. } | ImportedPlace::Returned { alias } => {
+            let read = read_import(imports, base_dir, alias, ForgeKind::Algorithm)?;
+            let ForgeDocument::Algorithm(model) = &read.parsed.document else {
+                return None;
+            };
+            let ty = match place {
+                ImportedPlace::Argument { index, .. } => {
+                    &model.signature.params.get(*index)?.sce_type
+                }
+                _ => model.signature.return_type.as_ref()?,
+            };
+            Some(substitute(ty, &read.import.arguments.types))
+        }
+        ImportedPlace::Field {
+            owner,
+            field,
+            written,
+        } => field_type(imports, base_dir, owner, field, written),
+    }
+}
+
+/// The type of the field `field` of a value of `owner`, a record or a union
+/// `imports` (written relative to `base_dir`) names, in the importing
+/// document's names: the record's field, at the arguments its import gives;
+/// for a union, the field of the case `written` sets the tag to, or, where
+/// it sets none, of the first case whose record declares the field.
+fn field_type(
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    owner: &WrittenType,
+    field: &str,
+    written: &[(String, String)],
+) -> Option<WrittenType> {
+    match owner {
+        TypeOf::Record { alias } => {
+            let read = read_import(imports, base_dir, alias, ForgeKind::EventSchema)?;
+            let ForgeDocument::EventSchema(schema) = &read.parsed.document else {
+                return None;
+            };
+            let ty = schema
+                .fields
+                .iter()
+                .find(|declared| declared.id == field)?
+                .sce_type
+                .written();
+            Some(substitute(&ty, &read.import.arguments.types))
+        }
+        TypeOf::Union { alias } => {
+            let read = read_import(imports, base_dir, alias, ForgeKind::Union)?;
+            let ForgeDocument::Union(model) = &read.parsed.document else {
+                return None;
+            };
+            let named = written
+                .iter()
+                .find(|(name, _)| *name == model.tag)
+                .and_then(|(_, expr)| expr.rsplit('.').next())
+                .and_then(|variant| model.case(variant));
+            let cases: Vec<_> = match named {
+                Some(case) => vec![case],
+                None => model.cases.iter().collect(),
+            };
+            cases
+                .into_iter()
+                .filter_map(|case| case.record.as_deref())
+                .find_map(|record| match record.strip_prefix('$') {
+                    // A case that is the union's parameter holds the record
+                    // the import gives it, in the importing document's names.
+                    Some(parameter) => {
+                        let given = substitute(
+                            &TypeOf::Param {
+                                name: parameter.to_string(),
+                            },
+                            &read.import.arguments.types,
+                        );
+                        match given {
+                            TypeOf::Record { .. } => {
+                                field_type(imports, base_dir, &given, field, &[])
+                            }
+                            _ => None,
+                        }
+                    }
+                    None => field_type(
+                        &read.parsed.imports,
+                        &read.dir,
+                        &TypeOf::Record {
+                            alias: record.to_string(),
+                        },
+                        field,
+                        &[],
+                    )
+                    .map(|ty| substitute(&ty, &read.import.arguments.types)),
+                })
+        }
+        _ => None,
+    }
+}
+
+/// The type parameter of the importing document `value` is a value of, read
+/// through its imports (written relative to `base_dir`), if it is one.
+pub(crate) fn imported_parameter(
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    value: &ImportedValue,
+) -> Option<String> {
+    let ty = imported_type(imports, base_dir, &value.place)?;
+    param_of(&ty, value.optional).map(str::to_string)
 }
 
 impl Generic<'_> {
+    /// Each operation of `importer`'s body the check once reached through a
+    /// place an import types ([`Residual`]), read from `base_dir`: where the
+    /// place is a value of a type parameter of no numeric class, refused
+    /// where no class of the parameter grants the operation. A numeric
+    /// parameter's is judged at each member.
+    fn residuals(
+        &self,
+        importer: &ParsedForge,
+        base_dir: &Path,
+    ) -> Result<(), Located<ForgeError>> {
+        for residual in &self.parameters.residual {
+            let Some(parameter) = imported_parameter(&importer.imports, base_dir, &residual.value)
+            else {
+                continue;
+            };
+            if !self.follows(Followed::NonNumeric, &parameter) {
+                continue;
+            }
+            if self
+                .held(&parameter)
+                .is_some_and(|held| !grants(residual.operation, held))
+            {
+                let refusal = self.operation_refusal(
+                    residual.place.clone(),
+                    residual.what.clone(),
+                    residual.operation,
+                    &parameter,
+                );
+                return Err(Located::new(
+                    ForgeError::from(refusal),
+                    self.doc,
+                    residual.line,
+                    residual.col,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The arguments `import`, of `importer`, passes `imported`.
     fn arguments(
         &self,
@@ -1811,15 +2465,8 @@ impl Generic<'_> {
         if let Some(parameter) = self.parameters.algorithms.iter().find(|p| p.name == alias) {
             return Some(parameter.signature.clone());
         }
-        let import = importer
-            .imports
-            .iter()
-            .find(|import| import.alias == alias && import.kind == ForgeKind::Algorithm)?;
-        let source = ImportSource::read(base_dir, import).ok()?;
-        let parsed =
-            crate::forge::parser::parse_forge_with_imports(&source.content, source.label())
-                .ok()??;
-        match parsed.document {
+        let read = read_import(&importer.imports, base_dir, alias, ForgeKind::Algorithm)?;
+        match read.parsed.document {
             ForgeDocument::Algorithm(model) => Some(model.signature),
             _ => None,
         }

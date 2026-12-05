@@ -26,14 +26,19 @@
 //! A parameter every such operation only moves meets Wolper's condition
 //! (Wolper 1986); one they only move and compare for equality meets its
 //! extension (Jonsson and Parrow 1993; Lazic 1999; Lazic and Nowak 2000); any
-//! other operation meets neither. No verdict reads the condition until ADR
+//! other operation meets neither. A literal written where a value of the
+//! parameter stands is a constant of the data type, which neither condition
+//! admits, so it meets neither too; a place an import types, such as a field
+//! of a record imported at the parameter, holds a value of the parameter
+//! where the import says so. No verdict reads the condition until ADR
 //! 0156 D5 states the threshold its theorem gives.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::forge::check_once::{
-    holds_a_type, sites, slot_of, Followed, Generic, Operation, Scope, Site, Slot,
+    holds_a_type, imported_parameter, sites, slot_of, Followed, Generic, Operation, Scope, Site,
+    Slot, Value,
 };
 use crate::forge::error::{ForgeError, Located, SourceLocation, XmlError};
 use crate::forge::import_source::ImportSource;
@@ -257,23 +262,42 @@ impl Graph {
             let generic = Generic::new(parameters, file);
             let scope = Scope::of(&root, parameters);
             for reached in generic.reach(&root, &scope, Followed::Every) {
-                let Some(own) = summary.own.get_mut(&reached.parameter) else {
+                // A value at a place an import types is one of the parameter
+                // the import writes there.
+                let parameter = match &reached.value {
+                    Value::Param(name) => name.clone(),
+                    Value::Imported(value) => {
+                        match imported_parameter(&parsed.imports, base_dir, value) {
+                            Some(name) => name,
+                            None => continue,
+                        }
+                    }
+                };
+                let Some(own) = summary.own.get_mut(&parameter) else {
                     continue;
                 };
+                let written = format!(
+                    "in <{}> \"{}\"",
+                    reached.node.tag_name().name(),
+                    reached.text.trim()
+                );
                 match reached.operation {
                     Operation::Equality => own.compared = true,
+                    // A constant of the data type, which neither condition
+                    // admits.
+                    Operation::Literal => own.exceeded(
+                        line_of(&reached.node),
+                        format!(
+                            "a literal written as a value of `${parameter}`, a constant of its \
+                             type, {written}"
+                        ),
+                    ),
                     Operation::Arithmetic
                     | Operation::Width
                     | Operation::Extremes
                     | Operation::Ungranted => own.exceeded(
                         line_of(&reached.node),
-                        format!(
-                            "{} on a value of `${}`, in <{}> \"{}\"",
-                            reached.what,
-                            reached.parameter,
-                            reached.node.tag_name().name(),
-                            reached.text.trim()
-                        ),
+                        format!("{} on a value of `${parameter}`, {written}", reached.what),
                     ),
                 }
             }

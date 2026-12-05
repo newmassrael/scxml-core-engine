@@ -62,6 +62,20 @@ pub fn schema(revision: u32, declarations: &str, fields: &str) -> String {
     )
 }
 
+/// The enum `Kind` of the union `choice` reads its tag from `kind.scxml`:
+/// its variants `empty` and `full`.
+pub const KIND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="empty" value="0"/>
+      <sce:variant name="full" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
 /// A union `choice` over the enum `Kind` whose case `full` is the type
 /// parameter `R`, declared of `classes`.
 pub fn union(classes: &str) -> String {
