@@ -18,6 +18,15 @@
 //
 // Operations contract: insert / remove / get / getBySlot / findByIndex (if index-by is set) /
 // iteration (`Sequence`) / len / capacity.
+{% if overflow_is_oldest_wins %}
+//
+// Insertion order (docs/adr/0154 item 7 of its amendment): the entries' order is an intrusive doubly
+// linked list over the slots, each slot holding the slot filled just before and just after it, the
+// head the oldest and the tail the newest. An insert links its slot at the tail, a remove or an
+// eviction unlinks its slot in O(1), and an overflow evicts the head. No count orders the slots, so
+// nothing can wrap, and a retired slot is never filled, so it is never linked. The same rule as the
+// Rust runtime's `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+{% endif %}
 {% if swift_extern_imports %}
 
 {% for line in swift_extern_imports %}
@@ -63,6 +72,19 @@ public struct {{ pascal }}: Sequence, Sendable {
     private var occupied: [Bool] = Array(repeating: false, count: {{ pascal }}.capacity)
     private var generations: [UInt64] = Array(repeating: 0, count: {{ pascal }}.capacity)
     private var count: Int = 0
+{% if overflow_is_oldest_wins %}
+    /// For each slot, the slot filled just before it, or `noSlot`.
+    private var orderPrev: [Int] = Array(repeating: {{ pascal }}.noSlot, count: {{ pascal }}.capacity)
+    /// For each slot, the slot filled just after it, or `noSlot`.
+    private var orderNext: [Int] = Array(repeating: {{ pascal }}.noSlot, count: {{ pascal }}.capacity)
+    /// The oldest linked slot, or `noSlot` when none is linked.
+    private var orderHead: Int = {{ pascal }}.noSlot
+    /// The newest linked slot, or `noSlot` when none is linked.
+    private var orderTail: Int = {{ pascal }}.noSlot
+
+    /// The link that names no slot.
+    private static let noSlot: Int = -1
+{% endif %}
 
     public init() {}
 
@@ -77,16 +99,15 @@ public struct {{ pascal }}: Sequence, Sendable {
 
     /// Inserts `element`. The lowest slot that is free and not retired is taken when there is one.
     /// When none is the insert is `full`{% if overflow_is_oldest_wins %}, except under `oldest-wins`, which
-    /// evicts the oldest entry and takes its slot: the parse-time validator pins the ordering to
-    /// insertion under that policy, so the lowest occupied slot index is the oldest entry. An eviction
-    /// that retires the slot evicts the next oldest, and only a collection whose every slot is retired
-    /// answers `full`{% endif %}.
+    /// evicts the oldest entry, the head of the insertion order (the one inserted longest ago and still
+    /// held), and takes its slot. An eviction that retires the slot evicts the next oldest, and only a
+    /// collection whose every slot is retired answers `full`{% endif %}.
     public mutating func insert(_ element: {{ element_pascal }}) -> {{ pascal }}InsertResult {
 {% if overflow_is_oldest_wins %}
         var free = firstFreeSlot()
-        // Each turn evicts one entry, so the loop ends within the capacity's turns.
-        while free == nil, let oldest = occupied.firstIndex(of: true) {
-            vacate(oldest)
+        // Each turn evicts the head of the insertion order, so the loop ends within the capacity's turns.
+        while free == nil, orderHead != Self.noSlot {
+            vacate(orderHead)
             free = firstFreeSlot()
         }
 {% else %}
@@ -98,6 +119,9 @@ public struct {{ pascal }}: Sequence, Sendable {
         slots[slot] = element
         occupied[slot] = true
         count += 1
+{% if overflow_is_oldest_wins %}
+        linkNewest(slot)
+{% endif %}
         return .ok({{ pascal }}Handle(slot: UInt32(slot), generation: generations[slot]))
     }
 
@@ -118,7 +142,43 @@ public struct {{ pascal }}: Sequence, Sendable {
             generations[index] += 1
         }
         count -= 1
+{% if overflow_is_oldest_wins %}
+        unlink(index)
+{% endif %}
     }
+{% if overflow_is_oldest_wins %}
+
+    /// Links the slot `index`, just filled, at the tail of the insertion order: it is the newest entry.
+    private mutating func linkNewest(_ index: Int) {
+        orderPrev[index] = orderTail
+        orderNext[index] = Self.noSlot
+        if orderTail == Self.noSlot {
+            orderHead = index
+        } else {
+            orderNext[orderTail] = index
+        }
+        orderTail = index
+    }
+
+    /// Unlinks the slot `index`, just emptied, wherever it is in the insertion order: its neighbours
+    /// become each other's.
+    private mutating func unlink(_ index: Int) {
+        let before = orderPrev[index]
+        let after = orderNext[index]
+        if before == Self.noSlot {
+            orderHead = after
+        } else {
+            orderNext[before] = after
+        }
+        if after == Self.noSlot {
+            orderTail = before
+        } else {
+            orderPrev[after] = before
+        }
+        orderPrev[index] = Self.noSlot
+        orderNext[index] = Self.noSlot
+    }
+{% endif %}
 
     /// Removes the entry `handle` names. `false` when the slot is free, or when the handle's
     /// generation is not the slot's current one (a use after remove). The slot's generation moves on, and
@@ -165,8 +225,8 @@ public struct {{ pascal }}: Sequence, Sendable {
     }
 {% endif %}
 
-    /// The occupied entries in slot-index order. Under `<sce:ordering>insertion</sce:ordering>` that is
-    /// the order of insertion, as the parse-time gates validate.
+    /// The occupied entries in slot-index order, which is not the order of insertion once a freed slot
+    /// is taken again.
     public func makeIterator() -> AnyIterator<{{ element_pascal }}> {
         var index = 0
         let snapshot = self

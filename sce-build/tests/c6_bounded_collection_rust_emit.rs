@@ -294,10 +294,10 @@ fn overflow_reject_emits_err_return() {
         code.contains("Err(LocalSubTableOverflowError)"),
         "reject policy must emit `Err(...OverflowError)`; got:\n{code}"
     );
-    // No eviction path emitted for reject policy.
+    // No insertion order and no eviction for reject policy.
     assert!(
-        !code.contains("oldest_occupied_slot"),
-        "reject policy must NOT emit `oldest_occupied_slot`"
+        !code.contains("InsertionOrder"),
+        "reject policy must NOT keep an insertion order (oldest-wins only)"
     );
 }
 
@@ -307,8 +307,9 @@ fn overflow_reject_emits_err_return() {
 fn overflow_oldest_wins_evicts() {
     // `<sce:on-overflow>oldest-wins</sce:on-overflow>` combined with
     // the default `<sce:ordering>insertion`. insert's full-table arm
-    // must evict the entry `oldest_occupied_slot` names, moving its
-    // slot's generation on, and take the slot it frees; it answers
+    // must evict the head of the table's insertion order, the runtime's
+    // `InsertionOrder` (docs/adr/0154, item 7 of its amendment), moving
+    // its slot's generation on, and take the slot it frees; it answers
     // `Err` only after the evictions, when every slot is retired.
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
@@ -326,8 +327,13 @@ fn overflow_oldest_wins_evicts() {
 
     assert_parses("overflow_oldest_wins_evicts", &code);
     assert!(
-        code.contains("fn oldest_occupied_slot"),
-        "oldest-wins must emit `oldest_occupied_slot` helper; got:\n{code}"
+        code.contains("order: ::sce_forge_runtime::portable::InsertionOrder<CAPACITY>,"),
+        "oldest-wins must hold the runtime's insertion order; got:\n{code}"
+    );
+    assert!(
+        code.contains("        self.order.push_newest(slot);\n")
+            && code.contains("        self.order.unlink(slot);\n"),
+        "take must link its slot and vacate unlink it; got:\n{code}"
     );
     let insert_start = code
         .find("pub fn insert")
@@ -338,7 +344,7 @@ fn overflow_oldest_wins_evicts() {
             .expect("remove method must follow insert");
     let insert_body = &code[insert_start..insert_end];
     let evict = insert_body
-        .find("while let Some(oldest) = self.oldest_occupied_slot() {\n            self.vacate(oldest);")
+        .find("while let Some(oldest) = self.order.oldest() {\n            self.vacate(oldest);")
         .unwrap_or_else(|| panic!("oldest-wins must evict the oldest entry; got:\n{insert_body}"));
     // The table refuses only once no entry is left to evict, which is a
     // table whose every slot is retired.
@@ -595,11 +601,81 @@ mod retirement {
 }
 "#;
 
+/// The order `oldest-wins` evicts by (docs/adr/0154, item 7 of its amendment): the
+/// entry inserted longest ago and still held, whatever slot it sits in. Evicting
+/// the lowest occupied slot instead keeps the first insert into two slots and
+/// evicts the third, and evicts an entry put in a slot a remove freed before the
+/// older entry beside it.
+const ORDER_OF_TWO: &str = r#"
+#[cfg(test)]
+mod insertion_order {
+    use super::*;
+
+    fn insert(table: &mut RecentSubTable) -> RecentSubTableHandle {
+        table.insert(SubscriptionEntry::default()).expect("oldest-wins never refuses")
+    }
+
+    #[test]
+    fn four_inserts_into_two_slots_leave_the_last_two() {
+        let mut table = RecentSubTable::new();
+        let handles = [(); 4].map(|()| insert(&mut table));
+        assert!(table.get(handles[0]).is_none(), "the first is evicted by the third");
+        assert!(table.get(handles[1]).is_none(), "the second is evicted by the fourth");
+        assert!(table.get(handles[2]).is_some() && table.get(handles[3]).is_some());
+        assert_eq!(table.len(), 2);
+    }
+
+    #[test]
+    fn an_overflow_after_a_remove_evicts_the_oldest_entry_still_held() {
+        let mut table = RecentSubTable::new();
+        let a = insert(&mut table);
+        let b = insert(&mut table);
+        assert!(table.remove(a));
+        let c = insert(&mut table);
+        assert_eq!(c.slot, a.slot, "c takes the slot a freed");
+        let d = insert(&mut table);
+        assert!(table.get(b).is_none(), "b is the oldest entry held, so it is evicted");
+        assert_eq!(d.slot, b.slot);
+        assert!(table.get(c).is_some() && table.get(d).is_some());
+    }
+}
+"#;
+
+/// The same over three slots, with an entry removed between two others.
+const ORDER_OF_THREE: &str = r#"
+#[cfg(test)]
+mod insertion_order {
+    use super::*;
+
+    fn insert(table: &mut WindowSubTable) -> WindowSubTableHandle {
+        table.insert(SubscriptionEntry::default()).expect("oldest-wins never refuses")
+    }
+
+    #[test]
+    fn a_remove_in_the_middle_leaves_the_others_in_their_order() {
+        let mut table = WindowSubTable::new();
+        let a = insert(&mut table);
+        let b = insert(&mut table);
+        let c = insert(&mut table);
+        assert!(table.remove(b));
+        let d = insert(&mut table);
+        assert_eq!(d.slot, b.slot, "d takes the slot b freed");
+        let e = insert(&mut table);
+        assert!(table.get(a).is_none(), "a is the oldest");
+        let f = insert(&mut table);
+        assert!(table.get(c).is_none(), "c is older than d, though d sits in a lower slot");
+        assert!(table.get(d).is_some() && table.get(e).is_some() && table.get(f).is_some());
+        assert_eq!(table.len(), 3);
+    }
+}
+"#;
+
 /// The retirement rule of SCE's one generational index (docs/adr/0154 as
-/// accepted), on the generated collection itself: a test appended to each
-/// table's module runs under `cargo test`, for a remove under `reject` and
-/// for an eviction under `oldest-wins`. A text grep cannot see that a retired slot
-/// is skipped; this build does.
+/// accepted) and the order `oldest-wins` evicts by, on the generated collection
+/// itself: tests appended to each table's module run under `cargo test`, for a
+/// remove under `reject`, for an eviction under `oldest-wins`, and for the
+/// entry an overflow evicts over two slots and over three. A text grep cannot see
+/// that a retired slot is skipped or which entry is the oldest; this build does.
 #[test]
 fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
     let dir = tempdir().expect("tempdir");
@@ -623,9 +699,24 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
             "\n  <sce:on-overflow>oldest-wins</sce:on-overflow>",
         ),
     );
+    let window = write_doc(
+        dir.path(),
+        "window_sub_table.scxml",
+        &bc_doc(
+            "window_sub_table",
+            "subscription_entry",
+            3,
+            "\n  <sce:on-overflow>oldest-wins</sce:on-overflow>",
+        ),
+    );
     let outputs = compile_scxml_with_imports(
         &[],
-        &[codec.as_path(), reject.as_path(), oldest_wins.as_path()],
+        &[
+            codec.as_path(),
+            reject.as_path(),
+            oldest_wins.as_path(),
+            window.as_path(),
+        ],
         &template_dir(),
         Language::Rust,
         &ForgeCompileOptions::default(),
@@ -639,13 +730,17 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
     let mut modules = Vec::new();
     for (_doc, generated) in &outputs {
         for (filename, content) in &generated.files {
-            let probe = match filename.as_str() {
-                "local_sub_table.rs" => RETIRE_ON_REMOVE,
-                "recent_sub_table.rs" => RETIRE_ON_EVICTION,
-                _ => "",
+            let probes: &[&str] = match filename.as_str() {
+                "local_sub_table.rs" => &[RETIRE_ON_REMOVE],
+                "recent_sub_table.rs" => &[RETIRE_ON_EVICTION, ORDER_OF_TWO],
+                "window_sub_table.rs" => &[ORDER_OF_THREE],
+                _ => &[],
             };
-            fs::write(src_dir.join(filename), format!("{content}{probe}"))
-                .unwrap_or_else(|e| panic!("write {filename}: {e}"));
+            fs::write(
+                src_dir.join(filename),
+                format!("{content}{}", probes.concat()),
+            )
+            .unwrap_or_else(|e| panic!("write {filename}: {e}"));
             if let Some(stem) = filename.strip_suffix(".rs") {
                 if !stem.ends_with("_test") {
                     modules.push(stem.to_string());
@@ -653,7 +748,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
             }
         }
     }
-    for table in ["local_sub_table", "recent_sub_table"] {
+    for table in ["local_sub_table", "recent_sub_table", "window_sub_table"] {
         assert!(
             modules.iter().any(|m| m == table),
             "the {table} module must be generated; got {modules:?}"
@@ -709,6 +804,9 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
     for test in [
         "a_slot_at_its_last_generation_is_retired_by_its_remove",
         "an_eviction_that_retires_its_slot_evicts_the_next_oldest",
+        "four_inserts_into_two_slots_leave_the_last_two",
+        "an_overflow_after_a_remove_evicts_the_oldest_entry_still_held",
+        "a_remove_in_the_middle_leaves_the_others_in_their_order",
     ] {
         assert!(
             stdout.contains(&format!("{test} ... ok")),

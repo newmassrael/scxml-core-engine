@@ -26,6 +26,18 @@
 // invariant). A slot's generation is 64 bits and a slot whose generation
 // would reach `GENERATION_RETIRED` is retired: it is never taken again and
 // counts as taken toward CAPACITY.
+{% if overflow_is_oldest_wins %}
+//
+// Insertion order (docs/adr/0154 item 7 of its amendment):
+// the entries' order is an intrusive doubly linked list over the slots, each
+// slot holding the number of the slot filled just before and just after it,
+// the head the oldest and the tail the newest. An insert links its slot at
+// the tail, a remove or an eviction unlinks its slot in O(1), and an
+// overflow evicts the head. No count orders the slots, so nothing can wrap,
+// and a retired slot is never filled, so it is never linked. The same rule
+// as the Rust runtime's `InsertionOrder` and the C11 runtime's
+// `sce/insertion_order.h`.
+{% endif %}
 
 #pragma once
 #ifndef {{ guard }}
@@ -139,6 +151,10 @@ public:
 
     {{ pascal }}() : count_(0) {
         generation_.fill(0);
+{% if overflow_is_oldest_wins %}
+        order_prev_.fill(ORDER_NONE);
+        order_next_.fill(ORDER_NONE);
+{% endif %}
     }
 
     /// Occupied slot count (spec line 2634).
@@ -151,19 +167,19 @@ public:
     /// whose `is_ok()` indicates a fresh handle; `is_err()` carries
     /// the OverflowError under `reject` / `diagnostic-event` when no
     /// slot is free (each holds an entry or is retired). Under
-    /// `oldest-wins` the oldest entry is evicted and its slot taken; an
-    /// eviction that retires the slot evicts the next oldest, and only a
-    /// table whose every slot is retired answers `is_err()`.
+    /// `oldest-wins` the oldest entry, the one inserted longest ago and
+    /// still held, is evicted and its slot taken; an eviction that retires
+    /// the slot evicts the next oldest, and only a table whose every slot is
+    /// retired answers `is_err()`.
     {{ pascal }}InsertResult insert(const {{ element_pascal }}Type& elem) {
         std::size_t slot = first_free_slot();
 {% if overflow_is_oldest_wins %}
         // <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
-        // one entry, moving its slot's generation on so a handle to it
-        // names nothing, so the loop ends within CAPACITY turns.
-        while (slot == CAPACITY) {
-            const std::size_t oldest = oldest_occupied_slot();
-            if (oldest == CAPACITY) break;
-            vacate(oldest);
+        // the head of the insertion order, moving its slot's generation on
+        // so a handle to it names nothing, so the loop ends within CAPACITY
+        // turns.
+        while (slot == CAPACITY && order_head_ != ORDER_NONE) {
+            vacate(order_head_);
             slot = first_free_slot();
         }
 {% endif %}
@@ -177,6 +193,9 @@ public:
         slots_[slot] = elem;
         bitmap_.set(slot);
         ++count_;
+{% if overflow_is_oldest_wins %}
+        link_newest(slot);
+{% endif %}
         return {{ pascal }}InsertResult{
             true,
             {{ pascal }}Handle::make(static_cast<std::uint32_t>(slot), generation_[slot]),
@@ -297,6 +316,18 @@ private:
     std::bitset<CAPACITY> bitmap_;
     std::array<std::uint64_t, CAPACITY> generation_{};
     std::uint32_t count_;
+{% if overflow_is_oldest_wins %}
+    /// The link that names no slot: past every slot number.
+    static constexpr std::uint32_t ORDER_NONE = std::numeric_limits<std::uint32_t>::max();
+    /// For each slot, the slot filled just before it, or `ORDER_NONE`.
+    std::array<std::uint32_t, CAPACITY> order_prev_{};
+    /// For each slot, the slot filled just after it, or `ORDER_NONE`.
+    std::array<std::uint32_t, CAPACITY> order_next_{};
+    /// The oldest linked slot, or `ORDER_NONE` when none is linked.
+    std::uint32_t order_head_ = ORDER_NONE;
+    /// The newest linked slot, or `ORDER_NONE` when none is linked.
+    std::uint32_t order_tail_ = ORDER_NONE;
+{% endif %}
 
     /// The lowest slot that holds nothing and is not retired, or
     /// `CAPACITY` when there is none: a retired slot is never taken again.
@@ -315,17 +346,42 @@ private:
         bitmap_.reset(slot);
         generation_[slot] = next_generation(generation_[slot]);
         --count_;
+{% if overflow_is_oldest_wins %}
+        unlink(slot);
+{% endif %}
     }
 {% if overflow_is_oldest_wins %}
-    /// The lowest occupied slot, or `CAPACITY` when none is: under
-    /// ordering=Insertion (pinned by the parse-time validator
-    /// `collection/overflow-policy-oldest-wins-requires-ordering-insertion`)
-    /// it holds the oldest entry. A retired slot holds nothing.
-    std::size_t oldest_occupied_slot() const {
-        for (std::size_t slot = 0; slot < CAPACITY; ++slot) {
-            if (bitmap_.test(slot)) return slot;
+    /// Link the slot `slot`, just filled, at the tail of the insertion
+    /// order: it is the newest entry.
+    void link_newest(std::size_t slot) {
+        const std::uint32_t newest = static_cast<std::uint32_t>(slot);
+        order_prev_[slot] = order_tail_;
+        order_next_[slot] = ORDER_NONE;
+        if (order_tail_ == ORDER_NONE) {
+            order_head_ = newest;
+        } else {
+            order_next_[order_tail_] = newest;
         }
-        return CAPACITY;
+        order_tail_ = newest;
+    }
+
+    /// Unlink the slot `slot`, just emptied, wherever it is in the
+    /// insertion order: its neighbours become each other's.
+    void unlink(std::size_t slot) {
+        const std::uint32_t before = order_prev_[slot];
+        const std::uint32_t after = order_next_[slot];
+        if (before == ORDER_NONE) {
+            order_head_ = after;
+        } else {
+            order_next_[before] = after;
+        }
+        if (after == ORDER_NONE) {
+            order_tail_ = before;
+        } else {
+            order_prev_[after] = before;
+        }
+        order_prev_[slot] = ORDER_NONE;
+        order_next_[slot] = ORDER_NONE;
     }
 {% endif %}
 };

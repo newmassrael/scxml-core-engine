@@ -36,6 +36,19 @@
 // generation would reach {{ pascal }}GenerationRetired is retired
 // instead: it is never taken again and counts as taken toward the
 // capacity.
+{% if overflow_is_oldest_wins %}
+//
+// Insertion order (docs/adr/0154 item 7 of its amendment): the entries'
+// order is an intrusive doubly linked list over the slots, each slot
+// holding the slot filled just before and just after it, the head the
+// oldest and the tail the newest. Insert links its slot at the tail,
+// Remove and an eviction unlink their slot in O(1), and an overflow evicts
+// the head. No count orders the slots, so nothing can wrap, and a retired
+// slot is never filled, so it is never linked. A link holds the slot's
+// number plus one and 0 names no slot, so the zero value of the table is
+// an empty order, as it is an empty table. The same rule as the Rust
+// runtime's InsertionOrder and the C11 runtime's sce/insertion_order.h.
+{% endif %}
 
 package {{ package }}
 
@@ -102,6 +115,16 @@ type {{ pascal }} struct {
 	generation [{{ pascal }}Capacity]uint64
 	occupied   [{{ pascal }}Capacity]bool
 	count      int
+{% if overflow_is_oldest_wins %}
+
+	// orderPrev and orderNext hold, for each slot, the slot filled just
+	// before and just after it (number plus one, 0 for none); orderHead is
+	// the oldest linked slot and orderTail the newest, alike.
+	orderPrev [{{ pascal }}Capacity]uint32
+	orderNext [{{ pascal }}Capacity]uint32
+	orderHead uint32
+	orderTail uint32
+{% endif %}
 }
 
 // New{{ pascal }} returns a zero-initialized bounded-collection.
@@ -142,20 +165,48 @@ func (t *{{ pascal }}) vacate(slot int) {
 		t.generation[slot]++
 	}
 	t.count--
+{% if overflow_is_oldest_wins %}
+	t.unlink(slot)
+{% endif %}
 }
 {% if overflow_is_oldest_wins %}
 
-// oldestOccupiedSlot is the lowest occupied slot, or -1 when none is:
-// under ordering="insertion" (pinned by the parse-time
-// collection/overflow-policy-oldest-wins-requires-ordering-insertion
-// validator) it holds the oldest entry. A retired slot holds nothing.
-func (t *{{ pascal }}) oldestOccupiedSlot() int {
-	for slot := 0; slot < {{ pascal }}Capacity; slot++ {
-		if t.occupied[slot] {
-			return slot
-		}
+// linkNewest links the slot, just filled, at the tail of the insertion
+// order: it is the newest entry.
+func (t *{{ pascal }}) linkNewest(slot int) {
+	link := uint32(slot) + 1
+	t.orderPrev[slot] = t.orderTail
+	t.orderNext[slot] = 0
+	if t.orderTail == 0 {
+		t.orderHead = link
+	} else {
+		t.orderNext[t.orderTail-1] = link
 	}
-	return -1
+	t.orderTail = link
+}
+
+// unlink takes the slot, just emptied, out of the insertion order
+// wherever it is: its neighbours become each other's.
+func (t *{{ pascal }}) unlink(slot int) {
+	before, after := t.orderPrev[slot], t.orderNext[slot]
+	if before == 0 {
+		t.orderHead = after
+	} else {
+		t.orderNext[before-1] = after
+	}
+	if after == 0 {
+		t.orderTail = before
+	} else {
+		t.orderPrev[after-1] = before
+	}
+	t.orderPrev[slot] = 0
+	t.orderNext[slot] = 0
+}
+
+// oldestSlot is the head of the insertion order, the slot of the entry
+// inserted longest ago and still held, or -1 when the table is empty.
+func (t *{{ pascal }}) oldestSlot() int {
+	return int(t.orderHead) - 1
 }
 {% endif %}
 
@@ -164,16 +215,18 @@ func (t *{{ pascal }}) oldestOccupiedSlot() int {
 // carries the slot's current generation. When no slot is free (each
 // holds an entry or is retired) it returns ({{ pascal }}HandleNone,
 // Err{{ pascal }}Overflow) under reject/diagnostic-event; under
-// oldest-wins it evicts the oldest entry and takes its slot, evicting
-// the next oldest when an eviction retires the slot, and returns the
-// error only when every slot is retired.
+// oldest-wins it evicts the oldest entry (the one inserted longest ago
+// and still held) and takes its slot, evicting the next oldest when an
+// eviction retires the slot, and returns the error only when every slot
+// is retired.
 func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle, error) {
 	slot := t.firstFreeSlot()
 {% if overflow_is_oldest_wins %}
-	// <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts one
-	// entry, so the loop ends within the capacity's turns.
+	// <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts the
+	// head of the insertion order, so the loop ends within the capacity's
+	// turns.
 	for slot < 0 {
-		oldest := t.oldestOccupiedSlot()
+		oldest := t.oldestSlot()
 		if oldest < 0 {
 			break
 		}
@@ -189,6 +242,9 @@ func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle,
 	t.slots[slot] = elem
 	t.occupied[slot] = true
 	t.count++
+{% if overflow_is_oldest_wins %}
+	t.linkNewest(slot)
+{% endif %}
 	return New{{ pascal }}Handle(uint32(slot), t.generation[slot]), nil
 }
 

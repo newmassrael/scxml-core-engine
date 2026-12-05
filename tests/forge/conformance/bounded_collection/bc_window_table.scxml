@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (RFC section synth-5-L): a bounded collection of three slots under the
+     `oldest-wins` overflow policy, enough for an entry removed between two others: a full
+     collection evicts the entry inserted longest ago and still held, whatever slot it sits in
+     (docs/adr/0154, item 7 of its amendment). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="bounded-collection"
+       name="bc_window_table"
+       version="1.0">
+  <sce:element-type>bc_entry</sce:element-type>
+  <sce:capacity const="3"/>
+  <sce:ordering>insertion</sce:ordering>
+  <sce:on-overflow>oldest-wins</sce:on-overflow>
+</scxml>

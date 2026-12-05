@@ -22,6 +22,17 @@
 // Operations contract (spec lines 2626-2636):
 //   insert / remove / get / findByIndex (if index-by set) / iter
 //   (via `Iterable<T>` conformance) / len / capacity.
+{% if overflow_is_oldest_wins %}
+//
+// Insertion order (docs/adr/0154 item 7 of its amendment): the entries'
+// order is an intrusive doubly linked list over the slots, each slot
+// holding the slot filled just before and just after it, the head the
+// oldest and the tail the newest. An insert links its slot at the tail, a
+// remove or an eviction unlinks its slot in O(1), and an overflow evicts
+// the head. No count orders the slots, so nothing can wrap, and a retired
+// slot is never filled, so it is never linked. The same rule as the Rust
+// runtime's `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+{% endif %}
 
 @file:Suppress(
     "ClassName",
@@ -79,6 +90,16 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     private val occupied: BooleanArray = BooleanArray(CAPACITY)
     private val generation: LongArray = LongArray(CAPACITY)
     private var count: Int = 0
+{% if overflow_is_oldest_wins %}
+    /// For each slot, the slot filled just before it, or `NO_SLOT`.
+    private val orderPrev: IntArray = IntArray(CAPACITY) { NO_SLOT }
+    /// For each slot, the slot filled just after it, or `NO_SLOT`.
+    private val orderNext: IntArray = IntArray(CAPACITY) { NO_SLOT }
+    /// The oldest linked slot, or `NO_SLOT` when none is linked.
+    private var orderHead: Int = NO_SLOT
+    /// The newest linked slot, or `NO_SLOT` when none is linked.
+    private var orderTail: Int = NO_SLOT
+{% endif %}
 
     /// Occupied slot count (spec line 2634).
     fun len(): Int = count
@@ -92,19 +113,19 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     /// Insert `elem` (spec line 2629). Returns `Ok` with a fresh
     /// handle when a slot is free and not retired; `Err` when none is
     /// under `reject` / `diagnostic-event`. Under `oldest-wins` the
-    /// oldest entry is evicted and its slot taken; an eviction that
-    /// retires the slot evicts the next oldest, and only a table whose
-    /// every slot is retired answers `Err`.
+    /// oldest entry, the one inserted longest ago and still held, is
+    /// evicted and its slot taken; an eviction that retires the slot
+    /// evicts the next oldest, and only a table whose every slot is
+    /// retired answers `Err`.
     fun insert(elem: {{ element_pascal }}): {{ pascal }}InsertResult {
 {% if overflow_is_oldest_wins %}
         var freeSlot = firstFreeSlot()
         // <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
-        // one entry, moving its slot's generation on so a handle to it
-        // names nothing, so the loop ends within CAPACITY turns.
-        while (freeSlot < 0) {
-            val oldest = oldestOccupiedSlot()
-            if (oldest < 0) break
-            vacate(oldest)
+        // the head of the insertion order, moving its slot's generation on
+        // so a handle to it names nothing, so the loop ends within CAPACITY
+        // turns.
+        while (freeSlot < 0 && orderHead != NO_SLOT) {
+            vacate(orderHead)
             freeSlot = firstFreeSlot()
         }
 {% else %}
@@ -114,6 +135,9 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         slots[freeSlot] = elem
         occupied[freeSlot] = true
         ++count
+{% if overflow_is_oldest_wins %}
+        linkNewest(freeSlot)
+{% endif %}
         return {{ pascal }}InsertResult.Ok(
             {{ pascal }}Handle(freeSlot.toUInt(), generationOf(freeSlot))
         )
@@ -177,9 +201,8 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
 {% endif %}
     /// Iterate occupied entries in slot-index order (spec line
     /// 2633). The iterator skips unoccupied slots via the
-    /// `BooleanArray` on every `next()`. Under
-    /// `<sce:ordering>insertion</sce:ordering>` the slot order
-    /// matches insertion order (validated by parse-time gates).
+    /// `BooleanArray` on every `next()`. Slot order is not insertion
+    /// order once a freed slot is taken again.
     override fun iterator(): Iterator<{{ element_pascal }}> =
         object : Iterator<{{ element_pascal }}> {
             private var idx = 0
@@ -226,17 +249,35 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         val gen = generationOf(slotIdx)
         if (gen != GENERATION_RETIRED) generation[slotIdx] = (gen + 1uL).toLong()
         --count
+{% if overflow_is_oldest_wins %}
+        unlink(slotIdx)
+{% endif %}
     }
 {% if overflow_is_oldest_wins %}
-    /// The lowest occupied slot, or `-1` when none is: under
-    /// ordering=Insertion (pinned by the parse-time validator
-    /// `collection/overflow-policy-oldest-wins-requires-ordering-insertion`)
-    /// it holds the oldest entry. A retired slot holds nothing.
-    private fun oldestOccupiedSlot(): Int {
-        for (slotIdx in 0 until CAPACITY) {
-            if (occupied[slotIdx]) return slotIdx
-        }
-        return -1
+
+    /// Link the slot `slotIdx`, just filled, at the tail of the insertion
+    /// order: it is the newest entry.
+    private fun linkNewest(slotIdx: Int) {
+        orderPrev[slotIdx] = orderTail
+        orderNext[slotIdx] = NO_SLOT
+        if (orderTail == NO_SLOT) orderHead = slotIdx else orderNext[orderTail] = slotIdx
+        orderTail = slotIdx
+    }
+
+    /// Unlink the slot `slotIdx`, just emptied, wherever it is in the
+    /// insertion order: its neighbours become each other's.
+    private fun unlink(slotIdx: Int) {
+        val before = orderPrev[slotIdx]
+        val after = orderNext[slotIdx]
+        if (before == NO_SLOT) orderHead = after else orderNext[before] = after
+        if (after == NO_SLOT) orderTail = before else orderPrev[after] = before
+        orderPrev[slotIdx] = NO_SLOT
+        orderNext[slotIdx] = NO_SLOT
+    }
+
+    private companion object {
+        /// The link that names no slot.
+        const val NO_SLOT: Int = -1
     }
 {% endif %}
 }

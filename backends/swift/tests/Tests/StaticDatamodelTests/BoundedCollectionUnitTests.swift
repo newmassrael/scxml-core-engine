@@ -9,9 +9,20 @@ import XCTest
 // (`tests/forge/conformance/bounded_collection/`): a fixed number of slots whose occupancy varies, and
 // a handle that names a slot and its generation so a handle taken before a removal finds nothing.
 // `BcIndexedTable` has capacity 3, an index on `callback_id` and the `reject` overflow policy;
-// `BcRecentTable` has capacity 2 and `oldest-wins`.
+// `BcRecentTable` has capacity 2 and `BcWindowTable` capacity 3, both `oldest-wins`, which evicts the
+// entry inserted longest ago and still held (docs/adr/0154, item 7 of its amendment).
 final class BoundedCollectionUnitTests: XCTestCase {
     private func entry(_ id: UInt32) -> BcEntry { BcEntry(callback_id: id) }
+
+    private func recent(_ result: BcRecentTableInsertResult) -> BcRecentTableHandle? {
+        guard case .ok(let handle) = result else { return nil }
+        return handle
+    }
+
+    private func window(_ result: BcWindowTableInsertResult) -> BcWindowTableHandle? {
+        guard case .ok(let handle) = result else { return nil }
+        return handle
+    }
 
     private func handle(_ result: BcIndexedTableInsertResult) throws -> BcIndexedTableHandle {
         guard case .ok(let handle) = result else {
@@ -113,5 +124,58 @@ final class BoundedCollectionUnitTests: XCTestCase {
         XCTAssertEqual(table.get(second), entry(2))
         XCTAssertEqual(table.get(third), entry(3))
         XCTAssertEqual(table.map(\.callback_id), [3, 2])
+    }
+
+    // Four inserts into two slots leave the last two: the third evicts the first and the fourth the
+    // second, though the third sits in the lower slot.
+    func testOldestWinsKeepsTheLastTwoOfFourInserts() throws {
+        var table = BcRecentTable()
+        var handles: [BcRecentTableHandle] = []
+        for id in 1...4 {
+            let handle = try XCTUnwrap(recent(table.insert(entry(UInt32(id)))), "oldest-wins never refuses")
+            handles.append(handle)
+        }
+        XCTAssertNil(table.get(handles[0]))
+        XCTAssertNil(table.get(handles[1]))
+        XCTAssertEqual(table.get(handles[2]), entry(3))
+        XCTAssertEqual(table.get(handles[3]), entry(4))
+        XCTAssertEqual(Set(table.map(\.callback_id)), [3, 4])
+        XCTAssertEqual(table.len, 2)
+    }
+
+    // An entry put in a slot a remove freed is the newest, so the overflow after it evicts the entry
+    // that was already there.
+    func testAnOverflowAfterARemoveEvictsTheOldestEntryStillHeld() throws {
+        var table = BcRecentTable()
+        let a = try XCTUnwrap(recent(table.insert(entry(1))))
+        let b = try XCTUnwrap(recent(table.insert(entry(2))))
+        XCTAssertTrue(table.remove(a))
+        let c = try XCTUnwrap(recent(table.insert(entry(3))))
+        XCTAssertEqual(c.slot, a.slot, "c takes the slot a freed")
+        let d = try XCTUnwrap(recent(table.insert(entry(4))))
+        XCTAssertNil(table.get(b), "b is the oldest entry held, so it is evicted")
+        XCTAssertEqual(d.slot, b.slot)
+        XCTAssertEqual(table.get(c), entry(3))
+        XCTAssertEqual(table.get(d), entry(4))
+    }
+
+    // A remove between two entries leaves the others in the order they were inserted: after a, b and c,
+    // the remove of b, and d in b's slot, the overflows evict a and then c, not d in the lower slot.
+    func testARemoveInTheMiddleLeavesTheOthersInTheirOrder() throws {
+        var table = BcWindowTable()
+        let a = try XCTUnwrap(window(table.insert(entry(1))))
+        let b = try XCTUnwrap(window(table.insert(entry(2))))
+        let c = try XCTUnwrap(window(table.insert(entry(3))))
+        XCTAssertTrue(table.remove(b))
+        let d = try XCTUnwrap(window(table.insert(entry(4))))
+        XCTAssertEqual(d.slot, b.slot)
+        let e = try XCTUnwrap(window(table.insert(entry(5))))
+        XCTAssertNil(table.get(a), "a is the oldest")
+        let f = try XCTUnwrap(window(table.insert(entry(6))))
+        XCTAssertNil(table.get(c), "c is older than d, though d sits in a lower slot")
+        XCTAssertEqual(table.get(d), entry(4))
+        XCTAssertEqual(table.get(e), entry(5))
+        XCTAssertEqual(table.get(f), entry(6))
+        XCTAssertEqual(Set(table.map(\.callback_id)), [4, 5, 6])
     }
 }
