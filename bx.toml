@@ -1447,9 +1447,9 @@ inputs = [
 ]
 outputs = ["backends/rust/link-runtime/src/generated/**"]
 
-# The tree of the seam a statechart calls (tools/codegen/trees/seam-conformance.toml), written under
-# the crate's `src`, beside the body `formal seams` proves against it. Its seam document is the
-# crate's own (`documents`), which no other action reads.
+# The tree of the seam a statechart calls and of a pure seam (tools/codegen/trees/seam-conformance.toml),
+# written under the crate's `src`, beside the bodies `formal seams` proves against them. Its seam
+# documents are the crate's own (`documents`), which no other action reads.
 [actions.regen-seam-conformance]
 run = 'scripts/regen_all_committed_trees.sh seam-conformance'
 inputs = [
