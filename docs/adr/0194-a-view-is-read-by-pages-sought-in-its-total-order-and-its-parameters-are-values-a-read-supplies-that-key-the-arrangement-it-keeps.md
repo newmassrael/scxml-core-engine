@@ -1,7 +1,8 @@
 # ADR 0194 — A view is read by pages sought in its total order, and its parameters are values a read supplies that key the arrangement it keeps
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
-  structure, cost ignored, decided rather than asked. Not yet built.
+  structure, cost ignored, decided rather than asked. Steps 2 and 3 of "Order of work" are built;
+  "Decided while building" records what they decided.
 - Date: 2026-12-05
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust; the contract is
   general; what is special to one application stays in the application. The request came from a downstream consumer
@@ -487,6 +488,60 @@ A formal review of this record (2026-12-05) asked five things, each decided here
 
 D11's codes are unchanged: points 1 and 2 are answered by what the language already holds, and points 3 to 5 refuse
 nothing new.
+
+## Decided while building
+
+Steps 2 and 3 (2026-12-05), each fork the record left open decided by the textbook:
+
+1. **The column a lookup takes is `_param_<name>`.** A system name, as the viewer's `_viewer` is (ADR 0151, D6): it
+   begins with `_`, which no author's name does, so it meets no column of the result. A select and a group give it
+   as their first columns after the viewer, a group holds the lookup's column first in its `by` after the viewer,
+   and the order and the result's key begin with the columns in the order the view declares its parameters. Each
+   is named in the plan (`ParameterRole::Lookup { carried }`), so a reader of the plan needs no rule to find it.
+2. **A parameter's type is its column's, by the type grammar's identity.** The parameter and the column read the one
+   type, bounds included (`string[64]` is not `string[36]`), an optional field an optional type; a widening is not a
+   lookup, since an arrangement keyed by a column answers a value of that column's type and no other.
+3. **A conjunct is taken out of its where.** The build reads a where's top-level conjuncts (of `&&`); each that names
+   a parameter is taken out of it and the rest is the where, each conjunct as written in its parentheses, joined by
+   `&&`; a where every conjunct of which is taken leaves no operator. A parameter named in no top-level conjunct, in
+   two, or in a conjunct of any other form (under `||`, in a computation of the column), is
+   `view/parameter-not-keyed`, and so is a `$name` in any other expression of the query (a field, a join's
+   condition), refused where the build judges that expression.
+4. **A seek bound is held where the document is read; the plan carries it as its seek column.** The rule of D2 for
+   a bound (its column is the seek column, carried unchanged) is the build's, at the reading of the document, where
+   the result's fields and their expressions are; the plan names the bound's column and its seek column
+   (`ParameterRole::Seek { op, seek }`, `op` read with the column on the left, `$p > col` as `col < $p`).
+   `ViewPlan::verify` holds what the arrangement rests on: no expression names a parameter, every operator after a
+   lookup's selection carries its column by the reference evaluator's rule (`page::passes`, proved by Verus), the
+   order and the result's key have the columns after the viewer, and the page's seek key is the order after them.
+5. **T3 is stated up to the order's input.** `lemma_t3` is proved over a plan of operators that each give rows of
+   each row (a where, a join, a select) or group them (`flat` and `grouped` of the specification), for a selection
+   of the column by any predicate, so a lookup's equality and a seek bound's range alike. The order's commutation
+   with the selection, that the part of the ordered rows a binding holds is that binding's rows ordered, is a sort's
+   of a subsequence and is held by test: `arranged_page`, the plan with no selection whose carried columns hold the
+   values, answers every read of `sce-build/tests/a_page_is_a_seek_in_the_total_order.rs` as `evaluate_page`, the
+   query with the values in place, does.
+6. **The page's seek key is named by place.** The plan's page carries `fixed`, the keys of the order a binding fixes
+   (the viewer and the lookups' columns), and `written`, the keys the document writes; the seek key is every key
+   after the fixed ones (`page::seek_terms`), the result key's columns the build appends among them, which is what
+   makes two rows of a binding two seek keys. The evaluator finds where a page begins by a descent over each row's
+   comparison with the key read (`page::first_after`), never by a count.
+7. **A page found by its rank is the descent that stops at the key read.** The mutation case "a page found by its
+   rank (an offset)" is made in the one verified search: a descent that goes left on a row equal to the key read
+   finds the rank of the key, the count of rows before it, and begins the page there, as an offset that counts the
+   rows read does when no row before it came or went; the last row of each page is then read again. A count carried
+   from read to read is no change of a search that is given none, so the case is that search's.
+8. **A view read by pages and without parameters has its first page as its value** (D4): `evaluate` answers its
+   rows up to the bound and `total`, the value of ADR 0151 D2. One with parameters has no value but its pages, and
+   `evaluate` refuses it by name.
+9. **The command's page arguments.** `sce-codegen view eval` reads a page where `--page-limit N` is given, named
+   apart from the global `--limit NAME=N`, which moves a bound by its name; `--param NAME=JSON` gives a value, in
+   the value form of its type, one per parameter, and is refused without `--page-limit`; `--after JSON` is a record
+   of the view's `after` record.
+10. **The generated pages are a file of their own.** `tests/forge/conformance/view_page_cases.json`, written by the
+    same independent model (`view_model.py`) from recorded seeds: each step a put or a remove of an event and then a
+    read, a walk while the last page has a `next`. `view_cases.json` is unchanged, so no lane that replays it reads
+    a case it does not know.
 
 ## Sources
 

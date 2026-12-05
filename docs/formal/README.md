@@ -571,6 +571,20 @@ maps a viewer's rows is a function of that viewer's partition, which the evaluat
 rows of the relations' perfect model and of the position they were followed to; and that one value has one form of
 bytes (ADR 0101). T2, that maintenance is exact, is the Rust operators' (ADR 0151, step 5).
 
+**T3, a parameter keys the arrangement** (ADR 0194, D3): for a plan whose every operator after a lookup's selection
+carries the lookup's column, a group holding it in its `by`, the part of the plan's rows whose column holds a value is
+the plan of the rows with that value in place. It is `lemma_t3` of the same specification, proved by induction on the
+operator's position, and it is of the plans the reference evaluator evaluates: the rule the build's check holds each
+operator to (`backends/rust/view-reference/src/page.rs`, `passes`) is proved to be the specification's.
+**T4, a walk reads each unmoved row once** (ADR 0194, D4): in an order total over a binding's rows, a page begins at
+the first row whose seek key is after the key read, and a walk, each read after the `next` of the one before, reads
+every row the walk's changes do not move exactly once, in the order. It is `lemma_t4`, and the seek key
+(`seek_terms`, every key of the order after those a binding fixes) and the descent that finds where a page begins
+(`first_after`) are proved to be the specification's. Taken as given, and held by
+`sce-build/tests/a_page_is_a_seek_in_the_total_order.rs`: that the evaluator compares a row's seek key with the key
+read by the one comparison of ADR 0151 D2, and that it reads the rows of a binding from the plan with no selection as
+from the query with the values in place, which the test holds over generated changes.
+
 ## What all of this stands on
 
 - **TLC**, the release the judge pins, and the pinned Java runtime that runs it.

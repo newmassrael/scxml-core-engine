@@ -671,6 +671,36 @@ operators of `sce_forge_runtime::view_maintenance`, and refuses a view with a vi
 name (`generate/unsupported-feature`) until a person may be one; every other backend and
 the Interpreter refuse a valid view by name (`view/backend-unsupported`).
 
+A view may declare the values a read supplies (docs/adr/0194; amended by its D1 to D5,
+D9 and D11, steps 2 and 3 of its order of work): after its imports and its viewer and
+before its tables, any number of `<sce:param name type>`, each named once and used as
+`$name` in a `<sce:where>`, where a top-level conjunct (a conjunct of `&&`) names it as a
+lookup `col === $p` or as a seek bound `col OP $p` (`<`, `<=`, `>`, `>=`, either side)
+of a column of a relation in scope of the parameter's type; a seek bound's column is the
+result's seek column, the first column the order names that no lookup fixes, carried
+unchanged by the projection. A view with parameters declares, after its result, one
+`<sce:page type after>`: `after` a record that declares exactly the seek key, the columns
+the order names and then the result key's columns it does not, each of its type in the
+result, and `type` a record of exactly `rows`, a list of the result's record at its bound,
+`total`, an unsigned integer that holds the result's rows, and `next`, an optional
+`after` record; the order then names only columns of the result. The build takes each
+conjunct that names a parameter out of its where, carries a lookup's column through
+every operator after it as the column `_param_<name>` (a group holding it in its `by`),
+begins the order and the result's key with those columns after the viewer, and ends the
+plan of a view read by pages at its order, uncut. It refuses a parameter no expression
+names (`view/parameter-unused`); a parameter that stands in no top-level conjunct, in
+two, in a bound of another column than the seek column, or in a document of relations
+(`view/parameter-not-keyed`); a parameter of another type than its column
+(`view/parameter-type-mismatch`); parameters with no page, and a page or an `after`
+record of another shape (`view/page-mismatch`); a page of a view that states no order
+(`view/bound-without-order`); and a view that reads a view with parameters as a table
+(`view/parameterized-view-read`). A page is the rows of the binding whose seek key is
+after `after`, the first `min(limit, bound)` of them, `total` the count of the binding's
+rows and `next` the seek key of the last row read where a row follows it: the reference
+evaluator answers it, and `sce-codegen view eval --param NAME=JSON --after JSON
+--page-limit N` prints it. Rust refuses a view read by pages by name
+(`generate/unsupported-feature`) until its arrangement is printed (ADR 0194, D5).
+
 A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9):
 `<data id sce:view="Alias">` names the view the document imports under `Alias`, and one
 `<sce:bind table expr>` per table the view declares names the map or set variable of
