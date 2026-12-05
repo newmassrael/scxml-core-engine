@@ -14,6 +14,8 @@
   calls (section "Amended in order step 8").
 - Amended 2026-12-05: a seam reads a text, and a call carries a byte string and a text both ways, for sce-licensing
   claim 22 (section "Amended for a call that carries a byte string and a text").
+- Amended 2026-12-05: twelve decisions order step 7 needed, a pure seam's body verified by Verus against the
+  specification its contracts give, beside its Kani harness (section "Amended in order step 7").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -937,3 +939,75 @@ item 6 of the amendment in order step 8.
 title, and the statechart `desk.scxml` beside it passes each value to it and takes each back, run by
 `backends/rust/tests/tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs` over that body,
 over one that breaks the contract, and over a late call.
+
+## Amended in order step 7 (2026-12-05)
+
+Order step 7 gives a pure seam the Verus specification D4's last bullet calls for (ADR 0156 D7). Its decisions are
+taken here by the standing rule of the amendments before it, each with the source it rests on. Items 1 to 5 are the
+generator's (`forge::generator::seam_verus`, `forge::generator::seam_contract`); items 6 to 10 are the judge's
+(`formal::seam_verus`, `formal::seams`); item 11 is the first pure seam; item 12 is what is not added.
+
+1. **What is pure.** A seam is pure when it declares no abstract state, no `<sce:init>`, no handle, no world state, no
+   world call and no seam below (`SeamModel::is_pure`): then each operation is a function of its arguments, and its
+   contract a precondition over them and a postcondition over them and the result. Its Kani harness is obligation 2
+   alone with no change: the harness writes an init's harness only of a seam that declares one, and a world of no call
+   chooses nothing.
+2. **The specification is a crate Verus reads alone.** The generator writes, from the seam's document and the
+   implementation the manifest names, a crate root whose items are inside `verus!`: one function per operation, named
+   as the seam's interface names it, of the operation's parameters and result, its `requires` the operation's
+   `<sce:require>` clauses and its `ensures` its `<sce:ensure>` clauses, `result` the named return. Its body is
+   the block of the implementation's method as the body's file writes it (read with `syn` from the file, not from the
+   expansion: Verus expands what it reads itself), each parameter bound first to the pattern the method binds it by. So
+   the code Verus verifies is the code the crate compiles, token for token, and the specification's glue is the
+   bindings alone. The whole body file is not given to Verus: it implements a trait of the generated unit over a world
+   type parameter, and the unit's checked caller and its other items are no code Verus can be asked to verify. The
+   specification is written into the judge's working directory and kept with Verus's output beside the logs; it is
+   never committed, and nothing of the tree holds `cfg_attr(verus_only` for it, so `formal proofs` does not take it
+   for an undeclared contract.
+3. **A block reads its arguments alone.** A block that names `self`, `Self` or the method's world parameter is
+   refused by name before anything is written: a pure seam's body is a function of its arguments (D4), and a block
+   that reads the body's fields or calls through the world is not that function. A block that names an item of its file
+   (a constant, a helper, a path the file imports) does not resolve in the specification and Verus refuses it, so it
+   fails closed; it is not admitted by copying the item, since the specification would then verify a copy.
+4. **The values a specification holds.** The truth values and the fixed-width integers. A parameter or a result of
+   another type is refused by name, `generate/unsupported-feature` at the seam: a byte string or a fixed array would
+   need Verus specifications of the bytes library the interface writes them with, and a handle is the world's, which a
+   pure seam has not; an enumeration would need its type written into the specification beside the generated one, and
+   under D5 clause 3 a pure seam's body decides on nothing, so no pure seam needs one yet.
+5. **The contract in Verus's dialect.** One translator writes a clause for the harness and for the specification
+   (`seam_contract::Translator`, its dialect the only difference): an integer is read as Verus's `int`, where the
+   harness widens it to `i128`, so no clause overflows in either; a numeral is an `int`; the expression language's
+   quotient and remainder, truncated toward zero, are the specification's own `sce_quot` and `sce_rem`, since
+   Verus's `/` and `%` of its integers are Euclidean; `len` and `slice`, which read byte strings, are refused. A
+   name of the seam that a word of Verus's syntax takes (`requires`, `ensures`, `int`, `ghost` and the others
+   Verus adds to Rust's) is refused by name, as a word Rust reserves is.
+6. **The verdict `specified`.** The body as the tree holds it is specified when its specification takes nothing on
+   trust (the patterns `formal proofs` refuses, read before Verus runs) and Verus, the pinned release on the release
+   it was built with, ends with status 0, prints its results line with no error and at least one verified function per
+   operation, and prints no warning. It is judged after the Kani verdicts, for each implementation of a pure seam.
+7. **Mutants.** A mutant the condition refuses is refused, as before. A mutant the condition admits of a pure seam's
+   body is judged by Kani and by Verus, and each must refuse it: a contract proved by one checker alone is not the
+   contract D4 states, and a mutant one checker lets through shows what that checker does not read. A mutant whose
+   block is refused by item 3 is refused by the specification; one whose specification cannot be written for the seam
+   is a problem of the declaration.
+8. **The discharge cache.** A specification that verified is kept under a third discharger, `verus`
+   (`Discharger::Verus`; `schemas/sce-discharge-record.v1.schema.json`), keyed by the pin (its version, its release
+   and its digest), the reader of this item, the implementation (its seam, type, file, interface and limits), the
+   documents of the seam and the specification's text, which holds every block it reads: Verus reads nothing else
+   but its own library, which the pin names. Its counts are the operations and the functions verified. As with Kani,
+   only a discharge is kept and a mutant is judged on every run.
+9. **`--list`.** Each implementation's line gains a fifth column, its checkers: `kani`, or `kani,verus` for an
+   implementation of a pure seam.
+10. **The tools.** The judge admits the pinned Verus only where the manifest declares an implementation of a pure
+    seam, so a manifest of none needs no Verus. The gate `formal-seams` installs Kani and Verus, the lane installs
+    the release each runs on, and bx.toml's `verus` and `rust-verus` tables name the gate beside `formal-proofs`;
+    the registry reads the judge of seams as asking for both releases.
+11. **The first pure seam** is `backends/rust/seam-conformance/documents/measure.scxml`: `span(low, high)`, which
+    requires `low <= high` and ensures `result === high - low`, and `total(a, b)` of two bytes, which ensures
+    `result === a + b` into a 16-bit result. Its body `Ruler` (`src/measure_bodies.rs`) is declared in
+    `docs/formal/seams.json` with three mutants: a span subtracted the wrong way round, which underflows; two bytes
+    added in a byte, which overflows; and a total one more than the sum, which breaks the postcondition. Its unit is
+    generated into the tree `seam-conformance` beside `stock`'s.
+12. **Not added.** No diagnostic code: a refusal is `formal/verdict`, a problem of the declaration
+    `formal/declaration` and a missing tool `formal/tool-unavailable`, as for Kani. No C11 half: a C11 body of a
+    pure seam waits for order step 4.
