@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/tx_outcome.scxml - what an operation of a link's transmit side
+  did (docs/adr/0111, D3), written to the location its `outcome` names. An
+  outcome other than `ok` changes nothing; none performs I/O or raises an
+  event. The record names each by the spelling of ADR 0111 D3 (`slot-full`
+  is `slotFull`):
+
+  - `ok`: the operation was done;
+  - `slotFull`: an append whose message does not fit what remains of the
+    open batch, which holds a message besides its envelope; the batch is as
+    it was, and the machine arms it and opens another;
+  - `poolExhausted`: an open found no free slot of the link's transmit pool;
+    the link's tx-room is posted for the instance once a slot returns;
+  - `pastLimit`: the encoding passes the instance's frame limit: an open
+    whose envelope does not fit an empty batch, or an append whose message
+    does not fit a batch that holds its envelope alone;
+  - `slotShort`: the instance's slot length cannot hold the link's headroom
+    and one byte;
+  - `encodeRefused`: the codec cannot write the value;
+  - `noOpenBatch`: an append or an arm on a stage that holds no open batch;
+  - `batchOpen`: an open on a stage that holds one, or a frame limit lowered
+    below the length of a batch open on a stage;
+  - `staleLink`: the instance is closed, or its close was asked;
+  - `notLower`: a frame limit above the instance's current one, which only
+    falls;
+  - `limitShort`: a frame limit of zero.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="tx_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="ok" value="0"/>
+      <sce:variant name="slotFull" value="1"/>
+      <sce:variant name="poolExhausted" value="2"/>
+      <sce:variant name="pastLimit" value="3"/>
+      <sce:variant name="slotShort" value="4"/>
+      <sce:variant name="encodeRefused" value="5"/>
+      <sce:variant name="noOpenBatch" value="6"/>
+      <sce:variant name="batchOpen" value="7"/>
+      <sce:variant name="staleLink" value="8"/>
+      <sce:variant name="notLower" value="9"/>
+      <sce:variant name="limitShort" value="10"/>
+    </data>
+  </datamodel>
+</scxml>

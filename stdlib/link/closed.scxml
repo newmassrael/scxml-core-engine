@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/closed.scxml - the record a link instance's closed event carries
+  (docs/adr/0111, D3), posted once, as the instance's last event, whichever
+  side closed it; its _event.origin is the instance's handle, after which the
+  handle is stale.
+
+  `reason` is why it closed (sce:std/link/close_reason.scxml), and `unsent`
+  how many slots it had armed that the driver never took and the close
+  returned to the pool.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="closed"
+       sce:event-name="link.closed">
+  <sce:import kind="enum" src="sce:std/link/close_reason.scxml" as="close_reason"/>
+  <datamodel>
+    <data id="reason" sce:type="enum:close_reason" sce:direction="in"/>
+    <data id="unsent" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

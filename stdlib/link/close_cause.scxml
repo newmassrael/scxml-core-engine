@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/close_cause.scxml - why a host closes a link instance it holds
+  (docs/adr/0111, D3), the cause its explicit close names:
+
+  - `peer`: its driver saw the peer close, or lost the transport;
+  - `host`: its own decision, its shutdown among them.
+
+  Where the machine asked to close the instance, the host's close completes
+  that request and the closed record carries the machine's reason instead.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="close_cause" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="peer" value="0"/>
+      <sce:variant name="host" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
