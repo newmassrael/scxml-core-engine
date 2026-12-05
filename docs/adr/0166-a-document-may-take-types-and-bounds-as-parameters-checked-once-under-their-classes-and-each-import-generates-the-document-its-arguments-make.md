@@ -7,8 +7,9 @@
   the computed condition of data independence of D7, which no verdict reads yet, and the elaboration of D5, its
   identity and the encoding of D6, with the codes of step 4, its tests and the property test of C1, C4 and C5), as
   "Decided while building" says. Each import of a generic is read as its instance.
-  Until step 5 generates an instance's unit, that unit is refused by name (`generate/unsupported-feature`) where it
-  would be generated.
+  Of step 5, the generation on Rust (one unit per instance in a set, the root's flags, the name's limit and its
+  collision, the manifest and the sourcemap), as "Decided while building" says; every other lane and the Interpreter
+  refuse an instance's unit by name (`generate/unsupported-feature`), and the conformance harness is not built.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Amended by: ADR 0192 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
   bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
@@ -1142,6 +1143,55 @@ test of C1, C4 and C5 (D9, items 18 to 27). Each fork was decided by the textboo
     `optional<string[8]>`, which the reader refuses: a parameter writes no outermost bound, inside its optional as
     well (SCE_FORGE.md section 4.12). It is written as a view wherever the generic's type writes no outermost bound
     of its own, `$T` and `optional<$T>` alike, as the reader reads a parameter. Found by C1's first full run.
+
+Step 5, generation, on the Rust lane (D6, items 28 to 37). Each fork was decided by the textbook structure above and is
+recorded here.
+
+28. **An instance is the document of its unit.** Its text names its root the unit (D6): the root's `name` is written as
+    the unit, or added after the root's tag where the generic writes none, on the root's row. It is parsed with the
+    unit as its identifier and its generic's file as its label, so every kind is named for its unit and every refusal
+    still names the generic's file and line. The import enrichment names the unit an importer calls from the
+    instance's name, so no other reader spells it.
+29. **The root.** `type_param::hold_root` holds the document a command generates to the arguments the command line
+    gives it, read as an import's. A written document given none passes as it is; a generic with a parameter given
+    none is `type-param/uninstantiated` (stage `cli`), on the declaration of that parameter; a generic given every
+    argument is read as its instance (`instance::read`) from its own directory. `compile_forge_root` is the one way
+    `generate`, `check` and a set's compile reach a root, and `compile_forge_from_parsed` refuses a generic it is
+    handed (`hold_written`), so nothing that reaches a generator declares a parameter.
+30. **Rust alone, the others by name.** `instance::generates_instances` holds of the lane `rust` alone. Every other
+    lane, and the Interpreter's `lower-algorithm`, refuses an instance's unit by name (`generate/unsupported-feature`,
+    naming the lane and step 5) where it would be generated: at the import that names it in a compile, and at a root
+    given arguments. This replaces item 9's refusal on Rust.
+31. **One unit per instance in a set.** The walk of a set (`import_closure`) follows an import that passes arguments to
+    the instance the importer's own read makes (`import_source::imported_src`), a statechart's arguments read as its
+    parse reads them. The unit is keyed by the instance's identity, so two documents that import one instance meet one
+    unit, named for it and placed where a forge unit of that name is. It carries its record and its arguments read
+    anywhere (`type_param::read_anywhere`: each document they name by its identity, no site), and its generation gives
+    the generic those arguments as a root's (`type_param::scope`): `generate --with-imports` per unit, and
+    `orchestrate` and the set route of `check` through `ForgeCompileOptions::set_instances`, outside the set's files.
+32. **The limit of a name.** `platform.strict_c99_identifiers: true` on a machine of the run's deployment holds a unit's
+    name past the 63 significant characters of C11 to its first characters, `_` and 16 hex digits of the SHA-256 of the
+    whole name, 63 characters in all (`symbol_mangling::unit_name_within_limit`). A run reads the flag once, from the
+    deployment it is given (`DeployConfig::holds_strict_identifiers`), and holds it for the whole run, a read the query
+    store records (`Read::StrictIdentifiers`); a deployment that does not parse asks for nothing here and is refused by
+    the reader that takes it for what it says.
+33. **The collision.** Two instances of one set whose units are named alike, two generics of one name given equal
+    arguments or two names whose digests agree, are `type-param/instance-name-collision` (stage `generate`), at the
+    import that reaches the second, naming the unit and both identities: one unit would otherwise stand for two
+    documents. The judgement is of the name D6 writes; a lane that spells a unit otherwise (Rust's file and function, in
+    snake case) is not judged here.
+34. **The manifest.** `instances` lists each instance a run generated, once, in the order of the units' names: its
+    generic's identity, its canonical arguments, each its parameter, its sort and its value as the identity holds it,
+    and its unit. An optional field of `schemas/sce-manifest.v1.schema.json`, so the change is additive.
+35. **The sourcemap.** An instance's unit writes a sidecar beside it holding its body's symbol, at the row of its
+    generic's root in the generic's file, with `instance`, the record the manifest lists. The instance keeps every node
+    of its generic on its row (item 12), so the generic's rows are the instance's. An optional field of
+    `schemas/sce-sourcemap.v1.schema.json`, so the change is additive.
+36. **The source set.** The drift context of a root, and so its `source-hash`, is taken over its generic and each
+    document its arguments name, at any depth, wherever it lies.
+37. **Not built in this step.** The conformance harness (its fixture schema, its renderers and the Interpreter's
+    runner), the instance fixtures of `tests/forge/conformance/fixtures.json`, and step 5 on C11, C++, Go, Kotlin,
+    Python, Swift and the Interpreter, each of which refuses an instance by name until it is held to one.
 
 ## Sources
 
