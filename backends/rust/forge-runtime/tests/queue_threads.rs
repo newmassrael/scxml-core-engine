@@ -29,6 +29,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
+use sce_forge_runtime::queue::locked::LockedRing;
+use sce_forge_runtime::queue::ring::{Closable, ClosablePop, ClosablePush, EvictOldest, Evicted};
 use sce_forge_runtime::queue::scq::Scq;
 use sce_forge_runtime::queue::spsc::Spsc;
 use sce_forge_runtime::queue::PushError;
@@ -536,5 +538,94 @@ fn lscq_hands_out_no_more_places_than_its_ring_and_its_domain_have() {
     assert!(
         queue.consumer().is_some(),
         "a dropped handle gives its slot back"
+    );
+}
+
+/// A locked ring that evicts, fed by several producers while a consumer pops
+/// and a closer closes it: every value pushed ends with exactly one owner (the
+/// consumer that popped it, the push that evicted it, the push it was closed
+/// out of, or the drain), `lost` counts the evictions, and each producer's
+/// values leave the queue in the order it pushed them (ADR 0157 D1,
+/// Conservation).
+#[test]
+fn a_locked_ring_that_evicts_gives_every_value_exactly_one_owner() {
+    const PRODUCERS: u64 = 3;
+    let total = PRODUCERS * PER_PRODUCER;
+    let queue = LockedRing::<u64, 4, EvictOldest, Closable>::new();
+    let finished = AtomicUsize::new(0);
+    let (queue_ref, finished) = (&queue, &finished);
+    let (popped, evicted, closed_out) = thread::scope(|scope| {
+        let producers: Vec<_> = (0..PRODUCERS)
+            .map(|who| {
+                scope.spawn(move || {
+                    let (mut evicted, mut closed_out) = (Vec::new(), Vec::new());
+                    for k in 0..PER_PRODUCER {
+                        match queue_ref.try_push(who * PER_PRODUCER + k) {
+                            ClosablePush::Pushed => {}
+                            ClosablePush::Full(Evicted(oldest)) => evicted.push(oldest),
+                            ClosablePush::Closed(back) => closed_out.push(back),
+                        }
+                    }
+                    finished.fetch_add(1, Ordering::SeqCst);
+                    (evicted, closed_out)
+                })
+            })
+            .collect();
+        // The close lands while the producers still push, once most of them
+        // have finished, so some pushes race it.
+        scope.spawn(move || {
+            while finished.load(Ordering::SeqCst) + 1 < PRODUCERS as usize {
+                thread::yield_now();
+            }
+            queue_ref.close();
+        });
+        let consumer = scope.spawn(move || {
+            let mut popped = Vec::new();
+            loop {
+                match queue_ref.try_pop() {
+                    ClosablePop::Popped(value) => popped.push(value),
+                    ClosablePop::Empty => thread::yield_now(),
+                    ClosablePop::Closed => break popped,
+                }
+            }
+        });
+        let (mut evicted, mut closed_out) = (Vec::new(), Vec::new());
+        for producer in producers {
+            let (e, c) = producer.join().unwrap();
+            evicted.extend(e);
+            closed_out.extend(c);
+        }
+        (consumer.join().unwrap(), evicted, closed_out)
+    });
+
+    assert_eq!(
+        queue.lost(),
+        evicted.len() as u64,
+        "lost counts every eviction"
+    );
+    let drained: Vec<u64> = queue.drain().collect();
+    assert!(
+        drained.is_empty(),
+        "the consumer popped until the queue was closed and empty"
+    );
+    for who in 0..PRODUCERS {
+        let mine: Vec<u64> = popped
+            .iter()
+            .copied()
+            .filter(|value| value / PER_PRODUCER == who)
+            .collect();
+        assert!(
+            mine.windows(2).all(|pair| pair[0] < pair[1]),
+            "producer {who}'s values are popped in the order it pushed them"
+        );
+    }
+    let mut owners = popped;
+    owners.extend(evicted);
+    owners.extend(closed_out);
+    owners.sort_unstable();
+    assert_eq!(
+        owners,
+        (0..total).collect::<Vec<_>>(),
+        "every value pushed has exactly one owner"
     );
 }
