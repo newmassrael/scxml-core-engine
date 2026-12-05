@@ -9200,11 +9200,14 @@ mod tests {
     /// docs/adr/0156, D17: the events whose data a lane's run trace says are
     /// the events whose data the model gives a type: an event of a
     /// `sce-static` document whose schema declares fields, and no event of a
-    /// document that imports no schema. Turns red if an event the model gives
-    /// data is left out, one it gives none is named, or the two disagree.
+    /// document that imports no schema. The typed document is read as a file
+    /// is, so its import is resolved: text with no place on disk resolves none
+    /// (`SCXMLParser::parse_string`), and has no schema to give data. Turns
+    /// red if an event the model gives data is left out, one it gives none is
+    /// named, or the two disagree.
     #[test]
     fn a_lane_says_the_data_of_the_events_the_model_gives_data() {
-        let typed = model_of(
+        let typed = static_fixture(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                     version="1.0" datamodel="sce-static" initial="a">
                 <sce:import kind="event-schema"
