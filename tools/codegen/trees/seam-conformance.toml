@@ -18,6 +18,10 @@
 # unit of the same crate, so link_tx is generated here as well as in
 # link-runtime.
 #
+# And the seam backends/rust/seam-conformance/documents/label.scxml, which takes
+# and answers a text and a byte string (docs/adr/0170, the amendment for a call
+# that carries a byte string and a text); its body is src/label_bodies.rs.
+#
 # The tree is committed and written by the regeneration step
 # `seam-conformance` (`[actions.regen-seam-conformance]` in bx.toml). No
 # generator is compiled from it, so it is set aside and settled as every other
@@ -31,6 +35,13 @@ roots = ["backends/rust/seam-conformance/src/generated"]
 # enumeration.
 [[generation]]
 arguments = ["generate", "backends/rust/seam-conformance/documents/stock.scxml", "--language", "rust", "--output-dir", "{out}"]
+place = "backends/rust/seam-conformance/src/generated"
+keep = ["*.rs"]
+
+# The seam that takes and answers a text and a byte string. Its types are
+# texts and byte strings of written bounds, so it imports no enumeration.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/label.scxml", "--language", "rust", "--output-dir", "{out}"]
 place = "backends/rust/seam-conformance/src/generated"
 keep = ["*.rs"]
 
@@ -60,9 +71,9 @@ file = "mod.rs"
 header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The seams `documents/stock.scxml` and `documents/sender.scxml`, and the
-//! seam `sce:std/link/link_tx` below the second with the enumerations they
-//! import, generated.
+//! The seams `documents/stock.scxml`, `documents/label.scxml` and
+//! `documents/sender.scxml`, and the seam `sce:std/link/link_tx` below the
+//! last with the enumerations they import, generated.
 //!
 //! GENERATED -- DO NOT EDIT (tools/codegen/trees/seam-conformance.toml).
 //! Each module is one document; they name one another as siblings

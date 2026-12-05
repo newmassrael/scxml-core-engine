@@ -103,7 +103,13 @@
 //! seam and the body it calls, at
 //! `backends/rust/seam-conformance/documents/shop.scxml`, and its index names
 //! that crate's unit of the seam as the machine's sibling;
-//! `tests/a_statechart_calls_a_proved_seam_body.rs` runs it.
+//! `tests/a_statechart_calls_a_proved_seam_body.rs` runs it. Beside it is the
+//! machine of `backends/rust/seam-conformance/documents/desk.scxml`, which
+//! passes a text and a byte string to the seam `label` and takes each back
+//! (docs/adr/0170, the amendment for a call that carries a byte string and a
+//! text), its unit named the same way;
+//! `tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs`
+//! runs it.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

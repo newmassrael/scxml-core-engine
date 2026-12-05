@@ -9,7 +9,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "A seam a statechart calls and a body of it, proved (docs/adr/0170, the amendment of order step 6): the seam documents/stock.scxml generated into src/generated, the body that implements it, which docs/formal/seams.json declares and `sce-codegen formal seams` proves, and the statechart documents/shop.scxml that calls it, which sce-rust-tests runs over it; and the seam documents/sender.scxml above the standard library's link_tx, with the body of it proved over the seam below."
+description = "A seam a statechart calls and a body of it, proved (docs/adr/0170, the amendment of order step 6): the seam documents/stock.scxml generated into src/generated, the body that implements it, which docs/formal/seams.json declares and `sce-codegen formal seams` proves, and the statechart documents/shop.scxml that calls it, which sce-rust-tests runs over it; and the seam documents/sender.scxml above the standard library's link_tx, with the body of it proved over the seam below; and the seam documents/label.scxml, which takes and answers a text and a byte string, with the body of it proved and the statechart documents/desk.scxml that calls it."
 publish = false
 
 [lib]
@@ -17,9 +17,11 @@ name = "sce_seam_conformance"
 path = "src/lib.rs"
 
 [dependencies]
-# The byte strings of the seams `sender` and `link_tx` (`SenderBytesFrameMax`,
-# `LinkTxBytesFrameMax`, an Inline `SceBytes`), which their generated units and the
-# harness `formal seams` writes name by this crate's own name. No allocator:
+# The byte strings of the seams `sender`, `link_tx` and `label`
+# (`SenderBytesFrameMax`, `LinkTxBytesFrameMax`, `LabelBytes4`, an Inline `SceBytes`)
+# and the texts of `label` (`LabelText8`, an Inline `SceString`), which their
+# generated units and the harness `formal seams` writes name by this crate's own
+# name. No allocator:
 # an Inline collection holds its bound in the value.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 

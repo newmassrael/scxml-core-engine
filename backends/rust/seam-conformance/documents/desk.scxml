@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  desk.scxml - a statechart that calls the seam label.scxml beside it with a
+  text and a byte string and takes each back (docs/adr/0170, the amendment for
+  a call that carries a byte string and a text). As it starts it asks for the
+  title of its name and badge through <invoke type="sce:seam">, then for the
+  code the reader reads for its name, and files the title with that code
+  through <sce:action>. It ends in filed when every call kept its contract,
+  and in broken or late when a call broke its contract or returned later than
+  its operation allows.
+
+  backends/rust/tests/tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs
+  runs it over the body docs/formal/seams.json declares and proves, and over
+  a body that breaks the contract.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="titling" datamodel="sce-static" name="desk">
+  <sce:import kind="seam" src="label.scxml" as="label"/>
+  <datamodel>
+    <data id="who" sce:type="string[8]" expr="'ada'"/>
+    <data id="badge" sce:type="bytes[4]" expr="'ab'"/>
+    <data id="heading" sce:type="string[16]" expr="''"/>
+    <data id="scanned" sce:type="bytes[4]" expr="''"/>
+  </datamodel>
+  <state id="titling">
+    <invoke type="sce:seam" id="entitle" sce:operation="label.title">
+      <param name="name" expr="who"/>
+      <param name="code" expr="badge"/>
+    </invoke>
+    <transition event="done.invoke.entitle" target="scanning">
+      <assign location="heading" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <state id="scanning">
+    <invoke type="sce:seam" id="scan" sce:operation="label.scan">
+      <param name="name" expr="who"/>
+    </invoke>
+    <transition event="done.invoke.scan" target="filing">
+      <assign location="scanned" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <state id="filing">
+    <onentry>
+      <sce:action name="label.file" effect="notice"><sce:arg name="title" expr="heading"/><sce:arg name="code" expr="scanned"/></sce:action>
+      <raise event="stored"/>
+    </onentry>
+    <transition event="stored" target="filed"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="filed"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>

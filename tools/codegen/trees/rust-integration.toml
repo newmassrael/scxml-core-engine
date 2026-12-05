@@ -181,6 +181,17 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/shop.scxml", 
 place = "backends/rust/tests/src/integration/seam_call"
 keep = ["*_sm.rs"]
 
+# A statechart that passes a text and a byte string to a seam and takes each
+# back (docs/adr/0170, the amendment for a call that carries a byte string and
+# a text): its machine calls the seam `label`, and
+# tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs
+# runs it over the body sce-seam-conformance gives. Its unit is that crate's,
+# as `stock` is, so only the machine is kept here, beside the other.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/desk.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/seam_call"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by
@@ -287,14 +298,15 @@ entries = [
     { files = "*_transition_function.rs", line = "pub mod {module};\n" },
 ]
 
-# The index of the machine that calls a seam: the machine as every other, and
-# the seam's unit it names as its sibling, which is sce-seam-conformance's, so
-# the host hands the machine a caller of the body that crate gives.
+# The index of the machines that call a seam: each machine as every other, and
+# the seams' units they name as their siblings, which are sce-seam-conformance's,
+# so the host hands each machine a caller of the body that crate gives.
 [[index]]
 directories = "backends/rust/tests/src/integration/seam_call"
 file = "mod.rs"
 header = """// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)
 
+pub use sce_seam_conformance::generated::label;
 pub use sce_seam_conformance::generated::stock;
 
 """
