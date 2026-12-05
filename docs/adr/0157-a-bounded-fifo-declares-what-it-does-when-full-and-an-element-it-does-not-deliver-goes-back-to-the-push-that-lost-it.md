@@ -8,6 +8,9 @@
   algorithm argued only by hand serves no document until a machine check promotes it, `lost` is linearizable, and a
   close stays declared on type precision alone (section "Review", "The owner's audit").
 - Date: 2026-11-26
+- Amended: 2026-12-05 (section "Amendment, 2026-12-05"): D2 and D3 as built on the seven lanes, and D4 as far as the
+  grammar, the checker, the standard outcome and the Interpreter; the ring lowering of a statechart's list is the next
+  step.
 - Amended by: ADR 0086 section 16 (2026-11-28, accepted 2026-11-29): `<sce:segmented>` is withdrawn, and whether a
   queue's slots are fixed or grown is the deployment's (`machines.<m>.queues.<queue>.storage`); the sequential and
   locked rings serve grown slots, the linked Lamport rings and LSCQ held to a bound are candidates under D3, and a
@@ -739,3 +742,93 @@ foundations, cost ignored (ADR 0115's standing rule). Three answers changed it:
 | Is an algorithm argued by hand a row? | No. The claimed-head ring is not in the literature and its first draft was not linearizable; the audit found the accepted form not linearizable either, on a closable queue (a close in the window between its publish and its claim), and its proposed refinement mapping no mapping at all (`c + 1` elements shown). It is restated with its whole state in one word and becomes a candidate, promoted by D5's machine checks, while the locked ring serves its cell. The nearest published algorithm, which the accepted text missed, is BBQ's drop-old mode (USENIX ATC 2022): it overwrites by block, discards what it overwrites, answers `BUSY`, and states its criterion as FIFO "except that some data might be lost", so it is not D1's `evict-oldest` and its variant with a hand-back is a candidate too; crossbeam's `force_push` is blocking, and the kernel's and LTTng's tracing buffers overwrite pages. Nikolaev's finalize is LSCQ's internal close of a full ring, from CRQ, so a user's close on SCQ is an extension. The same rule makes a candidate of every published row whose steps this record changes, so the Lamport ring and SCQ serve only `refuse` without a close until their cells' candidates are promoted | D3 "What a row is", "Why a lock for one producer too", "Candidates"; D2's table, codes and last bullet; D5 items 2, 5 and 6; D6; Consequences; Alternatives rejected, 12 |
 | Is `lost` as strong as it can be? | Not as accepted: quiescent consistency rested on cost and on one consumer's present use. A linearizable `lost` takes no guarantee from any row (a field under the lock or in one context; on the candidates, a word the losing step already writes), so `lost()` is an operation of D1's table | D1; D2 `drop-newest`; D3 "Candidates"; D5 items 1, 5 and 6; Alternatives rejected, 5 |
 | Is a declared close the textbook structure? | Yes, on type precision alone: a closable queue and one that is not are two types, neither a subtype of the other, and no caller is handed an arm its type cannot produce. The reason that existing queues stay byte for byte is withdrawn, from the close and from `refuse` as the default: a contract before 1.0 is not shaped by what exists | D1 "A close is part of the queue's state"; D2 `<sce:on-full>` and `<sce:closable/>`; Alternatives rejected, 13 |
+
+## Amendment, 2026-12-05: what D2, D3 and part of D4 built, and the ring lowering that comes next
+
+Order of work items 2, 4 and 5 are built, and item 3 as far as the grammar, the checker, the standard outcome and the
+Interpreter. What follows records where the build differs from the text above, or says what the text left open; the
+decisions above stand as written where nothing here speaks of them.
+
+### D2 as built
+
+- `<sce:on-full fullness>`, `<sce:closable/>` and `<sce:sharing>` are read into the queue model, the selection takes
+  the locked or the sequential ring by them, and the three codes stand with their rows in the acceptance document's
+  appendix. A lane whose runtime held no ring refused one by name while it had none; every lane holds both now, and the
+  matrix row that said so (`queue_ring_rows_in_runtime`) is true for all seven.
+- The words of `<sce:on-full>` and of `<sce:append on-full>` are one table's, read by one function
+  (`QueueOnFull::from_word`), so a word one accepts the other cannot refuse.
+
+### D3 as built, lane by lane
+
+Each lane writes the table of D1 once, as a ring over its slots, and runs it under the lock of the locked ring or in
+the one context of the sequential ring. What differs between lanes is how a lock is named, how an outcome is typed, and
+what each lane can lend or wait on:
+
+- **Rust.** The lock is `std`'s or `critical-section`'s, modelled under `loom`; a refusal under `refuse` answers the
+  existing `PushError`, so each policy's push answers only its own arms; the locked ring is refused in an interrupt
+  handler. The waiting order (D3, "Waiting") is built: an event count each side registers with, tries the queue again,
+  and then waits on, held under `loom` and on threads.
+- **C11.** The table is one header (`queue_ring.h`), and the lock is a pair of seams the deployment gives or, where no
+  atomic of the element's width exists, a mask of interrupts (`queue_locked.h`, `queue_irq.h`); `refuse` on an open
+  queue answers the bounded push's status. Storage the caller lends is held to `CAPACITY`. The waiting order is a park
+  and a wake the host gives (`queue_wait.h`). GenMC races the ring's lock, and reading `lost` outside the lock is a
+  mutation case of this lane alone, since Rust's types forbid it.
+- **C++.** `sce/forge/queue_rings.h` holds the table and both rings, a push answering `RingPush` with the element
+  handed back in its argument and a pop answering `RingPopAnswer`. The runtime takes no lock of its own: the generated
+  module names `std::mutex` and includes `<mutex>`, so the header compiles under GenMC, whose harness runs the locked
+  ring with an eviction and a close over a lock of `std::atomic`. A ring over lent slots (`Over`) is sized at run time
+  below the slots it is lent.
+- **Go, Kotlin, Python, Swift.** The locked ring is held under the language's own mutex, monitor or lock. Go's
+  generated package answers only a policy's own arms; Kotlin, Python and Swift answer the table's whole sealed or
+  enumerated outcomes. Swift lends slots to the sequential ring alone, since the locked ring must be sendable and lent
+  storage is not.
+- **Progress.** The sequential ring takes no lock and makes no atomic access, so it gives `wait-free` on every lane,
+  and the language's ceiling (`queue_progress_ceiling`: Python's, or a C11 target's with no atomic of its width) does
+  not bound it.
+- **Waiting.** Only Rust and C11 have the waiting order; no other lane's runtime has a party that waits.
+- **Verification.** The two rows are textbook and their checks are D5's layers below TLA+: histories judged against
+  D1 (`queue_history.rs`), `loom` and GenMC, the stress runs, and the mutation cases
+  `a_queue_ring_runs_the_table_of_its_record.cases`, `a_c11_queue_ring_runs_the_table_of_its_record_ctest.cases` and
+  `a_queue_waiter_tries_again_before_it_waits.cases`. A TLA+ module is a candidate's, and none was written for them.
+
+### D4 as built: the grammar, the checker, the standard outcome and the Interpreter
+
+- `<sce:append>` takes `on-full`, `limit` and `outcome`, and `sce:std/collection/append_outcome.scxml` declares
+  `appended`, `full`, `dropped` and `evicted`. The checker refuses another `on-full`, a limit that is no integer and
+  an outcome that is no variable of that enum as `scxml/static-datamodel-rule`, wherever the list is held.
+- Where D4's last bullet but one asks `scxml/static-datamodel-rule` for the three on any other element, the grammar
+  answers first: the schema declares them on `<sce:append>` alone, so a statechart's `<sce:clear>`, `<sce:put>` or
+  `<sce:remove>` that writes one is refused by the schema. An algorithm's `<sce:append>`, which fills a buffer and
+  shares the element's declaration, refuses each by name (`validation/attribute-rule-violated`).
+- The Interpreter lowers such an append to the library's `appendUnder`, which answers the list and the outcome, and
+  `appendUnderOrFail` where no outcome is named; it is the reference the lanes are held to. It settles one thing D4
+  left open: **the value is computed only where it is appended**, so a value that cannot be computed fails an append
+  that would take it, and not one that drops it or finds its list full. A limit outside one to the bound fails before
+  anything is written and before the value is computed.
+- An append writes its outcome, so a fact the narrowing held about that variable ends there; the page form writes such
+  an append as `append <list>:` with its value, policy, limit and outcome each on a line of its own.
+- **Every generated lane refuses such an append by name** (`generate/unsupported-feature`), naming the append and this
+  record, before anything of it is lowered (`StaticTarget::lowers_append_policy`). That includes `drop-newest`, and
+  `refuse` with a limit or an outcome, though neither rotates the list: on every generated lane an append is an
+  expression that answers whether it failed, and the dispatcher ends the block on that answer, so `drop-newest` is not
+  the plain bounds check of a failing append (it appends nothing and must not fail), and a limit or an outcome needs
+  the enum's spelling and the limit's check on each lane. Each is lowered by the ring step, through the one seam
+  (`StaticTarget::policy_append`, handed a `PolicyAppend`), rather than through a second that step would replace. An
+  append that writes `on-full="refuse"` alone, with no limit and no outcome, is the append of before and every lane
+  lowers it.
+- The documents and their scenarios stand under `sce-build/tests/fixtures/append_policy/`, outside the directory every
+  lane replays, and the Interpreter replays them
+  (`AStaticDatamodelRunsLoweredUnderTheInterpreterTest.AnAppendDoesWhatItDeclaresWhenItsListIsFull`): a list variable
+  under each policy with a limit that falls below what the list holds and one outside the bound (the shape of S11 #31),
+  and a list held at a map's key under `evict-oldest` (the shape of S8 #59).
+
+### The ring lowering is the next step, on this base
+
+The rest of D4 is its own step: **a list that some `<sce:append on-full="evict-oldest">` writes is a ring with a start
+index**, lowered through `static_lowering` on all seven lanes. Each lane answers `lowers_append_policy` and spells
+`policy_append`; holds such a list (a variable, or the list type at the place a `target` names, a map's value type
+included) as its `N` slots, a start index and a length; reads `held[i]`, `len`, `<foreach>`, the snapshot and the
+saved form through the start; and lowers `refuse` and `drop-newest` with a limit or an outcome on the same seam. It
+is held to the Interpreter's outcomes, the value computed only where it is appended included. The two scenarios move
+into `sce-build/tests/fixtures/static_datamodel/scenarios/` as the lanes land, and each lane's list of what it does not
+lower yet loses them. D5 item 7 and the candidates (Order of work 6 and 7) are not part of this amendment.
