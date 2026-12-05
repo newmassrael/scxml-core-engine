@@ -489,10 +489,11 @@ fn codegen(args: &[&str]) -> (bool, String) {
 
 #[test]
 fn the_command_line_binds_the_root_document_alone() {
-    // A parameter the flags leave without an argument.
+    // A parameter the flags leave without an argument: the generic makes no
+    // instance, and generates nothing of its own (docs/adr/0166, D6).
     let (ok, said) = codegen(&["generate", "-l", "rust", "--type-arg", "E=uint64"]);
     assert!(!ok, "{said}");
-    assert!(said.contains("type-param/argument-missing"), "{said}");
+    assert!(said.contains("type-param/uninstantiated"), "{said}");
     // It is placed on the declaration of the parameter it names, the line
     // that writes the record's `actual` (SCE_ERROR_CONTRACT.md §2.2).
     let declared = generic_entry()
@@ -502,7 +503,7 @@ fn the_command_line_binds_the_root_document_alone() {
     let placed: Vec<Option<u64>> = said
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
-        .filter(|record| record["code"] == "type-param/argument-missing")
+        .filter(|record| record["code"] == "type-param/uninstantiated")
         .map(|record| record["location"]["line"].as_u64())
         .collect();
     assert_eq!(placed, [declared], "{said}");
