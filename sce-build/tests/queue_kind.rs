@@ -1825,6 +1825,59 @@ fn a_swift_ring_row_names_the_runtimes_ring_and_lends_slots_only_to_the_sequenti
     );
 }
 
+// ─── C++ emit of a ring ───
+
+/// A C++ ring row names the runtime's ring with the document's policy and
+/// close as its template arguments, and includes the rings' header.
+#[test]
+fn a_cpp_ring_row_names_the_runtimes_ring_with_the_documents_policy_and_close() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let code =
+        compile_for(Language::Cpp, &xml, "frame_queue.scxml").expect("a locked ring emits on C++");
+    for line in [
+        "#include \"sce/forge/queue_rings.h\"\n",
+        "inline constexpr std::size_t CAPACITY = 4;\n",
+        "inline constexpr ::SCE::Forge::Queue::OnFull ON_FULL = ::SCE::Forge::Queue::OnFull::EvictOldest;\n",
+        "inline constexpr std::string_view ON_FULL_WORD = \"evict-oldest\";\n",
+        "inline constexpr bool CLOSABLE = true;\n",
+        "using FrameQueue = ::SCE::Forge::Queue::LockedRing<RxEventType, CAPACITY, ON_FULL, CLOSABLE>;\n",
+        "inline constexpr std::size_t STORAGE_BYTES = sizeof(FrameQueue);\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    for absent in ["RING_SLOTS", "producer()", "#include <atomic>"] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:on-full>drop-newest</sce:on-full><sce:sharing>owner</sce:sharing>"#,
+    );
+    let code =
+        compile_for(Language::Cpp, &xml, "frame_queue.scxml").expect("an owner queue emits on C++");
+    for line in [
+        "using FrameQueue = ::SCE::Forge::Queue::SequentialRing<RxEventType, CAPACITY, ON_FULL, CLOSABLE>;\n",
+        "inline constexpr ::SCE::Forge::Queue::OnFull ON_FULL = ::SCE::Forge::Queue::OnFull::DropNewest;\n",
+        "inline constexpr bool CLOSABLE = false;\n",
+        "inline constexpr std::string_view PUSH_PROGRESS = \"wait-free\";\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    assert!(
+        !code.contains("close()"),
+        "a queue with no close names none: {code}"
+    );
+}
+
 // ─── Python emit of a segmented queue ───
 
 #[test]
