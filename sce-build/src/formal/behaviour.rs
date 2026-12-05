@@ -551,9 +551,10 @@ impl Reading<'_> {
 
     /// A call of the host as `told.called` holds it: the operation's name and
     /// its arguments in the saved form, none for a call of no argument. A
-    /// call one of whose arguments' kinds the model does not hold (a literal,
-    /// or the value of an operation, whose width a lane's type decides) is
-    /// refused: no scenario can say it in the saved form every lane writes.
+    /// literal or the value of an operation is held at the parameter its host
+    /// declares ([`Held::of_argument`]); a call one of whose arguments' kinds
+    /// the model holds no value of is refused: no scenario can say it in the
+    /// saved form every lane writes.
     fn called(&self, tables: &ModelTables, call: &Value) -> Result<Called, String> {
         let refused = || self.refuse("`told.called` holds what is no call of the host", call);
         let (tag, carried) = variant_of(call).ok_or_else(refused)?;
@@ -567,9 +568,8 @@ impl Reading<'_> {
         let Some(Some(kinds)) = tables.call_arguments.get(&name) else {
             return Err(self.refuse(
                 &format!(
-                    "the call {name} takes an argument whose kind the model does not hold, a \
-                     literal or the value of an operation, so no scenario says it in the saved \
-                     form"
+                    "the call {name} takes an argument of a kind the model holds no value of, \
+                     so no scenario says it in the saved form"
                 ),
                 call,
             ));
