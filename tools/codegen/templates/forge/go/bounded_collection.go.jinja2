@@ -10,18 +10,16 @@
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
 // container per spec line 2596 emit shape: `[N]T` fixed array +
-// `[N]bool` occupancy mask + `[N]uint32` generation + `int count`.
+// `[N]bool` occupancy mask + `[N]uint64` generation + `int count`.
 //
 // Operations contract (spec lines 2626-2636):
 //   Insert / Remove / Get / FindByIndex (if index-by set) / ForEach /
 //   Len / Capacity.
 //
-// Handle (spec lines 2638-2639): uint32 newtype carrying slot index
-// (low 16 bits) + generation counter (high 16 bits). ABI-identical
-// to the Rust tuple newtype + Cpp POD + Kotlin @JvmInline value class
-// + C11 typedef'd struct emit — cross-backend Handle interop is
-// wire-format stable (locked 2026-05-13:
-// receiver methods on uint32 newtype, no boxing, ABI-parity).
+// Handle: SCE's one generational index (docs/adr/0154 as accepted, item 3
+// of its amendment), the slot's number and the generation the slot had
+// when the entry was put in it, laid out as the C11 runtime's
+// `sce_slot_index_t` and the Rust runtime's `SlotIndex`.
 //
 // Iteration (locked 2026-05-13): ForEach
 // callback iteration. The callback fires exactly once per occupied
@@ -29,17 +27,21 @@
 // only occupied slots"). Matches the `slices.Sort` / `slices.Index`
 // callback precedent.
 //
-// Generation semantics (cross-backend parity): the counter is
-// incremented on Remove (so a Handle to the freed slot becomes
-// stale and Get/Remove return (nil,false) / false respectively);
-// Insert uses the slot's current generation value as-is. First
-// insert into a never-used slot yields (slot, gen=0); reuse after
-// remove yields (slot, gen=1), etc. Wrapping is masked to 16 bits.
+// Generation semantics (cross-backend parity): a slot's 64-bit
+// generation moves on when its entry is removed or evicted (so a
+// Handle to the freed slot becomes stale and Get/Remove return
+// (nil,false) / false respectively); Insert uses the slot's current
+// generation as-is. First insert into a never-used slot yields
+// (slot, 0); reuse after remove yields (slot, 1), etc. A slot whose
+// generation would reach {{ pascal }}GenerationRetired is retired
+// instead: it is never taken again and counts as taken toward the
+// capacity.
 
 package {{ package }}
 
 import (
 	"errors"
+	"math"
 {% if has_element_import %}
 {{ element_import_stmt }}
 {% for statement in index_imports %}
@@ -55,51 +57,40 @@ import (
 const {{ pascal }}Capacity = {{ capacity }}
 
 // Drift guard (parity with C11 _Static_assert + Rust const _:()=assert!):
-// CAPACITY must fit in 16 bits so the generation+slot pair packs
-// into a single uint32 Handle.
-const _ = uint16({{ capacity }})
+// a slot's number is a uint32 below math.MaxUint32, the number of
+// {{ pascal }}HandleNone, so CAPACITY + 1 must still be a uint32.
+const _ = uint32({{ capacity }} + 1)
 
-// {{ pascal }}SlotBits is the slot-index bit width inside the
-// packed Handle u32 (16/16 symmetric split).
-const {{ pascal }}SlotBits uint32 = 16
+// {{ pascal }}GenerationRetired is the generation of a retired slot,
+// which no entry ever has: a slot freed at the generation before it is
+// retired, never taken again.
+const {{ pascal }}GenerationRetired uint64 = math.MaxUint64
 
-// {{ pascal }}GenBits is the generation-counter bit width inside
-// the packed Handle u32.
-const {{ pascal }}GenBits uint32 = 16
-
-const {{ pascal }}SlotMask uint32 = 0xFFFF
-const {{ pascal }}GenMask uint32 = 0xFFFF
-
-// {{ pascal }}Handle is the stable uint32-wide handle (spec lines
-// 2638-2639). Defined as a newtype over uint32 so the public API
-// can carry the slot/generation accessors as receiver methods while
-// preserving 4-byte ABI parity with Rust / Cpp / Kotlin / C11.
-type {{ pascal }}Handle uint32
-
-// Slot returns the slot index (low 16 bits).
-func (h {{ pascal }}Handle) Slot() uint32 {
-	return uint32(h) & {{ pascal }}SlotMask
+// {{ pascal }}Handle is the name of an entry: SCE's one generational
+// index, its slot's number and the generation the slot had when the
+// entry was put in it, 16 bytes laid out as sce_slot_index_t (the number
+// at 0, a word that is always zero at 4, the generation at 8).
+type {{ pascal }}Handle struct {
+	Slot       uint32
+	_          uint32
+	Generation uint64
 }
 
-// Generation returns the generation counter (high 16 bits).
-func (h {{ pascal }}Handle) Generation() uint32 {
-	return (uint32(h) >> {{ pascal }}SlotBits) & {{ pascal }}GenMask
+// New{{ pascal }}Handle is the name of the slot numbered slot at the
+// generation generation.
+func New{{ pascal }}Handle(slot uint32, generation uint64) {{ pascal }}Handle {
+	return {{ pascal }}Handle{Slot: slot, Generation: generation}
 }
 
-// New{{ pascal }}Handle packs a (slot, generation) pair into the
-// wire u32.
-func New{{ pascal }}Handle(slot, generation uint32) {{ pascal }}Handle {
-	return {{ pascal }}Handle(
-		((generation & {{ pascal }}GenMask) << {{ pascal }}SlotBits) |
-			(slot & {{ pascal }}SlotMask),
-	)
-}
+// {{ pascal }}HandleNone is the name no slot has: past every number, of
+// the retired generation.
+var {{ pascal }}HandleNone = New{{ pascal }}Handle(math.MaxUint32, {{ pascal }}GenerationRetired)
 
 // Err{{ pascal }}Overflow is the sentinel error returned by Insert
 // when the table is full under `<sce:on-overflow>reject</sce:on-overflow>`
 // / `<sce:on-overflow>diagnostic-event</sce:on-overflow>`. Under
-// `<sce:on-overflow>oldest-wins</sce:on-overflow>` the eviction
-// always succeeds so this error never fires.
+// `<sce:on-overflow>oldest-wins</sce:on-overflow>` it fires only when
+// every slot is retired.
 var Err{{ pascal }}Overflow = errors.New(
 	"{{ snake }}: capacity {{ capacity }} exhausted")
 
@@ -108,7 +99,7 @@ var Err{{ pascal }}Overflow = errors.New(
 // ordering `{{ ordering }}`, concurrency `{{ concurrency }}`.
 type {{ pascal }} struct {
 	slots      [{{ pascal }}Capacity]{{ element_qualified }}
-	generation [{{ pascal }}Capacity]uint32
+	generation [{{ pascal }}Capacity]uint64
 	occupied   [{{ pascal }}Capacity]bool
 	count      int
 }
@@ -129,79 +120,109 @@ func (t *{{ pascal }}) Capacity() int {
 	return {{ pascal }}Capacity
 }
 
-// Insert (spec line 2629). On overflow under reject/diagnostic-event
-// returns (zero-value Handle, Err{{ pascal }}Overflow); under
-// oldest-wins evicts slot 0 (the lowest occupied index = oldest
-// entry under ordering="insertion") and returns a fresh handle
-// with a nil error.
-func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle, error) {
-	if t.count < {{ pascal }}Capacity {
-		for slot := 0; slot < {{ pascal }}Capacity; slot++ {
-			if !t.occupied[slot] {
-				t.slots[slot] = elem
-				t.occupied[slot] = true
-				t.count++
-				// Generation is NOT incremented on insert (parity
-				// with Cpp/Rust/Kotlin/C11); the slot's current
-				// value (bumped by the prior remove, or 0 if never
-				// used) becomes the handle's gen.
-				return New{{ pascal }}Handle(uint32(slot), t.generation[slot]), nil
-			}
+// firstFreeSlot is the lowest slot that holds nothing and is not
+// retired, or -1 when there is none: a retired slot is never taken again.
+func (t *{{ pascal }}) firstFreeSlot() int {
+	for slot := 0; slot < {{ pascal }}Capacity; slot++ {
+		if !t.occupied[slot] && t.generation[slot] != {{ pascal }}GenerationRetired {
+			return slot
 		}
-		// Unreachable: count_ < CAPACITY implies a free slot exists.
 	}
+	return -1
+}
+
+// vacate empties the occupied slot and moves its generation on, so every
+// handle to what it held names nothing. A slot whose generation reaches
+// {{ pascal }}GenerationRetired is retired by it and stays there.
+func (t *{{ pascal }}) vacate(slot int) {
+	var zero {{ element_qualified }}
+	t.slots[slot] = zero
+	t.occupied[slot] = false
+	if t.generation[slot] != {{ pascal }}GenerationRetired {
+		t.generation[slot]++
+	}
+	t.count--
+}
 {% if overflow_is_oldest_wins %}
-	// <sce:on-overflow>oldest-wins</sce:on-overflow>: evict slot 0.
-	// Increment generation to invalidate any stale Handle to slot 0.
-	// count_ unchanged (1 evict + 1 insert = 0 delta).
-	t.slots[0] = elem
-	t.generation[0] = (t.generation[0] + 1) & {{ pascal }}GenMask
-	return New{{ pascal }}Handle(0, t.generation[0]), nil
-{% else %}
-	// <sce:on-overflow>reject</sce:on-overflow> / diagnostic-event.
-	// The diagnostic-event runtime firing into the SCXML engine event
-	// queue is a separate concern.
-	return {{ pascal }}Handle(0), Err{{ pascal }}Overflow
+
+// oldestOccupiedSlot is the lowest occupied slot, or -1 when none is:
+// under ordering="insertion" (pinned by the parse-time
+// collection/overflow-policy-oldest-wins-requires-ordering-insertion
+// validator) it holds the oldest entry. A retired slot holds nothing.
+func (t *{{ pascal }}) oldestOccupiedSlot() int {
+	for slot := 0; slot < {{ pascal }}Capacity; slot++ {
+		if t.occupied[slot] {
+			return slot
+		}
+	}
+	return -1
+}
 {% endif %}
+
+// Insert (spec line 2629). Takes the lowest slot that is free and not
+// retired; the generation is not moved on by an insert, so the handle
+// carries the slot's current generation. When no slot is free (each
+// holds an entry or is retired) it returns ({{ pascal }}HandleNone,
+// Err{{ pascal }}Overflow) under reject/diagnostic-event; under
+// oldest-wins it evicts the oldest entry and takes its slot, evicting
+// the next oldest when an eviction retires the slot, and returns the
+// error only when every slot is retired.
+func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle, error) {
+	slot := t.firstFreeSlot()
+{% if overflow_is_oldest_wins %}
+	// <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts one
+	// entry, so the loop ends within the capacity's turns.
+	for slot < 0 {
+		oldest := t.oldestOccupiedSlot()
+		if oldest < 0 {
+			break
+		}
+		t.vacate(oldest)
+		slot = t.firstFreeSlot()
+	}
+{% endif %}
+	if slot < 0 {
+		// The diagnostic-event runtime firing into the SCXML engine event
+		// queue is a separate concern.
+		return {{ pascal }}HandleNone, Err{{ pascal }}Overflow
+	}
+	t.slots[slot] = elem
+	t.occupied[slot] = true
+	t.count++
+	return New{{ pascal }}Handle(uint32(slot), t.generation[slot]), nil
 }
 
 // Remove (spec line 2630). Returns false when the slot is already
 // free OR when the handle's generation no longer matches (stale
-// handle / use-after-remove). On success, the slot's generation is
-// incremented (masked to 16 bits) so any other Handle to the same
-// slot becomes stale.
+// handle / use-after-remove). On success, the slot's generation moves
+// on so any other Handle to the same slot becomes stale; a slot it
+// moves to {{ pascal }}GenerationRetired is retired.
 func (t *{{ pascal }}) Remove(handle {{ pascal }}Handle) bool {
-	slot := handle.Slot()
-	gen := handle.Generation()
+	slot := handle.Slot
 	if slot >= {{ pascal }}Capacity {
 		return false
 	}
 	if !t.occupied[slot] {
 		return false
 	}
-	if t.generation[slot] != gen {
+	if t.generation[slot] != handle.Generation {
 		return false
 	}
-	t.occupied[slot] = false
-	t.generation[slot] = (t.generation[slot] + 1) & {{ pascal }}GenMask
-	var zero {{ element_qualified }}
-	t.slots[slot] = zero
-	t.count--
+	t.vacate(int(slot))
 	return true
 }
 
 // Get (spec line 2631). Returns (nil, false) when the slot is free
 // OR when the handle's generation no longer matches.
 func (t *{{ pascal }}) Get(handle {{ pascal }}Handle) (*{{ element_qualified }}, bool) {
-	slot := handle.Slot()
-	gen := handle.Generation()
+	slot := handle.Slot
 	if slot >= {{ pascal }}Capacity {
 		return nil, false
 	}
 	if !t.occupied[slot] {
 		return nil, false
 	}
-	if t.generation[slot] != gen {
+	if t.generation[slot] != handle.Generation {
 		return nil, false
 	}
 	return &t.slots[slot], true
@@ -230,7 +251,7 @@ func (t *{{ pascal }}) GetBySlot(slot uint32) (*{{ element_qualified }}, bool) {
 // FindByIndex (spec line 2632). Linear scan over occupied slots
 // (CAPACITY upper bound is compile-time constant → satisfies §synth-5-A
 // `max-iter` requirement when called from algorithm bodies). On
-// miss, returns (zero-value Handle, false).
+// miss, returns ({{ pascal }}HandleNone, false).
 func (t *{{ pascal }}) FindByIndex(key {{ index_by_go_type }}) ({{ pascal }}Handle, bool) {
 	for slot := 0; slot < {{ pascal }}Capacity; slot++ {
 		if !t.occupied[slot] {
@@ -240,7 +261,7 @@ func (t *{{ pascal }}) FindByIndex(key {{ index_by_go_type }}) ({{ pascal }}Hand
 			return New{{ pascal }}Handle(uint32(slot), t.generation[slot]), true
 		}
 	}
-	return {{ pascal }}Handle(0), false
+	return {{ pascal }}HandleNone, false
 }
 {% endif %}
 

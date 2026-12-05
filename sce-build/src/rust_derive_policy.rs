@@ -108,10 +108,6 @@ pub enum RustDeriveCategory {
     /// raw value, and a derived default would be the carrier's zero, which
     /// that set may not declare.
     ForgeDeclaredEnum,
-    /// `bounded_collection.rs.jinja2` — `pub struct {{ pascal }}Handle(u32)`.
-    /// Packed slot+generation newtype, used as map key (`Hash`) and
-    /// value-copied across the slot-table API.
-    BoundedCollectionHandle,
     /// `bounded_collection.rs.jinja2` — `pub struct {{ pascal }}OverflowError`.
     /// Zero-sized unit error returned by `insert()`.
     BoundedCollectionOverflowError,
@@ -218,7 +214,6 @@ impl RustDeriveCategory {
             Self::EventSchemaPlainPayload => &["Debug", "Clone", "Copy", "PartialEq"],
             Self::ForgeEnum => &["Debug", "Clone", "Copy", "PartialEq", "Eq"],
             Self::ForgeDeclaredEnum => &["Debug", "Clone", "Copy", "PartialEq", "Eq", "Default"],
-            Self::BoundedCollectionHandle => &["Clone", "Copy", "PartialEq", "Eq", "Debug", "Hash"],
             Self::BoundedCollectionOverflowError => &["Clone", "Copy", "PartialEq", "Eq", "Debug"],
             Self::LinkBusEvent => &["Debug", "Clone"],
             Self::SessionRuntime => &["Debug", "Clone", "Copy", "PartialEq", "Eq"],
@@ -383,8 +378,8 @@ mod tests {
             "#[derive(Debug, Clone, Copy, PartialEq, Eq)]"
         );
         assert_eq!(
-            RustDeriveCategory::BoundedCollectionHandle.derives_attr(),
-            "#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]"
+            RustDeriveCategory::BoundedCollectionOverflowError.derives_attr(),
+            "#[derive(Clone, Copy, PartialEq, Eq, Debug)]"
         );
     }
 
@@ -402,7 +397,6 @@ mod tests {
             RustDeriveCategory::EventSchemaPlainPayload,
             RustDeriveCategory::ForgeEnum,
             RustDeriveCategory::ForgeDeclaredEnum,
-            RustDeriveCategory::BoundedCollectionHandle,
             RustDeriveCategory::BoundedCollectionOverflowError,
             RustDeriveCategory::LinkBusEvent,
             RustDeriveCategory::SessionRuntime,

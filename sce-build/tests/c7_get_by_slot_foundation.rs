@@ -187,10 +187,12 @@ fn kotlin_get_by_slot_signature_and_boundary_checks() {
         .map(|e| body_start + e)
         .expect("getBySlot body closes");
     let body = &code[body_start..body_end];
-    assert!(body.contains("if (slotIdx >= CAPACITY) return null"));
+    // The bound is read on the `UInt` itself: a slot past `Int.MAX_VALUE`
+    // would turn negative under `toInt()` and pass a signed check.
+    assert!(body.contains("if (slot >= CAPACITY.toUInt()) return null"));
     assert!(body.contains("if (!occupied[slotIdx]) return null"));
     assert!(
-        !body.contains("generation[slotIdx]"),
+        !body.contains("generation[slotIdx]") && !body.contains("generationOf(slotIdx)"),
         "Kotlin getBySlot must NOT do generation check; body:\n{body}"
     );
 }
@@ -240,7 +242,7 @@ fn python_get_by_slot_signature_and_boundary_checks() {
     assert!(body.contains("if slot < 0 or slot >= CAPACITY:"));
     assert!(body.contains("if not self._occupied[slot]:"));
     assert!(
-        !body.contains("self._gen_get(slot)"),
+        !body.contains("self._generation[slot]"),
         "Python get_by_slot must NOT do generation check; body:\n{body}"
     );
 }
@@ -323,12 +325,12 @@ fn get_by_slot_does_not_disturb_existing_get_handle_path() {
             Language::Swift => {
                 unreachable!("swift emits no bounded collection, so it is not iterated")
             }
-            Language::Rust => "self.generation[slot] != handle.generation()",
-            Language::Cpp => "generation_[slot] != handle.generation()",
-            Language::Kotlin => "(generation[slotIdx].toUInt() and GEN_MASK) != handle.generation",
-            Language::Go => "t.generation[slot] != gen",
-            Language::Python => "self._gen_get(slot) != gen",
-            Language::C11 => "self->generation[slot] != gen",
+            Language::Rust => "self.generation[slot] != handle.generation",
+            Language::Cpp => "generation_[slot] != handle.generation",
+            Language::Kotlin => "generationOf(slotIdx) != handle.generation",
+            Language::Go => "t.generation[slot] != handle.Generation",
+            Language::Python => "self._generation[slot] != handle.generation",
+            Language::C11 => "self->generation[slot] != handle.generation",
         };
         assert!(
             code.contains(gen_needle),

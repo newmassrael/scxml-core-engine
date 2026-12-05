@@ -11,28 +11,29 @@
  * SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
  * container whose occupancy varies at runtime. Spec lines 2590-2592
  * verbatim emit shape:
- *   struct { T slots[N]; uint32_t generation[N];
+ *   struct { T slots[N]; uint64_t generation[N];
  *            uint32_t bitmap[(N+31)/32]; uint32_t count; }
  * with a generated `<snake>_insert/_remove/_find_by_index` API per
  * spec line 2592, plus `_get/_foreach/_len/_capacity` per spec lines
  * 2630-2635.
  *
- * Handle layout (spec lines 2638-2639): POD struct over `uint32_t`
- * with slot index in the low 16 bits and a generation counter in
- * the high 16 bits. The 16/16 split is ABI-identical to the C++ POD,
- * Rust tuple newtype, Kotlin @JvmInline value class, and Go uint32
- * newtype emit — cross-backend Handle interop is wire-format stable
- *.
+ * Handle: SCE's one generational index, `sce_slot_index_t`
+ * (`sce/slot_index.h`, docs/adr/0154 as accepted, item 3 of its
+ * amendment): the slot's number and the generation the slot had when
+ * the entry was put in it, 16 bytes laid out as the Rust runtime's
+ * `SlotIndex` and as the handle of every other backend.
  *
- * Generation semantics (cross-backend parity): the counter is
- * incremented on `remove` (so a Handle to the freed slot becomes
- * stale and `get/remove` return NULL/false respectively); `insert`
- * uses the slot's *current* generation value as-is. First insert
- * into a never-used slot therefore yields `(slot, gen=0)`; reuse of
- * the same slot after a remove yields `(slot, gen=1)`, etc. Wrapping
- * is masked to 16 bits — the 16-bit counter rolls over after 65536
- * remove/insert cycles on a single slot (acceptable: the use-after-
- * remove guard is best-effort, not cryptographic).
+ * Generation semantics (cross-backend parity): a slot's 64-bit
+ * generation moves on when its entry is removed or evicted (so a
+ * handle to the freed slot becomes stale and `get/remove` return
+ * NULL/false respectively); `insert` uses the slot's *current*
+ * generation as-is. First insert into a never-used slot therefore
+ * yields `(slot, 0)`; reuse of the same slot after a remove yields
+ * `(slot, 1)`, etc. A slot whose generation would reach
+ * `SCE_SLOT_GENERATION_RETIRED` is retired instead: it is never taken
+ * again and counts as taken toward the capacity, so no slot is named
+ * twice by one generation and a stale handle never reads what took
+ * its slot after it.
  *
  * Iteration (locked 2026-05-13): exposed as
  * `<snake>_foreach(self, fn, user)` callback iteration. `fn` fires
@@ -58,6 +59,7 @@
  * macro is what keeps it checked on both languages rather than turning
  * the whole header into a parse error on one of them. */
 #include <sce/portability.h>
+#include <sce/slot_index.h>
 
 #include "{{ element_snake }}.h"
 {% for statement in index_imports %}
@@ -74,69 +76,35 @@ extern "C" {
  * value comes from the SCXML. */
 #define {{ upper_name }}_CAPACITY ((uint32_t){{ capacity }})
 
-/* Drift guard per spec line 2592: N must fit in 16 bits so the
- * generation+slot pair packs into a single uint32_t Handle. */
-SCE_STATIC_ASSERT({{ capacity }} <= UINT16_MAX,
-    "{{ pascal }}: capacity must fit in 16 bits to preserve "
-    "16/16 Handle packing (spec lines 2592 + 2638-2639).");
+/* A slot's number is a uint32_t below UINT32_MAX, the number of
+ * `sce_slot_index_none()`, which names no slot. */
+SCE_STATIC_ASSERT({{ capacity }}u < UINT32_MAX,
+    "{{ pascal }}: a slot's number is a uint32_t below the number "
+    "of sce_slot_index_none().");
 
 /* Bitmap word count per spec line 2591: ceil(N / 32) words. */
 #define {{ upper_name }}_BITMAP_WORDS \
     (({{ upper_name }}_CAPACITY + 31u) / 32u)
 
-/* Slot-index bit width inside the packed Handle u32 (16/16
- * symmetric split). */
-#define {{ upper_name }}_SLOT_BITS 16u
-/* Generation-counter bit width inside the packed Handle u32. */
-#define {{ upper_name }}_GEN_BITS 16u
-#define {{ upper_name }}_SLOT_MASK ((uint32_t)0xFFFFu)
-#define {{ upper_name }}_GEN_MASK  ((uint32_t)0xFFFFu)
+/* The name of an entry: SCE's one generational index, its slot's
+ * number (`.slot`) and the generation the slot had when the entry was
+ * put in it (`.generation`). Built with `sce_slot_index`. */
+typedef sce_slot_index_t {{ snake }}_handle_t;
 
-/* Stable uint32_t-wide handle (spec lines 2638-2639). POD struct
- * trivially copyable; ABI-identical to the Cpp POD + Rust tuple
- * newtype + Kotlin @JvmInline value class + Go uint32 newtype. */
-typedef struct {
-    uint32_t raw;
-} {{ snake }}_handle_t;
-
-/* Pack a (slot, generation) pair into the wire u32. */
-static inline {{ snake }}_handle_t {{ snake }}_handle_pack(
-    uint32_t slot, uint32_t generation)
-{
-    {{ snake }}_handle_t h;
-    h.raw = ((generation & {{ upper_name }}_GEN_MASK) << {{ upper_name }}_SLOT_BITS)
-          | (slot & {{ upper_name }}_SLOT_MASK);
-    return h;
-}
-
-/* Slot index (low 16 bits). */
-static inline uint32_t {{ snake }}_handle_slot(
-    {{ snake }}_handle_t h)
-{
-    return h.raw & {{ upper_name }}_SLOT_MASK;
-}
-
-/* Generation counter (high 16 bits). */
-static inline uint32_t {{ snake }}_handle_generation(
-    {{ snake }}_handle_t h)
-{
-    return (h.raw >> {{ upper_name }}_SLOT_BITS) & {{ upper_name }}_GEN_MASK;
-}
-
-/* Storage shape per spec lines 2590-2592 verbatim. */
+/* Storage shape per spec lines 2590-2592, the generation 64 bits wide. */
 typedef struct {
     {{ element_snake }}_t slots[{{ upper_name }}_CAPACITY];
-    uint32_t generation[{{ upper_name }}_CAPACITY];
+    uint64_t generation[{{ upper_name }}_CAPACITY];
     uint32_t bitmap[{{ upper_name }}_BITMAP_WORDS];
     uint32_t count;
 } {{ snake }}_t;
 
 /* Insert result (spec line 2629 `Result<Handle, OverflowError>`
  * C-idiomatic projection): POD sum type carrying success flag + the
- * resulting handle. On overflow under `reject` / `diagnostic-event`
- * the `ok` field is false and `handle.raw` is 0 (sentinel — caller
- * must not consume the handle when `ok == false`). Under
- * `oldest-wins` the eviction succeeds so `ok` is always true. */
+ * resulting handle. When no slot is free under `reject` /
+ * `diagnostic-event` the `ok` field is false and `handle` is
+ * `sce_slot_index_none()`, which names no slot. Under `oldest-wins`
+ * `ok` is false only when every slot is retired. */
 typedef struct {
     bool ok;
     {{ snake }}_handle_t handle;
@@ -162,6 +130,61 @@ static inline void {{ snake }}_bitmap_clear_(
     self->bitmap[slot >> 5u] &= ~((uint32_t)1u << (slot & 31u));
 }
 
+/* The lowest slot that holds nothing and is not retired, or the
+ * capacity when there is none: a retired slot is never taken again. */
+static inline uint32_t {{ snake }}_first_free_slot_(
+    const {{ snake }}_t *self)
+{
+    for (uint32_t slot = 0u; slot < {{ upper_name }}_CAPACITY; ++slot) {
+        if (!{{ snake }}_bitmap_get_(self, slot)
+            && !sce_slot_generation_retired(self->generation[slot])) {
+            return slot;
+        }
+    }
+    return {{ upper_name }}_CAPACITY;
+}
+
+/* Put `*elem` in the free slot `slot` and name it by the slot's
+ * generation, which a slot keeps while it holds an entry. */
+static inline {{ snake }}_handle_t {{ snake }}_take_(
+    {{ snake }}_t *self, uint32_t slot,
+    const {{ element_snake }}_t *elem)
+{
+    self->slots[slot] = *elem;
+    {{ snake }}_bitmap_set_(self, slot);
+    self->count += 1u;
+    return sce_slot_index(slot, self->generation[slot]);
+}
+
+/* Empty the occupied slot `slot` and move its generation on, so every
+ * handle to what it held names nothing. A slot whose generation reaches
+ * `SCE_SLOT_GENERATION_RETIRED` is retired by it. */
+static inline void {{ snake }}_vacate_(
+    {{ snake }}_t *self, uint32_t slot)
+{
+    {{ snake }}_bitmap_clear_(self, slot);
+    self->generation[slot] = sce_slot_generation_next(self->generation[slot]);
+    self->count -= 1u;
+}
+{% if overflow_is_oldest_wins %}
+
+/* The lowest occupied slot, or the capacity when none is: under
+ * `ordering="insertion"` (pinned by the parse-time
+ * `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
+ * validator) the lowest occupied slot holds the oldest entry. A retired
+ * slot holds nothing and is never the oldest. */
+static inline uint32_t {{ snake }}_oldest_occupied_slot_(
+    const {{ snake }}_t *self)
+{
+    for (uint32_t slot = 0u; slot < {{ upper_name }}_CAPACITY; ++slot) {
+        if ({{ snake }}_bitmap_get_(self, slot)) {
+            return slot;
+        }
+    }
+    return {{ upper_name }}_CAPACITY;
+}
+{% endif %}
+
 /* ── Public API (spec lines 2626-2635) ───────────────────────── */
 
 /* Initialize an empty bounded-collection (clears bitmap + count;
@@ -179,75 +202,59 @@ static inline void {{ snake }}_init({{ snake }}_t *self)
     }
 }
 
-/* Insert (spec line 2629). Linear scan over the bitmap for the
- * first empty slot. Returns ok=false under `reject` /
- * `diagnostic-event` when the table is full; under `oldest-wins`
- * evicts slot 0 (the lowest occupied index, pinned to the oldest
- * entry by the parse-time
- * `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
- * validator that forces ordering=Insertion). */
+/* Insert (spec line 2629). Takes the lowest slot that is free and not
+ * retired; the generation is not moved on by an insert, so the handle
+ * carries the slot's current generation (moved on by the prior remove,
+ * or 0 if never used). Returns ok=false under `reject` /
+ * `diagnostic-event` when no slot is free (each holds an entry or is
+ * retired); under `oldest-wins` evicts the oldest entry and takes its
+ * slot, evicting the next oldest when an eviction retires the slot, and
+ * returns ok=false only when every slot is retired. */
 static inline {{ snake }}_insert_result_t {{ snake }}_insert(
     {{ snake }}_t *self,
     const {{ element_snake }}_t *elem)
 {
     {{ snake }}_insert_result_t r;
-    if (self->count < {{ upper_name }}_CAPACITY) {
-        for (uint32_t slot = 0u; slot < {{ upper_name }}_CAPACITY; ++slot) {
-            if (!{{ snake }}_bitmap_get_(self, slot)) {
-                self->slots[slot] = *elem;
-                {{ snake }}_bitmap_set_(self, slot);
-                self->count += 1u;
-                /* Generation is NOT incremented on insert (parity
-                 * with Cpp/Rust/Kotlin); the slot's *current* value
-                 * (bumped by the prior remove, or 0 if never used)
-                 * becomes the handle's gen. */
-                r.ok = true;
-                r.handle = {{ snake }}_handle_pack(slot, self->generation[slot]);
-                return r;
-            }
-        }
-        /* Unreachable: count_ < CAPACITY implies a free slot exists.
-         * Defensive fall-through to keep the function total. */
-    }
+    uint32_t slot = {{ snake }}_first_free_slot_(self);
 {% if overflow_is_oldest_wins %}
-    /* <sce:on-overflow>oldest-wins</sce:on-overflow>: evict slot 0
-     * (the lowest occupied index = oldest entry under
-     * ordering="insertion"). Increment generation to invalidate any
-     * stale Handle to slot 0. count_ unchanged (1 evict + 1 insert
-     * = 0 delta). */
-    self->slots[0] = *elem;
-    self->generation[0] = (self->generation[0] + 1u) & {{ upper_name }}_GEN_MASK;
-    r.ok = true;
-    r.handle = {{ snake }}_handle_pack(0u, self->generation[0]);
-    return r;
-{% else %}
-    /* <sce:on-overflow>reject</sce:on-overflow> /
-     * <sce:on-overflow>diagnostic-event</sce:on-overflow>: signal
-     * overflow with ok=false. The diagnostic-event runtime firing
-     * into the SCXML engine event queue is a separate concern. */
-    r.ok = false;
-    r.handle.raw = 0u;
-    return r;
+    /* <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
+     * one entry, moving its slot's generation on so a handle to it names
+     * nothing, so the loop ends within the capacity's turns. */
+    while (slot == {{ upper_name }}_CAPACITY) {
+        uint32_t oldest = {{ snake }}_oldest_occupied_slot_(self);
+        if (oldest == {{ upper_name }}_CAPACITY) {
+            break;
+        }
+        {{ snake }}_vacate_(self, oldest);
+        slot = {{ snake }}_first_free_slot_(self);
+    }
 {% endif %}
+    if (slot == {{ upper_name }}_CAPACITY) {
+        /* The diagnostic-event runtime firing into the SCXML engine
+         * event queue is a separate concern. */
+        r.ok = false;
+        r.handle = sce_slot_index_none();
+        return r;
+    }
+    r.ok = true;
+    r.handle = {{ snake }}_take_(self, slot, elem);
+    return r;
 }
 
 /* Remove (spec line 2630). Returns false when the slot is already
  * free OR when the handle's generation no longer matches (stale
- * handle / use-after-remove). On success, the slot's generation is
- * incremented (masked to 16 bits) so any other Handle to the same
- * slot becomes stale. */
+ * handle / use-after-remove). On success, the slot's generation moves
+ * on so any other Handle to the same slot becomes stale; a slot it
+ * moves to `SCE_SLOT_GENERATION_RETIRED` is retired. */
 static inline bool {{ snake }}_remove(
     {{ snake }}_t *self,
     {{ snake }}_handle_t handle)
 {
-    uint32_t slot = {{ snake }}_handle_slot(handle);
-    uint32_t gen  = {{ snake }}_handle_generation(handle);
+    uint32_t slot = handle.slot;
     if (slot >= {{ upper_name }}_CAPACITY) return false;
     if (!{{ snake }}_bitmap_get_(self, slot)) return false;
-    if (self->generation[slot] != gen) return false;
-    {{ snake }}_bitmap_clear_(self, slot);
-    self->generation[slot] = (self->generation[slot] + 1u) & {{ upper_name }}_GEN_MASK;
-    self->count -= 1u;
+    if (self->generation[slot] != handle.generation) return false;
+    {{ snake }}_vacate_(self, slot);
     return true;
 }
 
@@ -257,11 +264,10 @@ static inline const {{ element_snake }}_t *{{ snake }}_get(
     const {{ snake }}_t *self,
     {{ snake }}_handle_t handle)
 {
-    uint32_t slot = {{ snake }}_handle_slot(handle);
-    uint32_t gen  = {{ snake }}_handle_generation(handle);
+    uint32_t slot = handle.slot;
     if (slot >= {{ upper_name }}_CAPACITY) return NULL;
     if (!{{ snake }}_bitmap_get_(self, slot)) return NULL;
-    if (self->generation[slot] != gen) return NULL;
+    if (self->generation[slot] != handle.generation) return NULL;
     return &self->slots[slot];
 }
 
@@ -285,7 +291,7 @@ static inline const {{ element_snake }}_t *{{ snake }}_get_by_slot(
 /* Find-by-index (spec line 2632). Linear scan over occupied slots
  * (CAPACITY upper bound is build-time constant → satisfies §synth-5-A
  * `max-iter` requirement when called from algorithm bodies). On
- * miss, returns `{ok=false, handle.raw=0}`. */
+ * miss, returns `{ok=false, handle=sce_slot_index_none()}`. */
 static inline {{ snake }}_insert_result_t {{ snake }}_find_by_index(
     const {{ snake }}_t *self,
     {{ index_by_c_type }} key)
@@ -295,12 +301,12 @@ static inline {{ snake }}_insert_result_t {{ snake }}_find_by_index(
         if (!{{ snake }}_bitmap_get_(self, slot)) continue;
         if (self->slots[slot].{{ index_by_field }} == key) {
             r.ok = true;
-            r.handle = {{ snake }}_handle_pack(slot, self->generation[slot]);
+            r.handle = sce_slot_index(slot, self->generation[slot]);
             return r;
         }
     }
     r.ok = false;
-    r.handle.raw = 0u;
+    r.handle = sce_slot_index_none();
     return r;
 }
 {% endif %}

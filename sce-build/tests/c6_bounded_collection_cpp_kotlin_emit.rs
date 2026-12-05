@@ -125,16 +125,23 @@ fn cpp_happy_compile_const_no_index_by() {
     // Capacity literal (spec line 2600-2602).
     assert!(code.contains("inline constexpr std::size_t CAPACITY = 8;"));
 
-    // POD Handle struct + 16/16 split (locked cpp Handle shape).
+    // POD Handle struct: SCE's one generational index, laid out as the
+    // C11 `sce_slot_index_t` (docs/adr/0154 as accepted).
     assert!(code.contains("struct LocalSubTableHandle {"));
-    assert!(code.contains("std::uint32_t raw;"));
-    assert!(code.contains("inline constexpr std::uint32_t SLOT_BITS = 16;"));
-    assert!(code.contains("inline constexpr std::uint32_t GEN_BITS = 16;"));
+    assert!(code.contains(
+        "    std::uint32_t slot;\n    std::uint32_t reserved;\n    std::uint64_t generation;"
+    ));
+    assert!(code.contains("static_assert(sizeof(LocalSubTableHandle) == 16,"));
+    assert!(code.contains("static_assert(offsetof(LocalSubTableHandle, generation) == 8,"));
+    assert!(code.contains(
+        "inline constexpr std::uint64_t GENERATION_RETIRED = std::numeric_limits<std::uint64_t>::max();"
+    ));
+    assert!(!code.contains("SLOT_BITS") && !code.contains("GEN_MASK"));
 
     // std::array + std::bitset (spec line 2593-2594).
     assert!(code.contains("std::array<SubscriptionEntryType, CAPACITY> slots_{};"));
     assert!(code.contains("std::bitset<CAPACITY> bitmap_;"));
-    assert!(code.contains("std::array<std::uint32_t, CAPACITY> generation_{};"));
+    assert!(code.contains("std::array<std::uint64_t, CAPACITY> generation_{};"));
 
     // Operations contract (spec lines 2626-2636).
     assert!(code.contains("LocalSubTableInsertResult insert(const SubscriptionEntryType& elem)"));
@@ -241,8 +248,9 @@ fn cpp_overflow_oldest_wins_evicts() {
         "oldest-wins must emit `oldest_occupied_slot` helper"
     );
     assert!(
-        code.contains("generation_[slot] = (generation_[slot] + 1) & GEN_MASK;"),
-        "oldest-wins must increment the slot's generation counter"
+        code.contains("const std::size_t oldest = oldest_occupied_slot();")
+            && code.contains("vacate(oldest);"),
+        "oldest-wins must evict the oldest entry, moving its slot's generation on"
     );
 }
 
@@ -258,14 +266,21 @@ fn cpp_use_after_remove_branches_present() {
         "local_sub_table.scxml",
     );
 
-    let needle = "if (generation_[slot] != handle.generation()) ";
+    let needle = "if (generation_[slot] != handle.generation) ";
     let occurrences = code.matches(needle).count();
     assert!(
         occurrences >= 2,
         "expected generation check in both remove() and get() (>= 2); found {occurrences}"
     );
-    // Increment-on-free in remove().
-    assert!(code.contains("generation_[slot] = (generation_[slot] + 1) & GEN_MASK;"));
+    // remove() moves the slot's generation on, to the retired one at the
+    // last, and an insert never takes a retired slot.
+    assert!(code.contains("generation_[slot] = next_generation(generation_[slot]);"));
+    assert!(code.contains(
+        "return generation == GENERATION_RETIRED ? GENERATION_RETIRED : generation + 1;"
+    ));
+    assert!(code.contains(
+        "if (!bitmap_.test(slot) && generation_[slot] != GENERATION_RETIRED) return slot;"
+    ));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -291,16 +306,16 @@ fn kotlin_happy_compile_const_no_index_by() {
     // Capacity literal.
     assert!(code.contains("const val CAPACITY: Int = 8"));
 
-    // @JvmInline value class Handle (locked kotlin Handle shape).
-    assert!(code.contains("@JvmInline"));
-    assert!(code.contains("value class LocalSubTableHandle(val raw: UInt)"));
-    assert!(code.contains("const val SLOT_BITS: Int = 16"));
-    assert!(code.contains("const val GEN_BITS: Int = 16"));
+    // Handle: SCE's one generational index, the slot's number and its
+    // 64-bit generation (docs/adr/0154 as accepted).
+    assert!(code.contains("data class LocalSubTableHandle(val slot: UInt, val generation: ULong)"));
+    assert!(code.contains("const val GENERATION_RETIRED: ULong = ULong.MAX_VALUE"));
+    assert!(!code.contains("SLOT_BITS") && !code.contains("GEN_MASK"));
 
-    // Spec line 2595: Array<T?>(N) + BooleanArray(N) + IntArray(N).
+    // Spec line 2595: Array<T?>(N) + BooleanArray(N) + LongArray(N).
     assert!(code.contains("private val slots: Array<SubscriptionEntry?> = arrayOfNulls(CAPACITY)"));
     assert!(code.contains("private val occupied: BooleanArray = BooleanArray(CAPACITY)"));
-    assert!(code.contains("private val generation: IntArray = IntArray(CAPACITY)"));
+    assert!(code.contains("private val generation: LongArray = LongArray(CAPACITY)"));
 
     // Iterable<T> conformance (spec line 2633).
     assert!(code.contains("class LocalSubTable : Iterable<SubscriptionEntry>"));
@@ -466,8 +481,8 @@ fn kotlin_overflow_oldest_wins_evicts() {
         "oldest-wins must emit `oldestOccupiedSlot` helper"
     );
     assert!(
-        code.contains("((generation[evictSlot].toUInt() + 1u) and GEN_MASK).toInt()"),
-        "oldest-wins must increment the slot's generation counter"
+        code.contains("val oldest = oldestOccupiedSlot()") && code.contains("vacate(oldest)"),
+        "oldest-wins must evict the oldest entry, moving its slot's generation on"
     );
 }
 
@@ -483,12 +498,20 @@ fn kotlin_use_after_remove_branches_present() {
         "local_sub_table.scxml",
     );
 
-    let needle = "if ((generation[slotIdx].toUInt() and GEN_MASK) != handle.generation)";
+    let needle = "if (generationOf(slotIdx) != handle.generation)";
     let occurrences = code.matches(needle).count();
     assert!(
         occurrences >= 2,
         "expected generation check in both remove() and get() (>= 2); found {occurrences}"
     );
+    // A freed slot's generation moves on and stops at the retired one, and
+    // an insert never takes a retired slot.
+    assert!(
+        code.contains("if (gen != GENERATION_RETIRED) generation[slotIdx] = (gen + 1uL).toLong()")
+    );
+    assert!(code.contains(
+        "if (!occupied[slotIdx] && generationOf(slotIdx) != GENERATION_RETIRED) return slotIdx"
+    ));
 }
 
 // ═══════════════════════════════════════════════════════════════

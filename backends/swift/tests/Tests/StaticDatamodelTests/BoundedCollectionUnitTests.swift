@@ -7,7 +7,7 @@ import XCTest
 
 // A bounded collection (RFC section synth-5-L) over a codec element
 // (`tests/forge/conformance/bounded_collection/`): a fixed number of slots whose occupancy varies, and
-// a handle that packs a slot with its generation so a handle taken before a removal finds nothing.
+// a handle that names a slot and its generation so a handle taken before a removal finds nothing.
 // `BcIndexedTable` has capacity 3, an index on `callback_id` and the `reject` overflow policy;
 // `BcRecentTable` has capacity 2 and `oldest-wins`.
 final class BoundedCollectionUnitTests: XCTestCase {
@@ -59,13 +59,12 @@ final class BoundedCollectionUnitTests: XCTestCase {
         XCTAssertEqual(table.get(reused), entry(11))
     }
 
-    func testAHandleIsItsSlotAndItsGenerationPacked() {
-        let handle = BcIndexedTableHandle.pack(slot: 0x0102, generation: 0x0304)
-        XCTAssertEqual(handle.raw, 0x0304_0102)
-        XCTAssertEqual(handle.slot, 0x0102)
-        XCTAssertEqual(handle.generation, 0x0304)
-        // A part past 16 bits is cut, not carried into the other.
-        XCTAssertEqual(BcIndexedTableHandle.pack(slot: 0x1_0001, generation: 0x1_0002).raw, 0x0002_0001)
+    func testAHandleIsItsSlotAndItsWholeGeneration() {
+        let handle = BcIndexedTableHandle(slot: 0x1_0001, generation: 0x1_0000_0002)
+        XCTAssertEqual(handle.slot, 0x1_0001)
+        // The generation is 64 bits, as SCE's one generational index holds it: no part of it is cut.
+        XCTAssertEqual(handle.generation, 0x1_0000_0002)
+        XCTAssertNotEqual(handle, BcIndexedTableHandle(slot: 0x1_0001, generation: 0x0002))
     }
 
     func testTheIndexFindsTheFirstOccupiedSlotWhoseFieldIsTheKey() throws {

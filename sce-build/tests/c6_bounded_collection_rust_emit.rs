@@ -4,12 +4,12 @@
 //! the Rust backend emit for `<scxml sce:kind="bounded-
 //! collection">`. The template emits a slot table over
 //! `Vec<Option<T>>` (std) / `heapless::Vec<Option<T>, N>` (no_std),
-//! a `[u32; CAPACITY]` generation array, a `[u32; (CAPACITY+31)/32]`
+//! a `[u64; CAPACITY]` generation array, a `[u32; (CAPACITY+31)/32]`
 //! occupancy bitmap, and the operations contract from spec lines
 //! 2626-2636 (`insert` / `remove` / `get` / `find_by_index` /
-//! `iter` / `len` / `capacity`). Handle is a tuple newtype over
-//! `u32` carrying slot index (low 16 bits) + generation counter
-//! (high 16 bits) per spec lines 2638-2639.
+//! `iter` / `len` / `capacity`). Handle is SCE's one generational
+//! index, `sce_forge_runtime::portable::SlotIndex` (docs/adr/0154): a
+//! slot whose generation would reach `SlotIndex::RETIRED` is retired.
 //!
 //! Test strategy follows the existing `rust_golden_syn_gate`
 //! precedent in `forge_conformance.rs`: parse the emitted Rust
@@ -149,10 +149,10 @@ fn happy_compile_const_no_index_by() {
         "expected `pub const CAPACITY: usize = 8;` in emit"
     );
 
-    // Handle newtype + 16/16 bit allocation.
-    assert!(code.contains("pub struct LocalSubTableHandle(u32);"));
-    assert!(code.contains("const SLOT_BITS: u32 = 16;"));
-    assert!(code.contains("const GEN_BITS: u32 = 16;"));
+    // Handle: SCE's one generational index.
+    assert!(
+        code.contains("pub type LocalSubTableHandle = ::sce_forge_runtime::portable::SlotIndex;")
+    );
 
     // Operations contract (spec lines 2626-2636).
     assert!(code.contains(
@@ -203,7 +203,7 @@ fn happy_compile_const_no_index_by() {
     );
 
     // Generation array + occupancy bitmap.
-    assert!(code.contains("generation: [u32; CAPACITY]"));
+    assert!(code.contains("generation: [u64; CAPACITY]"));
     assert!(code.contains("bitmap: [u32; BITMAP_WORDS]"));
     assert!(code.contains("const BITMAP_WORDS: usize = (CAPACITY + 31) / 32;"));
 }
@@ -307,8 +307,9 @@ fn overflow_reject_emits_err_return() {
 fn overflow_oldest_wins_evicts() {
     // `<sce:on-overflow>oldest-wins</sce:on-overflow>` combined with
     // the default `<sce:ordering>insertion`. insert's full-table arm
-    // must call `oldest_occupied_slot` and increment the slot's
-    // generation counter, returning `Ok`.
+    // must evict the entry `oldest_occupied_slot` names, moving its
+    // slot's generation on, and take the slot it frees; it answers
+    // `Err` only after the evictions, when every slot is retired.
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -328,12 +329,6 @@ fn overflow_oldest_wins_evicts() {
         code.contains("fn oldest_occupied_slot"),
         "oldest-wins must emit `oldest_occupied_slot` helper; got:\n{code}"
     );
-    assert!(
-        code.contains("self.generation[slot] = self.generation[slot].wrapping_add(1) & GEN_MASK;"),
-        "oldest-wins must increment the slot's generation counter"
-    );
-    // No `Err(OverflowError)` arm in insert — the table never
-    // refuses an insert under oldest-wins.
     let insert_start = code
         .find("pub fn insert")
         .expect("insert method must exist");
@@ -342,19 +337,27 @@ fn overflow_oldest_wins_evicts() {
             .find("    pub fn remove")
             .expect("remove method must follow insert");
     let insert_body = &code[insert_start..insert_end];
+    let evict = insert_body
+        .find("while let Some(oldest) = self.oldest_occupied_slot() {\n            self.vacate(oldest);")
+        .unwrap_or_else(|| panic!("oldest-wins must evict the oldest entry; got:\n{insert_body}"));
+    // The table refuses only once no entry is left to evict, which is a
+    // table whose every slot is retired.
+    let refuse = insert_body
+        .find("Err(LocalSubTableOverflowError)")
+        .expect("insert() refuses a table whose every slot is retired");
     assert!(
-        !insert_body.contains("Err(LocalSubTableOverflowError)"),
-        "oldest-wins insert() body must not return Err"
+        evict < refuse,
+        "oldest-wins insert() must evict before it refuses; got:\n{insert_body}"
     );
 }
 
-// ─── 6. handle_packed_layout ────────────────────────────────────────
+// ─── 6. handle_is_sces_one_slot_index ───────────────────────────────
 
 #[test]
-fn handle_packed_layout() {
-    // Locked layout: SLOT_BITS=16, GEN_BITS=16; the Handle is a
-    // tuple newtype over u32. Both must
-    // appear verbatim in the emit.
+fn handle_is_sces_one_slot_index() {
+    // The Handle is SCE's one generational index (docs/adr/0154 as
+    // accepted): an alias of the runtime's `SlotIndex`, a 64-bit
+    // generation per slot, and no packing of the collection's own.
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc("local_sub_table", "subscription_entry", 8, "");
     let code = compile_pair(
@@ -364,15 +367,24 @@ fn handle_packed_layout() {
         "local_sub_table.scxml",
     );
 
-    assert_parses("handle_packed_layout", &code);
-    assert!(code.contains("pub struct LocalSubTableHandle(u32);"));
-    assert!(code.contains("const SLOT_BITS: u32 = 16;"));
-    assert!(code.contains("const GEN_BITS: u32 = 16;"));
-    assert!(code.contains("const SLOT_MASK: u32 = (1u32 << SLOT_BITS) - 1;"));
-    assert!(code.contains("const GEN_MASK: u32 = (1u32 << GEN_BITS) - 1;"));
-    // Slot + generation accessors.
-    assert!(code.contains("pub const fn slot(self) -> u32"));
-    assert!(code.contains("pub const fn generation(self) -> u32"));
+    assert_parses("handle_is_sces_one_slot_index", &code);
+    assert!(
+        code.contains("pub type LocalSubTableHandle = ::sce_forge_runtime::portable::SlotIndex;")
+    );
+    assert!(code.contains("generation: [u64; CAPACITY]"));
+    assert!(code.contains("CAPACITY < u32::MAX as usize"));
+    for packed in [
+        "SLOT_BITS",
+        "GEN_BITS",
+        "SLOT_MASK",
+        "GEN_MASK",
+        "pub struct LocalSubTableHandle",
+    ] {
+        assert!(
+            !code.contains(packed),
+            "the collection must not pack a handle of its own (`{packed}`); got:\n{code}"
+        );
+    }
 }
 
 // ─── 7. use_after_remove_branches_present ──────────────────────────────
@@ -394,17 +406,19 @@ fn use_after_remove_branches_present() {
     );
 
     assert_parses("use_after_remove_branches_present", &code);
-    let needle = "if self.generation[slot] != handle.generation() {";
+    let needle = "if self.generation[slot] != handle.generation {";
     let occurrences = code.matches(needle).count();
     assert!(
         occurrences >= 2,
         "expected generation check in both remove() and get() (>= 2 occurrences); \
          found {occurrences}\n--- code ---\n{code}"
     );
-    // remove increments the slot's generation counter on free.
-    assert!(
-        code.contains("self.generation[slot] = self.generation[slot].wrapping_add(1) & GEN_MASK;")
-    );
+    // remove moves the slot's generation on, to the retired one at the
+    // last, and an insert never takes a retired slot.
+    assert!(code.contains(
+        "self.generation[slot] = LocalSubTableHandle::next_generation(self.generation[slot]);"
+    ));
+    assert!(code.contains("if !LocalSubTableHandle::is_retired(self.generation[slot]) {"));
 }
 
 // ─── 8. deploy_key_resolves_into_emit ───────────────────────────────────
@@ -516,6 +530,191 @@ fn element_type_procedure_emits() {
         body.contains("pub fn find_by_index(&self, key: &u64) -> Option<ReassemblyTableHandle>"),
         "expected typed find_by_index over &u64 (from procedure's internal field); got:\n{body}"
     );
+}
+
+// ─── Retirement, run on a real compiler ─────────────────────────────
+
+/// What a table's test appended to its generated module reads: its private
+/// generation array is placed at the last generation directly, as 2^64 - 1
+/// removes would leave it.
+const RETIRE_ON_REMOVE: &str = r#"
+#[cfg(test)]
+mod retirement {
+    use super::*;
+
+    /// A slot whose generation would reach the retired one is retired by
+    /// the remove that would move it there: never taken again, and counted
+    /// as taken toward the capacity. A wrap to 0 would take it again, and a
+    /// handle of generation 0 would read the entry that took it.
+    #[test]
+    fn a_slot_at_its_last_generation_is_retired_by_its_remove() {
+        let mut table = LocalSubTable::new();
+        table.generation[0] = LocalSubTableHandle::RETIRED - 1;
+        let last = table.insert(SubscriptionEntry::default()).expect("a slot at its last generation is taken");
+        assert_eq!((last.slot, last.generation), (0, LocalSubTableHandle::RETIRED - 1));
+        assert!(table.remove(last));
+        assert_eq!(table.generation[0], LocalSubTableHandle::RETIRED, "retired, not wrapped to 0");
+        assert!(table.get(last).is_none());
+        let next = table.insert(SubscriptionEntry::default()).expect("a free slot is left");
+        assert_eq!(next.slot, 1, "an insert skips the retired slot");
+        assert!(table.get(LocalSubTableHandle::new(0, 0)).is_none());
+        assert!(!table.remove(LocalSubTableHandle::new(0, LocalSubTableHandle::RETIRED)));
+        for _ in 2..CAPACITY {
+            table.insert(SubscriptionEntry::default()).expect("every slot but the retired one is taken");
+        }
+        assert_eq!(table.len(), CAPACITY - 1);
+        assert!(table.insert(SubscriptionEntry::default()).is_err(), "the retired slot counts as taken");
+    }
+}
+"#;
+
+/// The same, for an eviction under `oldest-wins`: an eviction that retires its slot
+/// evicts the next oldest, and only a table whose every slot is retired refuses.
+const RETIRE_ON_EVICTION: &str = r#"
+#[cfg(test)]
+mod retirement {
+    use super::*;
+
+    #[test]
+    fn an_eviction_that_retires_its_slot_evicts_the_next_oldest() {
+        let mut table = RecentSubTable::new();
+        table.generation[0] = RecentSubTableHandle::RETIRED - 1;
+        let first = table.insert(SubscriptionEntry::default()).expect("first");
+        let second = table.insert(SubscriptionEntry::default()).expect("second");
+        assert_eq!((first.slot, second.slot), (0, 1));
+        let third = table.insert(SubscriptionEntry::default()).expect("oldest-wins evicts");
+        assert_eq!(table.generation[0], RecentSubTableHandle::RETIRED, "the first eviction retires slot 0");
+        assert_eq!((third.slot, third.generation), (1, 1), "the next oldest gives its slot");
+        assert!(table.get(first).is_none() && table.get(second).is_none());
+        assert_eq!(table.len(), 1);
+        // The last slot at its last generation: its eviction leaves no slot.
+        table.generation[1] = RecentSubTableHandle::RETIRED - 1;
+        assert!(table.insert(SubscriptionEntry::default()).is_err(), "every slot is retired");
+        assert_eq!(table.len(), 0);
+    }
+}
+"#;
+
+/// The retirement rule of SCE's one generational index (docs/adr/0154 as
+/// accepted), on the generated collection itself: a test appended to each
+/// table's module runs under `cargo test`, for a remove under `reject` and
+/// for an eviction under `oldest-wins`. A text grep cannot see that a retired slot
+/// is skipped; this build does.
+#[test]
+fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
+    let dir = tempdir().expect("tempdir");
+    let codec = write_doc(
+        dir.path(),
+        "subscription_entry.scxml",
+        &codec_doc("subscription_entry"),
+    );
+    let reject = write_doc(
+        dir.path(),
+        "local_sub_table.scxml",
+        &bc_doc("local_sub_table", "subscription_entry", 4, ""),
+    );
+    let oldest_wins = write_doc(
+        dir.path(),
+        "recent_sub_table.scxml",
+        &bc_doc(
+            "recent_sub_table",
+            "subscription_entry",
+            2,
+            "\n  <sce:on-overflow>oldest-wins</sce:on-overflow>",
+        ),
+    );
+    let outputs = compile_scxml_with_imports(
+        &[],
+        &[codec.as_path(), reject.as_path(), oldest_wins.as_path()],
+        &template_dir(),
+        Language::Rust,
+        &ForgeCompileOptions::default(),
+        None,
+    )
+    .expect("orchestrator codegen succeeds");
+
+    let crate_dir = dir.path().join("bc_retirement");
+    let src_dir = crate_dir.join("src");
+    fs::create_dir_all(&src_dir).expect("create src dir");
+    let mut modules = Vec::new();
+    for (_doc, generated) in &outputs {
+        for (filename, content) in &generated.files {
+            let probe = match filename.as_str() {
+                "local_sub_table.rs" => RETIRE_ON_REMOVE,
+                "recent_sub_table.rs" => RETIRE_ON_EVICTION,
+                _ => "",
+            };
+            fs::write(src_dir.join(filename), format!("{content}{probe}"))
+                .unwrap_or_else(|e| panic!("write {filename}: {e}"));
+            if let Some(stem) = filename.strip_suffix(".rs") {
+                if !stem.ends_with("_test") {
+                    modules.push(stem.to_string());
+                }
+            }
+        }
+    }
+    for table in ["local_sub_table", "recent_sub_table"] {
+        assert!(
+            modules.iter().any(|m| m == table),
+            "the {table} module must be generated; got {modules:?}"
+        );
+    }
+    let lib_rs: String = modules.iter().map(|m| format!("pub mod {m};\n")).collect();
+    fs::write(src_dir.join("lib.rs"), lib_rs).expect("write lib.rs");
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let runtime_path = repo_root.join("backends/rust/forge-runtime");
+    fs::write(
+        crate_dir.join("Cargo.toml"),
+        format!(
+            "[package]\n\
+             name = \"bc_retirement_gate\"\n\
+             version = \"0.0.0\"\n\
+             edition = \"2021\"\n\
+             \n\
+             [lib]\n\
+             path = \"src/lib.rs\"\n\
+             \n\
+             [features]\n\
+             std = []\n\
+             \n\
+             [dependencies]\n\
+             sce-forge-runtime = {{ path = {runtime:?} }}\n\
+             \n\
+             [workspace]\n",
+            runtime = runtime_path.to_string_lossy(),
+        ),
+    )
+    .expect("write Cargo.toml");
+
+    let target_dir = dir.path().join("target");
+    let run = common::run_cargo_offline_first(|| {
+        let mut cmd = std::process::Command::new("cargo");
+        cmd.arg("test")
+            .arg("--manifest-path")
+            .arg(crate_dir.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", &target_dir);
+        cmd
+    });
+    let output = run.output;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "the retirement tests of the generated collections failed\nstdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    for test in [
+        "a_slot_at_its_last_generation_is_retired_by_its_remove",
+        "an_eviction_that_retires_its_slot_evicts_the_next_oldest",
+    ] {
+        assert!(
+            stdout.contains(&format!("{test} ... ok")),
+            "{test} must have run and passed; stdout: {stdout}"
+        );
+    }
 }
 
 // ─── Element storage profile ────────────────────────────────────────

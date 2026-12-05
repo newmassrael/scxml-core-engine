@@ -18,14 +18,16 @@
 //! codegen correctness.
 //!
 //! Locked per-backend shapes (textbook recommendations):
-//!   - Go: `ForEach(fn func(T))` callback + receiver methods on
-//!     `uint32` newtype Handle.
+//!   - Go: `ForEach(fn func(T))` callback + a struct Handle with the
+//!     fields `Slot` and `Generation`.
 //!   - Python: frozen `@dataclass(slots=True)` Handle + `Optional
 //!     [Handle]` overflow return.
 //!   - C11: `<snake>_foreach(self, fn, user)` callback iteration.
 //!
-//! All five lock-ins preserve ABI parity of the 16/16 packed
-//! `uint32_t` Handle across the full 6-backend matrix.
+//! Every backend's Handle is SCE's one generational index (docs/adr/0154
+//! as accepted): the slot's number and its 64-bit generation, laid out
+//! as the C11 `sce_slot_index_t` where the language lays it out, and a
+//! slot whose generation would reach the retired one is retired.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -151,12 +153,12 @@ fn c11_happy_compile_const_no_index_by() {
     // `_Static_assert` is not a keyword. The macro (`sce/portability.h`)
     // lowers to `static_assert` there and `_Static_assert` in C11.
     assert!(code.contains("#include <sce/portability.h>"));
-    assert!(code.contains("SCE_STATIC_ASSERT(8 <= UINT16_MAX,"));
+    assert!(code.contains("SCE_STATIC_ASSERT(8u < UINT32_MAX,"));
 
-    // POD Handle struct + 16/16 split (C11 ABI parity).
-    assert!(code.contains("typedef struct {\n    uint32_t raw;\n} local_sub_table_handle_t;"));
-    assert!(code.contains("#define LOCAL_SUB_TABLE_SLOT_BITS 16u"));
-    assert!(code.contains("#define LOCAL_SUB_TABLE_GEN_BITS 16u"));
+    // Handle: SCE's one generational index (`sce/slot_index.h`).
+    assert!(code.contains("#include <sce/slot_index.h>"));
+    assert!(code.contains("typedef sce_slot_index_t local_sub_table_handle_t;"));
+    assert!(!code.contains("SLOT_BITS") && !code.contains("GEN_MASK"));
 
     // Storage shape per spec lines 2590-2592 verbatim. The element-
     // type reference uses the codec's emitted typedef
@@ -166,7 +168,7 @@ fn c11_happy_compile_const_no_index_by() {
     // silently under the text-only foundation tests).
     assert!(code
         .contains("typedef struct {\n    subscription_entry_t slots[LOCAL_SUB_TABLE_CAPACITY];"));
-    assert!(code.contains("uint32_t generation[LOCAL_SUB_TABLE_CAPACITY];"));
+    assert!(code.contains("uint64_t generation[LOCAL_SUB_TABLE_CAPACITY];"));
     assert!(code.contains("uint32_t bitmap[LOCAL_SUB_TABLE_BITMAP_WORDS];"));
     assert!(code.contains("uint32_t count;\n} local_sub_table_t;"));
 
@@ -234,10 +236,14 @@ fn c11_overflow_reject_emits_err_return() {
         "local_sub_table.scxml",
     );
 
-    // Reject path: r.ok = false; r.handle.raw = 0u; return r;
+    // Reject path: r.ok = false; r.handle = sce_slot_index_none(); return r;
     assert!(
-        code.contains("r.ok = false;\n    r.handle.raw = 0u;"),
-        "reject policy must zero-out the handle and set ok=false; got:\n{code}"
+        code.contains("r.ok = false;\n        r.handle = sce_slot_index_none();"),
+        "reject policy must name no slot and set ok=false; got:\n{code}"
+    );
+    assert!(
+        !code.contains("local_sub_table_oldest_occupied_slot_"),
+        "reject policy must NOT emit the eviction helper (oldest-wins only)"
     );
     // No eviction code path.
     assert!(
@@ -263,16 +269,15 @@ fn c11_overflow_oldest_wins_evicts() {
         "local_sub_table.scxml",
     );
 
-    // Eviction body lives in insert().
+    // Eviction body lives in insert(): the oldest entry is evicted, its
+    // slot's generation moved on, and the slot it frees taken.
     assert!(
-        code.contains("self->slots[0] = *elem;"),
-        "oldest-wins must overwrite slot 0"
+        code.contains("uint32_t oldest = local_sub_table_oldest_occupied_slot_(self);"),
+        "oldest-wins must find the oldest entry; got:\n{code}"
     );
     assert!(
-        code.contains(
-            "self->generation[0] = (self->generation[0] + 1u) & LOCAL_SUB_TABLE_GEN_MASK;"
-        ),
-        "oldest-wins must increment slot 0's generation counter"
+        code.contains("local_sub_table_vacate_(self, oldest);"),
+        "oldest-wins must evict the oldest entry; got:\n{code}"
     );
 }
 
@@ -288,16 +293,18 @@ fn c11_use_after_remove_branches_present() {
         "local_sub_table.scxml",
     );
 
-    let needle = "if (self->generation[slot] != gen) return";
+    let needle = "if (self->generation[slot] != handle.generation) return";
     let occurrences = code.matches(needle).count();
     assert!(
         occurrences >= 2,
         "expected generation check in both _remove() and _get() (>= 2); found {occurrences}"
     );
-    // Increment-on-free in remove().
-    assert!(code.contains(
-        "self->generation[slot] = (self->generation[slot] + 1u) & LOCAL_SUB_TABLE_GEN_MASK;"
-    ));
+    // remove() moves the slot's generation on, to the retired one at the
+    // last, and an insert never takes a retired slot.
+    assert!(
+        code.contains("self->generation[slot] = sce_slot_generation_next(self->generation[slot]);")
+    );
+    assert!(code.contains("&& !sce_slot_generation_retired(self->generation[slot])) {"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -322,21 +329,22 @@ fn go_happy_compile_const_no_index_by() {
 
     // Capacity literal.
     assert!(code.contains("const LocalSubTableCapacity = 8"));
-    assert!(code.contains("const _ = uint16(8)"));
+    assert!(code.contains("const _ = uint32(8 + 1)"));
 
-    // Go Handle shape: receiver methods on uint32 newtype.
-    assert!(code.contains("type LocalSubTableHandle uint32"));
-    assert!(code.contains("func (h LocalSubTableHandle) Slot() uint32 {"));
-    assert!(code.contains("func (h LocalSubTableHandle) Generation() uint32 {"));
-    assert!(
-        code.contains("func NewLocalSubTableHandle(slot, generation uint32) LocalSubTableHandle {")
-    );
-    assert!(code.contains("const LocalSubTableSlotBits uint32 = 16"));
-    assert!(code.contains("const LocalSubTableGenBits uint32 = 16"));
+    // Go Handle shape: SCE's one generational index, laid out as the C11
+    // `sce_slot_index_t`.
+    assert!(code.contains(
+        "type LocalSubTableHandle struct {\n\tSlot       uint32\n\t_          uint32\n\tGeneration uint64\n}"
+    ));
+    assert!(code.contains(
+        "func NewLocalSubTableHandle(slot uint32, generation uint64) LocalSubTableHandle {"
+    ));
+    assert!(code.contains("const LocalSubTableGenerationRetired uint64 = math.MaxUint64"));
+    assert!(!code.contains("LocalSubTableSlotBits") && !code.contains("LocalSubTableGenMask"));
 
     // Storage shape per spec line 2596.
     assert!(code.contains("slots      [LocalSubTableCapacity]subscription_entry.SubscriptionEntry"));
-    assert!(code.contains("generation [LocalSubTableCapacity]uint32"));
+    assert!(code.contains("generation [LocalSubTableCapacity]uint64"));
     assert!(code.contains("occupied   [LocalSubTableCapacity]bool"));
     assert!(code.contains("count      int"));
 
@@ -417,8 +425,8 @@ fn go_overflow_reject_emits_err_return() {
         "var ErrLocalSubTableOverflow = errors.New(\n\t\"local_sub_table: capacity 4 exhausted\")"
     ));
     assert!(
-        code.contains("return LocalSubTableHandle(0), ErrLocalSubTableOverflow"),
-        "reject policy must return (Handle(0), Err...Overflow); got:\n{code}"
+        code.contains("return LocalSubTableHandleNone, ErrLocalSubTableOverflow"),
+        "reject policy must return (HandleNone, Err...Overflow); got:\n{code}"
     );
 }
 
@@ -440,16 +448,12 @@ fn go_overflow_oldest_wins_evicts() {
     );
 
     assert!(
-        code.contains("t.slots[0] = elem"),
-        "oldest-wins must overwrite slot 0"
+        code.contains("oldest := t.oldestOccupiedSlot()") && code.contains("t.vacate(oldest)"),
+        "oldest-wins must evict the oldest entry, moving its slot's generation on; got:\n{code}"
     );
+    // The slot an eviction frees is taken, with a nil error.
     assert!(
-        code.contains("t.generation[0] = (t.generation[0] + 1) & LocalSubTableGenMask"),
-        "oldest-wins must increment slot 0's generation counter"
-    );
-    // Returns nil error on eviction (always-succeeds branch).
-    assert!(
-        code.contains("return NewLocalSubTableHandle(0, t.generation[0]), nil"),
+        code.contains("return NewLocalSubTableHandle(uint32(slot), t.generation[slot]), nil"),
         "oldest-wins must return a fresh handle with nil error"
     );
 }
@@ -466,13 +470,20 @@ fn go_use_after_remove_branches_present() {
         "local_sub_table.scxml",
     );
 
-    let needle = "if t.generation[slot] != gen {";
+    let needle = "if t.generation[slot] != handle.Generation {";
     let occurrences = code.matches(needle).count();
     assert!(
         occurrences >= 2,
         "expected generation check in both Remove() and Get() (>= 2); found {occurrences}"
     );
-    assert!(code.contains("t.generation[slot] = (t.generation[slot] + 1) & LocalSubTableGenMask"));
+    // A freed slot's generation moves on and stops at the retired one, and
+    // an insert never takes a retired slot.
+    assert!(code.contains(
+        "if t.generation[slot] != LocalSubTableGenerationRetired {\n\t\tt.generation[slot]++"
+    ));
+    assert!(code.contains(
+        "if !t.occupied[slot] && t.generation[slot] != LocalSubTableGenerationRetired {"
+    ));
 }
 
 #[test]
@@ -532,13 +543,15 @@ fn python_happy_compile_const_no_index_by() {
 
     // Capacity literal + drift guard.
     assert!(code.contains("CAPACITY: int = 8"));
-    assert!(code.contains("assert CAPACITY <= 0xFFFF,"));
+    assert!(code.contains("assert CAPACITY < 0xFFFF_FFFF,"));
 
-    // Python Handle shape: frozen @dataclass(slots=True).
+    // Python Handle shape: frozen @dataclass(slots=True) over SCE's one
+    // generational index, the slot's number and its 64-bit generation.
     assert!(code.contains("@dataclasses.dataclass(frozen=True, slots=True)"));
     assert!(code.contains("class LocalSubTableHandle:"));
-    assert!(code.contains("raw: int"));
-    assert!(code.contains("def pack(cls, slot: int, generation: int) -> \"LocalSubTableHandle\":"));
+    assert!(code.contains("    slot: int\n    generation: int"));
+    assert!(code.contains("_GENERATION_RETIRED: int = 0xFFFF_FFFF_FFFF_FFFF"));
+    assert!(!code.contains("raw: int") && !code.contains("_GEN_MASK"));
 
     // Class scaffolding.
     assert!(code.contains("class LocalSubTable:"));
@@ -612,10 +625,10 @@ fn python_overflow_reject_returns_none() {
         code.contains("return None"),
         "reject policy must `return None`; got:\n{code}"
     );
-    // No eviction (no slot-0 overwrite under reject).
+    // No eviction under reject.
     assert!(
-        !code.contains("self._slots[0] = elem"),
-        "reject policy must NOT emit slot-0 overwrite (oldest-wins only)"
+        !code.contains("_oldest_occupied_slot"),
+        "reject policy must NOT emit the eviction helper (oldest-wins only)"
     );
 }
 
@@ -637,12 +650,9 @@ fn python_overflow_oldest_wins_evicts() {
     );
 
     assert!(
-        code.contains("self._slots[0] = elem"),
-        "oldest-wins must overwrite slot 0"
-    );
-    assert!(
-        code.contains("self._gen_set(0, (self._gen_get(0) + 1) & _GEN_MASK)"),
-        "oldest-wins must increment slot 0's generation counter"
+        code.contains("oldest = self._oldest_occupied_slot()")
+            && code.contains("self._vacate(oldest)"),
+        "oldest-wins must evict the oldest entry, moving its slot's generation on; got:\n{code}"
     );
 }
 
@@ -658,13 +668,20 @@ fn python_use_after_remove_branches_present() {
         "local_sub_table.scxml",
     );
 
-    let needle = "if self._gen_get(slot) != gen:";
+    let needle = "if self._generation[slot] != handle.generation:";
     let occurrences = code.matches(needle).count();
     assert!(
         occurrences >= 2,
         "expected generation check in both remove() and get() (>= 2); found {occurrences}"
     );
-    assert!(code.contains("self._gen_set(slot, (self._gen_get(slot) + 1) & _GEN_MASK)"));
+    // A freed slot's generation moves on and stops at the retired one, and
+    // an insert never takes a retired slot.
+    assert!(code.contains(
+        "if self._generation[slot] != _GENERATION_RETIRED:\n            self._generation[slot] += 1"
+    ));
+    assert!(code.contains(
+        "if not self._occupied[slot] and self._generation[slot] != _GENERATION_RETIRED:"
+    ));
 }
 
 // ═══════════════════════════════════════════════════════════════

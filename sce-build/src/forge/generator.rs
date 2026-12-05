@@ -35640,12 +35640,12 @@ fn render_broadcast_log_go(
 /// Render a `<sce:kind="bounded-collection">` document for the Rust
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits a slot table over
 /// `Vec<Option<T>>` (std) or `heapless::Vec<Option<T>, N>` (no_std)
-/// per spec line 2588-2589, with a parallel `[u32; N]` generation
+/// per spec line 2588-2589, with a parallel `[u64; N]` generation
 /// counter, `[u32; (N+31)/32]` occupancy bitmap, and the operations
-/// contract from spec lines 2626-2636. Handle is a tuple newtype
-/// over `u32` carrying slot index (low 16 bits) + generation
-/// counter (high 16 bits) per spec lines 2638-2639 (16/16 symmetric
-/// split, locked 2026-05-13).
+/// contract from spec lines 2626-2636. Handle is SCE's one generational
+/// index, `sce_forge_runtime::portable::SlotIndex` (docs/adr/0154 as
+/// accepted): a slot whose 64-bit generation would reach
+/// `SlotIndex::RETIRED` is retired and never taken again.
 fn render_bounded_collection_rust(
     env: &minijinja::Environment<'_>,
     m: &crate::forge::model::BoundedCollectionModel,
@@ -35689,8 +35689,7 @@ fn render_bounded_collection_rust(
         index_by_field => m.index_by.clone().unwrap_or_default(),
         index_by_rust_type => inputs.index_type,
         index_imports => inputs.index_imports,
-        runtime_dep => "self-contained on (rust, std) and (rust, no_std)",
-        handle_derives_attr => crate::rust_derive_policy::RustDeriveCategory::BoundedCollectionHandle.derives_attr(),
+        runtime_dep => "sce_forge_runtime (its portable::SlotIndex, and heapless without std)",
         overflow_error_derives_attr => crate::rust_derive_policy::RustDeriveCategory::BoundedCollectionOverflowError.derives_attr(),
     };
     tmpl.render(ctx).map_err(|e| {
@@ -35702,10 +35701,10 @@ fn render_bounded_collection_rust(
 
 /// Render a `<sce:kind="bounded-collection">` document for the C++
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits `std::array<T, N>` +
-/// `std::bitset<N>` + `std::array<std::uint32_t, N>` generation
-/// counter per spec line 2593-2594. Handle is a POD struct over
-/// `uint32_t` (ABI-parity with C11
-/// `uint32_t` and the Rust tuple newtype). The `iter()` axis is
+/// `std::bitset<N>` + `std::array<std::uint64_t, N>` generation
+/// counter per spec line 2593-2594. Handle is SCE's one generational
+/// index, a POD struct laid out as the C11 `sce_slot_index_t` and the
+/// Rust `SlotIndex` (docs/adr/0154 as accepted). The `iter()` axis is
 /// surfaced as `begin()` / `end()` over a forward-iterator that
 /// skips unoccupied slots via the bitset; range-based-for compatible.
 fn render_bounded_collection_cpp(
@@ -35780,11 +35779,11 @@ fn kotlin_index_by_match(field: &str, ty: Option<&SceType>, printed: bool) -> St
 
 /// Render a `<sce:kind="bounded-collection">` document for the
 /// Kotlin backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits
-/// `Array<T?>(N)` + `BooleanArray(N)` occupancy + `IntArray(N)`
-/// generation per spec line 2595. Handle is `@JvmInline value class
-/// <Pascal>Handle(val raw: UInt)` (zero-allocation at runtime,
-/// ABI-parity with the C11 / Cpp /
-/// Rust `uint32_t` emit). The `iter()` axis is surfaced as
+/// `Array<T?>(N)` + `BooleanArray(N)` occupancy + `LongArray(N)`
+/// generation per spec line 2595. Handle is SCE's one generational index,
+/// `data class <Pascal>Handle(val slot: UInt, val generation: ULong)`, the
+/// two values of the C11 `sce_slot_index_t` and the Rust `SlotIndex`
+/// (docs/adr/0154 as accepted). The `iter()` axis is surfaced as
 /// `Iterable<T>` conformance whose `iterator()` skips unoccupied
 /// slots.
 fn render_bounded_collection_kotlin(
@@ -35842,9 +35841,10 @@ fn render_bounded_collection_kotlin(
 }
 
 /// Render a `<sce:kind="bounded-collection">` document for Swift (SCE Protocol-Synthesis RFC,
-/// section synth-5-L): a value type over `[Element?]` slots, an occupancy array and a generation counter
-/// per slot, with the `UInt32` handle every other backend packs the same 16/16 way. Its element is
-/// the struct the element codec is generated as, in the same module.
+/// section synth-5-L): a value type over `[Element?]` slots, an occupancy array and a 64-bit
+/// generation per slot, with SCE's one generational index for a handle, the slot's number and its
+/// generation as every other backend holds them (docs/adr/0154 as accepted). Its element is the struct
+/// the element codec is generated as, in the same module.
 fn render_bounded_collection_swift(
     env: &minijinja::Environment<'_>,
     m: &crate::forge::model::BoundedCollectionModel,
@@ -36107,14 +36107,13 @@ fn render_queue_swift(
 
 /// Render a `<sce:kind="bounded-collection">` document for the C11
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits the
-/// `struct { T slots[N]; uint32_t generation[N]; uint32_t bitmap[(N+31)/32];
-/// uint32_t count; }` shape per spec lines 2590-2592 verbatim, with the
+/// `struct { T slots[N]; uint64_t generation[N]; uint32_t bitmap[(N+31)/32];
+/// uint32_t count; }` shape per spec lines 2590-2592, with the
 /// `<snake>_insert/_remove/_find_by_index` API per spec line 2592 and
-/// `_get/_foreach/_len/_capacity` per spec lines 2630-2635. Handle is a
-/// POD `typedef struct { uint32_t raw; } <snake>_handle_t;` packing slot
-/// (low 16) + generation (high 16) — ABI-identical to the Cpp POD, Rust
-/// tuple newtype, Kotlin @JvmInline value class, and Go uint32 newtype
-/// emits. Iteration via `<snake>_foreach(self, fn, user)` callback
+/// `_get/_foreach/_len/_capacity` per spec lines 2630-2635. Handle is
+/// SCE's one generational index, `typedef sce_slot_index_t
+/// <snake>_handle_t;` (`sce/slot_index.h`, docs/adr/0154 as accepted).
+/// Iteration via `<snake>_foreach(self, fn, user)` callback
 /// (locked 2026-05-13).
 fn render_bounded_collection_c(
     env: &minijinja::Environment<'_>,
@@ -36175,13 +36174,13 @@ fn render_bounded_collection_c(
 
 /// Render a `<sce:kind="bounded-collection">` document for the Go
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits `[N]T` + `[N]bool`
-/// occupancy + `[N]uint32` generation + `int count` per spec line 2596
-/// verbatim. Handle is `type <Pascal>Handle uint32` with receiver methods
-/// `Slot()` / `Generation()` (ABI-parity with the Rust / Cpp /
-/// Kotlin / C11 uint32-wide Handle).
+/// occupancy + `[N]uint64` generation + `int count` per spec line 2596.
+/// Handle is SCE's one generational index, a struct laid out as the C11
+/// `sce_slot_index_t` with the fields `Slot` and `Generation`
+/// (docs/adr/0154 as accepted).
 /// Iteration via `ForEach(fn func(T))` callback. Overflow under
 /// reject/diagnostic-event returns the sentinel
-/// `Err<Pascal>Overflow`; under oldest-wins eviction always succeeds.
+/// `Err<Pascal>Overflow`; under oldest-wins only when every slot is retired.
 ///
 /// Element-type cross-package import requires `go_module_prefix` to be
 /// set so the qualified `<element_snake>.<ElementPascal>` reference
@@ -36272,16 +36271,14 @@ fn render_bounded_collection_go(
 
 /// Render a `<sce:kind="bounded-collection">` document for the Python
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits `list` of length N
-/// initialized to `None` + `bytearray(N)` occupancy + per-slot
-/// generation packed into a sibling `bytearray(N * 2)` (u16 per slot,
-/// little-endian internal) + `int count` per spec lines 2597-2598. The
-/// internal generation representation is implementation-private; the
-/// wire-format Handle remains the packed u32 (slot|gen) shape so
-/// cross-backend interop holds.
+/// initialized to `None` + `bytearray(N)` occupancy + a `list[int]` of
+/// 64-bit generations + `int count` per spec lines 2597-2598.
 ///
-/// Handle is `@dataclasses.dataclass(frozen=True, slots=True)` over
-/// `raw: int` with slot/generation property accessors (immutable +
-/// hashable + zero __dict__).
+/// Handle is SCE's one generational index,
+/// `@dataclasses.dataclass(frozen=True, slots=True)` over `slot: int` and
+/// `generation: int`, the two values of the C11 `sce_slot_index_t` and the
+/// Rust `SlotIndex` (docs/adr/0154 as accepted; immutable + hashable +
+/// zero __dict__).
 /// Overflow under reject/diagnostic-event returns `None` via
 /// `Optional[Handle]` (Pythonic
 /// `dict.get()` precedent for "expected absence"). Iteration via
