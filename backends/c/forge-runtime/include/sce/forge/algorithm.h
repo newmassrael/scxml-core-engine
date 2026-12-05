@@ -49,7 +49,8 @@ typedef enum {
     /* A `<sce:require>` precondition that does not hold: an input outside
      * the algorithm's domain. */
     SCE_FORGE_ALGORITHM_PRECONDITION = 3,
-    /* An index below 0 or not below its collection's length. */
+    /* An index below 0 or not below its collection's length, or a code point
+     * appended to a text that is no Unicode scalar value (docs/adr/0184, D3). */
     SCE_FORGE_ALGORITHM_OUT_OF_RANGE = 4
 } sce_forge_algorithm_error_t;
 
@@ -150,6 +151,97 @@ static inline sce_forge_bytes_view_t sce_forge_text_bytes(const char *text) {
     view.data = (const uint8_t *)text;
     view.len = sce_text_length(text);
     return view;
+}
+
+/*
+ * Text-buffer-build (docs/adr/0184, D3): an algorithm builds the text it returns
+ * forward in its caller's destination, `text`, which holds `capacity` bytes and
+ * the terminator after them, `*len` of them written so far. Each append is a whole
+ * text or one encoded Unicode scalar value, so the destination holds UTF-8, and each
+ * is made whole or not at all: one that would pass `capacity` writes nothing and
+ * answers false, the buffer's capacity failure. The text is terminated after every
+ * append, so the caller reads it as every C text is read, and `*len` is what
+ * `len(out)` reads.
+ */
+
+/* Whether `code_point` is a Unicode scalar value: no surrogate (U+D800..U+DFFF)
+ * and not past U+10FFFF (The Unicode Standard, chapter 3, D76). */
+static inline bool sce_forge_algorithm_is_scalar(uint32_t code_point) {
+    return code_point < 0xD800u || (code_point > 0xDFFFu && code_point <= 0x10FFFFu);
+}
+
+/* The UTF-8 encoding of `code_point` in `bytes`, and how many bytes it is: one
+ * to four. A code point that is no scalar value is encoded as U+FFFD, the
+ * replacement character: a body that does not declare `may-fail` appends only a
+ * code point the build proved a scalar value, so the fallback is never reached,
+ * as on every backend. */
+static inline size_t sce_forge_algorithm_utf8_encode(uint32_t code_point, char bytes[4]) {
+    if (!sce_forge_algorithm_is_scalar(code_point)) {
+        code_point = 0xFFFDu;
+    }
+    if (code_point < 0x80u) {
+        bytes[0] = (char)code_point;
+        return 1u;
+    }
+    if (code_point < 0x800u) {
+        bytes[0] = (char)(0xC0u | (code_point >> 6));
+        bytes[1] = (char)(0x80u | (code_point & 0x3Fu));
+        return 2u;
+    }
+    if (code_point < 0x10000u) {
+        bytes[0] = (char)(0xE0u | (code_point >> 12));
+        bytes[1] = (char)(0x80u | ((code_point >> 6) & 0x3Fu));
+        bytes[2] = (char)(0x80u | (code_point & 0x3Fu));
+        return 3u;
+    }
+    bytes[0] = (char)(0xF0u | (code_point >> 18));
+    bytes[1] = (char)(0x80u | ((code_point >> 12) & 0x3Fu));
+    bytes[2] = (char)(0x80u | ((code_point >> 6) & 0x3Fu));
+    bytes[3] = (char)(0x80u | (code_point & 0x3Fu));
+    return 4u;
+}
+
+/* The `n` bytes of `bytes` appended to the text, whole, or false and nothing
+ * written where they would pass `capacity`. */
+static inline bool sce_forge_algorithm_text_append_bytes(char *text, size_t *len, size_t capacity, const char *bytes,
+                                                         size_t n) {
+    if (n > capacity - *len) {
+        return false;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        text[*len + i] = bytes[i];
+    }
+    *len += n;
+    text[*len] = '\0';
+    return true;
+}
+
+/* The text `src` appended whole, its bytes up to its terminator. */
+static inline bool sce_forge_algorithm_text_append(char *text, size_t *len, size_t capacity, const char *src) {
+    return sce_forge_algorithm_text_append_bytes(text, len, capacity, src, sce_text_length(src));
+}
+
+/* The code point `code_point` appended as its UTF-8 bytes, all of them or none. */
+static inline bool sce_forge_algorithm_text_append_code_point(char *text, size_t *len, size_t capacity,
+                                                              uint32_t code_point) {
+    char bytes[4];
+    const size_t n = sce_forge_algorithm_utf8_encode(code_point, bytes);
+    return sce_forge_algorithm_text_append_bytes(text, len, capacity, bytes, n);
+}
+
+/* The append of a `may-fail` body, which checks the code point: one that is no
+ * scalar value records an out-of-range failure in `f` and appends nothing, and
+ * an append past `capacity` records the capacity failure. The statement after it
+ * returns what was recorded. */
+static inline void sce_forge_checked_text_append_code_point(sce_forge_algorithm_failure_t *f, char *text, size_t *len,
+                                                            size_t capacity, uint32_t code_point) {
+    if (!sce_forge_algorithm_is_scalar(code_point)) {
+        sce_forge_algorithm_fail(f, SCE_FORGE_ALGORITHM_OUT_OF_RANGE);
+        return;
+    }
+    if (!sce_forge_algorithm_text_append_code_point(text, len, capacity, code_point)) {
+        sce_forge_algorithm_fail(f, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED);
+    }
 }
 
 /*

@@ -687,6 +687,10 @@
                 "$ref": "#/definitions/AlgorithmArg"
               }
             },
+            "builds_text": {
+              "description": "Derived at harness-rendering time: the algorithm builds the text it returns in a text buffer (docs/adr/0184, D3), read with the parse the generator reads. C11 writes such a text into a destination its caller holds, `<fn>_text_t`, and answers whether it was written, so its harness holds one and reads the text there. Never present in fixtures.json.",
+              "type": "boolean"
+            },
             "function": {
               "description": "Exported function symbol — equals the algorithm `<sce:name>` in snake-case for Rust/C11. Carried in the manifest because RFC §synth-5-A allows the algorithm name to differ from the fixture file name (the algorithm fixture's SCXML root carries `sce:kind=\"algorithm\"` and the function's identity comes from the model, not the filename). C11 harness rendering rewrites this to the prefixed form `<fixture>_<function>` to match the flat-scope identifier.",
               "type": "string"

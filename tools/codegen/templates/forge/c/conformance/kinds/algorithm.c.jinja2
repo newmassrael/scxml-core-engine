@@ -24,6 +24,12 @@
    field's C name, derived from the schema document when the harness
    renders.
 
+   A text the algorithm builds in a text buffer (docs/adr/0184, D3) is written
+   into the caller's `<fn>_text_t { text[M + 1], len }` and the call answers
+   whether it was; its expected text is baked as the string literal of its
+   UTF-8 bytes with their count, and compared by that answer, then length,
+   then byte, then the terminator after them.
+
    A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns its
    `<fn>_result_t` with `ok` false and `why` naming the failure; one that
    returns a list or bytes answers `false` and records the failure in the
@@ -42,7 +48,7 @@
    oracle writes `null`. An optional answer is compared by whether it is present
    and then by its value, so an absent answer equals only an absent one. #}
 {% macro c_optional(raw, ty) %}{% if raw is none %}{ .present = false, .value = 0 }{% else %}{ .present = true, .value = {{ raw | c_literal(ty) }} }{% endif %}{% endmacro %}
-{% set destination = f.output.list_of is defined or f.output.type == "bytes" %}
+{% set destination = f.output.list_of is defined or f.output.type == "bytes" or f.builds_text %}
 {# A map is lent by the address of its storage's core (docs/adr/0108, D6 items
    1, 2 and 4), which the algorithm reads `const` where it only reads it. #}
 {% set call_args %}{% for arg_ty in f.args %}{% if arg_ty == "bytes" %}(sce_forge_bytes_view_t){ arg{{ loop.index0 }}.data, arg{{ loop.index0 }}.len }{% elif arg_ty.map is defined %}&arg{{ loop.index0 }}.core{% else %}arg{{ loop.index0 }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
@@ -139,6 +145,9 @@ static void test_{{ f.name }}(void) {
 {% elif f.output.type == "bytes" %}
         uint8_t expected[{{ ns.width }}];
         size_t  expected_len;
+{% elif f.builds_text %}
+        const char *expected;
+        size_t  expected_len;
 {% elif f.output.union is defined %}
         {{ f.output.shape.type_name }} expected;
 {% else %}
@@ -208,6 +217,9 @@ static void test_{{ f.name }}(void) {
 {% elif f.output.type == "bytes" %}
             .expected = {{ c.expected | c_literal("bytes") }},
             .expected_len = {{ c.expected | length }},
+{% elif f.builds_text %}
+            .expected = {{ c.expected | c_bytes_literal }},
+            .expected_len = {{ c.expected | byte_len }},
 {% elif f.output.union is defined %}
             .expected = {{ values.union_value(f.output.shape, c.expected) }},
 {% else %}
@@ -258,10 +270,10 @@ static void test_{{ f.name }}(void) {
 {% endif %}
 {% endfor %}
 {% if destination %}
-{# The destination the algorithm writes its list or bytes into, held here by the
-   harness as any caller holds it (docs/adr/0082), and the record a `may-fail`
-   one passes its failure on into. #}
-        {{ f.function }}_{% if f.output.type == "bytes" %}bytes{% else %}list{% endif %}_t actual;
+{# The destination the algorithm writes its list, bytes or text into, held here
+   by the harness as any caller holds it (docs/adr/0082; docs/adr/0184, D3), and
+   the record a `may-fail` one passes its failure on into. #}
+        {{ f.function }}_{% if f.output.type == "bytes" %}bytes{% elif f.builds_text %}text{% else %}list{% endif %}_t actual;
 {% if f.may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
@@ -391,6 +403,18 @@ static void test_{{ f.name }}(void) {
                     i, k, (unsigned)actual.bytes[k], (unsigned)cases[i].expected[k]);
                 ++g_failures;
             }
+        }
+{% elif f.builds_text %}
+{# A text built in `<fn>_text_t { text[M + 1], len }`, compared by whether it
+   was written, then length, then byte, and held to end where its length says. #}
+        if (!ok || actual.len != cases[i].expected_len
+            || memcmp(actual.text, cases[i].expected, cases[i].expected_len) != 0
+            || actual.text[actual.len] != '\0') {
+            fprintf(stderr,
+                "FAIL: {{ f.name }} case %zu: ok=%d len=%zu text='%s' expected_len=%zu expected='%s'\n",
+                i, (int)ok, ok ? actual.len : (size_t)0, ok ? actual.text : "", cases[i].expected_len,
+                cases[i].expected);
+            ++g_failures;
         }
 {% elif f.output.optional is defined %}
         const {{ f.output.optional | c_optional_type }} actual = {% if f.may_fail %}result.value{% else %}{{ f.function }}({{ call_args }}){% endif %};

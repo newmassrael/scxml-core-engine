@@ -638,7 +638,12 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// Rust builds the text in the caller's destination itself, the
 /// `&mut SceString<M, SceStorage>` a text return is written into (D1), a
 /// parameter of the buffer's own name, emptied where the body declares it.
-pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[Language::Rust];
+/// C11 builds it in the caller's `<symbol>_text_t`, `{ char text[M + 1];
+/// size_t len; }`, behind a pointer of the buffer's name, terminated after
+/// every append, and answers `bool` as a byte string's destination does; the
+/// runtime's `sce_forge_algorithm_text_append` family appends a text or a code
+/// point whole or not at all.
+pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local

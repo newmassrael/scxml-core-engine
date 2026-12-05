@@ -6,8 +6,9 @@
 //! local that states no `init`, filled only by `<sce:append>`, each append a
 //! whole text or the code point an unsigned integer names, encoded as UTF-8.
 //!
-//! * Rust builds it in the caller's destination: the generated text, and the
-//!   text compiled and run.
+//! * Rust and C11 build it in the caller's destination: the generated text, and
+//!   the text compiled and run, a code point of several bytes, one that is no
+//!   scalar value and one past the bound among what is run.
 //! * A code point is checked in a `may-fail` body and proved a Unicode scalar
 //!   value in any other, which is refused where the proof fails.
 //! * What the buffer takes, how it is written and read, and what is returned
@@ -74,6 +75,21 @@ fn point_of() -> String {
     )
 }
 
+/// The text of a code point appended twice to a buffer of five bytes, in a body
+/// that declares `may-fail`: a code point of three UTF-8 bytes fits once, and the
+/// second is the buffer's capacity failure, appended whole or not at all.
+fn pair_of() -> String {
+    algorithm(
+        "pair_of",
+        r#"<sce:param name="cp" type="uint32"/>
+    <sce:return type="string[5]" may-fail="true"/>"#,
+        r#"<sce:var name="out" type="string[5]"/>
+    <sce:append target="out" expr="cp"/>
+    <sce:append target="out" expr="cp"/>
+    <sce:return expr="out"/>"#,
+    )
+}
+
 /// An algorithm `name` that returns `string[8]` from a body that declares the text
 /// buffer `out` and then runs `rest`, which returns it; `params` are its
 /// parameters.
@@ -114,6 +130,31 @@ fn rust_unit(name: &str, document: &str) -> String {
         .find(|(file, _)| file.strip_suffix(".rs") == Some(name))
         .unwrap_or_else(|| panic!("{name}: no Rust unit named for it"))
         .1
+}
+
+/// Every file `language` generates for `document`, named `name`, whose name ends
+/// in `suffix`, one after the other.
+fn unit(name: &str, document: &str, language: Language, suffix: &str) -> String {
+    let (_dir, path) = written(name, document);
+    let output = generated(&path, language).unwrap_or_else(|e| {
+        panic!(
+            "{name} does not generate on {}: {}",
+            language.canonical_name(),
+            e.error
+        )
+    });
+    let text: String = output
+        .files
+        .into_iter()
+        .filter(|(file, _)| file.ends_with(suffix))
+        .map(|(_, text)| text)
+        .collect();
+    assert!(
+        !text.is_empty(),
+        "{name}: no {suffix} file generated on {}",
+        language.canonical_name()
+    );
+    text
 }
 
 /// The code of the first record the refusal of `document` on `language` carries, and
@@ -186,9 +227,12 @@ fn a_may_fail_body_checks_the_code_point_it_appends() {
     );
 }
 
-/// What the program prints: two keys, a code point of three UTF-8 bytes, and
-/// whether a surrogate and a code point past its bound fail.
-const EXPECTED_RUN: &str = "K-A\u{e9}! K-B\u{e9}! \u{20ac} true true";
+/// What a program prints, on Rust and on C11 alike: two keys, a code point of
+/// three UTF-8 bytes, whether a surrogate and a code point past U+10FFFF fail
+/// `out-of-range` with nothing appended, and whether a second code point past
+/// the buffer's bound fails as its capacity failure with the first one whole and
+/// nothing of the second.
+const EXPECTED_RUN: &str = "K-A\u{e9}! K-B\u{e9}! \u{20ac} true true true";
 
 /// Both algorithms are compiled and run: a caller holds the destination in
 /// storage of its own choosing and reads the text built there; a surrogate is
@@ -201,12 +245,14 @@ fn the_text_built_in_the_buffer_is_the_one_returned() {
     }
     let key = rust_unit("key_of", &key_of());
     let point = rust_unit("point_of", &point_of());
+    let pair = rust_unit("pair_of", &pair_of());
     let dir = scratch("rs");
     std::fs::write(
         dir.join("main.rs"),
         format!(
             "mod key {{\n{key}\n}}\n\
              mod point {{\n{point}\n}}\n\
+             mod pair {{\n{pair}\n}}\n\
              type Text<const M: usize> = ::sce_portable_bytes::SceString<M, ::sce_portable_bytes::Inline>;\n\
              fn key(b: u8) -> Text<8> {{\n\
              \x20   let mut out = Text::<8>::new();\n\
@@ -219,8 +265,13 @@ fn the_text_built_in_the_buffer_is_the_one_returned() {
              \x20   let mut surrogate = Text::<4>::new();\n\
              \x20   let refused = point::point_of(0xd800, &mut surrogate).is_err() && surrogate.len() == 0;\n\
              \x20   let mut past = Text::<4>::new();\n\
-             \x20   let beyond = point::point_of(0x11_0000, &mut past).is_err();\n\
-             \x20   println!(\"{{}} {{}} {{}} {{}} {{}}\", key(0), key(27), euro, refused, beyond);\n\
+             \x20   let beyond = point::point_of(0x11_0000, &mut past)\n\
+             \x20       == Err(::sce_forge_runtime::algorithm::AlgorithmError::OutOfRange);\n\
+             \x20   let mut two = Text::<5>::new();\n\
+             \x20   let whole = pair::pair_of(0x20ac, &mut two)\n\
+             \x20       == Err(::sce_forge_runtime::algorithm::AlgorithmError::CapacityExceeded)\n\
+             \x20       && two.len() == 3;\n\
+             \x20   println!(\"{{}} {{}} {{}} {{}} {{}} {{}}\", key(0), key(27), euro, refused, beyond, whole);\n\
              }}\n"
         ),
     )
@@ -234,6 +285,127 @@ fn the_text_built_in_the_buffer_is_the_one_returned() {
     let mut probe = Command::new(dir.join("probe"));
     probe.current_dir(&dir);
     let printed = run(probe, "the compiled Rust probe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(printed, EXPECTED_RUN, "the text built is the one returned");
+}
+
+/// C11 builds the text in the caller's `<symbol>_text_t`, behind a pointer of the
+/// buffer's name: empty and terminated where the body declares it, each append
+/// made whole by the runtime or answered `false` as the capacity failure, and the
+/// call answers `true` once the text is written.
+#[test]
+fn c11_builds_the_text_in_the_callers_destination() {
+    let code = compact(&unit("key_of", &key_of(), Language::C11, ".h"));
+    for held in [
+        "typedefstruct{chartext[8+1];size_tlen;}key_of_text_t;",
+        "staticinlineboolkey_of(",
+        "key_of_text_t*out)",
+        "(*out).len=0u;(*out).text[0]='\\0';",
+        "if(!sce_forge_algorithm_text_append((*out).text,&(*out).len,8u,",
+        "if(!sce_forge_algorithm_text_append_code_point((*out).text,&(*out).len,8u,",
+        "{returnfalse;}",
+        "returntrue;",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the header:\n{code}");
+    }
+    assert!(
+        !code.contains("sce_forge_checked_text_append_code_point"),
+        "a body that is not may-fail checks no code point:\n{code}"
+    );
+}
+
+/// A `may-fail` C11 body checks the code point it appends through the runtime,
+/// which records a code point that is no scalar value, or the capacity failure,
+/// and the statement after it passes what was recorded on into the caller's
+/// record.
+#[test]
+fn a_may_fail_c11_body_records_the_failure_of_an_append() {
+    let code = compact(&unit("point_of", &point_of(), Language::C11, ".h"));
+    for held in [
+        "point_of_text_t*out,sce_forge_algorithm_failure_t*sce_caller_failure_)",
+        "sce_forge_checked_text_append_code_point(&sce_failure_,(*out).text,&(*out).len,4u,",
+        "if(sce_failure_.failed){sce_forge_algorithm_fail(sce_caller_failure_,sce_failure_.error);returnfalse;}",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the header:\n{code}");
+    }
+}
+
+/// The three algorithms are compiled as C11 and run: a caller holds each
+/// destination and reads the text built there, and the same line is printed as
+/// the Rust program prints.
+#[test]
+fn the_text_c11_builds_in_the_destination_is_the_one_returned() {
+    if !tool_present("cc", "--version") {
+        return;
+    }
+    let dir = scratch("c");
+    for (name, document) in [
+        ("key_of", key_of()),
+        ("point_of", point_of()),
+        ("pair_of", pair_of()),
+    ] {
+        std::fs::write(
+            dir.join(format!("{name}.h")),
+            unit(name, &document, Language::C11, ".h"),
+        )
+        .expect("write the header");
+    }
+    std::fs::write(
+        dir.join("main.c"),
+        "#include <stdbool.h>\n\
+         #include <stdio.h>\n\
+         #include \"key_of.h\"\n\
+         #include \"point_of.h\"\n\
+         #include \"pair_of.h\"\n\
+         static sce_forge_algorithm_failure_t none(void) {\n\
+         \x20   sce_forge_algorithm_failure_t f = { false, SCE_FORGE_ALGORITHM_OVERFLOW };\n\
+         \x20   return f;\n\
+         }\n\
+         int main(void) {\n\
+         \x20   key_of_text_t first;\n\
+         \x20   key_of_text_t second;\n\
+         \x20   if (!key_of(0, &first) || !key_of(27, &second)) {\n\
+         \x20       return 2;\n\
+         \x20   }\n\
+         \x20   point_of_text_t euro;\n\
+         \x20   sce_forge_algorithm_failure_t f = none();\n\
+         \x20   if (!point_of(0x20ACu, &euro, &f)) {\n\
+         \x20       return 3;\n\
+         \x20   }\n\
+         \x20   point_of_text_t surrogate;\n\
+         \x20   sce_forge_algorithm_failure_t g = none();\n\
+         \x20   const bool refused = !point_of(0xD800u, &surrogate, &g) && g.failed\n\
+         \x20       && g.error == SCE_FORGE_ALGORITHM_OUT_OF_RANGE && surrogate.len == 0u;\n\
+         \x20   point_of_text_t past;\n\
+         \x20   sce_forge_algorithm_failure_t h = none();\n\
+         \x20   const bool beyond = !point_of(0x110000u, &past, &h) && h.failed\n\
+         \x20       && h.error == SCE_FORGE_ALGORITHM_OUT_OF_RANGE;\n\
+         \x20   pair_of_text_t two;\n\
+         \x20   sce_forge_algorithm_failure_t k = none();\n\
+         \x20   const bool whole = !pair_of(0x20ACu, &two, &k) && k.failed\n\
+         \x20       && k.error == SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED && two.len == 3u\n\
+         \x20       && two.text[3] == '\\0';\n\
+         \x20   printf(\"%s %s %s %s %s %s\\n\", first.text, second.text, euro.text,\n\
+         \x20       refused ? \"true\" : \"false\", beyond ? \"true\" : \"false\", whole ? \"true\" : \"false\");\n\
+         \x20   return 0;\n\
+         }\n",
+    )
+    .expect("write the program");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build sits in the repository");
+    let mut compile = Command::new("cc");
+    compile
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
+        .arg(root.join("backends/c/forge-runtime/include"))
+        .arg("-I")
+        .arg(root.join("backends/c/runtime/include"))
+        .args(["main.c", "-o", "probe"])
+        .current_dir(&dir);
+    run(compile, "cc");
+    let mut probe = Command::new(dir.join("probe"));
+    probe.current_dir(&dir);
+    let printed = run(probe, "the compiled C11 probe");
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(printed, EXPECTED_RUN, "the text built is the one returned");
 }

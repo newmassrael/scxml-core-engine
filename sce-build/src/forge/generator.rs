@@ -48520,10 +48520,11 @@ fn lower_algorithm_stmt(
             // which is the §4.12 backend table's documented behaviour.
             //
             // A text buffer (docs/adr/0184, D3) is the algorithm's output, which
-            // Rust holds in the caller's destination, a parameter of its name,
-            // emptied where it is declared as a byte buffer is; every other
-            // backend refuses the algorithm by name before its body is lowered
-            // ([`reject_text_buffer_in_unsupported_lang`]).
+            // Rust and C11 hold in the caller's destination, a parameter of its
+            // name, emptied where it is declared as a byte buffer is (C11's text
+            // terminated where it ends, at its first byte); a backend that does
+            // not lower one refuses the algorithm by name before its body is
+            // lowered ([`reject_text_buffer_in_unsupported_lang`]).
             if crate::forge::model::is_text_buffer(sce_type, init.as_deref()) {
                 let local = l.local_id(name);
                 return match lang {
@@ -48531,11 +48532,17 @@ fn lower_algorithm_stmt(
                         out.push_str(&format!("{pad}{local}.clear();\n"));
                         Ok(())
                     }
+                    Language::C11 => {
+                        let dest = c11_destination(&local);
+                        out.push_str(&format!(
+                            "{pad}{dest}.len = 0u;\n{pad}{dest}.text[0] = '\\0';\n"
+                        ));
+                        Ok(())
+                    }
                     Language::Cpp
                     | Language::Kotlin
                     | Language::Go
                     | Language::Python
-                    | Language::C11
                     | Language::Swift => Err(GenerateError::InvalidConfig(format!(
                         "algorithm text buffer '{name}' reached the {} lowering, which refuses \
                          an algorithm that builds a text in a buffer before its body is lowered",
@@ -49496,11 +49503,30 @@ fn lower_algorithm_stmt(
                         format!("{pad}{local}.try_push_char({scalar})?;\n")
                     }
                     Language::Rust => format!("{pad}{local}.try_push_str(&({e}))?;\n"),
+                    // The runtime appends the bytes whole or answers that they
+                    // pass the destination's bound, and keeps the text
+                    // terminated; a `may-fail` body's checked append records a
+                    // code point that is no scalar value, or the capacity
+                    // failure, for the statement's check after it.
+                    Language::C11 if code_point && channel.may_fail => format!(
+                        "{pad}sce_forge_checked_text_append_code_point(&sce_failure_, \
+                         {local}.text, &{local}.len, {cap_n}u, {e});\n"
+                    ),
+                    Language::C11 => {
+                        let append = if code_point {
+                            "sce_forge_algorithm_text_append_code_point"
+                        } else {
+                            "sce_forge_algorithm_text_append"
+                        };
+                        format!(
+                            "{pad}if (!{append}({local}.text, &{local}.len, {cap_n}u, {e})) {{ {} }}\n",
+                            channel.c11_capacity_exceeded()
+                        )
+                    }
                     Language::Cpp
                     | Language::Kotlin
                     | Language::Go
                     | Language::Python
-                    | Language::C11
                     | Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "an append to the text buffer '{target_key}' reached the {} \
@@ -52063,6 +52089,15 @@ pub(crate) fn c11_bytes_destination_type(primary_symbol: &str) -> String {
     format!("{primary_symbol}_bytes_t")
 }
 
+/// The C11 type of the destination an algorithm that builds its text in a text
+/// buffer writes it into, `{ char text[M + 1]; size_t len; }` (docs/adr/0184,
+/// D1 and D3): the byte string's shape, with the terminator after the `M` bytes
+/// so the caller reads the text as every C text is read. Held where its caller
+/// chooses.
+pub(crate) fn c11_text_destination_type(primary_symbol: &str) -> String {
+    format!("{primary_symbol}_text_t")
+}
+
 /// The error a Rust algorithm's `Result` carries. A buffer append past its
 /// capacity is the only failure of an algorithm that does not declare
 /// `may-fail`; one that does returns `sce_forge_runtime::algorithm::
@@ -54267,15 +54302,40 @@ fn render_algorithm(
             };
         }
     }
-    // docs/adr/0184, D3: a Rust algorithm that builds its text in a text buffer
-    // holds the buffer in the caller's `SceString<M, SceStorage>`, a parameter
-    // of the buffer's own name, as it holds a byte buffer in the caller's
-    // `SceBytes`: the text is built where its caller holds it.
-    let rust_text_buffer = match (lang, declared_return) {
-        (Language::Rust, Some(AlgorithmValueType::Text { .. })) => append_buffers
-            .iter()
-            .find(|(_, decl)| decl.output)
-            .map(|(name, decl)| (name.clone(), decl.cap)),
+    // docs/adr/0184, D3: the text buffer the algorithm builds the text it returns
+    // in, with its bound. The bounded backends hold it in the caller's
+    // destination, a parameter of the buffer's own name, as they hold a byte
+    // buffer: Rust in the caller's `SceString<M, SceStorage>`, C11 in the
+    // caller's `<symbol>_text_t`, with the caller's failure record last when the
+    // algorithm declares `may-fail`. The text is built where its caller holds
+    // it. Every other backend builds it in a growable local of the body.
+    let text_buffer = declared_return
+        .filter(|returned| matches!(returned, AlgorithmValueType::Text { .. }))
+        .and_then(|_| {
+            append_buffers
+                .iter()
+                .find(|(_, decl)| decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. }))
+                .map(|(name, decl)| (name.clone(), decl.cap))
+        });
+    let text_destination = match (lang, &text_buffer) {
+        (Language::Rust, Some((name, cap))) => Some(format!(
+            "{}: &mut ::sce_portable_bytes::SceString<{cap}, {}>",
+            l.local_id(name),
+            crate::forge::composed_lowering::RUST_STORAGE
+        )),
+        (Language::C11, Some((name, _))) => {
+            let parameter = format!(
+                "{} *{}",
+                c11_text_destination_type(&primary_symbol),
+                l.local_id(name)
+            );
+            destination_buffer = Some(name.clone());
+            Some(if m.signature.may_fail {
+                format!("{parameter}, sce_forge_algorithm_failure_t *{C11_CALLER_FAILURE}")
+            } else {
+                parameter
+            })
+        }
         (
             Language::Rust
             | Language::Cpp
@@ -54287,18 +54347,14 @@ fn render_algorithm(
             _,
         ) => None,
     };
-    if let Some((name, cap)) = &rust_text_buffer {
-        let parameter = format!(
-            "{}: &mut ::sce_portable_bytes::SceString<{cap}, {}>",
-            l.local_id(name),
-            crate::forge::composed_lowering::RUST_STORAGE
-        );
+    if let Some(parameter) = text_destination {
         params_str = if params_str.is_empty() {
             parameter
         } else {
             format!("{params_str}, {parameter}")
         };
     }
+    let rust_text_buffer = text_buffer.as_ref().filter(|_| lang == Language::Rust);
     // docs/adr/0184, D1: a Rust algorithm that returns a text writes it into
     // the caller's `SceString<M, SceStorage>`, a parameter after the declared
     // ones, as it writes a byte string it builds into the caller's
@@ -54427,6 +54483,9 @@ fn render_algorithm(
         (Some(SceType::String), Language::Rust) if rust_text_written => {
             format!("Result<(), {}>", rust_algorithm_failure(may_fail))
         }
+        // ... or built in the caller's `<symbol>_text_t` (docs/adr/0184, D3),
+        // the call answering whether it was, as a byte string's does.
+        (Some(SceType::String), Language::C11) if text_buffer.is_some() => "bool".to_string(),
         (
             Some(SceType::Bytes),
             Language::Rust
@@ -54506,9 +54565,12 @@ fn render_algorithm(
             format!("com.sce.forge.runtime.AlgorithmResult<{return_type}>")
         }
         Language::Cpp if may_fail => channel.cpp_result(),
-        // A buffer return answers `bool` and its failure goes into the caller's
-        // record (docs/adr/0082).
-        Language::C11 if may_fail && !returns_buffer && c11_map_output.is_none() => {
+        // A buffer return, and a text built in the caller's destination, answer
+        // `bool` and their failure goes into the caller's record (docs/adr/0082;
+        // docs/adr/0184, D3).
+        Language::C11
+            if may_fail && !returns_buffer && c11_map_output.is_none() && text_buffer.is_none() =>
+        {
             c11_result_name.clone()
         }
         // Named, so a failure returns the value's zero (`ReturnChannel::check`).
@@ -54628,6 +54690,16 @@ fn render_algorithm(
             format!(
                 "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n}} {};\n\n",
                 c11_bytes_destination_type(&primary_symbol)
+            )
+        }
+        // The destination the caller holds and the function builds its text in
+        // (docs/adr/0184, D3): its bytes, the terminator after them, and how many
+        // are written.
+        (Some(SceType::String), Language::C11, _) if text_buffer.is_some() => {
+            let (_, bound) = text_buffer.as_ref().expect("guarded by the arm");
+            format!(
+                "typedef struct {{\n    char text[{bound} + 1];\n    size_t len;\n}} {};\n\n",
+                c11_text_destination_type(&primary_symbol)
             )
         }
         // A map returned is in the caller's destination, which needs no type of
