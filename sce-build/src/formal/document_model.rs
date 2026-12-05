@@ -1053,6 +1053,21 @@ impl Held {
         }
     }
 
+    /// The kind of the parameter a host declares for an argument whose value
+    /// is inferred at `ty` (docs/adr/0156, D17): the scalar every lane
+    /// declares it at and hands it as
+    /// ([`crate::forge::native_action::static_argument_type`]), an integer
+    /// literal's an `int64`. A text parameter states no bound, so it holds
+    /// a text of any length a lane can hand. None for a real and a byte
+    /// string, of which the model holds no value.
+    pub fn of_argument(ty: InferredType) -> Option<Self> {
+        match ty.to_sce_type()? {
+            SceType::Bool => Some(Held::Boolean),
+            SceType::String => Some(Held::Text { bound: u32::MAX }),
+            scalar => Width::of_scalar(&scalar).map(Held::Integer),
+        }
+    }
+
     /// The tag of a union of this kind, as a value of its enum; none for any
     /// other kind.
     pub fn tag(&self) -> Option<Held> {
@@ -1480,10 +1495,10 @@ pub struct ModelTables {
     pub payloads: BTreeMap<String, Vec<(String, Held)>>,
     /// The arguments of each call of the host a `sce-static` document makes
     /// with arguments, by the operation's name: each argument with its kind
-    /// where the model holds the kind of every one (the value of a place or of
-    /// a field), and none where it does not, as of the value of an operation
-    /// or a literal, whose width is not the model's to say (docs/adr/0156,
-    /// D17).
+    /// where the model holds the kind of every one, the kind of the place or
+    /// the field it is the value of, or else of the parameter the host
+    /// declares for it ([`Held::of_argument`]), and none where it does not
+    /// (docs/adr/0156, D17).
     pub call_arguments: BTreeMap<String, Option<Vec<(String, Held)>>>,
     /// Each integer literal the module writes that TLC cannot hold, past a
     /// signed 32-bit integer's range: TLC refuses such a numeral where it reads
@@ -1734,12 +1749,15 @@ fn payload_record(name: &str, fields: &[(String, Held)]) -> String {
 
 /// What an expression of a `sce-static` document computes
 /// ([`Writer::computed`]): the computation, the type of its value as Snowcat
-/// writes it, and its kind where it is the value of a place or a field the
-/// model holds.
+/// writes it, its kind where it is the value of a place or a field the model
+/// holds, and the type every lane's judge infers it at, which a host's
+/// parameter that takes it is declared at
+/// ([`crate::forge::native_action::static_argument_type`]).
 struct Computed {
     value: Computation,
     ty: String,
     kind: Option<Held>,
+    inferred: InferredType,
 }
 
 /// What `got` computes as a value of the place of kind `held` it lands in,
@@ -3938,6 +3956,7 @@ impl<'m> Writer<'m> {
                     static_terms::computation(&tree, &reading).map(|value| Computed {
                         ty: value.snowcat(&reading),
                         kind: value.held(&reading),
+                        inferred: tree.ty,
                         value,
                     })
                 })
@@ -4798,7 +4817,12 @@ impl<'m> Writer<'m> {
                     whole = false;
                 }
                 Some(got) => {
-                    kinds.push(got.kind.map(|kind| (param.name.clone(), kind)));
+                    // The kind of the value of a place or a field is its own;
+                    // that of a literal or of an operation's value is the
+                    // type the host's parameter is declared at, which every
+                    // lane hands it at and writes in its run trace.
+                    let kind = got.kind.or_else(|| Held::of_argument(got.inferred));
+                    kinds.push(kind.map(|kind| (param.name.clone(), kind)));
                     arguments.push((param.name.clone(), got.value, got.ty));
                 }
                 None => whole = false,
@@ -9212,5 +9236,49 @@ mod tests {
             </scxml>"#,
         );
         assert!(events_with_data(&untyped).is_empty());
+    }
+
+    /// docs/adr/0156, D17: an argument of a host call that is a literal or the
+    /// value of an operation is held at the parameter its host declares for
+    /// it, the type every lane's judge infers it at, so the converse says a
+    /// run with such a call in the saved form; the value of a place keeps the
+    /// place's kind. Turns red if such an argument is left with no kind, so
+    /// the converse refuses the run, or is held at another width than the
+    /// host's.
+    #[test]
+    fn a_literal_or_an_operation_argument_is_held_at_its_hosts_parameter() {
+        let m = model_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="idle">
+                <datamodel>
+                    <data id="level" sce:type="uint8" expr="250"/>
+                </datamodel>
+                <state id="idle">
+                    <transition event="fine" type="internal">
+                        <sce:action name="report" effect="notice">
+                            <sce:arg name="next" expr="level + 1"/>
+                            <sce:arg name="kept" expr="level"/>
+                            <sce:arg name="count" expr="7"/>
+                            <sce:arg name="on" expr="true"/>
+                            <sce:arg name="line" expr="'hi'"/>
+                        </sce:action>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let tables = write(&m, "doc.scxml", Options::default())
+            .expect("a model")
+            .tables;
+        let width = |signed: bool, bits: u8| Held::Integer(Width { signed, bits });
+        assert_eq!(
+            tables.call_arguments.get("report"),
+            Some(&Some(vec![
+                ("next".to_string(), width(false, 8)),
+                ("kept".to_string(), width(false, 8)),
+                ("count".to_string(), width(true, 64)),
+                ("on".to_string(), Held::Boolean),
+                ("line".to_string(), Held::Text { bound: u32::MAX }),
+            ]))
+        );
     }
 }
