@@ -1155,6 +1155,12 @@ pub(crate) fn resolve(
             }),
             reading: CallReading::Value,
             params: signature.params,
+            param_bounds: algorithm
+                .signature
+                .params
+                .iter()
+                .map(|param| param.bound.clone())
+                .collect(),
             ret: signature.ret,
             ret_bound: returned_length(&algorithm.signature),
             host_only,
@@ -1417,6 +1423,8 @@ fn function_callee(
         kind,
         reading,
         params,
+        // Only an algorithm's parameter states a bound (docs/adr/0192, D3).
+        param_bounds: Vec::new(),
         ret: Some(ret),
         // Its output is a number, a truth value or a value of an enum: a text
         // or byte string output is refused above.
