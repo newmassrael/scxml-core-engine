@@ -64,6 +64,9 @@ pub const HOLDS: i32 = 0;
 /// did not judge: 75 a specification it could not evaluate, 120 a type error,
 /// 150 a parse error, 255 any other.
 pub const VIOLATED: i32 = 12;
+/// The status this runner gives a run a signal ended, which has none of
+/// Apalache's: it judged nothing.
+pub const ENDED_BY_SIGNAL: i32 = -1;
 
 /// What one run of Apalache answered.
 #[derive(Debug, Clone)]
@@ -398,6 +401,14 @@ fn runtime_refused(output: &str) -> bool {
     output.contains("UnsupportedClassVersionError")
 }
 
+/// Whether a run ended for want of what it was given rather than with an
+/// answer of its own: a signal ended it (as the kernel ends a process that
+/// takes more memory than it may), or its virtual machine ran out of heap.
+/// It judged nothing, and a run given more may judge.
+pub fn exhausted(answer: &Answer) -> bool {
+    answer.status == ENDED_BY_SIGNAL || answer.output.contains("OutOfMemoryError")
+}
+
 /// Run Apalache as `run` says, in a directory of its own.
 ///
 /// Deadlock is not checked (`--discard-disabled=false --no-deadlock`): a state
@@ -449,8 +460,7 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         });
     }
     Ok(Answer {
-        // A run ended by a signal has no status; it judged nothing.
-        status: ran.status.code().unwrap_or(-1),
+        status: ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         output,
     })
 }
@@ -458,6 +468,24 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Turns red if a run a signal ended, or one whose heap ran out, is read
+    /// as an answer of its own, or a run that judged is read as either.
+    #[test]
+    fn a_run_that_ran_out_of_what_it_was_given_is_exhausted() {
+        let answer = |status: i32, output: &str| Answer {
+            status,
+            output: output.to_string(),
+        };
+        assert!(exhausted(&answer(ENDED_BY_SIGNAL, "")));
+        assert!(exhausted(&answer(
+            255,
+            "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space"
+        )));
+        assert!(!exhausted(&answer(VIOLATED, "State 2: ...")));
+        assert!(!exhausted(&answer(HOLDS, "The outcome is: NoError")));
+        assert!(!exhausted(&answer(120, "Typing input error")));
+    }
 
     #[test]
     fn a_runs_configuration_names_its_start_and_step_before_its_parameters() {
