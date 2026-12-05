@@ -17153,15 +17153,20 @@ enum FormalCommand {
     /// refuses is `formal/seam-harness-incomplete` (exit 1). The generated
     /// harness of the init and of each operation must then hold, every cover
     /// must be satisfied, and each mutant must be refused, by the condition, by
-    /// a harness or by a cover (`formal/verdict`, exit 1). Paths are read from
-    /// the root of the Git work tree that holds the manifest.
+    /// a harness or by a cover (`formal/verdict`, exit 1). The body of a pure
+    /// seam, one of no state and no world, must also meet the Verus
+    /// specification written from the seam's contracts, with the pinned Verus,
+    /// and each mutant the condition admits must be refused by it too (the
+    /// amendment in order step 7). Paths are read from the root of the Git work
+    /// tree that holds the manifest.
     Seams {
         /// The seams manifest (`schemas/sce-formal-seams.v1.schema.json`).
         #[arg(long)]
         manifest: PathBuf,
         /// Write every seam document of the work tree, one line each, with each
         /// implementation the manifest names of it (`<document> <lane> <crate>
-        /// <type>`), and judge nothing.
+        /// <type> <checkers>`, the checkers `kani` or `kani,verus`), and judge
+        /// nothing.
         #[arg(long)]
         list: bool,
         /// The megabytes of data Kani and each process it starts may use, or

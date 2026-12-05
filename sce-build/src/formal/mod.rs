@@ -37,6 +37,9 @@
 //!   (docs/adr/0170, D4).
 //! - [`seam_rule`]: the completeness condition of a seam's Rust body, read
 //!   of the crate as the toolchain expands it (docs/adr/0170, D5).
+//! - [`seam_verus`]: the Verus half of that judge, the body of a pure seam
+//!   verified against the specification written of its contracts
+//!   (docs/adr/0170, D4, and the amendment in order step 7).
 //! - [`document_jani`]: the same document's second encoding, a JANI model
 //!   Storm reads, written from the same tables (ADR 0119, D2).
 //! - [`tla_value`]: the values of TLA+ as TLC prints them, read into one
@@ -101,6 +104,7 @@ pub mod replay;
 pub mod schedules;
 pub mod seam_model;
 pub mod seam_rule;
+pub mod seam_verus;
 pub mod seams;
 mod static_terms;
 pub mod storm;
