@@ -538,16 +538,34 @@ Microstep(sel, m) ==
         ms_c3 == IF sel.pick[3] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c2) ELSE ms_c2
         ms_c4 == IF sel.pick[4] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c3) ELSE ms_c3
         ms_fired == ms_c4
+        ms_fp0 == (((sel.pick[1] = 4) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0) \/ ((sel.pick[3] = 5) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0))
+        ms_fp1 == ((sel.pick[1] = 4) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0s1)
+        ms_fp4 == ((sel.pick[3] = 5) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0s2)
         ms_fr7 == ((sel.pick[1] = 2) \/ (sel.pick[2] = 2) \/ (sel.pick[3] = 2) \/ (sel.pick[4] = 2))
         ms_fr9 == ((sel.pick[1] = 3) \/ (sel.pick[2] = 3) \/ (sel.pick[3] = 3) \/ (sel.pick[4] = 3) \/ (sel.pick[5] = 7))
-        ms_nd4a == [ms_fired EXCEPT !.conf.s_p0s1final = TRUE]
+        ms_in1 == ((FillParallel /\ ms_fp0 /\ ~(ms_fp1 \/ (sel.pick[1] = 4))) \/ ms_fp1)
+        ms_df1 == (FillParallel /\ ms_fp0 /\ ~(ms_fp1 \/ (sel.pick[1] = 4)))
+        ms_in4 == ((FillParallel /\ ms_fp0 /\ ~(ms_fp4 \/ (sel.pick[3] = 5))) \/ ms_fp4)
+        ms_df4 == (FillParallel /\ ms_fp0 /\ ~(ms_fp4 \/ (sel.pick[3] = 5)))
+        ms_nd1a == [ms_fired EXCEPT !.conf.s_p0 = TRUE]
+        ms_nd1b == RunBlock("onentry p0", ms_nd1a)
+        ms_nd1 == IF ms_fp0 THEN ms_nd1b ELSE ms_fired
+        ms_nd2a == [ms_nd1 EXCEPT !.conf.s_p0s1 = TRUE]
+        ms_nd2 == IF ms_in1 THEN ms_nd2a ELSE ms_nd1
+        ms_nd3a == [ms_nd2 EXCEPT !.conf.s_p0s11 = TRUE]
+        ms_nd3 == IF ms_df1 THEN ms_nd3a ELSE ms_nd2
+        ms_nd4a == [ms_nd3 EXCEPT !.conf.s_p0s1final = TRUE]
         ms_nd4w == IF DoneCompound THEN [ms_nd4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nd4a
         ms_nd4e == IF (DoneParallel /\ ms_nd4w.conf.s_p0s1final /\ ms_nd4w.conf.s_p0s2final) THEN [ms_nd4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd4w
-        ms_nd4 == IF (sel.pick[1] = 4) THEN ms_nd4e ELSE ms_fired
-        ms_nd7a == [ms_nd4 EXCEPT !.conf.s_p0s2final = TRUE]
+        ms_nd4 == IF (sel.pick[1] = 4) THEN ms_nd4e ELSE ms_nd3
+        ms_nd5a == [ms_nd4 EXCEPT !.conf.s_p0s2 = TRUE]
+        ms_nd5 == IF ms_in4 THEN ms_nd5a ELSE ms_nd4
+        ms_nd6a == [ms_nd5 EXCEPT !.conf.s_p0s21 = TRUE]
+        ms_nd6 == IF ms_df4 THEN ms_nd6a ELSE ms_nd5
+        ms_nd7a == [ms_nd6 EXCEPT !.conf.s_p0s2final = TRUE]
         ms_nd7w == IF DoneCompound THEN [ms_nd7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nd7a
         ms_nd7e == IF (DoneParallel /\ ms_nd7w.conf.s_p0s1final /\ ms_nd7w.conf.s_p0s2final) THEN [ms_nd7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd7w
-        ms_nd7 == IF (sel.pick[3] = 5) THEN ms_nd7e ELSE ms_nd4
+        ms_nd7 == IF (sel.pick[3] = 5) THEN ms_nd7e ELSE ms_nd6
         ms_nd8a == [ms_nd7 EXCEPT !.conf.s_s1 = TRUE]
         ms_nd8 == IF ms_fr7 THEN ms_nd8a ELSE ms_nd7
         ms_nd9a == [ms_nd8 EXCEPT !.conf.s_pass = TRUE]
@@ -568,13 +586,24 @@ Microstep(sel, m) ==
         ms_nr4w == IF DoneCompound THEN [ms_nr4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nr4a
         ms_nr4e == IF (DoneParallel /\ ms_nr4w.conf.s_p0s1final /\ ms_nr4w.conf.s_p0s2final) THEN [ms_nr4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr4w
         ms_nr4 == IF (sel.pick[3] = 5) THEN ms_nr4e ELSE ms_nr3
-        ms_nr7a == [ms_nr4 EXCEPT !.conf.s_p0s1final = TRUE]
+        ms_nr5a == [ms_nr4 EXCEPT !.conf.s_p0s21 = TRUE]
+        ms_nr5 == IF ms_df4 THEN ms_nr5a ELSE ms_nr4
+        ms_nr6a == [ms_nr5 EXCEPT !.conf.s_p0s2 = TRUE]
+        ms_nr6 == IF ms_in4 THEN ms_nr6a ELSE ms_nr5
+        ms_nr7a == [ms_nr6 EXCEPT !.conf.s_p0s1final = TRUE]
         ms_nr7w == IF DoneCompound THEN [ms_nr7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nr7a
         ms_nr7e == IF (DoneParallel /\ ms_nr7w.conf.s_p0s1final /\ ms_nr7w.conf.s_p0s2final) THEN [ms_nr7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr7w
-        ms_nr7 == IF (sel.pick[1] = 4) THEN ms_nr7e ELSE ms_nr4
-        ms_entered == IF EntryOrder THEN ms_nd10 ELSE ms_nr7
+        ms_nr7 == IF (sel.pick[1] = 4) THEN ms_nr7e ELSE ms_nr6
+        ms_nr8a == [ms_nr7 EXCEPT !.conf.s_p0s11 = TRUE]
+        ms_nr8 == IF ms_df1 THEN ms_nr8a ELSE ms_nr7
+        ms_nr9a == [ms_nr8 EXCEPT !.conf.s_p0s1 = TRUE]
+        ms_nr9 == IF ms_in1 THEN ms_nr9a ELSE ms_nr8
+        ms_nr10a == [ms_nr9 EXCEPT !.conf.s_p0 = TRUE]
+        ms_nr10b == RunBlock("onentry p0", ms_nr10a)
+        ms_nr10 == IF ms_fp0 THEN ms_nr10b ELSE ms_nr9
+        ms_entered == IF EntryOrder THEN ms_nd10 ELSE ms_nr10
         \* @type: Seq(Str);
-        ms_entrySeq == IF EntryOrder THEN (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr9 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr9 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>)
+        ms_entrySeq == IF EntryOrder THEN (IF ms_fp0 THEN <<"p0">> ELSE <<>>) \o (IF ms_in1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_df1 THEN <<"p0s11">> ELSE <<>>) \o (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_df4 THEN <<"p0s21">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr9 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr9 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_df4 THEN <<"p0s21">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s2">> ELSE <<>>) \o (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_df1 THEN <<"p0s11">> ELSE <<>>) \o (IF ms_in1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_fp0 THEN <<"p0">> ELSE <<>>)
     IN  [m |-> ms_entered,
         told |-> [exited |-> ms_exitSeq, fired |-> Fired(sel), entered |-> ms_entrySeq,
                   called |-> ms_entered.calls]]
@@ -948,6 +977,13 @@ ChildrenExitFirst ==
 ParentsEnterFirst ==
     \A i, j \in DOMAIN told.entered :
         i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+\* AppendixD.tla's EnterOnlyInactive.
+\* @type: Bool;
+EnterOnlyInactive ==
+    [][\A i \in DOMAIN told'.entered :
+           told'.entered[i] \in configuration =>
+               \E j \in DOMAIN told'.exited : told'.exited[j] = told'.entered[i]]_vars
 
 \* The type invariant of the flat module (docs/adr/0156, D4): each variable
 \* holds a value of its type, as the tables give the values of each, and
