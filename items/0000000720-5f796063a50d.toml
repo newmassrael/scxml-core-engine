@@ -6,3 +6,9 @@ commit = "c924a221a4974b5fac0ab7f4a6014f4904c5ee59"
 base = "b020d8342cd7ee6311aa5f7c4958ed9aff092687"
 machine = "mf977c53d872e"
 at = 1796476989
+
+[return]
+reason = "conflict"
+detail = "sce-build/src/conformance.rs"
+report = "mb2af4e1c456c:0000000720-5f796063a50d/attempt-4.log"
+at = 1796479486
